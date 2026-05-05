@@ -15,6 +15,7 @@ import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import pc from '@brillout/picocolors'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
@@ -45,12 +46,53 @@ const generatedShields: GeneratedShield[] = []
 let resultAlreadyLogged = false
 const projects: Record<string, Project> = {}
 
-function generateShield(
+// Per-file shield code cache populated by `runBatch`. Keyed by absolute
+// telefunc file path. The cached `code` is the source the shield was
+// generated against; we only return the cache hit when the incoming
+// `telefuncFileCode` still matches it (so HMR-style edits in dev fall
+// back to the per-file path automatically).
+const shieldCache: Map<string, { code: string; shield: string }> = new Map()
+
+// Promise-based dedupe so concurrent transform() calls collapse onto
+// one batch per tsconfig. Vite fires transform handlers in parallel; the
+// first telefunc file we see for a given tsconfig kicks off the batch,
+// every subsequent one awaits the same in-flight promise.
+const batchPromises: Map<string, Promise<void>> = new Map()
+
+async function generateShield(
   telefuncFileCode: string,
   telefuncFilePath: string,
   appRootDir: string,
   exportList: ExportList,
-): string {
+): Promise<string> {
+  // Fast path: this file was processed in a batch and its content
+  // hasn't changed since.
+  const cached = shieldCache.get(telefuncFilePath)
+  if (cached && cached.code === telefuncFileCode) return cached.shield
+
+  // Discover the tsconfig that owns this file (same logic the per-file
+  // path would use). If we can resolve one, kick off (or await) a batch
+  // for every telefunc file that tsconfig already loaded into the
+  // project — this lets one TypeChecker handle them all instead of
+  // each file paying the rebuild cost separately. Files that aren't
+  // matched by any tsconfig (virtual / outside the project) skip the
+  // batch and go straight to the per-file path.
+  const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
+  if (tsConfigFilePath) {
+    let p = batchPromises.get(tsConfigFilePath)
+    if (!p) {
+      p = runBatchForTsConfig(tsConfigFilePath)
+      batchPromises.set(tsConfigFilePath, p)
+    }
+    await p
+    const c2 = shieldCache.get(telefuncFilePath)
+    if (c2 && c2.code === telefuncFileCode) return c2.shield
+  }
+
+  // Fallback: per-file path. Reached when (a) no tsconfig owns the
+  // file, (b) the batch couldn't include the file (e.g. parse error in
+  // its export list), or (c) the file content changed after the batch
+  // ran (HMR / another plugin's transform output).
   const { project, shieldGenSource, shieldsEscapedName } = getProject(telefuncFilePath, telefuncFileCode, appRootDir)
   const shieldCode = generateShieldCode({
     project,
@@ -62,50 +104,55 @@ function generateShield(
   return shieldCode
 }
 
-function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootDir: string, isTest?: true) {
-  const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
+function ensureProject(tsConfigFilePath: string | null): Project {
   const key = tsConfigFilePath ?? '__no_tsconfig'
-  const typeToShieldFilePath = getTypeToShieldPath()
+  if (projects[key]) return projects[key]!
+
   // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
   const tsConfigAddendum = { skipLibCheck: true }
+  let project: Project
+  if (!tsConfigFilePath) {
+    project = projects[key] = new Project({
+      compilerOptions: {
+        ...tsConfigAddendum,
+        // See assertUsage() comment
+        strict: true,
+      },
+    })
+  } else {
+    project = projects[key] = new Project({
+      tsConfigFilePath,
+      // Add all project files, which is needed for picking up the Telefunc.Context value
+      //  - What `Telefunc.Context` is, is explained at https://telefunc.com/getContext#typescript
+      skipAddingFilesFromTsConfig: false,
+      compilerOptions: {
+        ...tsConfigAddendum,
+      },
+    })
 
-  if (!projects[key]) {
-    let project: Project
-    if (!tsConfigFilePath) {
-      project = projects[key] = new Project({
-        compilerOptions: {
-          ...tsConfigAddendum,
-          // See assertUsage() comment
-          strict: true,
-        },
-      })
-    } else {
-      project = projects[key] = new Project({
-        tsConfigFilePath,
-        // Add all project files, which is needed for picking up the Telefunc.Context value
-        //  - What `Telefunc.Context` is, is explained at https://telefunc.com/getContext#typescript
-        skipAddingFilesFromTsConfig: false,
-        compilerOptions: {
-          ...tsConfigAddendum,
-        },
-      })
-
-      const compilerOptionsUser = getCompilerOptionsFromTsConfig(tsConfigFilePath)
-      // We need `compilerOptions.strict` to avoid `TS2589: Type instantiation is excessively deep and possibly infinite.`
-      assertUsage(
-        compilerOptionsUser.options.strict === true,
-        `Set \`compilerOptions.strict\` to \`true\` in ${tsConfigFilePath} (needed for shield() generation)`,
-      )
-    }
-
-    const compilerOptionsResolved = project.compilerOptions.get()
-    assert(compilerOptionsResolved.strict === true)
-    assert(compilerOptionsResolved.skipLibCheck === true)
-
-    // This source file is used for evaluating the template literal types' values
-    project.addSourceFileAtPath(typeToShieldFilePath)
+    const compilerOptionsUser = getCompilerOptionsFromTsConfig(tsConfigFilePath)
+    // We need `compilerOptions.strict` to avoid `TS2589: Type instantiation is excessively deep and possibly infinite.`
+    assertUsage(
+      compilerOptionsUser.options.strict === true,
+      `Set \`compilerOptions.strict\` to \`true\` in ${tsConfigFilePath} (needed for shield() generation)`,
+    )
   }
-  const project = projects[key]!
+
+  const compilerOptionsResolved = project.compilerOptions.get()
+  assert(compilerOptionsResolved.strict === true)
+  assert(compilerOptionsResolved.skipLibCheck === true)
+
+  // This source file is used for evaluating the template literal types' values
+  project.addSourceFileAtPath(getTypeToShieldPath())
+
+  return project
+}
+
+function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootDir: string, isTest?: true) {
+  const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
+  const typeToShieldFilePath = getTypeToShieldPath()
+
+  const project = ensureProject(tsConfigFilePath)
   objectAssign(project, { tsConfigFilePath })
 
   if (!tsConfigFilePath) {
@@ -129,20 +176,32 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
 
   const telefuncFileSource = project.getSourceFile(telefuncFilePath)
   assertTelefuncFilesSource(telefuncFileSource, { project, telefuncFilePath, tsConfigFilePath, appRootDir })
-  // The code written in the file at `telefuncFilePath` isn't equal `telefuncFileCode` because of transforms
-  telefuncFileSource.replaceWithText(telefuncFileCode)
+  // The code written in the file at `telefuncFilePath` isn't always equal
+  // to `telefuncFileCode` (e.g. another plugin may have transformed it
+  // before us). Skip the write when it does match — `replaceWithText`
+  // marks the source file dirty in the ts-morph Project, which forces
+  // TypeScript to re-resolve every consumer's imports and rebuild the
+  // TypeChecker on the next type query.
+  if (telefuncFileSource.getFullText() !== telefuncFileCode) {
+    telefuncFileSource.replaceWithText(telefuncFileCode)
+  }
 
+  const shieldsEscapedName = getShieldsEscapedName(project)
+
+  return { project, shieldGenSource, shieldsEscapedName }
+}
+
+/** Escaped name of the `[TELEFUNC_SHIELDS]` symbol key, read off `_TelefuncShieldsKeyProbe`. */
+function getShieldsEscapedName(project: Project): string {
   const probeProps = project
-    .getSourceFileOrThrow(typeToShieldFilePath)
+    .getSourceFileOrThrow(getTypeToShieldPath())
     .getTypeAliasOrThrow('_TelefuncShieldsKeyProbe')
     .getType()
     .getProperties()
   assert(probeProps.length === 1)
   const [probeProp] = probeProps
   assert(probeProp)
-  const shieldsEscapedName = probeProp.getEscapedName()
-
-  return { project, shieldGenSource, shieldsEscapedName }
+  return probeProp.getEscapedName()
 }
 
 function generateShieldCode({
@@ -359,6 +418,220 @@ function formatEntries(
   return Array.from(byKey, ([key, entries]) => `${JSON.stringify(key)}: { ${entries.join(', ')} }`).join(', ')
 }
 
+/**
+ * Generate shield() code for every `*.telefunc.ts` already loaded into
+ * the ts-morph Project for `tsConfigFilePath`, in a single pass that
+ * reuses one TypeChecker.
+ *
+ * Why this exists
+ * ---------------
+ * The per-file path mutates the Project on every shield call (it adds
+ * a fresh `__telefunc_shieldGen_<file>.ts` per call). Each Project
+ * mutation invalidates the TypeScript Program, and TypeScript builds a
+ * brand-new TypeChecker for each new Program — there is no incremental
+ * TypeChecker API. Instrumented timings on a 456-telefunc-file app
+ * show ~1.3s per file, every file, with the floor never dropping —
+ * each fresh checker has to walk the type graph for `typeof <fn>`
+ * from scratch. Projected wall time was ~10 minutes.
+ *
+ * What this does instead
+ * ----------------------
+ * Build ONE aggregate `__telefunc_shieldGen_BATCH.ts` containing
+ * renaming-aliased imports (`import { foo as foo__<tag> } from '…'`)
+ * and uniquely-named type aliases for every export of every telefunc
+ * file the project already knows about, then call
+ * `getType().getLiteralValue()` for every alias. The first call
+ * triggers ONE program build + ONE TypeChecker; subsequent reads make
+ * no AST mutations, so the same checker is reused and its internal
+ * type cache warms up across files instead of being thrown away.
+ * Sub-shield aliases are added in a second round for all files at once,
+ * so the batch costs two checkers total regardless of file count.
+ *
+ * Discovery uses `project.getSourceFiles()` — the ts-morph Project is
+ * the authority on which files belong to this tsconfig (its `include`
+ * already matched them). No filesystem glob, no `appRootDir` heuristic,
+ * and naturally supports per-tsconfig batches in repos that route
+ * different telefunc files to different tsconfigs via project
+ * references.
+ *
+ * Files we couldn't include here (not in the project, parse error,
+ * etc.) get no cache entry and fall back to the per-file path inside
+ * `generateShield`.
+ */
+async function runBatchForTsConfig(tsConfigFilePath: string): Promise<void> {
+  const debug = process.env.TELEFUNC_SHIELD_DEBUG
+  const _t0 = Date.now()
+  const project = ensureProject(tsConfigFilePath) as Project & { tsConfigFilePath: null | string }
+  objectAssign(project, { tsConfigFilePath })
+
+  const telefuncSources = project
+    .getSourceFiles()
+    .filter((sf) => sf.getFilePath().endsWith('.telefunc.ts'))
+  if (telefuncSources.length === 0) return
+  if (debug) {
+    process.stderr.write(
+      `[telefunc] batch start: tsconfig=${tsConfigFilePath} telefuncFiles=${telefuncSources.length}\n`,
+    )
+  }
+
+  const aggFilePath = path.join(getFilesystemRoot(), '__telefunc_shieldGen_BATCH.ts')
+  const aggSource = project.createSourceFile(aggFilePath, undefined, { overwrite: true })
+
+  aggSource.addImportDeclaration({
+    moduleSpecifier: getImportPath(aggFilePath, getTypeToShieldPath()),
+    namedImports: ['TypeToShield', 'ShieldStr', 'ShieldField'],
+  })
+
+  type FilePlan = {
+    filePath: string
+    code: string
+    exportList: ExportList
+    fileTag: string
+  }
+  const plans: FilePlan[] = []
+
+  for (const sf of telefuncSources) {
+    const filePath = sf.getFilePath()
+    const code = sf.getFullText()
+    let exportList: ExportList
+    try {
+      exportList = await getExportList(code, filePath)
+    } catch {
+      // Parse error — leave to per-file path so the user gets the
+      // original error message.
+      continue
+    }
+    if (exportList.length === 0) continue
+
+    // Tag is derived from the file path so identical export names
+    // across files (very common: `useFoo`, `getX`) don't collide.
+    const fileTag = makeFileTag(filePath)
+    aggSource.addImportDeclaration({
+      moduleSpecifier: getImportPath(aggFilePath, filePath).replace(/\.ts$/, ''),
+      namedImports: exportList.map((e) => ({
+        name: e.exportName,
+        alias: `${e.exportName}__${fileTag}`,
+      })),
+    })
+    for (const e of exportList) {
+      const fn = `${e.exportName}__${fileTag}`
+      addAlias(aggSource, `${fn}Shield`, `TypeToShield<typeof ${fn}>`)
+      addAlias(aggSource, `${fn}Ret`, `Awaited<ReturnType<typeof ${fn}>>`)
+      addAlias(aggSource, `${fn}Args`, `Parameters<typeof ${fn}>`)
+    }
+    plans.push({ filePath, code, exportList, fileTag })
+  }
+
+  // One walk for the whole batch. After this, no AST mutations happen
+  // until the discover loop below finishes — so all the type reads share
+  // the same TypeChecker.
+  project.resolveSourceFileDependencies()
+  assert(project.compilerOptions.get().strict === true)
+
+  const shieldsEscapedName = getShieldsEscapedName(project)
+
+  type Site = { segments: string[]; name: string; expr: string }
+  type Discovered = {
+    e: ExportList[number]
+    fn: string
+    mainShield: string | undefined
+    returnSites: Site[]
+    argumentSites: Site[]
+  }
+  const discoveredByFile: { plan: FilePlan; discovered: Discovered[] }[] = []
+  for (const plan of plans) {
+    const discovered: Discovered[] = []
+    for (const e of plan.exportList) {
+      const fn = `${e.exportName}__${plan.fileTag}`
+      const mainShield = evalAlias(aggSource, `${fn}Shield`)
+      if (mainShield === 'NON_FUNCTION_EXPORT') continue
+      const retAlias = getAlias(aggSource, `${fn}Ret`)
+      const argsAlias = getAlias(aggSource, `${fn}Args`)
+      const returnSites: Site[] = []
+      const argumentSites: Site[] = []
+      walkSites(
+        retAlias.getType(),
+        `${fn}Ret`,
+        retAlias,
+        'args',
+        (t) => `TypeToShield<${t}>`,
+        returnSites,
+        shieldsEscapedName,
+      )
+      walkSites(
+        argsAlias.getType(),
+        `${fn}Args`,
+        argsAlias,
+        'return',
+        (t) => `\`[\${ShieldStr<Awaited<ReturnType<${t}>>>}]\``,
+        argumentSites,
+        shieldsEscapedName,
+      )
+      discovered.push({ e, fn, mainShield, returnSites, argumentSites })
+    }
+    discoveredByFile.push({ plan, discovered })
+  }
+
+  // Second mutation round, shared by every file in the batch.
+  for (const { discovered } of discoveredByFile) {
+    for (const d of discovered) {
+      if (d.returnSites.length > 0) addAlias(aggSource, `${d.fn}SubRet`, subAlias(d.returnSites))
+      if (d.argumentSites.length > 0) addAlias(aggSource, `${d.fn}SubArgs`, subAlias(d.argumentSites))
+    }
+  }
+
+  const processSide = (d: Discovered, sites: Site[], aliasSuffix: string, applyFn: string, fnRef: string) => {
+    if (sites.length === 0) return null
+    const raw = evalAlias(aggSource, `${d.fn}${aliasSuffix}`)
+    if (raw === undefined) return { code: '', failed: true }
+    const values = raw.split(SHIELD_SEP)
+    assert(values.length === sites.length, `${d.fn}${aliasSuffix}: ${values.length} parts, expected ${sites.length}`)
+    const entries = formatEntries(sites, values)
+    return { code: entries ? `\n${applyFn}(${fnRef}, { ${entries} });` : '', failed: false }
+  }
+
+  for (const { plan, discovered } of discoveredByFile) {
+    let shieldCode = [
+      'import { shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
+      'const __telefunc_t = __telefunc_shield.type;',
+    ].join('\n')
+
+    for (const d of discovered) {
+      const fnRef = d.e.localName || d.e.exportName
+      const common = { project, telefuncFilePath: plan.filePath, telefunctionName: d.e.exportName }
+      const ret = processSide(d, d.returnSites, 'SubRet', '__applyReturnShields', fnRef)
+      const args = processSide(d, d.argumentSites, 'SubArgs', '__applyArgumentShields', fnRef)
+
+      if (d.mainShield !== undefined)
+        shieldCode += `\n__telefunc_shield(${fnRef}, ${d.mainShield}, { __autoGenerated: true });`
+      if (ret) shieldCode += ret.code
+      if (args) shieldCode += args.code
+
+      generatedShields.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
+      if (ret) generatedShields.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
+      if (args) generatedShields.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
+    }
+    shieldCode += '\n'
+    shieldCache.set(plan.filePath, { code: plan.code, shield: shieldCode })
+  }
+
+  // Drop the aggregate. Any later per-file fallback gets a clean slate
+  // (no leftover aliased imports referencing files that may have been
+  // edited since the batch ran).
+  aggSource.delete()
+
+  if (debug) {
+    process.stderr.write(
+      `[telefunc] batch done: tsconfig=${tsConfigFilePath} ` +
+        `cached=${shieldCache.size} elapsedMs=${Date.now() - _t0}\n`,
+    )
+  }
+}
+
+function makeFileTag(filePath: string): string {
+  return createHash('sha256').update(filePath).digest('hex').slice(0, 8)
+}
+
 async function testGenerateShield(telefuncFileCode: string): Promise<string> {
   const telefuncFilePath = path.join(__dirname_, `virtual-${genRandomId()}.telefunc.ts`)
   const { project, shieldGenSource, shieldsEscapedName } = getProject(
@@ -505,6 +778,15 @@ function getTypeToShieldPath() {
   }
   assert(typeToShieldFilePath)
   return typeToShieldFilePath
+}
+
+function getFilesystemRoot(): string {
+  if (process.platform !== 'win32') {
+    return '/'
+  }
+  const fsRoot = process.cwd().split(path.sep)[0]
+  assert(fsRoot)
+  return fsRoot
 }
 
 function assertTelefuncFilesSource(
