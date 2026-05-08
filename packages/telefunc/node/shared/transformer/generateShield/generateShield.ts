@@ -94,14 +94,13 @@ function generateShieldPerFile(
   appRootDir: string,
   exportList: ExportList,
 ): string {
-  const { project, shieldGenSource, shieldsEscapedName } = getProject(telefuncFilePath, telefuncFileCode, appRootDir)
-  return generateShieldCode({
-    project,
-    shieldGenSource,
-    telefuncFilePath,
-    exportList,
-    shieldsEscapedName,
-  })
+  const project = ensureProjectHasFile(telefuncFilePath, telefuncFileCode, appRootDir)
+  const shields = generateShieldsForFiles(project, [
+    { filePath: telefuncFilePath, code: telefuncFileCode, exportList },
+  ])
+  const shield = shields.get(telefuncFilePath)
+  assert(shield !== undefined)
+  return shield
 }
 
 function ensureProject(tsConfigFilePath: string | null): Project {
@@ -148,31 +147,21 @@ function ensureProject(tsConfigFilePath: string | null): Project {
   return project
 }
 
-function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootDir: string, isTest?: true) {
+function ensureProjectHasFile(
+  telefuncFilePath: string,
+  telefuncFileCode: string,
+  appRootDir: string,
+  isTest?: true,
+): Project & { tsConfigFilePath: null | string } {
   const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
-  const typeToShieldFilePath = getTypeToShieldPath()
 
   const project = ensureProject(tsConfigFilePath)
   objectAssign(project, { tsConfigFilePath })
 
-  if (!tsConfigFilePath) {
-    project.createSourceFile(
-      telefuncFilePath,
-      telefuncFileCode,
-      // We need `overwrite` because `telefuncFilePath` already exists on the filesystem
-      { overwrite: true },
-    )
+  if (!tsConfigFilePath && !project.getSourceFile(telefuncFilePath)) {
+    // We need `overwrite` because `telefuncFilePath` already exists on the filesystem
+    project.createSourceFile(telefuncFilePath, telefuncFileCode, { overwrite: true })
   }
-
-  const shieldGenFilePath = path.join(
-    path.dirname(telefuncFilePath),
-    `__telefunc_shieldGen_${path.basename(telefuncFilePath)}`,
-  )
-  const shieldGenSource = project.createSourceFile(shieldGenFilePath, undefined, { overwrite: true })
-  shieldGenSource.addImportDeclaration({
-    moduleSpecifier: getImportPath(shieldGenFilePath, typeToShieldFilePath),
-    namedImports: ['TypeToShield', 'ShieldStr', 'ShieldField'],
-  })
 
   const telefuncFileSource = project.getSourceFile(telefuncFilePath)
   assertTelefuncFilesSource(telefuncFileSource, { project, telefuncFilePath, tsConfigFilePath, appRootDir })
@@ -182,9 +171,7 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
     telefuncFileSource.replaceWithText(telefuncFileCode)
   }
 
-  const shieldsEscapedName = getShieldsEscapedName(project)
-
-  return { project, shieldGenSource, shieldsEscapedName }
+  return project
 }
 
 /** Escaped name of the `[TELEFUNC_SHIELDS]` symbol key, read off `_TelefuncShieldsKeyProbe`. */
@@ -200,119 +187,158 @@ function getShieldsEscapedName(project: Project): string {
   return probeProp.getEscapedName()
 }
 
-function generateShieldCode({
-  project,
-  shieldGenSource,
-  telefuncFilePath,
-  exportList,
-  shieldsEscapedName,
-}: {
-  project: Project & { tsConfigFilePath: null | string }
-  shieldGenSource: SourceFile
-  telefuncFilePath: string
-  // All exports of `.telefunc.js` files must be functions, thus we generate a shield() for each export.
-  // If an export isn't a function then the error message is a bit ugly: https://github.com/telefunc/telefunc/issues/142
-  exportList: ExportList
-  shieldsEscapedName: string
-}): string {
-  shieldGenSource.addImportDeclaration({
-    moduleSpecifier: getTelefuncFileImportPath(telefuncFilePath),
-    namedImports: exportList.map((e) => e.exportName),
+type ShieldFileInput = { filePath: string; code: string; exportList: ExportList }
+
+// Pure-ish primitive: given a project with the listed files already loaded
+// and an explicit (filePath, code, exportList) for each, generate shield
+// code for every file in one pass that shares a single TypeChecker.
+//
+// Both the per-tsconfig batch and the per-file fallback flow through here;
+// callers decide *which* files to process and pass a precomputed exportList
+// so parse-error handling is the caller's policy choice.
+//
+// Sub-shield aliases depend on the first round's reads, so they are added in
+// a second round for every file at once: two checkers per call, not per file.
+function generateShieldsForFiles(
+  project: Project & { tsConfigFilePath: null | string },
+  files: ShieldFileInput[],
+): Map<string, string> {
+  // Use a unique aggregate filename per call so concurrent invocations on
+  // the same project (e.g. parallel per-file fallbacks) don't collide.
+  const aggFilePath = path.join(getFilesystemRoot(), `__telefunc_shieldGen_${genRandomId()}.ts`)
+  const aggSource = project.createSourceFile(aggFilePath, undefined, { overwrite: true })
+
+  aggSource.addImportDeclaration({
+    moduleSpecifier: getImportPath(aggFilePath, getTypeToShieldPath()),
+    namedImports: ['TypeToShield', 'ShieldStr', 'ShieldField'],
   })
 
-  // Aliases are batched so reads below amortize into a single typecheck — any `addTypeAlias`
-  // invalidates ts-morph's cache. `@ts-ignore` silences TS6196 on these internal aliases (issue #229).
-  for (const e of exportList) {
-    addAlias(shieldGenSource, `${e.exportName}Shield`, `TypeToShield<typeof ${e.exportName}>`)
-    addAlias(shieldGenSource, `${e.exportName}Ret`, `Awaited<ReturnType<typeof ${e.exportName}>>`)
-    addAlias(shieldGenSource, `${e.exportName}Args`, `Parameters<typeof ${e.exportName}>`)
+  type Plan = { filePath: string; exportList: ExportList; fileTag: string }
+  const plans: Plan[] = []
+
+  for (const { filePath, exportList } of files) {
+    if (exportList.length === 0) continue
+    // Tag is derived from the file path so identical export names
+    // across files (very common: `useFoo`, `getX`) don't collide.
+    const fileTag = makeFileTag(filePath)
+    aggSource.addImportDeclaration({
+      moduleSpecifier: getImportPath(aggFilePath, filePath).replace(/\.ts$/, ''),
+      namedImports: exportList.map((e) => ({
+        name: e.exportName,
+        alias: `${e.exportName}__${fileTag}`,
+      })),
+    })
+    for (const e of exportList) {
+      const fn = `${e.exportName}__${fileTag}`
+      addAlias(aggSource, `${fn}Shield`, `TypeToShield<typeof ${fn}>`)
+      addAlias(aggSource, `${fn}Ret`, `Awaited<ReturnType<typeof ${fn}>>`)
+      addAlias(aggSource, `${fn}Args`, `Parameters<typeof ${fn}>`)
+    }
+    plans.push({ filePath, exportList, fileTag })
   }
 
+  // One walk for the whole batch. After this, no AST mutations happen
+  // until the discover loop below finishes — so all the type reads share
+  // the same TypeChecker.
   project.resolveSourceFileDependencies()
   assert(project.compilerOptions.get().strict === true)
+
+  const shieldsEscapedName = getShieldsEscapedName(project)
 
   // Discover. Every kind (main / return / args) is walked independently — a failure on one has
   // no bearing on the others. Each ends up as its own record downstream.
   type Site = { segments: string[]; name: string; expr: string }
   type Discovered = {
     e: ExportList[number]
+    fn: string
     mainShield: string | undefined
     returnSites: Site[]
     argumentSites: Site[]
   }
-  const discovered: Discovered[] = []
-  for (const e of exportList) {
-    const mainShield = evalAlias(shieldGenSource, `${e.exportName}Shield`)
-    if (mainShield === 'NON_FUNCTION_EXPORT') continue
-    const retAlias = getAlias(shieldGenSource, `${e.exportName}Ret`)
-    const argsAlias = getAlias(shieldGenSource, `${e.exportName}Args`)
-    const returnSites: Site[] = []
-    const argumentSites: Site[] = []
-    walkSites(
-      retAlias.getType(),
-      `${e.exportName}Ret`,
-      retAlias,
-      'args',
-      (t) => `TypeToShield<${t}>`,
-      returnSites,
-      shieldsEscapedName,
-    )
-    // The emitted shields always use array form (wrapped in `[...]`) so the runtime
-    // `verifyOuter` only has to handle one shape.
-    walkSites(
-      argsAlias.getType(),
-      `${e.exportName}Args`,
-      argsAlias,
-      'return',
-      (t) => `\`[\${ShieldStr<Awaited<ReturnType<${t}>>>}]\``,
-      argumentSites,
-      shieldsEscapedName,
-    )
-    discovered.push({ e, mainShield, returnSites, argumentSites })
+  const discoveredByFilePath = new Map<string, Discovered[]>()
+  for (const { filePath, exportList, fileTag } of plans) {
+    const discovered: Discovered[] = []
+    for (const e of exportList) {
+      const fn = `${e.exportName}__${fileTag}`
+      const mainShield = evalAlias(aggSource, `${fn}Shield`)
+      if (mainShield === 'NON_FUNCTION_EXPORT') continue
+      const retAlias = getAlias(aggSource, `${fn}Ret`)
+      const argsAlias = getAlias(aggSource, `${fn}Args`)
+      const returnSites: Site[] = []
+      const argumentSites: Site[] = []
+      walkSites(
+        retAlias.getType(),
+        `${fn}Ret`,
+        retAlias,
+        'args',
+        (t) => `TypeToShield<${t}>`,
+        returnSites,
+        shieldsEscapedName,
+      )
+      // The emitted shields always use array form (wrapped in `[...]`) so the runtime
+      // `verifyOuter` only has to handle one shape.
+      walkSites(
+        argsAlias.getType(),
+        `${fn}Args`,
+        argsAlias,
+        'return',
+        (t) => `\`[\${ShieldStr<Awaited<ReturnType<${t}>>>}]\``,
+        argumentSites,
+        shieldsEscapedName,
+      )
+      discovered.push({ e, fn, mainShield, returnSites, argumentSites })
+    }
+    discoveredByFilePath.set(filePath, discovered)
   }
 
   // Combined-literal alias per side. Each side resolves independently of the others (and of the
   // main shield) — no implicit failure chain.
-  for (const d of discovered) {
-    if (d.returnSites.length > 0) addAlias(shieldGenSource, `${d.e.exportName}SubRet`, subAlias(d.returnSites))
-    if (d.argumentSites.length > 0) addAlias(shieldGenSource, `${d.e.exportName}SubArgs`, subAlias(d.argumentSites))
+  for (const discovered of discoveredByFilePath.values()) {
+    for (const d of discovered) {
+      if (d.returnSites.length > 0) addAlias(aggSource, `${d.fn}SubRet`, subAlias(d.returnSites))
+      if (d.argumentSites.length > 0) addAlias(aggSource, `${d.fn}SubArgs`, subAlias(d.argumentSites))
+    }
   }
 
-  let shieldCode = [
-    'import { shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
-    'const __telefunc_t = __telefunc_shield.type;',
-  ].join('\n')
-
-  const processSide = (d: Discovered, sites: Site[], aliasSuffix: string, applyFn: string) => {
+  const processSide = (d: Discovered, sites: Site[], aliasSuffix: string, applyFn: string, fnRef: string) => {
     if (sites.length === 0) return null
-    const raw = evalAlias(shieldGenSource, `${d.e.exportName}${aliasSuffix}`)
+    const raw = evalAlias(aggSource, `${d.fn}${aliasSuffix}`)
     if (raw === undefined) return { code: '', failed: true }
     const values = raw.split(SHIELD_SEP)
-    assert(
-      values.length === sites.length,
-      `${d.e.exportName}${aliasSuffix}: ${values.length} parts, expected ${sites.length}`,
-    )
+    assert(values.length === sites.length, `${d.fn}${aliasSuffix}: ${values.length} parts, expected ${sites.length}`)
     const entries = formatEntries(sites, values)
-    return { code: entries ? `\n${applyFn}(${d.e.localName}, { ${entries} });` : '', failed: false }
+    return { code: entries ? `\n${applyFn}(${fnRef}, { ${entries} });` : '', failed: false }
   }
 
-  for (const d of discovered) {
-    const common = { project, telefuncFilePath, telefunctionName: d.e.exportName }
-    const ret = processSide(d, d.returnSites, 'SubRet', '__applyReturnShields')
-    const args = processSide(d, d.argumentSites, 'SubArgs', '__applyArgumentShields')
+  const result = new Map<string, string>()
 
-    if (d.mainShield !== undefined)
-      shieldCode += `\n__telefunc_shield(${d.e.localName}, ${d.mainShield}, { __autoGenerated: true });`
-    if (ret) shieldCode += ret.code
-    if (args) shieldCode += args.code
+  for (const { filePath } of files) {
+    let shieldCode = [
+      'import { shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
+      'const __telefunc_t = __telefunc_shield.type;',
+    ].join('\n')
 
-    generatedShields.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
-    if (ret) generatedShields.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
-    if (args) generatedShields.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
+    for (const d of discoveredByFilePath.get(filePath) ?? []) {
+      const fnRef = d.e.localName || d.e.exportName
+      const common = { project, telefuncFilePath: filePath, telefunctionName: d.e.exportName }
+      const ret = processSide(d, d.returnSites, 'SubRet', '__applyReturnShields', fnRef)
+      const args = processSide(d, d.argumentSites, 'SubArgs', '__applyArgumentShields', fnRef)
+
+      if (d.mainShield !== undefined)
+        shieldCode += `\n__telefunc_shield(${fnRef}, ${d.mainShield}, { __autoGenerated: true });`
+      if (ret) shieldCode += ret.code
+      if (args) shieldCode += args.code
+
+      generatedShields.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
+      if (ret) generatedShields.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
+      if (args) generatedShields.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
+    }
+    shieldCode += '\n'
+    result.set(filePath, shieldCode)
   }
 
-  shieldGenSource.delete()
-  return shieldCode + '\n'
+  aggSource.delete()
+  return result
 }
 
 /** Combined template-literal alias body for one side's sites — values come back via `split(SHIELD_SEP)`. */
@@ -414,46 +440,22 @@ function formatEntries(
   return Array.from(byKey, ([key, entries]) => `${JSON.stringify(key)}: { ${entries.join(', ')} }`).join(', ')
 }
 
-// Generate shields for every telefunc file already loaded by this
-// tsconfig's ts-morph Project, in one pass, sharing one TypeChecker.
-// The per-file path mutates the Project per call, which forces TypeScript
-// to rebuild the TypeChecker each time (~1.3s/file on a 456-file app);
-// batching aliased imports + type aliases into one aggregate source means
-// the checker is built once and warms up across files.
-// Sub-shield aliases are added in a second round for every file at once,
-// so a batch builds two checkers regardless of file count.
+// Per-tsconfig batch policy: discover every `.telefunc.ts` already loaded
+// into the project (tsconfig's `include` is the authority), pre-validate
+// each one (exportList computed here so parse errors fall through to the
+// per-file path with the original error), then call the primitive once.
 async function runBatchForTsConfig(tsConfigFilePath: string): Promise<void> {
   const debug = process.env.TELEFUNC_SHIELD_DEBUG
   const _t0 = Date.now()
-  const project = ensureProject(tsConfigFilePath) as Project & { tsConfigFilePath: null | string }
+  const project = ensureProject(tsConfigFilePath)
   objectAssign(project, { tsConfigFilePath })
 
   const telefuncSources = project
     .getSourceFiles()
     .filter((sf) => sf.getFilePath().endsWith('.telefunc.ts'))
   if (telefuncSources.length === 0) return
-  if (debug) {
-    process.stderr.write(
-      `[telefunc] batch start: tsconfig=${tsConfigFilePath} telefuncFiles=${telefuncSources.length}\n`,
-    )
-  }
 
-  const aggFilePath = path.join(getFilesystemRoot(), '__telefunc_shieldGen_BATCH.ts')
-  const aggSource = project.createSourceFile(aggFilePath, undefined, { overwrite: true })
-
-  aggSource.addImportDeclaration({
-    moduleSpecifier: getImportPath(aggFilePath, getTypeToShieldPath()),
-    namedImports: ['TypeToShield', 'ShieldStr', 'ShieldField'],
-  })
-
-  type FilePlan = {
-    filePath: string
-    code: string
-    exportList: ExportList
-    fileTag: string
-  }
-  const plans: FilePlan[] = []
-
+  const inputs: ShieldFileInput[] = []
   for (const sf of telefuncSources) {
     const filePath = sf.getFilePath()
     const code = sf.getFullText()
@@ -461,128 +463,24 @@ async function runBatchForTsConfig(tsConfigFilePath: string): Promise<void> {
     try {
       exportList = await getExportList(code, filePath)
     } catch {
-      // Parse error — leave to per-file path so the user gets the
-      // original error message.
+      // Skip — per-file path will re-raise the original error for the user.
       continue
     }
-    if (exportList.length === 0) continue
+    inputs.push({ filePath, code, exportList })
+  }
+  if (inputs.length === 0) return
 
-    // Tag is derived from the file path so identical export names
-    // across files (very common: `useFoo`, `getX`) don't collide.
-    const fileTag = makeFileTag(filePath)
-    aggSource.addImportDeclaration({
-      moduleSpecifier: getImportPath(aggFilePath, filePath).replace(/\.ts$/, ''),
-      namedImports: exportList.map((e) => ({
-        name: e.exportName,
-        alias: `${e.exportName}__${fileTag}`,
-      })),
-    })
-    for (const e of exportList) {
-      const fn = `${e.exportName}__${fileTag}`
-      addAlias(aggSource, `${fn}Shield`, `TypeToShield<typeof ${fn}>`)
-      addAlias(aggSource, `${fn}Ret`, `Awaited<ReturnType<typeof ${fn}>>`)
-      addAlias(aggSource, `${fn}Args`, `Parameters<typeof ${fn}>`)
-    }
-    plans.push({ filePath, code, exportList, fileTag })
+  if (debug) {
+    process.stderr.write(
+      `[telefunc] batch start: tsconfig=${tsConfigFilePath} telefuncFiles=${inputs.length}\n`,
+    )
   }
 
-  // One walk for the whole batch. After this, no AST mutations happen
-  // until the discover loop below finishes — so all the type reads share
-  // the same TypeChecker.
-  project.resolveSourceFileDependencies()
-  assert(project.compilerOptions.get().strict === true)
-
-  const shieldsEscapedName = getShieldsEscapedName(project)
-
-  type Site = { segments: string[]; name: string; expr: string }
-  type Discovered = {
-    e: ExportList[number]
-    fn: string
-    mainShield: string | undefined
-    returnSites: Site[]
-    argumentSites: Site[]
+  const shields = generateShieldsForFiles(project as Project & { tsConfigFilePath: null | string }, inputs)
+  for (const { filePath, code } of inputs) {
+    const shield = shields.get(filePath)
+    if (shield !== undefined) shieldCache.set(filePath, { code, shield })
   }
-  const discoveredByFile: { plan: FilePlan; discovered: Discovered[] }[] = []
-  for (const plan of plans) {
-    const discovered: Discovered[] = []
-    for (const e of plan.exportList) {
-      const fn = `${e.exportName}__${plan.fileTag}`
-      const mainShield = evalAlias(aggSource, `${fn}Shield`)
-      if (mainShield === 'NON_FUNCTION_EXPORT') continue
-      const retAlias = getAlias(aggSource, `${fn}Ret`)
-      const argsAlias = getAlias(aggSource, `${fn}Args`)
-      const returnSites: Site[] = []
-      const argumentSites: Site[] = []
-      walkSites(
-        retAlias.getType(),
-        `${fn}Ret`,
-        retAlias,
-        'args',
-        (t) => `TypeToShield<${t}>`,
-        returnSites,
-        shieldsEscapedName,
-      )
-      walkSites(
-        argsAlias.getType(),
-        `${fn}Args`,
-        argsAlias,
-        'return',
-        (t) => `\`[\${ShieldStr<Awaited<ReturnType<${t}>>>}]\``,
-        argumentSites,
-        shieldsEscapedName,
-      )
-      discovered.push({ e, fn, mainShield, returnSites, argumentSites })
-    }
-    discoveredByFile.push({ plan, discovered })
-  }
-
-  // Second mutation round, shared by every file in the batch.
-  for (const { discovered } of discoveredByFile) {
-    for (const d of discovered) {
-      if (d.returnSites.length > 0) addAlias(aggSource, `${d.fn}SubRet`, subAlias(d.returnSites))
-      if (d.argumentSites.length > 0) addAlias(aggSource, `${d.fn}SubArgs`, subAlias(d.argumentSites))
-    }
-  }
-
-  const processSide = (d: Discovered, sites: Site[], aliasSuffix: string, applyFn: string, fnRef: string) => {
-    if (sites.length === 0) return null
-    const raw = evalAlias(aggSource, `${d.fn}${aliasSuffix}`)
-    if (raw === undefined) return { code: '', failed: true }
-    const values = raw.split(SHIELD_SEP)
-    assert(values.length === sites.length, `${d.fn}${aliasSuffix}: ${values.length} parts, expected ${sites.length}`)
-    const entries = formatEntries(sites, values)
-    return { code: entries ? `\n${applyFn}(${fnRef}, { ${entries} });` : '', failed: false }
-  }
-
-  for (const { plan, discovered } of discoveredByFile) {
-    let shieldCode = [
-      'import { shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
-      'const __telefunc_t = __telefunc_shield.type;',
-    ].join('\n')
-
-    for (const d of discovered) {
-      const fnRef = d.e.localName || d.e.exportName
-      const common = { project, telefuncFilePath: plan.filePath, telefunctionName: d.e.exportName }
-      const ret = processSide(d, d.returnSites, 'SubRet', '__applyReturnShields', fnRef)
-      const args = processSide(d, d.argumentSites, 'SubArgs', '__applyArgumentShields', fnRef)
-
-      if (d.mainShield !== undefined)
-        shieldCode += `\n__telefunc_shield(${fnRef}, ${d.mainShield}, { __autoGenerated: true });`
-      if (ret) shieldCode += ret.code
-      if (args) shieldCode += args.code
-
-      generatedShields.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
-      if (ret) generatedShields.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
-      if (args) generatedShields.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
-    }
-    shieldCode += '\n'
-    shieldCache.set(plan.filePath, { code: plan.code, shield: shieldCode })
-  }
-
-  // Drop the aggregate. Any later per-file fallback gets a clean slate
-  // (no leftover aliased imports referencing files that may have been
-  // edited since the batch ran).
-  aggSource.delete()
 
   if (debug) {
     process.stderr.write(
@@ -598,32 +496,18 @@ function makeFileTag(filePath: string): string {
 
 async function testGenerateShield(telefuncFileCode: string): Promise<string> {
   const telefuncFilePath = path.join(__dirname_, `virtual-${genRandomId()}.telefunc.ts`)
-  const { project, shieldGenSource, shieldsEscapedName } = getProject(
-    telefuncFilePath,
-    telefuncFileCode,
-    '/fake-user-root-dir/',
-    true,
-  )
-  objectAssign(project, { tsConfigFilePath: null })
+  const project = ensureProjectHasFile(telefuncFilePath, telefuncFileCode, '/fake-user-root-dir/', true)
   const exportList = await getExportList(telefuncFileCode, telefuncFilePath)
-  const shieldCode = generateShieldCode({
-    project,
-    shieldGenSource,
-    telefuncFilePath,
-    exportList,
-    shieldsEscapedName,
-  })
-  return shieldCode
+  const shields = generateShieldsForFiles(project, [
+    { filePath: telefuncFilePath, code: telefuncFileCode, exportList },
+  ])
+  const shield = shields.get(telefuncFilePath)
+  assert(shield !== undefined)
+  return shield
 }
 
 function getImportPath(importer: string, importedFile: string) {
   let importPath = path.relative(path.dirname(importer), importedFile)
-  importPath = toImport(importPath)
-  return importPath
-}
-
-function getTelefuncFileImportPath(telefuncFilePath: string) {
-  let importPath = path.basename(telefuncFilePath)
   importPath = toImport(importPath)
   return importPath
 }
