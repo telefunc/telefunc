@@ -29,7 +29,6 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
-import { holdUploadResponse } from '../../../workarounds/denoUploadResponseHold.js'
 
 type RunContext = {
   request: Request
@@ -214,10 +213,7 @@ async function readBody(
       return { isMalformedRequest: true }
     }
     const reader = new UploadBodyReader(source)
-    // On Deno, the hold keeps the response open until the upload is over (workarounds/denoUploadResponseHold.ts).
-    const hold = holdUploadResponse(request, runContext.clientGone, reader.restRead)
-    runContext.requestContext.responseHold = hold
-    const clientGone = hold?.clientGone ?? runContext.clientGone
+    const { clientGone } = runContext
     const leftByClient = () => reader.leftByClient(clientGone.reason)
     if (clientGone.aborted) leftByClient()
     else clientGone.addEventListener('abort', leftByClient, { once: true })

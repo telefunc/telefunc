@@ -21,7 +21,6 @@ class UploadBodyReader {
   private holder: FileRead | null = null
   /** Wakes waiting pulls when the position is released or an earlier file closes, cancels, or unlocks. */
   private positionChanged: Deferred<void> | null = null
-  private readonly drainEnd = createDeferred<void>()
 
   constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable) {
     this.frames = new FrameReader(source)
@@ -39,11 +38,6 @@ class UploadBodyReader {
     return this.frames.truncation()
   }
 
-  /** Settles once the drain stops, however it does: at the body's end, at its client's leaving, or at a failed read. */
-  get restRead(): Promise<void> {
-    return this.drainEnd.promise
-  }
-
   letGo(): void {
     this.frames.letGo()
     this.failOpenFiles()
@@ -54,14 +48,10 @@ class UploadBodyReader {
     if (this.frames.truncation().by !== 'body') this.failOpenFiles()
   }
 
-  async discardRest(by: 'client' | 'server'): Promise<void> {
+  discardRest(by: 'client' | 'server'): Promise<void> {
     const draining = this.frames.discardRest(by)
     this.failOpenFiles()
-    try {
-      await draining
-    } finally {
-      this.drainEnd.resolve()
-    }
+    return draining
   }
 
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */

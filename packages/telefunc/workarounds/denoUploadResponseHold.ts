@@ -1,42 +1,97 @@
-// Work around two Deno.serve behaviors when the response finishes while the upload is still open.
-// A streamed response can stall pending and later reads of the upload at EOF, so defer closing its stream until the
-// upload ends. A text response can carry channels the client needs to attach before reading from the upload.
-// In legacy abort mode, Deno can abort request.signal on a successful response. Ignore that signal once the upload
-// ends or a text response is sent. A failed body read can still report a disconnect.
 // TODO: remove once Deno ships https://github.com/denoland/deno/pull/35733 and Telefunc drops legacy abort mode (signal unhook).
 // TODO: remove once Deno ships a fix for https://github.com/denoland/deno/issues/36966 (held body).
 export { holdUploadResponse }
 
+import type { runTelefunc } from '../node/server/runTelefunc.js'
+import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
 
-/** On Deno, where `clientGone` is the request's own signal: the hold of its response until the upload's read-off
- *  settles (`restRead`) or its client left. Elsewhere, no hold: `clientGone` itself stays valid after the response, as a
- *  Node adapter's socket signal does, under Deno's `node:http` too. */
-function holdUploadResponse(request: Request, clientGone: AbortSignal, restRead: Promise<void>) {
-  if (!hasProp(globalThis, 'Deno', 'object') || clientGone !== request.signal) return null
+type RequestInput = Parameters<typeof runTelefunc>[0]
+type ResponseParts = Awaited<ReturnType<typeof runTelefunc>>
+type Bytes = Uint8Array<ArrayBuffer>
+
+function holdUploadResponse(input: RequestInput, run: typeof runTelefunc): Promise<ResponseParts> {
+  if (!hasProp(globalThis, 'Deno', 'object') || input.readable) return run(input)
+  const { request, clientGone } = input
+  if (clientGone !== request.signal || request.headers.get('x-telefunc-request') !== 'bin') return run(input)
+  if (request.method !== 'POST' && request.method !== 'post') return run(input)
+  const source = request.body
+  if (!source || source.locked) return run(input)
+  return runWithUploadHold(input, source, run)
+}
+
+async function runWithUploadHold(
+  input: RequestInput,
+  source: ReadableStream<Bytes>,
+  run: typeof runTelefunc,
+): Promise<ResponseParts> {
+  const { clientGone } = input
   const gone = new AbortController()
-  const abort = () => gone.abort(clientGone.reason)
+  const over = createDeferred<void>()
   const unwatch = () => clientGone.removeEventListener('abort', abort)
+  const upload = observeUpload(source, () => {
+    unwatch()
+    over.resolve()
+  })
+  function abort() {
+    gone.abort(clientGone.reason)
+    upload.release()
+  }
   if (clientGone.aborted) abort()
   else clientGone.addEventListener('abort', abort, { once: true })
-  const over = Promise.race([restRead, aborted(gone.signal)])
-  // Started before any held body waits on `over`, so the signal stops counting before the response ends.
-  void unwatchOnceOver(over, unwatch)
-  return {
-    clientGone: gone.signal,
-    heldBody: (body: ReadableStream<Uint8Array<ArrayBuffer>>) =>
-      body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({ flush: () => over })),
-    answeredAsString: unwatch,
+
+  try {
+    const init = { body: upload.body, duplex: 'half' as const }
+    const request = new Request(input.request, init)
+    const response = await run({ ...input, request, clientGone: gone.signal })
+    // A refused upload can be left unread or released after its metadata length.
+    if (!request.body?.locked) upload.release()
+    if (response.body instanceof ReadableStream) {
+      // Closing the response before the upload ends can stall further reads on Deno.
+      return { ...response, body: response.body.pipeThrough(new TransformStream({ flush: () => over.promise })) }
+    }
+    // A text reply lets clients attach channels while the upload is still open.
+    unwatch()
+    return response
+  } catch (error) {
+    upload.release()
+    throw error
   }
 }
 
-async function unwatchOnceOver(over: Promise<void>, unwatch: () => void): Promise<void> {
-  await over
-  unwatch()
-}
-
-/** Settles once `signal` aborts. */
-function aborted(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+function observeUpload(source: ReadableStream<Bytes>, onEnd: () => void) {
+  let reader: ReadableStreamDefaultReader<Bytes> | undefined
+  const release = () => {
+    reader?.releaseLock()
+    reader = undefined
+    onEnd()
+  }
+  const body = new ReadableStream<Bytes>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await (reader ??= source.getReader()).read()
+          if (!done) {
+            controller.enqueue(value)
+            return
+          }
+          release()
+          controller.close()
+        } catch (error) {
+          release()
+          throw error
+        }
+      },
+      async cancel(reason) {
+        try {
+          if (reader) await reader.cancel(reason)
+          else await source.cancel(reason)
+        } finally {
+          release()
+        }
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  return { body, release }
 }

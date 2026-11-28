@@ -1,6 +1,6 @@
 export { serve, serveNode, telefunc }
 
-import { runTelefunc, HttpResponse } from './runTelefunc.js'
+import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
+import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 
 type HttpRequestResolved = {
   request: Request
@@ -69,7 +70,7 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
   const httpRequestResolved = await resolveHttpRequest(httpRequest, response)
   let releaseClientGone = true
   try {
-    const httpResponse = await runTelefunc(httpRequestResolved)
+    const httpResponse = createHttpResponse(await holdUploadResponse(httpRequestResolved, runTelefunc))
     // A 2xx call can return a channel/stream that keeps reading its upload after answering.
     if (httpResponse.statusCode < 400) releaseClientGone = false
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).

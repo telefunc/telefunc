@@ -13,8 +13,7 @@ const forbiddenImports = [
   [/^wire-protocol\/wire\//, /^utils\/nodeReadableToWebRequest\.ts$/],
   [/^wire-protocol\/values\//, /^node\/server\/serverConfig\.ts$/],
   [/^wire-protocol\/broadcast\//, /^(wire-protocol\/channel\/server|node\/server)\//],
-  [/^node\/server\/(context\/|runTelefunc\.ts$)/, /^workarounds\//],
-  [/^node\/server\/runTelefunc\//, /^workarounds\/(?!denoUploadResponseHold\.ts$)/],
+  [/^node\/server\/(context\/|runTelefunc(\.ts$|\/))/, /^workarounds\//],
   [
     /^node\/server\/runTelefunc\/carryChannel\.ts$/,
     /^wire-protocol\/(adapter\/|channel\/server\/ServerBroadcast\.ts$)/,

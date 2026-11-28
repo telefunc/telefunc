@@ -38,11 +38,6 @@ type RequestContext = {
   onClose: (cb: () => void) => void
   /** Releases the call's own hold once it has answered. */
   markComplete: () => void
-  /** Lets an adapter hold the response open while it still needs the request to finish. */
-  responseHold: {
-    heldBody: (body: ReadableStream<Uint8Array<ArrayBuffer>>) => ReadableStream<Uint8Array<ArrayBuffer>>
-    answeredAsString: () => void
-  } | null
   /** Take a hold (a channel, a stream pump, an inline body) and return its one-shot release.
    *  onClose callbacks fire once no hold is left. */
   trackPending: () => () => void
@@ -131,7 +126,6 @@ function createRequestContext(request: Request): RequestContext {
       closeCallbacks.push(cb)
     },
     markComplete: releaseCall,
-    responseHold: null,
     trackPending() {
       watchClient()
       pendingCount++

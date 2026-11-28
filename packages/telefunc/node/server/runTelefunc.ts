@@ -1,4 +1,4 @@
-export { runTelefunc }
+export { createHttpResponse, runTelefunc }
 export type { HttpResponse }
 
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
@@ -85,19 +85,13 @@ type HttpResponseParts = {
   err?: unknown
 }
 
-/** A Deno upload may outlive its response. Keep actual response streams open until their uploads end. */
-function createHttpResponse(
-  { statusCode, contentType, headers, body: responseBody, err }: HttpResponseParts,
-  hold: RequestContext['responseHold'],
-): HttpResponse {
-  const sent = (): ResponseBody => {
-    if (typeof responseBody === 'string') {
-      // The client needs the complete text response to attach channels that may still read the upload.
-      hold?.answeredAsString()
-      return responseBody
-    }
-    return hold === null ? responseBody : hold.heldBody(getStreamReadableWeb(responseBody))
-  }
+function createHttpResponse({
+  statusCode,
+  contentType,
+  headers,
+  body: responseBody,
+  err,
+}: HttpResponseParts): HttpResponse {
   return {
     statusCode,
     headers: [...headers, ['Content-Type', contentType]],
@@ -122,25 +116,24 @@ function createHttpResponse(
         typeof responseBody === 'string',
         "httpResponse.body can't be used for streaming responses. Use httpResponse.pipe() or httpResponse.getReadableWebStream() instead.",
       )
-      hold?.answeredAsString()
       return responseBody
     },
     pipe(writable: StreamWritableWeb | StreamWritableNode): Promise<void> {
-      if (isStreamWritableWeb(writable)) return pipeToStreamWritableWeb(sent(), writable)
-      if (isStreamWritableNode(writable)) return pipeToStreamWritableNode(sent(), writable)
+      if (isStreamWritableWeb(writable)) return pipeToStreamWritableWeb(responseBody, writable)
+      if (isStreamWritableNode(writable)) return pipeToStreamWritableNode(responseBody, writable)
       assertUsage(
         false,
         "The argument `writable` passed to `httpResponse.pipe(writable)` doesn't seem to be a Web WritableStream nor a Node.js Writable.",
       )
     },
     getReadableWebStream() {
-      return getStreamReadableWeb(sent())
+      return getStreamReadableWeb(responseBody)
     },
     getReadableNodeStream() {
-      return getStreamReadableNode(sent())
+      return getStreamReadableNode(responseBody)
     },
     async getBody() {
-      const body = sent()
+      const body = responseBody
       if (typeof body === 'string') return body
       const decoder = new TextDecoder()
       let text = ''
@@ -268,7 +261,7 @@ const malformedRequest = {
   headers: [] as [string, string][],
 } as const
 
-async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponse> {
+async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
   // pipe/get helpers, `getStreamReadableNode`) can read it synchronously.
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
@@ -287,7 +280,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return createHttpResponse(response, requestContext.responseHold)
+  return response
 }
 
 async function runTelefunc_(
