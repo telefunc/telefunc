@@ -1,15 +1,18 @@
 export { UploadBodyReader }
 
+import type { Readable } from 'node:stream'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
-import { FrameReader, StreamTruncatedError } from '../../../wire/FrameReader.js'
+import { FrameReader, type StreamTruncatedError } from '../../../wire/FrameReader.js'
 import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
 
 /** Reads a framed metadata envelope followed by files in their declared order. */
-class UploadBodyReader extends FrameReader {
+class UploadBodyReader {
+  private readonly frames: FrameReader
   private readonly fileSizes = new Map<number, number>()
   /** Files with a stream, including cancelled files whose bytes a later pull still has to skip. */
   private readonly files = new Map<number, FileRead>()
+  private filesClosed = false
   /** The position: the file the next byte of the body belongs to, and its bytes not yet read (unset until it is first
    *  read or passed). */
   private next = 0
@@ -20,24 +23,45 @@ class UploadBodyReader extends FrameReader {
   private positionChanged: Deferred<void> | null = null
   private readonly drainEnd = createDeferred<void>()
 
+  constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable) {
+    this.frames = new FrameReader(source)
+  }
+
+  set onEnd(callback: (() => void) | undefined) {
+    this.frames.onEnd = callback
+  }
+
+  readFrame(maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
+    return this.frames.readFrame(maxBytes)
+  }
+
+  truncation(): StreamTruncatedError {
+    return this.frames.truncation()
+  }
+
   /** Settles once the drain stops, however it does: at the body's end, at its client's leaving, or at a failed read. */
   get restRead(): Promise<void> {
     return this.drainEnd.promise
   }
 
-  override letGo(): void {
-    super.letGo()
-    this.endFiles('server')
+  letGo(): void {
+    this.frames.letGo()
+    this.failOpenFiles()
   }
 
-  override leftByClient(reason: unknown): void {
-    super.leftByClient(reason)
-    if (this.stop?.why !== 'ended') this.endFiles('client')
+  leftByClient(reason: unknown): void {
+    this.frames.leftByClient(reason)
+    if (this.frames.truncation().by !== 'body') this.failOpenFiles()
   }
 
-  override discardRest(by: 'client' | 'server'): Promise<void> {
-    this.endFiles(by)
-    return super.discardRest(by, this.drainEnd.resolve)
+  async discardRest(by: 'client' | 'server'): Promise<void> {
+    const draining = this.frames.discardRest(by)
+    this.failOpenFiles()
+    try {
+      await draining
+    } finally {
+      this.drainEnd.resolve()
+    }
   }
 
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */
@@ -49,8 +73,8 @@ class UploadBodyReader extends FrameReader {
   /** A later pull waits for a locked earlier file. It discards earlier files without a reader. */
   private fileStream(index: number): ReadableStream<Uint8Array<ArrayBuffer>> {
     const file = new FileRead(index, this.pullFile, this.cancelFile, () => this.wake())
-    if (this.discardedBy === null) this.files.set(index, file)
-    else file.fail(this.fileError())
+    if (this.filesClosed) file.fail(this.frames.truncation())
+    else this.files.set(index, file)
     return file.stream
   }
 
@@ -68,13 +92,10 @@ class UploadBodyReader extends FrameReader {
     try {
       const left = this.leftOfNext()
       if (left === 0) return this.fileDone(file)
-      let bytes = this.buffer
-      if (bytes.length === 0) {
-        const pulled = await this.pullChunk()
-        if (pulled === null) throw this.truncation()
-        bytes = pulled
-      }
-      const chunk = this.handOut(bytes, left)
+      const bytes = this.frames.takeBuffered(left) ?? (await this.frames.pullBytes(left))
+      if (bytes === null) throw this.frames.truncation()
+      // A file can transfer its chunk's buffer, so it must own the whole buffer.
+      const chunk = bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes)
       this.left = left - chunk.length
       // Cancelled while the read was under way: the bytes it took are read, and dropped.
       if (!file.over) file.enqueue(chunk)
@@ -84,19 +105,6 @@ class UploadBodyReader extends FrameReader {
     } finally {
       this.release()
     }
-  }
-
-  /** The first `left` bytes of `bytes`, for the file, and the rest kept to be read as a view. What the file gets owns its
-   *  whole buffer: it may be handed on with its buffer transferred (`postMessage(chunk, [chunk.buffer])`), which detaches
-   *  every other view of that buffer, and it may be kept, which keeps its whole buffer. So a source chunk read whole is
-   *  handed on as it is, and any other part of one is copied. */
-  private handOut(bytes: Uint8Array<ArrayBuffer>, left: number): Uint8Array<ArrayBuffer> {
-    if (bytes.length > left) {
-      this.buffer = bytes.subarray(left)
-      return new Uint8Array(bytes.subarray(0, left))
-    }
-    this.buffer = UploadBodyReader.EMPTY
-    return bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes)
   }
 
   private readonly cancelFile = (file: FileRead): void => {
@@ -125,7 +133,7 @@ class UploadBodyReader extends FrameReader {
               `File arguments are being consumed out of order (reading ${file.index}, expected ${this.next}). Skipped files will be unreadable. For correct behavior, consume file arguments in the order they appear.`,
               { onlyOnce: true },
             )
-            await this.skipBytes(this.leftOfNext())
+            await this.frames.skipBytes(this.leftOfNext())
             this.files.delete(this.next)
             this.next++
             this.left = undefined
@@ -155,16 +163,12 @@ class UploadBodyReader extends FrameReader {
     this.left = undefined
   }
 
-  /** Errors every open file stream, and every one asked for later, with the stop's own error; the reads that wait wake and
-   *  throw it. A file's pull under way finishes its read of the body, and drops it. No file is left to read. */
-  private endFiles(by: 'client' | 'server'): void {
-    if (this.discardedBy !== null) return
-    this.discardedBy = by
-    if (this.files.size > 0) {
-      const error = this.fileError()
-      for (const file of this.files.values()) file.fail(error)
-      this.files.clear()
-    }
+  private failOpenFiles(): void {
+    if (this.filesClosed) return
+    this.filesClosed = true
+    const error = this.frames.truncation()
+    for (const file of this.files.values()) file.fail(error)
+    this.files.clear()
     this.wake()
   }
 
@@ -179,25 +183,6 @@ class UploadBodyReader extends FrameReader {
     const change = this.positionChanged
     this.positionChanged = null
     change?.resolve()
-  }
-
-  /** A server-ended file stays truncated even if the background drain later fails. */
-  private fileError(): StreamTruncatedError {
-    if (this.discardedBy === 'server') return new StreamTruncatedError('server')
-    return this.truncation()
-  }
-
-  /** Skip exactly `n` bytes. Throws on disconnect. */
-  private async skipBytes(n: number) {
-    let remaining = n
-    const buffered = this.takeBuffered(remaining)
-    if (buffered) remaining -= buffered.length
-    while (remaining > 0) {
-      const chunk = await this.pullChunk()
-      if (!chunk) throw this.truncation()
-      remaining -= chunk.length
-      if (remaining < 0) this.buffer = chunk.subarray(chunk.length + remaining)
-    }
   }
 }
 
