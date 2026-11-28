@@ -37,9 +37,10 @@ function viteErrorCleanup(err: unknown, viteDevServer: ViteDevServer | null) {
   if (!viteDevServer) {
     return false
   }
-  if (hasProp(err, 'stack')) {
-    // Apply source maps
-    viteDevServer.ssrFixStacktrace(err as Error)
+  try {
+    if (hasProp(err, 'stack')) viteDevServer.ssrFixStacktrace(err as Error)
+  } catch {
+    // Vite's source mapping can read an inaccessible stack.
   }
 }
 
@@ -51,7 +52,13 @@ function describeError(err: unknown): string {
   let error = err
   while (error !== undefined && !seen.has(error)) {
     seen.add(error)
-    texts.push((hasProp(error, 'stack') && String(error.stack)) || describeValue(error))
+    let stack: string | undefined
+    try {
+      if (hasProp(error, 'stack')) stack = String(error.stack)
+    } catch {
+      // An inaccessible stack still leaves the error and its cause to report.
+    }
+    texts.push(stack || describeValue(error))
     try {
       error = hasProp(error, 'cause') ? error.cause : undefined
     } catch {
@@ -69,7 +76,11 @@ function describeValue(value: unknown): string {
   try {
     text = String(value)
   } catch {
-    return toJson(value) ?? Object.prototype.toString.call(value)
+    try {
+      return toJson(value) ?? Object.prototype.toString.call(value)
+    } catch {
+      return '[unreadable error]'
+    }
   }
   return text === '[object Object]' ? (toJson(value) ?? text) : text
 }

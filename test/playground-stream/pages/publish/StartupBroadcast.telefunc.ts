@@ -144,7 +144,7 @@ onBug((err) => {
 })
 onBug(async (err) => {
   if (err instanceof Error && err.message === testedError) {
-    throw Object.defineProperty(new Error('monitor rejected'), 'stack', {
+    throw Object.defineProperty(new Error('broadcast-listener-bug: monitor rejected'), 'stack', {
       get() {
         throw new Error('Stack is unavailable')
       },
