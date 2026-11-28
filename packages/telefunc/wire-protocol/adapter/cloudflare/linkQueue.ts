@@ -40,9 +40,7 @@ type LinkStub = {
 type Peer = TelefuncExtensionStub & { telefuncLink(): LinkStub }
 type Entry = {
   bytes: number
-  windowed: boolean
-  yieldAfterIntake?: true
-  publishBurst?: true
+  settledCap?: number
   slot?: string
   answer: Deferred<unknown>
   send?: (carrier: ActiveCarrier) => Promise<unknown>
@@ -52,7 +50,6 @@ type Entry = {
 type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
-type PublishBurst = { bytes: number; timer?: ReturnType<typeof setTimeout> }
 type Line = {
   target: LinkTarget
   queue: Map<symbol, Entry>
@@ -60,7 +57,7 @@ type Line = {
   queued: number
   inFlight: number
   windowBytes: number
-  publishBurst?: PublishBurst
+  settledBytes: number
   carrier: Carrier
   lastSentAt: number
   idle?: { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
@@ -68,11 +65,9 @@ type Line = {
 
 const WINDOW_BYTES = 1024 * 1024
 const QUEUE_BYTES = 16 * WINDOW_BYTES
-// Give leaf links a chance to process replies between bursts of publishes waiting for settlement.
-const PUBLISH_BURST_BYTES = 4 * WINDOW_BYTES
 const IDLE_MS = 1000
 const ENTRY_BYTES = 256
-const MAX_FRAME_BYTES = 32 * 1024 * 1024 + ENTRY_BYTES
+const MAX_FRAME_BYTES = 32 * 1024 * 1024 + 1 + ENTRY_BYTES
 
 /** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
 class Links {
@@ -87,12 +82,9 @@ class Links {
 
   send<F extends DataFrame>(target: LinkTarget, frame: F): Promise<Answers[F['kind']] | undefined> {
     const bytes = frameBytes(frame)
-    const windowed = waitsForIntake(frame)
     const entry: Entry = {
       bytes,
-      windowed,
-      yieldAfterIntake: frame.kind === 'publish' && windowed && bytes >= WINDOW_BYTES ? true : undefined,
-      publishBurst: frame.kind === 'publish' && !windowed ? true : undefined,
+      settledCap: settledCap(frame),
       slot: frame.slot,
       opens: true,
       answer: createDeferred(),
@@ -113,7 +105,6 @@ class Links {
   ): Promise<T> {
     const entry: Entry = {
       bytes: ENTRY_BYTES + (options?.bytes ?? 0),
-      windowed: true,
       opens: options?.opensLink === true,
       answer: createDeferred(),
       options,
@@ -182,6 +173,7 @@ class Links {
         queued: 0,
         inFlight: 0,
         windowBytes: 0,
+        settledBytes: 0,
         carrier: { kind: 'closed' },
         lastSentAt: 0,
       }
@@ -208,12 +200,21 @@ class Links {
     line.queue.set(key, entry)
     this.count(line, entry.bytes)
     this.pump(line)
+    if (line.queued === 0) return line
+    const cap = entry.settledCap
+    if (cap !== undefined && line.settledBytes + entry.bytes > cap && line.queue.has(key)) {
+      const canWait = line.queue.size === 1 && entry.bytes <= MAX_FRAME_BYTES && line.settledBytes <= WINDOW_BYTES
+      if (!canWait) {
+        this.shed(line)
+        return line
+      }
+    }
     if (this.queued > QUEUE_BYTES && prior === undefined && line.queue.has(key) && !this.fitQueue(line)) {
-      if (slot !== undefined) {
+      if (hasLargeFrame(line) || (slot === undefined && canShed(line))) {
+        this.shed(line)
+      } else if (slot !== undefined) {
         this.shift(line, key, entry)
         entry.answer.resolve(undefined)
-      } else if (canShed(line)) {
-        this.shed(line)
       }
     }
     return line
@@ -228,15 +229,9 @@ class Links {
     for (const [key, entry] of line.queue) {
       const { send } = entry
       if (send === undefined) return
-      if (entry.windowed && line.windowBytes > 0 && line.windowBytes + entry.bytes > WINDOW_BYTES) return
-      const burst = line.publishBurst
-      if (entry.publishBurst && burst !== undefined && burst.bytes + entry.bytes > PUBLISH_BURST_BYTES) {
-        burst.timer ??= setTimeout(() => {
-          line.publishBurst = undefined
-          this.pump(line)
-        }, 0)
-        return
-      }
+      const cap = entry.settledCap
+      const inFlightBytes = cap === undefined ? line.windowBytes : line.settledBytes
+      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) return
       if (line.carrier.kind === 'unary' && entry.opens) {
         if (line.inFlight > 0) return
         line.carrier = { kind: 'closed' }
@@ -259,8 +254,8 @@ class Links {
           }
         }
         line.inFlight++
-        if (entry.windowed) line.windowBytes += entry.bytes
-        if (entry.publishBurst) this.countPublishBurst(line, entry.bytes)
+        if (cap === undefined) line.windowBytes += entry.bytes
+        else line.settledBytes += entry.bytes
         line.lastSentAt = Date.now()
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
@@ -269,19 +264,6 @@ class Links {
       }
     }
     if (line.inFlight === 0 && line.carrier.kind !== 'open') this.lines.delete(line.target.name)
-  }
-
-  private countPublishBurst(line: Line, bytes: number): void {
-    const burst = line.publishBurst
-    if (burst !== undefined) {
-      burst.bytes += bytes
-      return
-    }
-    const started: PublishBurst = { bytes }
-    line.publishBurst = started
-    queueMicrotask(() => {
-      if (line.publishBurst === started && started.timer === undefined) line.publishBurst = undefined
-    })
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -300,10 +282,6 @@ class Links {
   ): Promise<void> {
     try {
       entry.answer.resolve(await send(carrier))
-      if (entry.yieldAfterIntake === true && line.queue.size > 0) {
-        // Let the peer's fan-out make progress before refilling this publish window.
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      }
     } catch (error) {
       entry.answer.reject(error)
       if (isOverloaded(error)) {
@@ -316,7 +294,8 @@ class Links {
       }
     } finally {
       line.inFlight--
-      if (entry.windowed) line.windowBytes -= entry.bytes
+      if (entry.settledCap === undefined) line.windowBytes -= entry.bytes
+      else line.settledBytes -= entry.bytes
       if (line.inFlight === 0 && line.carrier.kind === 'draining') {
         line.carrier = { kind: 'closed' }
       }
@@ -344,14 +323,27 @@ class Links {
   }
 
   private fitQueue(line: Line, growth = 0): boolean {
-    const minimum = growth > 0 || canShed(line) ? line.queued + growth : 0
-    while (this.queued + growth > QUEUE_BYTES) {
+    if (this.queued + growth <= QUEUE_BYTES) return true
+    const queued = line.queued + growth
+    // A sole large frame uses a separate allowance so it cannot consume a sibling's queue budget.
+    const large = hasLargeFrame(line, queued)
+    const budget = large ? MAX_FRAME_BYTES : QUEUE_BYTES
+    const minimum = growth > 0 || canShed(line) ? queued : 0
+    let total = this.queued + growth
+    for (const other of this.lines.values()) {
+      if (other === line) continue
+      const sharesBudget = large ? hasLargeFrame(other) : canShed(other)
+      if (!sharesBudget) total -= other.queued
+    }
+    while (total > budget) {
       let slowest: Line | undefined
       for (const other of this.lines.values()) {
-        if (other === line || other.queued < minimum || !canShed(other)) continue
+        if (other === line || other.queued < minimum) continue
+        if (large ? !hasLargeFrame(other) || other.queued <= queued : !canShed(other)) continue
         if (slowest === undefined || other.queued > slowest.queued) slowest = other
       }
       if (slowest === undefined) return false
+      total -= slowest.queued
       this.shed(slowest)
     }
     return true
@@ -393,8 +385,6 @@ class Links {
   }
 
   private dispose(line: Line, end: LinkStub): void {
-    clearTimeout(line.publishBurst?.timer)
-    line.publishBurst = undefined
     clearTimeout(line.idle?.timer)
     line.idle?.done.resolve()
     line.idle = undefined
@@ -411,16 +401,16 @@ function canShed(line: Line): boolean {
   return line.queue.size > 1 || line.queued > MAX_FRAME_BYTES
 }
 
-function waitsForIntake(frame: DataFrame): boolean {
-  // Awaited fan-out includes downstream settlement; each leaf link already windows its own deliveries.
-  switch (frame.kind) {
-    case 'publish':
-      return isLossy(frame.request.payload)
-    case 'forward':
-      return frame.request.settled !== true
-    case 'deliver':
-      return true
-  }
+function hasLargeFrame(line: Line, queued = line.queued): boolean {
+  return line.queue.size === 1 && queued > QUEUE_BYTES && queued <= MAX_FRAME_BYTES
+}
+
+function settledCap(frame: DataFrame): number | undefined {
+  // A leaf sheds at 1 MiB in flight plus 16 MiB queued. Each upstream hop has another MiB so a
+  // healthy relay or authority can report the loss of its stalled peer before its caller sheds it.
+  if (frame.kind === 'forward' && frame.request.settled === true) return QUEUE_BYTES + 2 * WINDOW_BYTES
+  if (frame.kind === 'publish' && !isLossy(frame.request.payload)) return QUEUE_BYTES + 3 * WINDOW_BYTES
+  return undefined
 }
 
 function frameBytes(frame: DataFrame): number {

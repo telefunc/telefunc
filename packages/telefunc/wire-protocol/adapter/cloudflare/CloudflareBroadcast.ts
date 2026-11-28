@@ -116,7 +116,13 @@ class CloudflareBroadcast {
     const routeKey = broadcastRouteKey(route)
     const presence = authorityState.livePresence(routeKey, info.timestamp)
     const slot = isLossy(payload) ? routeKey : undefined
-    const forwarding = this.forward(links, key, { routes: [route], payload, info, slot }, presence, slot === undefined)
+    const forwarding = this.forward(
+      links,
+      key,
+      { routes: [route], payload, info, slot },
+      presence,
+      slot === undefined ? 'settled' : 'lossy-publish',
+    )
     if (slot !== undefined) {
       links.track(reportLostPublish(key, forwarding))
       return { kind: 'published', info }
@@ -131,7 +137,7 @@ class CloudflareBroadcast {
     key: string,
     delivery: BroadcastDelivery,
     members: Iterable<MemberPlacement>,
-    settled: boolean,
+    mode: 'settled' | 'intake' | 'lossy-publish',
   ): Promise<DeliveryLoss | null> {
     const membersByBucket = new Map<string, string[]>()
     let total = 0
@@ -148,13 +154,15 @@ class CloudflareBroadcast {
         let loss: ForwardLoss | null | undefined
         if (count === 0) {
           loss = await deliverToMembers(links, members, delivery)
+          // The delivery already logged direct lossy member failures.
+          if (mode === 'lossy-publish') return
         } else {
           const name = this.relayName(key, bucket, count)
           loss = await links.send(
             { name, hint: bucket },
             {
               kind: 'forward',
-              request: { ...delivery, members, settled: settled ? true : undefined },
+              request: { ...delivery, members, settled: mode === 'settled' ? true : undefined },
               slot: delivery.slot,
             },
           )
@@ -174,7 +182,7 @@ class CloudflareBroadcast {
   regions(links: Links): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
-        const loss = await this.forward(links, key, delivery, members, delivery.owed === true)
+        const loss = await this.forward(links, key, delivery, members, delivery.owed === true ? 'settled' : 'intake')
         if (loss !== null) throw lostDeliveryError(key, loss)
       },
     }

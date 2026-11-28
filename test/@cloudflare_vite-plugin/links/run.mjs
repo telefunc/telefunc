@@ -128,6 +128,12 @@ async function exerciseLinks() {
     const peer = 'peer-slots'
     assert.deepEqual(await request('exercise', { mode: 'slots', peer }), [0, 0, null, 0, 0])
     assert.deepEqual(await request('probes', { id: peer }), [1, 2, 4, 5])
+    assert.deepEqual(await request('exercise', { mode: 'large-siblings', peer: 'slow-large' }), [0, 0, 0, 0, 0, 0, 0])
+    assert.deepEqual(await request('probes', { id: 'slow-large' }), [1, 2])
+    assert.deepEqual(await request('probes', { id: 'fast-sib' }), [1, 2, 3])
+    assert.deepEqual(await request('probes', { id: 'fast-lossy' }), [1, 2])
+    assert.equal(await request('exercise', { mode: 'large-budget', peer: 'slow-large-budget' }), 2)
+    assert.deepEqual(await request('probes', { id: 'slow-large-budget' }), [1])
     const before = await request('counters')
     assert.equal(await request('exercise', { mode: 'budget', peer: 'peer-budget' }), 32)
     assert.deepEqual(await request('probes', { id: 'peer-sibling' }), [1, 2])
@@ -208,17 +214,29 @@ async function exerciseFanout() {
         const fast = mode + '-fast'
         const count = relayed ? 38 : 12
         if (room) await request('room')
-        await request('receiver', { id: slow, mode, bucket: 'weur', stall: 1500 })
+        const lossy = mode === 'direct-lossy'
+        await request('receiver', { id: slow, mode, bucket: 'weur', stall: lossy ? 800 : 1500 })
         await request('receiver', { id: fast, mode, bucket: relayed ? 'weur' : 'wnam' })
-        const broadcast = request('regression', { mode })
-        void broadcast.catch(() => {})
         const received = (id) => request('receiver-stats', { id, mode })
+        if (lossy) {
+          assert.deepEqual(await request('regression', { mode }), [1])
+          assert.deepEqual(
+            await waitFor(
+              () => received(fast),
+              (seqs) => seqs.length === 1,
+            ),
+            [1],
+          )
+        }
+        const broadcast = request('regression', lossy ? { mode, rest: true } : { mode })
+        void broadcast.catch(() => {})
         const duringStall = await waitFor(
           () => received(fast),
           (seqs) => seqs.length >= count,
         )
         checkSequence(duringStall, count)
-        if (room || mode === 'direct-lossy') checkSequence(await broadcast, count)
+        if (room) checkSequence(await broadcast, count)
+        if (lossy) checkSequence([1, ...(await broadcast)], count)
         assert(await request('stalled', { id: slow }), `${mode}: slow member finished before the healthy burst`)
         const answers = await broadcast
         const slowReceived = await waitFor(
@@ -247,6 +265,40 @@ async function exerciseFanout() {
       }
     })
   }
+}
+
+async function exerciseStalledHops() {
+  await withWorker(root, { weur: 2, wnam: 2 }, async (request) => {
+    const mode = 'stalled-relay'
+    await request('receiver', { id: 'weur-member', mode, bucket: 'weur' })
+    await request('receiver', { id: 'wnam-member', mode, bucket: 'wnam' })
+    const broadcast = request('regression', { mode })
+    void broadcast.catch(() => {})
+    const healthy = () => request('receiver-stats', { id: 'wnam-member', mode })
+    checkSequence(await waitFor(healthy, (seqs) => seqs.length >= 38), 38)
+    assert(await request('stalled', { id: 'telefunc:broadcast:weur:0' }))
+    assert.equal((await request('held-calls')).relay, 35)
+    const losses = (await broadcast).filter((answer) => typeof answer === 'object')
+    assert(losses.length > 0)
+    for (const { error, cause } of losses) {
+      assert.match(error, /lost to 1\/2 Durable Objects/)
+      assert.match(cause, /telefunc:broadcast:weur:0.*queue budget/)
+    }
+    checkSequence(await healthy(), 38)
+    console.log(JSON.stringify({ mode, healthyDuringStall: 38, callsDuringStall: 35, lost: losses.length }))
+  })
+  await withWorker(root, 1, async (request) => {
+    const mode = 'stalled-authority'
+    const answers = await request('regression', { mode })
+    const { authority } = await request('held-calls')
+    assert.equal(authority, 37)
+    assert.equal(answers.length, 40)
+    assert.equal(answers.filter((answer) => typeof answer === 'number').length, 37)
+    for (const { error } of answers.filter((answer) => typeof answer === 'object')) {
+      assert.match(error, /telefunc:broadcast:authority:stalled-authority.*queue budget/)
+    }
+    console.log(JSON.stringify({ mode, callsDuringStall: authority, lost: 40 - authority }))
+  })
 }
 
 async function exercisePayloads() {
@@ -296,4 +348,5 @@ await exerciseLinks()
 await exerciseRoom()
 await exerciseRelay()
 await exerciseFanout()
+await exerciseStalledHops()
 await exercisePayloads()

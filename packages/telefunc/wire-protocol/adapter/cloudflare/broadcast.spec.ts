@@ -385,7 +385,35 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     slow.reject(new Error('delivery failed'))
     links.close()
     await Promise.all(tasks)
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('delivery failed'))
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('delivery failed'))
+  })
+
+  it('reports a failed relay hop after returning a lossy sequence receipt', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const authority = createAuthorityState()
+    const slow = Promise.withResolvers<null>()
+    const tasks: Promise<void>[] = []
+    const broadcast = createBroadcast(createBasicBinding({ onForward: () => slow.promise }))
+    const links = broadcast.links((task) => tasks.push(task))
+    onTestFinished(() => {
+      slow.resolve(null)
+      links.close()
+      logged.mockRestore()
+    })
+    await recordPresence(authority, 'cursor', 'slow', 'weur')
+    await expect(
+      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
+    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
+    expect(logged).not.toHaveBeenCalled()
+    slow.reject(new Error('relay refused the forward'))
+    links.close()
+    await Promise.all(tasks)
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: expect.stringContaining('lost to 1/1 Durable Objects'),
+        cause: expect.objectContaining({ message: 'relay refused the forward' }),
+      }),
+    )
   })
 
   it('authority forwards once to each populated bucket coordinator', async () => {

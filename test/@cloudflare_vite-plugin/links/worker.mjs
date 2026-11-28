@@ -20,6 +20,7 @@ const stalled = new Set()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const samples = new Map()
 const probes = new Map()
+const heldCalls = { relay: 0, authority: 0 }
 let slowRoom = false
 let slowStarted = 0
 let linked = false
@@ -57,6 +58,19 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     counters.opens++
     const link = super.telefuncLink()
     return new MeasuredLink((frame) => {
+      const name = this.ctx.id.name
+      if (
+        frame.kind === 'forward' &&
+        frame.request.routes[0].key === 'stalled-relay' &&
+        name?.startsWith('telefunc:broadcast:weur:')
+      ) {
+        heldCalls.relay++
+        return stallDelivery(name, 1500, () => link.take(frame))
+      }
+      if (frame.kind === 'publish' && frame.request.key === 'stalled-authority') {
+        heldCalls.authority++
+        return stallDelivery(name, 1500, () => link.take(frame))
+      }
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
@@ -97,11 +111,18 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       probes.set(name, history)
     }
     history.push(info.seq)
-    if (payload.byteLength >= 1024 * 1024) await delay(350)
+    if (
+      name === 'slow-large' &&
+      info.seq === 2 &&
+      (payload.byteLength !== 17 * MiB || !payload.every((byte) => byte === 0xaa))
+    ) {
+      throw new Error('Large delivery arrived corrupted')
+    }
+    if ((info.seq === 1 && name.startsWith('slow-large')) || payload.byteLength >= MiB) await delay(350)
     return 0
   }
   async exercise(mode, peer) {
-    const send = (name, seq, bytes, slot) =>
+    const send = (name, seq, bytes, slot, fill = 0) =>
       this.links.send(
         { name },
         {
@@ -109,7 +130,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           delivery: {
             routes: [{ key: 'links-probe', kind: 'binary' }],
             info: { seq, timestamp: Date.now() },
-            payload: new Uint8Array(bytes),
+            payload: new Uint8Array(bytes).fill(fill),
           },
           slot,
         },
@@ -121,6 +142,23 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     }
     if (mode === 'killed') return send(peer, 1, 1024 * 1024)
     if (mode === 'after') return send(peer, 2, 1024)
+    if (mode === 'large-siblings' || mode === 'large-budget') {
+      const first = send(peer, 1, 16)
+      const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
+      if (mode === 'large-budget') {
+        const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
+        return queued.filter(queueBudgetRejection).length
+      }
+      return Promise.all([
+        first,
+        large,
+        send('fast-sib', 1, MiB),
+        send('fast-sib', 2, 1024),
+        send('fast-sib', 3, 1024),
+        send('fast-lossy', 1, MiB),
+        send('fast-lossy', 2, 1024, 'cursor'),
+      ])
+    }
     const first = send(peer, 1, 1024 * 1024)
     if (mode === 'budget-slots') {
       const backlog = Promise.allSettled(
@@ -274,7 +312,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       return { elapsed: Date.now() - start, first, last }
     })
   }
-  async regression(mode) {
+  async regression(mode, rest) {
     this.session.broadcast.locate('weur')
     return withCloudflareSession(this.session, async () => {
       if (mode.startsWith('room')) {
@@ -303,11 +341,22 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           Broadcast.publishBinary(mode, new Uint8Array(16).fill(0xaa)),
           Broadcast.publishBinary(mode, new Uint8Array(17 * MiB).fill(0xaa)),
         ]
+      } else if (mode === 'relay-reliable' || mode === 'stalled-relay' || mode === 'stalled-authority') {
+        const authority = mode === 'stalled-authority'
+        const payload = new Uint8Array(MiB / 2)
+        publishes = []
+        for (let i = 0; i < (authority ? 40 : 38); i++) {
+          if (i > 0) await delay(authority ? 2 : 10)
+          const publish = Broadcast.publishBinary(mode, payload)
+          void publish.catch(() => {})
+          publishes.push(publish)
+        }
+      } else if (mode === 'direct-lossy') {
+        const payload = new Uint8Array(rest ? MiB / 16 : MiB)
+        publishes = Array.from({ length: rest ? 11 : 1 }, () => Broadcast.publishBinary(mode, payload, { lossy: true }))
       } else {
-        const relay = mode === 'relay-reliable'
-        const lossy = mode === 'direct-lossy'
-        publishes = Array.from({ length: relay ? 38 : 12 }, (_, i) =>
-          Broadcast.publishBinary(mode, new Uint8Array(relay ? MiB / 2 : i === 0 ? MiB : MiB / 16), { lossy }),
+        publishes = Array.from({ length: 12 }, (_, i) =>
+          Broadcast.publishBinary(mode, new Uint8Array(i === 0 ? MiB : MiB / 16)),
         )
       }
       return (await Promise.allSettled(publishes)).map((result) => {
@@ -340,7 +389,9 @@ export default {
         return Response.json(duration)
       }
       case '/regression':
-        return Response.json(await ns.getByName(id).regression(mode))
+        return Response.json(await ns.getByName(id).regression(mode, url.searchParams.has('rest')))
+      case '/held-calls':
+        return Response.json(heldCalls)
       case '/stalled':
         return Response.json(stalled.has(id))
       case '/join-for-alarm':

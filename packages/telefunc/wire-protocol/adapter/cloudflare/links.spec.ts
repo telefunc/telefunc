@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { Links, type Invoke, type CallOptions } from './linkQueue.js'
+import { binaryPayload } from '../../channel/broadcastPayload.js'
+import { Links, type Frame, type Invoke, type CallOptions } from './linkQueue.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
 import type { TelefuncExtensionStub } from './extensions.js'
 
@@ -225,6 +226,86 @@ function deliveryLinks() {
   }
 }
 
+describe('the outgoing Cloudflare link for settled fan-out', () => {
+  function settledLink(take: (frame: Frame) => Promise<unknown>) {
+    const links = new Links(() => ({
+      telefuncLink: () => ({ take, [Symbol.dispose]() {} }),
+      async telefuncDurableObjectCall() {},
+    }))
+    onTestFinished(() => links.close())
+    return links
+  }
+
+  it.each([
+    ['forward', 35],
+    ['publish', 37],
+  ] as const)('sheds a stalled %s when another frame would exceed its settled cap', async (kind, count) => {
+    const held = Promise.withResolvers<null>()
+    const take = vi.fn(() => held.promise)
+    const links = settledLink(take)
+    const payload = new Uint8Array(MiB / 2)
+    const route = { key: 'video', kind: 'binary' } as const
+    const target = { name: 'stalled' }
+    const send = () =>
+      kind === 'forward'
+        ? links.send(target, {
+            kind,
+            request: { payload, info: { seq: 1, timestamp: 0 }, routes: [route], members: ['viewer'], settled: true },
+          })
+        : links.send(target, { kind, request: { ...route, payload } })
+    const sent = Array.from({ length: count }, send)
+    await expect(send()).rejects.toThrow('queue budget')
+    expect(take).toHaveBeenCalledTimes(count)
+    held.resolve(null)
+    await Promise.all(sent)
+  })
+
+  it('waits for a small in-flight publish before sending a sole 20 MiB publish', async () => {
+    const held = Promise.withResolvers<null>()
+    const take = vi.fn(() => held.promise)
+    const links = settledLink(take)
+    const send = (bytes: number) =>
+      links.send(
+        { name: 'authority' },
+        {
+          kind: 'publish',
+          request: { key: 'video', kind: 'binary', payload: new Uint8Array(bytes) },
+        },
+      )
+    const first = send(16)
+    const large = send(20 * MiB)
+    expect(take).toHaveBeenCalledTimes(1)
+    held.resolve(null)
+    await Promise.all([first, large])
+    expect(take).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears every link timer when closed after a lossy intake receipt', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const first = Promise.withResolvers<null>()
+    const second = Promise.withResolvers<null>()
+    const take = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const links = settledLink(take)
+    const send = (bytes: number) =>
+      links.send(
+        { name: 'authority' },
+        {
+          kind: 'publish',
+          request: { key: 'video', kind: 'binary', payload: binaryPayload(new Uint8Array(bytes), true) },
+        },
+      )
+    const intake = send(MiB)
+    const next = Promise.allSettled([send(1024)])
+    first.resolve(null)
+    await intake
+    links.close()
+    expect(vi.getTimerCount()).toBe(0)
+    second.resolve(null)
+    await next
+  })
+})
+
 describe('the outgoing Cloudflare link queue', () => {
   const tiny = Uint8Array.of(1)
 
@@ -238,6 +319,65 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.received).toEqual([['peer', 1]])
     wire.release()
     await expect(Promise.all([first, ...queued])).resolves.toEqual(kind === 'text' ? [0, 0, 0] : [0, 0])
+  })
+
+  it.each([
+    [17, 1],
+    [8, 2],
+  ])('keeps reliable and lossy siblings with %i MiB waiting on each of %i other links', async (size, count) => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const waiting = Array.from({ length: count }, (_, i) => [
+      wire.send('slow-large-' + i, 1, new Uint8Array(16)),
+      wire.send('slow-large-' + i, 2, new Uint8Array(size * MiB)),
+    ]).flat()
+    const frames = [
+      ...waiting,
+      wire.send('fast-sib', 1, new Uint8Array(MiB)),
+      wire.send('fast-sib', 2, new Uint8Array(1024)),
+      wire.send('fast-sib', 3, new Uint8Array(1024)),
+      wire.send('fast-lossy', 1, new Uint8Array(MiB)),
+      wire.send('fast-lossy', 2, new Uint8Array(1024), 'cursor'),
+    ]
+    wire.release()
+    await expect(Promise.all(frames)).resolves.toEqual(frames.map(() => 0))
+    expect(wire.received.filter(([name]) => name === 'fast-sib')).toEqual([
+      ['fast-sib', 1],
+      ['fast-sib', 2],
+      ['fast-sib', 3],
+    ])
+    expect(wire.received).toContainEqual(['fast-lossy', 2])
+  })
+
+  it.each([
+    [17, 17, 'newer', 'older'],
+    [17, 18, 'newer', 'older'],
+    [18, 17, 'older', 'newer'],
+  ] as const)('sheds the excess large frame with %i MiB waiting before %i MiB', async (older, newer, shed, keep) => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const first = [wire.send('older', 1, tiny), wire.send('newer', 1, tiny)]
+    const waiting = {
+      older: wire.send('older', 2, new Uint8Array(older * MiB)),
+      newer: wire.send('newer', 2, new Uint8Array(newer * MiB)),
+    }
+    await expect(waiting[shed]).rejects.toThrow('queue budget')
+    wire.release()
+    await Promise.all([...first, waiting[keep]])
+    expect(wire.received).toContainEqual([keep, 2])
+    expect(wire.received).not.toContainEqual([shed, 2])
+  })
+
+  it('delivers a sole 32 MiB waiting binary frame with its escape byte', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const source = new Uint8Array(32 * MiB)
+    source[0] = 0xfd
+    const first = wire.send('peer', 1, tiny)
+    const large = wire.send('peer', 2, binaryPayload(source))
+    wire.release()
+    await expect(Promise.all([first, large])).resolves.toEqual([0, 0])
+    expect(wire.received).toContainEqual(['peer', 2])
   })
 
   it('sheds a link whose large waiting frame is joined by another reliable frame', async () => {
