@@ -51,13 +51,12 @@ type Closing =
    *  stopped sending; `sentDone`: this end sent its CLOSE_DONE. */
   | { role: 'follower'; timerAt: number; sentDone: boolean }
 
-type Terminal =
-  /** `endWith()` sends its own end, as an abort does. */
-  | { ended: false }
-  /** It ended: with `error`, or gracefully. */
-  | { ended: true; error: Error | undefined }
-
-const SENDING_OWN_END: Terminal = { ended: false }
+type Ending =
+  /** `endWith()` sends its own terminal word, as an abort does. */
+  | { tag: 'sending-own-end' }
+  /** It ended: with `error`, or gracefully. `sentOwnEnd`: with a terminal word of its own, sent behind everything it
+   *  sent before. */
+  | { tag: 'ended'; error: Error | undefined; sentOwnEnd: boolean }
 
 type ChannelLifecycleOptions = {
   owner: ChannelLifecycleOwner
@@ -75,9 +74,11 @@ class ChannelLifecycle {
   private readonly reportError: (err: unknown) => void
   private readonly side: EndingSide
   private readonly reconnectWindowMs: () => number
+  /** Its close, from when it began or follows one until it ends. */
   private closing: Closing | null = null
-  private terminal: Terminal | null = null
+  private ending: Ending | null = null
   private owed = 0
+  /** Its close callbacks: not called yet, called with promises still pending, or settled. */
   private cleanup: 'idle' | 'running' | 'settled' = 'idle'
   private openListeners = new Listeners<() => void>()
   private didFireOpen = false
@@ -85,11 +86,9 @@ class ChannelLifecycle {
   /** The cleanup's callbacks whose promises haven't settled, and the run that calls them. */
   private runningCleanup = 0
   private readonly timer = new DeadlineTimer()
-  /** Whether a close callback is being called, and whether it read this channel's outcome (`closed` or `close()`) as
-   *  it ran: a graceful close doesn't wait for the promise of a cleanup that waits for the close. */
-  private cleanupCall: 'none' | 'running' | 'readOutcome' = 'none'
-  /** It ended with a terminal word of its own, sent behind everything it sent before. */
-  private sentOwnEnd = false
+  /** Counts reads of this channel's outcome (`closed` or `close()`): a close callback that read it as it ran may wait
+   *  for the close, so a graceful close doesn't wait for its promise. */
+  private outcomeReads = 0
   /** What a send made after the end throws, made at the first one. */
   private sendAfterEndError: ChannelClosedError | undefined = undefined
 
@@ -110,7 +109,7 @@ class ChannelLifecycle {
 
   /** Resolves with how the channel ended, and never rejects: the channel is closed either way. */
   get closed(): Promise<ChannelCloseResult> {
-    if (this.cleanupCall === 'running') this.cleanupCall = 'readOutcome'
+    this.outcomeReads++
     if (this.closedDeferred === null) {
       const closed = createDeferred<ChannelCloseResult>()
       this.closedDeferred = closed
@@ -127,12 +126,12 @@ class ChannelLifecycle {
   }
 
   get ended(): boolean {
-    return this.terminal?.ended === true
+    return this.ending?.tag === 'ended'
   }
 
   /** It takes no more sends: it began or follows a close, it sends its own end, or it ended. */
   get stopped(): boolean {
-    return this.closing !== null || this.terminal !== null
+    return this.closing !== null || this.ending !== null
   }
 
   /** Its close callbacks have been called. */
@@ -142,7 +141,7 @@ class ChannelLifecycle {
 
   /** What the channel ended with, where it didn't close gracefully. */
   get closeError(): Error | undefined {
-    return this.terminal?.ended ? this.terminal.error : undefined
+    return this.ending?.tag === 'ended' ? this.ending.error : undefined
   }
 
   /** How it ended: `null` where it closed gracefully. */
@@ -303,14 +302,17 @@ class ChannelLifecycle {
    *  one that arrived (no `send`), wins. It ends also where `send` throws. True where it ended it. */
   endWith(err: Error | undefined, send?: () => void): boolean {
     if (this.ended) return false
-    if (send) this.terminal = SENDING_OWN_END
-    try {
-      if (send) {
-        send()
-        this.sentOwnEnd = true
-      }
-    } finally {
+    if (send === undefined) {
       this.finish(err)
+      return true
+    }
+    this.ending = { tag: 'sending-own-end' }
+    let sent = false
+    try {
+      send()
+      sent = true
+    } finally {
+      this.finish(err, sent)
     }
     return true
   }
@@ -328,7 +330,7 @@ class ChannelLifecycle {
    *  that frame is ahead of an end the other side reads, a graceful close or this end's own terminal word (`abort()`),
    *  and rejects with the channel's outcome otherwise, a page that left included. */
   get waitingSendOutcome(): Error | undefined {
-    return this.sentOwnEnd ? undefined : this.closeError
+    return this.ending?.tag === 'ended' && this.ending.sentOwnEnd ? undefined : this.closeError
   }
 
   /** The close waits for `promise`, an ack request's answer. */
@@ -346,25 +348,13 @@ class ChannelLifecycle {
     this.runningCleanup = 1
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
-      this.cleanupCall = 'running'
-      let pending: Promise<void> | undefined
-      let awaitsOutcome: boolean
-      try {
-        pending = this.invokeCloseCallback(listener, err ?? null)
-      } finally {
-        awaitsOutcome = this.endCleanupCall()
-      }
+      const readsBefore = this.outcomeReads
+      const pending = this.invokeCloseCallback(listener, err ?? null)
+      const awaitsOutcome = this.outcomeReads !== readsBefore
       if (pending !== undefined && !awaitsOutcome) void this.trackCloseListener(pending)
     }
     this.closeListeners.clear()
     this.cleanupStepDone()
-  }
-
-  /** Ends the close callback's call: true where it read this channel's outcome as it ran. */
-  private endCleanupCall(): boolean {
-    const readOutcome = this.cleanupCall === 'readOutcome'
-    this.cleanupCall = 'none'
-    return readOutcome
   }
 
   private async trackCloseListener(pending: Promise<void>): Promise<void> {
@@ -440,15 +430,16 @@ class ChannelLifecycle {
     }
   }
 
-  private finish(err: Error | undefined): void {
-    this.terminal = { ended: true, error: err }
+  private finish(err: Error | undefined, sentOwnEnd = false): void {
+    this.ending = { tag: 'ended', error: err, sentOwnEnd }
+    this.closing = null
     this.timer.disarm()
-    const runCleanup = this.cleanup === 'idle'
-    if (runCleanup) this.cleanup = 'settled'
+    const firesClose = this.cleanup === 'idle'
+    if (firesClose) this.cleanup = 'running'
     this.owner._finalize(err)
     if (!this.didFireOpen) this.openedDeferred?.reject(err ?? new ChannelClosedError())
     this.closedDeferred?.resolve(this.outcome)
     this.openListeners.clear()
-    if (runCleanup) this.fireClose(err)
+    if (firesClose) this.fireClose(err)
   }
 }
