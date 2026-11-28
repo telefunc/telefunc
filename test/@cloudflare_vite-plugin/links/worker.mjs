@@ -24,6 +24,15 @@ const burstSizes = {
   'session-38': Array(38).fill(MiB / 2),
   'session-10': Array(10).fill(2 * MiB),
   'worker-38': Array(38).fill(MiB / 2),
+  'worker-10': Array(10).fill(2 * MiB),
+  'session-12': Array(12).fill(MiB),
+  'session-5': Array(5).fill(MiB),
+  'worker-lossy-5': Array(5).fill(MiB),
+  'relay-stream': Array(60).fill(MiB / 2),
+  'worker-stream': Array(60).fill(MiB / 2),
+  'direct-stream': Array(65).fill(MiB / 2),
+  'large-order': [16, 17 * MiB, 16],
+  'large-order-publish': [2 * MiB, 17 * MiB, 16],
   'relay-reliable': Array(38).fill(MiB / 2),
   'stalled-relay': Array(38).fill(MiB / 2),
   'stalled-authority': Array(40).fill(MiB / 2),
@@ -87,6 +96,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         const { delivery } = frame
         const [route] = delivery.routes
         if (route.key === 'links-probe') return this.receiveProbe(delivery)
+        if (this.paceMs) return delay(this.paceMs).then(() => link.take(frame))
         if (this.stallMs && delivery.info.seq === 1)
           return stallDelivery(this.ctx.id.name, this.stallMs, () => link.take(frame))
         if (slowRoom && delivery.slot?.startsWith('binary:') && delivery.info.seq === 1) {
@@ -279,8 +289,9 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   stop() {
     return this.ctx.abort()
   }
-  async receiver(bucket, mode, stallMs) {
+  async receiver(bucket, mode, stallMs, paceMs) {
     this.stallMs = stallMs
+    this.paceMs = paceMs
     this.session.broadcast.locate(bucket)
     return withCloudflareSession(this.session, async () => {
       const seqs = []
@@ -379,7 +390,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   }
 }
 async function publishBurst(mode) {
-  const lossy = mode === 'direct-lossy' || mode === 'lossy-25'
+  const lossy = mode === 'direct-lossy' || mode === 'lossy-25' || mode === 'worker-lossy-5'
   const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
   const started = Date.now()
   return Promise.all(
@@ -407,7 +418,9 @@ export default {
       mode === 'room' ? '__telefunc_room__:' + roomId : 'telefunc:broadcast:authority:' + benchmarkKey[mode]
     switch (url.pathname) {
       case '/receiver':
-        await ns.getByName(id).receiver(url.searchParams.get('bucket'), mode, +url.searchParams.get('stall'))
+        await ns
+          .getByName(id)
+          .receiver(url.searchParams.get('bucket'), mode, +url.searchParams.get('stall'), +url.searchParams.get('pace'))
         break
       case '/publish': {
         const duration = await ns
@@ -416,7 +429,18 @@ export default {
         return Response.json(duration)
       }
       case '/regression':
-        return Response.json(await (mode === 'worker-38' ? publishBurst(mode) : ns.getByName(id).regression(mode)))
+        if (mode === 'room-worker') {
+          const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
+          const target = { roomId, inc, lane }
+          const required = hostedMembers(lane.member)
+          const receipts = await Promise.all(
+            Array.from({ length: 5 }, () => driver.commitLane(target, new Uint8Array(MiB), { required })),
+          )
+          return Response.json(receipts.map(({ seq }) => seq))
+        }
+        return Response.json(
+          await (mode.startsWith('worker-') ? publishBurst(mode) : ns.getByName(id).regression(mode)),
+        )
       case '/held-calls':
         return Response.json(heldCalls)
       case '/stalled':

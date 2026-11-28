@@ -224,14 +224,19 @@ async function exerciseFanout() {
         const lossy = mode === 'direct-lossy'
         await request('receiver', { id: slow, mode, bucket: 'weur', stall: lossy ? 800 : 1500 })
         await request('receiver', { id: fast, mode, bucket: relayed ? 'weur' : 'wnam' })
+        const healthy = mode === 'relay-reliable' ? [fast, fast + '-second'] : [fast]
+        if (healthy.length === 2) await request('receiver', { id: healthy[1], mode, bucket: 'weur' })
         const received = (id) => request('receiver-stats', { id, mode })
         const broadcast = request('regression', { mode })
         void broadcast.catch(() => {})
-        const duringStall = await waitFor(
-          () => received(fast),
-          (seqs) => seqs.length >= count,
-        )
-        checkSequence(duringStall, count)
+        for (const id of healthy)
+          checkSequence(
+            await waitFor(
+              () => received(id),
+              (seqs) => seqs.length >= count,
+            ),
+            count,
+          )
         if (room) checkSequence(await broadcast, count)
         if (lossy) checkSequence(await broadcast, count)
         assert(await request('stalled', { id: slow }), `${mode}: slow member finished before the healthy burst`)
@@ -240,7 +245,7 @@ async function exerciseFanout() {
           () => received(slow),
           (seqs) => seqs.at(-1) === count,
         )
-        checkSequence(await received(fast), count)
+        for (const id of healthy) checkSequence(await received(id), count)
         if (relayed) {
           assert.equal(slowReceived[0], 1)
           assert(slowReceived.length < count, `${mode}: relay did not shed its slow member`)
@@ -248,7 +253,7 @@ async function exerciseFanout() {
             const losses = answers.filter((answer) => typeof answer === 'object')
             assert.equal(losses.length, count - slowReceived.length)
             for (const { error, cause } of losses) {
-              assert.match(error, /lost to 1\/2 Durable Objects/)
+              assert.match(error, /lost to 1\/3 Durable Objects/)
               assert.match(cause, /queue budget/)
             }
           }
@@ -258,7 +263,7 @@ async function exerciseFanout() {
           checkSequence(answers, count)
           checkSequence(slowReceived, count)
         }
-        console.log(JSON.stringify({ mode, healthyDuringStall: duringStall.length, slowReceived }))
+        console.log(JSON.stringify({ mode, healthyDuringStall: healthy.map(() => count), slowReceived }))
       }
     })
   }
@@ -310,30 +315,46 @@ async function exerciseBursts() {
         scale === 1
           ? [
               ['lossy-25', 25],
-              ['session-38', 38],
+              ['session-38', 38, 2],
               ['session-10', 10],
               ['worker-38', 38],
+              ['worker-10', 10, 2],
+              ['session-12', 12, 3],
+              ['session-5', 5, 10],
+              ['worker-lossy-5', 5, 10],
+              ['room-worker', 5, 10],
+              ['direct-stream', 65, 1, 10],
+              ['large-order', 3],
+              ['large-order-publish', 3],
             ]
           : [
               ['lossy-25', 25],
               ['relay-1-20', 2],
               ['relay-10-10', 2],
               ['relay-10-9', 2],
+              ['session-38', 38, 2],
+              ['relay-stream', 60, 1, 10],
+              ['worker-stream', 60, 1, 10],
             ]
-      for (const [mode, count] of bursts) {
-        const id = mode + '-receiver'
-        await request('receiver', { mode, id, bucket: 'weur' })
+      for (const [mode, count, subscribers = 1, pace = 0] of bursts) {
+        if (mode === 'room-worker') await request('room')
+        const ids = Array.from({ length: subscribers }, (_, i) => mode + '-receiver-' + i)
+        for (const id of ids) await request('receiver', { mode, id, bucket: 'weur', pace })
         const answers = await request('regression', { mode })
-        const seqs = await waitFor(
-          () => request('receiver-stats', { mode, id }),
-          (frames) => frames.length >= count,
-        )
-        checkSequence(seqs, count)
         checkSequence(
           answers.sort((a, b) => a - b),
           count,
         )
-        console.log(JSON.stringify({ mode, scale, delivered: seqs.length }))
+        const delivered = []
+        for (const id of ids) {
+          const seqs = await waitFor(
+            () => request('receiver-stats', { mode, id }),
+            (frames) => frames.length >= count,
+          )
+          checkSequence(seqs, count)
+          delivered.push(seqs.length)
+        }
+        console.log(JSON.stringify({ mode, scale, delivered }))
       }
     })
   }
