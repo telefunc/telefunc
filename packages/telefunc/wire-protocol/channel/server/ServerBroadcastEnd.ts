@@ -204,8 +204,8 @@ class ServerBroadcastEnd extends ServerChannel {
   }
 
   /** A graceful close goes behind what waits for its page: all of it but the stale lossy publishes no wire has taken,
-   *  of which each stream leaves only its newest and the ones a plain publish of it followed. An abort drops what
-   *  waits. One that was cut ends with why instead. */
+   *  of which each stream leaves only its newest and the ones a plain publish of it followed. One that was cut ends
+   *  with why instead. */
   override close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     this.endOverflowed()
     if (this._phase === 'open' && this.lossyPublishes !== null) {
@@ -232,12 +232,30 @@ class ServerBroadcastEnd extends ServerChannel {
     this.lossyPublishes?.mayGo()
   }
 
-  /** Its plain publishes go ahead of its ABORT, as a channel's reliable sends do; its lossy ones no wire has taken go,
-   *  as a channel's lossy sends do. */
+  /** Its ABORT goes behind plain publishes and the lossy publishes they protect. Unhanded lossy publishes that
+   *  can be skipped go. */
   protected override onAbortOwed(): void {
     this.abortOwed = { on: this.peer }
     this.lossyPublishes?.dispose()
-    this.peer?.dropUnhandedLossy()
+    this.dropLossyBeforeAttach()
+    if (this.peer) this.peer.dropUnhandedLossy()
+    else this._replayBuffer?.dropLossy(Number.POSITIVE_INFINITY)
+  }
+
+  private dropLossyBeforeAttach(): void {
+    if (this.lossyPublishes === null || this.beforeAttach.length === 0) return
+    const followed = new Set<string>()
+    const kept: PublishBody[] = []
+    for (const body of this.beforeAttach.reverse()) {
+      const { stream, lossy } = body
+      if (lossy && stream !== null && !followed.has(stream) && !followed.has(EVERY_STREAM)) {
+        this._memory.letGo(body)
+        continue
+      }
+      if (!lossy && stream !== null) followed.add(stream)
+      kept.push(body)
+    }
+    this.beforeAttach = kept.reverse()
   }
 
   /** Its publishes that no wire has taken go, lossy or not, unless it ended: its replay is then what its page reads. */

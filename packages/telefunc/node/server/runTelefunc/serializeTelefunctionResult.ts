@@ -8,6 +8,7 @@ import { createStreamingReplacer } from '../../../wire-protocol/values/server/re
 import { getAdapterMaxFrameBytes, getServerExtensionTypes, reconnectWindow } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
@@ -121,7 +122,8 @@ class ResponseValues {
   /** A replaced value's `abort` ends it with the response, but for a channel an earlier response carried: this
    *  response fails, and the channel stays with its page. */
   onReplaced({ value, abort }: { value: unknown; abort: (abortError: AbortError) => void }): void {
-    if (ServerChannel.isServerChannel(value) && value._wasRegistered) this.carriesAnEarlierChannel = true
+    const channel = getResponseChannel(value)
+    if (channel?._wasRegistered) this.carriesAnEarlierChannel = true
     else this.run.requestContext.responseAbort.onAbort(abort)
   }
 
@@ -233,6 +235,11 @@ class ResponseValues {
 }
 
 /** The pumps pull and cancel a generator or stream the telefunction returned with its request's context. */
+function getResponseChannel(value: unknown): ServerChannel | undefined {
+  if (ServerChannel.isServerChannel(value)) return value
+  if (ServerBroadcast.isServerBroadcast(value)) return value._end
+}
+
 function producerInContext(producer: StreamingProducer, context: Context): StreamingProducer {
   let chunks: StreamingProducer['chunks'] | undefined
   return {

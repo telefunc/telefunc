@@ -1,4 +1,5 @@
 import { ServerChannel } from './ServerChannel.js'
+import { EVERY_STREAM } from '../ownStream.js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config, getChannelConfig } from '../../../node/server/serverConfig.js'
 import { getChannelMux } from './ChannelMux.js'
@@ -250,7 +251,83 @@ it('partial confirmation and dropping a stale lossy publish keep the newest rout
   }
 })
 
-const ledger = getGlobalObject('channelMemory.ts', { total: 0, maxMemory: 0, reserved: 0 })
+const ledger = getGlobalObject('channelMemory.ts', { total: 0, maxMemory: 0, reserved: 0, accounts: new Set() })
+
+it('registers each pending hold of a shared publish and leaves unlisted releases off the ledger', () => {
+  const { total, accounts } = ledger
+  const accountCount = accounts.size
+  const listed = new MemoryAccount()
+  const pending = new MemoryAccount({}, 'unlisted')
+  const abandoned = new MemoryAccount({}, 'unlisted')
+  const body = new PublishBody(encode.publish('1', { seq: 1, timestamp: 1 }), 'cursor', true)
+  const replaced = new PublishBody(encode.publish('2', { seq: 2, timestamp: 2 }), 'cursor', true)
+  try {
+    listed.hold(body)
+    pending.hold(body)
+    pending.hold(body)
+    abandoned.hold(body)
+    pending.hold(replaced)
+    pending.letGo(replaced)
+    expect(body.refs).toBe(1)
+    expect(ledger.total).toBe(total + body.heldBytes)
+    expect(accounts.size).toBe(accountCount + 1)
+
+    abandoned.release()
+    expect(body.refs).toBe(1)
+    expect(ledger.total).toBe(total + body.heldBytes)
+
+    pending.list()
+    expect(body.refs).toBe(3)
+    expect(replaced.refs).toBe(0)
+    expect(pending.heldBytes).toBe(2 * body.heldBytes)
+    expect(ledger.total).toBe(total + body.heldBytes + 2 * PublishBody.recordBytes)
+    expect(accounts.size).toBe(accountCount + 2)
+  } finally {
+    pending.letGo(body)
+    pending.letGo(body)
+    listed.letGo(body)
+    pending.release()
+    listed.release()
+  }
+  expect(body.refs).toBe(0)
+  expect(ledger.total).toBe(total)
+  expect(accounts.size).toBe(accountCount)
+})
+
+it.each(['before first attach', 'while disconnected'])(
+  'drops unhanded lossy publishes on abort %s and delivers the rest before ABORT',
+  (state) => {
+    const end = new ServerBroadcast({ key: 'abort-away' })._end
+    end._registerChannel()
+    const replay = replayOf(end)
+    if (state === 'while disconnected') {
+      const peer = attachPage(end, Infinity)
+      end._onPeerDisconnect(peer, 60_000)
+    }
+    onTestFinished(() => end._release())
+    const publishes = [
+      { id: 1, stream: 'cursor', lossy: true },
+      { id: 2, stream: 'cursor', lossy: false },
+      { id: 3, stream: 'position', lossy: true },
+      { id: 4, stream: EVERY_STREAM, lossy: false },
+      { id: 5, stream: 'cursor', lossy: true },
+      { id: 6, stream: 'position', lossy: false },
+    ]
+    const bodies = publishes.map(({ id, stream, lossy }) => {
+      const body = PublishBody.from(String(id), { seq: id, timestamp: id }, stream, lossy)
+      end.deliver(body)
+      return body
+    })
+    expect(bodies.map((body) => body.refs)).toEqual([1, 1, 1, 1, 1, 1])
+    end.abort('stopped')
+    expect(bodies.map((body) => body.refs)).toEqual([1, 1, 1, 1, 0, 1])
+    expect(end._memory.heldBytes).toBe(bodies.filter((_, i) => i !== 4).reduce((sum, body) => sum + body.heldBytes, 0))
+
+    attachPage(end, Infinity)
+    expect(replayedIds(end)).toEqual([1, 2, 3, 4, 6])
+    expect(replay.getAfter(0).map(decode).at(-1)?.tag).toBe(TAG.ABORT)
+  },
+)
 
 function useSmallMemory(reserved = 0) {
   const { maxMemory: previousMax, reserved: previousReserved } = ledger

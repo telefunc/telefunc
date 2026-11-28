@@ -117,6 +117,7 @@ const memory = getGlobalObject('channelMemory.ts', {
 class MemoryAccount {
   readonly holder: MemoryHolder
   private held = 0
+  private unlistedPublishes: Map<PublishBody, number> | null = null
   /** Unlisted, it counts on itself alone till `list`: a channel whose telefunction threw is never listed, and just goes.
    *  Released, it holds nothing and what still runs for its owner, like a listener, lets go of nothing. */
   private state: 'unlisted' | 'listed' | 'released'
@@ -130,10 +131,16 @@ class MemoryAccount {
     return this.held
   }
 
-  /** Puts it on the ledger, holding nothing: its holder holds anew what it counted on itself. */
+  /** Puts its publishes on the ledger. Its holder admits numeric holds again. */
   list(): void {
     this.held = 0
     this.state = 'listed'
+    const publishes = this.unlistedPublishes
+    this.unlistedPublishes = null
+    if (publishes === null) return
+    for (const [body, count] of publishes) {
+      for (let i = 0; i < count; i++) this.hold(body)
+    }
   }
 
   /** Only counts: never reclaims, so whoever's mid-mutation finishes first. */
@@ -181,6 +188,7 @@ class MemoryAccount {
       wakeSoon()
     }
     this.held = 0
+    this.unlistedPublishes = null
     this.state = 'released'
   }
 
@@ -220,9 +228,16 @@ class MemoryAccount {
     return new RoomWait<Behind>(this, bytes, go, inLine)
   }
 
-  /** What an unlisted account counts, which is never a publish; a released one counts nothing. */
   private countAside(held: number | PublishBody, sign: 1 | -1): void {
-    if (this.state === 'unlisted' && typeof held === 'number') this.held += sign * held
+    if (this.state !== 'unlisted') return
+    if (typeof held === 'number') {
+      this.held += sign * held
+      return
+    }
+    const publishes = (this.unlistedPublishes ??= new Map())
+    const count = (publishes.get(held) ?? 0) + sign
+    if (count === 0) publishes.delete(held)
+    else publishes.set(held, count)
   }
 }
 

@@ -238,12 +238,12 @@ class ServerReplay {
     return this.take(goes)
   }
 
-  /** An abort, which its page gets behind its plain publishes. Of its newest `droppable`, the lossy ones go. */
+  /** An abort drops lossy publishes among its newest `droppable` unless a plain publish followed them. */
   dropLossy(droppable: number): Dropped {
     if (this.lossyHeld === null) return { seqs: [], bytes: 0 }
     const goes: number[] = []
-    this.walkNewest(droppable, (index, { lossy }) => {
-      if (lossy) goes.push(index)
+    this.walkNewest(droppable, (index, _body, owed) => {
+      if (!owed) goes.push(index)
     })
     return this.take(goes)
   }
@@ -672,7 +672,7 @@ class IndexedPeer {
     return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
   }
 
-  /** Takes back its lossy publishes that no wire has taken. */
+  /** Takes back replaceable lossy publishes that no wire has taken. */
   dropUnhandedLossy(): Dropped {
     return this.offWire(this.replay.dropLossy(this.unhanded()))
   }
