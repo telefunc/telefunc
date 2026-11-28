@@ -3,6 +3,7 @@
 export { holdUploadResponse }
 
 import type { createHttpResponse, HttpResponse, runTelefunc } from '../node/server/runTelefunc.js'
+import { assert } from '../utils/assert.js'
 import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
 
@@ -77,37 +78,22 @@ async function runWithUploadHold(
 
 function watchUntilTextBodyAccess(response: HttpResponse, unwatch: () => void): HttpResponse {
   // Deno can report a successful text response as an abort once the adapter sends it.
-  return {
-    statusCode: response.statusCode,
-    headers: response.headers,
-    get contentType() {
-      return response.contentType
-    },
-    get etag() {
-      return response.etag
-    },
-    get body() {
+  const readBody = Object.getOwnPropertyDescriptor(response, 'body')?.get
+  assert(readBody)
+  Object.defineProperty(response, 'body', {
+    get() {
       unwatch()
-      return response.body
+      return readBody.call(response)
     },
-    pipe(writable) {
+  })
+  for (const key of ['pipe', 'getReadableWebStream', 'getReadableNodeStream', 'getBody'] as const) {
+    const consume = response[key]
+    response[key] = (...args: unknown[]) => {
       unwatch()
-      return response.pipe(writable)
-    },
-    getReadableWebStream() {
-      unwatch()
-      return response.getReadableWebStream()
-    },
-    getReadableNodeStream() {
-      unwatch()
-      return response.getReadableNodeStream()
-    },
-    getBody() {
-      unwatch()
-      return response.getBody()
-    },
-    err: response.err,
+      return Reflect.apply(consume, response, args)
+    }
   }
+  return response
 }
 
 function observeUpload(source: ReadableStream<Bytes>, onEnd: () => void) {
@@ -122,12 +108,12 @@ function observeUpload(source: ReadableStream<Bytes>, onEnd: () => void) {
       async pull(controller) {
         try {
           const { done, value } = await (reader ??= source.getReader()).read()
-          if (!done) {
+          if (done) {
+            release()
+            controller.close()
+          } else {
             controller.enqueue(value)
-            return
           }
-          release()
-          controller.close()
         } catch (error) {
           release()
           throw error
@@ -135,8 +121,7 @@ function observeUpload(source: ReadableStream<Bytes>, onEnd: () => void) {
       },
       async cancel(reason) {
         try {
-          if (reader) await reader.cancel(reason)
-          else await source.cancel(reason)
+          await (reader ?? source).cancel(reason)
         } finally {
           release()
         }
