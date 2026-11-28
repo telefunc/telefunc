@@ -263,7 +263,9 @@ class RoomAuthority {
       return commitIn(sql, inc, lane, payload, opts ?? {}, now)
     })
     if (outcome.kind !== 'accepted') return outcome
-    return await this.deliver(roomId, inc, lane, payload, outcome)
+    const slot =
+      lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true ? encodeLaneKey(lane) : undefined
+    return await this.deliver(roomId, inc, lane, payload, outcome, slot)
   }
 
   /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit
@@ -410,10 +412,11 @@ class RoomAuthority {
     lane: LaneId,
     payload: Uint8Array,
     { mark, laneKeys, routes }: AcceptedCommit,
+    slot?: string,
   ): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const delivery = this.fanout.send(inc, laneKeys, routes, payload, mark, owed)
+    const delivery = this.fanout.send(inc, laneKeys, routes, payload, mark, owed, slot)
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // No committer awaits a data or binary frame's handoff, so a lost one is reported here.

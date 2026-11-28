@@ -155,7 +155,7 @@ Requests from regions you omit use <Link href="#configuration">`locationFallback
 
 Channels hold reliable messages for reconnecting clients within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default on Cloudflare). See <Link href="/channel#reconnection" />.
 
-For broadcasts, await `subscription.opened` before relying on delivery. A publish resolves once it reaches every Durable Object registered for the key. If it rejects, some subscribers may already have received it, so publishing again can deliver it twice.
+For broadcasts, await `subscription.opened` before relying on delivery. A reliable publish resolves once it reaches every Durable Object registered for the key. With `lossy: true`, the publish still gets a sequence receipt, and a newer publish of the same key and kind may replace a delivery that is waiting. If a publish rejects, some subscribers may already have received it, so publishing again can deliver it twice.
 
 ## Configuration
 

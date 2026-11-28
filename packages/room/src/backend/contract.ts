@@ -194,7 +194,13 @@ type CellsExchangeResult =
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
 /** `owner`: with `retain`, the member the frame is from; `dropMemberLanes()` of that member drops it. */
-type CommitOptions = { retain?: boolean; owner?: string; closingLease?: string; required?: RequiredCells }
+type CommitOptions = {
+  lossy?: boolean
+  retain?: boolean
+  owner?: string
+  closingLease?: string
+  required?: RequiredCells
+}
 
 type RetainedFrame = OrderingInfo & { payload: Uint8Array }
 

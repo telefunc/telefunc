@@ -11,6 +11,7 @@ import {
 import { Links, type CallOptions, type Invoke } from './linkQueue.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
+import { isLossy } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
@@ -114,7 +115,8 @@ class CloudflareBroadcast {
     const route = { key, kind }
     const routeKey = broadcastRouteKey(route)
     const presence = authorityState.livePresence(routeKey, info.timestamp)
-    const loss = await this.forward(links, key, { routes: [route], payload, info }, presence)
+    const slot = isLossy(payload) ? routeKey : undefined
+    const loss = await this.forward(links, key, { routes: [route], payload, info, slot }, presence)
     return loss === null ? { kind: 'published', info } : { kind: 'lost', ...loss }
   }
 
@@ -142,7 +144,10 @@ class CloudflareBroadcast {
           loss = await this.forwardToBucket(links, { ...delivery, members })
         } else {
           const name = this.relayName(key, bucket, count)
-          loss = await links.send({ name, hint: bucket }, { kind: 'forward', request: { ...delivery, members } })
+          loss = await links.send(
+            { name, hint: bucket },
+            { kind: 'forward', request: { ...delivery, members }, slot: delivery.slot },
+          )
         }
         if (loss == null) return
         lost += loss.lost
@@ -168,7 +173,7 @@ class CloudflareBroadcast {
   /** Delivers in arrival order to the session DOs in this bucket. */
   async forwardToBucket(links: Links, { members, ...delivery }: BroadcastForwardRequest): Promise<ForwardLoss | null> {
     const deliveries = await Promise.allSettled(
-      members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery })),
+      members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery, slot: delivery.slot })),
     )
     const keys = delivery.routes.map((route) => route.key).join("', '")
     return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, deliveries)

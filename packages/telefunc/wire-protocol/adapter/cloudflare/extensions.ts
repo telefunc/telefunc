@@ -62,6 +62,7 @@ type BroadcastDelivery = {
   payload: BroadcastPayload
   info: OrderingInfo
   owed?: true
+  slot?: string
 }
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
