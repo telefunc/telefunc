@@ -1,6 +1,7 @@
 export { onStartupBytes, onStartupOrder, onStartupOverload, onThrowWithCauseGetter, onBugReports }
 
 import { Broadcast, config, onBug } from 'telefunc'
+import { byteAt } from '../../../checked'
 
 async function onStartupBytes() {
   const { send, open } = installStartupTransport()
@@ -24,7 +25,7 @@ async function onStartupOrder() {
   const { send, open } = installStartupTransport()
   const seen: number[] = []
   const off = Broadcast.subscribeBinary(key, (bytes) => {
-    const value = bytes[0]!
+    const value = byteAt(bytes)
     seen.push(value)
     if (value === 1) void Broadcast.publishBinary(key, Uint8Array.of(3))
   })
@@ -44,7 +45,7 @@ async function onStartupOverload() {
   const { send, open, stopped } = installStartupTransport()
   const frame = new Uint8Array(640 * 1024)
   const seen: number[] = []
-  const record = (bytes: Uint8Array) => seen.push(bytes[0]!)
+  const record = (bytes: Uint8Array) => seen.push(byteAt(bytes))
   const stalled = Broadcast.subscribeBinary(key, record)
   try {
     for (const value of [1, 2, 3]) {

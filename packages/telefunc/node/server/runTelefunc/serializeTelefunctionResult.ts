@@ -234,12 +234,12 @@ class ResponseValues {
   }
 }
 
-/** The pumps pull and cancel a generator or stream the telefunction returned with its request's context. */
 function getResponseChannel(value: unknown): ServerChannel | undefined {
   if (ServerChannel.isServerChannel(value)) return value
   if (ServerBroadcast.isServerBroadcast(value)) return value._end
 }
 
+/** The pumps pull and cancel a generator or stream the telefunction returned with its request's context. */
 function producerInContext(producer: StreamingProducer, context: Context): StreamingProducer {
   let chunks: StreamingProducer['chunks'] | undefined
   return {

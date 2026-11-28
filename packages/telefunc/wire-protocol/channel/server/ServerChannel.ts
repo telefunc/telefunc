@@ -759,7 +759,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** `ServerBroadcastEnd` overrides it; a plain channel ignores wants. */
   protected onPeerWant(_want: Want): void {}
 
-  /** What it held for its page's attach beyond its offline buffer goes ahead of that: `ServerBroadcast` overrides it. */
+  /** What it held for its page's attach beyond its offline buffer goes ahead of that: `ServerBroadcastEnd` overrides it. */
   protected sendHeldForAttach(_peer: IndexedPeer): void {}
 
   /** @internal Tells the page which of its wants is in effect, as the answer to its attach or to a WANT frame does:
