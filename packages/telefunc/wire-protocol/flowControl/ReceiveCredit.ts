@@ -26,16 +26,19 @@ type AttachedDownlink = {
   creditArrived(bytes: number): void
 }
 
+type AttachedWire = {
+  sendWait: SendWait
+  roundTrips: RoundTrips | null
+  downlink: AttachedDownlink | null
+}
+
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, sized by BDP probes. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
   private bdp = new BdpEstimator()
-  /** What the frames that go at once wait behind on the wire of the last `attach`, which identifies that wire. */
-  private sendWait: SendWait | null = null
-  /** A page's uplink's: its round trip, which an answer to a `BDP_PING` says. */
-  private roundTrips: RoundTrips | null = null
-  private downlink: AttachedDownlink | null = null
+  /** Undefined before the first attachment, null after losing an attached wire. */
+  private attached: AttachedWire | null | undefined
   /** `capWindow` said what bounds the window. */
   private fitted = false
   // What arrived, what was consumed, and what had been consumed when each limit last went out.
@@ -60,8 +63,6 @@ class ReceiveCredit {
   private withheld = false
   /** It grants the largest byte window its peer's replay allows (see `widenByteWindow`). */
   private widened = false
-  /** It attached on a wire. */
-  private wired = false
 
   constructor({ owner, selfTime }: ReceiveCreditOptions) {
     this.owner = owner
@@ -79,7 +80,7 @@ class ReceiveCredit {
 
   /** The last `attach`'s wire's path round trip, `Infinity` where unmeasured: what an answer to a `BDP_PING` says. */
   pathRtt(): number {
-    return this.roundTrips?.pathRtt ?? Infinity
+    return this.attached?.roundTrips?.pathRtt ?? Infinity
   }
 
   /** Keeps what it lets be in flight within what the server's `maxMemory` allows. */
@@ -92,8 +93,8 @@ class ReceiveCredit {
   onReceived(bytes: number): void {
     this.arrived = true
     this.receivedBytes += bytes
-    this.downlink?.creditArrived(bytes)
-    if (this.bdp.onReceive(bytes, this.sendWait)) this.owner.sendBdpPing(this.bdp.probe)
+    this.attached?.downlink?.creditArrived(bytes)
+    if (this.bdp.onReceive(bytes, this.attached?.sendWait ?? null)) this.owner.sendBdpPing(this.bdp.probe)
   }
 
   /** A probe number for an attach's RECONCILE entry on `roundTrips`' wire; `undefined` where it is measured. */
@@ -133,7 +134,7 @@ class ReceiveCredit {
 
   /** Settles a `BDP_PING_ACK`, reading what the wire delivered before it through `owner.deliveredBefore`. */
   onPingAck(ack: BdpPingAck): void {
-    const suggest = this.bdp.onPingAck(ack, this.owner, this.sendWait)
+    const suggest = this.bdp.onPingAck(ack, this.owner, this.attached?.sendWait ?? null)
     const wantBytes = suggest.bytes === 'grow'
     const wantMsgs = suggest.msgs === 'grow'
     if (!wantBytes && !wantMsgs) return
@@ -153,21 +154,18 @@ class ReceiveCredit {
   /** Attach on the wire whose frames that go at once wait behind `sendWait`; on a page, its uplink's `roundTrips` and
    *  its `downlink`. The wire of the last attach lost nothing to repair, and still answers the probe in flight. */
   attach(sendWait: SendWait, roundTrips: RoundTrips | null = null, downlink: AttachedDownlink | null = null): void {
-    if (sendWait !== this.sendWait) {
-      this.sendWait = sendWait
-      this.roundTrips = roundTrips
-      this.downlink = downlink
+    if (sendWait !== this.attached?.sendWait) {
+      const firstAttach = this.attached === undefined
+      this.attached = { sendWait, roundTrips, downlink }
       downlink?.granted(this.grantedBytes - this.receivedBytes)
-      this.advertiseOnNewWire()
+      this.advertiseOnNewWire(firstAttach)
     }
     if (roundTrips) this.bdp.attach(roundTrips)
   }
 
   /** The wire went, or the channel ended: it holds nothing of the wire, and the next attach repairs what it lost. */
   detach(): void {
-    this.sendWait = null
-    this.roundTrips = null
-    this.downlink = null
+    if (this.attached !== undefined) this.attached = null
     if (this.confirmTimer !== null) clearTimeout(this.confirmTimer)
     this.confirmTimer = null
   }
@@ -178,10 +176,9 @@ class ReceiveCredit {
   }
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
-  private advertiseOnNewWire(): void {
+  private advertiseOnNewWire(firstAttach: boolean): void {
     this.bdp.reset()
-    if (!this.wired) {
-      this.wired = true
+    if (firstAttach) {
       if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) {
         this.advertiseBytes('flow-control')
       }
@@ -256,7 +253,7 @@ class ReceiveCredit {
     if (!this.withheld) this.advertisedBytes = this.consumedBytes
     const limit = this.withheld ? this.grantedBytes : this.consumedBytes + this.byteWindow
     if (limit > this.grantedBytes) {
-      this.downlink?.granted(limit - this.grantedBytes)
+      this.attached?.downlink?.granted(limit - this.grantedBytes)
       this.grantedBytes = limit
     }
     this.uncountedBytes = 0

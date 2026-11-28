@@ -272,7 +272,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   ): void | Promise<unknown> {
     if (this._phase !== 'open') throw this.lifecycle.sendRefusal()
     if (opts?.lossy) assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-    const needsAck = opts?.ack !== false && (opts?.ack === true || this.ack === true)
+    const needsAck = opts?.ack ?? this.ack
     const serialized = stringifyValue(data, 'send')
     if (opts?.lossy) return this.sendLossy(TAG.TEXT, serialized, utf8ByteLength(serialized))
     // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
@@ -350,9 +350,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.sendCredit.decrement(this.peer.sendSequenced(encode.binary, data))
   }
 
-  /** A send of which only the newest matters, admitted for what it adds once it takes the place of those waiting, so
-   *  those stay where this one is refused. With no page attached it waits as the offline buffer's last entry, which
-   *  the next one replaces; attached, it goes, or waits as the newest while the page is behind or out of credit. */
+  /** A lossy send replaces queued sends only after the ledger admits its additional bytes. */
   private sendLossy(tag: typeof TAG.TEXT | typeof TAG.BINARY, data: EntryData, bytes: number): void | Promise<void> {
     const held = heldSendBytes(bytes)
     if (this.roomWait !== null) return this.sendLossyBehind(this.roomWait, { tag, data, bytes, held })
@@ -361,16 +359,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.makeLossy({ tag, data, bytes, held })
   }
 
-  /** Makes a lossy send admitted, or held from what it reserved. */
+  /** Sends or buffers an admitted lossy value. */
   private makeLossy({ tag, data, bytes, held }: LossyBehind): void | Promise<void> {
     if (!this.peer) return this.offlineBuffer.pushLossy(tag, data, bytes)
-    // Detached bytes read as empty: copying them throws before they take the place of the send that waits.
-    if (typeof data !== 'string' && data.byteLength === 0) new Uint8Array(data)
+    if (typeof data !== 'string') assertNotDetached(data)
     this.lossyDelivery().send({ data, held })
   }
 
-  /** Behind a send of its channel that waits for room, a lossy one waits too, as the newest, reserved in that one's turn:
-   *  it goes right after it, so nothing passes it. */
+  /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
   private sendLossyBehind({ wait }: WaitingSend, lossy: LossyBehind): void | Promise<void> {
     // The two go together, so a lossy one they can't both fit in its channel is refused, leaving the other its turn.
     if (wait.bytes + lossy.held > holdsAtMost()) return Promise.reject<void>(this.refuseSend(lossy.held, false))
@@ -380,9 +376,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       return Promise.reject<void>(this.refuseSend(lossy.held - wait.behindBytes, false))
   }
 
-  /** What its next lossy send takes the place of, by what that holds: with no page attached, the offline buffer's lossy
-   *  last entry; attached to a page that is behind or out of credit, those that wait and its sends still in the
-   *  wire's queue since its last frame. Nothing for a page that keeps up. */
+  /** Counts the queued bytes a new lossy send can replace. */
   private replaceableHeld(): number {
     if (!this.peer) return this.offlineBuffer.replaceableHeld
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
@@ -395,7 +389,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return (this.lossySends ??= new LossyDelivery(this.lossyHost()))
   }
 
-  /** Its lossy sends wait only while its page is attached: the wire that goes hands the newest first. */
+  /** Tracks lossy sends waiting for the current wire and flushes the newest before detaching. */
   private lossyHost(): LossyHost<LossySend> {
     return {
       peer: () => this.peer,
@@ -479,8 +473,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     })
   }
 
-  /** Its send that waits for room goes now, ahead of its end, holding what it reserved, as the end holds what went
-   *  before it; the lossy send behind it goes too, unless the end drops lossy sends. */
+  /** Sends any reserved data before the channel's final frame. An abort may drop the lossy send behind it. */
   private sendWaitingNow({ dropLossy }: { dropLossy: boolean }): void {
     const wait = this.roomWait?.wait
     if (wait === undefined) return
@@ -492,11 +485,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private refuseSend(bytes: number, othersWait = this.roomWait !== null): ChannelOverflowError {
     if (!this.refusalWarned) {
       this.refusalWarned = true
-      const limit = othersWait
-        ? 'another `send()` of this channel already waits for room'
-        : bytes > holdsAtMost()
-          ? `it would hold more than ${holdsAtMost()} bytes, the most for one channel`
-          : `what this server's channels hold and the sends waiting for room fill \`config.channel.maxMemory\`, ${getChannelConfig().maxMemory} bytes`
+      let limit: string
+      if (othersWait) {
+        limit = 'another `send()` of this channel already waits for room'
+      } else if (bytes > holdsAtMost()) {
+        limit = `it would hold more than ${holdsAtMost()} bytes, the most for one channel`
+      } else {
+        limit = `what this server's channels hold and the sends waiting for room fill \`config.channel.maxMemory\`, ${getChannelConfig().maxMemory} bytes`
+      }
       assertWarning(
         false,
         `A channel refused a \`send()\`: ${limit}, so that message isn't delivered and its promise rejects with \`ChannelOverflowError\`. Later sends that fit still go. Await each \`channel.send()\` or \`channel.sendBinary()\` before the next.`,
@@ -809,8 +805,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
   }
 
-  /** Holds a frame of `bytes` for `deliver` and what it returns to wait for: consumed on every way out, as window
-   *  refreshes are consumption-driven and a page's sends would stall. */
+  /** Releases the frame's memory and refreshes receive credit when delivery finishes or fails. */
   private holdWhile(bytes: number, deliver: () => Promise<unknown> | undefined): void {
     if (!this.received(bytes)) return
     let pending: Promise<unknown> | undefined
@@ -822,8 +817,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
   }
 
-  /** Calls each of `listeners` with `value`, and returns what to wait for of those they return. A listener that throws
-   *  `Abort` stops the rest. */
+  /** Waits for async listeners. A listener that throws `Abort` synchronously stops dispatch. */
   private callListeners<T>(listeners: Listeners<(value: T) => unknown>, value: T): Promise<unknown> | undefined {
     const pending: Promise<unknown>[] = []
     const list = listeners.list()
@@ -902,10 +896,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this._replayBuffer?.moving()
   }
 
-  /** @internal The wire of `peer` went away. A channel a later RECONCILE already moved to another wire stays there. */
+  /** @internal Handles disconnection from the current wire. A later RECONCILE may have moved the channel already. */
   _onPeerDisconnect(peer: IndexedPeer, reconnectTimeout: number): void {
     if (this._phase === 'ended' || this.peer?.sender !== peer.sender) return
-    // Into the replay, which the reconnect sends: the wire that went drops it.
+    // Flush into the replay buffer before detaching so the next wire can send the value.
     this.lossySends?.flush()
     this.peer = null
     this.wireRequest = undefined
@@ -1011,7 +1005,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this._replayBuffer.isEmpty && this.nothingPending()
   }
 
-  /** Nothing waits for its page outside its replay: no send buffered while it was away, no answer, no end. */
+  /** Whether the offline send, answer, and end queues are empty. */
   private nothingPending(): boolean {
     return this.offlineBuffer.size === 0 && this.pendingAckRes.length === 0 && this.pendingEnd.length === 0
   }
@@ -1225,8 +1219,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.answering.clear()
   }
 
-  /** Its send that waited for room is never made: an end that sends its own word made it first (`sendWaitingNow`), so
-   *  this is an end it never reached the page ahead of, and it rejects with the channel's outcome. */
+  /** Rejects a send still waiting for memory when the channel ends. */
   private endRoomWait(err: Error | undefined): void {
     const waiting = this.roomWait
     if (waiting === null) return
@@ -1276,6 +1269,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.pendingAckRes = []
     this.pendingEnd = []
   }
+}
+
+/** A detached view has length zero. Copy it to detect detachment before replacing a queued send. */
+function assertNotDetached(data: Uint8Array): void {
+  if (data.byteLength === 0) new Uint8Array(data)
 }
 
 /** The abort is held until its page has it: a reason that alone is more than one channel may hold goes without it. */
