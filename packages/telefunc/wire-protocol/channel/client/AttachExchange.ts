@@ -253,7 +253,7 @@ class AttachExchange {
     // through doesn't hold up what may.
     const frames = [...replays, ...queued]
       .map((frame) => ({ frame, datedAt: this.datedAt(frame) }))
-      .sort((a, b) => (a.datedAt === b.datedAt ? 0 : a.datedAt > b.datedAt ? -1 : 1))
+      .sort((a, b) => latestFirst(a.datedAt, b.datedAt))
       .map(({ frame }) => frame)
 
     if (hasNewChannels && !holdsReconcile) {
@@ -441,15 +441,25 @@ class AttachExchange {
   private onReconcileTimeout(): void {
     const wait = this.reconciledWait
     if (wait === null) return
-    const { transport } = this.owner
-    const { heartbeat } = transport
-    // A later one waits behind what the page sent before: the wire is dead once it delivered nothing for the deadline.
-    let quiet =
-      wait.receipt === 'none' && !this.boundsWire && !wait.carrierOut ? (heartbeat?.quietFor() ?? Infinity) : Infinity
-    // Till its receipt, it crosses while the server takes more of the page's bytes.
-    if (wait.receipt === 'awaited') quiet = heartbeat?.unconfirmedFor() ?? Infinity
+    const quiet = this.quietFor(wait)
     if (quiet < RECONCILE_TIMEOUT_MS) return this.armReconcileDeadline(wait, RECONCILE_TIMEOUT_MS - quiet)
-    this.owner.onReconcileLate(transport)
+    this.owner.onReconcileLate(this.owner.transport)
+  }
+
+  /** How long the wire has gone without a sign that excuses the late RECONCILED; `Infinity` when nothing excuses it. */
+  private quietFor(wait: ReconciledWait): number {
+    const { heartbeat } = this.owner.transport
+    switch (wait.receipt) {
+      case 'awaited':
+        // Until its receipt, the RECONCILE is still crossing while the server keeps taking the page's bytes.
+        return heartbeat?.unconfirmedFor() ?? Infinity
+      case 'taken':
+        return Infinity
+      case 'none':
+        // A later RECONCILE waits behind what the page sent before it: the wire is dead once it delivers nothing.
+        if (this.boundsWire || wait.carrierOut) return Infinity
+        return heartbeat?.quietFor() ?? Infinity
+    }
   }
 
   // ── The RECONCILE ──
@@ -572,3 +582,9 @@ class AttachExchange {
 
 /** A frame a replay sends again, with when the page first handed it among all its channels' frames. */
 type Replayed = { frame: OutboundFrame; handed: number }
+
+/** Sorts timestamps latest first; `Infinity` (no stalled data) compares equal to itself. */
+function latestFirst(a: number, b: number): number {
+  if (a === b) return 0
+  return a > b ? -1 : 1
+}

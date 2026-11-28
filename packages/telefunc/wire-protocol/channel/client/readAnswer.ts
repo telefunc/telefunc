@@ -71,16 +71,20 @@ function endOfWire(value: string): TransportEnd | undefined {
   return { kind: 'frame-refused', channel: end.channel, cause: end.cause }
 }
 
-/** The channel and the cause of a wire's end, read only from what the server writes: `wireEnd` writes the end read
- *  back the same as it came, and its cause names a channel exactly where it ends one (`refusalCauseOf`'s scope). Null
- *  for anything else: a channel empty, named twice or of a cause of the session's, a parameter more. */
+/** The channel and the cause of a wire's end, accepted only when `wireEnd` writes it back exactly as it came. A
+ *  session cause names no channel and a channel cause names one; anything else is null. */
 function writtenEnd(type: MimeType | null): { channel: number | undefined; cause: number } | null {
   const code = decimalOf(type?.parameters.get('cause'))
   const cause = code === null ? undefined : refusalCauseOf(code)
   if (type === null || cause === undefined) return null
   const named = type.parameters.get('channel')
   const channel = named === undefined ? undefined : indexOf(named)
-  if (channel === null || (channel === undefined) !== (cause.scope === 'session')) return null
+  if (channel === null) return null
+  if (cause.scope === 'session') {
+    if (channel !== undefined) return null
+  } else {
+    if (channel === undefined) return null
+  }
   return wireEnd({ kind: 'frames', channel, cause: cause.code }) === type.value ? { channel, cause: cause.code } : null
 }
 
