@@ -32,6 +32,9 @@ class ServerReplay {
   /** The rate its page confirms at: a publish that went behind others measures what crossed ahead of it, over what its
    *  confirmation took past the least. */
   private readonly confirms = new DrainRate()
+  /** The quickest confirmation and the bytes it covered: a lone publish's sets them, any other's only lowers them. */
+  private leastConfirmAtMs = Number.POSITIVE_INFINITY
+  private leastConfirmBytes = 0
 
   constructor(holder: MemoryHolder) {
     this.holder = holder
@@ -71,10 +74,6 @@ class ServerReplay {
     this.heldPublishBytes += body.frame.byteLength
     hold(this.holder, body)
   }
-
-  /** The quickest confirmation and the bytes it covered: a lone publish's sets them, any other's only lowers them. */
-  private leastConfirmAtMs = Number.POSITIVE_INFINITY
-  private leastConfirmBytes = 0
 
   /** The least a publish waits for its page's confirmation, its own transfer aside: `Infinity` before the first. */
   get leastConfirmMs(): number {
@@ -206,17 +205,7 @@ class ServerReplay {
 
   /** Of its newest `count` publishes, all but the newest go: the page's `info.seq` shows what it skipped. */
   dropBeforeNewestPublish(count: number): void {
-    const waiting = Math.min(this.publishes.length, count)
-    if (waiting < 2) return
-    const newest = this.publishes.length - 1
-    const seq = this.publishes.seqAt(newest)
-    const index = this.publishes.indexAt(newest)
-    const sentAt = this.publishes.timeAt(newest)
-    const alone = this.publishes.wasAlone(newest)
-    const confirmedBefore = this.publishes.confirmedBefore(newest)
-    const body = this.publishes.pop()
-    for (let i = 1; i < waiting; i++) this.letPublishGo(this.publishes.pop())
-    this.publishes.push(seq, index, body, sentAt, alone, confirmedBefore)
+    for (const body of this.publishes.dropBeforeNewest(count)) this.letPublishGo(body)
   }
 
   /** For a page that may miss none: where its holder holds more than `toBytes`, and one of its newest `droppable`
