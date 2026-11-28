@@ -2,7 +2,7 @@ export { OrderedStubs, CallNotSent, CallTimedOut }
 export type { CallOptions, Invoke }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
 
 type Line<Stub> = {
   readonly stub: Stub
@@ -27,22 +27,6 @@ type CallOptions = {
   deadline?: number
   /** Not sent while its target is paused after an overloaded answer. */
   paused?: boolean
-}
-
-/** A call that was never sent: its caller had stopped wanting it, its deadline had passed, or its target was paused for
- *  the overload that is its `cause`. */
-class CallNotSent extends Error {
-  readonly reason: 'unwanted' | 'past its deadline' | 'paused'
-  constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
-    super(`A call to the Durable Object '${target}' was not sent: ${reason}`, cause === undefined ? {} : { cause })
-    this.reason = reason
-  }
-}
-
-class CallTimedOut extends Error {
-  constructor(target: string) {
-    super(`The Durable Object '${target}' didn't answer a call before its deadline`)
-  }
 }
 
 /** One Durable Object's calls to others. Calls to one target share a stub while any is in flight: Cloudflare delivers
