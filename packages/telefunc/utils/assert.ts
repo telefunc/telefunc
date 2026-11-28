@@ -70,7 +70,7 @@ const globalObject = getGlobalObject<{ alreadyLogged: Set<string>; version?: str
   alreadyLogged: new Set(),
   version: projectInfo.projectVersion,
 })
-assertSingleInstance(globalObject)
+assertSingleInstance(globalObject, assertWarning)
 function assertWarning(
   condition: unknown,
   errorMessage: string,
