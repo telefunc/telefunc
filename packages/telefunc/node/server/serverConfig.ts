@@ -223,7 +223,7 @@ type ServerConfigState = {
 
 const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfig.ts', {
   config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
-  /** The Vite plugin's settings, from the production manifest: kept so they fill again what a later assignment of the app's server code leaves unset. */
+  /** Production manifest settings supply defaults for the app's server config. */
   manifestConfig: {} as Record<string, unknown>,
   /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
   adapterMaxFrameBytes: undefined as number | undefined,
@@ -231,7 +231,7 @@ const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfi
   adapterMaxMemory: undefined,
   /** The default of `maxMemory` elsewhere: a request reads the config, and this process's memory doesn't change. */
   defaultMaxMemory: undefined,
-  /** A channel read `config.channel`, whose values each of its parts then relies on staying as they are. */
+  /** The first channel has read the config and depends on its resolved values. */
   channelConfigInUse: false,
   rootFromVite: null,
   webSocketEnabled: false,
@@ -346,7 +346,7 @@ function getServerConfig(): ConfigResolved {
       if (configState.root) {
         return toPosixPath(configState.root)
       }
-      // Doesn't work for Cloudflare Workers — but we can make it work if we want to, see reverted commits at https://github.com/telefunc/telefunc/pull/262
+      // Cloudflare Workers does not expose a project directory.
       const { rootFromVite } = globalObject
       if (rootFromVite) {
         assertPosixPath(rootFromVite)
@@ -368,7 +368,7 @@ function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved
   return {
     transports: channel.transports ?? [...DEFAULT_SERVER_CHANNEL_TRANSPORTS],
     reconnectTimeout,
-    // A long reconnect window doesn't pin an idle wire, and a short one (Cloudflare's) doesn't wait longer than itself.
+    // Reuse an idle wire for at most the reconnect window.
     idleTimeout: channel.idleTimeout ?? Math.min(reconnectTimeout, CHANNEL_IDLE_TIMEOUT_MS),
     pingInterval: channel.pingInterval ?? CHANNEL_PING_INTERVAL_MS,
     connectTtl: channel.connectTtl ?? CHANNEL_CONNECT_TTL_MS,
@@ -406,8 +406,7 @@ function isWebSocketEnabled(): boolean {
   return globalObject.webSocketEnabled
 }
 
-/** The entries of `config.channel.allowedOrigins`, as a WebSocket upgrade reads them: reading them neither marks
- *  `config.channel` as used nor resolves the rest of it, since a refused upgrade opens nothing. */
+/** Reads the parsed origin rules without locking channel settings on a refused WebSocket upgrade. */
 function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
@@ -625,20 +624,52 @@ function applyChannelConfig(val: unknown): void {
   }
   assertUsage(
     !globalObject.channelConfigInUse ||
-      (JSON.stringify(resolveChannelConfig(next)) === JSON.stringify(resolveChannelConfig(configState.channel)) &&
-        JSON.stringify(allowedOrigins) === JSON.stringify(globalObject.allowedOrigins)),
+      (isSameChannelConfig(resolveChannelConfig(next), resolveChannelConfig(configState.channel)) &&
+        sameAllowedOrigins(allowedOrigins, globalObject.allowedOrigins)),
     "`config.channel` can't change once the server has used it, from its first channel or page connection on, as those already open would keep the old values: set it before the server handles a request",
   )
   configState.channel = next
   globalObject.allowedOrigins = allowedOrigins
 }
 
-/** `value` in bytes: a whole number, or a size such as `'4g'`; null where it is neither. */
+function isSameChannelConfig(a: ChannelConfigResolved, b: ChannelConfigResolved): boolean {
+  return (
+    a.transports.length === b.transports.length &&
+    a.transports.every((transport, i) => transport === b.transports[i]) &&
+    a.reconnectTimeout === b.reconnectTimeout &&
+    a.idleTimeout === b.idleTimeout &&
+    a.pingInterval === b.pingInterval &&
+    a.connectTtl === b.connectTtl &&
+    a.maxMemory === b.maxMemory &&
+    a.maxPendingBytes === b.maxPendingBytes &&
+    a.sseFlushThrottle === b.sseFlushThrottle &&
+    a.ssePostIdleFlushDelay === b.ssePostIdleFlushDelay
+  )
+}
+
+function sameAllowedOrigins(a: readonly AllowedOrigin[], b: readonly AllowedOrigin[]): boolean {
+  if (a.length !== b.length) return false
+  return a.every((origin, i) => {
+    const other = b[i]
+    if (origin.kind === 'exact') return other?.kind === 'exact' && origin.origin === other.origin
+    return (
+      other?.kind === 'subdomain' &&
+      origin.protocol === other.protocol &&
+      origin.port === other.port &&
+      origin.parent === other.parent
+    )
+  })
+}
+
+const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
+
+/** Parses whole bytes or a size such as `'4g'`. */
 function parseMemorySize(value: unknown): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
-  const [, amount, unit] = (typeof value === 'string' ? /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) : null) ?? []
+  if (typeof value !== 'string') return null
+  const [, amount, unit] = /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) ?? []
   if (amount === undefined || unit === undefined) return null
-  return Math.floor(Number(amount) * 1024 ** ('kmg'.indexOf(unit.toLowerCase()) + 1))
+  return Math.floor(Number(amount) * UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER])
 }
 
 function applyBroadcastConfig(val: unknown): void {

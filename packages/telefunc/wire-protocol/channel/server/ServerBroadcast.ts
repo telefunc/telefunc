@@ -88,9 +88,7 @@ type PublishState =
 
 class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder {
   readonly [SERVER_BROADCAST_BRAND] = true
-  /** @see ChannelShield in ../channel.ts — broadcast only validates incoming
-   *  publishes from clients (the `data` direction). The `ack` slot is unused: publish
-   *  receipts are server-generated, not client-supplied. */
+  /** Validates incoming client publishes. The server creates publish acknowledgements. */
   declare readonly [TELEFUNC_SHIELDS]: {
     data: ChannelData<T>
     ack: unknown
@@ -104,11 +102,10 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
   private readonly textSubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private readonly binarySubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private publishes: PublishState = { status: 'first-attach', queued: [] }
-  /** The page's want it applied last: which of the key's publishes go to the page. */
+  /** The latest subscription request from the page. */
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
-  /** Past what its wire takes to confirm, a newer publish replaces those waiting, on the way to its page and on the page's
-   *  way up. */
+  /** Allows a slow receiver to skip to the newest publish. */
   readonly lossy: boolean
   private readonly lossyPublishes: LossyDelivery<PublishBody> | null
 
@@ -137,7 +134,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
       : null
   }
 
-  /** The calls waiting for its page's want to take effect, which go on once it does or the broadcast ends. */
+  /** Calls waiting for the page's subscriptions or for the broadcast to end. */
   private readonly callWaits = new Set<() => void>()
 
   static isServerBroadcast(value: unknown): value is ServerBroadcast {
@@ -169,7 +166,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     return broadcastMessages<ChannelData<T>>(this, options, queueMemory())
   }
 
-  /** In effect once it is registered with its backend. */
+  /** Subscribes to text publishes. See https://telefunc.com/channel#broadcastchannel-methods. */
   subscribe(callback: BroadcastListener<T>, options: { signal?: AbortSignal } = {}): Unsubscribe {
     return this.addSubscriber(this.broadcastListeners, false, callback, options)
   }
@@ -184,9 +181,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     return this.addSubscriber(this.broadcastBinaryListeners, true, callback, options)
   }
 
-  /** Its `opened` settles as a page's does: once it is registered with its backend, or once it is removed, with the end
-   *  as known then where the close callbacks were called; one still registered rejects where the broadcast ends first.
-   *  One added to an ended broadcast never takes effect. */
+  /** Registers the listener before starting the backend, which can deliver synchronously. */
   private addSubscriber<L>(
     listeners: Listeners<L>,
     binary: boolean,
@@ -197,14 +192,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     if (this._phase === 'ended') return neverOpened(this.endError())
     const { state, waiting } = binary ? this.binarySubscription : this.textSubscription
     const outcome = new Outcome()
-    // Both before the backend starts: it may deliver a message before its subscribe returns, to which a listener may end
-    // the broadcast, which settles what waits with that end.
     if (state.status === 'active') outcome.settle(true)
     else waiting.add(outcome)
     const remove = listeners.add(callback, {
       ...options,
       onRemove: () => {
-        // Removed, it can no longer take effect: once its close callbacks were called, that is the end as known now.
+        // Once close callbacks have run, removal reports the channel's end.
         waiting.delete(outcome)
         outcome.settle(this.lifecycle.closeFired ? this.endError() : true)
         this.unsubscribeUnusedBroadcasts()
@@ -229,7 +222,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     super.dispatchDataFrame(frame)
   }
 
-  // What the publish carries is the broadcast's to hold, so its request holds only the room for its answer.
+  // The broadcast owns the payload. The request reserves space for its answer only.
   _onPeerPublishAckReqMessage(text: string, seq: number): Promise<void> {
     return this.answerHeld(seq, 0, () => this.dispatchPublishAckReq(text, seq))
   }
@@ -238,14 +231,14 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     return this.answerHeld(seq, 0, () => this.dispatchPublishBinaryAckReq(data, seq))
   }
 
-  /** `listeners`: the ones a publish made now reaches, also one added while it's delivered, as a server subscriber is. */
+  /** Immediate delivery uses live listeners. Queued delivery uses the listeners captured at publish time. */
   private deliverBroadcastMessage(
     serialized: string,
     rawInfo: WirePublishInfo,
     delivery: BroadcastDelivery | undefined,
     listeners: Iterable<Registration<BroadcastListener<T>>>,
   ): void {
-    // Decoded once, for the first server listener: the pages are sent the wire body as it came.
+    // Decode only for server listeners. The page receives the serialized payload.
     let decoded: { data: ChannelData<T>; info: ChannelPublishInfo } | undefined
     for (const { listener } of listeners) {
       if (!listener) continue
@@ -270,7 +263,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     for (const { listener } of listeners) {
       if (!listener) continue
       info ??= makePublishInfo(this.key, rawInfo.seq, rawInfo.timestamp)
-      // A copy of its own, which a Node.js Buffer's slice() isn't: a listener may write into it or transfer its buffer.
+      // Give each listener its own bytes so it can mutate or transfer them.
       if (this.callListener(listener, new Uint8Array(data), info)) return
     }
     if (!this.takesPublish(this.pageWant.binary)) return this.endOverflowed()
@@ -278,7 +271,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     this.forwardPublish(body)
   }
 
-  /** Calls `listener` with a publish; true where it threw `Abort`, which aborts the channel, so the rest get none. */
+  /** Returns true if the listener aborted the channel and delivery must stop. */
   private callListener<D>(
     listener: (data: D, info: ChannelPublishInfo) => unknown,
     data: D,
@@ -293,8 +286,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     return false
   }
 
-  /** Whether a publish of the kind its page subscribed to (`subscribed`) is the page's. One made after its close began
-   *  is not, and costs it nothing: this is asked before the body is made, which admits it against the budget. */
+  /** Check the subscription and channel before admitting the publish to the memory budget. */
   private takesPublish(subscribed: boolean): boolean {
     return subscribed && this._phase === 'open'
   }
@@ -353,8 +345,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     this.lossyPublishes?.mayGo()
   }
 
-  /** A reliable broadcast's publishes go ahead of its ABORT, as a channel's reliable sends do; a lossy one's go, with
-   *  what it held for its first attach. */
+  /** A reliable broadcast sends queued publishes before its abort. A lossy broadcast drops them. */
   protected override onAbortOwed(): void {
     const state = this.publishes
     assert(state.status !== 'ended' && state.status !== 'abort-owed')
@@ -369,7 +360,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     super.onAbortOwed()
   }
 
-  /** Its publishes that no wire has taken go, unless it ended: its replay is then what its page reads. */
+  /** Drops publishes the wire has yet to accept. An ended channel keeps its replay. */
   protected override dropUnhanded(): void {
     if (this._phase === 'ended') return
     this.dropBeforeAttach()
@@ -377,9 +368,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     else this._replayBuffer?.dropNewestPublishes(this.unhanded())
   }
 
-  /** Where `holder` is a lossy page of this publish's key, on its object, subscribed to its kind, it lets go of what the
-   *  publish replaces; one that is closing, which the publish doesn't reach, of all that waits for its wire but its
-   *  newest. */
+  /** Drops superseded a lossy publish on the same key and server object before admitting its successor. */
   private readonly replaceIn = (holder: MemoryHolder, body: PublishBody): void => {
     if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes || holder.key !== this.key) return
     if (holder.owner !== this.owner) return
@@ -389,20 +378,19 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
   }
 
-  /** What waits for its wire goes but its newest. */
+  /** Drops all but the newest publish waiting for the wire. */
   private keepOnlyNewest(): void {
     if (this.peer) this.peer.dropUnhandedButNewest()
     else this._replayBuffer?.dropBeforeNewestPublish(this.unhanded())
   }
 
-  /** How many of its newest publishes no wire has: all of them while it has no wire. Ended, those of the wire its page
-   *  reads its abort on. */
+  /** Counts publishes the current wire has yet to accept, or all publishes while the page is disconnected. */
   private unhanded(): number {
     const peer = this.publishes.status === 'abort-owed' ? this.publishes.peer : this.peer
     return peer?.unhanded() ?? Number.POSITIVE_INFINITY
   }
 
-  /** Its newest publish, where no wire has that yet: before its first attach, the newest it holds for that. */
+  /** The newest publish the wire has yet to accept. */
   get newestUnhanded(): PublishBody | undefined {
     if (this._phase === 'ended' || !this._replayBuffer) return undefined
     return (
@@ -417,7 +405,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     super._registerChannel(mux)
   }
 
-  /** The request whose server its page is on: its wire's, or the call's that carried it. */
+  /** Identifies the server object from the wire or the original telefunction request. */
   private get ownerRequest(): Request | undefined {
     return this.wireRequest ?? this.originRequest
   }
@@ -426,12 +414,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     return this.adapter?.ownerOf?.(this.ownerRequest)
   }
 
-  /** `MemoryHolder`: its page gets every publish, so where it would miss one no wire has, the channel ends: from that gap
-   *  on everything goes, receipts too, and its page reads on up to the gap and no further. A lossy one holds no publish
-   *  waiting but its newest once its page confirmed a rate, so it ends only at 0, where not even that fits. The bytes
-   *  go at once and the channel ends after the call that cut it (`overflow`). Ended by its abort, it is cut the same
-   *  way, and the overflow takes the abort's place; the abort alone needs no memory, so without a gap it ends as it was
-   *  going to. */
+  /** Frees queued publishes. A gap in reliable delivery ends the channel, and a lossy channel keeps its newest publish if it fits. */
   shed(toBytes: number, owner?: string): void {
     const replay = this._replayBuffer
     const state = this.publishes
@@ -449,24 +432,20 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     else if (gap) this.overflow(FELL_BEHIND, owner)
   }
 
-  /** What it held for its first attach goes with the frames it held for that. */
+  /** Drops publishes, acknowledgements, and end frames queued before attach. */
   protected override dropPendingFrames(): void {
     this.dropBeforeAttach()
     super.dropPendingFrames()
   }
 
-  /** An answer past the gap would cross it: the channel ends first, and the publish it answers settles with that. */
+  /** Flushes pending publishes before sending their acknowledgement. */
   protected override sendAckRes(ackedSeq: number, result: string, status?: AckResultStatus): void {
     if (this.publishes.status !== 'ended' && this.publishes.overflow !== undefined) return this.endOverflowed()
-    // As a channel's reliable send, it goes behind its lossy publishes that wait.
     this.lossyPublishes?.flush()
     super.sendAckRes(ackedSeq, result, status)
   }
 
-  /** It ends after the call that cut it, so no close callback runs inside that call: at its next event (a delivery of its
-   *  key, its heartbeat, its attach, its answer, its close running out, the app's `close()` or `abort()`), a microtask
-   *  later at the latest. Only its own object can write to its page, so one cut for another `owner`'s publish waits for
-   *  that event. */
+  /** Defers close callbacks until memory reclamation returns. Only the channel's owner can send its end. */
   private overflow(why: string, owner: string | undefined): void {
     const state = this.publishes
     if (state.status === 'ended') return
@@ -485,8 +464,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     }
   }
 
-  /** Applies a want newer than the one it has: the wire and a call can each bring the page's. A closing one takes none,
-   *  as it delivers nothing more, and an ended one would listen to its backend with nothing left to stop it. */
+  /** Applies newer subscription requests while the channel is open. */
   protected override onPeerWant(want: Want): void {
     if (this._phase === 'open' && want.version > this.pageWant.version) this.applyPageWant(want)
   }
@@ -495,14 +473,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     this.pageWant = want
     if (want.text) this.subscribeBroadcast(true)
     if (want.binary) this.subscribeBinaryBroadcast(true)
-    // A page that reads none of its publishes any more would only drop those still waiting for its wire.
+    // A page that unsubscribed from both kinds can drop its queued publishes.
     if (!want.text && !want.binary) this.dropUnhanded()
     this.unsubscribeUnusedBroadcasts()
   }
 
-  /** Tells the page its want is in effect, and the calls waiting for it, where both wanted kinds are registered with its
-   *  backend already; else that waits for the backend (`whenListening`). A page that never asked for one has nothing to
-   *  confirm. */
+  /** Confirms the subscriptions to the page and releases calls waiting for them. */
   override _confirmWant(): void {
     if (this.pageWant.version === 0 || !this.pageWantInEffect()) return
     this.peer?.sendWanted(this.pageWant.version)
@@ -518,18 +494,17 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     )
   }
 
-  /** The call waits until the want it carries is in effect, or the broadcast ended. Where the call's request goes first
-   *  (its page left, or aborted the call), or the call waited `waitAtMost` (`connectTtl`), the broadcast ends now with an
-   *  error its page reads: its telefunction runs without the subscription. */
+  /** Waits for the requested subscriptions. A cancelled or expired wait ends the broadcast. */
   override _applyCallWant(want: Want, callAborted: AbortSignal, waitAtMost: number): Promise<void> | undefined {
     this.onPeerWant(want)
     this._confirmWant()
-    // A want a closing broadcast didn't take never takes effect: the call runs once the broadcast ended.
+    // A closing broadcast releases the call when it ends.
     if (want.version > this.pageWant.version) return this.closed.then(() => {})
-    return this.pageWantInEffect() ? undefined : this.inEffectOrEnded(callAborted, waitAtMost)
+    if (this._phase === 'ended' || this.pageWantInEffect()) return
+    return this.inEffectOrEnded(callAborted, waitAtMost)
   }
 
-  /** Every way the wait ends comes past its `await`, which drops its timer and abort listener. */
+  /** Releases the call's timer and abort listener when the wait settles. */
   private async inEffectOrEnded(callAborted: AbortSignal, waitAtMost: number): Promise<void> {
     const inEffect = createDeferred()
     this.callWaits.add(inEffect.resolve)
@@ -583,14 +558,14 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     this.endOverflowed()
   }
 
-  /** @internal Its page needs nothing more of it: no overflow can take the abort's place, and it lets go of the wire. */
+  /** @internal Releases resources once the page needs nothing more from this channel. */
   override _release(): void {
     this.originRequest = undefined
     super._release()
     this.publishes = { status: 'ended' }
   }
 
-  /** A wire that closed has none of its publishes: once ended, its page away is cut as an open one's (`unhanded`). */
+  /** Drops the disconnected wire's reference to an outstanding abort. */
   override _onPeerDisconnect(peer: IndexedPeer, reconnectTimeout: number): void {
     const state = this.publishes
     if (state.status === 'abort-owed' && state.peer?.sender === peer.sender) state.peer = null
@@ -601,13 +576,13 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     super._onPeerDisconnect(peer, reconnectTimeout)
   }
 
-  /** What it held for its first attach goes with the rest it buffered: an error ends it without them. */
+  /** An error discards the publishes queued before the first attach. */
   protected override endWithError(reason: WireErrorCode, err: Error): void {
     if (this._phase !== 'ended') this.dropBeforeAttach()
     super.endWithError(reason, err)
   }
 
-  /** Its close running out is an event that ends one that was cut with why, in the timeout's place. */
+  /** Reports an overflow if it occurs before the close times out. */
   override _sendEnding(frame: EndingFrame): void {
     const state = this.publishes
     if (frame.kind === 'timedOut' && state.status !== 'ended' && state.overflow !== undefined) {
@@ -626,7 +601,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     this.stopSubscription(this.textSubscription)
     this.stopSubscription(this.binarySubscription)
     super._finalize(err)
-    // What waits gets the end: one its close callbacks removed or added too.
+    // Reject subscriptions still waiting for the backend.
     const endError = this.endError()
     settleAll(this.textSubscription.waiting, endError)
     settleAll(this.binarySubscription.waiting, endError)
@@ -743,8 +718,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     try {
       const validateData = this._validators.get('data')
       const verdict = validateData ? validateData(parse(serialized)) : true
-      // `shield-error` status lets the client reject its `publish()` promise with a branded
-      // ShieldValidationError — same identity every other shield-fail surface produces.
+      // The client uses this status to reject with `ShieldValidationError`.
       if (verdict !== true) return this.sendAckRes(seq, verdict, ACK_STATUS.SHIELD_ERROR)
       const receipt = await this.publishBroadcast(serialized)
       this.sendAckRes(seq, stringify(receipt))
@@ -763,8 +737,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
   }
 }
 
-/** Public surface of a `BroadcastChannel` instance — same shape `Channel` uses to hide internal
- *  `_methods` from autocomplete on user-facing `chat.` etc. The underlying class is `ServerBroadcast`. */
+/** A server broadcast that a telefunction can return to its client. See https://telefunc.com/channel#new-broadcastchannel. */
 type BroadcastChannel<T = unknown> = {
   readonly key: string
   readonly id: string
@@ -780,14 +753,9 @@ type BroadcastChannel<T = unknown> = {
   }
   /** Serializes `data` as JSON: bytes go through `publishBinary()`. */
   publish(data: ChannelData<T>): Promise<ChannelPublishAck>
-  /** Receive `(data, info)` for each publish to the key. `opened` resolves once the subscription is registered with the
-   *  broadcast backend, or once you remove it while the channel is open (on Cloudflare, other locations see it once KV
-   *  propagates: https://telefunc.com/stream/cloudflare#delivery-guarantees). While the backend is unreachable, `opened`
-   *  waits, and where the backend gives it up, the broadcast ends: with its error on the server, and on its page with a
-   *  `ChannelClosedError` that says its subscription didn't take effect. A telefunction the page calls after `subscribe()`
-   *  runs once the subscription is registered, or once the broadcast ended.
-   *
-   *  https://telefunc.com/channel#chat-example */
+  /** Receives publishes to the key. `opened` resolves when the backend registers the subscription or it is removed, and rejects if the channel ends first.
+   * https://telefunc.com/channel#broadcastchannel-methods
+   */
   subscribe(callback: BroadcastListener<T>, options?: { signal?: AbortSignal }): Unsubscribe
   publishBinary(data: Uint8Array): Promise<ChannelPublishAck>
   /** As `subscribe()`, for binary publishes. */
@@ -801,14 +769,8 @@ type BroadcastChannel<T = unknown> = {
 
 type BroadcastChannelOptions = {
   key: string
-  /**
-   * Where only the newest message matters: a client that keeps up gets every message, and one that falls behind skips
-   * to the newest, with `info.seq` jumping over what it skipped. This channel's client skips whoever publishes, while a
-   * client of the same key without it gets every message, or its channel closes with `ChannelOverflowError` past what
-   * the server holds for it.
-   *
+  /** Lets a slow client skip to the newest publish. A client that keeps up receives every publish.
    * https://telefunc.com/channel#broadcastchannel-methods
-   *
    * @default false
    */
   lossy?: boolean
@@ -836,7 +798,7 @@ function bodyOf<T>(
   return body
 }
 
-/** The adapter's receipt as the public one, carrying its key like a subscriber's `info`. */
+/** Adds the broadcast key to the adapter's receipt. */
 function receiptOf(
   key: string,
   result: BroadcastPublishResult | Promise<BroadcastPublishResult>,
@@ -860,9 +822,9 @@ const Broadcast = {
     const serialized = stringifyValue(data, 'publish')
     return receiptOf(key, adapter.publish(key, serialized))
   },
-  /** Receive `(data, info)` for each publish to `key`. `opened` resolves once the subscription is registered with the
-   *  broadcast backend, or once you remove it (on Cloudflare, other locations see it once KV propagates:
-   *  https://telefunc.com/stream/cloudflare#delivery-guarantees). */
+  /** Receives publishes to the key. `opened` resolves when the backend registers the subscription or it is removed.
+   * https://telefunc.com/channel#broadcast
+   */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: { signal?: AbortSignal }): Unsubscribe {
     const adapter = getBroadcastAdapter()
     if (options?.signal?.aborted) return unsubscribeOf(() => {})
@@ -881,19 +843,19 @@ const Broadcast = {
     const adapter = getBroadcastAdapter()
     if (options?.signal?.aborted) return unsubscribeOf(() => {})
     const listening = adapter.subscribeBinary(key, (data, info) => {
-      // A copy of its own, as a `BroadcastChannel` listener gets.
+      // Give the listener its own bytes so it can mutate or transfer them.
       callStaticListener(callback, new Uint8Array(data), makePublishInfo(key, info.seq, info.timestamp))
     })
     return removedOnAbort(listening, options?.signal)
   },
 }
 
-/** A text publish's data, as its publisher's `stringifyValue()` gave it: typed by the key's subscriber. */
+/** Decodes a text publish using the subscriber's data type. */
 function decodePublish<T>(serialized: string): ChannelData<T> {
   return parse(serialized) as ChannelData<T>
 }
 
-/** Reports a listener's error as a channel listener's is, but an Abort: there is no channel to close. */
+/** Reports failures from static broadcast listeners, which have no channel to abort. */
 function callStaticListener<D>(
   callback: (data: D, info: ChannelPublishInfo) => unknown,
   data: D,
@@ -916,8 +878,7 @@ function settleAll(waiting: Set<Outcome>, outcome: true | Error): void {
   waiting.clear()
 }
 
-/** Unsubscribes once `signal` aborts, at once if it aborted while subscribing, or when the returned function runs; its
- *  `opened` resolves once the subscription is in effect or removed, and rejects where its backend failed it first. */
+/** Removes the subscription on abort and settles a pending `opened` when it is removed. */
 function removedOnAbort({ unsubscribe, opened, removed }: Listening, signal: AbortSignal | undefined): Unsubscribe {
   const outcome = opened && new Outcome(opened)
   let current: (() => void) | undefined = unsubscribe
@@ -925,11 +886,11 @@ function removedOnAbort({ unsubscribe, opened, removed }: Listening, signal: Abo
     const pending = current
     current = undefined
     signal?.removeEventListener('abort', remove)
-    // Ahead of the transport's remover, which may fail the wait it abandons.
+    // Settle removal before the transport can reject the pending subscription.
     outcome?.settle(opened?.failure ?? true)
     pending?.()
   }
-  // Off `signal` once the adapter removed the subscription itself, as when the app removes it.
+  // Remove the abort handler if the adapter rolls back the subscription.
   signal?.addEventListener('abort', remove, { once: true, signal: removed })
   if (signal?.aborted) remove()
   return unsubscribeOf(remove, outcome)
