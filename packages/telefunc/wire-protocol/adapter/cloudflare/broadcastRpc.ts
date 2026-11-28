@@ -1,6 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
 export type {
-  BroadcastCalls,
   BroadcastForwardRequest,
   BroadcastHoldRequest,
   BroadcastLeaseRequest,
@@ -14,12 +13,13 @@ export type {
   MemberPlacement,
   PublishAnswer,
   TelefuncBroadcastStub,
+  BroadcastLeaseMethods,
 }
 
 import type { LocationBucket } from './routing.js'
-import type { OrderedStubs } from './OrderedStubs.js'
+import type { LinkStub } from './linkQueue.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
-import type { BroadcastDelivery } from './extensions.js'
+import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed } from './leases.js'
 
 type BroadcastPublishRequest = {
@@ -28,9 +28,9 @@ type BroadcastPublishRequest = {
   payload: BroadcastPayload
 }
 
-/** A delivery, handed to one bucket coordinator for the member DOs it names by id. */
+/** A delivery, handed to one bucket relay for the member DOs it names by id. */
 type BroadcastForwardRequest = BroadcastDelivery & { members: string[] }
-/** What a bucket coordinator lost of a forward: how many member DOs failed to take it, with the routes an owed one had
+/** What a bucket relay lost of a forward: how many member DOs failed to take it, with the routes an owed one had
  *  no receiver for, and why: the first failure's error, else what had no receiver. */
 type ForwardLoss = { lost: number; reason: CarriedError }
 /** What a delivery lost, of its `total` member DOs, by the time it is answered to its sender. */
@@ -53,21 +53,15 @@ type BroadcastLeaseRequest = { key: string; kind: BroadcastRoute['kind']; member
 type BroadcastHoldRequest = BroadcastLeaseRequest & { bucket: LocationBucket; order: LeaseOrder }
 type BroadcastReleaseRequest = BroadcastLeaseRequest & { order: LeaseOrder }
 
-type TelefuncBroadcastStub = {
-  telefuncBroadcastPublish(request: BroadcastPublishRequest): Promise<PublishAnswer>
-  /** Resolves to what of the delivery the member DOs it names didn't take, or null where they took it all. */
-  telefuncBroadcastForward(request: BroadcastForwardRequest): Promise<ForwardLoss | null>
-  /** How many of an owed delivery's routes it had no receiver for. */
-  telefuncBroadcastDeliver(delivery: BroadcastDelivery): Promise<number>
+type TelefuncBroadcastStub = TelefuncExtensionStub & { telefuncLink(): LinkStub }
+
+type BroadcastLeaseMethods = {
   /** A new grant for the member DO, for its writes of presence at this key's authority (`leases.ts`). */
   telefuncBroadcastGrant(member: string): Promise<number>
   telefuncBroadcastHold(request: BroadcastHoldRequest): Promise<LeaseRegistered>
   telefuncBroadcastRenew(request: BroadcastLeaseRequest): Promise<LeaseRenewed>
   telefuncBroadcastRelease(request: BroadcastReleaseRequest): Promise<LeaseRemoved>
 }
-
-/** One DO's outgoing Broadcast calls. */
-type BroadcastCalls = OrderedStubs<TelefuncBroadcastStub>
 
 type BroadcastNamespace = {
   idFromName(name: string): unknown

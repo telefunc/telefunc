@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testLinks } from '../test/cloudflareLinks.fixture.js'
 import type { TelefuncExtensionNamespace } from 'telefunc/__internal'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { OperationArgs } from '../server/store/roomOperations.js'
@@ -28,6 +29,7 @@ async function openRoom() {
     {
       regions: { forward: async (_key, delivery) => void handedOn.push(delivery.info.seq) },
       getNamespace: () => namespace,
+      links: testLinks(namespace),
     },
   )
   await room.compareExchangeHead(

@@ -17,7 +17,8 @@ export {
 export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, LeaseWritten }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
-import { CallNotSent, type Invoke } from './OrderedStubs.js'
+import { CallNotSent } from './transientRetry.js'
+import type { Invoke } from './linkQueue.js'
 import { CLOUDFLARE_RETRY_WINDOW_MS } from './transientRetry.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
 

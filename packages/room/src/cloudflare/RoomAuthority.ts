@@ -24,7 +24,7 @@ import type {
 } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
-  OrderedStubs,
+  type Links,
   grantHolder,
   leaseRegistered,
   liveLeases,
@@ -39,7 +39,6 @@ import {
   type LeaseRegistered,
   type LeaseRemoved,
   type OrderingInfo,
-  type TelefuncExtensionNamespace,
 } from 'telefunc/__internal'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, type OperationWrites } from '../backend/operation.js'
@@ -58,7 +57,7 @@ import { reportLaneLost } from '../server/config.js'
 import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { Fanout } from './Fanout.js'
-import { ROOM_JOIN_DEADLINE_MS, openRegionDirectory, type RegionDirectoryStub } from './objects.js'
+import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
 import { routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
@@ -186,10 +185,9 @@ const CONTROL_LANE: LaneId = { kind: 'control' }
  *  created on first use. */
 class RoomAuthority {
   private readonly ctx: { storage: DurableStorage }
-  private readonly getNamespace: () => TelefuncExtensionNamespace
   private readonly fanout: Fanout
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
-  private readonly directoryCalls = new OrderedStubs<RegionDirectoryStub>()
+  private readonly links: Links
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
   /** The alarm as this run set it, or undefined until it sets one: the first schedule of a run sets it, whatever an
@@ -201,9 +199,9 @@ class RoomAuthority {
   private resumed = false
   private schema = false
 
-  constructor(ctx: { storage: DurableStorage }, { regions, getNamespace }: CloudflareExtensionKit) {
+  constructor(ctx: { storage: DurableStorage }, { regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
-    this.getNamespace = getNamespace
+    this.links = links
     this.fanout = new Fanout({ regions })
   }
 
@@ -576,10 +574,12 @@ class RoomAuthority {
   private async sendListing(): Promise<void> {
     for (let unsent = readUnsentListing(this.sql()); unsent !== null; unsent = readUnsentListing(this.sql())) {
       const { roomId, incTag, bucket, version } = unsent
-      const open = () => openRegionDirectory(this.getNamespace(), bucket)
       try {
-        const show = (directory: RegionDirectoryStub) => directory.show(roomId, incTag, version)
-        await this.directoryCalls.call(bucket, open, show, { deadline: Date.now() + LEASE_CALL_DEADLINE_MS })
+        await this.links.call(
+          regionDirectoryTarget(bucket),
+          (peer) => regionDirectoryStub(peer).show(roomId, incTag, version),
+          { deadline: Date.now() + LEASE_CALL_DEADLINE_MS },
+        )
       } catch (error) {
         this.transaction((sql) => resendListing(sql, version, Date.now() + ROOM_MAINTENANCE_RETRY_MS))
         await this.scheduleMaintenanceIfNeeded()

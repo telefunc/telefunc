@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testLinks } from '../test/cloudflareLinks.fixture.js'
 import { isChannelOverflowError, type CloudflareMember, type TelefuncExtensionNamespace } from 'telefunc/__internal'
 import { RoomStore } from '../backend/RoomStore.js'
 import { Room } from '../index.js'
@@ -167,8 +168,13 @@ describe("CloudflareRoomDriver: a member's join from a session DO, to a room who
       }),
     }
     const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
-    const member: CloudflareMember = { bucket: 'weur', hostKey: 'host', subscribeLocal: () => () => {} }
-    inSession.subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member, driver })
+    const member: CloudflareMember = {
+      links: testLinks(namespace),
+      bucket: 'weur',
+      hostKey: 'host',
+      subscribeLocal: () => () => {},
+    }
+    inSession.subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
     const lane = { kind: 'inbox', member: 'm' } as const
     inSession.subscriptions.subscribe(
       { roomId: 'room', inc: 'inc', lane, registeredBy: 'operation' },

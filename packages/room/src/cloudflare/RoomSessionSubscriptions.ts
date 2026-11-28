@@ -4,7 +4,6 @@ import {
   type BackendReceiver,
   type CloudflareMember,
   DriverAttempt,
-  OrderedStubs,
   currentCloudflareMember,
   getOrCreate,
   hostLocal,
@@ -17,6 +16,7 @@ import {
   type CallOptions,
   type Invoke,
   type LeaseOrder,
+  type TelefuncExtensionStub,
 } from 'telefunc/__internal'
 import type { LaneId, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
@@ -24,8 +24,7 @@ import { assert } from '../utils/assert.js'
 import { laneRoute, routeScope, type RouteInstallation } from './routes.js'
 import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
-import type { CloudflareRoomAuthorityStub } from './objects.js'
-import type { CloudflareRoomDriver } from './CloudflareRoomDriver.js'
+import { roomAuthorityStub, roomAuthorityTarget, type CloudflareRoomAuthorityStub } from './objects.js'
 
 const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
 const REGISTER_RETRY_MIN_MS = 100
@@ -35,24 +34,23 @@ const REGISTER_RETRY_MAX_MS = 5_000
 type RoomSession = { readonly id: string; subscriptions: RoomSessionSubscriptions | null }
 
 /** The Room subscriptions of the session DO whose call this is, null outside a session DO's call. */
-function currentRoomSessionSubscriptions(driver: CloudflareRoomDriver): RoomSessionSubscriptions | null {
+function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
   const session = hostLocal<RoomSession | null>(ROOM_SESSION, (host) =>
     host.id === null ? null : { id: host.id, subscriptions: null },
   )
   if (session === null) return null
   const member = currentCloudflareMember()
   assert(member !== undefined) // a session DO's call runs in its Cloudflare session
-  return (session.subscriptions ??= new RoomSessionSubscriptions({ sessionId: session.id, member, driver }))
+  return (session.subscriptions ??= new RoomSessionSubscriptions({ sessionId: session.id, member }))
 }
 
 /** The attempts a room's next renewal renews, once its timer fires. */
 type RoomRenewal = { attempts: Set<CloudflareRoomAttempt>; timer: ReturnType<typeof setTimeout> }
 
-type RoomSessionSubscriptionsOptions = { sessionId: string; member: CloudflareMember; driver: CloudflareRoomDriver }
+type RoomSessionSubscriptionsOptions = { sessionId: string; member: CloudflareMember }
 
 /** A session DO's Room subscriptions, and its calls to room authorities. */
 class RoomSessionSubscriptions {
-  private readonly authorityCalls = new OrderedStubs<CloudflareRoomAuthorityStub>()
   private readonly grants = new HolderGrants()
   /** By room: a session's lanes of a room renew in one call, which the first of them to register times. */
   private readonly renewals = new Map<string, RoomRenewal>()
@@ -60,12 +58,10 @@ class RoomSessionSubscriptions {
   private readonly attempts = new Map<string, CloudflareRoomAttempt>()
   private readonly id: string
   private readonly member: CloudflareMember
-  private readonly driver: CloudflareRoomDriver
 
-  constructor({ sessionId, member, driver }: RoomSessionSubscriptionsOptions) {
+  constructor({ sessionId, member }: RoomSessionSubscriptionsOptions) {
     this.id = sessionId
     this.member = member
-    this.driver = driver
   }
 
   /** The lane's frames reach `receiver` from the Broadcast coordinator in this session's bucket, which the route it
@@ -150,19 +146,38 @@ class RoomSessionSubscriptions {
     }
   }
 
-  /** Calls the room's authority through the ordered stub this session keeps for it, so a room's commits and route calls
-   *  reach its authority in the order they were made. A line opens a fresh stub: a stub that rejected may be broken. */
+  /** Route writes, operations and lane commits share the session's order to this room. */
   callAuthority<T>(
     roomId: string,
     invoke: Invoke<CloudflareRoomAuthorityStub, T> | Promise<Invoke<CloudflareRoomAuthorityStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    return this.authorityCalls.call(roomId, () => this.driver.stub(roomId), invoke, options)
+    const through = (fn: Invoke<CloudflareRoomAuthorityStub, T>) => (peer: TelefuncExtensionStub) =>
+      fn(roomAuthorityStub(peer))
+    return this.member.links.call(
+      this.authorityTarget(roomId),
+      typeof invoke === 'function' ? through(invoke) : invoke.then(through),
+      options,
+    )
   }
 
-  /** How long the room's authority gets no registration of this session's, after it answered overloaded. */
+  commitLane(roomId: string, args: Parameters<CloudflareRoomAuthorityStub['commitLane']>) {
+    const [, , lane, payload] = args
+    // An owed commit may finish while an earlier join is still waiting at the authority.
+    return this.callAuthority(roomId, (authority) => authority.commitLane(...args), {
+      bytes: payload.byteLength,
+      opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
+    })
+  }
+
+  private authorityTarget(roomId: string) {
+    const { bucket } = this.member
+    assert(bucket !== null, 'A Room call from a session requires its bucket')
+    return roomAuthorityTarget(roomId, bucket)
+  }
+
   pausedFor(roomId: string): number {
-    return this.authorityCalls.pausedFor(roomId)
+    return this.member.links.pausedFor(this.authorityTarget(roomId).name)
   }
 
   /** A registration or removal of a route at the room's authority, through its ordered stub, with this session's grant

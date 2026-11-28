@@ -1,15 +1,49 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CallNotSent, CallTimedOut, OrderedStubs } from './OrderedStubs.js'
+import { Links, type Invoke, type CallOptions } from './linkQueue.js'
+import { CallNotSent, CallTimedOut } from './transientRetry.js'
+import type { TelefuncExtensionStub } from './extensions.js'
 
 type Stub = { send: (what: string) => Promise<void> }
+
+function line() {
+  let open: () => Stub
+  const links = new Links(() => {
+    const stub = open()
+    return {
+      telefuncLink() {
+        throw new Error('A one-shot call opened a link')
+      },
+      async telefuncDurableObjectCall(what) {
+        await stub.send(what)
+      },
+    }
+  })
+  return {
+    call(
+      target: string,
+      make: () => Stub,
+      invoke: Invoke<Stub, void> | Promise<Invoke<Stub, void>>,
+      options?: CallOptions,
+    ) {
+      open = make
+      const dispatch = (fn: Invoke<Stub, void>) => (peer: TelefuncExtensionStub) =>
+        fn({ send: async (what) => void (await peer.telefuncDurableObjectCall(what, '', [])) })
+      return links.call(
+        { name: target },
+        typeof invoke === 'function' ? dispatch(invoke) : invoke.then(dispatch),
+        options,
+      )
+    },
+  }
+}
 
 function recordingStub(name: string, record: string[]): Stub {
   return { send: async (what) => void record.push(`${name}:${what}`) }
 }
 
-describe("a Durable Object's calls to another, through OrderedStubs", () => {
+describe("a Durable Object's calls to another, through Links", () => {
   it("that can't open a stub rejects the call instead of throwing, and the next call opens one again", async () => {
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const record: string[] = []
     const refusal = new Error('the stub could not be opened')
     let opens = 0
@@ -26,7 +60,7 @@ describe("a Durable Object's calls to another, through OrderedStubs", () => {
   })
 
   it('made in one turn reach the stub in that turn, in the order they were made', () => {
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const record: string[] = []
     const open = () => recordingStub('stub', record)
     void stubs.call('target', open, (stub) => stub.send('first'))
@@ -36,7 +70,7 @@ describe("a Durable Object's calls to another, through OrderedStubs", () => {
 
   // A lease write is called before its grant is answered, and the calls made after it must not overtake it.
   it('made after one whose invoke is still to come reach the stub after it, whether it is sent or not', async () => {
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const record: string[] = []
     // Its first call is never answered, so the line stays open throughout.
     const open = () => ({
@@ -63,7 +97,7 @@ describe("a Durable Object's calls to another, through OrderedStubs", () => {
   })
 })
 
-describe("a Durable Object's call with a deadline, through OrderedStubs", () => {
+describe("a Durable Object's call with a deadline, through Links", () => {
   afterEach(() => void vi.useRealTimers())
 
   /** A target whose stubs answer each call as `answers` says, by what it sends, and record what reached them. */
@@ -85,7 +119,7 @@ describe("a Durable Object's call with a deadline, through OrderedStubs", () => 
 
   it("that waits behind a call of a failed stub the target never answers rejects at its deadline as not sent, and isn't sent after", async () => {
     vi.useFakeTimers()
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const { record, open } = target({ hung: new Promise(() => {}), failed: Promise.reject(new Error('reset')) })
     void stubs.call('target', open, (stub) => stub.send('hung'))
     void stubs.call('target', open, (stub) => stub.send('failed')).catch(() => {})
@@ -99,7 +133,7 @@ describe("a Durable Object's call with a deadline, through OrderedStubs", () => 
 
   it('that its target answers after its deadline keeps its place until then: a call made after it on a fresh stub goes once it is answered', async () => {
     vi.useFakeTimers()
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const slow = Promise.withResolvers<void>()
     const { record, open } = target({ slow: slow.promise, failed: Promise.reject(new Error('reset')) })
     const timedOut = outcome(stubs.call('target', open, (stub) => stub.send('slow'), { deadline: Date.now() + 10_000 }))
@@ -116,7 +150,7 @@ describe("a Durable Object's call with a deadline, through OrderedStubs", () => 
 
   it('that its target answers overloaded after its deadline pauses the target for the calls that obey its pause', async () => {
     vi.useFakeTimers()
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const slow = Promise.withResolvers<void>()
     const { record, open } = target({ slow: slow.promise })
     const timedOut = outcome(stubs.call('target', open, (stub) => stub.send('slow'), { deadline: Date.now() + 10_000 }))
@@ -133,7 +167,7 @@ describe("a Durable Object's call with a deadline, through OrderedStubs", () => 
 
   it('on a fresh stub whose calls all reached their deadlines unsent leaves the failed stub ahead of the calls after them', async () => {
     vi.useFakeTimers()
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const hung = Promise.withResolvers<void>()
     const { record, open } = target({ hung: hung.promise, failed: Promise.reject(new Error('reset')) })
     void stubs.call('target', open, (stub) => stub.send('hung'))
@@ -154,7 +188,7 @@ describe("a Durable Object's call with a deadline, through OrderedStubs", () => 
 
   it('answered in its time leaves no timer', async () => {
     vi.useFakeTimers()
-    const stubs = new OrderedStubs<Stub>()
+    const stubs = line()
     const { open } = target({})
     await stubs.call('target', open, (stub) => stub.send('answered'), { deadline: Date.now() + 10_000 })
     expect(vi.getTimerCount()).toBe(0)

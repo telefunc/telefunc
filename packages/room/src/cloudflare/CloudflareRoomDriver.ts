@@ -69,7 +69,7 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
-    const subscriptions = currentRoomSessionSubscriptions(this)
+    const subscriptions = currentRoomSessionSubscriptions()
     assert(subscriptions !== null) // `hostKey()` refused a subscribe outside a session
     return subscriptions.subscribe(source, receiver)
   }
@@ -109,10 +109,12 @@ class CloudflareRoomDriver implements RoomDriver {
     payload: Uint8Array,
     opts?: CommitOptions,
   ): Promise<CommitResult> {
-    const commit = (stub: CloudflareRoomAuthorityStub) => stub.commitLane(roomId, inc, lane, payload, opts)
-    // From a session DO, through its ordered stub, so its commits to a room keep the order Room sent them in.
-    const session = currentRoomSessionSubscriptions(this)
-    const wire = await rowLimited(session ? session.callAuthority(roomId, commit) : commit(this.stub(roomId)))
+    const session = currentRoomSessionSubscriptions()
+    const wire = await rowLimited(
+      session
+        ? session.commitLane(roomId, [roomId, inc, lane, payload, opts])
+        : this.stub(roomId).commitLane(roomId, inc, lane, payload, opts),
+    )
     return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
   }
 
@@ -149,7 +151,7 @@ class CloudflareRoomDriver implements RoomDriver {
     args: OperationArgs['join'],
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>> {
-    const session = currentRoomSessionSubscriptions(this)
+    const session = currentRoomSessionSubscriptions()
     const inbox = session?.attemptOf(roomId, inc, { kind: 'inbox', member: options.inbox.member })
     if (session === null || inbox?.registeredByOperation !== true) {
       await beforeOperation(options)
@@ -167,7 +169,7 @@ class CloudflareRoomDriver implements RoomDriver {
     inc: string,
     request: RoomOperationRequest<N>,
   ): Promise<OperationResult<OperationValue[N]>> {
-    const session = currentRoomSessionSubscriptions(this)
+    const session = currentRoomSessionSubscriptions()
     const run = (stub: CloudflareRoomAuthorityStub) => stub.runOperation(inc, request)
     return operationResult(
       request.name,

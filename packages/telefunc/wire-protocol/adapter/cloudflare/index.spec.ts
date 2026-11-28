@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { OrderedStubs } from './OrderedStubs.js'
+import { Links, type Frame } from './linkQueue.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
 const mocks = vi.hoisted(() => {
@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => {
   class MockCloudflareBroadcast {
     readonly options: unknown
     readonly publishToSubscribers = vi.fn()
+    readonly links = () =>
+      new Links(() => {
+        throw new Error('Unexpected outgoing link')
+      })
     readonly members: Array<{ id: string; locate: Mock; deliver: Mock }> = []
     readonly member = vi.fn((id: string) => {
       const member = { id, locate: vi.fn(), deliver: vi.fn() }
@@ -61,6 +65,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('cloudflare:workers', () => ({
+  RpcTarget: class {},
   DurableObject: class {
     protected readonly ctx: DurableObjectState
     protected readonly env: Cloudflare.Env
@@ -106,8 +111,6 @@ vi.mock('./CloudflareBroadcast.js', () => ({
 import { Telefunc } from '../../../serve/cloudflare.js'
 import { resolveSessionRoutingTarget } from './routing.js'
 import { disposeBackend } from '../../backend/install.js'
-import type { BroadcastPublishRequest } from './broadcastRpc.js'
-import type { BroadcastDelivery } from './extensions.js'
 import { assert } from '../../../utils/assert.js'
 import { durableObjectState, webSocket } from '../../test/cloudflareRuntime.js'
 import { upgradesTakenHere } from '../../../node/server/runTelefunc/takesUpgrades.js'
@@ -270,8 +273,7 @@ describe('cloudflare adapter entrypoint', () => {
       fetch(request: Request): Promise<Response>
       webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void
       webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean): void
-      telefuncBroadcastPublish(request: BroadcastPublishRequest): unknown
-      telefuncBroadcastDeliver(delivery: BroadcastDelivery): void
+      telefuncLink(): { take(frame: Frame): unknown }
     }
 
     expect(mocks.crosswsAdapter.handleDurableInit).toHaveBeenCalledWith(instance, ctx, {
@@ -316,10 +318,10 @@ describe('cloudflare adapter entrypoint', () => {
     )
 
     const publish = { key: 'room:test', kind: 'text' as const, payload: '{"text":"hello"}' }
-    instance.telefuncBroadcastPublish(publish)
+    instance.telefuncLink().take({ kind: 'publish', request: publish })
     expect(mocks.transportInstances[0]?.publishToSubscribers).toHaveBeenCalledWith(
       mocks.authorityInstances[0],
-      expect.any(OrderedStubs),
+      expect.any(Links),
       publish,
     )
 
@@ -328,7 +330,7 @@ describe('cloudflare adapter entrypoint', () => {
       payload: '{"text":"hello"}',
       info: { seq: 1, timestamp: Date.now() },
     }
-    instance.telefuncBroadcastDeliver(delivery)
+    instance.telefuncLink().take({ kind: 'deliver', delivery })
     expect(member.deliver).toHaveBeenCalledWith(delivery)
   })
 })

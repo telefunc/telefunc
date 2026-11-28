@@ -78,6 +78,7 @@ export {
   CLOUDFLARE_BUCKETS,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
+  BroadcastDelivery,
   CloudflareExtensionKit,
   CloudflareExtensionMethods,
   CloudflareMember,
@@ -86,8 +87,9 @@ export type {
   TelefuncExtensionNamespace,
   TelefuncExtensionStub,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
-export { OrderedStubs, CallNotSent, CallTimedOut } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
-export type { CallOptions, Invoke } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
+export { Links } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
+export { CallNotSent, CallTimedOut } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
+export type { CallOptions, Frame, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   HolderGrants,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { testLinks } from '../test/cloudflareLinks.fixture.js'
 import {
   LEASE_RENEW_EVERY_MS as ROUTE_RENEW_EVERY_MS,
   type BackendReceiver,
@@ -77,12 +78,13 @@ function setup(
     },
   }
   const member: CloudflareMember = {
+    links: testLinks(namespace),
     bucket: 'weur',
     hostKey: 'host',
     subscribeLocal: () => () => {},
   }
   const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
-  const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member, driver })
+  const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
   const receiver: BackendReceiver = { deliver() {} }
   const attempt = subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane, registeredBy }, receiver)
   const states: string[] = []
@@ -314,9 +316,14 @@ describe('a call of a Cloudflare Room lane to its room', () => {
         telefuncDurableObjectCall: (_extension, method, args) => calls[method]?.(args) ?? Promise.resolve(),
       }),
     }
-    const member: CloudflareMember = { bucket: 'weur', hostKey: 'host', subscribeLocal: () => () => {} }
+    const member: CloudflareMember = {
+      links: testLinks(namespace),
+      bucket: 'weur',
+      hostKey: 'host',
+      subscribeLocal: () => () => {},
+    }
     const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
-    const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member, driver })
+    const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
     const subscribe = () =>
       subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane: { kind: 'semantic' } }, { deliver() {} })
     const first = subscribe()

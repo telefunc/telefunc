@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
-import type { DurableStorage, LeaseRegistered } from 'telefunc/__internal'
+import { RpcTarget } from 'cloudflare:workers'
+import type { DurableStorage, Frame } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
 import { LAPSED_PRESENCE_REFUSED_FOR_MS, lapsedPresences } from './pages/lapsed-presence/presenceRecords'
 import { present, textAt } from '../checked'
@@ -26,49 +27,34 @@ config.channel = {
 // Cloudflare requires Durable Object classes to be named exports of the worker entry.
 // `wrangler.jsonc`'s `main: "vike:server"` re-exports everything from this file,
 // so these reach Cloudflare's binding resolver intact.
-export class TelefuncDurableObject extends withPresenceRpcs(tf.TelefuncDurableObject) {
-  // Test-only: the key's authority refuses the first presence of each `refused-presence:` key's subscriber.
-  override async telefuncBroadcastHold(request: PresenceRequest) {
-    if (request.key.startsWith('refused-presence:') && !refusedPresences.has(request.key)) {
-      refusedPresences.add(request.key)
-      throw new Error('Test: the authority refused the presence')
-    }
-    const held = await super.telefuncBroadcastHold(request)
-    if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
-    const { key, lease } = request
-    const first = lapsedPresences.get(key)
-    if (first === undefined) lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
-    else if (first.lease === lease) first.rerecorded = true
-    return held
-  }
-
-  override async telefuncBroadcastRenew(request: PresenceRequest) {
-    const first = lapsedPresences.get(request.key)
-    if (first?.lease === request.lease && Date.now() - first.recordedAt < LAPSED_PRESENCE_REFUSED_FOR_MS) {
-      throw new Error('Test: the authority refused the refresh')
-    }
-    return super.telefuncBroadcastRenew(request)
-  }
-
-  // Test-only: each Room delivery a coordinator forwards, and the region of each session that takes one.
+export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject) {
   private region: string | null = null
   override async fetch(request: Request) {
     this.region = request.headers.get('x-telefunc-broadcast-bucket') ?? this.region
     return super.fetch(request)
   }
-  override async telefuncBroadcastForward(request: DeliveryRequest & { members: string[] }) {
-    if (isTraced(request)) regionTrace.forwards.push({ members: request.members })
-    return super.telefuncBroadcastForward(request)
-  }
-  override async telefuncBroadcastDeliver(request: DeliveryRequest) {
-    if (isTraced(request)) regionTrace.deliveries.push({ member: this.ctx.id.toString(), region: this.region })
-    // Test-only: the first session DO a `refused-delivery:` key's message 'refused' reaches refuses it.
-    const refused = request.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
-    if (refused !== undefined && payloadText(request).includes('refused') && !refusedDeliveries.has(refused)) {
-      refusedDeliveries.add(refused)
-      throw new Error('Test: the session refused the delivery')
-    }
-    return super.telefuncBroadcastDeliver(request)
+  override telefuncLink(): TestLink {
+    const link = super.telefuncLink()
+    return new TestLink((frame) => {
+      switch (frame.kind) {
+        case 'forward':
+          if (isTraced(frame.request)) regionTrace.forwards.push({ members: frame.request.members })
+          break
+        case 'deliver': {
+          const { delivery } = frame
+          if (isTraced(delivery)) {
+            regionTrace.deliveries.push({ member: this.ctx.id.toString(), region: this.region })
+          }
+          const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
+          if (refused !== undefined && payloadText(delivery).includes('refused') && !refusedDeliveries.has(refused)) {
+            refusedDeliveries.add(refused)
+            throw new Error('Test: the session refused the delivery')
+          }
+          break
+        }
+      }
+      return link.take(frame)
+    })
   }
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
@@ -91,7 +77,31 @@ export class TelefuncDurableObject extends withPresenceRpcs(tf.TelefuncDurableOb
     // Test-only: the room's authority reads its clock ahead by what a test set, while it serves the call.
     const ahead = object !== null ? authorityClocks.get(object) : undefined
     const call = () => super.telefuncDurableObjectCall(name, method, args)
+    if (name === 'telefunc:broadcast') return this.tracePresence(method, args[0] as PresenceRequest, call)
     return ahead === undefined ? await call() : await withClockAhead(ahead, call)
+  }
+
+  private async tracePresence(method: string, request: PresenceRequest, call: () => Promise<unknown>) {
+    if (method === 'telefuncBroadcastHold') {
+      if (request.key.startsWith('refused-presence:') && !refusedPresences.has(request.key)) {
+        refusedPresences.add(request.key)
+        throw new Error('Test: the authority refused the presence')
+      }
+      const held = await call()
+      if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
+      const { key, lease } = request
+      const first = lapsedPresences.get(key)
+      if (first === undefined) lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
+      else if (first.lease === lease) first.rerecorded = true
+      return held
+    }
+    if (method === 'telefuncBroadcastRenew') {
+      const first = lapsedPresences.get(request.key)
+      if (first?.lease === request.lease && Date.now() - first.recordedAt < LAPSED_PRESENCE_REFUSED_FOR_MS) {
+        throw new Error('Test: the authority refused the refresh')
+      }
+    }
+    return call()
   }
 }
 export { TodoListDurableObject } from './database/todoItems'
@@ -99,34 +109,34 @@ export { TodoListDurableObject } from './database/todoItems'
 // The Durable Object's Broadcast RPCs and extension Durable Object RPCs, which its public type doesn't name.
 type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
-type TelefuncDurableObjectWithPresence = new (
+class TestLink extends RpcTarget {
+  private readonly receive: (frame: Frame) => unknown
+
+  constructor(receive: (frame: Frame) => unknown) {
+    super()
+    this.receive = receive
+  }
+
+  take(frame: Frame): unknown {
+    return this.receive(frame)
+  }
+}
+
+type TelefuncDurableObjectWithRpcs = new (
   ctx: DurableObjectState,
   env: Env,
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
   fetch(request: Request): Promise<Response>
-  telefuncBroadcastHold(request: PresenceRequest): Promise<LeaseRegistered>
-  telefuncBroadcastRenew(request: PresenceRequest): Promise<string>
-  telefuncBroadcastForward(
-    request: DeliveryRequest & { members: string[] },
-  ): Promise<{ lost: number; reason: unknown } | null>
-  telefuncBroadcastDeliver(request: DeliveryRequest): Promise<void>
+  telefuncLink(): TestLink
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
-/** The adapter's class, checked to serve each RPC method this one overrides: a renamed one fails here, where a cast
- *  would leave its override uncalled. */
-function withPresenceRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObjectWithPresence {
-  if (!servesPresenceRpcs(base)) throw new Error('TelefuncDurableObject lacks an RPC method this one overrides')
+
+function withTestRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObjectWithRpcs {
+  if (!servesTestRpcs(base)) throw new Error('TelefuncDurableObject lacks an RPC method this one overrides')
   return base
 }
-function servesPresenceRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithPresence {
-  const methods = [
-    'fetch',
-    'telefuncBroadcastHold',
-    'telefuncBroadcastRenew',
-    'telefuncBroadcastForward',
-    'telefuncBroadcastDeliver',
-    'telefuncDurableObjectCall',
-  ]
+function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithRpcs {
+  const methods = ['fetch', 'telefuncLink', 'telefuncDurableObjectCall']
   return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
 }
 const realNow = Date.now

@@ -36,6 +36,7 @@ import type {
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { currentCloudflareSession } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
+import type { Links } from './linkQueue.js'
 import type { DurableStorage } from './sqlStorage.js'
 
 // The types name no Cloudflare global, so that telefunc/__internal type-checks without @cloudflare/workers-types.
@@ -56,15 +57,19 @@ type TelefuncExtensionStub = {
 
 /** A sequenced payload for the subscribers of `routes` on each member DO it reaches. `owed`: its sender awaits every
  *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. */
-type BroadcastDelivery = { routes: BroadcastRoute[]; payload: BroadcastPayload; info: OrderingInfo; owed?: true }
+type BroadcastDelivery = {
+  routes: BroadcastRoute[]
+  payload: BroadcastPayload
+  info: OrderingInfo
+  owed?: true
+}
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
 const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
-  /** Sends `delivery` across to each bucket of `members` once, to the coordinator `key` picks there, which hands it to
-   *  the bucket's members; settles once every coordinator did. Calls made in order reach each coordinator in order. */
+  /** Sends each delivery to the session DOs of its buckets, through relays where the bucket needs them. */
   forward(
     key: string,
     delivery: BroadcastDelivery,
@@ -76,6 +81,7 @@ type CloudflareRegions = {
 type CloudflareExtensionKit = {
   /** Sends through Broadcast's regions from this Durable Object. */
   regions: CloudflareRegions
+  links: Links
   /** The Telefunc Durable Object namespace, for calls to other Durable Objects. */
   getNamespace: () => TelefuncExtensionNamespace
 }
@@ -90,6 +96,7 @@ type CloudflarePlaneKit = {
 
 /** The Broadcast member of a session Durable Object, as an extension's code running in it uses it. */
 type CloudflareMember = {
+  readonly links: Links
   /** The bucket the session was placed in, from the request that reached it; null before one did. */
   readonly bucket: string | null
   /** This incarnation of the session DO, as a driver's `hostKey()`. */
