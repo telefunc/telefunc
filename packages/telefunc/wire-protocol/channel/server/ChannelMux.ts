@@ -515,7 +515,9 @@ class ChannelMux implements UpgradeStagesOwner {
     const frame = receiver.add(piece.total, piece.piece, now)
     // The part of a frame the receiver holds counts in the recv backlog, as the whole frame will.
     state.recvBacklog.bytes += receiver.held - heldBefore
-    state.recvBacklog.frames += Number(receiver.held > 0) - Number(heldBefore > 0)
+    const wasHeld = heldBefore > 0
+    const isHeld = receiver.held > 0
+    if (wasHeld !== isHeld) state.recvBacklog.frames += isHeld ? 1 : -1
     if (frame === null) return Promise.resolve(null)
     return this.dispatchFrame(entry, frame, 'pieced')
   }
@@ -615,14 +617,18 @@ class ChannelMux implements UpgradeStagesOwner {
     const keptUntil = performance.now() + keptEndWindowOf(this.options.pingInterval, this.options.reconnectTimeout)
     // A wire the end closes says it as its last word: what its channels send on it from here goes no more, kept in
     // their replay for their next attach.
-    if (fault.scope !== 'channel' || fault.wire !== 'kept') entry.sender.close('first')
-    const channelEnded = fault.scope === 'channel' && this.endChannelAt(entry, fault.ix, fault.cause)
-    if (channelEnded && fault.wire === 'kept') return
-    if (fault.scope === 'channel' && channelEnded) {
-      return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
+    if (fault.scope !== 'channel') entry.sender.close('first')
+    else if (fault.wire === 'kept') {
+      if (this.endChannelAt(entry, fault.ix, fault.cause)) return
+    } else {
+      entry.sender.close('first')
+      if (this.endChannelAt(entry, fault.ix, fault.cause)) {
+        return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
+      }
     }
+    // A frame that names no channel ends the session. The page reads the end at its reopen if it misses the wire's last
+    // word.
     const cause = fault.scope === 'session' ? fault.cause : 'unreadable'
-    // Its page, should it miss the wire's last word, reads the end at its reopen.
     this.sessions.keepEnd(session.id, cause, session.high, keptUntil)
     this.endSessionOn(entry, cause)
   }
@@ -706,10 +712,9 @@ class ChannelMux implements UpgradeStagesOwner {
     if (ended.length === 0 || entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
     // What it names, the page sent before it: answered once the frames ahead of it had their turn.
     this.pong(entry, [])
-    void this.chainRecv(
-      entry,
-      async () => void (entry.closed === null && this.pong(entry, this.answerPing(entry, ended))),
-    )
+    void this.chainRecv(entry, async () => {
+      if (entry.closed === null) this.pong(entry, this.answerPing(entry, ended))
+    })
   }
 
   /** A RECONCILE opens or reopens the page's session on `entry`, or, for an attempt older than one answered or for a
