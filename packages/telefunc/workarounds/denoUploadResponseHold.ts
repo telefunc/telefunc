@@ -2,33 +2,47 @@
 // TODO: remove once Deno ships a fix for https://github.com/denoland/deno/issues/36966 (held body).
 export { holdUploadResponse }
 
-import type { runTelefunc } from '../node/server/runTelefunc.js'
+import type { createHttpResponse, HttpResponse, runTelefunc } from '../node/server/runTelefunc.js'
 import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
 
 type RequestInput = Parameters<typeof runTelefunc>[0]
-type ResponseParts = Awaited<ReturnType<typeof runTelefunc>>
 type Bytes = Uint8Array<ArrayBuffer>
 
-function holdUploadResponse(input: RequestInput, run: typeof runTelefunc): Promise<ResponseParts> {
-  if (!hasProp(globalThis, 'Deno', 'object') || input.readable) return run(input)
+async function holdUploadResponse(
+  input: RequestInput,
+  run: typeof runTelefunc,
+  buildResponse: typeof createHttpResponse,
+): Promise<HttpResponse> {
   const { request, clientGone } = input
-  if (clientGone !== request.signal || request.headers.get('x-telefunc-request') !== 'bin') return run(input)
-  if (request.method !== 'POST' && request.method !== 'post') return run(input)
-  const source = request.body
-  if (!source || source.locked) return run(input)
-  return runWithUploadHold(input, source, run)
+  if (
+    hasProp(globalThis, 'Deno', 'object') &&
+    !input.readable &&
+    clientGone === request.signal &&
+    request.headers.get('x-telefunc-request') === 'bin' &&
+    (request.method === 'POST' || request.method === 'post')
+  ) {
+    const source = request.body
+    if (source && !source.locked) return runWithUploadHold(input, source, run, buildResponse)
+  }
+  return buildResponse(await run(input))
 }
 
 async function runWithUploadHold(
   input: RequestInput,
   source: ReadableStream<Bytes>,
   run: typeof runTelefunc,
-): Promise<ResponseParts> {
+  buildResponse: typeof createHttpResponse,
+): Promise<HttpResponse> {
   const { clientGone } = input
   const gone = new AbortController()
   const over = createDeferred<void>()
-  const unwatch = () => clientGone.removeEventListener('abort', abort)
+  let watching = !clientGone.aborted
+  const unwatch = () => {
+    if (!watching) return
+    watching = false
+    clientGone.removeEventListener('abort', abort)
+  }
   const upload = observeUpload(source, () => {
     unwatch()
     over.resolve()
@@ -37,8 +51,8 @@ async function runWithUploadHold(
     gone.abort(clientGone.reason)
     upload.release()
   }
-  if (clientGone.aborted) abort()
-  else clientGone.addEventListener('abort', abort, { once: true })
+  if (watching) clientGone.addEventListener('abort', abort, { once: true })
+  else abort()
 
   try {
     const init = { body: upload.body, duplex: 'half' as const }
@@ -48,14 +62,51 @@ async function runWithUploadHold(
     if (!request.body?.locked) upload.release()
     if (response.body instanceof ReadableStream) {
       // Closing the response before the upload ends can stall further reads on Deno.
-      return { ...response, body: response.body.pipeThrough(new TransformStream({ flush: () => over.promise })) }
+      const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
+      return buildResponse({ ...response, body })
     }
-    // A text reply lets clients attach channels while the upload is still open.
+    const httpResponse = buildResponse(response)
+    if (typeof response.body === 'string' && watching) return watchUntilTextBodyAccess(httpResponse, unwatch)
     unwatch()
-    return response
+    return httpResponse
   } catch (error) {
     upload.release()
     throw error
+  }
+}
+
+function watchUntilTextBodyAccess(response: HttpResponse, unwatch: () => void): HttpResponse {
+  // Deno can report a successful text response as an abort once the adapter sends it.
+  return {
+    statusCode: response.statusCode,
+    headers: response.headers,
+    get contentType() {
+      return response.contentType
+    },
+    get etag() {
+      return response.etag
+    },
+    get body() {
+      unwatch()
+      return response.body
+    },
+    pipe(writable) {
+      unwatch()
+      return response.pipe(writable)
+    },
+    getReadableWebStream() {
+      unwatch()
+      return response.getReadableWebStream()
+    },
+    getReadableNodeStream() {
+      unwatch()
+      return response.getReadableNodeStream()
+    },
+    getBody() {
+      unwatch()
+      return response.getBody()
+    },
+    err: response.err,
   }
 }
 

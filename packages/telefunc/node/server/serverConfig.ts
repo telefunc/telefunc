@@ -98,10 +98,7 @@ type ChannelConfigUser = {
   reconnectTimeout?: number
   /** Milliseconds to keep the shared connection alive after its last channel closes. */
   idleTimeout?: number
-  /**
-   * How often, in milliseconds, the client sends a ping for channel health
-   * checks. The server considers the client dead after 2x this interval.
-   */
+  /** How often, in milliseconds, the client sends a ping for channel health checks. */
   pingInterval?: number
   /**
    * The maximum memory all channels on this server can use for buffered data.

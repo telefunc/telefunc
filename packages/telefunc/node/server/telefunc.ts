@@ -70,7 +70,7 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
   const httpRequestResolved = await resolveHttpRequest(httpRequest, response)
   let releaseClientGone = true
   try {
-    const httpResponse = createHttpResponse(await holdUploadResponse(httpRequestResolved, runTelefunc))
+    const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // A 2xx call can return a channel/stream that keeps reading its upload after answering.
     if (httpResponse.statusCode < 400) releaseClientGone = false
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
