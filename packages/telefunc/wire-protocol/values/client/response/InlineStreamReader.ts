@@ -72,35 +72,14 @@ class InlineStreamReader {
     let parts: Uint8Array<ArrayBuffer>[] | undefined
     let length = this.buffer.length
     while (length < n) {
-      let done: boolean
-      let value: Uint8Array<ArrayBuffer> | undefined
-      let readError: unknown
-      try {
-        ;({ done, value } = await this.reader.read())
-      } catch (err) {
-        readError = err
-        done = true
-      }
-      if (done) {
-        if (this.callContext.abortController.signal.aborted) {
-          throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
-        }
-        if (this.cancelled) return EMPTY
-        throw (
-          readError ??
-          new Error(
-            this.sse === null
-              ? 'Connection lost — the server closed the stream before all data was received.'
-              : 'Connection lost — server closed the SSE stream before all data was received.',
-          )
-        )
-      }
+      const value = await this.readNextChunk()
+      if (value === null) return EMPTY
       const gathered = (parts ??= this.buffer.length > 0 ? [this.buffer] : [])
       if (this.sse === null) {
-        gathered.push(value!)
-        length += value!.length
+        gathered.push(value)
+        length += value.length
       } else {
-        this.sse.push(value!, (event) => {
+        this.sse.push(value, (event) => {
           gathered.push(event)
           length += event.length
         })
@@ -114,5 +93,28 @@ class InlineStreamReader {
     const result = this.buffer.subarray(0, n)
     this.buffer = n < this.buffer.length ? this.buffer.subarray(n) : EMPTY
     return result
+  }
+
+  /** The body's next chunk, or null once the reader was cancelled. Throws when the body fails or ends before the frame. */
+  private async readNextChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
+    let readError: unknown
+    try {
+      const { done, value } = await this.reader.read()
+      if (!done) return value
+    } catch (err) {
+      readError = err
+    }
+    if (this.callContext.abortController.signal.aborted) {
+      throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
+    }
+    if (this.cancelled) return null
+    throw (
+      readError ??
+      new Error(
+        this.sse === null
+          ? 'Connection lost — the server closed the stream before all data was received.'
+          : 'Connection lost — server closed the SSE stream before all data was received.',
+      )
+    )
   }
 }

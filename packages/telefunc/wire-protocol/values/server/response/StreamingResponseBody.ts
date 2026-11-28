@@ -119,7 +119,10 @@ function buildInlineResponseBody(runContext: {
   // Once the producers stopped, what's left (a frame each that settled, the error) goes without waiting for the page.
   const emit = async (frame: Uint8Array<ArrayBuffer>): Promise<void> => {
     if (cancelled) return
-    if (!sink.push(frame) && !producersStopped) await new Promise<void>((resolve) => (drainResolve = resolve))
+    if (sink.push(frame) || producersStopped) return
+    await new Promise<void>((resolve) => {
+      drainResolve = resolve
+    })
   }
 
   const settle = (item: Settled) => {
@@ -137,7 +140,11 @@ function buildInlineResponseBody(runContext: {
   // Each active producer keeps one in-flight next(), and gets the next one once its frame went out.
   async function merge(open: number): Promise<void> {
     while (open > 0) {
-      if (settled.length === 0 && !cancelled) await new Promise<void>((resolve) => (wakeMerge = resolve))
+      if (settled.length === 0 && !cancelled) {
+        await new Promise<void>((resolve) => {
+          wakeMerge = resolve
+        })
+      }
       if (cancelled) return
       const next = settled.shift()
       assert(next)
