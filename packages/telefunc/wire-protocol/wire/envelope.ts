@@ -15,6 +15,7 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
+  decodeTextChunks,
 }
 export type { SseRequestMetadata }
 
@@ -25,6 +26,18 @@ const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
 const textDecoder = new TextDecoder()
+
+async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of chunks) {
+    // A string ends the preceding run of UTF-8 bytes.
+    if (typeof chunk === 'string') text += decoder.decode() + chunk
+    else if (chunk instanceof Uint8Array) text += decoder.decode(chunk, { stream: true })
+    else throw new TypeError('Received non-Uint8Array chunk')
+  }
+  return text + decoder.decode()
+}
 
 const U32_SIZE = 4 // byte size of a uint32
 const EMPTY = new Uint8Array(0)

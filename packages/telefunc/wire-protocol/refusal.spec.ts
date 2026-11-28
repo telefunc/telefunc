@@ -80,25 +80,23 @@ test.each([
   },
 )
 
-test.each([
-  ['https://example.com', undefined, undefined],
-  ['http://example.com', undefined, 403],
-  ['http://example.com', 'http', undefined],
-  ['http://example.com', 'https', 403],
-  ['https://site.example.com', undefined, undefined],
-  ['https://deep.site.example.com', undefined, 403],
-  ['null', undefined, 403],
-])('checks the origin %s of a TLS upgrade (forwarded scheme %s)', (origin, forwarded, expected) => {
+test.each<[string, string, Record<string, string>, number | undefined]>([
+  ['https', 'https://example.com', {}, undefined],
+  ['https', 'https://example.com', { 'sec-fetch-site': 'cross-site' }, 403],
+  ['https', 'http://example.com', {}, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'http' }, undefined],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'https' }, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'HTTPS' }, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'https, http' }, 403],
+  ['http', 'http://example.com', { 'x-forwarded-proto': 'https' }, 403],
+  ['https', 'https://site.example.com', {}, undefined],
+  ['https', 'https://deep.site.example.com', {}, 403],
+  ['https', 'null', {}, 403],
+])('checks %s upgrades from %s with headers %j', (scheme, origin, extraHeaders, expected) => {
   try {
     config.channel = { allowedOrigins: ['https://*.example.com'] }
-    const headers = new Headers({ origin })
-    if (forwarded !== undefined) headers.set('x-forwarded-proto', forwarded)
-    const request = new Request('https://example.com/_telefunc', { headers })
+    const request = new Request(`${scheme}://example.com/_telefunc`, { headers: { origin, ...extraHeaders } })
     expect(upgradeRefusal(request, 'example.com')?.status).toBe(expected)
-    if (origin === 'https://example.com') {
-      headers.set('sec-fetch-site', 'cross-site')
-      expect(upgradeRefusal(new Request(request.url, { headers }), 'example.com')?.status).toBe(403)
-    }
   } finally {
     config.channel = {}
   }

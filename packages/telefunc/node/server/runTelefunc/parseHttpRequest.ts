@@ -8,7 +8,7 @@ import { getRequestPathname } from '../../../utils/getUrlPathname.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
-import { concatAll, textDecoder } from '../../../wire-protocol/wire/envelope.js'
+import { decodeTextChunks, textDecoder } from '../../../wire-protocol/wire/envelope.js'
 import { UploadBodyReader } from '../../../wire-protocol/values/server/request/UploadBodyReader.js'
 import { OversizeFrameError, StreamTruncatedError } from '../../../wire-protocol/wire/FrameReader.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire-protocol/wire/requestKind.js'
@@ -112,12 +112,16 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   }
   if (!isRequestEnvelope(envelope, runContext)) return { isMalformedRequest: true }
 
-  const parsedWants = wantsOf(envelope)
-  if (!parsedWants.ok) {
-    logParseError('Telefunc request body has unexpected `wants`', runContext)
-    return { isMalformedRequest: true }
+  // The call's `wants` describe the page's broadcasts on all its connections.
+  let wants: CallWant[] | undefined
+  if (hasProp(envelope, 'wants')) {
+    const value = envelope.wants
+    if (!Array.isArray(value) || !value.every(isCallWant)) {
+      logParseError('Telefunc request body has unexpected `wants`', runContext)
+      return { isMalformedRequest: true }
+    }
+    wants = value
   }
-  const { wants } = parsedWants
 
   return {
     telefuncFilePath: envelope.file,
@@ -250,19 +254,15 @@ async function readBody(
     logParseError('The binary request ends before its envelope is complete.', runContext)
     return { isMalformedRequest: true }
   }
+  // Use the Node body where the adapter has one.
+  let text: string
+  if (readable) text = await decodeTextChunks(readable)
+  else text = await request.text()
   return {
     isMalformedRequest: false,
-    text: await textOf(request, readable),
+    text,
     registerFile: () => noBinaryFrameStream,
   }
-}
-
-/** A text request's body, read from the Node body where the adapter has one. */
-async function textOf(request: Request, readable: Readable | undefined): Promise<string> {
-  if (!readable) return request.text()
-  const chunks: Uint8Array<ArrayBuffer>[] = []
-  for await (const chunk of readable) chunks.push(chunk)
-  return textDecoder.decode(concatAll(chunks))
 }
 
 /** A text request carries no files: a value that names one gets a stream that fails. */
@@ -282,14 +282,6 @@ function isRequestEnvelope(parsed: unknown, runContext: RunContext): parsed is R
   }
   logParseError('Telefunc request body has unexpected content', runContext)
   return false
-}
-
-/** The call's `wants`, of the page's broadcasts on all its connections; `ok: false` where they're malformed. */
-function wantsOf(raw: object): { ok: true; wants: CallWant[] | undefined } | { ok: false } {
-  if (!hasProp(raw, 'wants')) return { ok: true, wants: undefined }
-  const { wants } = raw
-  if (!Array.isArray(wants) || !wants.every(isCallWant)) return { ok: false }
-  return { ok: true, wants }
 }
 
 function logParseException(err: unknown, runContext: RunContext) {
