@@ -3,7 +3,6 @@ export { testRun }
 import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
 import { testCounter } from '../utils'
 import { readFileSync } from 'node:fs'
-import { posix } from 'node:path'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   run(cmd, {
@@ -186,20 +185,44 @@ function onDemandCode(pageId: string) {
   const modulesByChunk: Record<string, string[]> = JSON.parse(
     readFileSync(new URL('./dist/nested/client/chunk-modules.json', import.meta.url), 'utf8'),
   )
-  const channelAndBroadcastModules = ['ClientChannel', 'ClientConnection', 'ClientBroadcast']
-  expectExcludedModules(scripts, modulesByChunk, ['FrameDemuxer', 'InlineStreamReader', ...channelAndBroadcastModules])
-  expectExcludedModules(streamScripts, modulesByChunk, channelAndBroadcastModules)
+  const wireModules = /^(?:channel|broadcast|flowControl|values|wire)\//
+  const channelModules = /^(?:channel|broadcast|flowControl)\//
+  expectExcludedModules(scripts, modulesByChunk, wireModules)
+  expectExcludedModules(streamScripts, modulesByChunk, channelModules)
   const onDemand = new Set([...closure(features)].filter((script) => !scripts.has(script)))
   const streams = [...streamScripts].filter((script) => onDemand.has(script)).sort()
   return { onDemand, streams }
 }
 
-function expectExcludedModules(scripts: Set<string>, modulesByChunk: Record<string, string[]>, moduleNames: string[]) {
+const sharedWireModules = new Set([
+  'channel/channelErrors.js',
+  'channel/client/getSessionUrl.js',
+  'values/client/loadFeatures.js',
+  'values/client/request/blob.js',
+  'values/client/request/file.js',
+  'values/client/request/function.js',
+  'values/client/request/readableStream.js',
+  'values/client/request/registry.js',
+  'values/client/response/PendingValue.js',
+  'values/client/response/parse.js',
+  'values/client/response/readTextResponse.js',
+  'values/client/response/registry.js',
+  'values/client/response/replaceParsedValues.js',
+  'values/producerOfStream.js',
+  'wire/envelope.js',
+  'wire/protocolViolation.js',
+  'wire/requestKind.js',
+])
+
+function expectExcludedModules(scripts: Set<string>, modulesByChunk: Record<string, string[]>, family: RegExp) {
   const included: string[] = []
   for (const script of scripts) {
     const modules = modulesByChunk[script]
     if (!modules) throw new Error(`The client build has no module list for ${script}`)
-    included.push(...modules.filter((id) => moduleNames.includes(posix.basename(id, '.js'))))
+    for (const id of modules) {
+      const path = id.split('/packages/telefunc/dist/wire-protocol/')[1]
+      if (path && family.test(path) && !sharedWireModules.has(path)) included.push(path)
+    }
   }
   expect(included.join('\n')).toBe('')
 }
