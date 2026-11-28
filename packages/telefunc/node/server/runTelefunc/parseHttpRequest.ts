@@ -116,11 +116,12 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   }
   if (!isRequestEnvelope(envelope, runContext)) return { isMalformedRequest: true }
 
-  const wants = wantsOf(envelope)
-  if (wants === null) {
+  const parsedWants = wantsOf(envelope)
+  if (!parsedWants.ok) {
     logParseError('Telefunc request body has unexpected `wants`', runContext)
     return { isMalformedRequest: true }
   }
+  const { wants } = parsedWants
 
   return {
     telefuncFilePath: envelope.file,
@@ -226,43 +227,47 @@ async function readBody(
         unwatch()
       }
     })
-    const metadata = await reader
-      .readFrame(CALL_METADATA_MAX_BYTES)
-      .catch((err: unknown): 'oversize' | StreamTruncatedError => {
-        if (err instanceof OversizeFrameError) return 'oversize'
-        if (err instanceof StreamTruncatedError) return err
-        throw err
-      })
-    if (metadata === 'oversize') {
-      logParseError(
-        `The binary request declares more metadata than the server reads (over ${CALL_METADATA_MAX_BYTES} bytes).`,
-        runContext,
-      )
-      reader.letGo()
-      return { isMalformedRequest: true }
+    let truncated: StreamTruncatedError
+    try {
+      const envelope = await reader.readFrame(CALL_METADATA_MAX_BYTES)
+      if (envelope !== null) {
+        return {
+          isMalformedRequest: false,
+          text: textDecoder.decode(envelope),
+          registerFile: (i, s) => reader.registerFile(i, s),
+        }
+      }
+      truncated = reader.truncation()
+    } catch (err) {
+      if (err instanceof OversizeFrameError) {
+        logParseError(
+          `The binary request declares more metadata than the server reads (over ${CALL_METADATA_MAX_BYTES} bytes).`,
+          runContext,
+        )
+        reader.letGo()
+        return { isMalformedRequest: true }
+      }
+      if (!(err instanceof StreamTruncatedError)) throw err
+      truncated = err
     }
-    const envelope = metadata ?? reader.truncation()
-    if (envelope instanceof StreamTruncatedError) {
-      if (envelope.by !== 'body') throw envelope
-      logParseError('The binary request ends before its envelope is complete.', runContext)
-      return { isMalformedRequest: true }
-    }
-    return {
-      isMalformedRequest: false,
-      text: textDecoder.decode(envelope),
-      registerFile: (i, s) => reader.registerFile(i, s),
-    }
+    if (truncated.by !== 'body') throw truncated
+    logParseError('The binary request ends before its envelope is complete.', runContext)
+    return { isMalformedRequest: true }
   }
   return {
     isMalformedRequest: false,
     text: await request.text(),
-    registerFile: () => () =>
-      new ReadableStream<Uint8Array<ArrayBuffer>>({
-        start(controller) {
-          controller.error(new Error('No binary frame'))
-        },
-      }),
+    registerFile: () => noBinaryFrameStream,
   }
+}
+
+/** A text request carries no files: a value that names one gets a stream that fails. */
+function noBinaryFrameStream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+  return new ReadableStream({
+    start(controller) {
+      controller.error(new Error('No binary frame'))
+    },
+  })
 }
 
 type RequestEnvelope = { file: string; name: string; args: unknown[] }
@@ -275,11 +280,12 @@ function isRequestEnvelope(parsed: unknown, runContext: RunContext): parsed is R
   return false
 }
 
-/** The call's `wants`, of the page's broadcasts on all its connections: null where they're malformed. */
-function wantsOf(raw: object): CallWant[] | undefined | null {
-  if (!hasProp(raw, 'wants')) return undefined
+/** The call's `wants`, of the page's broadcasts on all its connections; `ok: false` where they're malformed. */
+function wantsOf(raw: object): { ok: true; wants: CallWant[] | undefined } | { ok: false } {
+  if (!hasProp(raw, 'wants')) return { ok: true, wants: undefined }
   const { wants } = raw
-  return Array.isArray(wants) && wants.every(isCallWant) ? wants : null
+  if (!Array.isArray(wants) || !wants.every(isCallWant)) return { ok: false }
+  return { ok: true, wants }
 }
 
 function logParseException(err: unknown, runContext: RunContext) {

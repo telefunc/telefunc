@@ -143,15 +143,13 @@ function createRequestContext(request: Request): RequestContext {
 
 function createResponseAbortSource(releaseCallHold: () => void): ResponseAbortSource {
   const abortCallbacks: Array<(abortError: AbortError) => void> = []
-  let aborted = false
   let abortError: AbortError | null = null
   const error = createDeferred<never>()
   error.promise.catch(() => {})
 
   return {
     abort(abortValue) {
-      if (aborted) return
-      aborted = true
+      if (abortError !== null) return
       abortError = Abort(abortValue)
       error.reject(abortError)
       for (const cb of abortCallbacks) {
@@ -165,7 +163,7 @@ function createResponseAbortSource(releaseCallHold: () => void): ResponseAbortSo
       releaseCallHold()
     },
     onAbort(cb) {
-      if (abortError) {
+      if (abortError !== null) {
         cb(abortError)
         return
       }

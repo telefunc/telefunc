@@ -25,6 +25,9 @@ interface BroadcastSource<T> {
 
 type Message<T> = { type: 'text'; data: T } | { type: 'binary'; data: Uint8Array }
 
+/** How a messages loop ended: cleanly, or with the failure it throws at its next step. */
+type MessagesEnd = { tag: 'open' } | { tag: 'ended' } | { tag: 'failed'; error: unknown }
+
 /** Where a loop's queue or a stream's reader counts what it holds: on a server, the ledger; a page counts nothing. */
 interface QueueMemory {
   /** Counts `bytes` where the server may hold them; false where it may not. */
@@ -83,8 +86,8 @@ async function* iterateMessages<M extends Message<unknown>>(
   const queue = new Fifo<{ message: M; consumed: () => void; size: number }>()
   let held = 0
   let wake: (() => void) | undefined
-  let ended = false
-  let error: unknown
+  // Widened: `finish` reassigns it from callbacks, which the loop's narrowing can't see.
+  let endState = { tag: 'open' } as MessagesEnd
   let behindCheck: ReturnType<typeof setTimeout> | undefined
   const letGo = (size: number) => {
     held -= size
@@ -103,12 +106,11 @@ async function* iterateMessages<M extends Message<unknown>>(
       item.consumed()
     }
   }
-  // A failure drops what is queued: the loop throws at its next step. The first failure stays, and a clean end can't
-  // erase it.
+  // A failure drops what is queued and the loop throws at its next step. A failure may follow a clean end, never the
+  // other way round, and the first failure stays.
   const finish = (err?: unknown) => {
-    if (error !== undefined || (ended && err === undefined)) return
-    ended = true
-    error = err
+    if (endState.tag === 'failed' || (endState.tag === 'ended' && err === undefined)) return
+    endState = err === undefined ? { tag: 'ended' } : { tag: 'failed', error: err }
     registrations.abort()
     if (err !== undefined) release()
     memory?.release()
@@ -145,10 +147,10 @@ async function* iterateMessages<M extends Message<unknown>>(
   try {
     subscribe(receive, { signal: registrations.signal })
     while (true) {
-      if (error !== undefined) throw error
+      if (endState.tag === 'failed') throw endState.error
       current = queue.shift()
       if (current === undefined) {
-        if (ended) return
+        if (endState.tag !== 'open') return
         await new Promise<void>((resolve) => {
           wake = resolve
         })
