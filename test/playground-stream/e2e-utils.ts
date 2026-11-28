@@ -24,6 +24,7 @@ export {
   restartProxy,
   stopProxy,
   startProxy,
+  networkSettled,
   countConnections,
   serverRuntime,
   setServerRuntime,
@@ -62,6 +63,21 @@ function stopProxy() {
 function startProxy() {
   execSync('docker compose start proxy', { cwd: playgroundDir, stdio: 'pipe' })
 }
+
+/**
+ * Waits, at most `NETWORK_SETTLE_MAX_MS`, until no IPv6 address on the host is tentative. A new interface's address stays
+ * tentative for a second or two after its container is up, and Chromium then treats it settling as a network change and
+ * fails what is in flight with `ERR_NETWORK_CHANGED`. Without `ip`, as on macOS, whose browser doesn't see Docker's
+ * interfaces, there is nothing to wait for.
+ */
+async function networkSettled() {
+  const deadline = Date.now() + NETWORK_SETTLE_MAX_MS
+  while (Date.now() < deadline && execSync('ip -6 addr show tentative 2>/dev/null || true').length > 0) {
+    await sleep(NETWORK_SETTLE_POLL_MS)
+  }
+}
+const NETWORK_SETTLE_MAX_MS = 10_000
+const NETWORK_SETTLE_POLL_MS = 50
 
 type ServerRuntime = 'node' | 'bun' | 'deno'
 let runtime: ServerRuntime = 'node'
