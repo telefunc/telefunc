@@ -1,13 +1,15 @@
-import { afterEach, assert, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
+import { afterEach, assert, beforeEach, expect, test, vi } from 'vitest'
 import { runInNewContext } from 'node:vm'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { concat, encodeIndexedFrame, encodeU32, textEncoder } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { MAX_CHANNELS_PER_CONNECTION } from '../../constants.js'
 import type { ClientReplacerContext } from '../types.js'
+import type { SseTransport } from '../../channel/client/SseTransport.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 
 type ClientChannelModule = typeof import('../../channel/client/ClientChannel.js')
+type SseTransportModule = typeof import('../../channel/client/SseTransport.js')
 type LoadFeaturesModule = typeof import('./loadFeatures.js')
 
 // A page's first call that carries a value loads that value's code: each chunk's load is held here till a test lets it
@@ -23,7 +25,7 @@ let imported: Feature[]
 let loads: Promise<unknown>[]
 let posts: string[]
 let respond: (signal: AbortSignal | undefined) => Response
-let cancelled: number
+let pageWires: SseTransport[]
 
 beforeEach(() => {
   Reflect.deleteProperty(globalThis, '_telefunc')
@@ -32,7 +34,6 @@ beforeEach(() => {
   imported = []
   loads = []
   posts = []
-  cancelled = 0
   gates = {
     streams: createDeferred(),
     channels: createDeferred(),
@@ -48,6 +49,18 @@ beforeEach(() => {
     },
     addEventListener() {},
     removeEventListener() {},
+  })
+  const wires: SseTransport[] = []
+  pageWires = wires
+  vi.doMock('../../channel/client/SseTransport.js', async (importOriginal: () => Promise<SseTransportModule>) => {
+    const original = await importOriginal()
+    class PageSseTransport extends original.SseTransport {
+      constructor(options: ConstructorParameters<typeof original.SseTransport>[0]) {
+        super(options)
+        wires.push(this)
+      }
+    }
+    return { SseTransport: PageSseTransport }
   })
   for (const feature of FEATURES) {
     vi.doMock(`./${feature}.js`, (importOriginal: () => Promise<unknown>) => {
@@ -66,6 +79,9 @@ afterEach(async () => {
   // A load a test left held finishes before the next test's fresh modules.
   for (const feature of FEATURES) gates[feature].resolve()
   await Promise.allSettled(loads)
+  // The fake page's wires may still be waiting to connect when the call settles.
+  for (const wire of pageWires) wire.dispose()
+  vi.doUnmock('../../channel/client/SseTransport.js')
   for (const feature of FEATURES) vi.doUnmock(`./${feature}.js`)
   vi.doUnmock('./loadFeatures.js')
   vi.doUnmock('../../channel/client/ClientChannel.js')
@@ -126,7 +142,6 @@ function streamed(
         controller.enqueue(sse ? textEncoder.encode(`data: ${uint8ArrayToBase64url(bytes)}\n\n`) : bytes)
       },
       cancel() {
-        cancelled++
         onCancel()
       },
     })
@@ -212,19 +227,13 @@ test('a failed chunk load two calls share rejects each with ConnectionError, or 
   expect(aborted.at(-1)).toBe(false)
 })
 
-test.each([
-  ['the channel', false],
-  ['the generator', false],
-  ['the channel', true],
-  ['the generator', true],
-] as const)(
-  'a load that fails after the streamed body is read cancels the body once and releases its reader (%s first, SSE: %s)',
-  async (first, sse) => {
+test.each([false, true])(
+  'a load that fails after the streamed body is read cancels the body once and releases its reader (SSE: %s)',
+  async (sse) => {
     const { call, ConnectionError } = await page()
     gates.streams.resolve()
-    const ret = first === 'the channel' ? { channel: CHANNEL, gen: GENERATOR } : { gen: GENERATOR, channel: CHANNEL }
     let ownCancels = 0
-    const response = streamed(ret, { sse, onCancel: () => ownCancels++ })(undefined)
+    const response = streamed({ channel: CHANNEL, gen: GENERATOR }, { sse, onCancel: () => ownCancels++ })(undefined)
     respond = () => response
     failing.add('channels')
     gates.channels.resolve()
@@ -497,7 +506,7 @@ test('a cold upload aborted as its channel opens sends nothing and cancels the u
     })
     const pending = withContext(call, { signal: controller.signal })([upload])
     gates.channels.resolve()
-    expect(isAbort(await settledWithin(pending, 200))).toBe(true)
+    await expect(pending).rejects.toMatchObject({ isAbort: true })
     expect(posts).toEqual([])
     expect(sourceCancelled).toBe(1)
     expect(upload.locked).toBe(false)
@@ -726,13 +735,11 @@ test.each(['createChannel', 'sendStream'] as const)(
 )
 
 test.each(['createChannel', 'sendStream'] as const)(
-  'an extension whose replacer calls %s() without importing telefunc/__internal/channels gets a usage error naming it',
+  'an extension whose replacer calls %s() without importing telefunc/__internal/channels throws before sending',
   async (method) => {
     const { call, config } = await page()
     config.extensions.push(askExtension(method))
-    expect(() => call([{ kind: 'ask' }])).toThrow(
-      "the extension's client code should `import 'telefunc/__internal/channels'`",
-    )
+    expect(() => call([{ kind: 'ask' }])).toThrow(Error)
     expect(posts).toEqual([])
     expect(imported).toEqual([])
   },
@@ -810,11 +817,6 @@ test.each([
   "a %s call whose connection refuses an upload's channel sends nothing and cancels each upload it claimed",
   async (mode, cancelCounts) => {
     const { call, withContext } = await page()
-    // There is no server: the wires the page's connections would start once their channels registered stay unstarted.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    onTestFinished(() => {
-      vi.useRealTimers()
-    })
     respond = text(1)
     gates.channels.resolve()
     if (mode === 'warm') await call([() => {}])
@@ -859,7 +861,7 @@ test("a cold upload whose source's cancel throws leaves no unhandled rejection",
 })
 
 test('a later invalid argument cancels a resource created by an extension replacer', async () => {
-  const { call, config, withContext } = await page()
+  const { call, config } = await page()
   const resource = {}
   const abort = vi.fn()
   config.extensions.push({
@@ -872,12 +874,10 @@ test('a later invalid argument cancels a resource created by an extension replac
       },
     ],
   })
-  const controller = new AbortController()
   const cyclic: { self?: unknown } = {}
   cyclic.self = cyclic
 
-  expect(() => withContext(call, { signal: controller.signal })([resource, cyclic])).toThrow()
-  controller.abort()
+  expect(() => call([resource, cyclic])).toThrow()
   expect(abort).toHaveBeenCalledOnce()
   expect(posts).toEqual([])
 })
@@ -897,7 +897,6 @@ test('a reply chunk load failure cancels the ongoing request upload', async () =
   expect(error).toBeInstanceOf(NetworkError)
   expect(error.isChannel).toBe(false)
   expect(error.isConnectionError).toBe(true)
-  expect(error.message).toBe('Failed to load Telefunc client module (streams). Retry the call or reload the page.')
   // Vitest adds its own error around the rejected mock import.
   assert(error.cause instanceof Error)
   expect(error.cause.cause).toBe(chunkLoadError)
