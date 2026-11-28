@@ -621,41 +621,12 @@ function applyChannelConfig(val: unknown): void {
   }
   assertUsage(
     !globalObject.channelConfigInUse ||
-      (isSameChannelConfig(resolveChannelConfig(next), resolveChannelConfig(configState.channel)) &&
-        sameAllowedOrigins(allowedOrigins, globalObject.allowedOrigins)),
+      (JSON.stringify(resolveChannelConfig(next)) === JSON.stringify(resolveChannelConfig(configState.channel)) &&
+        JSON.stringify(allowedOrigins) === JSON.stringify(globalObject.allowedOrigins)),
     "`config.channel` can't change once the server has used it, from its first channel or page connection on, as those already open would keep the old values: set it before the server handles a request",
   )
   configState.channel = next
   globalObject.allowedOrigins = allowedOrigins
-}
-
-function isSameChannelConfig(a: ChannelConfigResolved, b: ChannelConfigResolved): boolean {
-  return (
-    a.transports.length === b.transports.length &&
-    a.transports.every((transport, i) => transport === b.transports[i]) &&
-    a.reconnectTimeout === b.reconnectTimeout &&
-    a.idleTimeout === b.idleTimeout &&
-    a.pingInterval === b.pingInterval &&
-    a.connectTtl === b.connectTtl &&
-    a.maxMemory === b.maxMemory &&
-    a.maxPendingBytes === b.maxPendingBytes &&
-    a.sseFlushThrottle === b.sseFlushThrottle &&
-    a.ssePostIdleFlushDelay === b.ssePostIdleFlushDelay
-  )
-}
-
-function sameAllowedOrigins(a: readonly AllowedOrigin[], b: readonly AllowedOrigin[]): boolean {
-  if (a.length !== b.length) return false
-  return a.every((origin, i) => {
-    const other = b[i]
-    if (origin.kind === 'exact') return other?.kind === 'exact' && origin.origin === other.origin
-    return (
-      other?.kind === 'subdomain' &&
-      origin.protocol === other.protocol &&
-      origin.port === other.port &&
-      origin.parent === other.parent
-    )
-  })
 }
 
 const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }

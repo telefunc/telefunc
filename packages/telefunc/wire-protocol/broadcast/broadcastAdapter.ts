@@ -16,22 +16,27 @@ import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { CHANNEL_HOLD_MAX_BYTES, HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { Outcome } from '../channel/channel.js'
-import type { BroadcastPublishBody } from '../channel/server/ServerBroadcast.js'
+import type { PublishBody } from '../channel/server/channelMemory.js'
 import type { WirePublishInfo } from '../wire/publishInfo.js'
 
 /** Transport-level publish result. */
 type BroadcastPublishResult = WirePublishInfo & { meta?: Record<string, unknown> }
 
-type BroadcastOnMessage = Deliver<string>
-type BroadcastBinaryOnMessage = Deliver<Uint8Array>
+/** Callback for delivering a broadcast message to a subscriber. */
+type BroadcastOnMessage = OnMessage<string>
+
+type BroadcastBinaryOnMessage = OnMessage<Uint8Array>
+
+/** `taken`, on a subscriber with listeners of its own: what delivers a publish to the listeners it has now, for a publish
+ *  that waits to be delivered (`queueInMemory`). */
+type OnMessage<T> = Deliver<T> & {
+  taken?: () => Deliver<T>
+}
 
 type Deliver<T> = (data: T, info: WirePublishInfo, delivery?: BroadcastDelivery) => void
 
-type Subscriber<T> = { deliver: Deliver<T>; snapshot?: () => Deliver<T> }
-type Subscribers<T> = Map<string, Map<Deliver<T>, Subscriber<T>>>
-
 /** The encoded body shared by the subscribers reached in one dispatch. */
-type BroadcastDelivery = { body: BroadcastPublishBody | undefined }
+type BroadcastDelivery = { body: PublishBody | undefined }
 
 /** What starting to listen returns: a function that stops listening, where the listener is in effect from the moment it
  *  is returned; else that function as `unsubscribe`, with `opened`, which resolves once the backend registered the
@@ -52,19 +57,9 @@ type QueuedPublish = { size: number; depth: number; deliver: () => void }
 
 /** `wireRequest`: the request that opened the wire a subscribing page's messages go out on, where one did. */
 type BroadcastAdapter = {
-  subscribe(
-    key: string,
-    onMessage: BroadcastOnMessage,
-    wireRequest?: Request,
-    options?: { snapshot: () => BroadcastOnMessage },
-  ): Listening
+  subscribe(key: string, onMessage: BroadcastOnMessage, wireRequest?: Request): Listening
   publish(key: string, serialized: string): BroadcastPublishResult | Promise<BroadcastPublishResult>
-  subscribeBinary(
-    key: string,
-    onMessage: BroadcastBinaryOnMessage,
-    wireRequest?: Request,
-    options?: { snapshot: () => BroadcastBinaryOnMessage },
-  ): Listening
+  subscribeBinary(key: string, onMessage: BroadcastBinaryOnMessage, wireRequest?: Request): Listening
   publishBinary(key: string, data: Uint8Array): BroadcastPublishResult | Promise<BroadcastPublishResult>
   /** Where a process runs several objects that can't write to each other's pages, the one a subscriber's page is on. */
   ownerOf?(wireRequest: Request | undefined): string
@@ -106,8 +101,8 @@ const MAX_ANSWER_DEPTH = 10_000
 
 class DefaultBroadcastAdapter implements BroadcastAdapter {
   private readonly transport: BroadcastTransport | null
-  private readonly subscriptions = new Map<string, Map<BroadcastOnMessage, Subscriber<string>>>()
-  private readonly binarySubscriptions = new Map<string, Map<BroadcastBinaryOnMessage, Subscriber<Uint8Array>>>()
+  private readonly subscriptions = new Map<string, Set<BroadcastOnMessage>>()
+  private readonly binarySubscriptions = new Map<string, Set<BroadcastBinaryOnMessage>>()
   /** The transport's one listener of each key, which its subscribers share. */
   private readonly transportUnsubs = new Map<string, Listening>()
   private readonly transportBinaryUnsubs = new Map<string, Listening>()
@@ -129,14 +124,8 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     this.transport = transport ?? null
   }
 
-  subscribe(
-    key: string,
-    onMessage: BroadcastOnMessage,
-    _wireRequest?: Request,
-    options?: { snapshot: () => BroadcastOnMessage },
-  ): Listening {
-    const subscriber = { deliver: onMessage, snapshot: options?.snapshot }
-    return this.register(this.subscriptions, this.transportUnsubs, key, subscriber, (transport, deliver) =>
+  subscribe(key: string, onMessage: BroadcastOnMessage): Listening {
+    return this.register(this.subscriptions, this.transportUnsubs, key, onMessage, (transport, deliver) =>
       transport.listen(key, deliver),
     )
   }
@@ -146,14 +135,8 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     return this.publishInMemory(this.subscriptions, key, serialized)
   }
 
-  subscribeBinary(
-    key: string,
-    onMessage: BroadcastBinaryOnMessage,
-    _wireRequest?: Request,
-    options?: { snapshot: () => BroadcastBinaryOnMessage },
-  ): Listening {
-    const subscriber = { deliver: onMessage, snapshot: options?.snapshot }
-    return this.register(this.binarySubscriptions, this.transportBinaryUnsubs, key, subscriber, (transport, deliver) =>
+  subscribeBinary(key: string, onMessage: BroadcastBinaryOnMessage): Listening {
+    return this.register(this.binarySubscriptions, this.transportBinaryUnsubs, key, onMessage, (transport, deliver) =>
       transport.listenBinary(key, deliver),
     )
   }
@@ -165,23 +148,22 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
 
   /** Adds `onMessage` to `key`'s subscribers of one kind, and has the transport listen on `key` for the first. */
   private register<T>(
-    subscriptions: Subscribers<T>,
+    subscriptions: Map<string, Set<OnMessage<T>>>,
     listenings: Map<string, Listening>,
     key: string,
-    subscriber: Subscriber<T>,
+    onMessage: OnMessage<T>,
     listen: (
       transport: BroadcastTransport,
       deliver: (payload: T, info: WirePublishInfo) => void,
     ) => BroadcastUnsubscribe,
   ): Listening {
-    const { deliver } = subscriber
-    const subs = subscriptions.get(key) ?? new Map<Deliver<T>, Subscriber<T>>()
+    const subs = subscriptions.get(key) ?? new Set<OnMessage<T>>()
     subscriptions.set(key, subs)
-    subs.set(deliver, subscriber)
+    subs.add(onMessage)
 
     // On the set it joined: one a failed start discarded is left empty, so this does nothing to the key's next one.
     const unsubscribe = () => {
-      if (!subs.delete(deliver) || subs.size > 0) return
+      if (!subs.delete(onMessage) || subs.size > 0) return
       subscriptions.delete(key)
       this.releaseUnsub(listenings, key)
       this.releaseSeq(key)
@@ -204,7 +186,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   // ── In-memory ──
 
   private publishInMemory<T extends string | Uint8Array>(
-    subs: Subscribers<T>,
+    subs: Map<string, Set<OnMessage<T>>>,
     key: string,
     data: T,
   ): BroadcastPublishResult | Promise<BroadcastPublishResult> {
@@ -212,7 +194,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     if (this.delivering) return this.queueInMemory(subs, key, data)
     this.delivering = true
     try {
-      return this.deliverInMemory(subs.get(key)?.values(), data, this.takeInfo(key))
+      return this.deliverInMemory(subs.get(key), data, this.takeInfo(key))
     } finally {
       this.deliverQueued()
       this.delivering = false
@@ -230,7 +212,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 
   private queueInMemory<T extends string | Uint8Array>(
-    subs: Subscribers<T>,
+    subs: Map<string, Set<OnMessage<T>>>,
     key: string,
     data: T,
   ): Promise<BroadcastPublishResult> {
@@ -250,10 +232,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     const queuedData = isText ? data : (new Uint8Array(data as Uint8Array) as T)
     // Who gets it and its place in the key's order are the publish's: a subscriber that comes while it waits gets what is
     // published after it, and so does a listener a subscriber adds meanwhile.
-    const publishedTo = [...(subs.get(key)?.values() ?? [])].map(({ deliver, snapshot }) => ({
-      target: deliver,
-      deliver: snapshot?.() ?? deliver,
-    }))
+    const publishedTo = [...(subs.get(key) ?? [])].map((target) => ({ target, deliver: target.taken?.() ?? target }))
     const info = this.takeInfo(key)
     return new Promise((resolve, reject) => {
       const deliver = () => {
@@ -268,7 +247,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 
   private deliverInMemory<T>(
-    targets: Iterable<Subscriber<T>> | undefined,
+    targets: Iterable<Deliver<T>> | undefined,
     data: T,
     info: WirePublishInfo,
   ): BroadcastPublishResult {
@@ -276,9 +255,9 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     if (targets) {
       const delivery = this.inMemoryDelivery
       try {
-        for (const { deliver } of targets) {
+        for (const onMessage of targets) {
           delivered++
-          deliver(data, info, delivery)
+          onMessage(data, info, delivery)
         }
       } finally {
         delivery.body = undefined
@@ -297,11 +276,11 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
 
   // ── Shared ──
 
-  private deliver<T>(subs: Subscribers<T>, key: string, data: T, info: WirePublishInfo): void {
+  private deliver<T>(subs: Map<string, Set<Deliver<T>>>, key: string, data: T, info: WirePublishInfo): void {
     const set = subs.get(key)
     if (!set) return
     const delivery: BroadcastDelivery = { body: undefined }
-    for (const { deliver } of set.values()) deliver(data, info, delivery)
+    for (const onMessage of set) onMessage(data, info, delivery)
   }
 
   private releaseSeq(key: string): void {
@@ -325,7 +304,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
  *  this start: they are removed with it, and the ones that joined get its error. */
 function startListening(
   listenings: Map<string, Listening>,
-  subscribers: Map<string, { clear(): void }>,
+  subscribers: Map<string, Set<unknown>>,
   key: string,
   listen: () => BroadcastUnsubscribe,
 ): Listening {
@@ -359,11 +338,8 @@ function startListening(
 
 /** Each of `targets` that `subs` still holds when its turn comes: one that left while the publish waited, or during its
  *  delivery, gets none. */
-function* stillSubscribed<T>(
-  publishedTo: { target: Deliver<T>; deliver: Deliver<T> }[],
-  subs: Map<Deliver<T>, Subscriber<T>> | undefined,
-): Generator<Subscriber<T>> {
-  for (const subscriber of publishedTo) if (subs?.has(subscriber.target)) yield subscriber
+function* stillSubscribed<T, D>(publishedTo: { target: T; deliver: D }[], subs: Set<T> | undefined): Generator<D> {
+  for (const { target, deliver } of publishedTo) if (subs?.has(target)) yield deliver
 }
 
 function endlessAnswersError(): ChannelOverflowError {
