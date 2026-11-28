@@ -178,7 +178,7 @@ async function onChannelCounted() {
 }
 
 /** A channel the server aborts, before or once its page opened it, with a reason it can't send: one JSON can't hold, or
- *  one past the 320 MiB a channel holds by default (`maxPendingBytes`). `cleanupState[`abortUnsendable_${id}`]` says what the `abort()` call did. */
+ *  one past the 320 MiB a channel holds by default (`maxChannelMemory`). `cleanupState[`abortUnsendable_${id}`]` says what the `abort()` call did. */
 async function onChannelAbortUnsendable(reason: 'circular' | 'oversize', beforeOpen: boolean) {
   const ch = new Channel<never, never>()
   const id = crypto.randomUUID()
@@ -285,18 +285,12 @@ async function onChannelAckListenerAbort() {
   return { channel: ch.client }
 }
 
-type HeldBytesState = { heldBytes: (() => number) | undefined; lateAnswer: Promise<void> }
+type HeldBytesState = { channel: object | undefined; lateAnswer: Promise<void> }
 declare global {
   /** What `onChannelHeldBytes` reads of the channel a row made, once a listener's late answer went. */
   var telefuncHeldBytesState: HeldBytesState | undefined
 }
-const heldBytesState = (globalThis.telefuncHeldBytesState ??= { heldBytes: undefined, lateAnswer: Promise.resolve() })
-
-/** What `ch` holds, by the server channel's own count, which `Channel`'s type doesn't show. */
-function heldBytesOf(ch: object): number {
-  if (!('heldBytes' in ch) || typeof ch.heldBytes !== 'number') throw new Error('Expected a server channel')
-  return ch.heldBytes
-}
+const heldBytesState = (globalThis.telefuncHeldBytesState ??= { channel: undefined, lateAnswer: Promise.resolve() })
 
 /** A listener's `Abort` ends the channel from inside the delivery of the message it got. */
 async function onChannelListenerAbortHolds() {
@@ -304,7 +298,7 @@ async function onChannelListenerAbortHolds() {
   ch.listen(() => {
     throw Abort('stop')
   })
-  heldBytesState.heldBytes = () => heldBytesOf(ch)
+  heldBytesState.channel = ch
   return { channel: ch.client }
 }
 
@@ -320,15 +314,17 @@ async function onChannelLateAnswerHolds() {
     setTimeout(markAnswered)
     return msg
   })
-  heldBytesState.heldBytes = () => heldBytesOf(ch)
+  heldBytesState.channel = ch
   return { channel: ch.client }
 }
 
 async function onChannelHeldBytes() {
   await heldBytesState.lateAnswer
-  const { heldBytes } = heldBytesState
-  if (heldBytes === undefined) throw new Error('No channel held bytes yet')
-  return heldBytes()
+  const { channel } = heldBytesState
+  if (!channel) throw new Error('No channel held bytes yet')
+  const heldBytes = (channel as { _memory?: { heldBytes?: unknown } })._memory?.heldBytes
+  if (typeof heldBytes !== 'number') throw new Error('Expected a server channel')
+  return heldBytes
 }
 
 async function onChannelAckListenerBug() {

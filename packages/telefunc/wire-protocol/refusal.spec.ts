@@ -3,6 +3,8 @@
 
 import { expect, test } from 'vitest'
 import { END_CAUSE, type RefusalCause } from './channel/endCause.js'
+import { config } from '../node/server/serverConfig.js'
+import { upgradeRefusal } from './channel/server/upgradeOrigin.js'
 import { endOfWire, readAnswer } from './channel/client/readAnswer.js'
 import { REFUSAL_MEDIA_TYPE, frameRefusal, refusalContentType, wireEnd } from './refusal.js'
 
@@ -25,7 +27,7 @@ test.each(rows)(
     const { code } = END_CAUSE[cause]
     expect(new TextEncoder().encode(told).byteLength).toBeLessThanOrEqual(123)
     expect(endOfWire(told)).toEqual(
-      channel === undefined ? { sessionEnded: code } : { framesRefused: { channel, cause: code } },
+      channel === undefined ? { kind: 'session-ended', cause: code } : { kind: 'frame-refused', channel, cause: code },
     )
   },
 )
@@ -77,3 +79,25 @@ test.each([
     expect(answerOf(contentType).tag).toBe('route')
   },
 )
+
+test.each<[string, string, Record<string, string>, number | undefined]>([
+  ['https', 'https://example.com', {}, undefined],
+  ['https', 'https://example.com', { 'sec-fetch-site': 'cross-site' }, 403],
+  ['https', 'http://example.com', {}, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'http' }, undefined],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'https' }, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'HTTPS' }, 403],
+  ['https', 'http://example.com', { 'x-forwarded-proto': 'https, http' }, 403],
+  ['http', 'http://example.com', { 'x-forwarded-proto': 'https' }, 403],
+  ['https', 'https://site.example.com', {}, undefined],
+  ['https', 'https://deep.site.example.com', {}, 403],
+  ['https', 'null', {}, 403],
+])('checks %s upgrades from %s with headers %j', (scheme, origin, extraHeaders, expected) => {
+  try {
+    config.channel = { allowedOrigins: ['https://*.example.com'] }
+    const request = new Request(`${scheme}://example.com/_telefunc`, { headers: { origin, ...extraHeaders } })
+    expect(upgradeRefusal(request, 'example.com')?.status).toBe(expected)
+  } finally {
+    config.channel = {}
+  }
+})

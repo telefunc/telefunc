@@ -177,7 +177,7 @@ function testUserContext(request: Request) {
 
 app.all('/_telefunc', async (c) => {
   const isSse = c.req.query('_telefunc') === 'sse'
-  const node = (c.req.raw as unknown as { runtime?: { node?: { req: IncomingMessage } } }).runtime?.node
+  const node = (c.req.raw as RuntimeRequest).runtime?.node
   if (node) {
     if (isSse) trackWireSocket(node.req.socket)
     else untrackWireSocket(node.req.socket)
@@ -213,20 +213,18 @@ app.all('/_telefunc', async (c) => {
     const response = await tf!.serve({ request })
     return response ?? c.text('Not found', 404)
   }
-  if (USE_NATIVE) {
-    console.log(`[INST=${INST}] Handling /_telefunc via node-native adapter`)
+  if (USE_NATIVE || USE_READABLE) {
     // srvx attaches `runtime.node = { req, res }` to the Request it constructs
     // from each `IncomingMessage`. Reaching through `c.req.raw` to those Node
     // primitives lets `tf.serve({ req, res })` bypass webstreams on both
     // request body parsing and response writing.
-    const { req, res } = (c.req.raw as unknown as { runtime: { node: { req: IncomingMessage; res: ServerResponse } } })
-      .runtime.node
-    await tf!.serve({ req, res })
-    return new Response(null)
-  }
-  if (USE_READABLE) {
-    const { req, res } = (c.req.raw as unknown as { runtime: { node: { req: IncomingMessage; res: ServerResponse } } })
-      .runtime.node
+    const { req, res } = node!
+    if (USE_NATIVE) {
+      if (req.headers['content-type'] === 'text/plain') req.setEncoding('utf8')
+      console.log(`[INST=${INST}] Handling /_telefunc via node-native adapter`)
+      await tf!.serve({ req, res })
+      return new Response(null)
+    }
     const httpResponse = await serve({ url: req.url!, method: req.method!, readable: req, headers: req.headers })
     res.statusCode = httpResponse.statusCode
     for (const [name, value] of httpResponse.headers) res.setHeader(name, value)
@@ -254,6 +252,7 @@ const tls = httpsAvailable ? { cert: certPath, key: keyPath } : undefined
 
 type RuntimeRequest = Request & {
   runtime?: {
+    node?: { req: IncomingMessage; res: ServerResponse }
     bun?: { server: Parameters<TelefuncBun['serve']>[0]['server'] }
     deno?: { info: Parameters<TelefuncDeno['serve']>[0]['info'] }
   }
@@ -292,13 +291,12 @@ export default {
       nodeServer = httpServer
       // Compose's servers behind Caddy: Node's 5 s idle timer destroyed sockets Caddy then wrote to, which is a 502.
       if (process.env.INSTANCE_ID) httpServer.keepAliveTimeout = 60_000
-      // The app upgrades nothing of its own: the listener below only watches Telefunc's handshakes, so another request
-      // with `Upgrade` goes to its request handler (docs/pages/transport: an app's `upgrade` listener answers or closes
-      // what it gets).
-      Reflect.set(httpServer, 'shouldUpgradeCallback', () => false)
+      const isTelefunc = ({ url }: IncomingMessage) => url === '/_telefunc' || Boolean(url?.startsWith('/_telefunc?'))
+      // The listener only watches Telefunc handshakes, so other Upgrade requests go to the HTTP request handler.
+      Reflect.set(httpServer, 'shouldUpgradeCallback', isTelefunc)
       // Registered first: a socket it destroys is one Telefunc's upgrade listener then leaves alone.
       httpServer.on('upgrade', (req, socket) => {
-        if (!req.url?.startsWith('/_telefunc')) return
+        if (!isTelefunc(req)) return
         const action = nextWebSocket
         nextWebSocket = null
         if (action === 'drop') {

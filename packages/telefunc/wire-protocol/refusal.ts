@@ -1,5 +1,5 @@
 export { REFUSAL_MEDIA_TYPE, REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, frameRefusal, refusalContentType, wireEnd }
-export type { Refusal, RefusalKind, RefusalContentType }
+export type { Refusal, RefusalContentType }
 
 import { STATUS_BODY_MALFORMED_REQUEST } from '../shared/constants.js'
 import { END_CAUSE, type RefusalCause } from './channel/endCause.js'

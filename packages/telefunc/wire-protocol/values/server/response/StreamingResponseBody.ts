@@ -13,7 +13,7 @@ import {
   validateTelefunctionError,
 } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
 import type { ResponseAbortSource } from '../../../../node/server/context/requestContext.js'
-import type { TelefuncId } from '../../../../node/server/runTelefunc/serializeTelefunctionResult.js'
+import type { TelefuncId } from '../../../../shared/TelefuncId.js'
 import { restoreContext } from '../../../../node/server/context/context.js'
 import type { Context } from '../../../../node/server/context/context.js'
 import { createPushReadable } from '../../../../utils/pushReadable.js'
@@ -24,7 +24,9 @@ import { assert } from '../../../../utils/assert.js'
 
 const EMPTY = new Uint8Array(0)
 
-type Settled = { entry: StreamingValueServer; result: IteratorResult<Uint8Array<ArrayBuffer>> } | { err: unknown }
+type Settled =
+  | { ok: true; entry: StreamingValueServer; result: IteratorResult<Uint8Array<ArrayBuffer>> }
+  | { ok: false; err: unknown }
 
 /**
  * Stream the inline response body: framed metadata + multiplexed streaming values.
@@ -106,7 +108,7 @@ function buildInlineResponseBody(runContext: {
   }
   // Ends the merge after what settled before it, and stops the producers now: the page may not read the body again.
   const onResponseAborted = (err: unknown) => {
-    settle({ err })
+    settle({ ok: false, err })
     cancelProducers()
   }
 
@@ -117,7 +119,10 @@ function buildInlineResponseBody(runContext: {
   // Once the producers stopped, what's left (a frame each that settled, the error) goes without waiting for the page.
   const emit = async (frame: Uint8Array<ArrayBuffer>): Promise<void> => {
     if (cancelled) return
-    if (!sink.push(frame) && !producersStopped) await new Promise<void>((resolve) => (drainResolve = resolve))
+    if (sink.push(frame) || producersStopped) return
+    await new Promise<void>((resolve) => {
+      drainResolve = resolve
+    })
   }
 
   const settle = (item: Settled) => {
@@ -126,20 +131,24 @@ function buildInlineResponseBody(runContext: {
   }
   const pullNext = async (entry: StreamingValueServer) => {
     try {
-      settle({ entry, result: await entry.producer.chunks.next() })
+      settle({ ok: true, entry, result: await entry.producer.chunks.next() })
     } catch (err) {
-      settle({ err })
+      settle({ ok: false, err })
     }
   }
 
   // Each active producer keeps one in-flight next(), and gets the next one once its frame went out.
   async function merge(open: number): Promise<void> {
     while (open > 0) {
-      if (settled.length === 0 && !cancelled) await new Promise<void>((resolve) => (wakeMerge = resolve))
+      if (settled.length === 0 && !cancelled) {
+        await new Promise<void>((resolve) => {
+          wakeMerge = resolve
+        })
+      }
       if (cancelled) return
       const next = settled.shift()
       assert(next)
-      if ('err' in next) throw next.err
+      if (!next.ok) throw next.err
       const { entry, result } = next
       if (result.done) {
         // An empty payload marks the end of this index.
@@ -157,7 +166,7 @@ function buildInlineResponseBody(runContext: {
   function throwIfResponseAborted() {
     if (!producersStopped) return
     const next = settled.shift()
-    assert(next && 'err' in next)
+    assert(next && !next.ok)
     throw next.err
   }
 

@@ -4,21 +4,13 @@ export { getTelefuncUrl }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
-export { setAdapterMaxFrameBytes }
-export { setAdapterMaxMemory }
+export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
-export { getChannelConfig }
+export { getChannelConfig, enableWebSocket, isWebSocketEnabled }
 export { getAllowedOrigins }
 export { reconnectWindow }
-export type {
-  ConfigUser,
-  ConfigResolved,
-  StreamConfigUser,
-  ChannelConfigUser,
-  ChannelConfigResolved,
-  BroadcastConfigUser,
-}
+export type { ConfigUser, ConfigResolved }
 
 import { assertUsage } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
@@ -81,26 +73,13 @@ type BroadcastConfigUser = {
 
 type ChannelConfigUser = {
   /**
-   * Transports enabled on this server for Telefunc channels.
-   * Determines which transport(s) clients may connect with or upgrade to.
-   *
-   * - `['sse']`: SSE only
-   * - `['sse', 'ws']` (default): SSE and WebSocket — a page is offered WS only where its server takes upgrades
-   *   (`installWebSocket()`, `telefunc/bun`, `telefunc/deno`, a Durable Object)
-   * - `['ws']`: WebSocket only
-   *
-   * Connections arriving on a transport not listed here are immediately rejected.
+   * Transports enabled for Telefunc channels.
+   * @default ['sse', 'ws']
    */
   transports?: ChannelTransports
   /**
-   * The origins of other sites' pages that may open a WebSocket to this server, as a browser sends them
-   * (`'https://app.example.com'`, an app shell's `'capacitor://localhost'`). A leading `*.` stands for any one subdomain
-   * label, whoever runs it (`'https://*.example.com'`). A page of this server's own origin needs no entry, behind a
-   * proxy too where it forwards `X-Forwarded-Host`. `null` and `file:` can't be listed: any site can make its page send
-   * `null`, and one `file:` entry would stand for every local file.
-   *
+   * Additional origins allowed to open WebSockets. A leading `*.` matches one subdomain level.
    * https://telefunc.com/transport#websocket
-   *
    * @default []
    */
   allowedOrigins?: readonly string[]
@@ -109,55 +88,33 @@ type ChannelConfigUser = {
    * disconnects while waiting for a reconnect.
    */
   reconnectTimeout?: number
-  /**
-   * How long, in milliseconds, to keep the shared channel connection alive
-   * after the last channel closes. `0` closes it as soon as the server has
-   * what the channels sent.
-   */
+  /** Milliseconds to keep the shared connection alive after its last channel closes. */
   idleTimeout?: number
-  /**
-   * How often, in milliseconds, the client sends a ping for channel health
-   * checks. The server considers the client dead after 2x this interval, or 2.5x
-   * over SSE, where the client may hold its ping for a POST.
-   */
+  /** How often, in milliseconds, the client sends a ping for channel health checks. */
   pingInterval?: number
   /**
-   * The most all channels on this server hold queued for their clients, in bytes or as `'4g'`, `'512m'`, and with them
-   * the Files a call hadn't read yet when it returned. It's a ceiling on what is admitted, not memory
-   * set aside up front: part of it is kept as headroom for sends that wait, each wire may carry one frame of the largest
-   * size past it, and one channel, or one call's Files, holds at most 320 MiB of it by default.
+   * The maximum memory all channels on this server can use for buffered data.
    *
    * https://telefunc.com/channel-config
    *
-   * @default a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare)
+   * @default 25% of available process memory (1 GiB fallback, 64 MiB on Cloudflare)
    */
   maxMemory?: number | string
-  /** The most one channel holds for its client, of its sends, of what awaits acknowledgement and of the messages its
-   *  listeners work on, in bytes, within `maxMemory`; and the most one call keeps of the Files it hadn't read when it
-   *  returned. @default 335544320 */
-  maxPendingBytes?: number
   /**
-   * How long, in milliseconds, a newly created channel waits for the client to
-   * connect before it is closed automatically, and a telefunction call waits for
-   * a broadcast subscription its client made before it to take effect before
-   * that broadcast is closed.
+   * Per-channel budget for sending and buffering data, within `maxMemory`. In-flight messages can exceed it until confirmed.
+   *
+   * https://telefunc.com/channel-config
+   *
+   * @default '320m'
+   */
+  maxChannelMemory?: number | string
+  /**
+   * How long, in milliseconds, a newly created channel waits for the client to connect before closing automatically.
    */
   connectTtl?: number
-  /**
-   * When using SSE channels, upstream client-to-server frames are batched for at
-   * most this many milliseconds before Telefunc sends a POST.
-   *
-   * This value also defines the idle window used to detect the first POST after
-   * an idle period.
-   */
+  /** Minimum interval between regular upstream SSE batch POSTs, in milliseconds. */
   sseFlushThrottle?: number
-  /**
-   * When using SSE channels, the first upstream batch POST after an idle period
-   * waits at most this many milliseconds before Telefunc flushes it.
-   *
-   * Idle means no upstream SSE batch POST has started within the current
-   * `sseFlushThrottle` window.
-   */
+  /** Delay in milliseconds before sending the first upstream SSE batch after an idle period. */
   ssePostIdleFlushDelay?: number
 }
 
@@ -167,7 +124,7 @@ type ChannelConfigResolved = {
   idleTimeout: number
   pingInterval: number
   maxMemory: number
-  maxPendingBytes: number
+  maxChannelMemory: number
   connectTtl: number
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
@@ -250,12 +207,14 @@ type ServerConfigState = {
   adapterMaxMemory: number | undefined
   defaultMaxMemory: number | undefined
   channelConfigInUse: boolean
+  rootFromVite: string | null
+  webSocketEnabled: boolean
   allowedOrigins: readonly AllowedOrigin[]
 }
 
 const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfig.ts', {
   config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
-  /** The Vite plugin's settings, from the production manifest: kept so they fill again what a later assignment of the app's server code leaves unset. */
+  /** Production manifest settings supply defaults for the app's server config. */
   manifestConfig: {} as Record<string, unknown>,
   /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
   adapterMaxFrameBytes: undefined as number | undefined,
@@ -263,8 +222,10 @@ const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfi
   adapterMaxMemory: undefined,
   /** The default of `maxMemory` elsewhere: a request reads the config, and this process's memory doesn't change. */
   defaultMaxMemory: undefined,
-  /** A channel read `config.channel`, whose values each of its parts then relies on staying as they are. */
+  /** The first channel has read the config and depends on its resolved values. */
   channelConfigInUse: false,
+  rootFromVite: null,
+  webSocketEnabled: false,
   /** The entries of `config.channel.allowedOrigins`, parsed when it was assigned. */
   allowedOrigins: [],
 })
@@ -376,7 +337,8 @@ function getServerConfig(): ConfigResolved {
       if (configState.root) {
         return toPosixPath(configState.root)
       }
-      // Doesn't work for Cloudflare Workers — but we can make it work if we want to, see reverted commits at https://github.com/telefunc/telefunc/pull/262
+      // Cloudflare Workers does not expose a project directory.
+      const { rootFromVite } = globalObject
       if (rootFromVite) {
         assertPosixPath(rootFromVite)
         return rootFromVite
@@ -397,7 +359,7 @@ function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved
   return {
     transports: channel.transports ?? [...DEFAULT_SERVER_CHANNEL_TRANSPORTS],
     reconnectTimeout,
-    // A long reconnect window doesn't pin an idle wire, and a short one (Cloudflare's) doesn't wait longer than itself.
+    // Reuse an idle wire for at most the reconnect window.
     idleTimeout: channel.idleTimeout ?? Math.min(reconnectTimeout, CHANNEL_IDLE_TIMEOUT_MS),
     pingInterval: channel.pingInterval ?? CHANNEL_PING_INTERVAL_MS,
     connectTtl: channel.connectTtl ?? CHANNEL_CONNECT_TTL_MS,
@@ -405,7 +367,7 @@ function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved
       parseMemorySize(channel.maxMemory) ??
       globalObject.adapterMaxMemory ??
       (globalObject.defaultMaxMemory ??= defaultMaxMemory()),
-    maxPendingBytes: channel.maxPendingBytes ?? CHANNEL_HOLD_MAX_BYTES,
+    maxChannelMemory: parseMemorySize(channel.maxChannelMemory) ?? CHANNEL_HOLD_MAX_BYTES,
     sseFlushThrottle: channel.sseFlushThrottle ?? SSE_FLUSH_THROTTLE_MS,
     ssePostIdleFlushDelay: channel.ssePostIdleFlushDelay ?? SSE_POST_IDLE_FLUSH_DELAY_MS,
   }
@@ -417,8 +379,13 @@ const DEFAULT_PROCESS_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
 /** A quarter of what the process may use: channels hold bytes outside the JS heap, which the rest of the process needs too. */
 function defaultMaxMemory(): number {
   const process = globalThis.process
-  const total = process?.getBuiltinModule?.('node:os')?.totalmem() ?? DEFAULT_PROCESS_MEMORY_BYTES
-  return Math.floor(Math.min(process?.constrainedMemory?.() || total, total) / 4)
+  try {
+    const total = process?.getBuiltinModule?.('node:os')?.totalmem() ?? DEFAULT_PROCESS_MEMORY_BYTES
+    return Math.floor(Math.min(process?.constrainedMemory?.() || total, total) / 4)
+  } catch {
+    // Deno may deny access to system memory information.
+    return DEFAULT_PROCESS_MEMORY_BYTES / 4
+  }
 }
 
 /** The settings a channel runs by, which can't change from here on. */
@@ -427,8 +394,15 @@ function getChannelConfig(): ChannelConfigResolved {
   return resolveChannelConfig(configState.channel)
 }
 
-/** The entries of `config.channel.allowedOrigins`, as a WebSocket upgrade reads them: reading them neither marks
- *  `config.channel` as used nor resolves the rest of it, since a refused upgrade opens nothing. */
+function enableWebSocket(): void {
+  globalObject.webSocketEnabled = true
+}
+
+function isWebSocketEnabled(): boolean {
+  return globalObject.webSocketEnabled
+}
+
+/** Reads the parsed origin rules without locking channel settings on a refused WebSocket upgrade. */
 function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
@@ -475,14 +449,11 @@ function getServerExtensionTypes() {
   }
 }
 
-/** @internal The runtime ends a WebSocket on a larger message: the page refuses one, told by each channel the server makes and by each RECONCILED. */
-function setAdapterMaxFrameBytes(bytes: number | undefined): void {
-  globalObject.adapterMaxFrameBytes = bytes
-}
-
-/** @internal */
-function setAdapterMaxMemory(bytes: number): void {
-  globalObject.adapterMaxMemory = bytes
+/** @internal The runtime's limits. It ends a WebSocket on a message past `maxFrameBytes`: the page refuses one, told by each
+ *  channel the server makes and by each RECONCILED. */
+function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number; maxMemory: number }): void {
+  globalObject.adapterMaxFrameBytes = maxFrameBytes
+  globalObject.adapterMaxMemory = maxMemory
 }
 
 function getAdapterMaxFrameBytes(): number | undefined {
@@ -624,14 +595,8 @@ function applyChannelConfig(val: unknown): void {
         )
         next[key] = value
         break
-      case 'maxPendingBytes':
-        assertUsage(
-          typeof value === 'number' && Number.isSafeInteger(value) && value >= CREDIT_WINDOW_INITIAL_BYTES,
-          `\`${configPath}\` should be an integer of at least ${CREDIT_WINDOW_INITIAL_BYTES}: a channel's credit window starts at that`,
-        )
-        next[key] = value
-        break
-      case 'maxMemory': {
+      case 'maxMemory':
+      case 'maxChannelMemory': {
         const bytes = parseMemorySize(value)
         assertUsage(
           bytes !== null && bytes >= CREDIT_WINDOW_INITIAL_BYTES,
@@ -654,12 +619,15 @@ function applyChannelConfig(val: unknown): void {
   globalObject.allowedOrigins = allowedOrigins
 }
 
-/** `value` in bytes: a whole number, or a size such as `'4g'`; null where it is neither. */
+const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
+
+/** Parses whole bytes or a size such as `'4g'`. */
 function parseMemorySize(value: unknown): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
-  const [, amount, unit] = (typeof value === 'string' ? /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) : null) ?? []
+  if (typeof value !== 'string') return null
+  const [, amount, unit] = /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) ?? []
   if (amount === undefined || unit === undefined) return null
-  return Math.floor(Number(amount) * 1024 ** ('kmg'.indexOf(unit.toLowerCase()) + 1))
+  return Math.floor(Number(amount) * UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER])
 }
 
 function applyBroadcastConfig(val: unknown): void {
@@ -678,7 +646,6 @@ function applyBroadcastConfig(val: unknown): void {
   }
 }
 
-let rootFromVite: string | null = null
 function setRootFromVite(root: string) {
-  rootFromVite = root
+  globalObject.rootFromVite = root
 }

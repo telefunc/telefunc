@@ -12,21 +12,17 @@ import {
   throwBugError,
   throwIfAborted,
 } from '../../../../client/remoteTelefunctionCall/errors.js'
-import type { BaseStreamReader } from './BaseStreamReader.js'
+import type { InlineStreamReader } from './InlineStreamReader.js'
 import type { FrameDemuxer } from './FrameDemuxer.js'
 import { isPendingValue, resolvePendingValues, type PendingValue } from './PendingValue.js'
 import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
-import { GcRegistry } from '../../../../utils/GcRegistry.js'
+import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { STREAMING_ERROR_TYPE } from '../../../constants.js'
-import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
+import { textDecoder } from '../../../wire/envelope.js'
 import { ResponseValues } from './registry.js'
 import { readTextResponse } from './readTextResponse.js'
 import { loadFeatures, loadedFeatures, loadedFeature } from '../loadFeatures.js'
-
-const globalObject = getGlobalObject('wire-protocol/values/client/response/parse.ts', {
-  gcRegistry: new GcRegistry(),
-})
 
 // ===== Types =====
 
@@ -82,18 +78,18 @@ async function parseStreamedResponse(
   callContext: CallContext,
   connection: ConnectionOptions,
 ): Promise<unknown> {
-  let streamReader: BaseStreamReader | undefined
+  let streamReader: InlineStreamReader | undefined
   try {
     const streams = loadedFeatures().streams ?? (await loadFeatures(['streams'], callContext)).streams
     assert(streams)
     // The reader cancels the body on the call's abort from here on.
     throwIfAborted(callContext)
-    streamReader = streams.createBodyReader(body.getReader(), isSse, callContext)
+    streamReader = new streams.InlineStreamReader(body.getReader(), callContext, isSse)
     const metaLen = await streamReader.readU32()
     const metaBytes = await streamReader.readExact(metaLen)
     // An abort during the reads let go of the body: what they returned is no metadata.
     throwIfAborted(callContext)
-    const metaText = new TextDecoder().decode(metaBytes)
+    const metaText = textDecoder.decode(metaBytes)
     return await reviveResponse(metaText, callContext, connection, streamReader)
   } catch (err) {
     if (streamReader) streamReader.cancel()
@@ -109,7 +105,7 @@ async function reviveResponse(
   body: string,
   callContext: CallContext,
   connection: ConnectionOptions,
-  bodyStreamReader: BaseStreamReader | null,
+  bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
 
@@ -144,7 +140,7 @@ async function reviveResponse(
       })
     },
     receiveStream(metadata) {
-      if ('channelId' in metadata) {
+      if (metadata.channelId !== undefined) {
         const { ClientChannel, ChannelStreamSource } = loadedFeature('channels')
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
         return ChannelStreamSource.create(channel, { throwError: throwStreamError })
@@ -177,7 +173,7 @@ async function reviveResponse(
 
     assert(isObjectOrFunction(value))
     const wrapper = wrapProxy(value)
-    const forget = globalObject.gcRegistry.register(wrapper, close)
+    const forget = getGcRegistry().register(wrapper, close)
     // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
     onEnd?.(forget)
     closeHandlers.set(wrapper, close)

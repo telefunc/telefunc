@@ -187,12 +187,7 @@ function onDemandCode(pageId: string) {
     readFileSync(new URL('./dist/nested/client/chunk-modules.json', import.meta.url), 'utf8'),
   )
   const channelAndBroadcastModules = ['ClientChannel', 'ClientConnection', 'ClientBroadcast']
-  expectExcludedModules(scripts, modulesByChunk, [
-    'FrameDemuxer',
-    'StreamReader',
-    'SseStreamReader',
-    ...channelAndBroadcastModules,
-  ])
+  expectExcludedModules(scripts, modulesByChunk, ['FrameDemuxer', 'InlineStreamReader', ...channelAndBroadcastModules])
   expectExcludedModules(streamScripts, modulesByChunk, channelAndBroadcastModules)
   const onDemand = new Set([...closure(features)].filter((script) => !scripts.has(script)))
   const streams = [...streamScripts].filter((script) => onDemand.has(script)).sort()

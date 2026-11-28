@@ -151,9 +151,9 @@ async function onBroadcastSubscriberAborts() {
 /** A loop that read one message and stopped, with the next one queued for it, when its channel closes. */
 async function onBroadcastLoopLeftBehind() {
   const room = new BroadcastChannel<string>({ key: `room:left-behind:${crypto.randomUUID()}` })
-  const holders = globalThis._telefunc?.['channelMemory.ts']?.holders
-  if (holders === undefined) throw new Error("Expected the server's channel memory")
-  const before = new Set(holders)
+  const accounts = globalThis._telefunc?.['channelMemory.ts']?.accounts
+  if (accounts === undefined) throw new Error("Expected the server's channel memory")
+  const before = new Set(accounts)
   const first = room.messages().next()
   const queued = Promise.withResolvers<void>()
   room.subscribe((msg) => {
@@ -163,14 +163,14 @@ async function onBroadcastLoopLeftBehind() {
   await first
   await room.publish('left behind')
   await queued.promise
-  const loop = [...holders].find((holder) => !before.has(holder))
+  const loop = [...accounts].find((account) => !before.has(account))
   const held = loop?.heldBytes
   await room.close()
   return { held, heldOnceClosed: loop?.heldBytes }
 }
 declare global {
-  /** Telefunc's state on the server: here, what its channels' memory holds, by holder. */
-  var _telefunc: { 'channelMemory.ts'?: { holders: Set<{ heldBytes: number }> } } | undefined
+  /** Telefunc's state on the server: here, what its channels' memory holds, by account. */
+  var _telefunc: { 'channelMemory.ts'?: { accounts: Set<{ heldBytes: number }> } } | undefined
 }
 
 /** The first of two subscribers answers message 1 with message 2; both listen until the second sees it, or 10 s pass. */

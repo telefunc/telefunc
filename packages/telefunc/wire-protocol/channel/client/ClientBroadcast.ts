@@ -20,9 +20,10 @@ import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
 import { ClientChannel, type ClientChannelOptions } from './ClientChannel.js'
 
-type ClientBroadcastOptions = ClientChannelOptions & { lossy?: boolean }
+type ClientBroadcastOptions = ClientChannelOptions & { key: string; lossy?: boolean }
 
 class ClientBroadcast<T = unknown> extends ClientChannel {
+  declare readonly key: string
   private readonly broadcastListeners = new Listeners<BroadcastListener<T>>()
   private readonly broadcastBinaryListeners = new Listeners<BroadcastBinaryListener>()
   /** A newer publish replaces this page's own that no wire has taken yet: see `replaceNewestLossy`. */
@@ -61,13 +62,13 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
 
   /** On a lossy broadcast, a publish that takes the place of one still waiting gets that one's receipt. */
   private sendPublish<D>(encodeFrame: SequencedEncoder<D>, data: D): Promise<ChannelPublishAck> {
-    const start = (onQueued?: (seq: number) => void) =>
-      this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data, onQueued)
-    if (!this.lossy) return start()
+    if (!this.lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
     const newest = this.newestReceipt
     if (newest !== null && this.replaceNewestLossy(encodeFrame, data) !== null) return newest
-    this.newestReceipt = this.startLossy(start)
-    return this.newestReceipt
+    const { seq, receipt } = this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data)
+    this.newestLossySeq = seq
+    this.newestReceipt = receipt
+    return receipt
   }
 
   subscribeBinary(callback: BroadcastBinaryListener, options: { signal?: AbortSignal } = {}): Unsubscribe {
@@ -157,7 +158,7 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     wireInfo: WirePublishInfo,
     bytes: number,
   ): void {
-    const info = makePublishInfo(this.key!, wireInfo.seq, wireInfo.timestamp)
+    const info = makePublishInfo(this.key, wireInfo.seq, wireInfo.timestamp)
     for (const [i, { listener }] of listeners.entries()) {
       if (!listener) continue
       try {

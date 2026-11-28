@@ -6,16 +6,10 @@ import {
   WIRE_SEND_AHEAD_MIN_BYTES,
   WIRE_SEND_AHEAD_ROUND_TRIPS,
 } from '../../constants.js'
-import { addWireCopies, dropWireCopies, hasCopyRoom } from '../../channel/server/channelMemory.js'
+import { channelMemory } from '../../channel/server/channelMemory.js'
 import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
-import {
-  PieceSender,
-  acknowledges,
-  type PieceSenderOptions,
-  type PieceSenderOwner,
-  type PieceSocket,
-} from '../pieces.js'
+import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
 import { encode, type PiecesAck } from '../../wire/frame.js'
 import {
   countWaitingPublishes,
@@ -29,8 +23,6 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 /** How long a wire waiting for copy room waits for its page's word before it asks. */
 const WIRE_ASK_AFTER_MS = WIRE_PIECES_ACK_GAP_MS / 5
-
-type ServerHeadroomOptions = Pick<PieceSenderOptions, 'socket' | 'pingInterval'>
 
 /** The path to the page holds what `headroom` allows; the rest waits in its sender. */
 class ServerHeadroom implements PieceSenderOwner, WireQueue {
@@ -66,7 +58,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
   /** When the open ask went, null when none is open. */
   private askedAt: number | null = null
 
-  constructor({ socket, pingInterval }: ServerHeadroomOptions) {
+  constructor({ socket, pingInterval }: { socket: PieceSocket; pingInterval: number }) {
     this.socket = socket
     this.sender = new PieceSender({
       socket,
@@ -134,17 +126,21 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     this.inPathAt = now
     if (copied) {
       this.copied.push({ end: this.sender.transmittedBytes, bytes })
-      addWireCopies(bytes)
+      channelMemory.addWireCopies(bytes)
     }
     if (!data) {
       this.handedSinceData += bytes
       return
     }
     const end = this.sender.transmittedBytes
-    // Unmeasured, what waits in the sender waits for the probe's answer or for copy room, not for the path: a release's
-    // first data arrives after that wait, and only what follows it arrives as the path takes it.
+    // Before measuring the path, the first send in a release may have waited for a probe or for copy room.
     const { release } = this
-    const pathHeld = this.drain.rate > 0 ? release !== 'none' || this.sender.dataWaits : release === 'handedData'
+    let pathHeld: boolean
+    if (this.drain.rate > 0) {
+      pathHeld = release !== 'none' || this.sender.dataWaits
+    } else {
+      pathHeld = release === 'handedData'
+    }
     if (release !== 'none') this.release = 'handedData'
     if (!pathHeld && this.socket.bufferedAmount <= this.handedSinceData) {
       const start = end - bytes
@@ -167,22 +163,20 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
 
   /** `PieceSenderOwner`: the most copies this wire may hold once its page took all it handed. */
   copyAllowance(): number {
-    return hasCopyRoom() ? Number.POSITIVE_INFINITY : WIRE_SEND_AHEAD_MIN_BYTES
+    return channelMemory.hasCopyRoom() ? Number.POSITIVE_INFINITY : WIRE_SEND_AHEAD_MIN_BYTES
   }
 
-  /** `PieceSenderOwner`: past what copies may hold, stalled wires hold that till their ping deadline, so each wire keeps
-   *  the least any sender sends ahead of what its page said it took. One whose page never said waits for that to arrive:
-   *  room freed by a stalled wire's close would otherwise go to the next stalled wire. */
+  /** `PieceSenderOwner`: the bytes the sender can copy without waiting for another receipt. */
   copyRoom(): number {
-    if (hasCopyRoom()) return Number.POSITIVE_INFINITY
-    // What this task gathered goes with its message, so it takes copy room as handed bytes do.
-    const unconfirmed = this.sender.transmittedBytes - this.sender.confirmedBytes
-    const room = WIRE_SEND_AHEAD_MIN_BYTES - unconfirmed - this.sender.ungivenBytes
-    // Where copy room and not the window holds what waits, its end frees it with no word from the page: look again.
-    if (room < this.headroom()) this.awaitsCopyRoom = true
-    if (room >= WIRE_PIECES_ACK_BYTES) return room
+    if (channelMemory.hasCopyRoom()) return Number.POSITIVE_INFINITY
+    const { transmittedBytes, confirmedBytes, ungivenBytes } = this.sender
+    const room = WIRE_SEND_AHEAD_MIN_BYTES - (transmittedBytes - confirmedBytes) - ungivenBytes
+    return room < WIRE_PIECES_ACK_BYTES ? 0 : room
+  }
+
+  /** A send needs more copy room. Wait for a receipt or a chance to try again. */
+  waitForCopyRoom(): void {
     this.awaitsCopyRoom = true
-    return 0
   }
 
   /** Takes a heartbeat (see `PieceSender.heartbeat`), which an acknowledgement's lost tail waits for. */
@@ -197,8 +191,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     return true
   }
 
-  /** No acknowledgement after a heartbeat covers less than it confirmed, so the ranges it confirmed overlap a later span
-   *  only as one does: one range stands for them. */
+  /** Merge ranges already covered by a heartbeat because later acknowledgements cover them together. */
   private mergeConfirmedAppLimited(): void {
     let first = this.dropAppLimited(this.sender.acknowledgedBytes)
     if (first === undefined) return
@@ -228,7 +221,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
       released += copy.bytes
       this.copied.shift()
     }
-    if (released > 0) dropWireCopies(released)
+    if (released > 0) channelMemory.dropWireCopies(released)
   }
 
   /** Takes a PIECES_ACK (see `PieceSender.acknowledged`), then sends what the freed headroom allows. */

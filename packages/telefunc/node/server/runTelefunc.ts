@@ -1,4 +1,4 @@
-export { runTelefunc }
+export { createHttpResponse, runTelefunc }
 export type { HttpResponse }
 
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
@@ -17,7 +17,7 @@ import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.j
 import { handleError } from './runTelefunc/handleError.js'
 import { applyShield } from './runTelefunc/applyShield.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
-import { readResponseText } from './runTelefunc/readResponseText.js'
+import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { resolveReturnShields } from './shield.js'
 import { getServerConfig } from './serverConfig.js'
 import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
@@ -35,10 +35,7 @@ import {
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
-import type { ClientLeft } from './runTelefunc/clientLeft.js'
-import type { TakesUpgrades } from './runTelefunc/takesUpgrades.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
-import type { ResponseHold } from '../../workarounds/denoUploadResponseHold.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -88,13 +85,13 @@ type HttpResponseParts = {
   err?: unknown
 }
 
-/** The response. With a Deno upload's `hold`, a streamed body ends only once the upload is over; a string `body` tells
- *  the hold it went out. */
-function createHttpResponse(
-  { statusCode, contentType, headers, body: responseBody, err }: HttpResponseParts,
-  hold: ResponseHold | null,
-): HttpResponse {
-  const sent = (): ResponseBody => (hold === null ? responseBody : hold.heldBody(getStreamReadableWeb(responseBody)))
+function createHttpResponse({
+  statusCode,
+  contentType,
+  headers,
+  body: responseBody,
+  err,
+}: HttpResponseParts): HttpResponse {
   return {
     statusCode,
     headers: [...headers, ['Content-Type', contentType]],
@@ -119,27 +116,44 @@ function createHttpResponse(
         typeof responseBody === 'string',
         "httpResponse.body can't be used for streaming responses. Use httpResponse.pipe() or httpResponse.getReadableWebStream() instead.",
       )
-      hold?.answeredAsString()
       return responseBody
     },
     pipe(writable: StreamWritableWeb | StreamWritableNode): Promise<void> {
-      if (isStreamWritableWeb(writable)) return pipeToStreamWritableWeb(sent(), writable)
-      if (isStreamWritableNode(writable)) return pipeToStreamWritableNode(sent(), writable)
+      if (isStreamWritableWeb(writable)) return pipeToStreamWritableWeb(responseBody, writable)
+      if (isStreamWritableNode(writable)) return pipeToStreamWritableNode(responseBody, writable)
       assertUsage(
         false,
         "The argument `writable` passed to `httpResponse.pipe(writable)` doesn't seem to be a Web WritableStream nor a Node.js Writable.",
       )
     },
     getReadableWebStream() {
-      return getStreamReadableWeb(sent())
+      return getStreamReadableWeb(responseBody)
     },
     getReadableNodeStream() {
-      return getStreamReadableNode(sent())
+      return getStreamReadableNode(responseBody)
     },
     async getBody() {
-      const body = sent()
+      const body = responseBody
       if (typeof body === 'string') return body
-      return readResponseText(body)
+      const decoder = new TextDecoder()
+      let text = ''
+      if (!(body instanceof ReadableStream)) {
+        for await (const chunk of body) text += decoder.decode(chunk, { stream: true })
+        return text + decoder.decode()
+      }
+      const reader = body.getReader()
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) return text + decoder.decode()
+          text += decoder.decode(value, { stream: true })
+        }
+      } catch (err) {
+        await reader.cancel(err).catch(() => {})
+        throw err
+      } finally {
+        reader.releaseLock()
+      }
     },
     err,
   }
@@ -150,7 +164,6 @@ function isStreamWritableWeb(writable: unknown): writable is StreamWritableWeb {
 }
 
 function isStreamWritableNode(writable: unknown): writable is StreamWritableNode {
-  if (isStreamWritableWeb(writable)) return false
   return hasProp(writable, 'write', 'function')
 }
 
@@ -158,7 +171,7 @@ async function pipeToStreamWritableWeb(responseBody: ResponseBody, writable: Str
   try {
     if (typeof responseBody === 'string') {
       const writer = writable.getWriter()
-      await writer.write(encodeForWebStream(responseBody))
+      await writer.write(textEncoder.encode(responseBody))
       await writer.close()
       return
     }
@@ -200,7 +213,7 @@ function getStreamReadableWeb(responseBody: ResponseBody): StreamReadableWeb {
   if (typeof responseBody === 'string') {
     return new ReadableStream({
       start(controller) {
-        controller.enqueue(encodeForWebStream(responseBody))
+        controller.enqueue(textEncoder.encode(responseBody))
         controller.close()
       },
     })
@@ -217,17 +230,6 @@ function getStreamReadableNode(responseBody: ResponseBody): StreamReadableNode {
     return Readable.fromWeb(responseBody as import('stream/web').ReadableStream)
   }
   return responseBody
-}
-
-let encoder: TextEncoder
-function encodeForWebStream(thing: unknown) {
-  if (!encoder) {
-    encoder = new TextEncoder()
-  }
-  if (typeof thing === 'string') {
-    return encoder.encode(thing)
-  }
-  return thing
 }
 
 const shieldValidationError = {
@@ -258,7 +260,7 @@ const malformedRequest = {
   headers: [] as [string, string][],
 } as const
 
-async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponse> {
+async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
   // pipe/get helpers, `getStreamReadableNode`) can read it synchronously.
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
@@ -277,7 +279,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return createHttpResponse(response, requestContext.responseHold)
+  return response
 }
 
 async function runTelefunc_(
@@ -285,18 +287,12 @@ async function runTelefunc_(
     request,
     readable,
     context,
-    clientLeft,
     clientGone,
-    takesUpgrades,
-    onBodyRead,
   }: {
     request: Request
     readable?: StreamReadableNode
     context?: Telefunc.Context
-    clientLeft: ClientLeft
     clientGone: AbortSignal
-    takesUpgrades: TakesUpgrades
-    onBodyRead?: () => void
   },
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
@@ -308,10 +304,7 @@ async function runTelefunc_(
     objectAssign(runContext, {
       request,
       readable,
-      clientLeft,
       clientGone,
-      takesUpgrades,
-      onBodyRead,
       serverConfig,
       appRootDir: serverConfig.root,
       telefuncFilesManuallyProvidedByUser: serverConfig.telefuncFiles,

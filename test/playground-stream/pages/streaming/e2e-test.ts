@@ -363,6 +363,34 @@ function testStreaming(isDev: boolean, inDocker = false) {
   })
 
   if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+    // Half-duplex: browser withholds the response until upload completes,
+    // so progress updates arrive simultaneously on the client side.
+    // When full duplex is supported, client duration will exceed server duration
+    // and the assertion below should be inverted.
+    test('streaming: upload with progress (half duplex)', async () => {
+      await navigate(`${getServerUrl()}/streaming`)
+      await page.click('#test-upload-progress')
+      await autoRetry(async () => {
+        const result = await getResult('#streaming-result')
+        expect(result.done).toBe(true)
+        expect(result.updates.length).greaterThan(1)
+        const first = result.updates[0]
+        const last = result.updates[result.updates.length - 1]
+        expect(first.bytesRead).toBe(0)
+        expect(first.totalSize).toBe(10_000_000)
+        expect(last.bytesRead).toBe(10_000_000)
+        expect(last.totalSize).toBe(10_000_000)
+        for (let i = 1; i < result.updates.length; i++) {
+          expect(result.updates[i].bytesRead).greaterThan(result.updates[i - 1].bytesRead)
+        }
+        const firstMs: number = first.clientMs
+        const lastMs: number = last.clientMs
+        expect(lastMs - firstMs).lessThan(last.duration)
+      })
+    })
+  }
+
+  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
     test('streaming: an unread returned stream past 1 MiB stops the other, until it is read too', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-unread-stream-stops-the-other')

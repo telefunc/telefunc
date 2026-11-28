@@ -151,9 +151,7 @@ function testAbort(isDev: boolean) {
 
   // ── Upload abort ────────────────────────────────────────────────────
 
-  // Through Telefunc's adapter for Bun.serve or Deno.serve, which says how its server shows the client left. Node's
-  // playground route hands Telefunc srvx's `Request`, which carries no evidence of its transport: a client that leaves
-  // there is printed (serve/node.requestBody.spec.ts holds the rows of Node's `serve({ req, res })`).
+  // Use the Bun and Deno adapters, whose requests expose the client disconnect.
   if (serverRuntime() !== 'node')
     test('abort: a text call whose client leaves in the middle of its body prints nothing on the server', async () => {
       await resetCleanupState()

@@ -1,34 +1,27 @@
-export { serve, serveNode, serveRuntimeRequest, telefunc }
+export { serve, serveNode, telefunc }
 
-import { runTelefunc, HttpResponse } from './runTelefunc.js'
+import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { nodeReadableToWebRequest, normalizeHeaders } from '../../utils/nodeReadableToWebRequest.js'
 import type { Readable, Writable } from 'node:stream'
-import { noTransportEvidence, socketShowsClientLeft, type ClientLeft } from './runTelefunc/clientLeft.js'
-import { noUpgrades, upgradesOfSocketServer, type TakesUpgrades } from './runTelefunc/takesUpgrades.js'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { getTelefuncUrl } from './serverConfig.js'
+import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
+import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 
 type HttpRequestResolved = {
   request: Request
   /** Node `Readable` source for the request body, when the entry adapter has one
    *  (currently: `serve/node.ts` passes its `IncomingMessage`). Downstream body
-   *  consumers prefer this over `request.body` to skip Node's webstreams overhead,
-   *  and are then its one reader: `request.body` reads it only once something reads it.
+   *  consumers read it directly: the request then has no Web body.
    *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
   readable?: Readable
   context?: Telefunc.Context
-  /** Whether a failed read of the body is the client leaving, on the evidence of the server that received the request. */
-  clientLeft: ClientLeft
-  /** Aborts once the client left, and only then, on the same evidence: from the answer on, a read of the body may not end
-   *  by itself where its client leaves. */
+  /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
-  /** Whether the server that received the request takes WebSocket upgrades. */
-  takesUpgrades: TakesUpgrades
-  /** Called once the request's body is read, or, where it streams for as long as the call's channels live, once that
-   *  stream opens: from then on, telefunc alone ends the request. */
-  onBodyRead?: () => void
 }
 
 type HttpRequest =
@@ -69,13 +62,32 @@ type HttpRequest =
 async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
   assertHttpRequest(httpRequest, arguments.length)
   assertRequestSignalFlag()
-  const httpRequestResolved = await resolveHttpRequest(httpRequest)
+  return runRequest(httpRequest)
+}
+
+async function runRequest(httpRequest: HttpRequest, response?: Writable): Promise<HttpResponse> {
+  const httpRequestResolved = resolveHttpRequest(httpRequest, response)
+  let releaseClientGone = true
   try {
-    return await runTelefunc(httpRequestResolved)
+    const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
+    // A 2xx call can return a channel/stream that keeps reading its upload after answering.
+    if (httpResponse.statusCode < 400) releaseClientGone = false
+    // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
+    const { readable } = httpRequestResolved
+    if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
+      httpResponse.headers.push(['Connection', 'close'])
+    }
+    return httpResponse
   } finally {
     // Past this, `httpResponse.pipe(res)` ends a streaming response's body once the client is gone.
     httpRequestResolved.unwatch?.()
+    if (releaseClientGone) httpRequestResolved.unwatchClientGone?.()
   }
+}
+
+function isHttp1Request(readable: Readable & { httpVersionMajor?: number }): boolean {
+  const { httpVersionMajor } = readable
+  return httpVersionMajor !== undefined && httpVersionMajor < 2
 }
 
 /** Without the flag a Worker's `request.signal` never aborts, and nothing else tells a telefunction that hasn't answered. */
@@ -88,27 +100,26 @@ function assertRequestSignalFlag(): void {
   )
 }
 
-/** `serve()` for adapters holding the Node.js `res`, so that a client disconnect aborts `request.signal`. */
+/** Handles matching requests for the Node adapter and Vite's middleware. */
 async function serveNode(
-  httpRequest: Extract<HttpRequest, { readable: Readable }>,
-  response: Writable,
-): Promise<HttpResponse> {
-  assertHttpRequest(httpRequest, 1)
-  const httpRequestResolved = await resolveHttpRequest(httpRequest, response)
-  const httpResponse = await runTelefunc(httpRequestResolved)
-  return httpResponse
-}
+  req: IncomingMessage & { originalUrl?: string },
+  res: ServerResponse,
+  context?: Telefunc.Context,
+): Promise<boolean> {
+  if (res.headersSent) return false
+  const url = req.originalUrl || req.url
+  if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
 
-/** `serve()` for the adapters handed a `Request` with what its server shows: how its client left (`Bun.serve`,
- *  `Deno.serve`), whether it takes WebSocket upgrades (those two, a Durable Object, and on Node the server
- *  `serve({ request })` runs on), and what it does once the body is read (`Bun.serve`). */
-async function serveRuntimeRequest(
-  httpRequest: Extract<HttpRequest, { request: Request }>,
-  server: Pick<HttpRequestResolved, 'clientLeft' | 'clientGone' | 'takesUpgrades' | 'onBodyRead'>,
-): Promise<HttpResponse> {
+  const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
+  const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
-  assertRequestSignalFlag()
-  return runTelefunc({ request: httpRequest.request, context: httpRequest.context, ...server })
+  const httpResponse = await runRequest(httpRequest, res)
+  httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
+  res.statusCode = httpResponse.statusCode
+  res.socket?.setNoDelay(true)
+  res.flushHeaders()
+  await httpResponse.pipe(res)
+  return true
 }
 
 /** @deprecated `telefunc()` is deprecated, use `new Telefunc()` instead, see https://telefunc.com/Telefunc */
@@ -120,38 +131,36 @@ async function telefunc(httpRequest: HttpRequest): Promise<HttpResponse> {
   return serve(httpRequest)
 }
 
-async function resolveHttpRequest(
+function resolveHttpRequest(
   httpRequest: HttpRequest,
   response?: Writable,
-): Promise<HttpRequestResolved & { unwatch?: () => void }> {
+): HttpRequestResolved & { unwatch?: () => void; unwatchClientGone?: () => void } {
   if ('request' in httpRequest) {
     // A `Request` handed over as it is: its signal says its client left, as the Fetch standard has it.
     return {
       request: httpRequest.request,
       context: httpRequest.context,
-      clientLeft: noTransportEvidence,
       clientGone: httpRequest.request.signal,
-      takesUpgrades: noUpgrades,
     }
   }
   // `url` is either the full URL (e.g. `request.url`) or only its pathname (e.g. `req.originalUrl`)
-  const url = new URL(httpRequest.url, 'http://localhost').href
+  const url = readRequestUrl(httpRequest.url)
+  assertUsage(url, '`serve({ url })`: argument `url` should be a valid request URL or path.')
   if ('readable' in httpRequest) {
-    const { request, unwatch, clientGone } = nodeReadableToWebRequest(
-      httpRequest.readable,
-      url,
-      httpRequest.method,
-      httpRequest.headers,
+    const { request, unwatch, unwatchClientGone, clientGone } = nodeReadableToWebRequest({
+      readable: httpRequest.readable,
+      url: url.href,
+      method: httpRequest.method,
+      headers: new Headers(normalizeHeaders(httpRequest.headers)),
       response,
-    )
+    })
     return {
       request,
       readable: httpRequest.readable,
       context: httpRequest.context,
-      clientLeft: socketShowsClientLeft(httpRequest.readable),
       clientGone,
-      takesUpgrades: upgradesOfSocketServer(httpRequest.readable),
       unwatch,
+      unwatchClientGone,
     }
   }
   // Backward compat: construct a Request from primitives
@@ -163,9 +172,7 @@ async function resolveHttpRequest(
   return {
     request,
     context: httpRequest.context,
-    clientLeft: noTransportEvidence,
     clientGone: request.signal,
-    takesUpgrades: noUpgrades,
   }
 }
 

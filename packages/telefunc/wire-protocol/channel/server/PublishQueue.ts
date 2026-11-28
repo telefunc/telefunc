@@ -1,7 +1,7 @@
 export { PublishQueue }
 
 import { assert } from '../../../utils/assert.js'
-import type { PublishBody } from './PublishBody.js'
+import type { PublishBody } from './channelMemory.js'
 
 /** A replay's publish records, kept in seq order and dropped from either end. */
 class PublishQueue {
@@ -84,6 +84,22 @@ class PublishQueue {
     }
     for (let i = this.head; i < head; i++) this.bodies[i] = undefined
     this.head = head
+  }
+
+  /** Of the newest `count` records, all but the newest go. Returns the bodies that went. */
+  dropBeforeNewest(count: number): PublishBody[] {
+    const waiting = Math.min(this.length, count)
+    if (waiting < 2) return []
+    const start = this.bodies.length - waiting
+    const dropped: PublishBody[] = []
+    for (let i = 0; i < waiting - 1; i++) dropped.push(this.bodyAt(start - this.head + i))
+    this.bodies.splice(start, waiting - 1)
+    this.seqs.splice(start, waiting - 1)
+    this.indexes.splice(start, waiting - 1)
+    this.sentAt.splice(start, waiting - 1)
+    this.alone.splice(start, waiting - 1)
+    this.confirmed.splice(start, waiting - 1)
+    return dropped
   }
 
   pop(): PublishBody {

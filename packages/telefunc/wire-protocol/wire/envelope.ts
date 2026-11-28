@@ -5,7 +5,6 @@ export {
   concat,
   concatAll,
   splitOwned,
-  encodeLengthPrefixedString,
   encodeIndexedFrame,
   decodeIndexedFrame,
   ownIndexedPayload,
@@ -16,8 +15,10 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
+  createTextDecoder,
+  decodeTextChunks,
 }
-export type { SseRequestMetadata, WireSseRequestMetadata }
+export type { SseRequestMetadata }
 
 import { assertProtocol } from './protocolViolation.js'
 
@@ -25,7 +26,23 @@ const textEncoderInstance = new TextEncoder()
 const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
-const textDecoder = new TextDecoder()
+const textDecoder = createTextDecoder()
+
+function createTextDecoder(): TextDecoder {
+  return new TextDecoder()
+}
+
+async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
+  const decoder = createTextDecoder()
+  let text = ''
+  for await (const chunk of chunks) {
+    // A string ends the preceding run of UTF-8 bytes.
+    if (typeof chunk === 'string') text += decoder.decode() + chunk
+    else if (chunk instanceof Uint8Array) text += decoder.decode(chunk, { stream: true })
+    else throw new TypeError('Received non-Uint8Array chunk')
+  }
+  return text + decoder.decode()
+}
 
 const U32_SIZE = 4 // byte size of a uint32
 const EMPTY = new Uint8Array(0)
@@ -46,8 +63,8 @@ function writeU32(bytes: Uint8Array, at: number, n: number): void {
   bytes[at + 3] = n
 }
 
-function decodeU32(buf: Uint8Array<ArrayBuffer>, offset = 0): number {
-  return new DataView(buf.buffer, buf.byteOffset + offset, U32_SIZE).getUint32(0, false)
+function decodeU32(bytes: Uint8Array): number {
+  return ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0
 }
 
 function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
@@ -101,15 +118,6 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
 }
 
-/** Encode a string as `[u32 BE byte length][UTF-8 bytes]`. */
-function encodeLengthPrefixedString(s: string): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(s)
-  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
-  writeU32(out, 0, bytes.byteLength)
-  out.set(bytes, U32_SIZE)
-  return out
-}
-
 // ===== SSE requests =====
 
 /** The metadata header that opens every SSE POST. Its `kind`:
@@ -139,7 +147,11 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  return encodeLengthPrefixedString(JSON.stringify(metadata))
+  const bytes = textEncoder.encode(JSON.stringify(metadata))
+  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
+  writeU32(out, 0, bytes.byteLength)
+  out.set(bytes, U32_SIZE)
+  return out
 }
 
 /** A POST's body: its metadata, then `frames` length-prefixed after `head`, in a Blob that takes the frames as they

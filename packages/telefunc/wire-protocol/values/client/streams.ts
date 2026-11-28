@@ -1,10 +1,8 @@
-export { responseTypes, createBodyReader }
+export { responseTypes }
+export { InlineStreamReader } from './response/InlineStreamReader.js'
 export { FrameDemuxer } from './response/FrameDemuxer.js'
 
 import type { FeatureResponseTypes } from './response/registry.js'
-import type { BaseStreamReader } from './response/BaseStreamReader.js'
-import { StreamReader } from './response/StreamReader.js'
-import { SseStreamReader } from './response/SseStreamReader.js'
 import { asyncGeneratorReviver } from './response/asyncGenerator.js'
 import { readableStreamReviver } from './response/readableStream.js'
 import { fileReviver } from './response/file.js'
@@ -30,12 +28,4 @@ const responseTypes: FeatureResponseTypes<'streams'> = {
   [SERIALIZER_PREFIX_FILE_DOWNLOAD]: fileDownloadReviver,
   [SERIALIZER_PREFIX_BLOB_DOWNLOAD]: blobDownloadReviver,
   [SERIALIZER_PREFIX_PROMISE]: promiseReviver,
-}
-
-function createBodyReader(
-  reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
-  isSse: boolean,
-  call: { telefunctionName: string; telefuncFilePath: string; abortController: AbortController },
-): BaseStreamReader {
-  return isSse ? new SseStreamReader(reader, call) : new StreamReader(reader, call)
 }

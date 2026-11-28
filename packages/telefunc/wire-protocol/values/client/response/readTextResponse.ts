@@ -1,6 +1,7 @@
 export { readTextResponse }
 
 import { abortable, throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { createTextDecoder } from '../../../wire/envelope.js'
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
 
@@ -22,7 +23,7 @@ async function readTextResponse(
   }
   signal.addEventListener('abort', cancel, { once: true })
   if (signal.aborted) cancel()
-  const decoder = new TextDecoder()
+  const decoder = createTextDecoder()
   let text = ''
   try {
     for (;;) {

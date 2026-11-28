@@ -15,13 +15,14 @@ config.channel = {
   pingInterval: 5_000,       // Client ping interval (ms)
   connectTtl: 15_000,        // Wait for client to connect to new channel (ms)
   allowedOrigins: [],        // Origins of other sites' pages that may open a WebSocket
-  maxMemory: '1g',           // Memory all channels may hold queued (bytes or '512m')
+  maxMemory: '1g',           // Shared channel buffer budget (bytes or '512m')
+  maxChannelMemory: '320m',  // Per-channel send and backlog budget (bytes or '512m')
 }
 ```
 
 > This is the **server-side** `config.channel` — a separate object from the **client-side** <Link href="/transport"><code>config.channel.transports</code></Link> (`telefunc/client`).
 
-> `maxMemory` is the most all channels together may hold queued on the server: messages and broadcasts not yet delivered to a client, messages your listeners are still handling, and the uploaded files a telefunction hadn't read yet when it returned. It defaults to a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare). Channels share it as they need it; as it fills, channels holding more than their share are limited first. By default, one channel holds at most 320 MiB of it. See <Link href="/channel#errors" /> for what a channel past its limit gets.
+> `maxMemory` is the server's shared budget for channel buffers, including unconfirmed messages and messages still being handled by listeners. It defaults to a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare). Within `maxMemory`, each channel's send and backlog budget is set by `maxChannelMemory` (320 MiB by default). In-flight messages can exceed the per-channel budget until the client confirms receipt. Transport buffers can add to memory usage. See <Link href="/channel#errors" />.
 
 > **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
 > - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout` (how long the server holds a channel open while a client is gone).

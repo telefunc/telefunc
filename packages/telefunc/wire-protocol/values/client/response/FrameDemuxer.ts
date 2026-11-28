@@ -2,9 +2,10 @@ export { FrameDemuxer }
 
 import { assertWarning } from '../../../../utils/assert.js'
 import { Fifo } from '../../../../utils/Fifo.js'
+import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import type { StreamSource } from '../../types.js'
-import type { BaseStreamReader } from './BaseStreamReader.js'
+import type { InlineStreamReader } from './InlineStreamReader.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
 import { ownIndexedPayload } from '../../../wire/envelope.js'
@@ -32,13 +33,10 @@ const NO_STREAM_ERROR = Symbol()
  *  Once every consumer is terminal, the upstream reader is cancelled if one cancelled, else released. */
 class FrameDemuxer {
   private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024 // 1 MiB
-  private streamReader: BaseStreamReader
+  private streamReader: InlineStreamReader
   private telefunctionName: string
   private bufferedByIndex = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
-  private indexWaiters = new Map<
-    number,
-    { resolve: (v: Uint8Array<ArrayBuffer> | null) => void; reject: (e: unknown) => void }
-  >()
+  private indexWaiters = new Map<number, Deferred<Uint8Array<ArrayBuffer> | null>>()
   private reading = false
   /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
   private pausedByIndex: number | null = null
@@ -52,7 +50,7 @@ class FrameDemuxer {
   /** The stall warning's timer, while reading stopped with a consumer waiting; `'warned'` once it warned. */
   private stallWarning: ReturnType<typeof setTimeout> | 'warned' | undefined
 
-  constructor(streamReader: BaseStreamReader, telefunctionName: string) {
+  constructor(streamReader: InlineStreamReader, telefunctionName: string) {
     this.streamReader = streamReader
     this.telefunctionName = telefunctionName
   }
@@ -105,10 +103,10 @@ class FrameDemuxer {
     if (this.doneIndices.has(index)) return null
     if (this.ended) return null
 
-    return new Promise<Uint8Array<ArrayBuffer> | null>((resolve, reject) => {
-      this.indexWaiters.set(index, { resolve, reject })
-      this.ensureReading()
-    })
+    const waiter = createDeferred<Uint8Array<ArrayBuffer> | null>()
+    this.indexWaiters.set(index, waiter)
+    this.ensureReading()
+    return waiter.promise
   }
 
   create(index: number): StreamSource {
@@ -157,6 +155,7 @@ class FrameDemuxer {
   /** The response ended: every waiting index ends too. */
   private endAll(): void {
     this.ended = true
+    this.streamReader.release()
     for (const [, w] of this.indexWaiters) w.resolve(null)
     this.indexWaiters.clear()
   }

@@ -8,7 +8,6 @@ export type {
   // ===== Contexts =====
   ClientReviverContext,
   ServerReviverContext,
-  RequestFile,
   ClientReplacerContext,
   ServerReplacerContext,
   StreamSource,
@@ -159,21 +158,10 @@ type ClientReviverContext = {
   receiveStream(metadata: StreamingMetadata): StreamSource
 }
 
-/** A file of the call's body, as its File reads it: its bytes are kept for it until it reads them or is let go of, past
- *  its call too. */
-type RequestFile = {
-  /** Its bytes' stream: a File is read once. */
-  stream: () => ReadableStream<Uint8Array<ArrayBuffer>>
-  /** No File reads it anymore (collected, or its call failed): its bytes aren't kept for it. */
-  letGo: () => void
-  /** Takes what runs once its bytes are gone: read, let go of, or ended with the body. */
-  onGone: (callback: () => void) => void
-}
-
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
 type ServerReviverContext = {
   /** Registers a file of the call's body. */
-  registerFile(index: number, size: number): RequestFile
+  registerFile(index: number, size: number): () => ReadableStream<Uint8Array<ArrayBuffer>>
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts: {
     id: string
     ack?: boolean
@@ -187,6 +175,8 @@ type ServerReviverContext = {
 
 /** Context for all server-side response replacers (streaming + placeholder). */
 type ServerReplacerContext = {
+  /** The largest wire frame the adapter accepts, where it sets a smaller limit. */
+  maxFrameBytes?: number
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
@@ -222,7 +212,7 @@ type ClientReplacerContext = {
 
 // ===== Metadata =====
 
-type StreamingMetadata = { channelId: string } | { __index: number }
+type StreamingMetadata = { channelId: string; __index?: never } | { __index: number; channelId?: never }
 
 /** Request-direction (client→server): bytes are framed back-to-back in the request body,
  *  so the reader needs an explicit `index` and `size` to know where this file starts and ends. */

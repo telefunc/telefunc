@@ -45,7 +45,9 @@ type FeatureResponseTypes<F extends Feature> = Record<PrefixOf<F>, ClientRespons
 type LoadedResponseTypes = { [F in Feature]?: { responseTypes: FeatureResponseTypes<F> } }
 
 type ClientResponseType = ReviverType<TypeContract, ClientReviverContext>
-type TagType = { prefix: BuiltInPrefix; feature: Feature } | { prefix: string; extension: ClientResponseType }
+type TagType =
+  | { prefix: BuiltInPrefix; feature: Feature }
+  | { prefix: string; feature?: never; extension: ClientResponseType }
 type ResponseTag = { type: TagType; metadata: unknown }
 
 /** The serializer visits value strings, including those inside tag metadata, before any live value is created. */
@@ -63,7 +65,7 @@ class ResponseValues {
         const type = responseType(wire, extensions)
         if (!type) return undefined
         // An extension's value creates what its own client code loaded.
-        if ('feature' in type) {
+        if (type.feature !== undefined) {
           const features = (this.features ??= new Set())
           features.add(type.feature)
           if (type.feature === 'streams' && streamsRideChannels) features.add('channels')
@@ -92,7 +94,7 @@ class ResponseValues {
     // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
     for (const tag of this.tags.values()) {
       const { type } = tag
-      const reviver = 'feature' in type ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
+      const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
       assert(reviver)
       const metadata = replaceParsedValues(tag.metadata, replacements)
       assert(isObject(metadata))

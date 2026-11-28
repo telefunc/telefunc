@@ -1,5 +1,7 @@
 export { StreamTruncatedError }
 
+import { markErrorClass } from '../../shared/markErrorClass.js'
+
 /** Who stopped the request body short: its client, which left (also where a read failed and nothing says why, which a
  *  Web runtime's body does as its client leaves); the body itself, which ended mid-frame; or the server, which answered
  *  or let it go before reading it to its end. */
@@ -20,3 +22,5 @@ class StreamTruncatedError extends Error {
     this.by = by
   }
 }
+
+markErrorClass(StreamTruncatedError, 'StreamTruncatedError')

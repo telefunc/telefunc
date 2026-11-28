@@ -8,14 +8,16 @@ export type {
   OutboundFrameKind,
 }
 
+import type { ReceivedFrame } from './pairPublishes.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
-import { ACK_STATUS, ERROR_REASON, encode } from '../../wire/frame.js'
+import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, BdpPingAck, ChannelFrame, SequencedEncoder } from '../../wire/frame.js'
 import type { CallWant, ReconciledPayload, Want } from '../../wire/payloads.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { AbortReasonLimit } from '../channel.js'
+import { WIRE_ERROR_CODE } from '../../wire/tags.js'
 import { HEADER } from '../../wire/header.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { FrameAt, SendQueue } from './SendQueue.js'
@@ -46,7 +48,7 @@ interface MuxChannel {
    *  channel splits ctrl vs data internally. Wire-level frames (PING/PONG/
    *  FIN/RECONCILED), channel-termination ctrls (ABORT/ERROR) and ATTACH_RESULT stay with the
    *  connection — they involve connection-side cleanup. */
-  _dispatchFrame(frame: ChannelFrame): void
+  _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
@@ -62,6 +64,13 @@ interface MuxConnection {
     data: T,
     onQueued?: (seq: number) => void,
   ): number
+  sendSequencedWithSeq<T>(
+    channel: MuxChannel,
+    kind: 'data' | 'ack',
+    encodeFrame: SequencedEncoder<T>,
+    data: T,
+    onQueued?: (seq: number) => void,
+  ): { seq: number; byteLength: number } | null
   /** Puts a newer frame in the place of the channel's frame `seq` while that still waits to go and is the channel's last,
    *  and returns the bytes it adds over that one: null once it went, or once the channel sent a frame after it. */
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
@@ -235,8 +244,17 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     data: T,
     onQueued?: (seq: number) => void,
   ): number {
-    const frame = this.sendQueue.sendSequenced(channel, kind, ({ ix }, seq) => encodeFrame(ix, data, seq), onQueued)
-    return frame?.byteLength ?? 0
+    return this.sendSequencedWithSeq(channel, kind, encodeFrame, data, onQueued)?.byteLength ?? 0
+  }
+
+  sendSequencedWithSeq<T>(
+    channel: MuxChannel,
+    kind: 'data' | 'ack',
+    encodeFrame: SequencedEncoder<T>,
+    data: T,
+    onQueued?: (seq: number) => void,
+  ): { seq: number; byteLength: number } | null {
+    return this.sendQueue.sendSequenced(channel, kind, ({ ix }, seq) => encodeFrame(ix, data, seq), onQueued)
   }
 
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null {
@@ -248,9 +266,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
-    let answersNewest = false
-    this.sendQueue.sendSequenced(channel, 'ack', ({ ix, lastSeq }, seq) => {
-      answersNewest = ackedSeq === lastSeq
+    const lastSeq = this.lifecycle.channels.of(channel)?.lastSeq
+    const sent = this.sendQueue.sendSequenced(channel, 'ack', ({ ix }, seq) => {
       const frame = encode.ackRes(ix, seq, ackedSeq, result, status)
       const maxFrameBytes = this.lifecycle.maxFrameBytesOf(channel)
       if (frame.byteLength <= maxFrameBytes) return frame
@@ -258,7 +275,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
       return encode.ackRes(ix, seq, ackedSeq, error, ACK_STATUS.ERROR)
     })
-    if (answersNewest) channel._attach.receiveCredit.answered()
+    if (sent !== null && ackedSeq === lastSeq) channel._attach.receiveCredit.answered()
   }
 
   abortReasonLimit(channel: MuxChannel): AbortReasonLimit {
@@ -290,7 +307,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   sendCloseTimedOut(channel: MuxChannel): void {
     this.sendQueue.sendSequenced(channel, 'control', ({ ix }, seq) =>
-      encode.error(ix, ERROR_REASON.CLOSE_TIMED_OUT, seq),
+      encode.error(ix, WIRE_ERROR_CODE.CLOSE_TIMED_OUT, seq),
     )
   }
 

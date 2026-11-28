@@ -1,5 +1,5 @@
-export { readAnswer, asksLater, endOfWire, telefuncAnswer, telefuncEndOf }
-export type { HttpAnswer, TelefuncAnswer }
+export { readAnswer, asksLater, endOfWire, telefuncEndOf }
+export type { HttpAnswer }
 
 import { REFUSAL_MEDIA_TYPE, wireEnd } from '../../refusal.js'
 import { refusalCauseOf } from '../endCause.js'
@@ -43,22 +43,14 @@ function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAns
   }
 }
 
-type TelefuncAnswer = Extract<HttpAnswer, { tag: 'otherWireVersion' | 'retry' | 'route' }>
-
-/** One of Telefunc's own refusals (`refusal.ts`). */
-function telefuncAnswer(answer: HttpAnswer | null | 'left'): answer is TelefuncAnswer {
-  return (
-    answer !== null &&
-    answer !== 'left' &&
-    (answer.tag === 'otherWireVersion' || answer.tag === 'retry' || answer.tag === 'route')
-  )
-}
-
-/** Why a wire ends whose request Telefunc refused with `answer`. */
-function telefuncEndOf(answer: TelefuncAnswer): TransportEnd {
-  if (answer.tag === 'otherWireVersion') return { otherWireVersion: true }
-  if (answer.tag === 'retry') return { lost: answer.reason }
-  return { route: answer.reason }
+/** Why a wire ends whose request Telefunc refused with `answer`, one of its own refusals (`refusal.ts`); undefined for
+ *  any other answer. */
+function telefuncEndOf(answer: HttpAnswer | null | 'left'): TransportEnd | undefined {
+  if (answer === null || answer === 'left') return undefined
+  if (answer.tag === 'otherWireVersion') return { kind: 'wrong-wire-version' }
+  if (answer.tag === 'retry') return { kind: 'lost', reason: answer.reason }
+  if (answer.tag === 'route') return { kind: 'sse-routed-away', reason: answer.reason }
+  return undefined
 }
 
 /** The end the server decided for a wire, as the wire's own end carries it (a WebSocket's close reason, the event
@@ -67,20 +59,24 @@ function telefuncEndOf(answer: TelefuncAnswer): TransportEnd {
 function endOfWire(value: string): TransportEnd | undefined {
   const end = writtenEnd(parseMimeType(value))
   if (end === null) return undefined
-  if (end.channel === undefined) return { sessionEnded: end.cause }
-  return { framesRefused: { channel: end.channel, cause: end.cause } }
+  if (end.channel === undefined) return { kind: 'session-ended', cause: end.cause }
+  return { kind: 'frame-refused', channel: end.channel, cause: end.cause }
 }
 
-/** The channel and the cause of a wire's end, read only from what the server writes: `wireEnd` writes the end read
- *  back the same as it came, and its cause names a channel exactly where it ends one (`refusalCauseOf`'s scope). Null
- *  for anything else: a channel empty, named twice or of a cause of the session's, a parameter more. */
+/** The channel and the cause of a wire's end, accepted only when `wireEnd` writes it back exactly as it came. A
+ *  session cause names no channel and a channel cause names one; anything else is null. */
 function writtenEnd(type: MimeType | null): { channel: number | undefined; cause: number } | null {
   const code = decimalOf(type?.parameters.get('cause'))
   const cause = code === null ? undefined : refusalCauseOf(code)
   if (type === null || cause === undefined) return null
   const named = type.parameters.get('channel')
   const channel = named === undefined ? undefined : indexOf(named)
-  if (channel === null || (channel === undefined) !== (cause.scope === 'session')) return null
+  if (channel === null) return null
+  if (cause.scope === 'session') {
+    if (channel !== undefined) return null
+  } else {
+    if (channel === undefined) return null
+  }
   return wireEnd({ kind: 'frames', channel, cause: cause.code }) === type.value ? { channel, cause: cause.code } : null
 }
 
@@ -133,38 +129,19 @@ type MimeType = { essence: string; parameters: ReadonlyMap<string, string>; valu
  *  type or subtype is empty or holds more than HTTP token code points. A parameter that doesn't parse is skipped, never
  *  failing the type. */
 function parseMimeType(value: string): MimeType | null {
-  const match = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+)\/([-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/.exec(value)
+  const match = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+)\/([-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?=;|$)/.exec(value)
   if (match === null) return null
   const parameters = new Map<string, string>()
-  let i = match[0].length
-  while (i < value.length) {
-    while (i < value.length && /[\t\n\r ]/.test(value.charAt(i))) i++
-    let name = ''
-    while (i < value.length && value.charAt(i) !== ';' && value.charAt(i) !== '=') name += value.charAt(i++)
-    name = name.toLowerCase()
-    if (value.charAt(i) === ';') {
-      i++
-      continue
-    }
-    i++
-    let parameterValue = ''
-    if (value.charAt(i) === '"') {
-      i++
-      while (i < value.length && value.charAt(i) !== '"') {
-        if (value.charAt(i) === '\\' && i + 1 < value.length) i++
-        parameterValue += value.charAt(i++)
-      }
-      while (i < value.length && value.charAt(i) !== ';') i++
+  const parameter = /;[\t\n\r ]*([^;=]*)(?:=(?:"((?:\\[\s\S]?|[^"\\])*)(?:"[^;]*)?|([^;]*)))?/g
+  for (const [, rawName, quoted, unquoted] of value.slice(match[0].length).matchAll(parameter)) {
+    const name = rawName!.toLowerCase()
+    if (!/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) || parameters.has(name)) continue
+    if (quoted !== undefined) {
+      parameters.set(name, quoted.replace(/\\([\s\S])/g, '$1'))
     } else {
-      while (i < value.length && value.charAt(i) !== ';') parameterValue += value.charAt(i++)
-      parameterValue = parameterValue.replace(/[\t\n\r ]+$/, '')
-      if (parameterValue === '') {
-        i++
-        continue
-      }
+      const token = unquoted?.replace(/[\t\n\r ]+$/, '')
+      if (token) parameters.set(name, token)
     }
-    i++
-    if (/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) && !parameters.has(name)) parameters.set(name, parameterValue)
   }
   return { essence: `${match[1]}/${match[2]}`.toLowerCase(), parameters, value }
 }

@@ -13,13 +13,12 @@ import {
   WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
-import { parseSseRequestMetadata, type SseRequestMetadata } from '../../wire/envelope.js'
-import { OversizeFrameError, BodyReader } from '../../wire/BodyReader.js'
+import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
+import { FrameReader, OversizeFrameError } from '../../wire/FrameReader.js'
 import { StreamTruncatedError } from '../../wire/StreamTruncatedError.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import { queueMemory } from './channelMemory.js'
-import type { Fault, ReconcileOutcome, ServerTransport, SessionHold, TakesUpgrades, WireClose } from './ChannelMux.js'
+import type { Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -53,7 +52,7 @@ type SseWire = {
   pendingDispatches: Set<Promise<unknown>>
   /** The bodies of the wire's requests the server reads: once the wire ended, each is read off for one ping deadline at
    *  most, then let go of (`endStream`). */
-  bodies: Set<BodyReader>
+  bodies: Set<FrameReader>
 }
 
 const globalObject = getGlobalObject('wire-protocol/channel/server/sse.ts', {
@@ -83,16 +82,7 @@ class SseServerTransport {
     close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
   }
 
-  /** `clientLeft` says whether a failed read of the upload is its client leaving, as the server that received it does,
-   *  or null where it can't say; `takesUpgrades`, whether that server takes WebSocket upgrades; `onBodyRead`, what it
-   *  does once the body is read. */
-  async handleRequest(
-    request: Request,
-    readable: Readable | undefined,
-    clientLeft: (err: unknown) => boolean | null,
-    takesUpgrades: TakesUpgrades,
-    onBodyRead?: () => void,
-  ): Promise<SseChannelHttpResponse> {
+  async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (request.method !== 'POST') return refuse(REFUSED.notPost)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
@@ -103,25 +93,22 @@ class SseServerTransport {
     // and should answer with a Node `Readable` so it pipes straight to the socket. Web
     // adapters get `request.body` (no `readable`) and want a `ReadableStream` back.
     const useNodeStream = readable !== undefined
-    const reader = new BodyReader(source, clientLeft, queueMemory)
+    const reader = new FrameReader(source)
     let metadata: SseRequestMetadata
     try {
       const rawMetadata = await reader.readFrame(SSE_METADATA_MAX_BYTES)
       if (rawMetadata === null) return refuse(REFUSED.noBody)
-      metadata = parseMetadata(new TextDecoder().decode(rawMetadata))
+      metadata = parseMetadata(textDecoder.decode(rawMetadata))
     } catch (err) {
       if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
       if (err instanceof ProtocolViolationError || err instanceof OversizeFrameError) return refuse(REFUSED.metadata)
       throw err
     }
     const { connId } = metadata
-    // The page's streaming upload lasts as long as its wire, whose ping deadline watches it; every other body ends.
-    if (metadata.kind === 'streamRequest') onBodyRead?.()
-    else reader.onEnd = onBodyRead
     try {
       switch (metadata.kind) {
         case 'streamResponse':
-          return await this.handleStreamResponsePost(connId, reader, useNodeStream, request, takesUpgrades)
+          return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader)
         case 'close':
@@ -141,10 +128,9 @@ class SseServerTransport {
    *  (`runStreamResponse`). Returns immediately so the response headers can flush. */
   private async handleStreamResponsePost(
     connId: string,
-    reader: BodyReader,
+    reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
-    takesUpgrades: TakesUpgrades,
   ): Promise<SseChannelHttpResponse> {
     const existing = this.mux.getWireByConnId<SseWire>(connId)
     if (existing) this.mux.endFault(existing, { scope: 'loss' })
@@ -162,8 +148,8 @@ class SseServerTransport {
       pendingDispatches: new Set(),
       bodies: new Set([reader]),
     }
-    this.mux.onWireOpen(wire, this.transport, takesUpgrades, request)
-    reader.onChunk = () => this.mux.onWireBytes(wire)
+    this.mux.onWireOpen(wire, this.transport, request)
+    reader.onBytes = () => this.mux.onWireBytes(wire)
     this.resolvePendingWires(connId, wire)
     void this.runStreamResponse(wire, reader)
 
@@ -180,10 +166,10 @@ class SseServerTransport {
 
   /** Long-lived client→server upload POST. The body streams for the wire's lifetime, so every
    *  frame is dispatched fire-and-forget — awaiting one would stall the read loop behind it. */
-  private async handleStreamRequestPost(connId: string, reader: BodyReader): Promise<SseChannelHttpResponse> {
+  private async handleStreamRequestPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
     const wire = await this.resolveWire(connId)
     if (!wire) return refuse(REFUSED.noWire)
-    reader.onChunk = () => this.mux.onWireBytes(wire)
+    reader.onBytes = () => this.mux.onWireBytes(wire)
     // The open-ack is the client's duplex probe (ACK ⇒ its upload bytes reached the server) and must
     // not wait on reconcile settlement, or a slow attach would falsely demote a healthy duplex wire to
     // sticky batch. Dispatch safety is owned by `runStreamResponse` releasing `ready` only after
@@ -196,7 +182,7 @@ class SseServerTransport {
 
   /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what the page writes is read
    *  off and not run, until the server lets go of the body (`endStream`). */
-  private async readUpload(wire: SseWire, reader: BodyReader): Promise<void> {
+  private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
     try {
       while (true) {
         if (wire.closed) return await reader.discardRest('server')
@@ -225,10 +211,10 @@ class SseServerTransport {
   /** Short-lived outbox batch POST. A RECONCILE's RECONCILED goes as it is answered, ahead of what the frames behind it
    *  send: those are what the page carries with it, which it doesn't replay. Tracked in `pendingDispatches` so
    *  `runStreamResponse` won't send its own reconciled mid-batch. */
-  private async handleBatchPost(connId: string, reader: BodyReader): Promise<SseChannelHttpResponse> {
+  private async handleBatchPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
     const wire = await this.resolveWire(connId)
     if (!wire) return refuse(REFUSED.noWire)
-    reader.onChunk = () => this.mux.onWireBytes(wire)
+    reader.onBytes = () => this.mux.onWireBytes(wire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
     const drain = this.drain(wire, reader, (outcome) => {
       if (shouldSendReconciled(outcome, wire)) this.mux.sendReconciled(outcome)
@@ -249,7 +235,7 @@ class SseServerTransport {
    *  ends, and the rest of the body is read off, as after any end. */
   private async answerAfterBody(
     wire: SseWire,
-    reader: BodyReader,
+    reader: FrameReader,
     read: Promise<void>,
   ): Promise<SseChannelHttpResponse> {
     wire.bodies.add(reader)
@@ -270,7 +256,7 @@ class SseServerTransport {
   /** Stream-response POST lifecycle: consume the initial reconcile batch; once its RECONCILE is answered, drain the
    *  batch POSTs in flight so their `_lastClientSeq` mutations land first and emit `reconciled`, ahead of what the
    *  frames carried behind it send; then release the `ready` gate the other POSTs are parked on. */
-  private async runStreamResponse(wire: SseWire, reader: BodyReader): Promise<void> {
+  private async runStreamResponse(wire: SseWire, reader: FrameReader): Promise<void> {
     try {
       await this.drain(wire, reader, async (outcome) => {
         if (!shouldSendReconciled(outcome, wire)) return
@@ -313,7 +299,7 @@ class SseServerTransport {
    *  `onReconciled` before the next frame is read. After the wire's end, what the page writes is read off and not run. */
   private async drain(
     wire: SseWire,
-    reader: BodyReader,
+    reader: FrameReader,
     onReconciled: (outcome: ReconcileOutcome) => void | Promise<void>,
   ): Promise<void> {
     while (true) {
@@ -328,7 +314,7 @@ class SseServerTransport {
 
   /** The next frame of `reader`, or null at the body's end. A frame the wire's end cut (`endStream`) is read off with the
    *  rest of the body. */
-  private async nextFrame(wire: SseWire, reader: BodyReader): Promise<Uint8Array<ArrayBuffer> | null> {
+  private async nextFrame(wire: SseWire, reader: FrameReader): Promise<Uint8Array<ArrayBuffer> | null> {
     try {
       return await reader.readFrame(WIRE_MAX_RAW_FRAME_BYTES, HEADER)
     } catch (err) {
@@ -499,10 +485,7 @@ function okResponse(): SseChannelHttpResponse {
 async function handleSseChannelRequest(
   request: Request,
   readable: Readable | undefined,
-  clientLeft: (err: unknown) => boolean | null,
-  takesUpgrades: TakesUpgrades,
-  onBodyRead?: () => void,
 ): Promise<SseChannelHttpResponse> {
   globalObject.sseTransport ??= new SseServerTransport()
-  return globalObject.sseTransport.handleRequest(request, readable, clientLeft, takesUpgrades, onBodyRead)
+  return globalObject.sseTransport.handleRequest(request, readable)
 }
