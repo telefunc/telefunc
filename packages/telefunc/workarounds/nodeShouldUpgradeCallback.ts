@@ -3,10 +3,11 @@
 // Telefunc's callback in front of it, Telefunc's listener makes the server upgrade every request with `Upgrade`, and an
 // app's own route that answers them as plain HTTP breaks.
 // TODO: remove once Node supports per-listener upgrade negotiation (https://github.com/nodejs/node/issues/6339; see https://github.com/nodejs/node/pull/59824).
-export { upgradeOthersOnlyForTheirListeners }
+export { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners }
 
 import type { IncomingMessage, Server } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
+import type { Duplex } from 'node:stream'
 import { hasProp } from '../utils/hasProp.js'
 
 /** Puts Telefunc's `shouldUpgradeCallback` in front of the server's own, where Node reads one: it upgrades Telefunc's
@@ -37,4 +38,11 @@ function upgradeOthersOnlyForTheirListeners(
       else Object.defineProperty(server, 'listenerCount', before)
     }
   }
+}
+
+/** Older Node versions emit 'upgrade' for every Upgrade request once a listener is installed. */
+function rejectUnclaimedUpgrade(server: Server | Http2SecureServer, socket: Duplex): void {
+  if (server.listenerCount('upgrade') !== 1) return
+  socket.once('finish', socket.destroy)
+  socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
 }

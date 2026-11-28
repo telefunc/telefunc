@@ -45,8 +45,14 @@ test('production modules have no circular imports or forbidden dependencies', ()
     graph.set(path, dependencies)
 
     if (hasComment(source, /\b0\.3\.\d\b/)) violations.push(`${path} has a legacy version comment`)
-    if (/^workarounds\/[^/]+\.ts$/.test(path) && !hasComment(source, /remove once/i)) {
-      violations.push(`${path} needs a removal condition`)
+    if (path.startsWith('workarounds/')) {
+      if (!hasComment(source, /remove once/i)) {
+        violations.push(`${path} needs a removal condition`)
+      } else if (path !== 'workarounds/chrome158IframeFinalization.ts' && !hasComment(source, /https:\/\/\S+/)) {
+        violations.push(`${path} needs an upstream link`)
+      }
+    } else if (hasComment(source, /TODO: remove once/i)) {
+      violations.push(`${path} has a workaround removal marker outside workarounds/`)
     }
 
     function visit(node: ts.Node): void {

@@ -74,14 +74,8 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
     // A 2xx call can return a channel/stream that keeps reading its upload after answering.
     if (httpResponse.statusCode < 400) releaseClientGone = false
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
-    const readable = httpRequestResolved.readable as (Readable & { httpVersionMajor?: number }) | undefined
-    if (
-      readable &&
-      readable.httpVersionMajor !== undefined &&
-      readable.httpVersionMajor < 2 &&
-      httpResponse.statusCode === 400 &&
-      !readable.readableEnded
-    ) {
+    const { readable } = httpRequestResolved
+    if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
       httpResponse.headers.push(['Connection', 'close'])
     }
     return httpResponse
@@ -90,6 +84,11 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
     httpRequestResolved.unwatch?.()
     if (releaseClientGone) httpRequestResolved.unwatchClientGone?.()
   }
+}
+
+function isHttp1Request(readable: Readable & { httpVersionMajor?: number }): boolean {
+  const { httpVersionMajor } = readable
+  return httpVersionMajor !== undefined && httpVersionMajor < 2
 }
 
 /** Without the flag a Worker's `request.signal` never aborts, and nothing else tells a telefunction that hasn't answered. */
@@ -152,14 +151,14 @@ async function resolveHttpRequest(
     const headers = new Headers(normalizeHeaders(httpRequest.headers))
     const kind = headers.get(REQUEST_KIND_HEADER)
     const nativeBody = kind === REQUEST_KIND.BINARY || kind === REQUEST_KIND.SSE
-    const { request, unwatch, unwatchClientGone, clientGone } = await nodeReadableToWebRequest(
-      httpRequest.readable,
-      url.href,
-      httpRequest.method,
+    const { request, unwatch, unwatchClientGone, clientGone } = await nodeReadableToWebRequest({
+      readable: httpRequest.readable,
+      url: url.href,
+      method: httpRequest.method,
       headers,
       nativeBody,
       response,
-    )
+    })
     return {
       request,
       readable: httpRequest.readable,

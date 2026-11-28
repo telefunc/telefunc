@@ -10,7 +10,8 @@ import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
 import { normalizeHeaders } from '../utils/nodeReadableToWebRequest.js'
 import { assert } from '../utils/assert.js'
-import { upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
+import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
+import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
 import { isTelefuncRequest, toResponse } from './shared.js'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
@@ -105,11 +106,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = readRequestUrl(req.url ?? '')
     if (url?.pathname !== getTelefuncUrl()) {
-      // Older Node versions emit 'upgrade' for every Upgrade request once a listener is installed.
-      if (httpServer.listenerCount('upgrade') === 1) {
-        socket.once('finish', socket.destroy)
-        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-      }
+      rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
@@ -119,9 +116,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     }
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
-    // crossws prepends the origin to the request target, so it needs origin-form here.
-    // TODO: remove once https://github.com/h3js/crossws/commit/442ba0b23a204e8ce8d1445f3fb3b5fcb9768561 is released.
-    if (req.url && !req.url.startsWith('/')) req.url = `${url.pathname}${url.search}`
+    normalizeCrosswsUpgradeUrl(req, url)
     void ws.handleUpgrade(req, socket, head, request)
   }
   httpServer.on('upgrade', onUpgrade)

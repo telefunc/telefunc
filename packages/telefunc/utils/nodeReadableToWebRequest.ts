@@ -8,14 +8,21 @@ assertIsNotBrowser()
 
 type HeadersInput = Record<string, string | string[] | undefined> | [string, string][] | Headers
 
-async function nodeReadableToWebRequest(
-  readable: Readable,
-  url: string,
-  method: string,
-  headers: Headers,
-  nativeBody: boolean,
-  response?: Writable,
-): Promise<{ request: Request; unwatch: () => void; unwatchClientGone: () => void; clientGone: AbortSignal }> {
+async function nodeReadableToWebRequest({
+  readable,
+  url,
+  method,
+  headers,
+  nativeBody,
+  response,
+}: {
+  readable: Readable
+  url: string
+  method: string
+  headers: Headers
+  nativeBody: boolean
+  response?: Writable
+}): Promise<{ request: Request; unwatch: () => void; unwatchClientGone: () => void; clientGone: AbortSignal }> {
   // Even a closed readable can still emit its error on the next tick.
   const unwatchEarlyError = () => {
     readable.off('error', ignoreEarlyReadableError)
