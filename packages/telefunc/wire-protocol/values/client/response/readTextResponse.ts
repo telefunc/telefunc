@@ -1,6 +1,7 @@
 export { readTextResponse }
 
 import { abortable, throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { chromiumSharedTextDecoderInput } from '../../../../workarounds/chromiumSharedTextDecoder.js'
 import { createTextDecoder } from '../../../wire/envelope.js'
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
@@ -11,8 +12,7 @@ async function readTextResponse(
   response: Response,
   callContext: { abortController: AbortController; telefunctionName: string; telefuncFilePath: string },
 ): Promise<string> {
-  const { body } = response
-  // `whatwg-fetch` and other Fetch polyfills give no body stream to cancel: an abort ends the wait for their `.text()`.
+  const body = hasNativeText(response) ? response.body : null
   if (!body) return abortable(callContext, () => response.text())
   // A reader checks only the lock, where `.text()` also refuses a body read before.
   if (response.bodyUsed) throw new TypeError('Body has already been used')
@@ -36,12 +36,7 @@ async function readTextResponse(
       }
       const { buffer } = value
       if ((buffer as ArrayBuffer).detached) throw new TypeError('Response body chunk buffer is detached')
-      // TextDecoder in browsers requires a non-shared buffer.
-      const bytes =
-        !(buffer instanceof ArrayBuffer) && Object.prototype.toString.call(buffer) === '[object SharedArrayBuffer]'
-          ? new Uint8Array(value)
-          : value
-      text += decoder.decode(bytes, { stream: true })
+      text += decoder.decode(chromiumSharedTextDecoderInput(value), { stream: true })
     }
   } catch (err) {
     // Fetch can error the body on abort. For other failures, attempt cancellation and keep the read error.
@@ -55,4 +50,15 @@ async function readTextResponse(
   }
   // The read ends early only on the call's abort.
   throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
+}
+
+function hasNativeText(response: Response): boolean {
+  const { text } = response
+  if (text === globalThis.Response?.prototype.text) return true
+  // An iframe's native Response has its own prototype and text method.
+  return (
+    !Object.prototype.hasOwnProperty.call(response, 'text') &&
+    Object.prototype.toString.call(response) === '[object Response]' &&
+    /^function text\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(text))
+  )
 }

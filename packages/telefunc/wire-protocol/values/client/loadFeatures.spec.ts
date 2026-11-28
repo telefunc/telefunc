@@ -1040,6 +1040,30 @@ test('plain RPC: sent at once, data that looks like a feature tag loads nothing 
   expect(imported).toEqual([])
 })
 
+test.each(['instance', 'subclass', 'custom object'] as const)(
+  'plain RPC: configured fetch transforms a response through its %s text()',
+  async (kind) => {
+    const { call } = await page()
+    class CustomResponse extends Response {
+      override async text() {
+        return (await super.text()).replace('Eva', 'Custom')
+      }
+    }
+    const response = new Response('{"ret":"Welcome Eva"}')
+    const text = async () => (await response.text()).replace('Eva', 'Custom')
+    respond = () => {
+      if (kind === 'subclass') return new CustomResponse(response.body)
+      if (kind === 'custom object') {
+        return { body: response.body, status: response.status, headers: response.headers, text } as Response
+      }
+      const original = response.text.bind(response)
+      response.text = async () => (await original()).replace('Eva', 'Custom')
+      return response
+    }
+    await expect(call([])).resolves.toBe('Welcome Custom')
+  },
+)
+
 test('plain RPC: a response without a body stream, as fetch polyfills return, is read by its text()', async () => {
   const { call } = await page()
   const response = new Response(JSON.stringify({ ret: 'Welcome Eva' }), { headers: { 'content-type': 'text/plain' } })
