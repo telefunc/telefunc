@@ -58,8 +58,6 @@ class SendQueue {
   /** Sequenced frames waiting only for the transport's headroom, in order: a channel's next send waits behind them. */
   private waitingForHeadroom = new Fifo<HeldFrame>()
   private waitingForHeadroomBytes = 0
-  /** Channels whose held and waiting frames are dropped, all in one pass at the next read (see `dropQueues`). */
-  private droppedQueues = new Set<number>()
   /** The sequenced frames handed to the transport, across the connection's channels: the order a replay keeps. */
   private handed = 0
 
@@ -75,13 +73,14 @@ class SendQueue {
 
   /** Nothing waits to go. */
   get idle(): boolean {
-    return this.settleQueue().length === 0 && this.waitingForHeadroom.length === 0
+    return this.sendBuffer.length === 0 && this.waitingForHeadroom.length === 0
   }
 
   /** Sends after the frames waiting for headroom; holds it while sends are held back or its channel isn't attached. */
   send(record: ChannelRecord, seq: number, frame: Uint8Array<ArrayBuffer>, kind: OutboundFrameKind): void {
     if (!this.canSendImmediately(record)) {
-      this.settleQueue().push({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
+      this.foldHeadroomIfBlocked()
+      this.sendBuffer.push({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
       return
     }
     // What waited goes first.
@@ -129,7 +128,8 @@ class SendQueue {
     if (record === undefined) return false
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
-      this.settleQueue().push({ frame, kind, channelIx: record.ix, waitingSince: performance.now(), receivedAt })
+      this.foldHeadroomIfBlocked()
+      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now(), receivedAt })
       return true
     }
     this.owner.transport.sendFrame({ kind, frame, receivedAt })
@@ -156,7 +156,7 @@ class SendQueue {
       entry.frame = frame
       return true
     }
-    const held = this.settleQueue().find((entry) => entry.channelIx === ix && entry.seq === seq)
+    const held = this.sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
     if (held === undefined) return false
     held.frame = frame
     return true
@@ -170,6 +170,7 @@ class SendQueue {
     const record = this.channels.of(channel)
     if (record === undefined || seq !== record.replay.seq) return null
     const frame = this.fitting(channel, frameAt(record, seq))
+    this.foldHeadroomIfBlocked()
     const { ix } = record
     for (const entry of this.waitingForHeadroom) {
       if (entry.channelIx !== ix || entry.seq !== seq) continue
@@ -179,7 +180,7 @@ class SendQueue {
       entry.frame = frame
       return added
     }
-    const sendBuffer = this.settleQueue()
+    const sendBuffer = this.sendBuffer
     const held = sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
     if (held === undefined) return null
     const away = this.owner.reconnecting || record.state.tag === 'pending'
@@ -203,7 +204,6 @@ class SendQueue {
   /** What waits for headroom goes, from the front, while the transport has headroom. */
   sendWaiting(): void {
     if (this.waitingForHeadroom.length === 0) return
-    this.dropQueues()
     const { transport } = this.owner
     let headroom = transport.headroom()
     while (headroom > 0) {
@@ -224,7 +224,8 @@ class SendQueue {
 
   /** As `drainSendable`, recording in `carriedFrom` the first seq each channel's frames carry. */
   drainForReconcile(carriedFrom: Map<number, number>): OutboundFrame[] {
-    for (const { channelIx, seq } of this.settleQueue()) {
+    this.foldHeadroomIfBlocked()
+    for (const { channelIx, seq } of this.sendBuffer) {
       if (seq !== undefined && this.isSendable(channelIx) && !carriedFrom.has(channelIx)) {
         carriedFrom.set(channelIx, seq)
       }
@@ -236,8 +237,9 @@ class SendQueue {
    *  a live wire doesn't take yet (`holdsBack`), every frame stays. Past the headroom, the sequenced frames join those
    *  waiting for it. */
   drain(releasable: (ix: number) => boolean): OutboundFrame[] {
+    this.foldHeadroomIfBlocked()
     const frames: OutboundFrame[] = []
-    const sendBuffer = this.settleQueue()
+    const sendBuffer = this.sendBuffer
     // A limit replaces the one before it, so of a channel's queued limits only its newest WINDOW and MSG_WINDOW go.
     const newestLimit = new Map<number, number>()
     for (let readIx = 0; readIx < sendBuffer.length; readIx++) {
@@ -275,15 +277,14 @@ class SendQueue {
   /** Drops the `wanting` channels' held WANT frames: the wants a RECONCILE declares supersede them. */
   dropWantFrames(wanting: Set<number>): void {
     this.awaitedPrefix = 0
-    this.sendBuffer = this.settleQueue().filter(
-      ({ channelIx, frame }) => !wanting.has(channelIx) || frame[0] !== TAG.WANT,
-    )
+    this.foldHeadroomIfBlocked()
+    this.sendBuffer = this.sendBuffer.filter(({ channelIx, frame }) => !wanting.has(channelIx) || frame[0] !== TAG.WANT)
   }
 
   /** The channels whose frames wait to go. */
   queuedIxes(): Set<number> {
     const ixes = new Set<number>()
-    for (const { channelIx } of this.settleQueue()) ixes.add(channelIx)
+    for (const { channelIx } of this.sendBuffer) ixes.add(channelIx)
     for (const { channelIx } of this.waitingForHeadroom) ixes.add(channelIx)
     return ixes
   }
@@ -295,12 +296,21 @@ class SendQueue {
     this.dropQueue(record.ix)
   }
 
-  /** Drops the frames of channel `ix` not yet sent: those it holds or has waiting, at the next read, and those the
-   *  transport holds. */
+  /** Drop the channel's frames that have not left the queue or the transport. */
   dropQueue(ix: number): void {
+    if (this.sendBuffer.length > 0) {
+      this.sendBuffer = this.sendBuffer.filter(({ channelIx }) => channelIx !== ix)
+      this.awaitedPrefix = 0
+    }
+    if (this.waitingForHeadroom.length > 0) {
+      this.waitingForHeadroom.remove(({ channelIx, frame }) => {
+        if (channelIx !== ix) return false
+        this.waitingForHeadroomBytes -= frame.byteLength
+        return true
+      })
+      this.foldHeadroomIfBlocked()
+    }
     this.owner.transport.dropQueued(ix)
-    if (this.sendBuffer.length === 0 && this.waitingForHeadroom.length === 0) return
-    this.droppedQueues.add(ix)
   }
 
   clear(): void {
@@ -308,7 +318,6 @@ class SendQueue {
     this.awaitedPrefix = 0
     this.waitingForHeadroom = new Fifo()
     this.waitingForHeadroomBytes = 0
-    this.droppedQueues.clear()
   }
 
   private isBehind({ waitingSince }: BufferedFrame): boolean {
@@ -322,7 +331,7 @@ class SendQueue {
 
   /** Whether a frame waits that a later one must not pass: any but one of a channel the server awaits. */
   private holdsAhead(): boolean {
-    const sendBuffer = this.settleQueue()
+    const sendBuffer = this.sendBuffer
     for (; this.awaitedPrefix < sendBuffer.length; this.awaitedPrefix++) {
       const entry = sendBuffer[this.awaitedPrefix]
       if (entry === undefined || this.channels.get(entry.channelIx)?.awaited !== true) return true
@@ -360,31 +369,12 @@ class SendQueue {
     return record !== undefined && !record.awaited && !this.owner.takesLive(record)
   }
 
-  /** `sendBuffer`; while the wire takes no sends, the frames waiting for headroom move to its front, in seq order. */
-  private settleQueue(): BufferedFrame[] {
-    this.dropQueues()
-    if (!this.owner.sendsOpen && !this.owner.liveWire && this.waitingForHeadroom.length > 0) {
-      this.sendBuffer = [...this.waitingForHeadroom, ...this.sendBuffer]
-      this.awaitedPrefix = 0
-      this.waitingForHeadroom = new Fifo()
-      this.waitingForHeadroomBytes = 0
-    }
-    return this.sendBuffer
-  }
-
-  private dropQueues(): void {
-    if (this.droppedQueues.size === 0) return
-    const dropped = this.droppedQueues
-    this.sendBuffer = this.sendBuffer.filter(({ channelIx }) => !dropped.has(channelIx))
+  /** When sends stop, move headroom waiters ahead of newer entries before writing or draining the buffer. */
+  private foldHeadroomIfBlocked(): void {
+    if (this.waitingForHeadroom.length === 0 || this.owner.sendsOpen || this.owner.liveWire) return
+    this.sendBuffer = [...this.waitingForHeadroom, ...this.sendBuffer]
     this.awaitedPrefix = 0
-    if (this.waitingForHeadroom.length > 0) {
-      const kept = new Fifo<HeldFrame>()
-      for (const entry of this.waitingForHeadroom) {
-        if (dropped.has(entry.channelIx)) this.waitingForHeadroomBytes -= entry.frame.byteLength
-        else kept.push(entry)
-      }
-      this.waitingForHeadroom = kept
-    }
-    this.droppedQueues = new Set()
+    this.waitingForHeadroom = new Fifo()
+    this.waitingForHeadroomBytes = 0
   }
 }
