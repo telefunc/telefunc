@@ -50,21 +50,29 @@ type Entry = {
 type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
+type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
+
 type Line = {
   target: LinkTarget
   queue: Map<symbol, Entry>
   slots: Map<string, symbol>
   queued: number
+  waitingSince: number
+  hasDuplicates: boolean
   inFlight: number
   windowBytes: number
   settledBytes: number
   carrier: Carrier
   lastSentAt: number
-  idle?: { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
+  idle?: Timer
 }
 
 const WINDOW_BYTES = 1024 * 1024
 const QUEUE_BYTES = 16 * WINDOW_BYTES
+const HARD_QUEUE_BYTES = 2 * QUEUE_BYTES
+const FORWARD_BYTES = QUEUE_BYTES + 2 * WINDOW_BYTES
+const PUBLISH_BYTES = QUEUE_BYTES + 3 * WINDOW_BYTES
+const BLIP_MS = 50
 const IDLE_MS = 1000
 const ENTRY_BYTES = 256
 const MAX_FRAME_BYTES = 32 * 1024 * 1024 + 1 + ENTRY_BYTES
@@ -73,6 +81,10 @@ const MAX_FRAME_BYTES = 32 * 1024 * 1024 + 1 + ENTRY_BYTES
 class Links {
   private readonly lines = new Map<string, Line>()
   private queued = 0
+  private largeQueued = 0
+  private readonly largeLines = new Set<Line>()
+  private readonly settledPressure = new Map<Line, number>()
+  private pressureTimer?: Timer & { deadline: number }
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
 
   constructor(
@@ -131,13 +143,16 @@ class Links {
     const { deadline } = options ?? {}
     if (deadline === undefined) return entry.answer.promise as Promise<T>
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (line.queue.get(place) === entry) {
-          this.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
-        } else {
-          reject(new CallTimedOut(target.name))
-        }
-      }, deadline - Date.now())
+      const timer = setTimeout(
+        () => {
+          if (line.queue.get(place) === entry) {
+            this.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
+          } else {
+            reject(new CallTimedOut(target.name))
+          }
+        },
+        Math.max(0, deadline - Date.now()),
+      )
       void entry.answer.promise.then(
         (value) => {
           clearTimeout(timer)
@@ -171,6 +186,8 @@ class Links {
         queue: new Map(),
         slots: new Map(),
         queued: 0,
+        waitingSince: 0,
+        hasDuplicates: false,
         inFlight: 0,
         windowBytes: 0,
         settledBytes: 0,
@@ -183,57 +200,43 @@ class Links {
     if (slot === undefined) {
       // Reliable frames mark an order boundary for subsequent lossy frames.
       line.slots.clear()
-    }
-    const priorKey = slot === undefined ? undefined : line.slots.get(slot)
-    const prior = priorKey === undefined ? undefined : line.queue.get(priorKey)
-    if (priorKey !== undefined && prior !== undefined) {
-      const growth = entry.bytes - prior.bytes
-      if (growth > 0 && !this.fitQueue(line, growth)) {
-        entry.answer.resolve(undefined)
-        return line
+    } else {
+      if (entry.bytes > QUEUE_BYTES && line.slots.has(slot)) {
+        this.coalesceSlots(line)
+        if (entry.bytes > MAX_FRAME_BYTES || line.queue.size > 1) {
+          entry.answer.resolve(undefined)
+          this.pump(line)
+          return line
+        }
       }
-      this.shift(line, priorKey, prior)
-      prior.answer.resolve(undefined)
+      line.hasDuplicates ||= line.slots.has(slot)
+      line.slots.set(slot, key)
     }
-    // A replacement enters at the tail so its order stays relative to surviving frames.
-    if (slot !== undefined) line.slots.set(slot, key)
+    const wasLarge = hasLargeFrame(line)
+    if (line.queue.size === 0) line.waitingSince = Date.now()
     line.queue.set(key, entry)
-    this.count(line, entry.bytes)
-    this.pump(line)
-    if (line.queued === 0) return line
-    const cap = entry.settledCap
-    if (cap !== undefined && line.settledBytes + entry.bytes > cap && line.queue.has(key)) {
-      const canWait = line.queue.size === 1 && entry.bytes <= MAX_FRAME_BYTES && line.settledBytes <= WINDOW_BYTES
-      if (!canWait) {
-        this.shed(line)
-        return line
-      }
-    }
-    if (this.queued > QUEUE_BYTES && prior === undefined && line.queue.has(key) && !this.fitQueue(line)) {
-      if (hasLargeFrame(line) || (slot === undefined && canShed(line))) {
-        this.shed(line)
-      } else if (slot !== undefined) {
-        this.shift(line, key, entry)
-        entry.answer.resolve(undefined)
-      }
-    }
+    this.count(line, entry.bytes, wasLarge)
+    this.pump(line, wasLarge)
     return line
   }
 
   close(): void {
     for (const line of this.lines.values()) this.fail(line, new Error('Cloudflare links closed'))
+    this.setPressureTimer(Infinity)
   }
 
-  private pump(line: Line): void {
-    if (line.carrier.kind === 'draining') return
+  private pump(line: Line, wasLarge = false): void {
+    if (line.hasDuplicates && (Date.now() >= line.waitingSince + BLIP_MS || this.ordinaryQueued > QUEUE_BYTES)) {
+      this.coalesceSlots(line)
+    }
     for (const [key, entry] of line.queue) {
       const { send } = entry
-      if (send === undefined) return
+      if (send === undefined || line.carrier.kind === 'draining') break
       const cap = entry.settledCap
       const inFlightBytes = cap === undefined ? line.windowBytes : line.settledBytes
-      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) return
+      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) break
       if (line.carrier.kind === 'unary' && entry.opens) {
-        if (line.inFlight > 0) return
+        if (line.inFlight > 0) break
         line.carrier = { kind: 'closed' }
       }
       this.shift(line, key, entry)
@@ -263,7 +266,23 @@ class Links {
         this.fail(line, error)
       }
     }
-    if (line.inFlight === 0 && line.carrier.kind !== 'open') this.lines.delete(line.target.name)
+    if (line.queue.size === 0 && line.inFlight === 0 && line.carrier.kind !== 'open') {
+      this.lines.delete(line.target.name)
+    }
+    if (wasLarge && line.queue.size > 1) this.shed(line)
+    if (line.queue.size === 1 && line.queued > MAX_FRAME_BYTES) {
+      const first = line.queue.entries().next().value
+      if (first !== undefined) {
+        const [key, entry] = first
+        if (entry.slot === undefined) this.shed(line)
+        else {
+          this.shift(line, key, entry)
+          entry.answer.resolve(undefined)
+        }
+      }
+    }
+    this.updateSettledPressure(line)
+    this.checkPressure()
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -311,42 +330,140 @@ class Links {
   }
 
   private shift(line: Line, key: symbol, entry: Entry): void {
+    const wasLarge = hasLargeFrame(line)
     line.queue.delete(key)
     const { slot } = entry
     if (slot !== undefined && line.slots.get(slot) === key) line.slots.delete(slot)
-    this.count(line, -entry.bytes)
+    this.count(line, -entry.bytes, wasLarge)
+    if (line.queue.size === 0) {
+      line.waitingSince = 0
+      line.hasDuplicates = false
+    }
   }
 
-  private count(line: Line, bytes: number): void {
+  private count(line: Line, bytes: number, wasLarge: boolean): void {
+    if (wasLarge) {
+      this.largeQueued -= line.queued
+      this.largeLines.delete(line)
+    }
     line.queued += bytes
     this.queued += bytes
+    if (hasLargeFrame(line)) {
+      this.largeQueued += line.queued
+      this.largeLines.add(line)
+    }
   }
 
-  private fitQueue(line: Line, growth = 0): boolean {
-    if (this.queued + growth <= QUEUE_BYTES) return true
-    const queued = line.queued + growth
-    // A sole large frame uses a separate allowance so it cannot consume a sibling's queue budget.
-    const large = hasLargeFrame(line, queued)
-    const budget = large ? MAX_FRAME_BYTES : QUEUE_BYTES
-    const minimum = growth > 0 || canShed(line) ? queued : 0
-    let total = this.queued + growth
-    for (const other of this.lines.values()) {
-      if (other === line) continue
-      const sharesBudget = large ? hasLargeFrame(other) : canShed(other)
-      if (!sharesBudget) total -= other.queued
-    }
-    while (total > budget) {
-      let slowest: Line | undefined
-      for (const other of this.lines.values()) {
-        if (other === line || other.queued < minimum) continue
-        if (large ? !hasLargeFrame(other) || other.queued <= queued : !canShed(other)) continue
-        if (slowest === undefined || other.queued > slowest.queued) slowest = other
+  private get ordinaryQueued(): number {
+    return this.queued - this.largeQueued
+  }
+
+  private coalesceSlots(line: Line): void {
+    if (!line.hasDuplicates) return
+    line.slots.clear()
+    for (const [key, entry] of line.queue) {
+      const { slot } = entry
+      if (slot === undefined) {
+        line.slots.clear()
+      } else {
+        const prior = line.slots.get(slot)
+        if (prior !== undefined) {
+          const superseded = line.queue.get(prior)
+          if (superseded !== undefined) {
+            this.shift(line, prior, superseded)
+            superseded.answer.resolve(undefined)
+          }
+        }
+        line.slots.set(slot, key)
       }
-      if (slowest === undefined) return false
-      total -= slowest.queued
-      this.shed(slowest)
     }
-    return true
+    line.hasDuplicates = false
+  }
+
+  private updateSettledPressure(line: Line): void {
+    const cap = line.queue.size > 1 ? line.queue.values().next().value?.settledCap : undefined
+    if (cap !== undefined && line.settledBytes + line.queued > cap) {
+      if (!this.settledPressure.has(line)) {
+        const grace = cap === FORWARD_BYTES ? 2 * BLIP_MS : 3 * BLIP_MS
+        this.settledPressure.set(line, Date.now() + grace)
+      }
+    } else if (this.settledPressure.size > 0) {
+      this.settledPressure.delete(line)
+    }
+  }
+
+  private checkPressure(): void {
+    if (
+      this.ordinaryQueued <= QUEUE_BYTES &&
+      this.largeQueued <= MAX_FRAME_BYTES &&
+      this.settledPressure.size === 0 &&
+      this.pressureTimer === undefined
+    )
+      return
+
+    while (this.largeQueued > MAX_FRAME_BYTES) {
+      let heaviest: Line | undefined
+      for (const line of this.largeLines) {
+        // Shed the newer frame on a tie.
+        if (heaviest === undefined || line.queued >= heaviest.queued) heaviest = line
+      }
+      if (heaviest !== undefined) this.shed(heaviest)
+      else break
+    }
+
+    if (this.ordinaryQueued > QUEUE_BYTES) {
+      for (const line of this.lines.values()) {
+        if (!line.hasDuplicates) continue
+        this.coalesceSlots(line)
+        this.updateSettledPressure(line)
+      }
+    }
+    const hard = this.ordinaryQueued > HARD_QUEUE_BYTES
+
+    const now = Date.now()
+    for (const [line, deadline] of this.settledPressure) {
+      if (deadline <= now) this.shed(line)
+    }
+
+    let next = Infinity
+    while (this.ordinaryQueued > QUEUE_BYTES) {
+      let heaviest: Line | undefined
+      let oldest = Infinity
+      for (const line of this.lines.values()) {
+        if (line.queued === 0 || hasLargeFrame(line)) continue
+        // A send that advances the queue restarts the stall window.
+        const deadline = Math.max(line.waitingSince, line.lastSentAt) + BLIP_MS
+        oldest = Math.min(oldest, deadline)
+        if (!hard && deadline > now) continue
+        if (heaviest === undefined || line.queued > heaviest.queued) heaviest = line
+      }
+      if (heaviest === undefined) {
+        next = Math.min(next, oldest)
+        break
+      }
+      this.shed(heaviest)
+    }
+    for (const deadline of this.settledPressure.values()) next = Math.min(next, deadline)
+    this.setPressureTimer(next)
+  }
+
+  private setPressureTimer(deadline: number): void {
+    if (deadline === this.pressureTimer?.deadline) return
+    clearTimeout(this.pressureTimer?.timer)
+    this.pressureTimer?.done.resolve()
+    this.pressureTimer = undefined
+    if (deadline === Infinity) return
+    const done = createDeferred()
+    const timer = setTimeout(
+      () => {
+        done.resolve()
+        this.pressureTimer = undefined
+        this.checkPressure()
+      },
+      Math.max(0, deadline - Date.now()),
+    )
+    this.pressureTimer = { timer, done, deadline }
+    this.track(done.promise)
   }
 
   private shed(line: Line): void {
@@ -354,10 +471,14 @@ class Links {
   }
 
   private fail(line: Line, error: unknown): void {
-    this.count(line, -line.queued)
+    const wasLarge = hasLargeFrame(line)
     for (const entry of line.queue.values()) entry.answer.reject(error)
     line.queue.clear()
     line.slots.clear()
+    this.count(line, -line.queued, wasLarge)
+    line.waitingSince = 0
+    line.hasDuplicates = false
+    this.settledPressure.delete(line)
     if (line.inFlight === 0) this.lines.delete(line.target.name)
     if (line.carrier.kind === 'open') this.dispose(line, line.carrier.end)
     else line.carrier = { kind: 'draining' }
@@ -397,19 +518,14 @@ class Links {
   }
 }
 
-function canShed(line: Line): boolean {
-  return line.queue.size > 1 || line.queued > MAX_FRAME_BYTES
-}
-
-function hasLargeFrame(line: Line, queued = line.queued): boolean {
-  return line.queue.size === 1 && queued > QUEUE_BYTES && queued <= MAX_FRAME_BYTES
+function hasLargeFrame(line: Line): boolean {
+  return line.queued > QUEUE_BYTES && line.queued <= MAX_FRAME_BYTES && line.queue.size === 1
 }
 
 function settledCap(frame: DataFrame): number | undefined {
-  // A leaf sheds at 1 MiB in flight plus 16 MiB queued. Each upstream hop has another MiB so a
-  // healthy relay or authority can report the loss of its stalled peer before its caller sheds it.
-  if (frame.kind === 'forward' && frame.request.settled === true) return QUEUE_BYTES + 2 * WINDOW_BYTES
-  if (frame.kind === 'publish' && !isLossy(frame.request.payload)) return QUEUE_BYTES + 3 * WINDOW_BYTES
+  // Each upstream hop has another MiB in flight to give the next hop room to report a loss.
+  if (frame.kind === 'forward' && frame.request.settled === true) return FORWARD_BYTES
+  if (frame.kind === 'publish' && !isLossy(frame.request.payload)) return PUBLISH_BYTES
   return undefined
 }
 

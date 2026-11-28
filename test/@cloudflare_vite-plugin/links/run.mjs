@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url)
 const requireWrangler = createRequire(require.resolve('wrangler'))
 const { Miniflare, convertV4MiniflareOptions } = requireWrangler('miniflare')
 const { build } = requireWrangler('esbuild')
+const MiB = 1024 * 1024
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 
 async function withWorker(source, scale, run) {
@@ -142,6 +143,12 @@ async function exerciseLinks() {
     const cursor = await request('exercise', { mode: 'budget-slots', peer: 'peer-backlog' })
     assert.deepEqual(cursor, { answers: [0, null, 0], shed: 32 })
     assert.deepEqual(await request('probes', { id: 'peer-cursor' }), [1, 3])
+    const ordinary = await request('exercise', { mode: 'ordinary-budget' })
+    assert(ordinary.queuedImmediately <= 32 * MiB, JSON.stringify(ordinary))
+    assert(ordinary.queuedAfterGrace <= 16 * MiB, JSON.stringify(ordinary))
+    assert.equal(ordinary.shed, 4)
+    assert.deepEqual(await request('probes', { id: 'fast-ordinary' }), [1, 2])
+    console.log(JSON.stringify({ mode: 'ordinary-budget', ...ordinary, healthy: 2 }))
     const killed = 'peer-abort'
     const pending = assert.rejects(request('exercise', { mode: 'killed', peer: killed }), /Durable Object/)
     await waitFor(
@@ -218,17 +225,7 @@ async function exerciseFanout() {
         await request('receiver', { id: slow, mode, bucket: 'weur', stall: lossy ? 800 : 1500 })
         await request('receiver', { id: fast, mode, bucket: relayed ? 'weur' : 'wnam' })
         const received = (id) => request('receiver-stats', { id, mode })
-        if (lossy) {
-          assert.deepEqual(await request('regression', { mode }), [1])
-          assert.deepEqual(
-            await waitFor(
-              () => received(fast),
-              (seqs) => seqs.length === 1,
-            ),
-            [1],
-          )
-        }
-        const broadcast = request('regression', lossy ? { mode, rest: true } : { mode })
+        const broadcast = request('regression', { mode })
         void broadcast.catch(() => {})
         const duringStall = await waitFor(
           () => received(fast),
@@ -236,7 +233,7 @@ async function exerciseFanout() {
         )
         checkSequence(duringStall, count)
         if (room) checkSequence(await broadcast, count)
-        if (lossy) checkSequence([1, ...(await broadcast)], count)
+        if (lossy) checkSequence(await broadcast, count)
         assert(await request('stalled', { id: slow }), `${mode}: slow member finished before the healthy burst`)
         const answers = await broadcast
         const slowReceived = await waitFor(
@@ -284,8 +281,10 @@ async function exerciseStalledHops() {
       assert.match(error, /lost to 1\/2 Durable Objects/)
       assert.match(cause, /telefunc:broadcast:weur:0.*queue budget/)
     }
+    const shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
+    assert(shedAfter >= 100 && shedAfter < 1500, `${mode}: shed after ${shedAfter} ms`)
     checkSequence(await healthy(), 38)
-    console.log(JSON.stringify({ mode, healthyDuringStall: 38, callsDuringStall: 35, lost: losses.length }))
+    console.log(JSON.stringify({ mode, healthyDuringStall: 38, callsDuringStall: 35, lost: losses.length, shedAfter }))
   })
   await withWorker(root, 1, async (request) => {
     const mode = 'stalled-authority'
@@ -294,16 +293,54 @@ async function exerciseStalledHops() {
     assert.equal(authority, 37)
     assert.equal(answers.length, 40)
     assert.equal(answers.filter((answer) => typeof answer === 'number').length, 37)
-    for (const { error } of answers.filter((answer) => typeof answer === 'object')) {
+    const losses = answers.filter((answer) => typeof answer === 'object')
+    for (const { error } of losses) {
       assert.match(error, /telefunc:broadcast:authority:stalled-authority.*queue budget/)
     }
-    console.log(JSON.stringify({ mode, callsDuringStall: authority, lost: 40 - authority }))
+    const shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
+    assert(shedAfter >= 150 && shedAfter < 1500, `${mode}: shed after ${shedAfter} ms`)
+    console.log(JSON.stringify({ mode, callsDuringStall: authority, lost: losses.length, shedAfter }))
   })
+}
+
+async function exerciseBursts() {
+  for (const scale of [1, { weur: 2 }]) {
+    await withWorker(root, scale, async (request) => {
+      const bursts =
+        scale === 1
+          ? [
+              ['lossy-25', 25],
+              ['session-38', 38],
+              ['session-10', 10],
+              ['worker-38', 38],
+            ]
+          : [
+              ['lossy-25', 25],
+              ['relay-1-20', 2],
+              ['relay-10-10', 2],
+              ['relay-10-9', 2],
+            ]
+      for (const [mode, count] of bursts) {
+        const id = mode + '-receiver'
+        await request('receiver', { mode, id, bucket: 'weur' })
+        const answers = await request('regression', { mode })
+        const seqs = await waitFor(
+          () => request('receiver-stats', { mode, id }),
+          (frames) => frames.length >= count,
+        )
+        checkSequence(seqs, count)
+        checkSequence(
+          answers.sort((a, b) => a - b),
+          count,
+        )
+        console.log(JSON.stringify({ mode, scale, delivered: seqs.length }))
+      }
+    })
+  }
 }
 
 async function exercisePayloads() {
   await withWorker(root, 1, async (request) => {
-    const MiB = 1024 * 1024
     await request('room')
     for (const [mode, expected] of [
       [
@@ -349,4 +386,5 @@ await exerciseRoom()
 await exerciseRelay()
 await exerciseFanout()
 await exerciseStalledHops()
+await exerciseBursts()
 await exercisePayloads()

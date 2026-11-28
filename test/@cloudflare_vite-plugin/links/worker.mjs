@@ -16,6 +16,18 @@ const roomId = 'video'
 const inc = 'bench-inc'
 const benchmarkKey = { p4: 'broadcast-4k', p64: 'broadcast-64k' }
 const MiB = 1024 * 1024
+const burstSizes = {
+  'relay-1-20': [MiB, 20 * MiB],
+  'relay-10-10': [10 * MiB, 10 * MiB],
+  'relay-10-9': [10 * MiB, 9 * MiB],
+  'lossy-25': Array(25).fill(MiB / 16),
+  'session-38': Array(38).fill(MiB / 2),
+  'session-10': Array(10).fill(2 * MiB),
+  'worker-38': Array(38).fill(MiB / 2),
+  'relay-reliable': Array(38).fill(MiB / 2),
+  'stalled-relay': Array(38).fill(MiB / 2),
+  'stalled-authority': Array(40).fill(MiB / 2),
+}
 const stalled = new Set()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const samples = new Map()
@@ -142,6 +154,21 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     }
     if (mode === 'killed') return send(peer, 1, 1024 * 1024)
     if (mode === 'after') return send(peer, 2, 1024)
+    if (mode === 'ordinary-budget') {
+      const answers = []
+      let queuedImmediately = 0
+      for (let i = 0; i < 5; i++) {
+        answers.push(send('slow-large-ordinary-' + i, 1, 16))
+        answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
+        queuedImmediately = Math.max(queuedImmediately, this.links.queued)
+      }
+      const slow = Promise.allSettled(answers)
+      await Promise.all([send('fast-ordinary', 1, 1024), send('fast-ordinary', 2, 1024)])
+      await delay(100)
+      const queuedAfterGrace = this.links.queued
+      const shed = (await slow).filter(queueBudgetRejection).length
+      return { queuedImmediately, queuedAfterGrace, shed }
+    }
     if (mode === 'large-siblings' || mode === 'large-budget') {
       const first = send(peer, 1, 16)
       const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
@@ -312,7 +339,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       return { elapsed: Date.now() - start, first, last }
     })
   }
-  async regression(mode, rest) {
+  async regression(mode) {
     this.session.broadcast.locate('weur')
     return withCloudflareSession(this.session, async () => {
       if (mode.startsWith('room')) {
@@ -324,6 +351,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           const reusable = new Uint8Array(4096).fill(0xaa)
           const second = commit(reusable)
           reusable.fill(0xbb)
+          structuredClone(reusable.buffer, { transfer: [reusable.buffer] })
           return (await Promise.all([first, second])).map(({ seq }) => seq)
         }
         const payload = new Uint8Array(MiB / 2)
@@ -333,39 +361,38 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         }
         return accepted
       }
-      let publishes
       if (mode === 'large-text') {
-        publishes = [Broadcast.publish(mode, 'x'), Broadcast.publish(mode, 'x'.repeat(8.5 * MiB))]
-      } else if (mode === 'large-binary') {
-        publishes = [
-          Broadcast.publishBinary(mode, new Uint8Array(16).fill(0xaa)),
-          Broadcast.publishBinary(mode, new Uint8Array(17 * MiB).fill(0xaa)),
-        ]
-      } else if (mode === 'relay-reliable' || mode === 'stalled-relay' || mode === 'stalled-authority') {
-        const authority = mode === 'stalled-authority'
-        const payload = new Uint8Array(MiB / 2)
-        publishes = []
-        for (let i = 0; i < (authority ? 40 : 38); i++) {
-          if (i > 0) await delay(authority ? 2 : 10)
-          const publish = Broadcast.publishBinary(mode, payload)
-          void publish.catch(() => {})
-          publishes.push(publish)
-        }
-      } else if (mode === 'direct-lossy') {
-        const payload = new Uint8Array(rest ? MiB / 16 : MiB)
-        publishes = Array.from({ length: rest ? 11 : 1 }, () => Broadcast.publishBinary(mode, payload, { lossy: true }))
-      } else {
-        publishes = Array.from({ length: 12 }, (_, i) =>
-          Broadcast.publishBinary(mode, new Uint8Array(i === 0 ? MiB : MiB / 16)),
+        return (await Promise.all([Broadcast.publish(mode, 'x'), Broadcast.publish(mode, 'x'.repeat(8.5 * MiB))])).map(
+          ({ seq }) => seq,
         )
       }
-      return (await Promise.allSettled(publishes)).map((result) => {
-        if (result.status === 'fulfilled') return result.value.seq
-        return { error: result.reason.message, cause: result.reason.cause?.message }
-      })
+      if (mode === 'large-binary') {
+        return (
+          await Promise.all([
+            Broadcast.publishBinary(mode, new Uint8Array(16).fill(0xaa)),
+            Broadcast.publishBinary(mode, new Uint8Array(17 * MiB).fill(0xaa)),
+          ])
+        ).map(({ seq }) => seq)
+      }
+      return publishBurst(mode)
     })
   }
 }
+async function publishBurst(mode) {
+  const lossy = mode === 'direct-lossy' || mode === 'lossy-25'
+  const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
+  const started = Date.now()
+  return Promise.all(
+    sizes.map(async (bytes) => {
+      try {
+        return (await Broadcast.publishBinary(mode, new Uint8Array(bytes), { lossy })).seq
+      } catch (error) {
+        return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
+      }
+    }),
+  )
+}
+
 function queueBudgetRejection({ status, reason }) {
   return status === 'rejected' && String(reason).includes('queue budget')
 }
@@ -389,7 +416,7 @@ export default {
         return Response.json(duration)
       }
       case '/regression':
-        return Response.json(await ns.getByName(id).regression(mode, url.searchParams.has('rest')))
+        return Response.json(await (mode === 'worker-38' ? publishBurst(mode) : ns.getByName(id).regression(mode)))
       case '/held-calls':
         return Response.json(heldCalls)
       case '/stalled':
