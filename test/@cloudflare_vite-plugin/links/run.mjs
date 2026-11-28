@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { performance } from 'node:perf_hooks'
+
+const require = createRequire(import.meta.url)
+const requireWrangler = createRequire(require.resolve('wrangler'))
+const { Miniflare, convertV4MiniflareOptions } = requireWrangler('miniflare')
+const { build } = requireWrangler('esbuild')
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+
+async function withWorker(source, scale, run) {
+  const telefunc = resolve(source, 'packages/telefunc')
+  const room = resolve(source, 'packages/room/src')
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL('./worker.mjs', import.meta.url))],
+    bundle: true,
+    ignoreAnnotations: true,
+    format: 'esm',
+    platform: 'node',
+    conditions: ['worker'],
+    external: ['cloudflare:*', 'virtual:*', 'vite', 'ts-morph', 'vite-node'],
+    define: { BENCH_SCALE: JSON.stringify(scale), 'globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV': 'true' },
+    alias: {
+      'telefunc/cloudflare': resolve(telefunc, 'serve/cloudflare.ts'),
+      'telefunc/client': resolve(telefunc, 'node/client.ts'),
+      'telefunc/__internal': resolve(telefunc, 'node/server/__internal.ts'),
+      telefunc: resolve(telefunc, 'node/server/index.ts'),
+      'telefunc-source': telefunc,
+      'room-source': room,
+    },
+    write: false,
+  })
+  const runtime = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: [{ type: 'ESModule', path: 'worker.mjs', contents: outputFiles[0].text }],
+      compatibilityDate: '2026-03-29',
+      compatibilityFlags: ['nodejs_compat'],
+      durableObjects: { TelefuncDurableObject: { className: 'TelefuncDurableObject', useSQLite: true } },
+    }),
+  )
+  const request = async (route, params = {}) => {
+    const url = 'http://links.test/' + route + '?' + new URLSearchParams(params)
+    const response = await runtime.dispatchFetch(url, { signal: AbortSignal.timeout(30_000) })
+    const body = await response.text()
+    assert(response.ok, body)
+    return JSON.parse(body)
+  }
+  try {
+    await run(request)
+  } finally {
+    await runtime.dispose()
+  }
+}
+
+async function waitFor(get, matches) {
+  for (let attempts = 0; attempts < 60; attempts++) {
+    const result = await get()
+    if (matches(result)) return result
+    await sleep(25)
+  }
+  throw new Error('The receiver did not advance')
+}
+
+function checkSequence(values, count) {
+  assert.equal(values.length, count)
+  values.forEach((value, index) => assert.equal(value, index + 1))
+}
+
+async function measure(source, label) {
+  const workloads = [
+    ['p4', { count: 10_000, size: 4096, hz: 0 }],
+    ['p64', { count: 1000, size: 65_536, hz: 0 }],
+    ['room', { count: 1000, size: 4096, hz: 1000 }],
+  ]
+  const receivers = [
+    { id: 'receiver-wnam', bucket: 'wnam' },
+    { id: 'receiver-weur', bucket: 'weur' },
+  ]
+  for (const [mode, workload] of workloads) {
+    await withWorker(source, 1, async (request) => {
+      if (mode === 'room') await request('room')
+      for (const receiver of receivers) await request('receiver', { mode, ...receiver })
+      const initial = await request('counters')
+      const rowsBefore = await request('rows', { mode })
+      const start = performance.now()
+      const published = await request('publish', { mode, ...workload })
+      const wall = performance.now() - start
+      for (const { id } of receivers) {
+        const seqs = await waitFor(
+          () => request('receiver-stats', { id, mode }),
+          (got) => got.length >= workload.count,
+        )
+        checkSequence(seqs, workload.count)
+      }
+      const after = await request('counters')
+      const rows = (await request('rows', { mode })) - rowsBefore
+      const counts = Object.fromEntries(Object.keys(initial).map((key) => [key, after[key] - initial[key]]))
+      console.log(JSON.stringify({ label, mode, ...workload, ...published, wall, rows, ...counts }))
+      if (label === 'baseline') return
+      assert.equal(counts.unary, 0)
+      assert.equal(counts.opens, 3)
+      assert.equal(counts.forwards, 0)
+      assert.equal(rows, 1)
+      await waitFor(
+        () => request('counters'),
+        (got) => got.disposed >= after.disposed + 3,
+      )
+      const second = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
+      assert.equal(second.last, workload.count + 1)
+      const reopened = await request('counters')
+      assert.equal(reopened.opens - after.opens, 3)
+      await waitFor(
+        () => request('counters'),
+        (got) => got.disposed >= reopened.disposed + 3,
+      )
+      await request('abort', { id: 'authority', mode })
+      const restarted = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
+      assert.equal(restarted.last, 65_537)
+    })
+  }
+}
+
+async function exerciseLinks() {
+  await withWorker(root, 1, async (request) => {
+    const peer = 'peer-slots'
+    assert.deepEqual(await request('exercise', { mode: 'slots', peer }), [0, 0, null, 0, 0])
+    assert.deepEqual(await request('probes', { id: peer }), [1, 2, 4, 5])
+    const before = await request('counters')
+    assert.equal(await request('exercise', { mode: 'budget', peer: 'peer-budget' }), 32)
+    assert.deepEqual(await request('probes', { id: 'peer-sibling' }), [1, 2])
+    const after = await request('counters')
+    assert.equal(after.opens - before.opens, 2)
+    const killed = 'peer-abort'
+    const pending = assert.rejects(request('exercise', { mode: 'killed', peer: killed }), /Durable Object/)
+    await waitFor(
+      () => request('probes', { id: killed }),
+      (seqs) => seqs.length === 1,
+    )
+    await request('abort', { id: killed })
+    await pending
+    assert.equal(await request('exercise', { mode: 'after', peer: killed }), 0)
+    assert.deepEqual(await request('probes', { id: killed }), [1, 2])
+    console.log('Link replacement, sibling isolation, and abort recovery passed')
+  })
+}
+
+async function exerciseRoom() {
+  await withWorker(root, 1, async (request) => {
+    const mode = 'room'
+    await request('room')
+    await request('receiver', { mode, id: 'room-receiver', bucket: 'weur' })
+    assert.deepEqual(await request('lease-expiry', { mode }), [1, 0])
+    assert.deepEqual(await request('released-route'), [0, 1])
+    assert.equal(await request('release-retries'), 1)
+    const alarm = await request('join-for-alarm', { id: 'handoff' })
+    assert(alarm > 10_000, `Unexpected post-handoff alarm in ${alarm} ms`)
+    await request('pause-room')
+    const burst = await request('publish', { mode, count: 12, size: 1024 * 1024, hz: 0 })
+    assert.equal(burst.last, 12)
+    const delivered = await waitFor(
+      () => request('receiver-stats', { mode, id: 'room-receiver' }),
+      (seqs) => seqs.at(-1) === 12,
+    )
+    assert.deepEqual(delivered, [1, 12])
+    const before = await request('rows', { mode })
+    await request('publish', { mode, count: 1000, size: 4096, hz: 1000 })
+    const rows = (await request('rows', { mode })) - before
+    assert.equal(rows, 0)
+    await sleep(1250)
+    const closed = await request('counters')
+    await request('exercise', { mode: 'renew' })
+    const renewed = await request('counters')
+    assert.equal(renewed.opens, closed.opens)
+    assert.equal(renewed.unary, closed.unary + 1)
+    console.log(JSON.stringify({ roomCoalesced: delivered, steadyRows: rows, postHandoffAlarm: alarm }))
+  })
+}
+
+async function exerciseRelay() {
+  await withWorker(root, { weur: 2, wnam: 1 }, async (request) => {
+    const mode = 'p4'
+    await request('receiver', { mode, id: 'relay-weur', bucket: 'weur' })
+    await request('receiver', { mode, id: 'direct-wnam', bucket: 'wnam' })
+    await request('publish', { mode, count: 1000, size: 4096, hz: 0 })
+    const { opens, forwards } = await request('counters')
+    assert.equal(opens, 4)
+    assert.equal(forwards, 1000)
+    checkSequence(await request('receiver-stats', { mode, id: 'relay-weur' }), 1000)
+    checkSequence(await request('receiver-stats', { mode, id: 'direct-wnam' }), 1000)
+    console.log('The weur relay and direct wnam links delivered 1,000 frames in order')
+  })
+}
+
+const [flag, baseline] = process.argv.slice(2)
+if (flag === '--baseline' && baseline !== undefined) await measure(resolve(baseline), 'baseline')
+await measure(root, 'head')
+await exerciseLinks()
+await exerciseRoom()
+await exerciseRelay()
