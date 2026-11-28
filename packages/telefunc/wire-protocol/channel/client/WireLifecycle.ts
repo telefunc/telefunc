@@ -761,6 +761,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
       { sessionId, pingInterval: this.liveness.pingInterval, attempt: this.exchange.nextAttempt() },
       {
         reconcileSettled: (signal) => this.exchange.reconcileSettled(signal),
+        beforeBarrier: () => this.sendQueue.onWireDisconnected(),
         barrier: (session) => this.exchange.buildBarrierFrame(session),
         adopt: (target) => this.adoptTransport(target),
       },
@@ -1080,31 +1081,13 @@ function attemptAllowance(answeredMs: number): number {
 
 // ── Transport registry ──
 
-/** Move frames out of the headroom queue as soon as the upgrade pauses sends. */
-class HandoffSseTransport extends SseTransport {
-  constructor(
-    options: ConstructorParameters<typeof SseTransport>[0],
-    private readonly sendQueue: SendQueue,
-  ) {
-    super(options)
-  }
-
-  override emitBarrier(...args: Parameters<SseTransport['emitBarrier']>) {
-    this.sendQueue.onWireDisconnected()
-    return super.emitBarrier(...args)
-  }
-}
-
 const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
   (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
   [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
   [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
-    new HandoffSseTransport(
-      { telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner },
-      owner.sendQueue,
-    ),
+    new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
 }
 
 /** Convert a wire error code into the channel close error. */

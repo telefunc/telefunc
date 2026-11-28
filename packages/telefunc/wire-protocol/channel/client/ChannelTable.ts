@@ -7,97 +7,35 @@ import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import type { SequencedFrame } from '../../wire/frame.js'
 
-type Attachment = 'pending' | 'awaited'
-
-type ChannelState = { tag: 'pending'; attachment: Attachment } | { tag: 'open' } | ClosedState
-
-type ClosedPhase =
-  | { tag: 'initial'; attachment: Attachment; delivery: 'pending' | 'ended' }
-  | { tag: 'attached'; delivery: 'pending' | 'delivered'; ping: 'unsent' | 'sent' }
-
-/** A closed channel stays registered until the server confirms its frames or forgets the channel. */
-class ClosedState {
-  readonly tag = 'closed'
-  private phase: ClosedPhase
-
-  constructor(previous: Exclude<ChannelState, ClosedState>) {
-    this.phase =
-      previous.tag === 'pending'
-        ? { tag: 'initial', attachment: previous.attachment, delivery: 'pending' }
-        : { tag: 'attached', delivery: 'pending', ping: 'unsent' }
-  }
-
-  get initial(): boolean {
-    return this.phase.tag === 'initial'
-  }
-
-  get delivered(): boolean {
-    return this.phase.delivery !== 'pending'
-  }
-
-  get reported(): boolean {
-    return this.phase.tag === 'attached' && this.phase.ping === 'sent'
-  }
-
-  get awaited(): boolean {
-    return this.phase.tag === 'initial' && this.phase.attachment === 'awaited'
-  }
-
-  set awaited(awaited: boolean) {
-    if (this.phase.tag === 'initial') this.phase.attachment = awaited ? 'awaited' : 'pending'
-    else assert(!awaited)
-  }
-
-  confirmDelivery(complete: boolean): void {
-    const { phase } = this
-    if (phase.tag === 'initial') {
-      this.phase = {
-        tag: 'attached',
-        delivery: complete || phase.delivery === 'ended' ? 'delivered' : 'pending',
-        ping: 'unsent',
-      }
-    } else if (complete) {
-      phase.delivery = 'delivered'
+/** `closed`: unregistered, and kept till released, as the RECONCILE releasing it, or a new wire's leaving it out, ends
+ *  it on the server. */
+type ChannelState =
+  | { tag: 'pending' }
+  | { tag: 'open' }
+  | {
+      tag: 'closed'
+      initial: boolean
+      /** The server has all the page sent on it, or ended it. */
+      delivered: boolean
+      /** A PING named it. */
+      reported: boolean
     }
-  }
 
-  endDelivery(): void {
-    if (this.phase.tag === 'initial') this.phase.delivery = 'ended'
-    else this.phase.delivery = 'delivered'
-  }
+type ClosedState = Extract<ChannelState, { tag: 'closed' }>
 
-  report(): void {
-    assert(this.phase.tag === 'attached')
-    this.phase.ping = 'sent'
-  }
-}
-
-/** A channel the connection carries, indexed by its wire index and, while active, by its channel. */
-class ChannelRecord {
-  state: ChannelState = { tag: 'pending', attachment: 'pending' }
-  /** The newest sequence number received from the server. */
-  lastSeq = 0
-  /** The wire and highest sequence number of the most recent refused request. */
-  refused: { wire: number; throughSeq: number } | null = null
-
-  constructor(
-    readonly ix: number,
-    readonly channel: MuxChannel,
-    readonly replay: ReplayBuffer,
-  ) {}
-
-  /** The server omitted this initial channel from RECONCILED and still owes an ATTACH_RESULT. */
-  get awaited(): boolean {
-    const { state } = this
-    return state.tag === 'closed' ? state.awaited : state.tag === 'pending' && state.attachment === 'awaited'
-  }
-
-  set awaited(awaited: boolean) {
-    const { state } = this
-    if (state.tag === 'closed') state.awaited = awaited
-    else if (state.tag === 'pending') state.attachment = awaited ? 'awaited' : 'pending'
-    else assert(!awaited)
-  }
+/** A channel the connection carries, at its wire index. */
+type ChannelRecord = {
+  readonly ix: number
+  readonly channel: MuxChannel
+  state: ChannelState
+  /** What the page sent on it, till the server has it. */
+  readonly replay: ReplayBuffer
+  /** The newest seq the server sent on it. */
+  lastSeq: number
+  /** An initial channel a RECONCILED left out, till its ATTACH_RESULT: what it queues waits, so its replay goes first. */
+  awaited: boolean
+  /** The last time a request carrying what it sent was refused: on `wire`, through `throughSeq`. */
+  refused: { wire: number; throughSeq: number } | null
 }
 
 /** The channels a page's connection carries, one record per wire index. */
@@ -199,7 +137,15 @@ class ChannelTable {
   // ── Per-channel state transitions: every write of a `record.state`, or of its fields, goes through these. ──
 
   add(ix: number, channel: MuxChannel, replay: ReplayBuffer): ChannelRecord {
-    const record = new ChannelRecord(ix, channel, replay)
+    const record: ChannelRecord = {
+      ix,
+      channel,
+      state: { tag: 'pending' },
+      replay,
+      lastSeq: 0,
+      awaited: false,
+      refused: null,
+    }
     this.records.set(ix, record)
     this.byChannel.set(channel, record)
     this.undeclared.add(record)
@@ -214,25 +160,26 @@ class ChannelTable {
   close(record: ChannelRecord): void {
     assert(record.state.tag !== 'closed')
     this.byChannel.delete(record.channel)
-    record.state = new ClosedState(record.state)
+    record.state = { tag: 'closed', initial: record.state.tag === 'pending', delivered: false, reported: false }
     this.closed.add(record)
   }
 
   /** A closed channel the server attached has what the page sent on it through `lastSeq`. */
   serverHas({ replay }: ChannelRecord, state: ClosedState, lastSeq: number): void {
+    state.initial = false
     replay.acknowledge(lastSeq)
-    state.confirmDelivery(lastSeq >= replay.seq)
+    if (lastSeq >= replay.seq) state.delivered = true
   }
 
   /** The server ended the closed channel: none of what the page sent on it goes again. */
   serverEnded({ replay }: ChannelRecord, state: ClosedState): void {
-    state.endDelivery()
+    state.delivered = true
     replay.dispose()
   }
 
   /** A PING named the closed channel. */
   reported(state: ClosedState): void {
-    state.report()
+    state.reported = true
   }
 
   /** Drops all the channel holds, its ATTACH_RESULT wait too. */

@@ -66,6 +66,8 @@ type BarrierEmission = 'emitted' | 'not-emitted'
 type AttemptHooks = {
   /** Settles once the RECONCILE in flight has its RECONCILED, which may name a channel the barrier lists. */
   reconcileSettled: (signal: AbortSignal) => Promise<void>
+  /** Runs once the old wire stops taking sends to emit the barrier. */
+  beforeBarrier: () => void
   /** The barrier's frame, built as the old wire sends it. */
   barrier: (session: ProbeSession) => OutboundFrame
   /** `to` becomes the connection's transport. */
@@ -342,6 +344,7 @@ class Upgrade implements ProbeOwner {
         bufferedFrames: 0,
         deferredOmitted: [],
       }
+      hooks.beforeBarrier()
       const emission = await from.emitBarrier(() => hooks.barrier(ready.session), attempt.signal)
       if (emission === 'not-emitted') return { tag: 'not-emitted' }
       if (attempt.signal.aborted) return { tag: 'stranded' }

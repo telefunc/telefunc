@@ -180,108 +180,112 @@ async function reviveResponse(
  *  the wait only counts while nothing is being read, so a slow network doesn't count. */
 const STALL_WARNING_MS = 5_000
 
-type ChunkBuffer = { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }
-type ChunkWaiter = { resolve: (chunk: Uint8Array<ArrayBuffer> | null) => void; reject: (err: unknown) => void }
-type ConsumerStatus =
-  | { kind: 'waiting'; waiter: ChunkWaiter }
-  | { kind: 'buffered'; buffer: ChunkBuffer }
-  | { kind: 'done'; buffer?: ChunkBuffer }
-  | { kind: 'cancelled' }
-
-type PausedPump = { kind: 'paused'; index: number; timer?: ReturnType<typeof setTimeout> }
-type PumpState =
-  | { kind: 'idle' }
-  | { kind: 'reading' }
-  | PausedPump
-  | { kind: 'ended' }
-  | { kind: 'failed'; error: unknown }
-
-const IDLE_PUMP = { kind: 'idle' } as const
-const READING_PUMP = { kind: 'reading' } as const
-const DONE_CONSUMER = { kind: 'done' } as const
-const CANCELLED_CONSUMER = { kind: 'cancelled' } as const
-
-/** Demultiplexes one HTTP body. A full unread buffer pauses the pump once the caller has received its values. */
+/** Demultiplexes indexed frames from a single HTTP stream to multiple consumers.
+ *
+ *  Best-effort backpressure: stops reading when an idle consumer's buffer hits
+ *  MAX_BUFFER_BYTES_PER_INDEX, resumes once that consumer drains or cancels. Active consumers (registered as
+ *  waiters) receive frames via direct dispatch — zero buffering, zero delay.
+ *
+ *  Note: an index's buffer may briefly exceed MAX_BUFFER_BYTES_PER_INDEX. This happens when
+ *  its consumer's read of one chunk restarts the read loop, and the next frame on the wire
+ *  is for that same index. Each restart adds at most 1 frame of overshoot.
+ *  This is the unavoidable cost of multiplexing over a single stream — we can't
+ *  peek at the next frame's index without reading it.
+ *
+ *  Cancellation follows .tee() semantics: cancelling one consumer marks its index
+ *  as cancelled and drops future frames for it. Other consumers continue normally.
+ *  The upstream reader is cancelled once every consumer is terminal and at least one cancelled. */
 class FrameDemuxer {
-  private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024
-  private readonly consumers = new Map<number, ConsumerStatus>()
-  private pumpState: PumpState = IDLE_PUMP
-  private waitingCount = 0
-  private terminalCount = 0
+  private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024 // 1 MB
+  private streamReader: InlineStreamReader
+  private telefunctionName: string
+  private pending = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
+  private indexWaiters = new Map<
+    number,
+    { resolve: (v: Uint8Array<ArrayBuffer> | null) => void; reject: (e: unknown) => void }
+  >()
+  private reading = false
+  /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
+  private pausedByIndex: number | null = null
+  private ended = false
+  private streamError: unknown = null
+  private cancelledIndices = new Set<number>()
+  private doneIndices = new Set<number>()
   private totalConsumers = 0
-  /** Before the caller receives its streams, it cannot drain one to make room for a file it is waiting for. */
+  /** Until the page has what the call returned, it can't read a stream to make way for a file the call waits for. */
   private canStopReading = false
-  private warnedAboutStall = false
+  /** The stall warning's timer, while reading stopped with a consumer waiting; `'warned'` once it warned. */
+  private stallWarning: ReturnType<typeof setTimeout> | 'warned' | undefined
 
-  constructor(
-    private readonly streamReader: InlineStreamReader,
-    private readonly telefunctionName: string,
-  ) {}
+  constructor(streamReader: InlineStreamReader, telefunctionName: string) {
+    this.streamReader = streamReader
+    this.telefunctionName = telefunctionName
+  }
 
   valuesHandedOut(): void {
     this.canStopReading = true
   }
 
-  /** Drops one consumer's frames and resumes the pump if its buffer blocked the others. */
+  /** Cancel the given index. Follows .tee() semantics:
+   *  drops its buffered/future frames, resolves any pending waiter with null. */
   cancelIndex(index: number): void {
-    const consumer = this.consumers.get(index)
-    if (consumer?.kind === 'cancelled') return
-    if (consumer?.kind === 'done') {
-      this.consumers.set(index, DONE_CONSUMER)
-      return
-    }
-    this.consumers.set(index, CANCELLED_CONSUMER)
-    this.terminalCount++
-    if (consumer?.kind === 'waiting') {
-      this.waitingCount--
-      consumer.waiter.resolve(null)
-      if (this.waitingCount === 0) this.clearStallTimer()
+    if (this.cancelledIndices.has(index)) return
+    // Drop buffered frames for this index. A finished one isn't counted as cancelled too: counted twice, it would cancel
+    // the body under a stream still being read.
+    this.pending.delete(index)
+    if (this.doneIndices.has(index)) return
+    this.cancelledIndices.add(index)
+    // Resolve any pending waiter with null (stream ended for this consumer)
+    const waiter = this.indexWaiters.get(index)
+    if (waiter) {
+      this.indexWaiters.delete(index)
+      waiter.resolve(null)
+      // With no one left waiting, no warning is due.
+      if (this.indexWaiters.size === 0) this.clearStallTimer()
     }
     this.cancelUpstreamIfAllTerminal()
+    // Reading may have stopped on this index's buffer, with another consumer waiting behind it.
     this.resumeIfUnblocked(index)
-    void this.ensureReading()
+    this.ensureReading()
   }
 
   private cancelUpstreamIfAllTerminal(): void {
-    if (this.terminalCount < this.totalConsumers) return
-    for (const consumer of this.consumers.values()) {
-      if (consumer.kind !== 'cancelled') continue
+    if (this.cancelledIndices.size > 0 && this.cancelledIndices.size + this.doneIndices.size >= this.totalConsumers) {
       this.streamReader.cancel()
-      return
     }
   }
 
   async readNextChunkForIndex(index: number): Promise<Uint8Array<ArrayBuffer> | null> {
-    const consumer = this.consumers.get(index)
-    if (consumer?.kind === 'cancelled') return null
-    const { pumpState } = this
-    if (pumpState.kind === 'failed') throw pumpState.error
+    if (this.cancelledIndices.has(index)) return null
+    if (this.streamError) throw this.streamError
 
-    if (consumer?.kind === 'buffered' || consumer?.kind === 'done') {
-      const { buffer } = consumer
-      const chunk = buffer?.frames.shift()
-      if (buffer && chunk) {
-        buffer.bytes -= chunk.byteLength
-        this.resumeIfUnblocked(index)
-        void this.ensureReading()
-        return chunk
-      }
-      if (consumer.kind === 'done') return null
+    const pending = this.pending.get(index)
+    const buffered = pending?.frames.shift()
+    if (pending && buffered) {
+      pending.bytes -= buffered.byteLength
+      this.resumeIfUnblocked(index)
+      this.ensureReading()
+      return buffered
     }
-    if (pumpState.kind === 'ended') return null
+    if (this.doneIndices.has(index)) return null
+    if (this.ended) return null
 
-    return new Promise<Uint8Array<ArrayBuffer> | null>((resolve, reject) => {
-      if (consumer?.kind !== 'waiting') this.waitingCount++
-      this.consumers.set(index, { kind: 'waiting', waiter: { resolve, reject } })
-      void this.ensureReading()
+    let resolve: (v: Uint8Array<ArrayBuffer> | null) => void
+    let reject: (e: unknown) => void
+    const promise = new Promise<Uint8Array<ArrayBuffer> | null>((res, rej) => {
+      resolve = res
+      reject = rej
     })
+    this.indexWaiters.set(index, { resolve: resolve!, reject: reject! })
+    this.ensureReading()
+    return promise
   }
 
   create(index: number): StreamSource {
     this.totalConsumers++
     const readNextChunk = () => this.readNextChunkForIndex(index)
     const cancel = () => this.cancelIndex(index)
-    const isCancelled = () => this.consumers.get(index)?.kind === 'cancelled'
+    const isCancelled = () => this.cancelledIndices.has(index)
     const readOwnedChunk = async () => {
       const chunk = await readNextChunk()
       return chunk && ownIndexedPayload(chunk)
@@ -292,119 +296,108 @@ class FrameDemuxer {
       stream: (opts) =>
         createReadableChunkStream({ readNextChunk: readOwnedChunk, cancel, isCancelled, readOptions: opts }),
       cancel,
-      // A paused pump cannot see the HTTP body reader's cancellation.
+      // Inline streams abort via HTTP body reader cancellation, which reading that has stopped doesn't see.
       abort: (abortError) => this.failWaiters(abortError),
     }
   }
 
-  private async ensureReading(): Promise<void> {
-    const { pumpState } = this
-    if (pumpState.kind === 'paused') {
-      this.warnIfStillStalledLater(pumpState)
+  private async ensureReading() {
+    if (this.reading) return
+    // Reading may have stopped while no consumer waited, so no warning is on its way for this one.
+    if (this.pausedByIndex !== null) {
+      if (this.stallWarning === undefined) this.warnIfStillStalledLater()
       return
     }
-    if (pumpState.kind !== 'idle' || this.waitingCount === 0) return
-    this.pumpState = READING_PUMP
+    this.reading = true
+    this.clearStallTimer()
     try {
-      while (this.waitingCount > 0) {
+      while (this.indexWaiters.size > 0) {
         const frame = await this.streamReader.readNextFrame()
-        if (this.pumpState !== READING_PUMP) return
-        if (frame === null) {
-          this.pumpState = { kind: 'ended' }
-          this.settleWaiters(({ resolve }) => resolve(null))
-          return
-        }
-        if (this.dispatch(frame.index, frame.payload)) {
-          const paused: PausedPump = { kind: 'paused', index: frame.index }
-          this.pumpState = paused
-          this.warnIfStillStalledLater(paused)
-          return
-        }
+        if (frame === null) return this.endAll()
+        if (this.dispatch(frame.index, frame.payload)) return this.warnIfStillStalledLater()
       }
     } catch (err) {
       this.failWaiters(err)
     } finally {
-      if (this.pumpState === READING_PUMP) this.pumpState = IDLE_PUMP
+      this.reading = false
     }
   }
 
-  /** Returns whether the dispatched frame filled a buffer and stopped the pump. */
+  /** The response ended: every waiting index ends too. */
+  private endAll(): void {
+    this.ended = true
+    for (const [, w] of this.indexWaiters) w.resolve(null)
+    this.indexWaiters.clear()
+  }
+
+  /** Hands a frame to its index's waiter or buffer; returns whether reading stops till that index's consumer drains. */
   private dispatch(index: number, payload: Uint8Array<ArrayBuffer>): boolean {
-    const consumer = this.consumers.get(index)
-    if (consumer?.kind === 'cancelled') return false
-    const buffer = consumer?.kind === 'buffered' || consumer?.kind === 'done' ? consumer.buffer : undefined
+    // Drop frames for cancelled indices
+    if (this.cancelledIndices.has(index)) return false
+    const waiter = this.indexWaiters.get(index)
+    // Empty payload = per-index "done" signal
     if (payload.length === 0) {
-      if (consumer?.kind !== 'done') {
-        this.consumers.set(index, buffer ? { kind: 'done', buffer } : DONE_CONSUMER)
-        this.terminalCount++
-      }
+      this.doneIndices.add(index)
       this.cancelUpstreamIfAllTerminal()
-      if (consumer?.kind === 'waiting') {
-        this.waitingCount--
-        consumer.waiter.resolve(null)
+      if (waiter) {
+        this.indexWaiters.delete(index)
+        waiter.resolve(null)
       }
       return false
     }
-    if (consumer?.kind === 'waiting') {
-      this.consumers.delete(index)
-      this.waitingCount--
-      consumer.waiter.resolve(payload)
+    // Direct dispatch — no buffering, no delay
+    if (waiter) {
+      this.indexWaiters.delete(index)
+      waiter.resolve(payload)
       return false
     }
-    const buffered = buffer ?? { frames: new Fifo<Uint8Array<ArrayBuffer>>(), bytes: 0 }
-    if (!buffer) this.consumers.set(index, { kind: consumer?.kind === 'done' ? 'done' : 'buffered', buffer: buffered })
-    buffered.frames.push(payload)
-    buffered.bytes += payload.byteLength
-    return this.canStopReading && buffered.bytes >= FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX
+    // No consumer waiting — buffer it
+    let pending = this.pending.get(index)
+    if (!pending) this.pending.set(index, (pending = { frames: new Fifo(), bytes: 0 }))
+    pending.frames.push(payload)
+    pending.bytes += payload.byteLength
+    // Per-index backpressure: stop reading when this index's buffer exceeds 1 MB.
+    if (!this.canStopReading || pending.bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX) return false
+    this.pausedByIndex = index
+    return true
   }
 
-  /** Keep the pump paused if an unfinished consumer still has a full buffer. */
+  /** Lifts the pause once its index drained below the cap, unless an unfinished index's buffer is still full. */
   private resumeIfUnblocked(index: number): void {
-    const { pumpState } = this
-    if (pumpState.kind !== 'paused' || pumpState.index !== index) return
-    for (const [other, consumer] of this.consumers) {
-      if (consumer.kind !== 'buffered' || consumer.buffer.bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX) continue
-      pumpState.index = other
+    if (this.pausedByIndex !== index) return
+    this.pausedByIndex = null
+    for (const [other, { bytes }] of this.pending) {
+      if (bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX || this.doneIndices.has(other)) continue
+      this.pausedByIndex = other
       return
     }
+  }
+
+  private failWaiters(err: unknown): void {
     this.clearStallTimer()
-    this.pumpState = IDLE_PUMP
+    this.streamError ??= err
+    for (const [, w] of this.indexWaiters) w.reject(err)
+    this.indexWaiters.clear()
   }
 
-  private failWaiters(error: unknown): void {
-    this.clearStallTimer()
-    if (this.pumpState.kind !== 'failed') this.pumpState = { kind: 'failed', error }
-    this.settleWaiters(({ reject }) => reject(error))
-  }
-
-  private settleWaiters(settle: (waiter: ChunkWaiter) => void): void {
-    for (const [index, consumer] of this.consumers) {
-      if (consumer.kind !== 'waiting') continue
-      this.consumers.delete(index)
-      settle(consumer.waiter)
-    }
-    this.waitingCount = 0
-  }
-
-  private warnIfStillStalledLater(pump: PausedPump): void {
-    if (this.warnedAboutStall || pump.timer !== undefined || this.waitingCount === 0) return
-    pump.timer = unrefTimer(
-      setTimeout(() => {
-        pump.timer = undefined
-        this.warnedAboutStall = true
-        assertWarning(
-          false,
-          `Reading what ${this.telefunctionName}() returned is waiting for a stream of it with 1 MiB unread: read all of the streams a call returned concurrently, or cancel the ones you don't want.`,
-          { onlyOnce: false },
-        )
-      }, STALL_WARNING_MS),
-    )
+  /** Reading stopped with a consumer waiting: the next read restarts it, which clears this. */
+  private warnIfStillStalledLater(): void {
+    if (this.stallWarning === 'warned' || this.indexWaiters.size === 0) return
+    this.stallWarning = unrefTimer(setTimeout(() => this.warnStalled(), STALL_WARNING_MS))
   }
 
   private clearStallTimer(): void {
-    const { pumpState } = this
-    if (pumpState.kind !== 'paused') return
-    clearTimeout(pumpState.timer)
-    pumpState.timer = undefined
+    if (this.stallWarning === 'warned') return
+    clearTimeout(this.stallWarning)
+    this.stallWarning = undefined
+  }
+
+  private warnStalled(): void {
+    this.stallWarning = 'warned'
+    assertWarning(
+      false,
+      `Reading what ${this.telefunctionName}() returned is waiting for a stream of it with 1 MiB unread: read all of the streams a call returned concurrently, or cancel the ones you don't want.`,
+      { onlyOnce: false },
+    )
   }
 }
