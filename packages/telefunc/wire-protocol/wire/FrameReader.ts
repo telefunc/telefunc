@@ -2,6 +2,7 @@ export { FrameReader, OversizeFrameError, ReadableChunks, StreamTruncatedError }
 export type { ChunkSource }
 
 import type { Readable } from 'node:stream'
+import { markErrorClass } from '../../shared/markErrorClass.js'
 import { assert } from '../../utils/assert.js'
 import { concatAll, decodeU32 } from './envelope.js'
 import { releaseOrCancel } from '../../workarounds/workerdReaderReleaseLock.js'
@@ -27,6 +28,8 @@ class OversizeFrameError extends Error {
   }
 }
 
+markErrorClass(OversizeFrameError, 'OversizeFrameError')
+
 /** Who stopped the request body short: its client, which left (also where a read failed and nothing says why, which a
  *  Web runtime's body does as its client leaves); the body itself, which ended mid-frame; or the server, which answered
  *  or let it go before reading it to its end. */
@@ -47,6 +50,8 @@ class StreamTruncatedError extends Error {
     this.by = by
   }
 }
+
+markErrorClass(StreamTruncatedError, 'StreamTruncatedError')
 
 /** Reads length-prefixed frames from a Web or Node request body. */
 class FrameReader {

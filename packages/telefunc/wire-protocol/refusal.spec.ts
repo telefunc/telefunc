@@ -3,6 +3,8 @@
 
 import { expect, test } from 'vitest'
 import { END_CAUSE, type RefusalCause } from './channel/endCause.js'
+import { config } from '../node/server/serverConfig.js'
+import { upgradeRefusal } from './channel/server/upgradeOrigin.js'
 import { endOfWire, readAnswer } from './channel/client/readAnswer.js'
 import { REFUSAL_MEDIA_TYPE, frameRefusal, refusalContentType, wireEnd } from './refusal.js'
 
@@ -77,3 +79,27 @@ test.each([
     expect(answerOf(contentType).tag).toBe('route')
   },
 )
+
+test.each([
+  ['https://example.com', undefined, undefined],
+  ['http://example.com', undefined, 403],
+  ['http://example.com', 'http', undefined],
+  ['http://example.com', 'https', 403],
+  ['https://site.example.com', undefined, undefined],
+  ['https://deep.site.example.com', undefined, 403],
+  ['null', undefined, 403],
+])('checks the origin %s of a TLS upgrade (forwarded scheme %s)', (origin, forwarded, expected) => {
+  try {
+    config.channel = { allowedOrigins: ['https://*.example.com'] }
+    const headers = new Headers({ origin })
+    if (forwarded !== undefined) headers.set('x-forwarded-proto', forwarded)
+    const request = new Request('https://example.com/_telefunc', { headers })
+    expect(upgradeRefusal(request, 'example.com')?.status).toBe(expected)
+    if (origin === 'https://example.com') {
+      headers.set('sec-fetch-site', 'cross-site')
+      expect(upgradeRefusal(new Request(request.url, { headers }), 'example.com')?.status).toBe(403)
+    }
+  } finally {
+    config.channel = {}
+  }
+})

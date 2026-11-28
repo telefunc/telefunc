@@ -94,19 +94,23 @@ class CloudflareBucketPublishBuffer {
     this.maxBytes = maxBytes
   }
 
-  push(entry: BufferedPublish): void {
-    if (this.admit(entry.bytes, entry.pending)) this.append(entry)
-  }
-
-  /** Holds a copy of `data` for `send`, made only once the buffer admits it. */
-  pushCopy(
-    data: Uint8Array,
-    send: (data: Uint8Array) => Promise<BroadcastPublishResult>,
-    pending: PendingBucketPublish,
-  ): void {
-    if (!this.admit(data.byteLength, pending)) return
-    const copy = new Uint8Array(data)
-    this.append({ send: () => send(copy), bytes: copy.byteLength, pending })
+  /** A caller can reuse a binary buffer after publishing, so copy it once admitted. */
+  push(
+    data: string | Uint8Array,
+    send: (data: string | Uint8Array) => Promise<BroadcastPublishResult>,
+  ): Promise<BroadcastPublishResult> {
+    let bytes: number
+    if (typeof data === 'string') bytes = utf8ByteLength(data)
+    else bytes = data.byteLength
+    return new Promise((resolve, reject) => {
+      const pending = { resolve, reject }
+      if (!this.admit(bytes, pending)) return
+      let held = data
+      if (typeof data !== 'string') held = new Uint8Array(data)
+      this.entries.push({ send: () => send(held), bytes, pending })
+      this.totalBytes += bytes
+      this.evict()
+    })
   }
 
   get flushing(): boolean {
@@ -147,12 +151,6 @@ class CloudflareBucketPublishBuffer {
     return false
   }
 
-  private append(entry: BufferedPublish): void {
-    this.entries.push(entry)
-    this.totalBytes += entry.bytes
-    this.evict()
-  }
-
   private evict(): void {
     while (this.totalBytes > this.maxBytes) {
       const entry = this.entries.shift()
@@ -166,7 +164,7 @@ class CloudflareBucketPublishBuffer {
 }
 
 class MemberBucketState {
-  readonly pendingPublishes: CloudflareBucketPublishBuffer
+  readonly pendingPublishes = new CloudflareBucketPublishBuffer(PUBLISH_HOLD_BYTES)
   /** Presences being written: publishes from here wait for them, so their own subscribers get them. */
   setupsInFlight = 0
   /** Each Durable Object with subscribers on the key here, with how many: each has a presence of its own. */
@@ -174,44 +172,11 @@ class MemberBucketState {
   /** Each owner's presence KV hasn't written, by owner: being written, its subscribers are in effect once it is; refused,
    *  they never are, nor any it gets until a refresh writes it or it has none left. */
   readonly unwritten = new Map<string, Outcome>()
-  refreshTimer: ReturnType<typeof setInterval> | null = null
-  /** A stub can only be used by the Durable Object that got it, and this state is the isolate's, so it holds none. */
-  private readonly authority: () => TelefuncBroadcastStub
-  private readonly key: string
-  private readonly locationBucket: LocationBucket
-
-  constructor(key: string, locationBucket: LocationBucket, authority: () => TelefuncBroadcastStub) {
-    this.key = key
-    this.locationBucket = locationBucket
-    this.authority = authority
-    this.pendingPublishes = new CloudflareBucketPublishBuffer(PUBLISH_HOLD_BYTES)
-  }
-
-  publish(serialized: string): Promise<BroadcastPublishResult> {
-    return unwrapRpcResult(
-      this.authority().telefuncBroadcastPublish({
-        key: this.key,
-        locationBucket: this.locationBucket,
-        serialized,
-      }),
-    )
-  }
-
-  publishBinary(data: Uint8Array): Promise<BroadcastPublishResult> {
-    return unwrapRpcResult(
-      this.authority().telefuncBroadcastPublish({
-        key: this.key,
-        locationBucket: this.locationBucket,
-        binaryData: data,
-      }),
-    )
-  }
+  readonly refreshTimers = new Map<string, ReturnType<typeof setInterval>>()
 
   stopRefresh(): void {
-    if (this.refreshTimer) {
-      clearInterval(this.refreshTimer)
-      this.refreshTimer = null
-    }
+    for (const timer of this.refreshTimers.values()) clearInterval(timer)
+    this.refreshTimers.clear()
   }
 }
 
@@ -259,10 +224,10 @@ class CloudflareBroadcastAuthorityState {
     if (cachedBucket) return cachedBucket
 
     const storageKey = `broadcast:${key}:authority-bucket`
-    const authorityBucket = (await this.state.storage.get<LocationBucket>(storageKey)) ?? preferredBucket
-
+    const stored = await this.state.storage.get<LocationBucket>(storageKey)
+    const authorityBucket = stored ?? preferredBucket
+    if (stored === undefined) await this.state.storage.put(storageKey, authorityBucket)
     this.authorityBucketCache.set(key, authorityBucket)
-    await this.state.storage.put(storageKey, authorityBucket)
     return authorityBucket
   }
 }
@@ -489,7 +454,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     onMessage: OnMessage,
     wireRequest: Request | undefined,
   ): Listening {
-    const locationBucket = this.requireLocationBucket()
+    this.requireLocationBucket()
     const owner = this.ownerOf(wireRequest)
     let subs = subsByKey.get(key)
     if (!subs) {
@@ -499,7 +464,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     // A function subscribed again keeps its one entry and its one presence count, and either unsubscribe removes it.
     if (!subs.has(onMessage)) {
       subs.set(onMessage, owner)
-      this.ensurePresence(key, locationBucket, owner)
+      this.ensurePresence(key, owner)
     }
     const unsubscribe = () => {
       const current = subsByKey.get(key)
@@ -523,45 +488,26 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
   }
 
   publish(key: string, serialized: string): Promise<BroadcastPublishResult> {
-    const memberState = this.memberStates.get(key)
-
-    if (memberState) {
-      if (memberState.setupsInFlight > 0 || memberState.pendingPublishes.flushing) {
-        return new Promise<BroadcastPublishResult>((resolve, reject) => {
-          memberState.pendingPublishes.push({
-            send: () => memberState.publish(serialized),
-            bytes: utf8ByteLength(serialized),
-            pending: { resolve, reject },
-          })
-        })
-      }
-      return memberState.publish(serialized)
-    }
-
-    const locationBucket = this.requireLocationBucket()
-    const authority = this.getAuthorityStub(key, locationBucket)
-    return unwrapRpcResult(authority.telefuncBroadcastPublish({ key, locationBucket, serialized }))
+    return this.publishValue(key, serialized)
   }
 
   publishBinary(key: string, data: Uint8Array): Promise<BroadcastPublishResult> {
-    const memberState = this.memberStates.get(key)
+    return this.publishValue(key, data)
+  }
 
-    if (memberState) {
-      if (memberState.setupsInFlight > 0 || memberState.pendingPublishes.flushing) {
-        // The caller may reuse or transfer its buffer once the publish returns.
-        return new Promise<BroadcastPublishResult>((resolve, reject) => {
-          memberState.pendingPublishes.pushCopy(data, (queuedData) => memberState.publishBinary(queuedData), {
-            resolve,
-            reject,
-          })
-        })
-      }
-      return memberState.publishBinary(data)
-    }
-
+  private publishValue(key: string, data: string | Uint8Array): Promise<BroadcastPublishResult> {
+    const member = this.memberStates.get(key)
     const locationBucket = this.requireLocationBucket()
-    const authority = this.getAuthorityStub(key, locationBucket)
-    return unwrapRpcResult(authority.telefuncBroadcastPublish({ key, locationBucket, binaryData: data }))
+    const send = (value: string | Uint8Array) => {
+      const request: BroadcastPublishRequest = { key, locationBucket }
+      if (typeof value === 'string') request.serialized = value
+      else request.binaryData = value
+      return unwrapRpcResult(this.getAuthorityStub(key, locationBucket).telefuncBroadcastPublish(request))
+    }
+    if (member && (member.setupsInFlight > 0 || member.pendingPublishes.flushing)) {
+      return member.pendingPublishes.push(data, send)
+    }
+    return send(data)
   }
 
   /**
@@ -635,10 +581,10 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
 
   // --- Private ---
 
-  private ensurePresence(key: string, locationBucket: LocationBucket, owner: string): void {
+  private ensurePresence(key: string, owner: string): void {
     let memberState = this.memberStates.get(key)
     if (!memberState) {
-      memberState = new MemberBucketState(key, locationBucket, () => this.getAuthorityStub(key, locationBucket))
+      memberState = new MemberBucketState()
       this.memberStates.set(key, memberState)
     }
     const count = memberState.owners.get(owner) ?? 0
@@ -653,6 +599,8 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     const count = memberState.owners.get(owner)! - 1
     if (count > 0) memberState.owners.set(owner, count)
     else {
+      clearInterval(memberState.refreshTimers.get(owner))
+      memberState.refreshTimers.delete(owner)
       memberState.owners.delete(owner)
       memberState.unwritten.delete(owner)
       void this.deletePresence(key, owner)
@@ -674,6 +622,11 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
 
   private async initializePresence(key: string, memberState: MemberBucketState, owner: string): Promise<void> {
     memberState.setupsInFlight++
+    // The timer belongs to this owner's Durable Object, whose eviction would stop a shared timer.
+    memberState.refreshTimers.set(
+      owner,
+      setInterval(() => void this.refreshPresence(key, memberState, owner), PRESENCE_REFRESH_INTERVAL_MS),
+    )
     const written = this.writePresence(key, owner)
     const unwritten = new Outcome()
     void unwritten.follow(written)
@@ -683,10 +636,6 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     // A refused write stays its owner's outcome until the refresh below writes it.
     if (wrote && memberState.unwritten.get(owner) === unwritten) memberState.unwritten.delete(owner)
     if (memberState.setupsInFlight > 0) return
-
-    memberState.refreshTimer ??= setInterval(() => {
-      for (const current of memberState.owners.keys()) void this.refreshPresence(key, memberState, current)
-    }, PRESENCE_REFRESH_INTERVAL_MS)
 
     await memberState.pendingPublishes.flush()
 

@@ -108,7 +108,7 @@ async function reviveResponse(
       })
     },
     receiveStream(metadata) {
-      if ('channelId' in metadata) {
+      if (metadata.channelId !== undefined) {
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
         return ChannelStreamSource.create(channel, { throwError: throwStreamError })
       }

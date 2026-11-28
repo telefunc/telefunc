@@ -137,38 +137,19 @@ type MimeType = { essence: string; parameters: ReadonlyMap<string, string>; valu
  *  type or subtype is empty or holds more than HTTP token code points. A parameter that doesn't parse is skipped, never
  *  failing the type. */
 function parseMimeType(value: string): MimeType | null {
-  const match = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+)\/([-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/.exec(value)
+  const match = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+)\/([-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?=;|$)/.exec(value)
   if (match === null) return null
   const parameters = new Map<string, string>()
-  let i = match[0].length
-  while (i < value.length) {
-    while (i < value.length && /[\t\n\r ]/.test(value.charAt(i))) i++
-    let name = ''
-    while (i < value.length && value.charAt(i) !== ';' && value.charAt(i) !== '=') name += value.charAt(i++)
-    name = name.toLowerCase()
-    if (value.charAt(i) === ';') {
-      i++
-      continue
-    }
-    i++
-    let parameterValue = ''
-    if (value.charAt(i) === '"') {
-      i++
-      while (i < value.length && value.charAt(i) !== '"') {
-        if (value.charAt(i) === '\\' && i + 1 < value.length) i++
-        parameterValue += value.charAt(i++)
-      }
-      while (i < value.length && value.charAt(i) !== ';') i++
+  const parameter = /;[\t\n\r ]*([^;=]*)(?:=(?:"((?:\\[\s\S]?|[^"\\])*)(?:"[^;]*)?|([^;]*)))?/g
+  for (const [, rawName, quoted, unquoted] of value.slice(match[0].length).matchAll(parameter)) {
+    const name = rawName!.toLowerCase()
+    if (!/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) || parameters.has(name)) continue
+    if (quoted !== undefined) {
+      parameters.set(name, quoted.replace(/\\([\s\S])/g, '$1'))
     } else {
-      while (i < value.length && value.charAt(i) !== ';') parameterValue += value.charAt(i++)
-      parameterValue = parameterValue.replace(/[\t\n\r ]+$/, '')
-      if (parameterValue === '') {
-        i++
-        continue
-      }
+      const token = unquoted?.replace(/[\t\n\r ]+$/, '')
+      if (token) parameters.set(name, token)
     }
-    i++
-    if (/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) && !parameters.has(name)) parameters.set(name, parameterValue)
   }
   return { essence: `${match[1]}/${match[2]}`.toLowerCase(), parameters, value }
 }

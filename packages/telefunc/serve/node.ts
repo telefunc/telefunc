@@ -1,6 +1,7 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
+import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
@@ -110,6 +111,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }
+    if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
     normalizeCrosswsUpgradeUrl(req, url)

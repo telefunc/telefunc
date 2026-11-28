@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
 import { executionAsyncId } from 'node:async_hooks'
 import { once } from 'node:events'
-import { createServer, get, Server } from 'node:http'
+import { createServer, get, IncomingMessage, Server, type ServerOptions } from 'node:http'
+import { Socket } from 'node:net'
+import { hasProp } from '../utils/hasProp.js'
 import { serve as honoServe } from '@hono/node-server'
 import { Hono } from 'hono'
 import { Telefunc } from './node.js'
@@ -65,3 +67,22 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   await once(server, 'close')
   expect(await Promise.all([1, 2].map(() => Promise.resolve().then(() => executionAsyncId())))).toEqual([0, 0])
 })
+
+test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
+  'the Node adapter respects the app’s upgrade decision and keeps its listener off other routes',
+  () => {
+    const normal = createServer()
+    const options: ServerOptions & { shouldUpgradeCallback: () => boolean } = { shouldUpgradeCallback: () => false }
+    const refuses = createServer(options)
+    const telefunc = new Telefunc()
+    const request = new IncomingMessage(new Socket())
+    for (const server of [normal, refuses]) {
+      telefunc.installWebSocket(server)
+      if (!hasProp(server, 'shouldUpgradeCallback', 'function')) throw new Error('Upgrade callback missing')
+      request.url = '/_telefunc'
+      expect(server.shouldUpgradeCallback(request)).toBe(server === normal)
+      request.url = '/other'
+      expect(server.shouldUpgradeCallback(request)).toBe(false)
+    }
+  },
+)

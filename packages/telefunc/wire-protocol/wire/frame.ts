@@ -704,5 +704,11 @@ function decodeClientFrame(raw: Uint8Array<ArrayBuffer>, maxUpgradeFrameBytes: n
   assertProtocol(!isUpgradeFrame || raw.byteLength <= maxUpgradeFrameBytes, 'upgrade frame over byte cap')
   const frame = decode(raw)
   assertProtocol(CLIENT_TAGS.has(frame.tag), `client sent a server-only frame ${frame.tag}`)
+  // SSE reads can return a view of a chunk containing several frames. Retain only the binary payload.
+  if (raw.byteOffset !== 0 || raw.byteLength !== raw.buffer.byteLength) {
+    if (frame.tag === TAG.BINARY || frame.tag === TAG.BINARY_ACK_REQ || frame.tag === TAG.PUBLISH_BINARY_ACK_REQ) {
+      frame.data = new Uint8Array(frame.data)
+    }
+  }
   return frame
 }

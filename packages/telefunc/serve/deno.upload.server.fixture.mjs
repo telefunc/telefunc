@@ -19,7 +19,7 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Telefunc } from './deno.js'
 import { serve } from '../node/server/telefunc.js'
-import { config } from '../node/server/serverConfig.js'
+import { config, getServerConfig } from '../node/server/serverConfig.js'
 import { TELEFUNC_FILE, WINDOW_MS, sendRest, startCall } from './deno.upload.client.fixture.js'
 import { seen } from './deno.upload.telefunc.js'
 import { frameworkRequest } from './frameworkRequest.fixture.js'
@@ -59,7 +59,7 @@ const control = await listenDeno(async (request) => {
   socket.destroy()
   return Response.json({ sent, ...state })
 })
-console.log(`READY ${JSON.stringify({ control, entries })}`)
+console.log(`READY ${JSON.stringify({ control, entries, maxMemory: getServerConfig().channel.maxMemory })}`)
 
 /** `Deno.serve` with `handler`; resolves with its port once it listens. */
 function listenDeno(handler) {

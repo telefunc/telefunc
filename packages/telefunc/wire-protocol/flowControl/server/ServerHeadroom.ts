@@ -9,13 +9,7 @@ import {
 import { addWireCopies, dropWireCopies, hasCopyRoom } from '../../channel/server/channelMemory.js'
 import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
-import {
-  PieceSender,
-  acknowledges,
-  type PieceSenderOptions,
-  type PieceSenderOwner,
-  type PieceSocket,
-} from '../pieces.js'
+import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
 import { encode, type PiecesAck } from '../../wire/frame.js'
 import {
   countWaitingPublishes,
@@ -29,8 +23,6 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 /** How long a wire waiting for copy room waits for its page's word before it asks. */
 const WIRE_ASK_AFTER_MS = WIRE_PIECES_ACK_GAP_MS / 5
-
-type ServerHeadroomOptions = Pick<PieceSenderOptions, 'socket' | 'pingInterval'>
 
 /** The path to the page holds what `headroom` allows; the rest waits in its sender. */
 class ServerHeadroom implements PieceSenderOwner, WireQueue {
@@ -66,7 +58,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
   /** When the open ask went, null when none is open. */
   private askedAt: number | null = null
 
-  constructor({ socket, pingInterval }: ServerHeadroomOptions) {
+  constructor({ socket, pingInterval }: { socket: PieceSocket; pingInterval: number }) {
     this.socket = socket
     this.sender = new PieceSender({
       socket,
@@ -175,14 +167,12 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
   }
 
   /** `PieceSenderOwner`: the bytes the sender can copy without waiting for another receipt. */
-  availableCopyRoom(): number {
+  copyRoom(): number {
     if (hasCopyRoom()) return Number.POSITIVE_INFINITY
     const { transmittedBytes, confirmedBytes, ungivenBytes } = this.sender
     const room = WIRE_SEND_AHEAD_MIN_BYTES - (transmittedBytes - confirmedBytes) - ungivenBytes
     return room < WIRE_PIECES_ACK_BYTES ? 0 : room
   }
-
-  readonly copyRoom = this.availableCopyRoom
 
   /** A send needs more copy room. Wait for a receipt or a chance to try again. */
   waitForCopyRoom(): void {

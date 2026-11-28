@@ -2,7 +2,6 @@ export { GcRegistry, getGcRegistry }
 
 import { getGlobalObject } from './getGlobalObject.js'
 import { unrefTimer } from './unrefTimer.js'
-import { isNavigatedAwayRealm } from '../workarounds/chrome158IframeFinalization.js'
 
 type CloseFn = () => void | Promise<void>
 
@@ -36,7 +35,9 @@ class GcRegistry {
 
   constructor(private readonly periodicScanMs = 5000) {
     this.finalReg = new FinalizationRegistry<Entry>((entry) => {
-      if (!isNavigatedAwayRealm()) this.fireCleanup(entry)
+      // A navigated-away iframe's finalizers must leave the current page's timers alone.
+      if (typeof document !== 'undefined' && document.defaultView === null) return
+      this.fireCleanup(entry)
     })
   }
 

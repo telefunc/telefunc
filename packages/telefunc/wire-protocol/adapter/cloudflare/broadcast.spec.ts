@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('cloudflare:workers', () => ({
   DurableObject: class {
@@ -47,17 +47,6 @@ function createAuthorityState() {
       },
       async put(key: string, value: number) {
         stored.set(key, value)
-      },
-      async delete(key: string) {
-        stored.delete(key)
-      },
-      async list<T>({ prefix }: { prefix: string }) {
-        const entries = new Map<string, T>()
-        for (const [key, value] of stored) {
-          if (!key.startsWith(prefix)) continue
-          entries.set(key, value as T)
-        }
-        return entries
       },
     },
   } as unknown as DurableObjectState
@@ -140,6 +129,14 @@ function createBasicBinding(
 }
 
 describe('cloudflare broadcast routing', () => {
+  let previousTransport: ReturnType<typeof getBroadcastAdapter>
+  beforeEach(() => {
+    previousTransport = getBroadcastAdapter()
+  })
+  afterEach(() => {
+    _resetBroadcastAdapterForTesting(previousTransport)
+    vi.useRealTimers()
+  })
   it('uses the six default canonical buckets for mapped Cloudflare locations', () => {
     expect(DEFAULT_BROADCAST_BUCKETS).toEqual(['wnam', 'enam', 'weur', 'eeur', 'apac', 'oc'])
   })
@@ -278,7 +275,6 @@ describe('cloudflare broadcast routing', () => {
   it("writes the subscribing Durable Object's KV presence on subscribe", async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
-    const previousTransport = getBroadcastAdapter()
 
     transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
     transport.attachKV(kv)
@@ -291,8 +287,6 @@ describe('cloudflare broadcast routing', () => {
     // KV should have a presence record with the subscribing DO's name as value
     const value = await kv.get(`tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`)
     expect(value).toBe('telefunc-shard-weur-0')
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('keeps the first-touch authority bucket in publish receipts', async () => {
@@ -333,7 +327,7 @@ describe('cloudflare broadcast routing', () => {
   it('waits for KV presence setup before authority publish fanout', async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
-    const previousTransport = getBroadcastAdapter()
+
     const publishTargets: string[] = []
     let releaseKVPut: (() => void) | null = null
     const kvPutReady = new Promise<void>((resolve) => {
@@ -372,15 +366,13 @@ describe('cloudflare broadcast routing', () => {
     await flushCoordinatorTurn()
 
     expect(publishTargets).toEqual(['telefunc:broadcast:authority:room:test'])
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('does not deliver locally before ordered publish setup completes', async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
     const received: string[] = []
-    const previousTransport = getBroadcastAdapter()
+
     let releaseKVPut: (() => void) | null = null
     const kvPutReady = new Promise<void>((resolve) => {
       releaseKVPut = resolve
@@ -428,14 +420,12 @@ describe('cloudflare broadcast routing', () => {
     await flushCoordinatorTurn()
 
     expect(received).toEqual(['hello'])
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('resolves publish ack with authority metadata after cold-path setup completes', async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
-    const previousTransport = getBroadcastAdapter()
+
     let releaseKVPut: (() => void) | null = null
     const kvPutReady = new Promise<void>((resolve) => {
       releaseKVPut = resolve
@@ -485,8 +475,6 @@ describe('cloudflare broadcast routing', () => {
       },
     })
     expect(receipt.timestamp).toEqual(expect.any(Number))
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('authority forwards once to each populated bucket coordinator', async () => {
@@ -558,7 +546,6 @@ describe('cloudflare broadcast routing', () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kv = createMockKV()
     const coordinatorPublishes: Array<{ name: string; key: string; locationBucket: string; serialized: string }> = []
-    const previousTransport = getBroadcastAdapter()
 
     transport.attachBinding(
       createBasicBinding({
@@ -588,22 +575,17 @@ describe('cloudflare broadcast routing', () => {
         serialized: '{"text":"hello"}',
       },
     ])
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('asserts when isolate info is not attached before subscribe', () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kv = createMockKV()
-    const previousTransport = getBroadcastAdapter()
 
     transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
     transport.attachKV(kv)
     _resetBroadcastAdapterForTesting(transport)
 
     expect(() => transport.subscribe('room:test', () => {})).toThrow('attachIsolateInfo()')
-
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('serializes authority dispatch without blocking later publishes on remote delivery completion', async () => {
@@ -681,7 +663,7 @@ describe('cloudflare broadcast routing', () => {
   // Its publishes reach this Durable Object only where another one's publish finds its presence in KV.
   it("a subscriber's `opened` resolves once KV wrote its Durable Object's presence", async () => {
     const transport = createTransport(1)
-    const previousTransport = getBroadcastAdapter()
+
     let wrote = () => {}
     const kv = createMockKV()
     const put = kv.put.bind(kv)
@@ -704,7 +686,6 @@ describe('cloudflare broadcast routing', () => {
     expect(opened).toBe(true)
 
     remove()
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   // A presence KV refuses to write is a subscription that failed, as a refused one is on any other backend.
@@ -738,116 +719,107 @@ describe('cloudflare broadcast routing', () => {
 
     it('a refresh KV acknowledges after its Durable Object left and came back, refused, leaves that refusal', async () => {
       vi.useFakeTimers()
-      const previousTransport = getBroadcastAdapter()
-      try {
-        const { state, inObject, inOtherObject } = refusing()
-        state.refuse = false
-        const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        // Another Durable Object's subscriber keeps the key's refresh going.
-        const other = inOtherObject(() => Broadcast.subscribe('room:test', () => {}))
-        await Promise.all([left.opened, other.opened])
-        let acknowledge = () => {}
-        state.held = new Promise((resolve) => {
-          acknowledge = resolve
-        })
-        await vi.advanceTimersByTimeAsync(30_000)
-        state.held = undefined
-        left()
-        state.refuse = true
-        const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        acknowledge()
-        await expect(back.opened).rejects.toThrow('429')
-        const later = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await expect(later.opened).rejects.toThrow('429')
-        back()
-        later()
-        other()
-      } finally {
-        _resetBroadcastAdapterForTesting(previousTransport)
-        vi.useRealTimers()
-      }
+
+      const { state, inObject, inOtherObject } = refusing()
+      state.refuse = false
+      const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      // Another Durable Object's subscriber keeps the key's refresh going.
+      const other = inOtherObject(() => Broadcast.subscribe('room:test', () => {}))
+      await Promise.all([left.opened, other.opened])
+      let acknowledge = () => {}
+      state.held = new Promise((resolve) => {
+        acknowledge = resolve
+      })
+      await vi.advanceTimersByTimeAsync(30_000)
+      state.held = undefined
+      left()
+      state.refuse = true
+      const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      acknowledge()
+      await expect(back.opened).rejects.toThrow('429')
+      const later = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await expect(later.opened).rejects.toThrow('429')
+      back()
+      later()
+      other()
     })
 
     // KV writes a refresh it acknowledges late after a delete asked of it meanwhile.
-    for (const comesBack of [false, true]) {
-      it(`a refresh KV acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
-        vi.useFakeTimers()
-        const previousTransport = getBroadcastAdapter()
-        try {
-          const { state, kv, inObject } = refusing()
-          state.refuse = false
-          const presences = async () => (await kv.list({ prefix: 'tfps:' })).keys.map(({ name }) => name)
-          const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          await left.opened
-          const written = await presences()
-          let acknowledge = () => {}
-          state.held = new Promise((resolve) => {
-            acknowledge = resolve
-          })
-          await vi.advanceTimersByTimeAsync(30_000)
-          state.held = undefined
-          left()
-          const back = comesBack ? inObject(() => Broadcast.subscribe('room:test', () => {})) : undefined
-          acknowledge()
-          await vi.advanceTimersByTimeAsync(0)
-          await back?.opened
-          expect(await presences()).toEqual(comesBack ? written : [])
-          back?.()
-        } finally {
-          _resetBroadcastAdapterForTesting(previousTransport)
-          vi.useRealTimers()
-        }
+    it.each([
+      { scenario: 'the last subscriber left', rejoin: false },
+      { scenario: 'a new subscriber arrived', rejoin: true },
+    ])('settles a late presence refresh after $scenario', async ({ rejoin }) => {
+      vi.useFakeTimers()
+
+      const { state, kv, inObject } = refusing()
+      state.refuse = false
+      const presences = async () => (await kv.list({ prefix: 'tfps:' })).keys.map(({ name }) => name)
+      const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await left.opened
+      const written = await presences()
+      let acknowledge = () => {}
+      state.held = new Promise((resolve) => {
+        acknowledge = resolve
       })
-    }
+      await vi.advanceTimersByTimeAsync(30_000)
+      state.held = undefined
+      left()
+      let back: ReturnType<typeof Broadcast.subscribe> | undefined
+      if (rejoin) back = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      acknowledge()
+      await vi.advanceTimersByTimeAsync(0)
+      if (back === undefined) {
+        expect(await presences()).toEqual([])
+        return
+      }
+      await back.opened
+      expect(await presences()).toEqual(written)
+      back()
+    })
 
     // A Durable Object subscribes again while KV still holds the delete of its presence: that of its release, or the one
     // after a refresh KV acknowledged once it had left.
     for (const deleting of ['its release', 'a late refresh'] as const) {
       it(`a Durable Object that subscribes again while the delete after ${deleting} is under way keeps its presence, and its \`opened\` waits for that delete`, async () => {
         vi.useFakeTimers()
-        const previousTransport = getBroadcastAdapter()
-        try {
-          const { state, kv, inObject } = refusing()
-          state.refuse = false
-          const presences = async () => (await kv.list({ prefix: 'tfps:' })).keys.map(({ name }) => name)
-          const hold = () => {
-            let acknowledge = () => {}
-            state.held = new Promise((resolve) => {
-              acknowledge = resolve
-            })
-            return acknowledge
-          }
-          const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          await left.opened
-          const written = await presences()
-          let acknowledgeDelete: () => void
-          if (deleting === 'its release') {
-            acknowledgeDelete = hold()
-            left()
-            await vi.advanceTimersByTimeAsync(0)
-          } else {
-            const acknowledgeRefresh = hold()
-            await vi.advanceTimersByTimeAsync(30_000)
-            state.held = undefined
-            left()
-            acknowledgeDelete = hold()
-            acknowledgeRefresh()
-            await vi.advanceTimersByTimeAsync(0)
-          }
-          state.held = undefined
-          const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          let backReady = false
-          void back.opened?.then(() => (backReady = true))
-          await vi.advanceTimersByTimeAsync(0)
-          expect(backReady).toBe(false)
-          acknowledgeDelete()
-          await back.opened
-          expect(await presences()).toEqual(written)
-          back()
-        } finally {
-          _resetBroadcastAdapterForTesting(previousTransport)
-          vi.useRealTimers()
+
+        const { state, kv, inObject } = refusing()
+        state.refuse = false
+        const presences = async () => (await kv.list({ prefix: 'tfps:' })).keys.map(({ name }) => name)
+        const hold = () => {
+          let acknowledge = () => {}
+          state.held = new Promise((resolve) => {
+            acknowledge = resolve
+          })
+          return acknowledge
         }
+        const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
+        await left.opened
+        const written = await presences()
+        let acknowledgeDelete: () => void
+        if (deleting === 'its release') {
+          acknowledgeDelete = hold()
+          left()
+          await vi.advanceTimersByTimeAsync(0)
+        } else {
+          const acknowledgeRefresh = hold()
+          await vi.advanceTimersByTimeAsync(30_000)
+          state.held = undefined
+          left()
+          acknowledgeDelete = hold()
+          acknowledgeRefresh()
+          await vi.advanceTimersByTimeAsync(0)
+        }
+        state.held = undefined
+        const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
+        let backReady = false
+        void back.opened?.then(() => (backReady = true))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(backReady).toBe(false)
+        acknowledgeDelete()
+        await back.opened
+        expect(await presences()).toEqual(written)
+        back()
       })
     }
 
@@ -856,7 +828,6 @@ describe('cloudflare broadcast routing', () => {
     describe('a key whose presence name `encodeURIComponent` throws on', () => {
       const KEY = 'room:\u{1F600}'.slice(0, -1)
       it('a broadcast that subscribes, as for a page, closes with its error', async () => {
-        const previousTransport = getBroadcastAdapter()
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         try {
           const { state, inObject } = refusing()
@@ -869,43 +840,41 @@ describe('cloudflare broadcast routing', () => {
           await expect(room.closed).resolves.toHaveProperty('message', expect.stringContaining('URI malformed'))
         } finally {
           warn.mockRestore()
-          _resetBroadcastAdapterForTesting(previousTransport)
         }
       })
     })
   })
 
-  it('deletes KV presence on unsubscribe', async () => {
+  it('refreshes each Durable Object while it has subscribers in the shared isolate', async () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
     const transport = createTransport(1)
-    const kv = createMockKV()
-    const previousTransport = getBroadcastAdapter()
-
-    transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
-    transport.attachKV(kv)
+    transport.attachKV(createMockKV(writes))
     transport.attachIsolateInfo('weur')
-    _resetBroadcastAdapterForTesting(transport)
 
-    const { unsubscribe } = transport.runInObject('telefunc-shard-weur-0', () =>
-      transport.subscribe('room:test', () => {}),
-    )
-    await flushMicrotasks()
+    const subscribe = (owner: string) => transport.runInObject(owner, () => transport.subscribe('room', () => {}))
+    const first = subscribe('first')
+    const second = subscribe('second')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes.splice(0)).toEqual(['put tfps:room:weur:first', 'put tfps:room:weur:second'])
+    expect(vi.getTimerCount()).toBe(2)
 
-    const presenceKey = `tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`
-    expect(await kv.get(presenceKey)).toBe('telefunc-shard-weur-0')
+    first.unsubscribe()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(writes.splice(0)).toEqual(['delete tfps:room:weur:first', 'put tfps:room:weur:second'])
+    expect(vi.getTimerCount()).toBe(1)
 
-    unsubscribe()
-    await flushMicrotasks()
-
-    expect(await kv.get(presenceKey)).toBeNull()
-
-    _resetBroadcastAdapterForTesting(previousTransport)
+    second.unsubscribe()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(writes).toEqual(['delete tfps:room:weur:second'])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   // The page subscribes and calls at once, so its call brings the subscription before its wire attaches.
   it("a page's subscription its call brings before its first attach, on a Worker without AsyncLocalStorage, is the Durable Object's that the call reached", async () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kvWrites: string[] = []
-    const previousTransport = getBroadcastAdapter()
+
     transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
     transport.attachKV(createMockKV(kvWrites))
     transport.attachIsolateInfo('weur')
@@ -918,12 +887,11 @@ describe('cloudflare broadcast routing', () => {
     expect(broadcast.isClosed).toBe(false)
     expect(kvWrites).toEqual([`put tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`])
     broadcast.abort()
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('records what a call subscribes after an `await` under the Durable Object that received that call', async () => {
     const transport = createTransport(5)
-    const previousTransport = getBroadcastAdapter()
+
     let deliveringIn: string | null = null
     transport.attachBinding(
       createBasicBinding({
@@ -975,12 +943,11 @@ describe('cloudflare broadcast routing', () => {
       `put tfps:${encodeURIComponent('room:test:call')}:weur:telefunc-shard-weur-2`,
     ])
     for (const channel of channels) channel.abort()
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 
   it('records what a listener subscribes while a publish is delivered under the Durable Object it runs in', async () => {
     const transport = createTransport(5)
-    const previousTransport = getBroadcastAdapter()
+
     _resetBroadcastAdapterForTesting(transport)
     type DeliveringObject = { telefuncBroadcastDeliver(request: BroadcastDeliverRequest): void }
     const isDeliveringObject = (object: object): object is DeliveringObject =>
@@ -1020,6 +987,5 @@ describe('cloudflare broadcast routing', () => {
     await flushCoordinatorTurn()
 
     expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
-    _resetBroadcastAdapterForTesting(previousTransport)
   })
 })

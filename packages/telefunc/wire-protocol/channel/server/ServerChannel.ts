@@ -43,7 +43,9 @@ import {
   RoomWait,
   tryHold,
   type MemoryHolder,
+  queueMemory,
 } from './channelMemory.js'
+import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { ShieldValidator, ShieldValidators } from '../../../node/server/shield.js'
@@ -198,6 +200,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal Highest client→server seq the channel has received and dispatched. Used for frame deduplication and
    *  reported back to the client in `ReconciledPayload.open[].lastSeq`. */
   _lastClientSeq = 0
+
+  /** @internal */
+  _receiveStream() {
+    return ChannelStreamSource.create(this, { memory: queueMemory() })
+  }
 
   /** Shield validators keyed by name (see `ChannelShield` in ../channel.ts).
    *  - `data`: validates incoming client data (onPeerMessage / answerAckReq)
@@ -1164,11 +1171,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       return this.sendAckRes(seq, 'Only one channel listener may return an acknowledgement value', ACK_STATUS.ERROR)
     }
     this.sendAckRes(seq, answer)
-  }
-
-  /** @internal */
-  _end(err?: Error): void {
-    this.shutdown(err)
   }
 
   /** @internal A callback threw `Abort`: aborts the response carrying the channel if there is one, else the channel.

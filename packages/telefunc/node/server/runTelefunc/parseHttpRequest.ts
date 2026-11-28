@@ -15,8 +15,6 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire
 import type { RequestContext } from '../context/requestContext.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { carryChannel } from './carryChannel.js'
-import { ChannelStreamSource } from '../../../wire-protocol/values/ChannelStreamSource.js'
-import { queueMemory } from '../../../wire-protocol/channel/server/channelMemory.js'
 import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
@@ -101,8 +99,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   const baseContext: Omit<ServerReviverContext, 'validators'> = {
     registerFile,
     createChannel,
-    receiveStream: ({ channelId }) =>
-      ChannelStreamSource.create(createChannel({ id: channelId }), { memory: queueMemory() }),
+    receiveStream: ({ channelId }) => createChannel({ id: channelId })._receiveStream(),
   }
 
   // Routing must be known before the target telefunc module can load. Parse JSON structure only;

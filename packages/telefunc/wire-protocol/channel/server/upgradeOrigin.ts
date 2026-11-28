@@ -96,6 +96,13 @@ function warnRefusal(name: string, reason: string): void {
  *  first `X-Forwarded-Host`, which a proxy sets to the public one, else `host`. A page of an app shell's own scheme
  *  never is: the URL standard gives that scheme no origin to compare. */
 function isServersHost(origin: string, protocol: string, request: Request, host: string): boolean {
+  const forwardedProtocol = request.headers.get('x-forwarded-proto')
+  if (
+    protocol === 'http:' &&
+    request.url.startsWith('https://') &&
+    (forwardedProtocol === null || forwardedProtocol === 'https')
+  )
+    return false
   const reached = `${protocol}//${request.headers.get('x-forwarded-host')?.split(',')[0]?.trim() || host}`
   return URL.canParse(reached) && new URL(reached).origin === origin
 }

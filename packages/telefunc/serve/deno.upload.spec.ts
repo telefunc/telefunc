@@ -27,7 +27,17 @@ async function startServer(mode: Mode): Promise<Served> {
   const flags = mode === 'modern' ? ['--unstable-no-legacy-abort'] : []
   const server = spawn(
     'deno',
-    ['run', '-A', '--sloppy-imports', '--node-modules-dir=manual', ...flags, 'deno.upload.server.fixture.mjs'],
+    [
+      'run',
+      '--no-prompt',
+      '--allow-read',
+      '--allow-net',
+      '--allow-env',
+      '--sloppy-imports',
+      '--node-modules-dir=manual',
+      ...flags,
+      'deno.upload.server.fixture.mjs',
+    ],
     { cwd: here, stdio: ['ignore', 'pipe', 'inherit'] },
   )
   const ready = await new Promise<string>((resolve, reject) => {
@@ -45,6 +55,7 @@ async function startServer(mode: Mode): Promise<Served> {
     throw new Error(`no READY line: ${ready}`)
   // An entry the server lacks, or one this spec doesn't run, fails here rather than as a row.
   expect(Object.keys(parsed.entries).sort()).toEqual(Object.keys(entries).sort())
+  expect(parsed.maxMemory).toBe(1024 ** 3)
   return { server, control: parsed.control }
 }
 

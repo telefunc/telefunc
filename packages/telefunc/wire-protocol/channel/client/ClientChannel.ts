@@ -486,7 +486,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   _onEnded(err?: Error): void {
-    this._end(err)
+    this.lifecycle.endWith(err)
   }
 
   /** @internal The connection will not reconnect. */
@@ -574,11 +574,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.pendingAcks.set(seq, ack)
     })
     return { receipt: this.lifecycle.trackAck(ack.promise), seq: sent?.seq }
-  }
-
-  /** @internal */
-  _end(err?: Error): void {
-    this.lifecycle.endWith(err)
   }
 
   /** @internal */

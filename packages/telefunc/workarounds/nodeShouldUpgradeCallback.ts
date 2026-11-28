@@ -11,8 +11,8 @@ import type { Duplex } from 'node:stream'
 import { hasProp } from '../utils/hasProp.js'
 
 /** Puts Telefunc's `shouldUpgradeCallback` in front of the server's own, where Node reads one: it upgrades Telefunc's
- *  handshake (`isTelefuncs`) and leaves every other request to the server's own, which sees a `listenerCount` without
- *  Telefunc's `listener`. */
+ *  handshake (`isTelefuncs`) where the server's own callback allows it. On every other request the callback sees a
+ *  `listenerCount` without Telefunc's `listener`. */
 function upgradeOthersOnlyForTheirListeners(
   server: Server | Http2SecureServer,
   listener: (...args: never[]) => void,
@@ -21,7 +21,7 @@ function upgradeOthersOnlyForTheirListeners(
   if (!hasProp(server, 'shouldUpgradeCallback', 'function')) return
   const own = server.shouldUpgradeCallback
   server.shouldUpgradeCallback = (req: IncomingMessage) => {
-    if (isTelefuncs(req)) return true
+    if (isTelefuncs(req)) return Boolean(own.call(server, req))
     const before = Object.getOwnPropertyDescriptor(server, 'listenerCount')
     const count = server.listenerCount
     const withoutTelefunc = (...args: [event: string | symbol, listener?: (...args: never[]) => void]) => {

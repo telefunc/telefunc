@@ -13,7 +13,7 @@ import {
   setAdapterMaxMemory,
 } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
-import { toResponse } from './shared.js'
+import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -141,7 +141,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         broadcast.attachRequest(request, this.instanceName)
         const target = readForwardedTarget(request)
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
-        if (request.headers.get('upgrade') === 'websocket') {
+        if (isWebSocketUpgrade(request)) {
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -186,7 +186,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
       const binding = getBinding(env)
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
-      const isWebSocketRequest = request.headers.get('upgrade') === 'websocket'
+      const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
         return new Response(null, { status: 400 })
       }

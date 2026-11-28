@@ -127,28 +127,24 @@ function isBytes(value: object): boolean {
 /** Finds a property path through data properties so formatting a refusal never invokes an app getter. */
 function pathOf(value: unknown, holder: object, key: string): string | null {
   const seen = new Set<object>()
-  const search = (at: unknown, path: (string | number)[]): (string | number)[] | null => {
+  const step = (path: string | undefined, at: object, key: string): string => {
+    if (Array.isArray(at)) return `${path ?? ''}[${Number(key)}]`
+    if (path === undefined) return key
+    return `${path}.${key}`
+  }
+  const search = (at: unknown, path?: string): string | null => {
     if (typeof at !== 'object' || at === null || seen.has(at)) return null
     seen.add(at)
-    const isArray = Array.isArray(at)
-    if (at === holder) return [...path, isArray ? Number(key) : key]
+    if (at === holder) return step(path, at, key)
     for (const k of Object.keys(at)) {
       const field = Object.getOwnPropertyDescriptor(at, k)
-      if (!field || !('value' in field)) continue
-      const found = search(field.value, [...path, isArray ? Number(k) : k])
-      if (found) return found
+      if (!field || !Object.hasOwn(field, 'value')) continue
+      const found = search(field.value, step(path, at, k))
+      if (found !== null) return found
     }
     return null
   }
-  const path = search(value, [])
-  if (!path) return null
-  return path
-    .map((step, i) => {
-      if (typeof step === 'number') return `[${step}]`
-      if (i === 0) return step
-      return `.${step}`
-    })
-    .join('')
+  return search(value)
 }
 
 type ChannelListenReturn<T> = [T] extends [never]

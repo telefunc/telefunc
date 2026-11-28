@@ -6,7 +6,8 @@ import type { Telefunc as TelefuncNamespace } from '../node/server/context/getCo
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
-import { isTelefuncRequest, toResponse } from './shared.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -43,14 +44,18 @@ function telefunc(): TelefuncServe {
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       const config = getServerConfig()
-      if (request.headers.get('upgrade') === 'websocket') {
+      if (isWebSocketUpgrade(request)) {
         if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
-      // Bun applies its idle timeout to quiet streams and SSE wires.
-      server.timeout(request, 0)
+      // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
+      const sse = request.method === 'GET' || request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
+      if (sse) server.timeout(request, 0)
       const httpResponse = await serve(context ? { request, context } : { request })
-      return toResponse(httpResponse)
+      const response = toResponse(httpResponse)
+      const type = response.headers.get('content-type')
+      if (!sse && (type === 'application/octet-stream' || type === 'text/event-stream')) server.timeout(request, 0)
+      return response
     },
   }
 }

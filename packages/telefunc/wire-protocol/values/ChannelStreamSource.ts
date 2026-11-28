@@ -110,7 +110,7 @@ class ChannelStreamSource {
 
   /** The chunk whose first part is `first`. Its parts left the channel's queue, their credit returned, so they count
    *  toward `memory` until this read returns or throws, and a part that doesn't fit ends the read. */
-  private async readChunkInParts(first: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer> | null> {
+  private async readChunkInParts(first: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
     // Local, so a read that is cancelled, fails or ends keeps none of the parts it read.
     const parts: Uint8Array<ArrayBuffer>[] = []
     let held = 0
@@ -121,7 +121,7 @@ class ChannelStreamSource {
         if (this.memory && !this.memory.tryHold(frame.byteLength)) throw new ChannelOverflowError(CHUNK_OVERFLOW_TEXT)
         held += frame.byteLength
       }
-      return null
+      throw new NetworkError('Stream ended mid-chunk', true)
     } finally {
       this.memory?.letGo(held)
     }

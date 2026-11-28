@@ -242,8 +242,7 @@ function wake(): void {
   // A send made from the line holds what it reserved, so it goes within the held bytes' room alone.
   const most = maxMemory - waitingRoom(maxMemory)
   // What waits ahead, held back by the cap.
-  let ahead = memory.reserved
-  for (const wait of memory.waiting) if (wait.inLine) ahead -= wait.reserved
+  let ahead = 0
   let reclaimed = false
   const perHolder = holdsAtMost()
   memory.waiting.remove((wait) => {

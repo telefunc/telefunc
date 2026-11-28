@@ -1,12 +1,14 @@
 import { expect, test, vi } from 'vitest'
 
-// Every entry an app imports Telefunc's error classes from, as one copy of Telefunc.
+// Public errors and the errors that cross runtime adapters, loaded as one copy of Telefunc.
 const loadCopy = async () =>
   Object.assign(
     {},
     await import('../node/server/index.js'),
     await import('../client/index.js'),
     await import('../node/client.js'),
+    await import('../utils/StreamAbortedError.js'),
+    await import('../wire-protocol/wire/FrameReader.js'),
   )
 function errorClasses(copy: object) {
   const classes = new Map<string, Function>()
