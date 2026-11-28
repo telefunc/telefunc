@@ -408,7 +408,7 @@ class SseTransport implements UpgradeSource {
     } catch {
       // Its wire was dropped already: what the open carried goes as that wire's outbox does (see `flushOutbox`).
       if (this.transportAbort !== abortController) this.requeue(stage.movedOutbox)
-      else this.failOpen(stage, abortController, {})
+      else this.failOpen(stage, abortController, { kind: 'lost' })
       return null
     } finally {
       if (this.transportAbort === abortController) this.connecting = OPENING
@@ -426,7 +426,8 @@ class SseTransport implements UpgradeSource {
     // A login page or an app's HTML fallback, also behind a followed redirect, is no event stream.
     if (answer.tag === 'refused' || answer.tag === 'tooLarge') {
       this.failOpen(stage, abortController, {
-        refusal: response.ok
+        kind: 'open-refused',
+        reason: response.ok
           ? `The server answered the SSE connection with ${answer.answer}, not an event stream`
           : `Server rejected SSE connection with ${answer.answer}`,
         retryAfterMs: answer.retryAfterMs,
@@ -1173,9 +1174,9 @@ async function answerOf(request: Promise<Response>): Promise<HttpAnswer | null> 
 
 /** Why a wire ends whose batch POST got `answer`: null where none came, a dropped connection. */
 function endOf(answer: HttpAnswer | null): TransportEnd {
-  if (answer === null || answer.tag === 'expected') return {}
+  if (answer === null || answer.tag === 'expected') return { kind: 'lost' }
   if (telefuncAnswer(answer)) return telefuncEndOf(answer)
-  return { refused: answer.answer, retryAfterMs: answer.retryAfterMs }
+  return { kind: 'payload-refused', answer: answer.answer, retryAfterMs: answer.retryAfterMs }
 }
 
 /** What a refusal counted against the data it carried names (`onTransportRefused`); null where it isn't one: a

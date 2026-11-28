@@ -56,9 +56,9 @@ function telefuncAnswer(answer: HttpAnswer | null | 'left'): answer is TelefuncA
 
 /** Why a wire ends whose request Telefunc refused with `answer`. */
 function telefuncEndOf(answer: TelefuncAnswer): TransportEnd {
-  if (answer.tag === 'otherWireVersion') return { otherWireVersion: true }
-  if (answer.tag === 'retry') return { lost: answer.reason }
-  return { route: answer.reason }
+  if (answer.tag === 'otherWireVersion') return { kind: 'wrong-wire-version' }
+  if (answer.tag === 'retry') return { kind: 'lost', reason: answer.reason }
+  return { kind: 'sse-routed-away', reason: answer.reason }
 }
 
 /** The end the server decided for a wire, as the wire's own end carries it (a WebSocket's close reason, the event
@@ -67,8 +67,8 @@ function telefuncEndOf(answer: TelefuncAnswer): TransportEnd {
 function endOfWire(value: string): TransportEnd | undefined {
   const end = writtenEnd(parseMimeType(value))
   if (end === null) return undefined
-  if (end.channel === undefined) return { sessionEnded: end.cause }
-  return { framesRefused: { channel: end.channel, cause: end.cause } }
+  if (end.channel === undefined) return { kind: 'session-ended', cause: end.cause }
+  return { kind: 'frame-refused', channel: end.channel, cause: end.cause }
 }
 
 /** The channel and the cause of a wire's end, read only from what the server writes: `wireEnd` writes the end read

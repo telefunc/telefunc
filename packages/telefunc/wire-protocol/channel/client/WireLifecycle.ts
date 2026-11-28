@@ -42,28 +42,22 @@ import { SseTransport } from './SseTransport.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
 
-/** Why a transport's wire closed, where it knows more than that it was lost. */
-type TransportEnd = {
-  /** What the server answered the wire's opening with, which wasn't a wire. */
-  refusal?: string
+/** Why a transport's wire closed. */
+type TransportEnd =
+  /** The wire was lost; `reason` is Telefunc's own (`retry`). `unopened`: a WebSocket that ended before it opened. */
+  | { kind: 'lost'; reason?: string; unopened?: boolean }
+  /** The server answered the wire's opening with something that isn't a wire. */
+  | { kind: 'open-refused'; reason: string; retryAfterMs: number }
+  /** A request carrying what the page sent was refused with `answer` (see `onTransportRefused`). */
+  | { kind: 'payload-refused'; answer: string; retryAfterMs: number }
+  /** Telefunc ended `channel` for `cause`: that channel ends with the cause's error, and the wire is lost. */
+  | { kind: 'frame-refused'; channel: number; cause: number }
+  /** Telefunc ended the page's session for `cause`: every channel ends with the cause's error. */
+  | { kind: 'session-ended'; cause: number }
   /** The server runs another `WIRE_VERSION`. */
-  otherWireVersion?: boolean
-  /** A request carrying what the page sent was refused with this answer (see `onTransportRefused`). */
-  refused?: string
-  /** The wait the answer that ended the wire asked for before the next try (its `Retry-After`). */
-  retryAfterMs?: number
-  /** Telefunc said it no longer had the wire (`retry`): a loss, with that cause. */
-  lost?: string
-  /** Telefunc doesn't serve the page's SSE requests so (`route`): the page leaves SSE for this connection. */
-  route?: string
-  /** A WebSocket that ended before it opened, which may take a page whose transports list SSE to SSE. */
-  unopened?: boolean
-  /** Telefunc ended `channel` for the cause `cause` (`frames` naming it): that channel ends with the cause's error, and
-   *  the wire goes as a loss. */
-  framesRefused?: { channel: number; cause: number }
-  /** Telefunc ended the page's session for the cause with this code: every channel ends with the cause's error. */
-  sessionEnded?: number
-}
+  | { kind: 'wrong-wire-version' }
+  /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
+  | { kind: 'sse-routed-away'; reason: string }
 
 /** What a transport tells its connection, and the reconcile batch it asks for when its wire opens. */
 interface TransportOwner {
@@ -273,7 +267,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     if (this.closed || !this.transport.isConnecting()) return
     this.allowance *= ATTEMPT_ALLOWANCE_GROWTH
     this.transport.cancelAttempt()
-    this.onTransportClosed(this.transport, { unopened: this.transport.type === CHANNEL_TRANSPORT.WS })
+    this.onTransportClosed(this.transport, { kind: 'lost', unopened: this.transport.type === CHANNEL_TRANSPORT.WS })
   }
 
   /** The attempt under way sent a request body of `bytes`: it is cut no sooner than that body and its answer take at the
@@ -564,54 +558,60 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.dropWire(transport)
   }
 
-  onTransportClosed(
-    transport: ClientChannelTransport,
-    {
-      refusal,
-      otherWireVersion = false,
-      refused,
-      retryAfterMs = 0,
-      lost,
-      route,
-      framesRefused,
-      sessionEnded,
-      unopened = false,
-    }: TransportEnd = {},
-  ): void {
+  onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
     transport.detachHeartbeat()
-    // What the server ended on the page's session holds whichever of its wires said it.
-    if (sessionEnded !== undefined) {
-      this.closeAll(channelErrorFor(sessionEnded, this.reconnectTimeoutMs))
+    // What the server ended on the page's session or channel holds whichever of its wires said it.
+    if (end.kind === 'session-ended') {
+      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
       return
     }
-    if (framesRefused !== undefined) this.endRefusedChannel(framesRefused)
+    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
     // A wire the connection left says nothing more of the one it is on.
     if (transport !== this.transport) {
       if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
       return
     }
-    // No reconnect reaches a server that speaks this page's wire.
-    if (otherWireVersion) {
+    // No reconnect reaches a server that speaks another wire version.
+    if (end.kind === 'wrong-wire-version') {
       const err = new NetworkError('The server was updated since this page loaded: reload the page.', true)
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
       this.dispose()
       return
     }
-    if (route !== undefined) {
-      this.leaveSse(new NetworkError(`The server refused the page's SSE requests: ${route}`, true))
+    if (end.kind === 'sse-routed-away') {
+      this.leaveSse(new NetworkError(`The server refused the page's SSE requests: ${end.reason}`, true))
       return
     }
     this.stopCut()
     this.upgrade.abortAttempt()
-    // One that never opened takes the page to SSE, unless a WebSocket opened before: then only a second in a row does.
-    if (unopened && (this.unopenedInARow === null || ++this.unopenedInARow > 1)) this.leaveWsWhereSse()
-    const why = refused === undefined ? (lost ?? refusal) : `The server refused what the page sent with ${refused}`
-    this.handleTransportLoss(
-      why === undefined ? null : new NetworkError(why, true),
-      refusal !== undefined,
-      retryAfterMs,
-    )
+    switch (end.kind) {
+      case 'lost':
+        if (end.unopened === true) this.countUnopenedWebSocket()
+        this.handleTransportLoss(end.reason === undefined ? null : new NetworkError(end.reason, true))
+        return
+      case 'frame-refused':
+        this.handleTransportLoss(null)
+        return
+      case 'open-refused':
+        this.handleTransportLoss(new NetworkError(end.reason, true), true, end.retryAfterMs)
+        return
+      case 'payload-refused': {
+        const err = new NetworkError(`The server refused what the page sent with ${end.answer}`, true)
+        this.handleTransportLoss(err, false, end.retryAfterMs)
+        return
+      }
+    }
+  }
+
+  /** A WebSocket ended before it opened: it takes the page to SSE, unless a WebSocket opened before on this connection,
+   *  in which case only the second one in a row does. */
+  private countUnopenedWebSocket(): void {
+    if (this.unopenedInARow !== null) {
+      this.unopenedInARow++
+      if (this.unopenedInARow < 2) return
+    }
+    this.leaveWsWhereSse()
   }
 
   /** The server ended the channel for `cause`, which it ends with at once: nothing of it goes again. A RECONCILE tells

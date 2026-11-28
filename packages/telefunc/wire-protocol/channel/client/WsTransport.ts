@@ -139,7 +139,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     try {
       ws = new WebSocket(this.wsUrl())
     } catch {
-      this.owner.onTransportClosed(this, { unopened: true })
+      this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
       return
     }
     ws.binaryType = 'arraybuffer'
@@ -163,7 +163,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     socket.ws.onclose = socket.ws.onerror = null
     socket.pieces.headroom.close()
     this.connecting = null
-    this.owner.onTransportClosed(this, { unopened: true })
+    this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
   }
 
   cancelAttempt(): void {
@@ -282,8 +282,9 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
       if (this.ws === ws) this.ws = null
       this.settleDrained()
       // An end the server decided rides the close: its reason is the refusal, read as an answer's is.
-      const end = code === WS_CLOSE_REFUSED ? endOfWire(reason) : { otherWireVersion: code === WS_CLOSE_WIRE_VERSION }
-      this.owner.onTransportClosed(this, end)
+      if (code === WS_CLOSE_REFUSED) this.owner.onTransportClosed(this, endOfWire(reason))
+      else if (code === WS_CLOSE_WIRE_VERSION) this.owner.onTransportClosed(this, { kind: 'wrong-wire-version' })
+      else this.owner.onTransportClosed(this)
     }
     ws.onerror = () => {}
   }

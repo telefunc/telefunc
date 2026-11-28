@@ -25,7 +25,7 @@ test.each(rows)(
     const { code } = END_CAUSE[cause]
     expect(new TextEncoder().encode(told).byteLength).toBeLessThanOrEqual(123)
     expect(endOfWire(told)).toEqual(
-      channel === undefined ? { sessionEnded: code } : { framesRefused: { channel, cause: code } },
+      channel === undefined ? { kind: 'session-ended', cause: code } : { kind: 'frame-refused', channel, cause: code },
     )
   },
 )
