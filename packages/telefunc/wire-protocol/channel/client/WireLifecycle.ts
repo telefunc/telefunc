@@ -560,6 +560,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
 
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
+    if (transport === this.transport) this.sendQueue.onWireDisconnected()
     transport.detachHeartbeat()
     // What the server ended on the page's session or channel holds whichever of its wires said it.
     if (end.kind === 'session-ended') {
@@ -707,6 +708,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     if (attempt !== null) this.handshakeMs = performance.now() - attempt.openStartedAt
     this.transport.applyReconciledSettings(ctrl)
     this.takeServerSettings(ctrl)
+    this.sendQueue.onWireDisconnected()
     const outcome = this.exchange.applyReconciled(ctrl, {
       deferOmitted: this.upgrade.handingOff,
       holdsReconcile: this.upgrade.holdsReconcile,
@@ -731,6 +733,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.unopenedInARow = 0
     this.transport = transport
     this.wire++
+    this.sendQueue.onWireDisconnected()
   }
 
   // ── The SSE→WS upgrade: when one starts, and an attempt's steps ──
@@ -844,6 +847,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
       return
     }
     this.wire++
+    this.sendQueue.onWireDisconnected()
     // The wire is dying: the queued RECONCILE is not sent, since the reconnect's RECONCILE lists every channel.
     this.exchange.cancelRegisterReconcile()
     this.exchange.forgetWire()
@@ -1005,10 +1009,10 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.endRecovery()
     this.upgrade.abandon()
     this.enterClosed()
+    this.sendQueue.clear()
     this.transport.detachHeartbeat()
     this.transport.dispose()
     this.channels.clear()
-    this.sendQueue.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()
   }
@@ -1082,13 +1086,30 @@ function attemptAllowance(answeredMs: number): number {
 // ── Transport registry ──
 
 /** Maps each ChannelTransport to a factory that creates the corresponding ClientChannelTransport. */
+class HandoffSseTransport extends SseTransport {
+  constructor(
+    options: ConstructorParameters<typeof SseTransport>[0],
+    private readonly sendQueue: SendQueue,
+  ) {
+    super(options)
+  }
+
+  override emitBarrier(...args: Parameters<SseTransport['emitBarrier']>) {
+    this.sendQueue.onWireDisconnected()
+    return super.emitBarrier(...args)
+  }
+}
+
 const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
   (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
   [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
   [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
-    new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
+    new HandoffSseTransport(
+      { telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner },
+      owner.sendQueue,
+    ),
 }
 
 /** What a channel the server ended with an ERROR of `reason` closes with. */
