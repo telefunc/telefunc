@@ -36,6 +36,8 @@ const burstSizes = {
   'relay-reliable': Array(38).fill(MiB / 2),
   'stalled-relay': Array(38).fill(MiB / 2),
   'stalled-authority': Array(40).fill(MiB / 2),
+  fanout: [16, 32 * MiB - 248],
+  'worker-shared-large-lossy': [16, 32 * MiB - 512],
 }
 const stalled = new Set()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -201,6 +203,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       const backlog = Promise.allSettled(
         Array.from({ length: 32 }, (_, i) => send(peer, i + 2, i < 31 ? MiB / 2 : 400 * 1024)),
       )
+      await delay(10)
       const fast = 'peer-cursor'
       const answers = await Promise.all([
         send(fast, 1, MiB),
@@ -303,7 +306,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         else seqs.push(seq)
       }
       if (mode.startsWith('room')) {
-        const attempt = this.room().subscribe({ roomId, inc, lane }, { deliver })
+        const track = mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
+        const attempt = this.room().subscribe({ roomId, inc, lane: { ...lane, track } }, { deliver })
         await new Promise((resolve, reject) =>
           attempt.onStateChange((state, reason) => {
             if (state === 'ready') resolve()
@@ -390,7 +394,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   }
 }
 async function publishBurst(mode) {
-  const lossy = mode === 'direct-lossy' || mode === 'lossy-25' || mode === 'worker-lossy-5'
+  const lossy = mode.endsWith('-lossy') || mode === 'lossy-25' || mode === 'worker-lossy-5'
   const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
   const started = Date.now()
   return Promise.all(
@@ -429,17 +433,29 @@ export default {
         return Response.json(duration)
       }
       case '/regression':
-        if (mode === 'room-worker') {
+        if (mode === 'room-worker' || mode === 'room-cursor-pressure') {
           const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
           const target = { roomId, inc, lane }
           const required = hostedMembers(lane.member)
+          if (mode === 'room-cursor-pressure') {
+            const send = (track, bytes, lossy) =>
+              driver.commitLane({ ...target, lane: { ...lane, track } }, new Uint8Array(bytes), { required, lossy })
+            const cursor = [send('cursor', MiB), send('cursor', 1024, true)]
+            const slow = Array.from({ length: 3 }, (_, i) => [
+              send('slow-' + i, 16),
+              send('slow-' + i, 15 * MiB),
+            ]).flat()
+            return Response.json((await Promise.all([...cursor, ...slow])).map(({ seq }) => seq))
+          }
           const receipts = await Promise.all(
             Array.from({ length: 5 }, () => driver.commitLane(target, new Uint8Array(MiB), { required })),
           )
           return Response.json(receipts.map(({ seq }) => seq))
         }
         return Response.json(
-          await (mode.startsWith('worker-') ? publishBurst(mode) : ns.getByName(id).regression(mode)),
+          await (mode.startsWith('worker-') || mode === 'fanout'
+            ? publishBurst(mode)
+            : ns.getByName(id).regression(mode)),
         )
       case '/held-calls':
         return Response.json(heldCalls)

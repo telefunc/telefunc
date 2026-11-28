@@ -399,6 +399,59 @@ async function exercisePayloads() {
   })
 }
 
+async function exercisePressureIsolation() {
+  const mode = 'fanout'
+  await withWorker(root, { weur: 2, wnam: 2 }, async (request) => {
+    const regions = ['weur', 'wnam']
+    for (const bucket of regions) await request('receiver', { mode, id: bucket, bucket, pace: 20 })
+    checkSequence(
+      (await request('regression', { mode })).sort((a, b) => a - b),
+      2,
+    )
+    for (const id of regions) checkSequence(await request('receiver-stats', { mode, id }), 2)
+    console.log(JSON.stringify({ mode, regions, delivered: [2, 2] }))
+  })
+
+  await withWorker(root, 1, async (request) => {
+    const lossy = 'worker-shared-large-lossy'
+    const ids = ['leaf-0', 'leaf-1', 'leaf-2', 'leaf-3']
+    for (const id of ids) await request('receiver', { mode: lossy, id, bucket: 'weur', pace: 20 })
+    checkSequence(
+      (await request('regression', { mode: lossy })).sort((a, b) => a - b),
+      2,
+    )
+    for (const id of ids) {
+      checkSequence(
+        await waitFor(
+          () => request('receiver-stats', { mode: lossy, id }),
+          (frames) => frames.length >= 2,
+        ),
+        2,
+      )
+    }
+    console.log(JSON.stringify({ mode: lossy, delivered: [2, 2, 2, 2] }))
+
+    const room = 'room-cursor-pressure'
+    await request('room')
+    await request('receiver', { mode: room, id: 'cursor', bucket: 'weur', pace: 20 })
+    const slow = ['slow-0', 'slow-1', 'slow-2']
+    for (const id of slow) await request('receiver', { mode: room, id, bucket: 'weur', stall: 500 })
+    assert.deepEqual(await request('regression', { mode: room }), [1, 2, 1, 2, 1, 2, 1, 2])
+    const received = (id) => request('receiver-stats', { mode: room, id })
+    const delivered = await waitFor(
+      () => received('cursor'),
+      (frames) => frames.length >= 2,
+    )
+    checkSequence(delivered, 2)
+    const slowCounts = await waitFor(
+      async () => Promise.all(slow.map(async (id) => (await received(id)).length)),
+      (counts) => counts.every((count) => count > 0) && counts.includes(2),
+    )
+    assert.deepEqual(slowCounts.sort(), [1, 1, 2])
+    console.log(JSON.stringify({ mode: room, delivered, slowCounts }))
+  })
+}
+
 const [flag, baseline] = process.argv.slice(2)
 if (flag === '--baseline' && baseline !== undefined) await measure(resolve(baseline), 'baseline')
 await measure(root, 'head')
@@ -409,3 +462,4 @@ await exerciseFanout()
 await exerciseStalledHops()
 await exerciseBursts()
 await exercisePayloads()
+await exercisePressureIsolation()

@@ -69,6 +69,7 @@ type Line = {
   lastSentAt: number
   idle?: Timer
 }
+type QueuedLossy = { line: Line; key: symbol; entry: Entry }
 
 const WINDOW_BYTES = 1024 * 1024
 const QUEUE_BYTES = 16 * WINDOW_BYTES
@@ -78,7 +79,8 @@ const PUBLISH_BYTES = QUEUE_BYTES + 3 * WINDOW_BYTES
 const BLIP_MS = 50
 const IDLE_MS = 1000
 const ENTRY_BYTES = 256
-const MAX_FRAME_BYTES = 32 * 1024 * 1024 + 1 + ENTRY_BYTES
+const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024 + 1
+const MAX_FRAME_BYTES = MAX_PAYLOAD_BYTES + ENTRY_BYTES
 
 class QueueBudget {
   private readonly payloadRefs = new Map<Payload, number>()
@@ -87,6 +89,10 @@ class QueueBudget {
 
   get bytes(): number {
     return this.payloadBytes + this.overheadBytes
+  }
+
+  get payload(): number {
+    return this.payloadBytes
   }
 
   count(entry: Entry, delta: 1 | -1): void {
@@ -103,13 +109,13 @@ class QueueBudget {
     }
   }
 
-  bytesWith(entry: Entry, replaced?: Entry): number {
-    let bytes = this.bytes + entry.bytes - (replaced?.bytes ?? 0)
+  payloadWith(entry: Entry, replaced?: Entry): number {
+    let bytes = this.payloadBytes
     if (replaced?.payload === entry.payload) return bytes
-    if (replaced?.payload !== undefined && this.payloadRefs.get(replaced.payload) !== 1) {
-      bytes += replaced.payloadBytes
+    if (replaced?.payload !== undefined && this.payloadRefs.get(replaced.payload) === 1) {
+      bytes -= replaced.payloadBytes
     }
-    if (entry.payload !== undefined && this.payloadRefs.has(entry.payload)) bytes -= entry.payloadBytes
+    if (entry.payload !== undefined && !this.payloadRefs.has(entry.payload)) bytes += entry.payloadBytes
     return bytes
   }
 }
@@ -247,7 +253,7 @@ class Links {
       if (entry.bytes > QUEUE_BYTES && line.slots.has(slot)) {
         this.coalesceSlots(line)
         const replaced = hasLargeFrame(line) ? line.queue.values().next().value : undefined
-        if (line.queue.size > 1 || this.largeBudget.bytesWith(entry, replaced) > MAX_FRAME_BYTES) {
+        if (line.queue.size > 1 || this.largeBudget.payloadWith(entry, replaced) > MAX_PAYLOAD_BYTES) {
           entry.answer.resolve(undefined)
           this.pump(line)
           return line
@@ -438,7 +444,7 @@ class Links {
   private checkPressure(): void {
     if (
       this.ordinaryQueued <= QUEUE_BYTES &&
-      this.largeBudget.bytes <= MAX_FRAME_BYTES &&
+      this.largeBudget.payload <= MAX_PAYLOAD_BYTES &&
       this.settledPressure.size === 0 &&
       this.pressureTimer === undefined
     )
@@ -452,9 +458,6 @@ class Links {
       }
     }
     this.checkLargePressure()
-    while (this.ordinaryQueued > HARD_QUEUE_BYTES && this.dropOrdinaryLossy()) {
-      this.checkLargePressure()
-    }
 
     const now = Date.now()
     for (const [line, { since, grace }] of this.settledPressure) {
@@ -465,6 +468,7 @@ class Links {
     while (this.ordinaryQueued > QUEUE_BYTES) {
       const hard = this.ordinaryQueued > HARD_QUEUE_BYTES
       let heaviest: Line | undefined
+      let lossy: QueuedLossy | undefined
       let oldest = Infinity
       for (const line of this.lines.values()) {
         if (line.queued === 0 || hasLargeFrame(line)) continue
@@ -473,12 +477,18 @@ class Links {
         oldest = Math.min(oldest, deadline)
         if (!hard && deadline > now) continue
         if (heaviest === undefined || line.queued > heaviest.queued) heaviest = line
+        if (!hard || line.queued > QUEUE_BYTES) lossy = heaviestLossy(line, lossy)
       }
-      if (heaviest === undefined) {
+      if (hard && lossy === undefined && heaviest !== undefined) lossy = heaviestLossy(heaviest)
+      if (lossy !== undefined) {
+        this.drop(lossy.line, lossy.key, lossy.entry)
+        this.checkLargePressure()
+      } else if (heaviest !== undefined) {
+        this.shed(heaviest)
+      } else {
         next = Math.min(next, oldest)
         break
       }
-      this.shed(heaviest)
     }
     for (const [line, { since, grace }] of this.settledPressure) {
       next = Math.min(next, Math.max(since, line.lastSentAt) + grace)
@@ -487,9 +497,9 @@ class Links {
   }
 
   private checkLargePressure(): void {
-    while (this.largeBudget.bytes > MAX_FRAME_BYTES) {
+    while (this.largeBudget.payload > MAX_PAYLOAD_BYTES) {
       let heaviest: Line | undefined
-      let lossy: { line: Line; key: symbol; entry: Entry } | undefined
+      let lossy: QueuedLossy | undefined
       for (const line of this.largeLines) {
         const first = line.queue.entries().next().value
         if (first === undefined) continue
@@ -505,21 +515,6 @@ class Links {
       else if (heaviest !== undefined) this.shed(heaviest)
       else break
     }
-  }
-
-  private dropOrdinaryLossy(): boolean {
-    let lossy: { line: Line; key: symbol; entry: Entry } | undefined
-    for (const line of this.lines.values()) {
-      if (hasLargeFrame(line)) continue
-      for (const [key, entry] of line.queue) {
-        if (entry.slot !== undefined && (lossy === undefined || entry.bytes > lossy.entry.bytes)) {
-          lossy = { line, key, entry }
-        }
-      }
-    }
-    if (lossy === undefined) return false
-    this.drop(lossy.line, lossy.key, lossy.entry)
-    return true
   }
 
   private drop(line: Line, key: symbol, entry: Entry): void {
@@ -604,6 +599,15 @@ class Links {
 
 function hasLargeFrame(line: Line): boolean {
   return line.queued > QUEUE_BYTES && line.queued <= MAX_FRAME_BYTES && line.queue.size === 1
+}
+
+function heaviestLossy(line: Line, lossy?: QueuedLossy): QueuedLossy | undefined {
+  for (const [key, entry] of line.queue) {
+    if (entry.slot !== undefined && (lossy === undefined || entry.bytes > lossy.entry.bytes)) {
+      lossy = { line, key, entry }
+    }
+  }
+  return lossy
 }
 
 function settledCap(frame: DataFrame): number | undefined {

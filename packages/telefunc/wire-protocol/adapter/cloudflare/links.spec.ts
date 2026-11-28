@@ -658,6 +658,44 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.received).toContainEqual(['peer', 2])
   })
 
+  it.each([
+    [2, 200, undefined],
+    [4, 512, undefined],
+    [4, 512, 'video'],
+    [10, 2048, undefined],
+    [10, 0, undefined],
+  ] as const)('delivers a shared frame to %i links at 32 MiB minus %i bytes (slot %s)', async (count, spare, slot) => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const payload = new Uint8Array(32 * MiB - spare)
+    const names = Array.from({ length: count }, (_, i) => 'peer-' + i)
+    const deliveries = Promise.allSettled(
+      names.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, payload, slot)]),
+    )
+    wire.release()
+    expect(await deliveries).toEqual(Array(2 * count).fill({ status: 'fulfilled', value: 0 }))
+    expect(wire.received).toEqual([...names.map((name) => [name, 1]), ...names.map((name) => [name, 2])])
+    expect(wire.disposed).toEqual([])
+    expect(wire.queued()).toBe(0)
+  })
+
+  it('replaces a waiting lossy frame when its payload at the limit is shared', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const payload = new Uint8Array(32 * MiB)
+    const waiting = Promise.allSettled([
+      wire.send('first', 1, tiny),
+      wire.send('second', 1, tiny),
+      wire.send('first', 2, payload, 'video'),
+      wire.send('second', 2, payload, 'video'),
+      wire.send('second', 3, payload, 'video'),
+    ])
+    wire.release()
+    expect(await waiting).toEqual([0, 0, 0, undefined, 0].map((value) => ({ status: 'fulfilled', value })))
+    expect(wire.received).toContainEqual(['second', 3])
+    expect(wire.disposed).toEqual([])
+  })
+
   it.each([false, true])('gives a small frame behind a large frame 50 ms of grace (stalled = %s)', async (stalled) => {
     vi.useFakeTimers()
     onTestFinished(() => void vi.useRealTimers())
@@ -690,11 +728,12 @@ describe('the outgoing Cloudflare link queue', () => {
     const backlog = Promise.allSettled(
       Array.from({ length: 32 }, (_, i) => wire.send('slow', i + 2, new Uint8Array(i < 31 ? MiB / 2 : 400 * 1024))),
     )
+    await vi.advanceTimersByTimeAsync(1)
     const fast = wire.send('fast', 1, held)
     const old = wire.send('fast', 2, new Uint8Array(10 * 1024), 'cursor')
     const latest = wire.send('fast', 3, new Uint8Array(200 * 1024), 'cursor')
     await expect(old).resolves.toBeUndefined()
-    await vi.advanceTimersByTimeAsync(49)
+    await vi.advanceTimersByTimeAsync(48)
     expect(wire.disposed).toEqual([])
     expect(vi.getTimerCount()).toBe(3)
     await vi.advanceTimersByTimeAsync(1)
@@ -713,6 +752,74 @@ describe('the outgoing Cloudflare link queue', () => {
       ['fast', 1],
       ['fast', 3],
     ])
+  })
+
+  it('keeps a healthy cursor when stalled reliable siblings cross 32 MiB', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const fast = [wire.send('fast', 1, new Uint8Array(MiB)), wire.send('fast', 2, new Uint8Array(1024), 'cursor')]
+    const slow = ['slow-0', 'slow-1', 'slow-2']
+    const pending = Promise.allSettled(
+      slow.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, new Uint8Array(15 * MiB))]),
+    )
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    await expect(Promise.all(fast)).resolves.toEqual([0, 0])
+    expect((await pending).map(({ status }) => status)).toEqual([
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+    ])
+    expect(wire.received).toContainEqual(['fast', 2])
+  })
+
+  it('drops a lossy frame from the heaviest link when no link alone exceeds 16 MiB', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const names = ['light', 'heavy', 'last']
+    const held = names.map((name) => wire.send(name, 1, tiny))
+    const waiting = Promise.allSettled([
+      wire.send('light', 2, new Uint8Array(11 * MiB), 'video'),
+      wire.send('heavy', 2, new Uint8Array(12 * MiB), 'video'),
+      wire.send('last', 2, new Uint8Array(11 * MiB), 'video'),
+    ])
+    wire.release()
+    await Promise.all(held)
+    expect(await waiting).toEqual([0, undefined, 0].map((value) => ({ status: 'fulfilled', value })))
+    expect(wire.disposed).toEqual([])
+  })
+
+  it.each([
+    ['a reliable frame on the same link', 'first', 1024, undefined, 17 * MiB],
+    ['a heavier reliable sibling', 'second', 11 * MiB, undefined, 10 * MiB],
+    ['another lossy track', 'first', 9 * MiB, 'screen', 9 * MiB],
+  ] as const)('drops a stalled lossy frame before shedding %s', async (_case, target, size, slot, lossySize) => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const held = [...new Set(['first', target])].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
+    const waiting = Promise.allSettled([
+      wire.send(target, 2, new Uint8Array(size), slot),
+      wire.send('first', 3, new Uint8Array(lossySize), 'cam'),
+    ])
+    await vi.advanceTimersByTimeAsync(49)
+    expect(wire.disposed).toEqual([])
+    expect(wire.queued()).toBeGreaterThan(16 * MiB)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wire.queued()).toBeLessThan(16 * MiB)
+    wire.release()
+    await Promise.all(held)
+    const kept = slot === undefined ? 2 : 3
+    const answers = slot === undefined ? [0, undefined] : [undefined, 0]
+    expect(await waiting).toEqual(answers.map((value) => ({ status: 'fulfilled', value })))
+    expect(wire.received).toContainEqual([kept === 2 ? target : 'first', kept])
+    expect(wire.disposed).toEqual([])
   })
 
   it.each([17, 18])('keeps a cursor whose replacement competes with a %i MiB reliable frame', async (size) => {
