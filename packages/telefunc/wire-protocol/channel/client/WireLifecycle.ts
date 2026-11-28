@@ -300,7 +300,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     underWay.cutTimer = null
   }
 
-  /** The attempt under way ended, with its RECONCILED or its loss: what it was, if one was. */
+  /** Finish the current connection attempt and return it if present. */
   private endAttempt(): Attempt | null {
     const underWay = this.underWay
     this.stopCut()
@@ -429,7 +429,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
   }
 
   onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void {
-    // An abandoned wire still delivers, but what answers its RECONCILE answers one the next wire's has replaced.
+    // An abandoned wire can still deliver data. Its reconciliation responses are stale.
     this.readAt = performance.now()
     if (abandoned && ANSWERS_RECONCILE.has(frame.tag)) return
     switch (this.upgrade.takeHandoffFrame(frame, source, byteLength)) {
@@ -522,7 +522,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
   }
 
   onTransportTooLarge(bodyBytes: number): void {
-    // A lone frame's body may be larger than what the page learned: it never raises that.
+    // An oversized single frame cannot increase the known batch POST limit.
     this.postLimit = Math.min(this.postLimit, Math.floor(bodyBytes / 2))
   }
 
@@ -538,14 +538,14 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
   }
 
   onReconcileLate(transport: ClientChannelTransport): void {
-    // Till the server answered the request that carries it, the attempt's allowance bounds it.
+    // Use the connection attempt deadline until the server answers the request.
     if (this.underWay !== null && this.underWay.cutTimer !== null) return
     this.dropWire(transport)
   }
 
   private dropWire(transport: ClientChannelTransport): void {
     transport.detachHeartbeat()
-    // A wire that never reconciled has delivered nothing the next one's RECONCILED won't replay.
+    // A reconnect can replay everything on a wire that never reconciled.
     if (this.exchange.boundsWire) transport.cancelAttempt()
     else transport.abandonActiveTransport()
     this.onTransportClosed(transport)
@@ -562,13 +562,13 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     if (this.closed) return
     if (transport === this.transport) this.sendQueue.onWireDisconnected()
     transport.detachHeartbeat()
-    // What the server ended on the page's session or channel holds whichever of its wires said it.
+    // A terminal server frame can end the session or channel even on a retired wire.
     if (end.kind === 'session-ended') {
       this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
       return
     }
     if (end.kind === 'frame-refused') this.endRefusedChannel(end)
-    // A wire the connection left says nothing more of the one it is on.
+    // Ignore transport failures on retired wires, except during an unfinished handoff.
     if (transport !== this.transport) {
       if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
       return
@@ -615,8 +615,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.leaveWsWhereSse()
   }
 
-  /** The server ended the channel for `cause`, which it ends with at once: nothing of it goes again. A RECONCILE tells
-   *  the server, ending it there. */
+  /** End the refused channel, drop its queued frames and tell the server in the next RECONCILE. */
   private endRefusedChannel({ channel, cause }: { channel: number; cause: number }): void {
     const record = this.channels.get(channel)
     if (record === undefined) return
@@ -664,13 +663,13 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
       if (record === undefined || refusedAgain.has(record)) continue
       refused.add(record)
       const seq = this.channels.sentThrough(record.ix, readU32(frame, SEQ_OFFSET))
-      // A refusal of data the server has since confirmed explains nothing any more.
+      // Ignore refusals for data the server has since acknowledged.
       const before =
         record.refused !== null && record.replay.acknowledged < record.refused.throughSeq ? record.refused : null
       if (before !== null && before.wire < this.wire && seq <= before.throughSeq) refusedAgain.add(record)
       else record.refused = { wire: this.wire, throughSeq: Math.max(seq, before?.throughSeq ?? 0) }
     }
-    // Released, which a RECONCILE tells the server, ending it there: one on this wire, or the next wire's.
+    // The next RECONCILE tells the server to release these channels.
     if (refusedAgain.size > 0) this.exchange.scheduleRegisterReconcile()
     for (const record of refusedAgain) {
       this.sendQueue.release(record)
@@ -742,7 +741,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
    *  RECONCILE in flight, when both the page and the server take WebSockets and no attempt is under way. */
   private maybeUpgrade(): void {
     if (!this.connected || !this.upgrade.canStart) return
-    // A RECONCILE in flight retries it once its RECONCILED settles (`handleReconciled`).
+    // Wait for the current RECONCILE to settle before upgrading.
     if (this.exchange.reconciling) return
     if (this.transport.type !== CHANNEL_TRANSPORT.SSE) return
     if (!this.allowsWebSocket || !this.serverTransports?.includes(CHANNEL_TRANSPORT.WS)) return
@@ -775,7 +774,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
         void this.upgradeOnceDrained(from)
         break
       case 'stranded':
-        // The server may have taken the barrier, and its probe is gone: the old wire goes, and the next one upgrades.
+        // Reconnect if the server may have accepted a barrier for a probe that has disappeared.
         if (this.wire === wire) this.dropWire(from)
         break
       case 'flipped':
@@ -802,8 +801,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     else if (frame.tag === TAG.RECONCILED) this.handleReconciled(frame.payload)
   }
 
-  /** The join completed: the old wire's frames, then the channels its RECONCILED left out closed, then the new wire's,
-   *  as the server wrote them; then the channels learn they are on the WebSocket. */
+  /** Deliver the old wire's frames, close omitted channels, then deliver the new wire's frames and finish the handoff. */
   private releaseJoin(release: JoinRelease | null): void {
     if (release === null) return
     for (const frame of release.old) this.dispatchFrame(frame)
@@ -827,8 +825,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.telefuncUrl, this.connectionOptions, this)
     this.handleTransportLoss(null)
     if (abandoned === null) return
-    // The old wire's held frames reach their channels once the connection left the wire it gave up, which may have
-    // closed: what handling them sends, a flow-control frame or an answer, waits for the reconnect.
+    // Deliver the old wire's buffered frames after disconnecting so any replies wait for the new wire.
     for (const frame of abandoned.old) this.dispatchFrame(frame)
     this.exchange.closeUnacknowledged(abandoned.deferredOmitted)
   }
@@ -838,8 +835,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.startTtlIfIdle()
   }
 
-  /** A wire lost, or an attempt failed. `lost`: why, where its end said so; `rejected`: the server refused the attempt
-   *  with an answer that wasn't a wire; `retryAfterMs`: the least wait before the next attempt that the answer asked for. */
+  /** Recover from transport loss or a failed connection attempt, honoring the server's retry delay. */
   private handleTransportLoss(lost: Error | null, rejected = false, retryAfterMs = 0): void {
     if (this.closed) return
     if (this.upgrade.flipped) {
@@ -848,22 +844,22 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     }
     this.wire++
     this.sendQueue.onWireDisconnected()
-    // The wire is dying: the queued RECONCILE is not sent, since the reconnect's RECONCILE lists every channel.
+    // Cancel the queued RECONCILE because reconnecting will declare every channel.
     this.exchange.cancelRegisterReconcile()
     this.exchange.forgetWire()
     this.stopIdle()
 
     const now = performance.now()
-    // At once with the recovery's timer, its end wins: every channel is told its cause.
+    // Apply the recovery deadline before scheduling another attempt.
     if (this.recovery !== null && now >= this.recovery.deadline) return this.onRecoveryDeadline()
-    // Data that has waited since an earlier loss: the attempts go on from where they were, at no less than their step.
+    // Continue the existing backoff while frames from an earlier wire still await confirmation.
     const stalled = this.anyStalled()
     if (this.recovery === null && !stalled) this.attempt = 0
     const recovery = this.recoveryFrom()
     const tries = recovery.tries
     if (lost !== null) recovery.lost = lost
     if (rejected && tries === 0) return this.giveUp()
-    // A closed channel whose frames the server all has needs nothing from another wire.
+    // Release closed channels whose frames the server has confirmed.
     for (const record of this.channels.values()) {
       if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
       else record.replay.dateStall(now)
@@ -899,7 +895,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
   onStalledPostLost(cause: string): number {
     const lost = new NetworkError(cause, true)
     const released = this.endStalled(performance.now(), lost)
-    // Released: a RECONCILE tells the server, ending it there.
+    // Tell the server about released channels in a follow-up RECONCILE.
     if (released) this.exchange.scheduleRegisterReconcile()
     return reconnectDelay(this.attempt++, true)
   }
@@ -953,8 +949,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.giveUp()
   }
 
-  /** The connection gives up: each channel ends with why this recovery's last wire or attempt went where its end said,
-   *  else with whether the server ever attached it. */
+  /** End each channel with the last recovery error, or an error based on whether it ever attached. */
   private giveUp(): void {
     const lost = this.recovery?.lost ?? null
     for (const record of this.channels.values()) {
@@ -1055,7 +1050,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     assert(record.state.tag === 'closed')
     this.channels.serverEnded(record, record.state)
     this.sendQueue.dropQueue(record.ix)
-    // What its frames held back may go.
+    // Send frames that this channel was blocking.
     this.sendQueue.sendRunnable()
   }
 
@@ -1085,7 +1080,7 @@ function attemptAllowance(answeredMs: number): number {
 
 // ── Transport registry ──
 
-/** Maps each ChannelTransport to a factory that creates the corresponding ClientChannelTransport. */
+/** Move frames out of the headroom queue as soon as the upgrade pauses sends. */
 class HandoffSseTransport extends SseTransport {
   constructor(
     options: ConstructorParameters<typeof SseTransport>[0],
@@ -1112,7 +1107,7 @@ const TRANSPORT_REGISTRY: Record<
     ),
 }
 
-/** What a channel the server ended with an ERROR of `reason` closes with. */
+/** Convert a wire error code into the channel close error. */
 function channelErrorFor(reason: number, reconnectTimeoutMs: number): Error {
   return endCauseOf(reason)?.error(reconnectTimeoutMs) ?? makeBugError()
 }

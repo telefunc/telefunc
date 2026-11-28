@@ -9,7 +9,7 @@ import { TAG } from '../../wire/tags.js'
 
 type BufferedFrame = {
   frame: Uint8Array<ArrayBuffer>
-  /** The kind it was sent with, which it keeps while it waits. */
+  /** The frame retains its kind while queued. */
   kind: OutboundFrameKind
   channelIx: number
   seq?: number
@@ -17,23 +17,23 @@ type BufferedFrame = {
   receivedAt?: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
-/** The frame a channel sends at `seq`, made for its `record`. */
+/** Encode a frame with its channel index and sequence number. */
 type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
 
-/** A WINDOW or MSG_WINDOW frame's key, made of its channel and its tag; null for any other frame. */
+/** Key credit reports by channel and frame type so newer reports can replace older ones. */
 function limitKey({ frame, channelIx }: BufferedFrame): number | null {
   return frame[0] === TAG.WINDOW || frame[0] === TAG.MSG_WINDOW ? channelIx * 256 + frame[0] : null
 }
 
-/** The connection, whose transport takes what the send queue lets go. */
+/** The connection and transport that own the send queue. */
 interface SendQueueOwner {
   /** False while a RECONCILE or an upgrade holds sends back. */
   readonly sendsOpen: boolean
-  /** While a RECONCILE is out, the wire still takes new frames of the channels its session has (see `takesLive`). */
+  /** While RECONCILE is in flight, the wire can still accept frames for some attached channels. */
   readonly liveWire: boolean
-  /** Whether, while a RECONCILE is out, the wire takes `record`'s new frames: the server has its channel. */
+  /** Whether the wire can accept this channel's frames during RECONCILE. */
   takesLive(record: ChannelRecord): boolean
-  /** The page lost its wire and has none yet. */
+  /** The connection is between reconnect attempts. */
   readonly reconnecting: boolean
   readonly transport: ClientChannelTransport
   /** The largest frame the server accepts from `channel`. */
@@ -45,8 +45,7 @@ type SendQueueOptions = {
   channels: ChannelTable
 }
 
-/** What the page's channels send: at once while sends are open, or while a RECONCILE is out the wire takes the
- *  channel's frames and nothing ahead holds them back, and the transport has headroom; else queued, in order. */
+/** Queues frames until reconciliation and transport capacity allow them to be sent in order. */
 class SendQueue {
   private readonly owner: SendQueueOwner
   private readonly channels: ChannelTable
@@ -55,7 +54,7 @@ class SendQueue {
   /** How many frames at the front of `sendBuffer` are known to be of channels the server awaits, which hold nothing
    *  back; any change to the buffer but a push, and an attachment's drain, starts it over. */
   private awaitedPrefix = 0
-  /** Sequenced frames waiting only for the transport's headroom, in order: a channel's next send waits behind them. */
+  /** Sequenced frames waiting for transport capacity, in send order. */
   private waitingForHeadroom = new Fifo<HeldFrame>()
   private waitingForHeadroomBytes = 0
   /** The sequenced frames handed to the transport, across the connection's channels: the order a replay keeps. */
@@ -82,7 +81,7 @@ class SendQueue {
       this.sendBuffer.push({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
       return
     }
-    // What waited goes first.
+    // Send older frames first.
     this.sendWaiting()
     const { transport } = this.owner
     if (this.waitingForHeadroom.length === 0 && transport.headroom() > 0) {
@@ -93,9 +92,7 @@ class SendQueue {
     this.waitForHeadroom({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
   }
 
-  /** Sends at `channel`'s next seq the frame `frameAt` makes, and takes the seq only then, so a frame refused as larger
-   *  than the server accepts takes none. `onQueued` runs before the wire has it. Returns the frame, or null once the
-   *  channel sends nothing more. */
+  /** Validate the frame before taking a sequence number, then report its sequence and size after handing it off. */
   sendSequenced(
     channel: MuxChannel,
     kind: 'data' | 'ack' | 'control',
@@ -107,8 +104,7 @@ class SendQueue {
     const frame = this.fitting(channel, frameAt(record, record.replay.seq + 1))
     const seq = record.replay.nextSeq()
     onQueued?.(seq)
-    // A data frame after which its channel is out of the server's credit goes at once: nothing the channel sends next
-    // can join its batch POST before the server has it and grants more.
+    // Flush data that uses the remaining credit so the peer can grant more without waiting for a batch.
     const goesNow = kind === 'data' && !channel._attach.sendCredit.leavesCredit(frame.byteLength)
     this.send(record, seq, frame, goesNow ? 'control' : kind)
     return { seq, byteLength: frame.byteLength }
@@ -141,8 +137,7 @@ class SendQueue {
     if (record !== undefined) this.fitting(channel, frameAt(record, record.replay.seq + 1))
   }
 
-  /** Puts the frame `frameAt` makes in the place of `channel`'s frame `seq` while that waits, behind or not, and is the
-   *  channel's last, and says whether it did. */
+  /** Replace the most recent frame if it is still queued. */
   replaceHeld(channel: MuxChannel, seq: number, frameAt: FrameAt): boolean {
     const record = this.channels.of(channel)
     if (record === undefined || seq !== record.replay.seq) return false
@@ -198,7 +193,7 @@ class SendQueue {
     return frame
   }
 
-  /** What waits for headroom goes, from the front, while the transport has headroom. */
+  /** Send queued frames in order while the transport has room. */
   sendWaiting(): void {
     if (this.waitingForHeadroom.length === 0) return
     const { transport } = this.owner
@@ -214,7 +209,7 @@ class SendQueue {
     }
   }
 
-  /** Takes out the held frames of every channel the server doesn't await. */
+  /** Drain frames for channels that are not waiting for ATTACH_RESULT. */
   drainSendable(): OutboundFrame[] {
     return this.drain(this.isSendable)
   }
@@ -235,7 +230,7 @@ class SendQueue {
   drain(releasable: (ix: number) => boolean): OutboundFrame[] {
     const frames: OutboundFrame[] = []
     const sendBuffer = this.sendBuffer
-    // A limit replaces the one before it, so of a channel's queued limits only its newest WINDOW and MSG_WINDOW go.
+    // Send only the newest WINDOW and MSG_WINDOW for each channel.
     const newestLimit = new Map<number, number>()
     for (let readIx = 0; readIx < sendBuffer.length; readIx++) {
       const key = limitKey(sendBuffer[readIx]!)
@@ -269,13 +264,13 @@ class SendQueue {
     return frames
   }
 
-  /** Drops the `wanting` channels' held WANT frames: the wants a RECONCILE declares supersede them. */
+  /** Drop queued WANT frames already represented in RECONCILE. */
   dropWantFrames(wanting: Set<number>): void {
     this.awaitedPrefix = 0
     this.sendBuffer = this.sendBuffer.filter(({ channelIx, frame }) => !wanting.has(channelIx) || frame[0] !== TAG.WANT)
   }
 
-  /** The channels whose frames wait to go. */
+  /** The channel indexes that still have queued frames. */
   queuedIxes(): Set<number> {
     const ixes = new Set<number>()
     for (const { channelIx } of this.sendBuffer) ixes.add(channelIx)
@@ -322,7 +317,7 @@ class SendQueue {
     return this.owner.takesLive(record) && !this.holdsAhead()
   }
 
-  /** Whether a frame waits that a later one must not pass: any but one of a channel the server awaits. */
+  /** An awaited channel does not block later frames for other channels. */
   private holdsAhead(): boolean {
     const sendBuffer = this.sendBuffer
     for (; this.awaitedPrefix < sendBuffer.length; this.awaitedPrefix++) {
@@ -334,7 +329,7 @@ class SendQueue {
 
   private readonly isSendable = (ix: number): boolean => this.channels.get(ix)?.awaited !== true
 
-  /** Whether a held frame of channel `ix` may go now. */
+  /** Whether channel `ix` can send a queued frame. */
   private readonly isRunnable = (ix: number): boolean => {
     const record = this.channels.get(ix)
     if (record === undefined || record.awaited) return false
@@ -355,7 +350,7 @@ class SendQueue {
     this.waitingForHeadroomBytes += entry.frame.byteLength
   }
 
-  /** While a RECONCILE is out on a live wire, whether channel `ix`'s held frame holds back the frames behind it. */
+  /** Whether a frame blocks later frames during RECONCILE on an active wire. */
   private holdsBack(ix: number): boolean {
     if (this.owner.sendsOpen || !this.owner.liveWire) return false
     const record = this.channels.get(ix)

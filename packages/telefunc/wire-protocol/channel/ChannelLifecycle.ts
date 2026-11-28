@@ -11,15 +11,15 @@ import { isPromise } from '../../utils/isPromise.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { DeadlineTimer } from './DeadlineTimer.js'
 
-/** The channel end, which carries its ending's frames and answers what its callbacks throw. */
+/** The channel operations needed to shut down or handle callback errors. */
 interface ChannelLifecycleOwner {
-  /** It takes no more sends, as it begins or follows a close: the newest lossy send goes first, ahead of the stop. */
+  /** Flush the newest lossy send before closing stops further sends. */
   _stopSending(): void
-  /** Sends `frame` behind every message this end still owes. */
+  /** Queue the close frame after all outstanding messages. */
   _sendEnding(frame: EndingFrame): void
-  /** The channel ended, with `err` where it didn't close gracefully: the end lets go of what it holds. */
+  /** Release channel resources and settle outstanding work. */
   _finalize(err: Error | undefined): void
-  /** The other end's verdict ended the close, and that end with it: it needs nothing more of what this end sent. */
+  /** Record that the peer closed and no longer needs any outbound frames. */
   _otherEnded(): void
   /** A callback threw `Abort` before the channel ended. */
   _abortFromCallback(err: AbortError): void
@@ -40,9 +40,9 @@ type EndingFrame =
   | { kind: 'closeDone' }
   | { kind: 'timedOut' }
 
-/** Its close, once it began or follows one. `timerAt`: the deadline, or the follower's bound. */
+/** The closing roles and the deadline each side enforces. */
 type Closing =
-  /** Sent its CLOSE and hasn't heard the other end yet. */
+  /** Sent CLOSE and awaits the peer’s response. */
   | { role: 'initiator'; timerAt: number }
   /** Owns the deadline and alone sends a graceful verdict: the end whose CLOSE went first, or the server on a cross.
    *  The other end stopped sending; `peerDone`: its CLOSE_DONE arrived. */
@@ -74,25 +74,24 @@ class ChannelLifecycle {
   private readonly reportError: (err: unknown) => void
   private readonly side: EndingSide
   private readonly reconnectWindowMs: () => number
-  /** Its close, from when it began or follows one until it ends. */
+  /** The handshake state between the start and end of a graceful close. */
   private closing: Closing | null = null
   private ending: Ending | null = null
   private owed = 0
-  /** Its close callbacks: not called yet, called with promises still pending, or settled. */
+  /** The state of the close callbacks. */
   private cleanup: 'idle' | 'running' | 'settled' = 'idle'
   private openListeners = new Listeners<() => void>()
   private didFireOpen = false
   private closeListeners = new Listeners<ChannelCloseCallback>()
-  /** The cleanup's callbacks whose promises haven't settled, and the run that calls them. */
+  /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
   private readonly timer = new DeadlineTimer()
-  /** Counts reads of this channel's outcome (`closed` or `close()`): a close callback that read it as it ran may wait
-   *  for the close, so a graceful close doesn't wait for its promise. */
-  private outcomeReads = 0
-  /** What a send made after the end throws, made at the first one. */
+  /** Detects close callbacks that read the outcome and may be waiting for their own close to finish. */
+  private closeObservations = 0
+  /** The cached error for sends attempted after the channel ends. */
   private sendAfterEndError: ChannelClosedError | undefined = undefined
 
-  /** Made at the first read of `opened` and `closed`. */
+  /** Create the public promises on first access. */
   private openedDeferred: Deferred<void> | null = null
   private closedDeferred: Deferred<ChannelCloseResult> | null = null
 
@@ -107,9 +106,14 @@ class ChannelLifecycle {
     return this.openedDeferred.promise
   }
 
-  /** Resolves with how the channel ended, and never rejects: the channel is closed either way. */
+  /** Public close observation for ServerChannel.closed. */
   get closed(): Promise<ChannelCloseResult> {
-    this.outcomeReads++
+    return this.observeClosed()
+  }
+
+  /** Observe the shared close promise, which resolves with the channel's close result. */
+  observeClosed(): Promise<ChannelCloseResult> {
+    this.closeObservations++
     if (this.closedDeferred === null) {
       const closed = createDeferred<ChannelCloseResult>()
       this.closedDeferred = closed
@@ -129,7 +133,7 @@ class ChannelLifecycle {
     return this.ending?.tag === 'ended'
   }
 
-  /** It takes no more sends: it began or follows a close, it sends its own end, or it ended. */
+  /** Whether the channel has stopped accepting sends. */
   get stopped(): boolean {
     return this.closing !== null || this.ending !== null
   }
@@ -139,19 +143,19 @@ class ChannelLifecycle {
     return this.cleanup !== 'idle'
   }
 
-  /** What the channel ended with, where it didn't close gracefully. */
+  /** The error that ended the channel, if any. */
   get closeError(): Error | undefined {
     return this.ending?.tag === 'ended' ? this.ending.error : undefined
   }
 
-  /** How it ended: `null` where it closed gracefully. */
+  /** The close result is null for a graceful close. */
   private get outcome(): ChannelCloseResult {
     return this.closeError ?? null
   }
 
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void {
     if (!this.didFireOpen) {
-      // Ended unopened, it never opens: nothing would let go of the registration, or of its signal's listener.
+      // Skip registering open listeners after the channel ends to avoid retaining their abort listeners.
       if (this.ended) return () => {}
       return this.openListeners.add(callback, options)
     }
@@ -191,16 +195,14 @@ class ChannelLifecycle {
     return false
   }
 
-  /** What `send()` throws once the channel takes no more sends: after the end, one error for the channel, with what it
-   *  ended with as `cause`. */
+  /** Once closed, all refused sends share an error whose cause is the close error. */
   sendRefusal(): ChannelClosedError {
     if (!this.ended) return new ChannelClosedError()
     this.sendAfterEndError ??= new ChannelClosedError(undefined, this.closeError && { cause: this.closeError })
     return this.sendAfterEndError
   }
 
-  /** Reports what a callback threw or rejected with, unless it is the error this channel ended with, as a send it
-   *  awaited rejects with: that is no bug, and `closed` gives it already. */
+  /** Ignore the close error because the shared close promise already reports it. */
   private report(err: unknown): void {
     if (this.closeError !== undefined && err === this.closeError) return
     this.reportError(err)
@@ -215,7 +217,7 @@ class ChannelLifecycle {
   /** The app's `close()`: begins the close, or asks the one under way for `timeoutMs` at most. Every call resolves with
    *  the one outcome, `closed`'s. `peerAbsent`: no page will ever attach. */
   close(timeoutMs: number, { peerAbsent = false } = {}): Promise<ChannelCloseResult> {
-    const closed = this.closed
+    const closed = this.observeClosed()
     this.beginClose(timeoutMs, peerAbsent)
     return closed
   }
@@ -235,7 +237,7 @@ class ChannelLifecycle {
       this.owner._sendEnding({ kind: 'close', timeoutMs })
       this.setTimer(begun, at)
     } else if (closing.role === 'follower') {
-      // Only the decider's deadline ends the close: this end asks it for a shorter one.
+      // Only the decider enforces the shared deadline, so a follower requests a shorter one.
       if (at + this.reconnectWindowMs() >= closing.timerAt) return
       this.owner._sendEnding({ kind: 'close', timeoutMs })
       this.setTimer(closing, at + this.reconnectWindowMs())
@@ -244,8 +246,7 @@ class ChannelLifecycle {
     this.progress()
   }
 
-  /** The other end's CLOSE arrived. This and the two after it come only before it ends: an ended channel hands its end
-   *  no frame of the other end's. */
+  /** Handle the peer's CLOSE while the channel is still active. */
   peerClose(timeoutMs: number): void {
     const at = performance.now() + timeoutMs
     const { closing } = this
@@ -259,7 +260,7 @@ class ChannelLifecycle {
     }
     switch (closing.role) {
       case 'initiator':
-        // A cross: each end sent its CLOSE before it had the other's, and each CLOSE is its end's stop boundary.
+        // Both sides sent CLOSE independently, so the server decides the result.
         if (this.side === 'server') {
           const decider: Closing = { role: 'decider', timerAt: closing.timerAt, peerDone: false }
           this.closing = decider
@@ -298,8 +299,7 @@ class ChannelLifecycle {
     this.progress()
   }
 
-  /** Ends it with `err` once `send` sent its terminal word, unless it ended already: the first terminal word, its own or
-   *  one that arrived (no `send`), wins. It ends also where `send` throws. True where it ended it. */
+  /** End the channel once; finish even if sending the optional terminal frame throws. */
   endWith(err: Error | undefined, send?: () => void): boolean {
     if (this.ended) return false
     if (send === undefined) {
@@ -317,9 +317,7 @@ class ChannelLifecycle {
     return true
   }
 
-  /** The connection ended for good with `err`. During a close, the verdict can no longer cross, on either end: it ends
-   *  with that unknown, `err` its cause. A decider that has the other end's CLOSE_DONE still chooses the verdict, once
-   *  its own side is done. */
+  /** A lost connection makes the close result unknown unless the decider already has the peer's CLOSE_DONE. */
   connectionLost(err: Error): void {
     const { closing } = this
     if (closing?.role === 'decider' && closing.peerDone) return
@@ -342,15 +340,14 @@ class ChannelLifecycle {
     })
   }
 
-  /** Calls the close callbacks with `err`; a graceful close (`undefined`, which they receive as `null`) waits for the
-   *  promises they return, but for one that read this channel's outcome as it ran, which would wait for itself. */
+  /** Invoke close callbacks and skip waiting on any callback that observed its own close promise. */
   private fireClose(err: Error | undefined): void {
     this.runningCleanup = 1
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
-      const readsBefore = this.outcomeReads
+      const observationsBefore = this.closeObservations
       const pending = this.invokeCloseCallback(listener, err ?? null)
-      const awaitsOutcome = this.outcomeReads !== readsBefore
+      const awaitsOutcome = this.closeObservations !== observationsBefore
       if (pending !== undefined && !awaitsOutcome) void this.trackCloseListener(pending)
     }
     this.closeListeners.clear()
@@ -372,8 +369,7 @@ class ChannelLifecycle {
     this.progress()
   }
 
-  /** Where `callback` returned a Promise, returns one that settles after it. What it throws or rejects with is
-   *  reported, and an `Abort` before the channel ended aborts it. */
+  /** Invoke the callback and handle its errors whether it throws or returns a rejected promise. */
   private invokeCloseCallback(callback: ChannelCloseCallback, err: Error | null): Promise<void> | undefined {
     try {
       const pending = callback(err)
@@ -404,7 +400,7 @@ class ChannelLifecycle {
   private progress(): void {
     const { closing } = this
     if (this.ended || closing === null) return
-    // Past the initiator, the other end's CLOSE or CLOSE_ACK arrived: it sends nothing more.
+    // Start cleanup after the peer stops sending and answers all outstanding acknowledgements.
     if (this.cleanup === 'idle' && closing.role !== 'initiator' && this.owed === 0) {
       this.cleanup = 'running'
       this.fireClose(undefined)
@@ -417,10 +413,10 @@ class ChannelLifecycle {
       }
       return
     }
-    // The deadline is checked where the verdict is chosen: a timer that fires late never turns into a graceful close.
+    // Check the deadline before sending a successful close verdict.
     if (performance.now() >= closing.timerAt) {
       this.owner._sendEnding({ kind: 'timedOut' })
-      // The channel may end with a terminal word of its own in the timeout's place.
+      // Sending the timeout frame can synchronously end the channel.
       if (this.ended) return
       return this.finish(END_CAUSE.closeTimedOut.error())
     }
