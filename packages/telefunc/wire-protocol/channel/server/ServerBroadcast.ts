@@ -368,7 +368,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     else this._replayBuffer?.dropNewestPublishes(this.unhanded())
   }
 
-  /** Drops superseded a lossy publish on the same key and server object before admitting its successor. */
+  /** Drops a superseded lossy publish on the same key and server object before admitting its successor. */
   private readonly replaceIn = (holder: MemoryHolder, body: PublishBody): void => {
     if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes || holder.key !== this.key) return
     if (holder.owner !== this.owner) return

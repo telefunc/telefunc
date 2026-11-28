@@ -737,7 +737,7 @@ class ChannelMux implements UpgradeStagesOwner {
     for (const each of open) {
       const channel = this.channels.get(each.id)?.channel
       if (channel) channel._onServerEnd(cause)
-      // One refused wait per channel, however many reopens name it: the first refusal stands, its deadline too.
+      // Keep the first refusal until registration or its original deadline, even if later reopens name the channel.
       else if (each.initial && !this.registrationWaits.refuses(each.id)) {
         const refused: AwaitedChannel = {
           channelId: each.id,

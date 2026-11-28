@@ -174,21 +174,19 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     return hasCopyRoom() ? Number.POSITIVE_INFINITY : WIRE_SEND_AHEAD_MIN_BYTES
   }
 
-  private availableCopyRoom(): number {
+  /** `PieceSenderOwner`: the bytes the sender can copy without waiting for another receipt. */
+  availableCopyRoom(): number {
     if (hasCopyRoom()) return Number.POSITIVE_INFINITY
     const { transmittedBytes, confirmedBytes, ungivenBytes } = this.sender
-    return WIRE_SEND_AHEAD_MIN_BYTES - (transmittedBytes - confirmedBytes) - ungivenBytes
+    const room = WIRE_SEND_AHEAD_MIN_BYTES - (transmittedBytes - confirmedBytes) - ungivenBytes
+    return room < WIRE_PIECES_ACK_BYTES ? 0 : room
   }
 
-  /** Schedule a wakeup when copy room limits the sender. */
-  copyRoom(): number {
-    const room = this.availableCopyRoom()
-    if (room < WIRE_PIECES_ACK_BYTES) {
-      this.awaitsCopyRoom = true
-      return 0
-    }
-    if (room !== Infinity && room < this.headroom()) this.awaitsCopyRoom = true
-    return room
+  readonly copyRoom = this.availableCopyRoom
+
+  /** A send needs more copy room. Wait for a receipt or a chance to try again. */
+  waitForCopyRoom(): void {
+    this.awaitsCopyRoom = true
   }
 
   /** Takes a heartbeat (see `PieceSender.heartbeat`), which an acknowledgement's lost tail waits for. */

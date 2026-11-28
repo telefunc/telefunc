@@ -95,9 +95,7 @@ class RoomWait<Behind = unknown> {
   readonly holder: MemoryHolder
   readonly bytes: number
   private readonly go: () => void
-  private parked = true
-  /** It was made, or is never made: it is out of line. */
-  private gone = false
+  private state: 'parked' | 'in-line' | 'gone' = 'parked'
   /** The lossy send to make right after it, and what that reserves. */
   private behind: { send: Behind; bytes: number } | null = null
 
@@ -110,7 +108,7 @@ class RoomWait<Behind = unknown> {
 
   /** Whether it waits in line: it joined it, and is neither made nor cancelled. */
   get inLine(): boolean {
-    return !this.parked && !this.gone
+    return this.state === 'in-line'
   }
 
   /** What it reserves, which it holds once made: its bytes, and what the lossy send behind it reserves. */
@@ -135,10 +133,12 @@ class RoomWait<Behind = unknown> {
    *  only then. It goes in this one's turn, never ahead of an older wait. */
   putBehind(bytes: number, makeSend: () => Behind): boolean {
     const added = bytes - this.behindBytes
-    if (!this.parked && added > 0 && !hasRoomFor(added)) return false
+    if (this.inLine && added > 0 && !hasRoomFor(added)) return false
     const send = makeSend()
-    if (!this.parked && added > 0) memory.reserved += added
-    if (!this.parked && added < 0) unreserve(-added)
+    if (this.inLine) {
+      if (added > 0) memory.reserved += added
+      if (added < 0) unreserve(-added)
+    }
     this.behind = { send, bytes }
     return true
   }
@@ -148,35 +148,42 @@ class RoomWait<Behind = unknown> {
     const behind = this.behind
     if (behind === null) return null
     this.behind = null
-    if (!this.parked) unreserve(behind.bytes)
+    if (this.inLine) unreserve(behind.bytes)
     return behind.send
   }
 
   /** It goes now, out of turn, holding what it reserved: its channel ends, and its page reads what was sent first. */
   goNow(): void {
-    if (this.gone) return
-    this.gone = true
-    if (!this.parked) unreserve(this.bytes)
-    this.go()
+    if (this.state === 'gone') return
+    if (this.inLine) unreserve(this.bytes)
+    this.run()
   }
 
   /** Its turn came (`wake`): it goes holding what it reserved, so the next one in line sees it held. */
   goInTurn(): void {
-    this.gone = true
     memory.reserved -= this.bytes
-    this.go()
+    this.run()
   }
 
   /** It is never made: its reservation goes, and the line moves on without it. */
   cancel(): void {
-    if (this.gone) return
-    this.gone = true
-    if (!this.parked) unreserve(this.reserved)
+    if (this.state === 'gone') return
+    if (this.inLine) unreserve(this.reserved)
+    this.state = 'gone'
     this.behind = null
   }
 
+  private run(): void {
+    try {
+      // The callback takes the lossy send while its reservation is still in line.
+      this.go()
+    } finally {
+      this.state = 'gone'
+    }
+  }
+
   private enterLine(): void {
-    this.parked = false
+    this.state = 'in-line'
     memory.waiting.push(this)
     memory.reserved += this.reserved
     wakeSoon()
@@ -349,7 +356,9 @@ function hold(holder: MemoryHolder, held: number | PublishBody): void {
     memory.total += held
   } else {
     holder.heldBytes += heldPublishBytes(held)
-    memory.total += HELD_PUBLISH_OVERHEAD_BYTES + (held.refs++ === 0 ? held.frame.byteLength : 0)
+    memory.total += HELD_PUBLISH_OVERHEAD_BYTES
+    if (held.refs === 0) memory.total += held.frame.byteLength
+    held.refs++
   }
 }
 
@@ -367,7 +376,9 @@ function letGo(holder: MemoryHolder, held: number | PublishBody): void {
     memory.total -= held
   } else {
     holder.heldBytes -= heldPublishBytes(held)
-    memory.total -= HELD_PUBLISH_OVERHEAD_BYTES + (--held.refs === 0 ? held.frame.byteLength : 0)
+    held.refs--
+    memory.total -= HELD_PUBLISH_OVERHEAD_BYTES
+    if (held.refs === 0) memory.total -= held.frame.byteLength
   }
   if (holder.heldBytes === 0) memory.holders.delete(holder)
   wakeSoon()

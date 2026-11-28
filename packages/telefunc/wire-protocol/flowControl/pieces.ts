@@ -69,8 +69,10 @@ type ActivePiece = {
 interface PieceSenderOwner {
   /** The sender handed or carried `bytes`. A burst's `firstBytes` includes its first piece's header. */
   handed(bytes: number, data: boolean, copied: boolean, firstBytes?: number): void
-  /** The bytes of data the socket may copy now. What goes past them waits, and the owner has it sent. */
+  /** The bytes of data the socket may copy now. */
   copyRoom?(): number
+  /** A queued send needs more copy room. */
+  waitForCopyRoom?(): void
   /** The most data the path may hold: a frame past it goes in pieces, one within it waits whole for its room. */
   window?(): number
   /** The most copies the socket may hold once the receiver took all it was handed: a frame that copies past it goes in
@@ -307,7 +309,7 @@ class PieceSender {
       messages.gathered !== 'atOnce' &&
       messages.bytes + messages.lengthAhead + bytes <= this.gatherUpTo &&
       messages.ungivenBytes + messages.lengthAhead + bytes <= headroom &&
-      (!this.copiesOnSend || bytes + messages.lengthAhead <= this.copyRoom())
+      (!this.copiesOnSend || bytes + messages.lengthAhead <= this.availableCopyRoom())
     )
   }
 
@@ -447,17 +449,23 @@ class PieceSender {
     rest: ActivePiece | null,
   ): 'passed' | 'held' | null {
     const sequenced = isSequencedTag(frame[0])
-    const bytes = frame.byteLength + (body?.byteLength ?? 0)
-    const room = this.roomFor(frame)
     if (rest === null) {
-      return !this.cutsData && sequenced && bytes > room && bytes <= this.mostFor(frame)
-        ? this.holds(bytes, room)
-        : null
+      if (this.cutsData || !sequenced) return null
+    } else {
+      const publishes = isPublishBody(rest.frame[0]) || rest.frame[0] === TAG.PUBLISH_TO
+      if (this.open !== null || (body !== undefined && publishes)) return 'passed'
     }
-    const publishes = isPublishBody(rest.frame[0]) || rest.frame[0] === TAG.PUBLISH_TO
-    if (this.open !== null || (body !== undefined && publishes)) return 'passed'
+    const bytes = frame.byteLength + (body?.byteLength ?? 0)
+    const pathRoom = this.headroom - this.messages.ungivenBytes
+    const copies = this.copiesOnSend || frame.byteLength > this.wholeUpTo
+    const copyRoom = copies ? this.availableCopyRoom() : Number.POSITIVE_INFINITY
+    const room = Math.min(pathRoom, copyRoom)
     if (bytes <= room) return null
-    return sequenced && bytes <= this.mostFor(frame) ? this.holds(bytes, room) : 'passed'
+    if (sequenced && bytes <= this.mostFor(frame)) {
+      if (copyRoom < bytes && copyRoom <= pathRoom) this.owner.waitForCopyRoom?.()
+      return this.holds(bytes, room)
+    }
+    return rest === null ? null : 'passed'
   }
 
   /** Send the next frame and its publish body, whole if another frame is already in pieces. */
@@ -483,13 +491,6 @@ class PieceSender {
     this.waitingBytes -= frame.byteLength
   }
 
-  /** The bytes of data `frame` may take now: the headroom, less what waits to go with this task's message, and where the
-   *  socket keeps a copy, the copy room. */
-  private roomFor(frame: Uint8Array<ArrayBuffer>): number {
-    const room = this.headroom - this.messages.ungivenBytes
-    return this.copiesOnSend || frame.byteLength > this.wholeUpTo ? Math.min(room, this.copyRoom()) : room
-  }
-
   private window(): number {
     return this.owner.window?.() ?? Number.POSITIVE_INFINITY
   }
@@ -504,16 +505,18 @@ class PieceSender {
   /** Sends `frame`, which nothing waits ahead of. */
   private start(frame: Uint8Array<ArrayBuffer>): void {
     const tag = readTag(frame)
-    if (isSequencedTag(tag) && this.copies(frame) && this.copyRoom() < frame.byteLength) {
+    if (isSequencedTag(tag) && this.copies(frame) && this.availableCopyRoom() < frame.byteLength) {
+      if (this.open === null) return this.cut(frame, 0)
       // An open announcement names whole frames.
-      return this.open === null ? this.cut(frame, 0) : this.wait(frame, 0)
+      this.owner.waitForCopyRoom?.()
+      return this.wait(frame, 0)
     }
     if (this.open === null && !this.announces(frame)) return this.pass(frame)
     if (this.open === null && this.goesWhole(frame)) return this.sendWhole(frame)
     this.sendBehindAnnouncement(frame)
   }
 
-  private copyRoom(): number {
+  private availableCopyRoom(): number {
     return this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY
   }
 
@@ -640,9 +643,11 @@ class PieceSender {
     const bytes = frame.byteLength
     const now = performance.now()
     const data = isSequencedTag(readTag(frame))
-    const copyRoom = data ? this.copyRoom() : Number.POSITIVE_INFINITY
-    const headroom = Math.max(0, Math.floor(Math.min(this.headroom, copyRoom, this.largestCut())))
+    const copyRoom = data ? this.availableCopyRoom() : Number.POSITIVE_INFINITY
+    const cutRoom = Math.min(this.headroom, this.largestCut())
+    const headroom = Math.max(0, Math.floor(Math.min(cutRoom, copyRoom)))
     const end = data ? Math.min(bytes, offset + headroom) : bytes
+    if (end < bytes && copyRoom <= cutRoom) this.owner.waitForCopyRoom?.()
     // A piece smaller than what the receiver acknowledges at once would cost more than the wait for headroom.
     const least = Math.min(bytes - offset, WIRE_PIECES_ACK_BYTES)
     if (end - offset < least) {

@@ -71,7 +71,8 @@ class AwaitedChannels {
 
   /** Reports the timeout or failed attach and retains the index while a RECONCILE names it. */
   expire(awaited: AwaitedChannel): void {
-    assert(awaited.status.tag === 'waiting')
+    const { status } = awaited
+    assert(status.tag === 'waiting' && status.result.tag === 'pending')
     this.drainHeld(awaited)
     awaited.status = { tag: 'expired' }
     awaited.entry.sender.send(encode.attachResult(awaited.open.ix, null))
@@ -173,7 +174,8 @@ class RegistrationWaits {
     if (waiting === undefined) this.byId.set(awaited.channelId, (waiting = new Set()))
     waiting.add(awaited)
     status.timer = setTimeout(() => {
-      if (this.stop(awaited)) awaited.entry.state.awaited.expire(awaited)
+      if (!this.stop(awaited) || status.result.tag === 'refused') return
+      awaited.entry.state.awaited.expire(awaited)
     }, ttlMs)
   }
 
