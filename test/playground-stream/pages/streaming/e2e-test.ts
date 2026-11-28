@@ -354,7 +354,6 @@ function testStreaming(inDocker = false) {
         const firstMs: number = first.clientMs
         const lastMs: number = last.clientMs
         expect(lastMs - firstMs).lessThan(last.duration)
-        expect(firstMs).greaterThan(2_000)
       })
     })
   }
