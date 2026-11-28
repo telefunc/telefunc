@@ -96,8 +96,8 @@ describe("a participant's demand, as its room shows its watchers", () => {
   /** Another process's page receives `track` of `member` for `by`, or for nobody it names, or stops. */
   function report(incoming: RoomDemand, member: string, track: string, by: string | undefined, on: boolean) {
     const instance = `other-${by ?? 'anonymous'}`
-    incoming.take(instance, { member, track }, on)
-    incoming.take(instance, { member, track, by, page: instance }, on)
+    incoming.take(instance, { kind: 'pair', member, track }, on)
+    incoming.take(instance, { kind: 'who', member, track, by, page: instance }, on)
   }
 
   it('shows a watcher changed in the same task to a read and to its listener, which hears it once', async () => {

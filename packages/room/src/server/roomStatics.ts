@@ -1,7 +1,6 @@
 export { roomStatics, sendToParticipantRef }
 export type { ParticipantInfo, RoomGuardHooks, RoomGuards, RoomStatic }
 
-import { hasKey } from '../shared/hasKey.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
@@ -198,7 +197,7 @@ async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomCon
     reapAndReadRoster(store, incarnation),
     requireRoomMeta(store, id, incarnation),
   ])
-  const replica = RoomReplica.seeded(id, incarnation, meta, roster)
+  const replica = RoomReplica.seeded(id, incarnation, meta, roster.members)
   // One seeded meanwhile for a join alone has read no roster: its catch-up is a step of the call too.
   return replica.model.rosterKnown ? replica.handle() : await replica.sharedHandle(store)
 }
@@ -283,8 +282,7 @@ async function joinRoom(id: string, options?: JoinOptions): Promise<LocalPartici
     const config = await requireRoom(store, id)
     // A view made for a join alone counts no member until a handle reads its roster.
     const replica =
-      RoomReplica.of(config.inc) ??
-      RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), { count: 0 })
+      RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
     const handle = handleOf(replica.handle())
     return { handle, joining: await handle.admitParticipant(store, options) }
   })
@@ -379,17 +377,17 @@ async function closeRoom(id: string): Promise<void> {
   if (closed !== null) cancelClose(id, closed)
 }
 
-/** `target` checked and copied: `{ id }` when it has an `id`, else `{ identity }`. */
-function ownParticipantRef(target: unknown): ParticipantRef {
+type OwnedParticipantRef = { kind: 'id'; id: string } | { kind: 'identity'; identity: string }
+function ownParticipantRef(target: unknown): OwnedParticipantRef {
   assertUsage(isObject(target), 'The participant ref should be { id } or { identity }')
   if (Object.hasOwn(target, 'id')) {
     const { id } = target
     assertUsage(typeof id === 'string' && id.length > 0, 'The participant { id } should be a non-empty string')
-    return { id }
+    return { kind: 'id', id }
   }
   const { identity } = target
   assertParticipantIdentity(identity, 'The participant ref { identity }')
-  return { identity }
+  return { kind: 'identity', identity }
 }
 
 /** Its reads and writes, a reap of a lapsed lease among them, are steps of the call `store` is of. The call's
@@ -397,11 +395,10 @@ function ownParticipantRef(target: unknown): ParticipantRef {
 async function resolveParticipantRef(
   store: RoomStore,
   incarnation: RoomIncarnation,
-  target: ParticipantRef,
+  ref: OwnedParticipantRef,
   checkBeforeWriting: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
-  const ref = ownParticipantRef(target)
-  if (hasKey(ref, 'id')) {
+  if (ref.kind === 'id') {
     const members = await reapAndReadMembersById(store, incarnation, [ref.id], checkBeforeWriting)
     if (members.length === 0) throw participantGoneError(ref.id)
     return members
@@ -420,7 +417,7 @@ async function removeParticipant(id: string, target: ParticipantRef & { reason?:
     const incarnation = await findRoom(store, id)
     if (incarnation === null) {
       // An `{ identity }` matches nobody in a room that is missing or closed; an `{ id }` names one who isn't there.
-      if (hasKey(ref, 'id')) throw roomNotFoundError(id)
+      if (ref.kind === 'id') throw roomNotFoundError(id)
       return
     }
     // No tab goes while another tab's leave would be refused for its size.
@@ -487,9 +484,9 @@ async function sendToParticipantRef(
   return await getRoomPlane().call(async (store) => {
     const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
-    const members = await resolveParticipantRef(store, incarnation, target, commitFitsBeforeWriting(store, dms))
-    if (hasKey(target, 'id'))
-      return deliveredOrThrow(id, await sendDm(store, id, incarnation.inc, target.id, dms.of(target.id)))
+    const ref = ownParticipantRef(target)
+    const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
+    if (ref.kind === 'id') return deliveredOrThrow(id, await sendDm(store, id, incarnation.inc, ref.id, dms.of(ref.id)))
     const receipts: RoomSendReceipt[] = []
     // Each send goes on after another failed, so the failure is told once every one settled.
     await eachInFlight(members, async (member) => {

@@ -1,7 +1,6 @@
 export { installRetained, readRetained, retainedOwner, listRetained, deleteRetained }
 
-import { hasKey } from '../shared/hasKey.js'
-import type { LaneId, RetainedFrame, RetainedOf } from '../backend/contract.js'
+import type { EveryMemberLane, EveryTrackLane, LaneId, RetainedFrame } from '../backend/contract.js'
 import { binaryLaneKeyPrefix, decodeLaneKey, encodeLaneKey } from '../backend/laneKey.js'
 import {
   blobColumn,
@@ -71,11 +70,11 @@ function retainedOwner(sql: SqlStore, inc: string, lane: LaneId): string | null 
 }
 
 /** A member's lanes are a primary-key range: their keys share its prefix. A track's are an rt_manifest_track range. */
-function listRetained(sql: SqlStore, inc: string, of?: RetainedOf): LaneId[] {
+function listRetained(sql: SqlStore, inc: string, of?: EveryMemberLane | EveryTrackLane): LaneId[] {
   const query = 'SELECT lane_key FROM rt_manifest WHERE inc = ?'
   let rows: SqlCursor
   if (of === undefined) rows = sql.exec(query, inc)
-  else if (hasKey(of, 'track')) rows = sql.exec(`${query} AND track = ?`, inc, of.track)
+  else if (of.kind === 'binary-track') rows = sql.exec(`${query} AND track = ?`, inc, of.track)
   else {
     const range = keyRange('lane_key', binaryLaneKeyPrefix(of.member))
     rows = sql.exec(`${query} AND ${range.where}`, inc, ...range.args)

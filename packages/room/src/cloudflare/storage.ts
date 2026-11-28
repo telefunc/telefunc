@@ -38,7 +38,6 @@ export type { CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
 
 // Room-DO `transactionSync` makes head exchanges, cell batches, and order advance atomic under authority time.
 
-import { hasKey } from '../shared/hasKey.js'
 import {
   CELL_PAGE_SIZE,
   type CellCounter,
@@ -46,7 +45,7 @@ import {
   type CellsExchangeResult,
   type HeadExpectation,
   type HeadNext,
-  type CellSelector,
+  type CellSelection,
   type CellsBeside,
   type CellsRead,
   type ExpiringCell,
@@ -404,8 +403,8 @@ function heldCell(sql: SqlStore, inc: string, key: string, now: number): HeldCel
   return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now) }
 }
 
-function selectCellRows(sql: SqlStore, inc: string, sel: CellSelector): CellRow[] {
-  if (hasKey(sel, 'keys')) return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
+function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
+  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
   const range = keyRange('key', sel.prefix)
   return sql
     .exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
@@ -414,7 +413,7 @@ function selectCellRows(sql: SqlStore, inc: string, sel: CellSelector): CellRow[
 }
 
 /** Reads stay available while closing; a stale incarnation is one the head is absent for or doesn't name. */
-function readCells(sql: SqlStore, inc: string, sel: CellSelector, now: number): CellsRead {
+function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   return cellPage(sql, inc, selectCellRows(sql, inc, sel), now, sel.beside)
@@ -524,7 +523,7 @@ function compareExchangeCells(sql: SqlStore, inc: string, exchange: CellsExchang
   }
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
-    const current = selectCellRows(sql, inc, { keys: [count.key] })[0]
+    const current = cellRow(sql, inc, count.key)
     const counted = countCell(current === undefined ? undefined : new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
     if (counted.written) writeCell(sql, inc, count.key, encodeCellCounter(counted.counter), version, null)

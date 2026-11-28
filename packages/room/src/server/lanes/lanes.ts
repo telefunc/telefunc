@@ -88,7 +88,8 @@ function encodeRoomRecord(value: unknown): Uint8Array {
 
 /** A demand page is plain data only servers read, so it skips the room record encoding. */
 function encodeDemandPage(page: RoomDemandPage): Uint8Array {
-  return roomTextEncoder.encode(JSON.stringify(page))
+  const wants = page.wants.map(({ kind, ...want }) => want)
+  return roomTextEncoder.encode(JSON.stringify({ ...page, wants }))
 }
 
 /** A demand page as `encodeDemandPage()` wrote it, each want built as its entry's variant. */
@@ -110,7 +111,7 @@ function demandWantOf(value: unknown): RoomDemandPage['wants'][number] {
   const { again, on } = want
   if (again !== undefined) {
     assert(typeof again === 'boolean', 'A demand want asks again by no boolean')
-    return { again }
+    return { kind: 'again', again }
   }
   assert(typeof on === 'boolean', 'A demand want is neither on nor off')
   return demandEntryOf(on, want)
@@ -121,7 +122,7 @@ function demandWantOf(value: unknown): RoomDemandPage['wants'][number] {
 function demandEntryOf(on: boolean, entry: Record<string | symbol, unknown>): { on: boolean } & DemandEntry {
   const { page, member, track, except } = entry
   if (page !== undefined) {
-    const who: { on: boolean } & WhoEntry = { on, page: textOf(page, "A who entry's page") }
+    const who: { on: boolean } & WhoEntry = { kind: 'who', on, page: textOf(page, "A who entry's page") }
     const by = optionalText(entry.by, "A who entry's participant")
     if (by !== undefined) who.by = by
     const whose = optionalText(member, "A who entry's member")
@@ -130,18 +131,20 @@ function demandEntryOf(on: boolean, entry: Record<string | symbol, unknown>): { 
     if (which !== undefined) who.track = which
     return who
   }
-  if (except === true)
-    return { on, track: textOf(track, 'A demand track'), member: textOf(member, 'A demand member'), except }
+  if (except === true) {
+    const name = textOf(track, 'A demand track')
+    return { kind: 'except', on, track: name, member: textOf(member, 'A demand member'), except }
+  }
   if (except !== undefined) {
     const members = textListOf(except, "A track lease's exceptions")
     const leased = textOf(track, 'A demand track')
-    return entry.byMember === true
-      ? { on, track: leased, except: members, byMember: true }
-      : { on, track: leased, except: members }
+    const byMember = entry.byMember === true ? true : undefined
+    return { kind: 'track', on, track: leased, except: members, byMember }
   }
   const of = textOf(member, 'A demand member')
-  if (entry.byMember === true) return { on, member: of, byMember: true }
-  return track === undefined ? { on, member: of } : { on, member: of, track: textOf(track, 'A demand track') }
+  if (entry.byMember === true) return { kind: 'fetched', on, member: of, byMember: true }
+  if (track === undefined) return { kind: 'member', on, member: of }
+  return { kind: 'pair', on, member: of, track: textOf(track, 'A demand track') }
 }
 
 /** An event of a room's control lane. */

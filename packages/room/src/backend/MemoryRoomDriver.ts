@@ -2,7 +2,6 @@ export { MemoryRoomDriver }
 
 // The in-process Room driver, and the reference for Room SPI semantics: its clock is authority time.
 
-import { hasKey } from '../shared/hasKey.js'
 import type {
   CellCount,
   CellCounter,
@@ -39,7 +38,7 @@ import type {
   DirectoryEntry,
   DirectoryPage,
 } from './contract.js'
-import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE } from './contract.js'
+import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection } from './contract.js'
 import { encodeLaneKey } from './laneKey.js'
 import { OPERATION_COMMIT_LANE, beforeOperation, recordOperation } from './operation.js'
 import {
@@ -368,8 +367,9 @@ class MemoryRoomDriver implements RoomDriver {
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
     const incarnation = this.readableIncarnation(roomId, inc)
     if (incarnation === null) return { kind: 'stale-incarnation' }
-    const keys = hasKey(sel, 'keys') ? sel.keys : cellKeysWithPrefix(incarnation, sel.prefix)
-    return cellsRead(incarnation, keys, Date.now(), sel.beside)
+    const selection = cellSelection(sel)
+    const keys = selection.kind === 'keys' ? selection.keys : cellKeysWithPrefix(incarnation, selection.prefix)
+    return cellsRead(incarnation, keys, Date.now(), selection.beside)
   }
 
   /** Skips a key it returned that was removed and added again (see `liveKeysWithPrefix`). */
@@ -564,9 +564,11 @@ class MemoryRoomDriver implements RoomDriver {
     const incarnation = this.storedIncarnation(roomId, inc)
     if (incarnation === undefined) return []
     if (of === undefined) return Array.from(incarnation.retained.values(), (entry) => copyLane(entry.lane))
-    const keys = hasKey(of, 'member')
-      ? incarnation.retainedOf.get(of.member)
-      : incarnation.retainedOfTrack.get(of.track)
+    const selection = retainedSelection(of)
+    const keys =
+      selection.kind === 'binary-all'
+        ? incarnation.retainedOf.get(selection.member)
+        : incarnation.retainedOfTrack.get(selection.track)
     return Array.from(keys ?? [], (key) => {
       const entry = incarnation.retained.get(key)
       assert(entry !== undefined)

@@ -232,19 +232,19 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   // observers do.
   async setMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'setMeta() meta')
-    await this.writeMeta({ meta: owned }, { __r: 'req-set-meta', meta: owned })
+    await this.writeMeta({ __r: 'req-set-meta', meta: owned })
   }
 
   async updateMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'updateMeta() meta')
-    await this.writeMeta({ attrs: owned }, { __r: 'req-update-meta', attrs: owned })
+    await this.writeMeta({ __r: 'req-update-meta', attrs: owned })
   }
 
   /** Sends a meta write, unless it leaves the meta as it is and no write of its own is on its way, whose value it
    *  must still replace. */
-  private async writeMeta(write: MetaWrite, req: MemberRequest): Promise<void> {
+  private async writeMeta(req: MetaWrite): Promise<void> {
     this.assertActive()
-    if (this.metaWrites === 0 && !this.memberMeta.changedBy(write)) return
+    if (this.metaWrites === 0 && !this.memberMeta.changedBy(req)) return
     this.metaWrites++
     try {
       await this.link.request(this.id, req)

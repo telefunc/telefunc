@@ -40,7 +40,7 @@ function roomModel(): RoomModel {
   return new RoomModel({
     roomId: 'room',
     meta: [],
-    seed: { members },
+    seed: members,
     metaSeq: 0,
     owner: { onMemberLeft() {}, onMemberMeta() {} },
   })

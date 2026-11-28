@@ -88,9 +88,9 @@ describe('the facts of ioredis that a request rests on', () => {
     const sockets = serializations()
     // Sent before the client connects, which it starts: ioredis queues it and writes it once connected.
     const ready = new Promise((resolve) => client.once('ready', resolve))
-    const queued = sendRequest(client, new StoreRequest({ command: 'get' }, ['a'], false))
+    const queued = sendRequest(client, new StoreRequest({ kind: 'raw', name: 'get' }, ['a'], false))
     await ready
-    const direct = sendRequest(client, new StoreRequest({ command: 'get' }, ['b'], false))
+    const direct = sendRequest(client, new StoreRequest({ kind: 'raw', name: 'get' }, ['b'], false))
 
     expect(await Promise.all([queued, direct])).toEqual(['get', 'get'])
     expect(sockets).toHaveLength(2)
@@ -109,8 +109,8 @@ describe('the facts of ioredis that a request rests on', () => {
       return write.apply(this, args)
     })
     const value = Buffer.alloc(3 * 1024 * 1024 + 7, 'v')
-    const set = sendRequest(client, new StoreRequest({ command: 'set' }, ['k', value], false))
-    const get = sendRequest(client, new StoreRequest({ command: 'get' }, ['k'], true))
+    const set = sendRequest(client, new StoreRequest({ kind: 'raw', name: 'set' }, ['k', value], false))
+    const get = sendRequest(client, new StoreRequest({ kind: 'raw', name: 'get' }, ['k'], true))
 
     expect(await set).toBe('set')
     expect(await get).toEqual(Buffer.from('get'))

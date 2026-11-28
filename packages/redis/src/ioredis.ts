@@ -44,12 +44,13 @@ function rawWrites(name: string): boolean {
 }
 
 /** A script as the backend sends it: its source and its SHA1, by which a socket that ran it once runs it again. */
-type StoreScript = { lua: string; sha: string }
+type StoreScript = { kind: 'script'; lua: string; sha: string }
+type StoreCommand = { kind: 'raw'; name: string } | StoreScript
 
 function scriptOf(lua: string): StoreScript {
   let script = scripts.get(lua)
   if (script === undefined) {
-    script = { lua, sha: createHash('sha1').update(lua).digest('hex') }
+    script = { kind: 'script', lua, sha: createHash('sha1').update(lua).digest('hex') }
     scripts.set(lua, script)
   }
   return script
@@ -68,9 +69,9 @@ class StoreRequest extends Command {
   /** The socket it was last written to. */
   private socket: object | undefined
 
-  constructor(sent: { command: string } | { script: StoreScript }, args: (string | Buffer)[], bytes: boolean) {
-    const script = 'script' in sent ? sent.script : undefined
-    const name = 'command' in sent ? sent.command : 'evalsha'
+  constructor(sent: StoreCommand, args: (string | Buffer)[], bytes: boolean) {
+    const script = sent.kind === 'script' ? sent : undefined
+    const name = sent.kind === 'raw' ? sent.name : 'evalsha'
     super(name, script === undefined ? args : [script.sha, ...args], { replyEncoding: bytes ? null : 'utf8' })
     this.script = script
   }

@@ -18,7 +18,7 @@ import { DM_FAILURE, RoomError } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, MemberSnapshot, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
-import { RoomModel, type ServerModelOwner } from '../shared/RoomModel.js'
+import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
@@ -79,7 +79,7 @@ const { collected } = getGlobalObject('server/RoomReplica.ts', createGlobalObjec
 type RoomReplicaOptions = {
   incarnation: RoomIncarnation
   stored: StoredRoomMeta
-  seed: { members: MemberSnapshot[] } | { count: number }
+  seed: RoomSeed
 }
 
 /** This process's one view of a room incarnation, however many handles share it; on Cloudflare, a session DO holds its
@@ -94,12 +94,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** The incarnation's replica: the one held, else a new one seeded with what the caller read. */
-  static seeded(
-    roomId: string,
-    config: RoomConfigRecord,
-    stored: StoredRoomMeta,
-    seed: { members: MemberSnapshot[] } | { count: number },
-  ): RoomReplica {
+  static seeded(roomId: string, config: RoomConfigRecord, stored: StoredRoomMeta, seed: RoomSeed): RoomReplica {
     const held = RoomReplica.of(config.inc)
     if (held !== undefined) return held
     const incarnation = { id: roomId, inc: config.inc, hold: config.hold }

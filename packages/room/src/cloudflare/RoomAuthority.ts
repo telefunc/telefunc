@@ -22,6 +22,7 @@ import type {
   ExpiringCellsRead,
   DirectoryEntry,
 } from '../backend/contract.js'
+import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
   OrderedStubs,
@@ -232,7 +233,7 @@ class RoomAuthority {
   }
 
   async readCells(inc: string, sel: CellSelector): Promise<CellsRead> {
-    return readCells(this.sql(), inc, sel, Date.now())
+    return readCells(this.sql(), inc, cellSelection(sel), Date.now())
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
@@ -439,7 +440,7 @@ class RoomAuthority {
   }
 
   async listRetained(inc: string, of?: RetainedOf): Promise<LaneId[]> {
-    return listRetained(this.sql(), inc, of)
+    return listRetained(this.sql(), inc, of === undefined ? undefined : retainedSelection(of))
   }
 
   /** A grant for a session DO's writes of routes here (`leases.ts` of core). */
@@ -685,7 +686,7 @@ function applyOperation<Value>(
   assert(exchanged.kind === 'committed') // nothing expected, in an incarnation found open
   for (const member of writes.members) {
     dropLaneOrderRows(sql, inc, member)
-    for (const lane of listRetained(sql, inc, { member })) deleteRetained(sql, inc, lane)
+    for (const lane of listRetained(sql, inc, { kind: 'binary-all', member })) deleteRetained(sql, inc, lane)
     if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
   }
   for (const cell of writes.expiring) writeExpiringCell(sql, inc, cell, now)

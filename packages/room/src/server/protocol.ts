@@ -50,17 +50,17 @@ type RoomMemberRecord = {
  *  track it fetches by member (`byMember`) covers only the members it tells `{ member, byMember }` for, each told once
  *  that member's tracks reach it. `''` is the default track. */
 type DemandEntry =
-  | { member: string; track: string }
-  | { member: string }
-  | { member: string; byMember: true }
-  | { track: string; except: readonly string[]; byMember?: true }
-  | { track: string; member: string; except: true }
+  | { kind: 'pair'; member: string; track: string }
+  | { kind: 'member'; member: string }
+  | { kind: 'fetched'; member: string; byMember: true }
+  | { kind: 'track'; track: string; except: readonly string[]; byMember?: true }
+  | { kind: 'except'; track: string; member: string; except: true }
   | WhoEntry
 
 /** Who at a page receives what the page asks for: `track` of `member`, every track of `member` (no `track`), `track` of
  *  every member (no `member`), or every track of every member. `page` is a token the reporting instance minted for the
  *  page, and `by` one of the participants the page holds; a page holding none it may name is told without `by`. */
-type WhoEntry = { page: string; by?: string; member?: string; track?: string }
+type WhoEntry = { kind: 'who'; page: string; by?: string; member?: string; track?: string }
 
 /** Demand between instances, on the demand lane: entries one instance starts or stops receiving, in the order it told
  *  them, at most `ROOM_DEMAND_PAGE_ENTRIES`, its `page`th page. Its entries from `{ again: true }` to
@@ -69,7 +69,7 @@ type RoomDemandPage = {
   __r: 'demand'
   instance: string
   page: number
-  wants: Array<({ on: boolean } & DemandEntry) | { again: boolean }>
+  wants: Array<({ on: boolean } & DemandEntry) | { kind: 'again'; again: boolean }>
 }
 
 /** A message on the lane; its order rides the transport frame. A member's is stamped, so a receiver behind on the roster

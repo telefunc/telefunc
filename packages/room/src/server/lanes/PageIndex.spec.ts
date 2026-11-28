@@ -59,7 +59,7 @@ function setup() {
   const visits: Visits = { count: 0 }
   const hidden = new Set<string>()
   const owner = { onMemberLeft() {}, onMemberMeta() {}, tellDemand() {} }
-  const model = new RoomModel({ roomId: 'lobby', meta: [], seed: { members: [] }, metaSeq: 0, owner })
+  const model = new RoomModel({ roomId: 'lobby', meta: [], seed: [], metaSeq: 0, owner })
   vi.spyOn(RoomModel.prototype, 'memberHidden').mockImplementation((member) => {
     visits.count++
     return hidden.has(member)

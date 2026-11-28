@@ -16,7 +16,7 @@ import type { RoomIncarnation } from '../server/protocol.js'
  *  hands its replica. */
 function replicaParts(incarnation: RoomIncarnation, applyControl: (change: AuthorityChange) => void = () => {}) {
   const owner = { onMemberLeft() {}, onMemberMeta() {}, laneDelivered() {}, laneEvent() {}, applyControl }
-  const model = new RoomModel({ roomId: incarnation.id, meta: [], seed: { members: [] }, metaSeq: 0, owner })
+  const model = new RoomModel({ roomId: incarnation.id, meta: [], seed: [], metaSeq: 0, owner })
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
   const demandExchange = new DemandExchange({ incarnation, incomingDemand })
   const { outgoingDemand } = demandExchange

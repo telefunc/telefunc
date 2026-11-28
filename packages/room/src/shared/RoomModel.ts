@@ -1,7 +1,7 @@
 export { RoomModel, departureCause }
 export type { MemberEntry, MembershipEvent, ResolvedSender, SenderClaim, RosterRead, RoomModelOwner, ServerModelOwner }
+export type { RoomSeed }
 
-import { hasKey } from './hasKey.js'
 import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
@@ -20,7 +20,10 @@ import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
 /** A membership event as this model got it, whether it applied it or not. */
-type MembershipEvent = { join: MemberSnapshot } | { leave: string } | { meta: { id: string; update: MemberMetaUpdate } }
+type MembershipEvent =
+  | { kind: 'join'; member: MemberSnapshot }
+  | { kind: 'leave'; id: string }
+  | { kind: 'meta'; id: string; update: MemberMetaUpdate }
 
 /** A roster as read: its members; why each member that left recently left (a server reads its departing records);
  *  `leaving`, the members a server's read left out as their lease can't host, whose removal is under way; and `behind`
@@ -48,7 +51,7 @@ type MemberEntry = {
 }
 
 /** A message's sender: the member's entry, or the snapshot of a sender this model doesn't have. */
-type ResolvedSender = { entry: MemberEntry } | { sender: Sender }
+type ResolvedSender = { kind: 'member'; entry: MemberEntry } | { kind: 'snapshot'; sender: Sender }
 /** Who a message says sent it, and the sender's meta where it was stamped: a DM's `fromMeta` is null where the room
  *  sent it. */
 type SenderClaim = { from: string } & Partial<Omit<SenderStamp, 'fromMeta'>> & { fromMeta?: ParticipantMeta | null }
@@ -63,13 +66,14 @@ function departureCause(closed: LeaveCause): LeaveCause {
   return closed.type === 'removed' ? CLOSED : closed
 }
 
+type RoomSeed = MemberSnapshot[] | null
+
 type RoomModelOptions = {
   roomId: string
   /** In key order. */
   meta: readonly RoomMetaEntry[]
-  /** Either the authoritative roster, or just its member count: a server's view made for a join alone seeds with
-   *  `{ count: 0 }` and learns the members from its first roster read. */
-  seed: { members: MemberSnapshot[] } | { count: number }
+  /** The authoritative roster, or `null` for a view made for a join alone, which learns it from its first roster read. */
+  seed: RoomSeed
   /** How many meta writes `meta` reflects (see `applyRoomUpdate`). */
   metaSeq: number
   closed?: boolean
@@ -128,13 +132,8 @@ class RoomModel {
     this.metaState = new RoomMetaState({ entries: opts.meta, seq: opts.metaSeq })
     this.closed = opts.closed === true
     this.owner = opts.owner
-    if (hasKey(opts.seed, 'members')) {
-      this._rosterKnown = true
-      for (const member of opts.seed.members) this.createEntry(member)
-    } else {
-      this._rosterKnown = false
-      this.seedCount = opts.seed.count
-    }
+    this._rosterKnown = opts.seed !== null
+    for (const member of opts.seed ?? []) this.createEntry(member)
   }
 
   /** Before the roster is known: the seed count (which excludes hidden members) adjusted by the events since. */
@@ -301,12 +300,8 @@ class RoomModel {
     this.recording = null
   }
 
-  private record(event: MembershipEvent): void {
-    this.recording?.push(event)
-  }
-
   applyJoin(member: MemberSnapshot): boolean {
-    this.record({ join: member })
+    this.recording?.push({ kind: 'join', member })
     if (this.closed) return false
     // A known member's join echo has nothing new: its meta is the admission meta, frozen before any guard.
     if (this.members.has(member.id)) return false
@@ -323,7 +318,7 @@ class RoomModel {
   }
 
   applyLeave(id: string, cause: LeaveCause): void {
-    this.record({ leave: id })
+    this.recording?.push({ kind: 'leave', id })
     const entry = this.members.get(id)
     if (entry) this.removeEntry(entry, ownLeaveCause(cause))
     this.owner.onMemberLeft(id, cause, entry ? entry.hidden : null)
@@ -343,7 +338,7 @@ class RoomModel {
   /** Applies updates in seq order (see `MemberMeta.apply`): the origin's echo (same seq) and events arriving behind a
    *  fresher reconcile are absorbed. */
   applyParticipantMeta(id: string, update: MemberMetaUpdate): boolean {
-    this.record({ meta: { id, update } })
+    this.recording?.push({ kind: 'meta', id, update })
     const entry = this.members.get(id)
     if (!entry) return false
     const wasConnected = this.isConnected(entry)
@@ -356,7 +351,7 @@ class RoomModel {
     if (applied === 'unchanged') return true
     const connectionChanged = this.isConnected(entry) !== wasConnected
     // The room's record of a connection this side holds itself changes nothing it shows.
-    if (connectionChanged || !hasKey(update, 'connected')) this.memberChanged(entry)
+    if (connectionChanged || update.connected === undefined) this.memberChanged(entry)
     if (connectionChanged) this.connectionChanged(entry)
     return true
   }
@@ -414,21 +409,21 @@ class RoomModel {
   resolveSender({ from, fromMeta, fromMetaSeq, fromIdentity, fromDisconnected }: SenderClaim): ResolvedSender {
     const entry = this.members.get(from)
     if (fromMeta !== undefined && fromMeta !== null && fromMetaSeq !== undefined) {
-      if (!entry) return { sender: senderSnapshot(from, fromMeta, fromIdentity ?? null) }
+      if (!entry) return { kind: 'snapshot', sender: senderSnapshot(from, fromMeta, fromIdentity ?? null) }
       if (entry.meta.newerStamp(fromMetaSeq)) {
         this.applyParticipantMeta(from, wholeUpdate(fromMetaSeq, fromMeta, fromDisconnected === true))
       }
-      return { entry }
+      return { kind: 'member', entry }
     }
     const pending = this.owner.pendingMember?.(from)
     if (entry) {
       if (pending !== undefined && pending.metaSeq > entry.meta.seq) {
         this.applyParticipantMeta(from, wholeUpdate(pending.metaSeq, pending.meta, pending.disconnected === true))
       }
-      return { entry }
+      return { kind: 'member', entry }
     }
     assert(pending !== undefined)
-    return { sender: senderSnapshot(from, pending.meta, pending.identity ?? null) }
+    return { kind: 'snapshot', sender: senderSnapshot(from, pending.meta, pending.identity ?? null) }
   }
 
   /** The first roster loads silently; later ones narrate the drift they correct as events. Runs `reconcilingRoster` a
@@ -544,13 +539,13 @@ function replayMembershipEvent(
   departing: Map<string, LeaveCause>,
   event: MembershipEvent,
 ): void {
-  if (hasKey(event, 'join')) {
-    if (!members.has(event.join.id)) members.set(event.join.id, event.join)
-  } else if (hasKey(event, 'leave')) {
-    members.delete(event.leave)
-    departing.delete(event.leave)
+  if (event.kind === 'join') {
+    if (!members.has(event.member.id)) members.set(event.member.id, event.member)
+  } else if (event.kind === 'leave') {
+    members.delete(event.id)
+    departing.delete(event.id)
   } else {
-    const { id, update } = event.meta
+    const { id, update } = event
     const member = members.get(id)
     if (member === undefined) return
     const meta = new MemberMeta({ meta: member.meta, seq: member.metaSeq, connected: member.disconnected !== true })

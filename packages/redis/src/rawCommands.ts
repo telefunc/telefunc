@@ -7,6 +7,7 @@ import { rawWrites } from './ioredis.js'
 
 /** A command sent without a script. It may write as ioredis's own table of Redis's commands says (`rawWrites()`). */
 type RawCommand<Output> = {
+  readonly kind: 'raw'
   readonly name: string
   readonly writes: boolean
   /** Its reply's bulk strings stay bytes. */
@@ -15,6 +16,7 @@ type RawCommand<Output> = {
 }
 
 const raw = <Output>(name: string, bytes: boolean, parse: (reply: unknown) => Output): RawCommand<Output> => ({
+  kind: 'raw',
   name,
   writes: rawWrites(name),
   bytes,

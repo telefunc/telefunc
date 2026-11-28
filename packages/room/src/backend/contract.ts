@@ -1,4 +1,4 @@
-export { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE }
+export { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection }
 export type {
   CellMutation,
   CellExpectation,
@@ -7,6 +7,7 @@ export type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
+  CellSelection,
   CellsBeside,
   CellsRead,
   ExpiringCell,
@@ -50,6 +51,7 @@ import type { BackendReceiver, DriverAttempt, OrderingInfo, PlaneKey, Subscripti
 import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { publishedBytes } from '../server/lanes/lanes.js'
+import { hasKey } from '../shared/hasKey.js'
 
 /** The cells a prefix read's page holds. */
 const CELL_PAGE_SIZE = 1024
@@ -69,6 +71,8 @@ type RoomPlaneKit = {
   everyTrackLaneKey(member: string): string
   CELL_PAGE_SIZE: number
   DIRECTORY_PAGE_SIZE: number
+  cellSelection: typeof cellSelection
+  retainedSelection: typeof retainedSelection
   recordOperation: typeof recordOperation
   beforeOperation: typeof beforeOperation
   OPERATION_COMMIT_LANE: LaneId
@@ -153,6 +157,14 @@ type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number
 type CellsBeside = { of: string; reference: string; target: string }
 
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
+type CellSelection = ({ kind: 'keys'; keys: string[] } | { kind: 'prefix'; prefix: string }) & {
+  beside: CellsBeside | undefined
+}
+
+function cellSelection(sel: CellSelector): CellSelection {
+  const { beside } = sel
+  return hasKey(sel, 'keys') ? { kind: 'keys', keys: sel.keys, beside } : { kind: 'prefix', prefix: sel.prefix, beside }
+}
 
 /** The cells found, each with its version, and the authority time of the read; or the incarnation is no longer the
  *  head's. A write gives each cell it writes a version that cell never had in its incarnation. */
@@ -200,6 +212,10 @@ type RetainedFrame = OrderingInfo & { payload: Uint8Array }
 
 /** One member's binary lanes, or one track's across members. */
 type RetainedOf = { member: string } | { track: string }
+
+function retainedSelection(of: RetainedOf): EveryTrackLane | EveryMemberLane {
+  return hasKey(of, 'member') ? { kind: 'binary-all', member: of.member } : { kind: 'binary-track', track: of.track }
+}
 
 /** A room's listing: the incarnation it is listed under, at the version its last put wrote. A put writes a new version
  *  each time, which no earlier put of any room wrote, so a delete given the version it read deletes nothing a put

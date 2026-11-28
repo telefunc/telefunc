@@ -151,16 +151,16 @@ class DemandReport {
     const told = this.told
     for (const [member, tracks] of told.pairs) {
       for (const track of tracks) {
-        this.owner.tellDemand({ member, track }, true)
+        this.owner.tellDemand({ kind: 'pair', member, track }, true)
         yield
       }
     }
     for (const member of told.members) {
-      this.owner.tellDemand({ member }, true)
+      this.owner.tellDemand({ kind: 'member', member }, true)
       yield
     }
     for (const member of told.fetched) {
-      this.owner.tellDemand({ member, byMember: true }, true)
+      this.owner.tellDemand({ kind: 'fetched', member, byMember: true }, true)
       yield
     }
     for (const [track, entry] of told.tracks) {
@@ -215,7 +215,7 @@ class DemandReport {
       for (const track of tracks) {
         if (hasEntry(this.planned.pairs, member, track) === on && hasEntry(this.told.pairs, member, track) !== on) {
           toggleEntry(this.told.pairs, member, track, on)
-          this.owner.tellDemand({ member, track }, on)
+          this.owner.tellDemand({ kind: 'pair', member, track }, on)
         }
         yield
       }
@@ -230,7 +230,9 @@ class DemandReport {
     for (const member of changed[kind]) {
       if (planned.has(member) === on && told.has(member) !== on) {
         toggle(told, member, on)
-        this.owner.tellDemand(kind === 'members' ? { member } : { member, byMember: true }, on)
+        const entry: DemandEntry =
+          kind === 'members' ? { kind: 'member', member } : { kind: 'fetched', member, byMember: true }
+        this.owner.tellDemand(entry, on)
       }
       yield
     }
@@ -269,7 +271,7 @@ class DemandReport {
         const isPlanned = this.planned.tracks.has(track) && hasEntry(this.planned.except, track, member) === excepted
         if (isPlanned && told?.except.has(member) === !excepted) {
           toggle(told.except, member, excepted)
-          this.owner.tellDemand({ track, member, except: true }, excepted)
+          this.owner.tellDemand({ kind: 'except', track, member, except: true }, excepted)
         }
         yield
       }
@@ -278,7 +280,7 @@ class DemandReport {
 }
 
 function trackEntry(track: string, { except, byMember }: { except: Set<string>; byMember: boolean }): DemandEntry {
-  return byMember ? { track, except: [...except], byMember } : { track, except: [...except] }
+  return { kind: 'track', track, except: [...except], byMember: byMember ? true : undefined }
 }
 
 function whoKey({ page, by, member, track }: WhoEntry): string {

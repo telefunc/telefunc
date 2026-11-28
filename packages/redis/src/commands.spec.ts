@@ -62,7 +62,7 @@ describe("a write script's checks", () => {
 })
 
 describe('a cells read script reply of another shape', () => {
-  const input = { roomId: 'r', inc: 'i', sel: { keys: ['k'] } }
+  const input = { roomId: 'r', inc: 'i', sel: { kind: 'keys' as const, keys: ['k'], beside: undefined } }
   const told = (reply: unknown) =>
     Promise.resolve()
       .then(() => REDIS_COMMANDS.readCells.parse(reply, input))

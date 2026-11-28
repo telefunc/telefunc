@@ -1,10 +1,9 @@
 export { MemberMeta, assignAttributes, sameValue }
 export type { MetaRewinds, MetaWrite }
 
-import { hasKey } from './hasKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { freezeMeta } from './freezeMeta.js'
-import type { MemberMetaUpdate } from './protocol.js'
+import type { MemberMetaUpdate, MemberRequest } from './protocol.js'
 import type { ParticipantMeta } from '../types.js'
 
 /** How many times a failover rewound a room's meta seqs. Each member's meta sharing it reads its seq as forgotten after
@@ -13,7 +12,7 @@ type MetaRewinds = { count: number }
 const NEVER_REWOUND: MetaRewinds = Object.freeze({ count: 0 })
 
 /** A whole meta, or a merge of `attrs` (see `assignAttributes`). */
-type MetaWrite = { meta: ParticipantMeta } | { attrs: ParticipantMeta }
+type MetaWrite = Extract<MemberRequest, { __r: 'req-set-meta' | 'req-update-meta' }>
 
 type MemberMetaOptions = { meta: ParticipantMeta; seq: number; rewinds?: MetaRewinds; connected?: boolean }
 
@@ -66,8 +65,11 @@ class MemberMeta {
 
   /** Whether `write` leaves the meta another value. */
   changedBy(write: MetaWrite): boolean {
-    if (hasKey(write, 'meta')) return !sameValue(write.meta, this.object)
-    return Object.entries(write.attrs).some(([key, value]) => {
+    return write.__r === 'req-set-meta' ? !sameValue(write.meta, this.object) : this.attrsChangedBy(write.attrs)
+  }
+
+  private attrsChangedBy(attrs: ParticipantMeta): boolean {
+    return Object.entries(attrs).some(([key, value]) => {
       if (this.setKeys?.has(key)) return value === undefined || !sameValue(value, this.setKeys.get(key))
       const held = Object.hasOwn(this._object, key) && !this.removedKeys?.has(key)
       return held ? value === undefined || !sameValue(value, this._object[key]) : value !== undefined
@@ -92,19 +94,19 @@ class MemberMeta {
     const seq = this.seq
     if (update.seq <= seq) return 'stale'
     let changed: boolean
-    if (hasKey(update, 'meta')) {
-      const metaChanged = this.changedBy(update)
+    if (update.meta !== undefined) {
+      const metaChanged = !sameValue(update.meta, this.object)
       if (metaChanged) this._object = freezeMeta(update.meta)
       const connected = update.disconnected !== true
       changed = metaChanged || connected !== this._connected
       this._connected = connected
     } else if (update.seq > seq + 1) {
       return 'gap'
-    } else if (hasKey(update, 'connected')) {
+    } else if (update.connected !== undefined) {
       changed = update.connected !== this._connected
       this._connected = update.connected
     } else {
-      changed = this.changedBy(update)
+      changed = this.attrsChangedBy(update.attrs)
       if (changed) this.merge(update.attrs)
     }
     this._seq = update.seq

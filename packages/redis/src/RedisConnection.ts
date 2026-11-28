@@ -68,7 +68,7 @@ class RedisConnection {
 
   /** Sends the raw command `command` with `args` once the command client is ready: its reply, as the command reads it. */
   async send<Output>(command: RawCommand<Output>, ...args: (string | Buffer)[]): Promise<Output> {
-    const request = () => new StoreRequest({ command: command.name }, args, command.bytes)
+    const request = () => new StoreRequest(command, args, command.bytes)
     return command.parse(await this.dispatch(command.writes, request))
   }
 
@@ -159,10 +159,10 @@ class RedisConnection {
     const bytes = command.binaryReply === true
     if (on === undefined) {
       const script = scriptOf(command.lua)
-      return command.parse(await this.dispatch(command.writes, () => new StoreRequest({ script }, args, bytes)), input)
+      return command.parse(await this.dispatch(command.writes, () => new StoreRequest(script, args, bytes)), input)
     }
     assert(command.formerLua !== undefined)
-    const former = new StoreRequest({ script: scriptOf(command.formerLua) }, args, bytes)
+    const former = new StoreRequest(scriptOf(command.formerLua), args, bytes)
     return command.parse(await sendRequest(on, former), input)
   }
 }

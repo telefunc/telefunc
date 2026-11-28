@@ -160,7 +160,7 @@ describe('a Room call whose later step the store refuses after the call reaped a
     // A join of another call seeds the view, with no roster, between this call's look for a held view and its own.
     const seeded = RoomReplica.seeded.bind(RoomReplica)
     vi.spyOn(RoomReplica, 'seeded').mockImplementationOnce((roomId, config, stored, seed) => {
-      seeded(roomId, config, stored, { count: 0 })
+      seeded(roomId, config, stored, null)
       return seeded(roomId, config, stored, seed)
     })
     // The store refuses the head read once the call's reap removed the lease: the view's catch-up reads it.

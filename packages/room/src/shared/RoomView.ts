@@ -1,12 +1,11 @@
 export { RoomView, RoomRemotes, remoteBacking }
 
-import { hasKey } from './hasKey.js'
 import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
 import type { MemberEntry, ResolvedSender } from './RoomModel.js'
-import type { Adder, RoomState, TrackListenerOptions } from './RoomState.js'
+import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
 import { roomMessages } from './messages.js'
 import type { MemberSnapshot } from './protocol.js'
@@ -21,11 +20,9 @@ import type {
   Sender,
 } from '../types.js'
 
-/** What the state hands a listener: a message's info, or a frame's (and a message's on a track) with its track. */
-type TakenInfo = ChannelPublishInfo | (ChannelPublishInfo & BinaryFrameInfo)
 /** A listener the app gives `subscribe()` or `subscribeBinary()`. `info` is `any` because the public `subscribe()`
  *  overloads type it by `options.track`, which no implementation signature ties to the listener: with `unknown`, a
- *  room's class doesn't implement `Room` (TS2420), and as overloads over `info: TakenInfo & { from: Sender | null }`,
+ *  room's class doesn't implement `Room` (TS2420), and as overloads over `info: DeliveryInfo & { from: Sender | null }`,
  *  the track overload isn't compatible with its implementation (TS2394). */
 type ViewListener<Data> = (data: Data, info: any) => unknown
 
@@ -85,13 +82,22 @@ class RoomRemotes {
 
   /** Who a listener hears from: the member's remote, or the snapshot of a sender this room doesn't know. */
   sender(from: ResolvedSender): Sender {
-    return hasKey(from, 'entry') ? this.of(from.entry) : from.sender
+    return from.kind === 'member' ? this.of(from.entry) : from.sender
   }
 
   /** A listener as the state calls it, with the sender it resolved, which the listener gets as `info.from`: `null` for
    *  the server. */
-  taking<Data>(callback: ViewListener<Data>): (data: Data, info: TakenInfo, from: ResolvedSender | null) => unknown {
-    return (data, info, from) => callback(data, withSender(info, from && this.sender(from)))
+  taking<Data>(callback: ViewListener<Data>): (data: Data, info: DeliveryInfo, from: ResolvedSender | null) => unknown {
+    return (data, info, sender) => {
+      const from = sender && this.sender(sender)
+      const { key, seq, timestamp } = info
+      // A listener owns its info. A spread costs about 200 more instructions per message (the Room bench).
+      const delivered =
+        info.kind === 'track'
+          ? { key, seq, timestamp, track: info.track, meta: info.meta, from }
+          : { key, seq, timestamp, from }
+      return callback(data, delivered)
+    }
   }
 
   visible(): RemoteParticipant[] {
@@ -292,15 +298,6 @@ class RoomView {
   onChange(callback: () => void, options?: ListenerOptions): () => void {
     return this._remotes.state.onChange(callback, options, this._remotes.adder)
   }
-}
-
-/** `info` with its sender: the listener's own object, built field by field, as a spread costs about 200 instructions
- *  a message more (the Room bench). */
-function withSender(info: TakenInfo, from: Sender | null): TakenInfo & { from: Sender | null } {
-  const { key, seq, timestamp } = info
-  return hasKey(info, 'track')
-    ? { key, seq, timestamp, track: info.track, meta: info.meta, from }
-    : { key, seq, timestamp, from }
 }
 
 /** A snapshot participant's value: its own, so it shadows the remote's getter. */
