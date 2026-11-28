@@ -20,6 +20,7 @@ import {
   holdNextWebSocket,
 } from '../../e2e-utils'
 import { parseChannelTransports } from '../../channelTransports'
+import { testLossyCreditUpgrade } from './lossy-credit-e2e-test'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }
@@ -154,6 +155,8 @@ function testUpgrade(isDev: boolean) {
   })
 
   if (!expectsUpgrade) return
+
+  if (!isDev) testLossyCreditUpgrade()
 
   // The server moves a page's publishes to the WebSocket at the barrier, and the page takes that wire over once the
   // barrier's POST answers. Holding that answer lands a publish between the two, whole or with its body's end after.

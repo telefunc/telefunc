@@ -1,4 +1,4 @@
-export { onBroadcastKeys, onUnreadSends, onKeptUpload, onUnreadEventStream, onHello }
+export { onBroadcastKeys, onUnreadSends, onKeptUpload, onUnreadEventStream, onHello, onLossyAttach }
 
 import { Channel, BroadcastChannel, ChannelPageLeftError } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -46,12 +46,7 @@ function sendToUnread() {
   )
   onServerAction('unreadSendsGone', () => {
     forgetServerAction('unreadSendsPeak')
-    for (const { channel } of pages) {
-      if (!('_onPeerGone' in channel) || typeof channel._onPeerGone !== 'function') {
-        throw new Error('Expected a server channel')
-      }
-      channel._onPeerGone(new ChannelPageLeftError())
-    }
+    for (const { channel } of pages) endChannelForPageDeparture(channel)
   })
   const text = 'x'.repeat(15 * 1024)
   for (const { channel, outcomes } of pages) {
@@ -111,4 +106,33 @@ async function onUnreadEventStream() {
 
 async function onHello() {
   return 'hello'
+}
+
+/** An ordinary channel whose first two lossy sends cannot both fit before the page confirms receipt. */
+async function onLossyAttach(bytes: number) {
+  const channel = new Channel<never, string>()
+  const { id } = channel
+  const prefix = `lossyAttach_${id}_`
+  onServerAction(prefix + 'first', () => {
+    void channel.send('start')
+    void channel.sendBinary(new Uint8Array(bytes).fill(1), { lossy: true })
+  })
+  onServerAction(prefix + 'second', () => {
+    void channel.sendBinary(new Uint8Array(bytes).fill(2), { lossy: true })
+  })
+  onServerAction(prefix + 'follow-up', () => {
+    void channel.send('after-attach')
+  })
+  onServerAction(prefix + 'page-left', () => {
+    for (const action of ['first', 'second', 'follow-up']) forgetServerAction(prefix + action)
+    endChannelForPageDeparture(channel)
+  })
+  return { channel: channel.client, id }
+}
+
+function endChannelForPageDeparture(channel: Channel<never, string>) {
+  if (!('_onPeerGone' in channel) || typeof channel._onPeerGone !== 'function') {
+    throw new Error('Expected a server channel')
+  }
+  channel._onPeerGone(new ChannelPageLeftError())
 }
