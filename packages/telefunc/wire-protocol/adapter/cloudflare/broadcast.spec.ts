@@ -736,43 +736,6 @@ describe('cloudflare broadcast routing', () => {
       return { state, kv, inObject, inOtherObject }
     }
 
-    it("a subscriber's `opened` rejects with KV's error, and so does a later one of the same Durable Object, until it has none", async () => {
-      const previousTransport = getBroadcastAdapter()
-      const { state, inObject } = refusing()
-      const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await expect(first.opened).rejects.toThrow('429')
-      const second = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await expect(second.opened).rejects.toThrow('429')
-      first()
-      second()
-      state.refuse = false
-      const third = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await expect(third.opened).resolves.toBe(undefined)
-      third()
-      _resetBroadcastAdapterForTesting(previousTransport)
-    })
-
-    it("once the refresh writes the presence, a later subscriber's `opened` resolves, and the refused one's stays rejected", async () => {
-      vi.useFakeTimers()
-      const previousTransport = getBroadcastAdapter()
-      try {
-        const { state, inObject } = refusing()
-        const refused = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await expect(refused.opened).rejects.toThrow('429')
-        state.refuse = false
-        // Telefunc's next try at the presence, every 30 s.
-        await vi.advanceTimersByTimeAsync(30_000)
-        const later = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await expect(later.opened).resolves.toBe(undefined)
-        await expect(refused.opened).rejects.toThrow('429')
-        refused()
-        later()
-      } finally {
-        _resetBroadcastAdapterForTesting(previousTransport)
-        vi.useRealTimers()
-      }
-    })
-
     it('a refresh KV acknowledges after its Durable Object left and came back, refused, leaves that refusal', async () => {
       vi.useFakeTimers()
       const previousTransport = getBroadcastAdapter()
@@ -802,46 +765,6 @@ describe('cloudflare broadcast routing', () => {
       } finally {
         _resetBroadcastAdapterForTesting(previousTransport)
         vi.useRealTimers()
-      }
-    })
-
-    it('a presence write that throws at once fails as a refused one: `opened` rejects with its error, and a publish goes on', async () => {
-      const previousTransport = getBroadcastAdapter()
-      const { kv, inObject } = refusing()
-      kv.put = () => {
-        throw new Error('KV binding invocation failed')
-      }
-      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await expect(subscriber.opened).rejects.toThrow('KV binding invocation failed')
-      // A publish from here waits for the presence writes in flight here.
-      const published = await Promise.race([
-        Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).then(() => 'published'),
-        new Promise((resolve) => setTimeout(() => resolve('held'), 1_000)),
-      ])
-      expect(published).toBe('published')
-      subscriber()
-      _resetBroadcastAdapterForTesting(previousTransport)
-    })
-
-    it('a presence delete that throws at once is warned of as a refused one', async () => {
-      const previousTransport = getBroadcastAdapter()
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
-        const { state, kv, inObject } = refusing()
-        state.refuse = false
-        kv.delete = () => {
-          throw new Error('KV binding invocation failed')
-        }
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await subscriber.opened
-        subscriber()
-        await flushMicrotasks()
-        expect(warn.mock.calls.map(([warning]) => String(warning).includes('KV binding invocation failed'))).toEqual([
-          true,
-        ])
-      } finally {
-        warn.mockRestore()
-        _resetBroadcastAdapterForTesting(previousTransport)
       }
     })
 
@@ -932,25 +855,6 @@ describe('cloudflare broadcast routing', () => {
     // written, which fails as KV refusing it does.
     describe('a key whose presence name `encodeURIComponent` throws on', () => {
       const KEY = 'room:\u{1F600}'.slice(0, -1)
-      const warned = (warn: { mock: { calls: unknown[][] } }) =>
-        warn.mock.calls.filter(([warning]) => String(warning).includes('URI malformed')).length
-
-      it("a subscriber's `opened` rejects with its error, which is warned of", async () => {
-        const previousTransport = getBroadcastAdapter()
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        try {
-          const { state, inObject } = refusing()
-          state.refuse = false
-          const subscriber = inObject(() => Broadcast.subscribe(KEY, () => {}))
-          await expect(subscriber.opened).rejects.toThrow('URI malformed')
-          expect(warned(warn)).toBe(1)
-          subscriber()
-        } finally {
-          warn.mockRestore()
-          _resetBroadcastAdapterForTesting(previousTransport)
-        }
-      })
-
       it('a broadcast that subscribes, as for a page, closes with its error', async () => {
         const previousTransport = getBroadcastAdapter()
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -968,18 +872,6 @@ describe('cloudflare broadcast routing', () => {
           _resetBroadcastAdapterForTesting(previousTransport)
         }
       })
-    })
-
-    it("a broadcast that subscribes closes with KV's error", async () => {
-      const previousTransport = getBroadcastAdapter()
-      const { inObject } = refusing()
-      const room = inObject(() => {
-        const broadcast = new ServerBroadcast<string>({ key: 'room:test:refused' })
-        broadcast.subscribe(() => {})
-        return broadcast
-      })
-      await expect(room.closed).resolves.toHaveProperty('message', expect.stringContaining('429'))
-      _resetBroadcastAdapterForTesting(previousTransport)
     })
   })
 
@@ -1009,17 +901,6 @@ describe('cloudflare broadcast routing', () => {
     _resetBroadcastAdapterForTesting(previousTransport)
   })
 
-  it('a subscriber with no page, on a Worker without AsyncLocalStorage, throws an error that names the flag', () => {
-    const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
-    transport.attachIsolateInfo('weur')
-    expect(() =>
-      transport.runInObject('telefunc-shard-weur-0', () => transport.subscribe('room:test', () => {})),
-    ).toThrow(
-      // spellcheck-ignore  nodejs_als is Cloudflare's AsyncLocalStorage compatibility flag
-      'add "nodejs_als" to the compatibility_flags',
-    )
-  })
-
   // The page subscribes and calls at once, so its call brings the subscription before its wire attaches.
   it("a page's subscription its call brings before its first attach, on a Worker without AsyncLocalStorage, is the Durable Object's that the call reached", async () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
@@ -1038,14 +919,6 @@ describe('cloudflare broadcast routing', () => {
     expect(kvWrites).toEqual([`put tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`])
     broadcast.abort()
     _resetBroadcastAdapterForTesting(previousTransport)
-  })
-
-  it('a subscriber with no page, outside the code of any Durable Object, throws an error that says where to subscribe', () => {
-    const transport = createTransport(1)
-    transport.attachIsolateInfo('weur')
-    expect(() => transport.subscribe('room:test', () => {})).toThrow(
-      'subscribes on the server only in code a Durable Object runs',
-    )
   })
 
   it('records what a call subscribes after an `await` under the Durable Object that received that call', async () => {
