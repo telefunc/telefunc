@@ -18,10 +18,9 @@ export {
 export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, LeaseWritten }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
-import { CallNotSent } from './transientRetry.js'
 import type { Invoke } from './linkQueue.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS } from './transientRetry.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
+import { CallNotSent, CLOUDFLARE_RETRY_WINDOW_MS } from './transientRetry.js'
 
 // A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
 // call can reach the authority any time after it was sent, so the authority tells a late write from a current one by

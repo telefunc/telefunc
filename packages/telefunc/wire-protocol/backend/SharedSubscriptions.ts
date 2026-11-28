@@ -6,13 +6,8 @@ import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import {
-  HELD_SEND_OVERHEAD_BYTES,
-  letGo,
-  releaseHolder,
-  tryHold,
-  type MemoryHolder,
-} from '../channel/server/channelMemory.js'
+import { HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
+import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
 import { BackendError } from './BackendError.js'
@@ -137,8 +132,9 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private attempt: DriverAttempt | null = null
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
-  private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryHolder } | null | undefined
+  private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
   private drainingStartup = false
+  private startupFailure?: { error: unknown }
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
 
@@ -181,9 +177,10 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     if (this.finished) return
     const attempt = this.attempt
     this.finish()
+    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
+    this.owner.unmapSlot(this)
     this.latestReadiness.resolve()
     this.enter('closed')
-    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
   }
 
   deliver(delivered: BackendPayload, ordering: OrderingInfo): void {
@@ -192,14 +189,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     if (payload === null) return
     const targets = this.targets()
     if (this.early === null) return this.dispatch(payload, ordering, targets)
-    const early = (this.early ??= { messages: new Fifo(), memory: { heldBytes: 0 } })
+    const early = (this.early ??= { messages: new Fifo(), memory: new MemoryAccount() })
 
     // Account for the payload, queue entry and the references in its snapshot before copying the driver's bytes.
     const bytes =
       (typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength) +
       HELD_SEND_OVERHEAD_BYTES +
       targets.length * 8
-    if (!tryHold(early.memory, bytes)) {
+    if (!early.memory.tryHold(bytes)) {
       return this.failStartup(
         new ChannelOverflowError('Backend subscription closed: its startup messages exceeded the channel memory limit'),
       )
@@ -237,12 +234,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     try {
       attempt = this.owner.driver.subscribe(this.source, this, this.holder)
     } catch (error) {
-      if (!this.finished) this.close(error)
+      if (this.startupFailure) this.reportClosed(this.startupFailure.error)
+      else if (!this.finished) this.close(error)
       return
     }
     // A driver can deliver synchronously inside subscribe(), before there is an attempt to stop.
     if (this.finished) {
       if (attempt.state() !== 'closed') stopLogged(() => attempt.unsubscribe())
+      if (this.startupFailure) this.reportClosed(this.startupFailure.error)
       return
     }
     this.attempt = attempt
@@ -271,7 +270,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
       const message = early.messages.shift()
       if (message === undefined) break
       const { payload, ordering, targets, bytes } = message
-      letGo(early.memory, bytes)
+      early.memory.letGo(bytes)
       this.dispatch(payload, ordering, targets)
     }
     this.clearEarly()
@@ -279,15 +278,18 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
 
   private failStartup(error: unknown): void {
     const attempt = this.attempt
-    try {
-      this.close(error)
-    } finally {
-      if (attempt !== null) stopLogged(() => attempt.unsubscribe())
+    this.finish()
+    if (attempt === null) {
+      // A synchronous delivery can overflow before subscribe() returns its attempt to stop.
+      this.startupFailure = { error }
+      return
     }
+    stopLogged(() => attempt.unsubscribe())
+    this.reportClosed(error)
   }
 
   private clearEarly(): void {
-    if (this.early) releaseHolder(this.early.memory)
+    if (this.early) this.early.memory.release()
     this.early = null
   }
 
@@ -297,12 +299,18 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.enter('lost')
   }
 
+  private close(reason: unknown): void {
+    this.finish()
+    this.reportClosed(reason)
+  }
+
   /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
    *  error, the driver's `reason` as its cause. Closed with a `reason`, it failed, which is reported once as this error,
    *  however many consumers share it; without one, the backend ended it on purpose. */
-  private close(reason: unknown): void {
+  private reportClosed(reason: unknown): void {
+    this.startupFailure = undefined
+    this.owner.unmapSlot(this)
     const failure = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
-    this.finish()
     // A resolved readiness can't carry the failure, so `ready` read from here on is a fresh, rejected one.
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
@@ -329,12 +337,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.unobserve?.()
     this.unobserve = null
     this.attempt = null
-    this.owner.unmapSlot(this)
   }
 
   private enter(state: AttemptState): void {
     this.current = state
-    for (const consumer of this.targets()) consumer.notify(state)
+    for (const consumer of this.targets()) {
+      if (this.current !== state) return
+      consumer.notify(state)
+    }
   }
 
   private targets(): readonly Consumer<Kind>[] {
@@ -384,6 +394,7 @@ class Consumer<Kind extends BroadcastKind> implements BackendSubscription {
 
   notify(state: AttemptState): void {
     for (const listener of this.stateListeners) {
+      if (this.state() !== state) return
       try {
         listener(state)
       } catch (error) {

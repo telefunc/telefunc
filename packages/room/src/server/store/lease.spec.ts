@@ -16,7 +16,7 @@ import { Room } from '../../index.js'
 import { ROOM_CLOSE_LEASE_MS } from '../constants.js'
 import { configFromHead } from '../lanes/lanes.js'
 import { leaseCellKey, leaseClaimCellKey } from './cells.js'
-import { RoomLease } from './lease.js'
+import { RoomLease } from './RoomLease.js'
 import { joinMember } from './members.js'
 
 afterEach(() => vi.restoreAllMocks())

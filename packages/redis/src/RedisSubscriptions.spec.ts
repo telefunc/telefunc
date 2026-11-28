@@ -16,7 +16,7 @@ const BINARY = 'binary-channel'
 const RULE = { queue: TEXT, channels: [TEXT, BINARY], failsOn: [TEXT], budget: TEXT }
 
 const MAX_PENDING_BYTES = 2 * 1024 * 1024
-config.channel = { maxPendingBytes: MAX_PENDING_BYTES }
+config.channel = { maxChannelMemory: MAX_PENDING_BYTES }
 /** A payload past what the ledger holds for one channel: only a budget's first waiting send goes with it. */
 const UNHELD = 'x'.repeat(MAX_PENDING_BYTES)
 

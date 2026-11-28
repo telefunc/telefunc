@@ -10,12 +10,10 @@ import { assert } from '../../utils/assert.js'
 import { createReadableChunkStream } from './createReadableChunkStream.js'
 import { readChunksToBytes } from './readChunksToBytes.js'
 import { Fifo } from '../../utils/Fifo.js'
-import type { Channel } from '../channel/server/ServerChannel.js'
+import type { ChannelBase } from '../channel/channel.js'
 import type { QueueMemory } from '../channel/channelMessages.js'
 import type { AbortError } from '../../shared/Abort.js'
 import type { StreamSource } from './types.js'
-
-type StreamSourceChannel = Pick<Channel, 'listenBinary' | 'onClose' | 'close' | 'abort'>
 
 type StreamSourceOptions = {
   /** Throws an error frame's payload as its caller's error (telefunc's abort or bug error). Without it, as on a server
@@ -47,15 +45,15 @@ const CHUNK_OVERFLOW_TEXT =
 class ChannelStreamSource {
   private readonly queue = new Fifo<{ frame: Uint8Array<ArrayBuffer>; onConsumed: () => void }>()
   private wake: (() => void) | null = null
-  /** Its channel closed: with `error`, or cleanly (`null`). */
-  private closed: { error: Error | null } | null = null
+  /** How the stream ended: its producer's END frame, or its channel closing, with `error` or cleanly (`null`). */
+  private end: { tag: 'open' } | { tag: 'ended' } | { tag: 'closed'; error: Error | null } = { tag: 'open' }
+  /** The reader cancelled, whether or not the stream ended. */
   private cancelled = false
-  private ended = false
-  private readonly channel: StreamSourceChannel
+  private readonly channel: ChannelBase
   private readonly throwError: StreamSourceOptions['throwError']
   private readonly memory: StreamSourceOptions['memory']
 
-  private constructor(channel: StreamSourceChannel, { throwError, memory }: StreamSourceOptions) {
+  private constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions) {
     this.channel = channel
     this.throwError = throwError
     this.memory = memory
@@ -69,7 +67,7 @@ class ChannelStreamSource {
     })
 
     channel.onClose((err) => {
-      this.closed = { error: err ?? null }
+      if (this.end.tag === 'open') this.end = { tag: 'closed', error: err ?? null }
       this.wake?.()
       this.wake = null
     })
@@ -77,11 +75,10 @@ class ChannelStreamSource {
 
   /** Returns a unified `StreamSource` — chunk-pull, byte-buffer, and lazy stream views
    *  over the same channel. */
-  static create(channel: StreamSourceChannel, options: StreamSourceOptions = {}): StreamSource {
+  static create(channel: ChannelBase, options: StreamSourceOptions = {}): StreamSource {
     const reader = new ChannelStreamSource(channel, options)
     const readNextChunk = () => reader.readNextChunk()
     const cancel = () => reader.cancel()
-    const abort = (e: AbortError) => channel.abort(e.abortValue, e.message)
     const isCancelled = () => reader.cancelled
     return {
       readNextChunk,
@@ -98,7 +95,7 @@ class ChannelStreamSource {
           highWaterMark: 0,
         }),
       cancel,
-      abort,
+      abort: (e: AbortError) => channel.abort(e.abortValue, e.message),
     }
   }
 
@@ -123,7 +120,8 @@ class ChannelStreamSource {
         if (this.memory && !this.memory.tryHold(frame.byteLength)) throw new ChannelOverflowError(CHUNK_OVERFLOW_TEXT)
         held += frame.byteLength
       }
-      return null
+      if (this.cancelled) return null
+      throw new NetworkError('Stream ended mid-chunk', true)
     } finally {
       this.memory?.letGo(held)
     }
@@ -132,8 +130,8 @@ class ChannelStreamSource {
   /** The stream's next data frame, a chunk or a part of one: null at its end, and an error frame throws. */
   private async readNextFrame(): Promise<Uint8Array<ArrayBuffer> | null> {
     while (this.queue.length === 0) {
-      if (this.ended) return null
-      if (this.closed) return this.endOfClosed(this.closed.error)
+      if (this.end.tag === 'ended') return null
+      if (this.end.tag === 'closed') return this.endOfClosed(this.end.error)
       await new Promise<void>((r) => {
         this.wake = r
       })
@@ -145,7 +143,7 @@ class ChannelStreamSource {
     // Tag is the first byte: 0x00 = data, 0x01 = error, 0x02 = end, 0x03 = a part with more to follow.
     const tag = entry.frame[0]
     if (tag === CHANNEL_PUMP_TAG_END) {
-      this.ended = true
+      this.end = { tag: 'ended' }
       return null
     }
     if (tag === CHANNEL_PUMP_TAG_ERROR) {

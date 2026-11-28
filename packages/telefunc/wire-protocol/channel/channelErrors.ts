@@ -3,7 +3,6 @@ export {
   ChannelOverflowError,
   ChannelCloseUnknownError,
   ChannelPageLeftError,
-  framesRefusedError,
   isChannelOverflowError,
   isExpectedChannelFailure,
 }
@@ -11,9 +10,9 @@ export {
 import { NetworkError } from '../../shared/NetworkError.js'
 import { markErrorClass } from '../../shared/markErrorClass.js'
 
-/** The channel is closed: `send()` on it throws this synchronously, and acknowledged sends still pending reject with it
- *  as it shuts down. A channel the server ends closes with it too: a refused frame, a broadcast subscription that didn't
- *  take effect, a close that timed out. */
+/** The channel closed or the server refused it. A send on a closed channel throws this error.
+ * https://telefunc.com/channel#errors
+ */
 class ChannelClosedError extends Error {
   constructor(message = 'Channel is closed', options?: { cause?: unknown }) {
     super(message, options)
@@ -21,8 +20,9 @@ class ChannelClosedError extends Error {
   }
 }
 
-/** Telefunc can't hold more for the channel: a refused `send()`, `{ ack: true }` reply or `publish()` rejects with it and
- *  the channel stays open; an overloaded inbound channel or a broadcast subscriber too far behind closes with it. */
+/** The channel exceeded a buffer limit. Telefunc either rejects the operation or closes the channel.
+ * https://telefunc.com/channel#errors
+ */
 class ChannelOverflowError extends Error {
   constructor(message = 'Channel send buffer overflow') {
     super(message)
@@ -52,9 +52,9 @@ class ChannelCloseUnknownError extends NetworkError {
   }
 }
 
-/** How the server's channel ends when its page leaves for good (closed, reloaded or navigated away), during a close or
- *  outside one: the page's side can't finish, and what the server still held for it reaches no one. A channel
- *  `NetworkError`. */
+/** The server's channel ended because the client closed, reloaded, or left the page.
+ * https://telefunc.com/channel#errors
+ */
 class ChannelPageLeftError extends NetworkError {
   constructor() {
     super('Channel ended: its page left (the tab was closed, reloaded or navigated away)', true)
@@ -66,9 +66,3 @@ markErrorClass(ChannelClosedError, 'ChannelClosedError')
 markErrorClass(ChannelOverflowError, 'ChannelOverflowError')
 markErrorClass(ChannelCloseUnknownError, 'ChannelCloseUnknownError')
 markErrorClass(ChannelPageLeftError, 'ChannelPageLeftError')
-
-/** How a channel ends, on both ends, when the server can't take a frame the page sent: `reason` is the refusal's
- *  sentence (`END_CAUSE`'s frame causes). Sending the same frame again fails again, so it is no `NetworkError`. */
-function framesRefusedError(reason: string): ChannelClosedError {
-  return new ChannelClosedError(`Channel closed: the server refused what the page sent on it: ${reason}`)
-}

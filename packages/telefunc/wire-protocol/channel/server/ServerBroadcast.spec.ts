@@ -1,4 +1,3 @@
-import { ATTACHABLE_NOW } from './ServerChannel.js'
 import { afterEach, assert, describe, expect, it, test, vi } from 'vitest'
 import { createHook } from 'node:async_hooks'
 import { getEventListeners } from 'node:events'
@@ -7,7 +6,7 @@ import { ServerBroadcastEnd } from './ServerBroadcastEnd.js'
 import { ServerReplay } from './ServerReplay.js'
 import { decode, encode, type DecodedFrame } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
-import { IndexedPeer, type PeerSender } from './IndexedPeer.js'
+import { IndexedPeer, type PeerSender } from './ServerReplay.js'
 import {
   configureBroadcastTransport,
   disposeBackend,
@@ -27,8 +26,7 @@ import type { Unsubscribe } from '../channel.js'
 import { ClientBroadcast } from '../client/ClientBroadcast.js'
 import { getChannelMux } from './ChannelMux.js'
 import { parseSseRequestMetadata } from '../../wire/envelope.js'
-import { BodyReader } from '../../wire/BodyReader.js'
-import { queueMemory } from './channelMemory.js'
+import { FrameReader } from '../../wire/FrameReader.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -1344,7 +1342,7 @@ describe('a page subscription whose backend is replaced', () => {
     const broadcast = new ServerBroadcast<string>({ key: crypto.randomUUID() })
     const end = broadcast._end
     const call = new Request('https://example.test/_telefunc?session=page', { method: 'POST' })
-    getChannelMux().registerChannel(end, ATTACHABLE_NOW, 'page')
+    getChannelMux().registerChannel(end, call)
     const sender: PeerSender = {
       send: (frame) => page.receive(new Uint8Array(frame)),
       carry() {},
@@ -1434,7 +1432,7 @@ describe('a page subscription whose backend is replaced', () => {
   async function batchOf(body: unknown): Promise<{ streamResponse: boolean; frames: DecodedFrame[] }> {
     if (!(body instanceof Blob)) return { streamResponse: false, frames: [] }
     // A `Blob`'s stream doesn't fail.
-    const reader = new BodyReader(body.stream(), () => false, queueMemory)
+    const reader = new FrameReader(body.stream())
     const metadata = await reader.readFrame(SSE_METADATA_MAX_BYTES)
     if (metadata === null) return { streamResponse: false, frames: [] }
     const { kind } = parseSseRequestMetadata(JSON.parse(new TextDecoder().decode(metadata)))

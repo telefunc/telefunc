@@ -1,15 +1,14 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
-import { serveRuntimeRequest } from '../node/server/telefunc.js'
-import { upgradesTakenHere } from '../node/server/runTelefunc/takesUpgrades.js'
+import { serve } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
-import { getTelefuncRequestUrl, toResponse } from './shared.js'
-import { bunClientLeft } from '../workarounds/bunLateUploadAbort.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -45,21 +44,20 @@ function telefunc(): TelefuncServe {
     },
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       await preloadServerProductionEntry()
-      if (getTelefuncRequestUrl(request) === null) return undefined
+      if (!isTelefuncRequest(request)) return undefined
       const config = getServerConfig()
-      if (request.headers.get('upgrade') === 'websocket') {
+      if (isWebSocketUpgrade(request)) {
         if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
-      const httpResponse = await serveRuntimeRequest(context ? { request, context } : { request }, {
-        clientLeft: bunClientLeft(request),
-        clientGone: request.signal,
-        takesUpgrades: upgradesTakenHere,
-        // Bun cuts a request quiet for `idleTimeout` (10 s by default): a body that stops short, and also a slow call, a
-        // stream or an SSE wire. Once the body is read, telefunc ends its own responses.
-        onBodyRead: () => server.timeout(request, 0),
-      })
-      return toResponse(httpResponse)
+      // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
+      const sse = request.method === 'GET' || request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
+      if (sse) server.timeout(request, 0)
+      const httpResponse = await serve(context ? { request, context } : { request })
+      const response = toResponse(httpResponse)
+      const type = response.headers.get('content-type')
+      if (!sse && (type === 'application/octet-stream' || type === 'text/event-stream')) server.timeout(request, 0)
+      return response
     },
   }
 }

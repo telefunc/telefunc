@@ -1,12 +1,14 @@
 import { expect, test } from 'vitest'
 import { executionAsyncId } from 'node:async_hooks'
 import { once } from 'node:events'
-import { createServer, get, Server } from 'node:http'
+import { createServer, get, IncomingMessage, Server, type ServerOptions } from 'node:http'
+import { Socket } from 'node:net'
+import { hasProp } from '../utils/hasProp.js'
 import { serve as honoServe } from '@hono/node-server'
 import { Hono } from 'hono'
 import { Telefunc } from './node.js'
 import { getChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { ServerChannel, ATTACHABLE_NOW } from '../wire-protocol/channel/server/ServerChannel.js'
+import { ServerChannel } from '../wire-protocol/channel/server/ServerChannel.js'
 import { ClientChannel } from '../wire-protocol/channel/client/ClientChannel.js'
 
 // Its own file, so its own process: on Node 22 the first `AsyncLocalStorage.run()` of a process turns on an async hook
@@ -48,7 +50,7 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   expect(page).toBe('the app')
   const serverChannel = new ServerChannel<string, string>()
   serverChannel.listen((data) => `ack:${data}`)
-  getChannelMux().registerChannel(serverChannel, ATTACHABLE_NOW)
+  getChannelMux().registerChannel(serverChannel)
   const client = new ClientChannel<string, string>({
     channelId: serverChannel.id,
     connection: {
@@ -65,3 +67,22 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   await once(server, 'close')
   expect(await Promise.all([1, 2].map(() => Promise.resolve().then(() => executionAsyncId())))).toEqual([0, 0])
 })
+
+test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
+  'the Node adapter respects the app’s upgrade decision and keeps its listener off other routes',
+  () => {
+    const normal = createServer()
+    const options: ServerOptions & { shouldUpgradeCallback: () => boolean } = { shouldUpgradeCallback: () => false }
+    const refuses = createServer(options)
+    const telefunc = new Telefunc()
+    const request = new IncomingMessage(new Socket())
+    for (const server of [normal, refuses]) {
+      telefunc.installWebSocket(server)
+      if (!hasProp(server, 'shouldUpgradeCallback', 'function')) throw new Error('Upgrade callback missing')
+      request.url = '/_telefunc'
+      expect(server.shouldUpgradeCallback(request)).toBe(server === normal)
+      request.url = '/other'
+      expect(server.shouldUpgradeCallback(request)).toBe(false)
+    }
+  },
+)

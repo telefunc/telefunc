@@ -53,15 +53,18 @@ function FileUpload() {
         Single file
       </button>
 
-      <button
-        id="test-multiple"
-        onClick={async () => {
-          const res = await onUploadMultiple(file('a.txt', 'aaa'), file('b.txt', 'bbb'))
-          setResult(JSON.stringify(res))
-        }}
-      >
-        Multiple files
-      </button>
+      {[false, true].map((parallel) => (
+        <button
+          id={parallel ? 'test-multiple' : 'test-multiple-only'}
+          key={String(parallel)}
+          onClick={async () => {
+            const res = await onUploadMultiple(file('a.txt', 'aaa'), file('b.txt', 'bbb'), parallel)
+            setResult(JSON.stringify(res))
+          }}
+        >
+          {parallel ? 'Read multiple files in parallel' : 'Read multiple files'}
+        </button>
+      ))}
 
       <button
         id="test-array"
@@ -147,20 +150,24 @@ function FileUpload() {
         Out of order
       </button>
 
-      <button
-        id="test-cancel-second"
-        onClick={async () => {
-          // The first file large enough that its bytes still arrive as the server cancels the second
-          const res = await onUploadCancelSecond(
-            file('first.txt', 'A'.repeat(16 * 1024 * 1024)),
-            file('second.txt', 'BBB'),
-            file('third.txt', 'CCC'),
-          )
-          setResult(JSON.stringify(res))
-        }}
-      >
-        Cancel the second file
-      </button>
+      {[false, true].map((readFirst) => (
+        <button
+          id={readFirst ? 'test-cancel-second' : 'test-cancel-second-only'}
+          key={String(readFirst)}
+          onClick={async () => {
+            // The first file large enough that its bytes still arrive as the server cancels the second
+            const res = await onUploadCancelSecond(
+              file('first.txt', 'A'.repeat(16 * 1024 * 1024)),
+              file('second.txt', 'BBB'),
+              file('third.txt', 'CCC'),
+              readFirst,
+            )
+            setResult(JSON.stringify(res))
+          }}
+        >
+          {readFirst ? 'Cancel the second and part of the first' : 'Cancel the second file'}
+        </button>
+      ))}
 
       <button
         id="test-after-failed-start"
@@ -305,10 +312,9 @@ function FileUpload() {
       <button
         id="test-channel-unread-file"
         onClick={async () => {
-          // A browser delivers the answer only once it has sent the whole File, past what the connection buffers.
-          const big = new File([new Uint8Array(32 * 1024 * 1024)], 'big.bin', { type: 'application/octet-stream' })
+          const upload = new File([new Uint8Array(32 * 1024)], 'unread.bin', { type: 'application/octet-stream' })
           try {
-            heldChannel = await onReturnChannelIgnoringFile(big)
+            heldChannel = await onReturnChannelIgnoringFile(upload)
             heldChannel.listen((message) => setResult(JSON.stringify({ received: message })))
           } catch (err) {
             setResult(JSON.stringify({ failed: String(err) }))

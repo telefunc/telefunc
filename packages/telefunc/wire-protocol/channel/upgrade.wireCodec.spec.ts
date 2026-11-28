@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'vitest'
 
-import { ERROR_REASON, decode, decodeClientFrame, encode } from '../wire/frame.js'
-import { TAG } from '../wire/tags.js'
+import {
+  decode,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  lengthBytes,
+  messageFrames,
+  writeMessageFrame,
+} from '../wire/frame.js'
+import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
 import {
   WIRE_MAX_CTRL_FRAME_BYTES,
   type BarrierPayload,
@@ -37,6 +45,21 @@ test('a WINDOW reports the last seq and how long the page held its report', () =
     heldMs: 650,
   })
   expect(decode(encode.window(2, 1024, 7, 70_000))).toMatchObject({ heldMs: 65_535 })
+})
+
+test('a WANT with subscription parts fits in a WebSocket message alone or followed by another frame', () => {
+  const want = { version: 1, text: false, binary: true, parts: { tracks: ['cursor'] } }
+  const subscribe = encode.want(2, want)
+  const signal = encode.msgWindow(2, 4)
+  const message = new Uint8Array(lengthBytes(TAG.WANT) + subscribe.byteLength + signal.byteLength)
+  const at = writeMessageFrame(message, 0, subscribe, true)
+  writeMessageFrame(message, at, signal, false)
+
+  const wanted = { tag: TAG.WANT, index: 2, want }
+  expect(isOneFrame(subscribe)).toBe(true)
+  expect(clientFrame(subscribe)).toEqual(wanted)
+  expect(isOneFrame(message)).toBe(false)
+  expect([...messageFrames(message)].map(clientFrame)).toEqual([wanted, { tag: TAG.MSG_WINDOW, index: 2, count: 4 }])
 })
 
 describe('upgrade wire vocabulary', () => {
@@ -189,7 +212,7 @@ describe('decodeClientFrame — direction', () => {
     ['CLOSE', encode.close(0, 1_000, 1)],
     ['CLOSE_ACK', encode.closeAck(0, 1, 1)],
     ['ABORT', encode.abort(0, JSON.stringify('nope'), 1)],
-    ['ERROR', encode.error(0, ERROR_REASON.LOST, 1)],
+    ['ERROR', encode.error(0, WIRE_ERROR_CODE.LOST, 1)],
     ['WINDOW', encode.window(0, 1_024, 7)],
     ['MSG_WINDOW', encode.msgWindow(0, 8)],
     ['BDP_PING', encode.bdpPing(0, 1)],

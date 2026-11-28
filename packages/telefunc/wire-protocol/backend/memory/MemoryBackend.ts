@@ -17,7 +17,7 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { CHANNEL_HOLD_MAX_BYTES } from '../../constants.js'
 import { ChannelOverflowError } from '../../channel/channelErrors.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../../channel/server/channelMemory.js'
+import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { addSubscriber, deliverTo, removeSubscriber, type Subscribers } from './memorySubscribers.js'
 
 /** How deep in-memory publishes in answer to answers may go. */

@@ -16,7 +16,7 @@ import { Room } from '../index.js'
 import { configFromHead, decodeRoomRecord, encodeRoomRecord } from './lanes/lanes.js'
 import { fieldsOf } from '../shared/readers.js'
 import { leaseCellKey, MEMBER_CELL_PREFIX, memberCellKey } from './store/cells.js'
-import { RoomLease } from './store/lease.js'
+import { RoomLease } from './store/RoomLease.js'
 import { joinMember } from './store/members.js'
 
 afterEach(() => vi.restoreAllMocks())

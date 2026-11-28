@@ -1,6 +1,7 @@
 export { RoomState }
 export type { Adder, MessageListener, RoomStateOwner, TrackListenerOptions, WantChange }
 
+import { hasKey } from './hasKey.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { invokeChannelListener, type ChannelPublishInfo, getOrCreate, Listeners } from 'telefunc/__internal'
 import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
@@ -344,7 +345,7 @@ class RoomState {
   applyData(event: RoomDataEvent, info: ChannelPublishInfo): void {
     const from = event.from === '' ? null : this.model.resolveSender(event)
     this.fireAll(this.roomDataListeners, event.data, info, from)
-    if (from === null || !('entry' in from)) return
+    if (from === null || !hasKey(from, 'entry')) return
     const dataListeners = this.memberListeners.get(from.entry)?.data
     if (dataListeners) this.fireAll(dataListeners, event.data, info, from)
   }

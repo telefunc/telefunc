@@ -23,6 +23,7 @@ import { encode } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { pingDeadline } from '../../../../packages/telefunc/wire-protocol/wire/pingDeadline'
 import type { ChannelMemoryPeak } from '../../channel-memory'
 import { sendRefusedWarning } from '../../../utils'
+import { testLossyCreditReconnect } from './lossy-credit-e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 
 /** What the channel page shows of the rows here. */
@@ -126,6 +127,8 @@ async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
 
 // Run by the lanes whose server has the smallest `maxMemory`, 2 MiB.
 function testSmallPending() {
+  const [transport] = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
+  testLossyCreditReconnect(defined(transport, 'channel transport'))
   // 1,200 KiB held, 700 KiB waiting for the page to confirm it, and 200 KiB that would carry both past 2 MiB.
   for (const kind of ['text', 'binary'] as const) {
     test(`channel: a ${kind} send nobody awaits that would carry what the server holds and what waits for room past maxMemory is refused, the one waiting arrives, and the channel stays open`, async () => {
@@ -381,20 +384,17 @@ function testSmallPending() {
     )
   })
 
-  test('channel: a retained upload drops the cancelled first file and the refused tail, keeping the second file and room for an answer', async () => {
+  test('channel: an upload skips the cancelled first file, streams the later files, and leaves room for an answer', async () => {
     await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-kept-upload')
     await autoRetry(
       async () => {
         const result = defined((await stateOf()).keptUpload, 'keptUpload')
-        expect({
-          ...result,
-          third: result.third.includes('the rest was dropped.') ? 'refused' : result.third,
-        }).deep.equal({
+        expect(result).deep.equal({
           next: 'hello',
           answer: `${512 * 1024} bytes`,
           second: 'bytes match',
-          third: 'refused',
+          third: `read ${1536 * 1024} bytes`,
         })
       },
       { timeout: 30_000 },

@@ -33,7 +33,6 @@ import { disposeBackend, installBackend } from '../../backend/install.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
-import { ATTACHABLE_NOW } from '../../channel/server/ServerChannel.js'
 import { installAsyncContext } from '../../../node/server/context/async.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 
@@ -706,9 +705,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       servesRequest(w.sessions.first, returning)
       servesRequest(w.sessions.first, call)
       const broadcast = new ServerBroadcast<string>({ key: 'room:test' })
-      // As `carryChannel` stamps the broadcast a call returns.
-      broadcast._end._carriedBy = returning
-      getChannelMux().registerChannel(broadcast._end, ATTACHABLE_NOW, 'page')
+      getChannelMux().registerChannel(broadcast._end, returning)
       const inEffect = getChannelMux().applyCallWants(call, [
         { channel: broadcast.id, version: 1, text: true, binary: false },
       ])

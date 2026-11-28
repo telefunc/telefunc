@@ -14,6 +14,7 @@ export {
 }
 export type { StoredRoomMeta, RoomMetaWrite, MemberMetaWrite, MemberMetaCells }
 
+import { hasKey } from '../../shared/hasKey.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { getOrCreate } from 'telefunc/__internal'
 import { CELL_PAGE_SIZE, type CellMutation, type RoomOperation } from '../../backend/contract.js'
@@ -250,7 +251,7 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
     const rawGen = tx.cell(META_GEN_CELL_KEY)
     const dropPending = tx.cell(META_DROP_PENDING_CELL_KEY) !== undefined
     if (raw === undefined) {
-      const meta = metaEntriesAt('replace' in write ? write.replace : mergeAttributes(created, write.merge), 0)
+      const meta = metaEntriesAt(hasKey(write, 'replace') ? write.replace : mergeAttributes(created, write.merge), 0)
       const prefix = roomMetaGenPrefix(0)
       tx.write(genMutation(0))
       for (const entry of meta) tx.write(metaKeyMutation(prefix, entry))
@@ -262,7 +263,7 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
     const count = decodeCellCounter(raw).value
     const gen = metaGenOf(rawGen)
     tx.count({ key: META_SEQ_CELL_KEY, delta: 1 })
-    if ('replace' in write) {
+    if (hasKey(write, 'replace')) {
       const meta = metaEntriesAt(write.replace, count)
       const prefix = roomMetaGenPrefix(count)
       tx.write(genMutation(count))
@@ -369,10 +370,10 @@ const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberM
     if (raw === undefined) return 'gone'
     const record = memberRecordOf(raw)
     const seq = record.metaSeq + 1
-    const gen = 'replace' in write ? seq : record.metaGen
+    const gen = hasKey(write, 'replace') ? seq : record.metaGen
     const prefix = memberMetaGenPrefix(id, gen)
     let update: MemberMetaUpdate
-    if ('replace' in write) {
+    if (hasKey(write, 'replace')) {
       tx.dropPrefix(memberMetaGenPrefix(id, record.metaGen))
       for (const entry of metaEntriesAt(write.replace, seq)) tx.write(metaKeyMutation(prefix, entry))
       tx.write({ key: prefix, bytes: new Uint8Array() })

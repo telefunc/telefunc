@@ -2,7 +2,7 @@ export { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPas
 
 import React from 'react'
 import { onChannelAcksWaiting, onChannelsQueuedBeforeReturn } from './Channel.telefunc'
-import { onUnreadSends, onKeptUpload, onHello } from './SmallPendingExtra.telefunc'
+import { onHello, onKeptUpload, onUnreadSends } from './SmallPendingExtra.telefunc'
 import { openChannel } from './openChannel'
 import { nameOf } from '../../../checked'
 
@@ -12,15 +12,15 @@ type SendsPastMemoryState = {
     | { ended: string; started: number; settled: Record<string, number>; next: string | null }
     | { error: string }
     | null
-  unreadSends: { opened: true } | null
   keptUpload: { next: string; answer: string; second: string; third: string } | null
+  unreadSends: { opened: true } | null
 }
 
 const initialSendsPastMemoryState: SendsPastMemoryState = {
   channelsQueued: null,
   acksWaiting: null,
-  unreadSends: null,
   keptUpload: null,
+  unreadSends: null,
 }
 
 type Show = (state: Partial<SendsPastMemoryState>) => void
@@ -150,7 +150,7 @@ function KeptUpload({ show }: { show: Show }) {
       onKeptUpload(
         new File([new Uint8Array(1536 * 1024).fill(1)], 'cancelled.bin'),
         new File([new Uint8Array(768 * 1024).map((_, i) => i % 251)], 'kept.bin'),
-        new File([new Uint8Array(1536 * 1024).fill(3)], 'refused.bin'),
+        new File([new Uint8Array(1536 * 1024).fill(3)], 'later.bin'),
       ),
     )
     const next = await onHello()

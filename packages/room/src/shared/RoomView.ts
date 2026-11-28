@@ -1,5 +1,6 @@
 export { RoomView, RoomRemotes, remoteBacking }
 
+import { hasKey } from './hasKey.js'
 import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
@@ -84,7 +85,7 @@ class RoomRemotes {
 
   /** Who a listener hears from: the member's remote, or the snapshot of a sender this room doesn't know. */
   sender(from: ResolvedSender): Sender {
-    return 'entry' in from ? this.of(from.entry) : from.sender
+    return hasKey(from, 'entry') ? this.of(from.entry) : from.sender
   }
 
   /** A listener as the state calls it, with the sender it resolved, which the listener gets as `info.from`: `null` for
@@ -297,7 +298,7 @@ class RoomView {
  *  a message more (the Room bench). */
 function withSender(info: TakenInfo, from: Sender | null): TakenInfo & { from: Sender | null } {
   const { key, seq, timestamp } = info
-  return 'track' in info
+  return hasKey(info, 'track')
     ? { key, seq, timestamp, track: info.track, meta: info.meta, from }
     : { key, seq, timestamp, from }
 }

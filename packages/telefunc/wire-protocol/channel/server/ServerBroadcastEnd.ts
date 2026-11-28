@@ -2,28 +2,20 @@ export { ServerBroadcastEnd }
 export type { BroadcastEndOwner }
 
 import { ServerChannel } from './ServerChannel.js'
+import type { ChannelMux } from './ChannelMux.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assert } from '../../../utils/assert.js'
-import type { IndexedPeer } from './IndexedPeer.js'
-import {
-  fitsPublish,
-  hold,
-  letGo,
-  maxPendingBytesOf,
-  nearBudget,
-  publishHoldCost,
-  type MemoryHolder,
-} from './channelMemory.js'
-import type { PublishBody } from './PublishBody.js'
+import type { IndexedPeer } from './ServerReplay.js'
+import { channelMemory, type PublishBody } from './channelMemory.js'
 import { LossyDelivery } from './LossyDelivery.js'
 import { EVERY_STREAM } from '../ownStream.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import { ACK_STATUS, ERROR_REASON, type AckResultStatus, type ErrorReason } from '../../wire/frame.js'
-import { TAG } from '../../wire/tags.js'
+import { ACK_STATUS, type AckResultStatus } from '../../wire/frame.js'
+import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { BroadcastKind, AttachState, Want } from '../../wire/payloads.js'
 import type { ChannelCloseOptions, ChannelCloseResult } from '../channel.js'
-import type { EndingFrame } from '../ChannelEnding.js'
+import type { EndingFrame } from '../ChannelLifecycle.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
@@ -54,15 +46,12 @@ type BroadcastEndOwner = {
   _pageReads?(stream?: string): boolean
 }
 
-const SERVER_BROADCAST_END_BRAND: unique symbol = Symbol.for('ServerBroadcastEnd')
-
 /** The server end of a page's `ClientBroadcast`: a channel to that page, which also takes the page's publishes and
  *  subscriptions, and delivers publishes to it. */
-class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
-  readonly [SERVER_BROADCAST_END_BRAND] = true
+class ServerBroadcastEnd extends ServerChannel {
   private owner: BroadcastEndOwner | null = null
   /** The call whose Cloudflare session applies the page's subscriptions. */
-  _carriedBy: Request | undefined = undefined
+  private carriedBy: Request | undefined
   /** The page's channel on the wire it last attached on: a publish while the page is away joins the replay through it,
    *  as one a silently dead wire lost does. */
   private lastPeer: IndexedPeer | null = null
@@ -83,8 +72,9 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   /** The calls waiting for its page's want to take effect, which go on once it does or the broadcast ends. */
   private readonly callWaits = new Set<() => void>()
 
-  static isServerBroadcastEnd(channel: object): channel is ServerBroadcastEnd {
-    return SERVER_BROADCAST_END_BRAND in channel
+  override _registerChannel(mux?: ChannelMux, request?: Request): void {
+    this.carriedBy = request
+    super._registerChannel(mux, request)
   }
 
   setOwner(owner: BroadcastEndOwner): void {
@@ -115,15 +105,15 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
    *  can't hold it for the page, the page ends as one that missed it. */
   deliver(body: PublishBody): void {
     if (this.overflowed !== null) return this.endOverflowed()
-    if (!fitsPublish(body)) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
+    if (!body.fits()) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
     const { stream } = body
-    if (body.lossy && stream !== null) return this.lossyPublishDelivery().send(stream, body, publishHoldCost(body))
+    if (body.lossy && stream !== null) return this.lossyPublishDelivery().send(stream, body, body.holdCost)
     // A plain publish goes after the lossy ones waiting before it in its stream, or in every stream, oldest first.
     if (stream === EVERY_STREAM) this.lossyPublishes?.flush()
     else if (stream !== null) this.lossyPublishes?.flush(stream)
     this.forward(body)
-    const most = maxPendingBytesOf()
-    if (this.heldBytes > most) this.shed(most)
+    const most = channelMemory.maxChannelMemory()
+    if (this._memory.heldBytes > most) this.shed(most)
   }
 
   /** @internal A publish of `bytes` its page doesn't get: it doesn't read `stream`, or began to close. Near the budget,
@@ -131,7 +121,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
    *  now. */
   _passOver(stream: string, lossy: boolean, bytes: number): void {
     this.endOverflowed()
-    if (lossy && nearBudget(bytes)) this.replaceSuperseded(stream)
+    if (lossy && channelMemory.nearBudget(bytes)) this.replaceSuperseded(stream)
   }
 
   /** @internal What it ended with, as its `closed` rejects. */
@@ -142,14 +132,14 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   /** Its subscription failed for good: it ends with `err` on the server, and on its page with a `ChannelClosedError`
    *  that says its subscription didn't take effect. */
   endNotInEffect(err: Error): void {
-    this.endWithError(ERROR_REASON.NOT_IN_EFFECT, err)
+    this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, err)
   }
 
   /** Its backend ended its subscription for good: it ends with `err` on the server, and on its page with a
    *  `ChannelClosedError` that says whether the subscription its page wants now had taken effect. */
   endSubscriptionFailed(err: Error): void {
     const tookEffect = this.pageWant.version > 0 && this.pageWantInEffect
-    this.endWithError(tookEffect ? ERROR_REASON.ENDED : ERROR_REASON.NOT_IN_EFFECT, err)
+    this.endWithError(tookEffect ? WIRE_ERROR_CODE.ENDED : WIRE_ERROR_CODE.NOT_IN_EFFECT, err)
   }
 
   private forward(body: PublishBody): void {
@@ -163,23 +153,23 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
     const newest = this.beforeAttach.at(-1)
     if (body.lossy && newest?.lossy && newest.stream === body.stream) {
       this.beforeAttach.pop()
-      letGo(this, newest)
+      this._memory.letGo(newest)
     }
     this.beforeAttach.push(body)
-    hold(this, body)
+    this._memory.hold(body)
   }
 
   /** As its replay's `dropFromGap`, for what it holds for its first attach: all of it, where it holds more than `toBytes`
    *  and more than one waits (any at 0). True where any went. */
   private dropBeforeAttachFromGap(toBytes: number): boolean {
     const mayGo = toBytes === 0 ? this.beforeAttach.length : this.beforeAttach.length - 1
-    if (mayGo <= 0 || this.heldBytes <= toBytes) return false
+    if (mayGo <= 0 || this._memory.heldBytes <= toBytes) return false
     this.dropBeforeAttach()
     return true
   }
 
   private dropBeforeAttach(): void {
-    for (const body of this.beforeAttach) letGo(this, body)
+    for (const body of this.beforeAttach) this._memory.letGo(body)
     this.beforeAttach = []
   }
 
@@ -187,7 +177,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
    *  picks what it delivers itself, so its page gets all it held. */
   _dropHeldOf(kind: BroadcastKind): void {
     const kindTag = kind === 'text' ? TAG.PUBLISH : TAG.PUBLISH_BINARY
-    for (const body of this.beforeAttach) if (body.frame[0] === kindTag) letGo(this, body)
+    for (const body of this.beforeAttach) if (body.frame[0] === kindTag) this._memory.letGo(body)
     this.beforeAttach = this.beforeAttach.filter((body) => body.frame[0] !== kindTag)
   }
 
@@ -203,8 +193,8 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
       peer: () => this.peer,
       replay: () => this._replayBuffer,
       hand: (body) => this.forward(body),
-      hold: (body) => hold(this, body),
-      letGo: (body) => letGo(this, body),
+      hold: (body) => this._memory.hold(body),
+      letGo: (body) => this._memory.letGo(body),
       // A plain publish of a stream ends the place of the stream's lossy ones before it: those stay.
       dropSuperseded: (stream) => this.dropSuperseded(stream),
       // A publish counts against no credit.
@@ -214,8 +204,8 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   }
 
   /** A graceful close goes behind what waits for its page: all of it but the stale lossy publishes no wire has taken,
-   *  of which each stream leaves only its newest and the ones a plain publish of it followed. An abort drops what
-   *  waits. One that was cut ends with why instead. */
+   *  of which each stream leaves only its newest and the ones a plain publish of it followed. One that was cut ends
+   *  with why instead. */
   override close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     this.endOverflowed()
     if (this._phase === 'open' && this.lossyPublishes !== null) {
@@ -242,12 +232,30 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
     this.lossyPublishes?.mayGo()
   }
 
-  /** Its plain publishes go ahead of its ABORT, as a channel's reliable sends do; its lossy ones no wire has taken go,
-   *  as a channel's lossy sends do. */
+  /** Its ABORT goes behind plain publishes and the lossy publishes they protect. Unhanded lossy publishes that
+   *  can be skipped go. */
   protected override onAbortOwed(): void {
     this.abortOwed = { on: this.peer }
     this.lossyPublishes?.dispose()
-    this.peer?.dropUnhandedLossy()
+    this.dropLossyBeforeAttach()
+    if (this.peer) this.peer.dropUnhandedLossy()
+    else this._replayBuffer?.dropLossy(Number.POSITIVE_INFINITY)
+  }
+
+  private dropLossyBeforeAttach(): void {
+    if (this.lossyPublishes === null || this.beforeAttach.length === 0) return
+    const followed = new Set<string>()
+    const kept: PublishBody[] = []
+    for (const body of this.beforeAttach.reverse()) {
+      const { stream, lossy } = body
+      if (lossy && stream !== null && !followed.has(stream) && !followed.has(EVERY_STREAM)) {
+        this._memory.letGo(body)
+        continue
+      }
+      if (!lossy && stream !== null) followed.add(stream)
+      kept.push(body)
+    }
+    this.beforeAttach = kept.reverse()
   }
 
   /** Its publishes that no wire has taken go, lossy or not, unless it ended: its replay is then what its page reads. */
@@ -337,13 +345,13 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   private endOverflowed(): void {
     if (this.overflowed === null) return
     if (this._phase !== 'ended') {
-      this.endWithError(ERROR_REASON.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${this.overflowed}`))
+      this.endWithError(WIRE_ERROR_CODE.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${this.overflowed}`))
       return
     }
     const owed = this.abortOwed
     if (owed === null) return
     this.abortOwed = null
-    this.replaceEnd(ERROR_REASON.OVERFLOW, owed.on)
+    this.replaceEnd(WIRE_ERROR_CODE.OVERFLOW, owed.on)
   }
 
   override _attachPeer(peer: IndexedPeer, state?: AttachState): void {
@@ -368,7 +376,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   }
 
   /** What it held for its first attach goes with the rest it buffered: an error ends it without them. */
-  protected override endWithError(reason: ErrorReason, err: Error): void {
+  protected override endWithError(reason: WireErrorCode, err: Error): void {
     if (this._phase !== 'ended') this.dropBeforeAttach()
     super.endWithError(reason, err)
   }
@@ -389,7 +397,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
     if (this.endsPageGone) this.dropBeforeAttach()
     this.lossyPublishes?.dispose()
     this.lastPeer = null
-    this._carriedBy = undefined
+    this.carriedBy = undefined
     super._finalize(err)
     this.releaseCallWaits()
   }
@@ -436,7 +444,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
     const owner = this.owner
     assert(owner)
     this.pageWant = want
-    const pending = inRequestScope(this._carriedBy, () => [
+    const pending = inRequestScope(this.carriedBy, () => [
       owner._onPageSubscription?.('text', want.text),
       owner._onPageSubscription?.('binary', want.binary),
       owner._onPageWantParts?.(want.parts),
@@ -485,7 +493,7 @@ class ServerBroadcastEnd extends ServerChannel implements MemoryHolder {
   private async inEffectOrEnded(callAborted: AbortSignal, waitAtMost: number): Promise<void> {
     const inEffect = createDeferred()
     this.callWaits.add(inEffect.resolve)
-    const end = (message: string) => this.endWithError(ERROR_REASON.NOT_IN_EFFECT, new ChannelClosedError(message))
+    const end = (message: string) => this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, new ChannelClosedError(message))
     const endAborted = () => end(NOT_IN_EFFECT)
     if (callAborted.aborted) endAborted()
     else callAborted.addEventListener('abort', endAborted, { once: true })

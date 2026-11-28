@@ -27,8 +27,8 @@ class Liveness {
   private readonly channels: ChannelTable
   private readonly sendQueue: SendQueue
   private pingIntervalMs = CHANNEL_PING_INTERVAL_MS
-  /** The heartbeat last installed is the provisional one before a first RECONCILED (see `beatFromReconcile`). */
-  private provisionalHeartbeat = false
+  /** Which heartbeat was installed last: a provisional one runs before the first RECONCILED sets the interval. */
+  private heartbeatKind: 'none' | 'provisional' | 'confirmed' = 'none'
 
   constructor({ owner, channels, sendQueue }: LivenessOptions) {
     this.owner = owner
@@ -48,24 +48,23 @@ class Liveness {
     else this.installProvisional(transport)
   }
 
-  /** Idempotent once a RECONCILED set the interval; replaces a provisional heartbeat. Queues its first PING. */
+  /** Does nothing when the wire already beats at `intervalMs`; replaces a provisional heartbeat. Queues its first PING. */
   install(transport: ClientChannelTransport, intervalMs: number): void {
-    if (this.beatsAt(transport, intervalMs)) return
+    if (this.beats(transport, 'confirmed') && this.pingIntervalMs === intervalMs) return
     this.pingIntervalMs = intervalMs
-    this.provisionalHeartbeat = false
+    this.heartbeatKind = 'confirmed'
     this.replaceHeartbeat(transport, intervalMs).start(true)
   }
 
-  /** Before a first RECONCILED: at the shortest interval, its first PING one interval on; an install replaces it. */
+  /** Before the first RECONCILED: beats at the shortest interval, its first PING one interval later. */
   private installProvisional(transport: ClientChannelTransport): void {
-    if (this.beatsAt(transport, CHANNEL_PING_INTERVAL_MIN_MS)) return
-    this.provisionalHeartbeat = true
+    if (this.beats(transport, 'provisional')) return
+    this.heartbeatKind = 'provisional'
     this.replaceHeartbeat(transport, CHANNEL_PING_INTERVAL_MIN_MS).start(false)
   }
 
-  /** The wire beats at `intervalMs` as a RECONCILED set it. */
-  private beatsAt(transport: ClientChannelTransport, intervalMs: number): boolean {
-    return transport.heartbeat !== null && !this.provisionalHeartbeat && this.pingIntervalMs === intervalMs
+  private beats(transport: ClientChannelTransport, kind: 'provisional' | 'confirmed'): boolean {
+    return transport.heartbeat !== null && this.heartbeatKind === kind
   }
 
   /** Hands the wire a heartbeat at `intervalMs` in place of the one it had, not started. */

@@ -1,4 +1,4 @@
-export { onBroadcastKeys, onUnreadSends, onKeptUpload, onUnreadEventStream, onHello }
+export { onBroadcastKeys, onUnreadSends, onKeptUpload, onUnreadEventStream, onHello, onLossyAttach }
 
 import { Channel, BroadcastChannel, ChannelPageLeftError } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -46,12 +46,7 @@ function sendToUnread() {
   )
   onServerAction('unreadSendsGone', () => {
     forgetServerAction('unreadSendsPeak')
-    for (const { channel } of pages) {
-      if (!('_onPeerGone' in channel) || typeof channel._onPeerGone !== 'function') {
-        throw new Error('Expected a server channel')
-      }
-      channel._onPeerGone(new ChannelPageLeftError())
-    }
+    for (const { channel } of pages) endChannelForPageDeparture(channel)
   })
   const text = 'x'.repeat(15 * 1024)
   for (const { channel, outcomes } of pages) {
@@ -78,17 +73,16 @@ async function onKeptUpload(first: File, second: File, third: File) {
   } finally {
     reader.releaseLock()
   }
+  const secondBytes = new Uint8Array(await second.arrayBuffer())
+  const secondResult =
+    secondBytes.length === 768 * 1024 && secondBytes.every((byte, i) => byte === i % 251)
+      ? 'bytes match'
+      : `read ${secondBytes.length} bytes`
+  const thirdResult = `read ${(await third.arrayBuffer()).byteLength} bytes`
   const channel = new Channel<(msg: 'answer' | 'second' | 'third') => string, never>()
-  channel.listen(async (msg) => {
+  channel.listen((msg) => {
     if (msg === 'answer') return 'x'.repeat(512 * 1024)
-    try {
-      const bytes = new Uint8Array(await (msg === 'second' ? second : third).arrayBuffer())
-      return bytes.length === 768 * 1024 && bytes.every((byte, i) => byte === i % 251)
-        ? 'bytes match'
-        : `read ${bytes.length} bytes`
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err)
-    }
+    return msg === 'second' ? secondResult : thirdResult
   })
   return channel.client
 }
@@ -111,4 +105,33 @@ async function onUnreadEventStream() {
 
 async function onHello() {
   return 'hello'
+}
+
+/** An ordinary channel whose first two lossy sends cannot both fit before the page confirms receipt. */
+async function onLossyAttach(bytes: number) {
+  const channel = new Channel<never, string>()
+  const { id } = channel
+  const prefix = `lossyAttach_${id}_`
+  onServerAction(prefix + 'first', () => {
+    void channel.send('start')
+    void channel.sendBinary(new Uint8Array(bytes).fill(1), { lossy: true })
+  })
+  onServerAction(prefix + 'second', () => {
+    void channel.sendBinary(new Uint8Array(bytes).fill(2), { lossy: true })
+  })
+  onServerAction(prefix + 'follow-up', () => {
+    void channel.send('after-attach')
+  })
+  onServerAction(prefix + 'page-left', () => {
+    for (const action of ['first', 'second', 'follow-up']) forgetServerAction(prefix + action)
+    endChannelForPageDeparture(channel)
+  })
+  return { channel: channel.client, id }
+}
+
+function endChannelForPageDeparture(channel: Channel<never, string>) {
+  if (!('_onPeerGone' in channel) || typeof channel._onPeerGone !== 'function') {
+    throw new Error('Expected a server channel')
+  }
+  channel._onPeerGone(new ChannelPageLeftError())
 }

@@ -1,14 +1,15 @@
 import { expect, it } from 'vitest'
 import { overtakes } from '../../channel/server/EventStream.js'
 import { droppingPublishes } from './waitingPublishes.js'
-import { ERROR_REASON, encode } from '../../wire/frame.js'
+import { encode } from '../../wire/frame.js'
+import { WIRE_ERROR_CODE } from '../../wire/tags.js'
 
 // Channel 1's publish waits on the wire: its head, then its body.
 const waiting = [encode.publishTo(1, 5), encode.publish('"a"', { seq: 1, timestamp: 0 })]
 
 it('every other frame of a channel waits behind its publishes, one that ends or closes it too', () => {
   expect(overtakes(encode.close(1, 5000, 6), waiting)).toBe(false)
-  expect(overtakes(encode.error(1, ERROR_REASON.OVERFLOW, 6), waiting)).toBe(false)
+  expect(overtakes(encode.error(1, WIRE_ERROR_CODE.OVERFLOW, 6), waiting)).toBe(false)
   expect(overtakes(encode.abort(1, '"x"', 6), waiting)).toBe(false)
   expect(overtakes(encode.closeAck(1, 5, 6), waiting)).toBe(false)
 })

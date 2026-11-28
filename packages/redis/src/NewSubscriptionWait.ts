@@ -5,7 +5,7 @@ import {
   ChannelOverflowError,
   createDeferred,
   HELD_SEND_OVERHEAD_BYTES,
-  queueMemory,
+  MemoryAccount,
   unrefTimer,
   type QueueMemory,
 } from 'telefunc/__internal'
@@ -83,7 +83,7 @@ class NewSubscriptionWait {
     const owned = own(payload)
     const bytes = (typeof owned === 'string' ? Buffer.byteLength(owned) : owned.byteLength) + HELD_SEND_OVERHEAD_BYTES
     const others = this.budgets.get(budget)
-    const waiting = others ?? { sends: 0, memory: queueMemory() }
+    const waiting = others ?? { sends: 0, memory: new MemoryAccount() }
     // The first waiting send goes whatever the ledger says, charged only where it admits it.
     const charged = waiting.memory.tryHold(bytes) ? bytes : 0
     if (charged === 0 && others !== undefined) {

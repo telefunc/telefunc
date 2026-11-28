@@ -7,7 +7,7 @@ import {
   WIRE_QUEUE_DELAY_MS,
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../../constants.js'
-import { PieceSender, type PieceReceiverOwner, type PieceSenderOptions, type PieceSenderOwner } from '../pieces.js'
+import { PieceSender, type PieceReceiverOwner, type PieceSocket, type PieceSenderOwner } from '../pieces.js'
 import type { Uplink } from './Uplink.js'
 import type { Downlink } from './Downlink.js'
 import type { PiecesAck } from '../../wire/frame.js'
@@ -21,7 +21,9 @@ interface ClientHeadroomOwner {
   onHeadroom(headroom: ClientHeadroom): void
 }
 
-type ClientHeadroomOptions = Pick<PieceSenderOptions, 'socket' | 'pingInterval'> & {
+type ClientHeadroomOptions = {
+  socket: PieceSocket
+  pingInterval: number
   uplink: Uplink
   downlink: Downlink
   owner: ClientHeadroomOwner

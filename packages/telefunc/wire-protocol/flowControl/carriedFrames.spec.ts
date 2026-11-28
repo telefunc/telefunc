@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { addWireCopies, dropWireCopies } from '../channel/server/channelMemory.js'
+import { channelMemory } from '../channel/server/channelMemory.js'
 import { encode, isOneFrame, messageFrames } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { PieceRate } from './PieceRate.js'
@@ -76,7 +76,7 @@ describe('a carried frame behind a data frame that waits, after the carried fram
         socket: { send: (message) => void sent.push(message), bufferedAmount: 0, copiesOnSend },
         pingInterval: 5_000,
       })
-      addWireCopies(FULL)
+      channelMemory.addWireCopies(FULL)
       const errors: unknown[] = []
       const onError = (err: unknown) => void errors.push(err)
       process.on('uncaughtException', onError)
@@ -97,7 +97,7 @@ describe('a carried frame behind a data frame that waits, after the carried fram
         await new Promise((resolve) => setTimeout(resolve, 0))
       } finally {
         process.off('uncaughtException', onError)
-        dropWireCopies(FULL)
+        channelMemory.dropWireCopies(FULL)
         headroom.close()
       }
       expect(errors).toEqual([])

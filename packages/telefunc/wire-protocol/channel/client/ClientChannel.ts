@@ -1,6 +1,7 @@
 export { ClientChannel, reportChannelError }
 export type { ClientChannelOptions, ConnectionOptions }
 
+import type { ReceivedFrame } from './pairPublishes.js'
 import type {
   ChannelAck,
   ClientChannel as ClientChannelType,
@@ -44,8 +45,7 @@ import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import { SelfTime } from '../../flowControl/SelfTime.js'
 import { SendCredit } from '../../flowControl/SendCredit.js'
 import { normalizeCloseTimeout } from '../normalizeCloseTimeout.js'
-import { ChannelLifecycle, type ChannelLifecycleOwner } from '../ChannelLifecycle.js'
-import type { EndingFrame } from '../ChannelEnding.js'
+import { ChannelLifecycle, type ChannelLifecycleOwner, type EndingFrame } from '../ChannelLifecycle.js'
 import type { Uplink } from '../../flowControl/client/Uplink.js'
 import { ChannelAttach } from './ChannelAttach.js'
 import type { CreditOwner } from '../../flowControl/credit.js'
@@ -58,10 +58,10 @@ import { isPromise } from '../../../utils/isPromise.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { OWN_STREAM } from '../ownStream.js'
 
-/** What a page's `send(…, { ack: true })` rejects with where the server can't hold it or its answer. */
+/** The server ran out of room to hold an acknowledged send or its answer. */
 const ACK_REFUSED_TEXT = 'Send refused: the server holds the most for this channel, or config.channel.maxMemory'
 
-/** The connection a channel rides (see `ClientConnection.getOrCreate`). */
+/** Options for the shared connection that carries the channel. */
 type ConnectionOptions = {
   transports: ChannelTransports
   connectionKey?: string
@@ -105,7 +105,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Paces fire-and-forget TEXT and BINARY sends to what the server grants; see `constants.ts`. */
   protected sendCredit: SendCredit
   protected receiveCredit: ReceiveCredit
-  /** @internal What it declares each time it attaches: its credits and, for a broadcast, its want. */
+  /** @internal The credit and subscription state declared on attach. */
   readonly _attach: ChannelAttach
   /** Sends this page's lossy send that waits for the server to grant more credit; a newer one takes its place. */
   private heldLossy: (() => void) | null = null
@@ -114,9 +114,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.id = channelId
     this.ack = ack
     this._maxFrameBytes = maxFrameBytes
-    // Built before the connection: registering the channel fits its credits to the replay buffers.
+    // Registration uses the credit objects to fit the channel to its replay buffers.
     const owner: CreditOwner = {
-      // A closed channel's server ends its sends with the close, so the channel grants it no more credit.
+      // Stop granting credit once the channel starts closing.
       sendByteLimit: (limit, urgency, receivedAt) => {
         if (!this.isClosed) this.connection.sendByteLimit(this, limit, urgency, receivedAt)
       },
@@ -145,7 +145,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   get closed(): Promise<ChannelCloseResult> {
-    return this.lifecycle.closed
+    return this.lifecycle.observeClosed()
   }
 
   messages(options?: { signal?: AbortSignal }) {
@@ -160,12 +160,12 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.connected
   }
 
-  /** It takes no more sends: it began or follows a close, or ended. `ChannelEnding` owns it. */
+  /** True as soon as the local or remote side starts closing the channel. */
   protected get stopped(): boolean {
     return this.lifecycle.stopped
   }
 
-  /** @internal The connection its frames go through. */
+  /** @internal The connection that carries this channel. */
   get _connection(): MuxConnection {
     return this.connection
   }
@@ -199,7 +199,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       return this.sendNewest(encode.text, serialized, (text) => text)
     }
     this.flushLossy()
-    const needsAck = opts?.ack !== false && (opts?.ack === true || this.ack === true)
+    const needsAck = opts?.ack ?? this.ack
     // Ack-bearing sends bypass credit accounting — the caller's `await` on the ack
     // Promise already serializes the next send, so credit would add nothing.
     if (needsAck) {
@@ -238,7 +238,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.sendCredit.decrement(this.connection.sendSequenced(this, 'data', encode.binary, data))
   }
 
-  /** In effect at once: the server sends whether the page listens or not. One added once the channel ended never is. */
+  /** The listener takes effect immediately while the channel is open. */
   listen(callback: ChannelListener<ServerToClient>, options?: { signal?: AbortSignal }): Unsubscribe {
     if (this.lifecycle.ended) return neverOpened(this.endError())
     return unsubscribeOf(this.listeners.add(callback, options))
@@ -249,7 +249,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return unsubscribeOf(this.binaryListeners.add(callback, options))
   }
 
-  /** What it ended with, or `ChannelClosedError` for a graceful close (used to reject `opened` and waiting sends). */
+  /** The error for operations that cannot finish after the channel ends. */
   protected endError(): Error {
     return this.lifecycle.closeError ?? new ChannelClosedError()
   }
@@ -385,13 +385,13 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal — Entry point for every per-channel wire frame. The connection routes
    *  here for any frame carrying an index; this method then splits ctrl vs data. */
-  _dispatchFrame(frame: ChannelFrame): void {
+  _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void {
     if (isSequencedTag(frame.tag)) this.receiveCredit.onSequencedArrival()
     if (isChannelCtrlTag(frame.tag)) {
       this.dispatchCtrl(frame as ChannelCtrlFrame)
       return
     }
-    const data = frame as ChannelDataFrame
+    const data = frame as ReceivedFrame<ChannelDataFrame>
     if (!countsCredit(data.tag)) this.receiveCredit.onReceivedUncounted(data.bytes)
     this.dispatchDataFrame(data)
   }
@@ -399,7 +399,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal — Tag-keyed data-frame switch. `ClientBroadcast` overrides to add the
    *  PUBLISH variants and falls back to `super` for the common cases. Receive-time
    *  BDP accounting happens inside `onPeerMessage` and `onPeerBinaryMessage`. */
-  protected dispatchDataFrame(frame: ChannelDataFrame): void {
+  protected dispatchDataFrame(frame: ReceivedFrame<ChannelDataFrame>): void {
     switch (frame.tag) {
       case TAG.TEXT:
         if (frame.lossy) this.receiveCredit.confirmSoon()
@@ -495,10 +495,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   _onEnded(err?: Error): void {
-    this._end(err)
+    this.lifecycle.endWith(err)
   }
 
-  /** @internal Its connection is gone for good, with `err`. */
+  /** @internal The connection will not reconnect. */
   _onConnectionLost(err: Error): void {
     this.lifecycle.connectionLost(err)
   }
@@ -534,7 +534,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  that is behind; while the server grants no more credit, it waits as the newest. */
   private sendNewest<D>(encodeFrame: SequencedEncoder<D>, data: D, keep: (data: D) => D): void {
     if (this.sendCredit.isOutOfCredit()) {
-      // Too large, it throws here, and the one held stays.
+      // Validate the new value before replacing the one already held.
       this.connection.assertFits(this, encodeFrame, data)
       const kept = keep(data)
       this.heldLossy = () => this.handLossy(encodeFrame, kept)
@@ -554,7 +554,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return Promise.resolve()
   }
 
-  /** The lossy send held for credit goes now, ahead of what the page sends next. */
+  /** Send the lossy value held for credit before the next reliable frame. */
   private flushLossy(): void {
     const send = this.heldLossy
     if (send === null) return
@@ -562,7 +562,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     send()
   }
 
-  /** The server granted more: the lossy send held for credit goes, where it no longer has to wait. */
+  /** Send the held lossy value when the server grants enough credit. */
   private lossyMayGo(): void {
     if (this.heldLossy !== null && !this.sendCredit.isOutOfCredit()) this.flushLossy()
   }

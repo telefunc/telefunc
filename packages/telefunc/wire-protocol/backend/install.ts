@@ -8,6 +8,7 @@ export {
   disposeBackend,
 }
 export type { PlaneDefinition }
+import { onBroadcastTransportChange } from '../../node/server/serverConfig.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import type { BroadcastDriver, PlaneKey, SubscriptionDriver } from './driver.js'
 import { BroadcastPlane } from './broadcast/BroadcastPlane.js'
@@ -56,6 +57,8 @@ const state = getGlobalObject<{
 }>('wire-protocol/backend/install.ts', () => ({ installed: null, broadcast: null, planeFollowers: new Set() }))
 
 const FALLBACK_KEY = [Symbol.for('telefunc.memoryBackend')]
+
+onBroadcastTransportChange(configureBroadcastTransport)
 
 /** Installs the process's one backend and returns it. Re-evaluating an entry with the same `key` returns the installed
  *  one; the key names the factory's configuration, so that backend is the one the factory would build. */

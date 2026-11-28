@@ -39,6 +39,7 @@ export type { CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
 
 // Room-DO `transactionSync` makes head exchanges, cell batches, and order advance atomic under authority time.
 
+import { hasKey } from '../shared/hasKey.js'
 import {
   CELL_PAGE_SIZE,
   type CellCounter,
@@ -410,7 +411,7 @@ function heldCell(
 }
 
 function selectCellRows(sql: SqlStore, inc: string, sel: CellSelector): CellRow[] {
-  if ('keys' in sel) return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
+  if (hasKey(sel, 'keys')) return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
   const range = keyRange('key', sel.prefix)
   return sql
     .exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)

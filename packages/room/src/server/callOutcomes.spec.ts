@@ -18,7 +18,7 @@ import { configFromHead, encodeRoomRecord } from './lanes/lanes.js'
 import { newRoomHold } from './lifecycle/hold.js'
 import { RoomReplica } from './RoomReplica.js'
 import { META_SEQ_CELL_KEY, leaseCellKey } from './store/cells.js'
-import { RoomLease } from './store/lease.js'
+import { RoomLease } from './store/RoomLease.js'
 import { joinMember } from './store/members.js'
 
 afterEach(() => vi.restoreAllMocks())

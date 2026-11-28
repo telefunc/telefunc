@@ -73,7 +73,7 @@ function leaveCauseOf(fields: Record<string | symbol, unknown>): WireLeaveCause 
     assert(cause === 'removed' || cause === 'disconnected' || cause === 'closed' || cause === 'unknown')
     wire.cause = cause
   }
-  if ('reason' in fields) wire.reason = fields.reason
+  if (Object.hasOwn(fields, 'reason')) wire.reason = fields.reason
   return wire
 }
 

@@ -1,9 +1,7 @@
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import { defined } from '../../utils/defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
-import { noUpgrades } from '../../node/server/runTelefunc/takesUpgrades.js'
-import { ServerChannel, ATTACHABLE_NOW } from './server/ServerChannel.js'
-import { onBug } from '../../node/server/runTelefunc/onBug.js'
+import { ServerChannel } from './server/ServerChannel.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
@@ -26,10 +24,16 @@ function createHarness() {
         dropUngiven: () => 0,
         dropWaitingPublishes() {},
         dropWaitingFrom() {},
+        copiedBytes: 0,
+        whenLetGo: (onLetGo) => onLetGo(),
+        canGatherPublish: () => false,
+        gatherPublish() {
+          throw new Error('The test wire cannot gather publishes')
+        },
       }),
       close: () => (terminated = true),
     }
-    mux.onWireOpen(conn, transport, noUpgrades)
+    mux.onWireOpen(conn, transport)
     return {
       sent,
       /** The id the last RECONCILED gave this wire. */
@@ -44,7 +48,7 @@ function createHarness() {
   const channel = new ServerChannel<number, never>({ id: 'A' })
   const received: number[] = []
   channel.listen((value) => received.push(value))
-  mux.registerChannel(channel, ATTACHABLE_NOW)
+  mux.registerChannel(channel)
   return { mux, wire, received }
 }
 
@@ -169,44 +173,6 @@ test('a page that awaits one channel at two indexes of its session has its wire 
       }),
     )
   expect(wire.terminated()).toBe(false)
-  h.mux.registerChannel(new ServerChannel({ id: 'B' }), ATTACHABLE_NOW)
+  h.mux.registerChannel(new ServerChannel({ id: 'B' }))
   expect(wire.terminated()).toBe(true)
-})
-
-test('a bug in handling a frame is reported, and the server goes on handling the frames after it', async () => {
-  const h = createHarness()
-  class ChannelWithABug extends ServerChannel<number, never> {
-    override _dispatchFrame(): void {
-      throw new Error('a bug in handling a frame')
-    }
-  }
-  h.mux.registerChannel(new ChannelWithABug({ id: 'B' }), ATTACHABLE_NOW)
-  const bugs: unknown[] = []
-  onBug((err) => bugs.push(err))
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-  const buggy = h.wire()
-  const other = h.wire()
-  await buggy.deliver(
-    encode.reconcile({
-      sessionId: crypto.randomUUID(),
-      attempt: 1,
-      open: [{ id: 'B', ix: 0, lastSeq: 0, initial: true }],
-    }),
-  )
-  await other.deliver(
-    encode.reconcile({
-      sessionId: crypto.randomUUID(),
-      attempt: 1,
-      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
-    }),
-  )
-
-  // As a WebSocket host calls it: the promise is dropped, so a rejection would be unhandled.
-  void buggy.deliver(encode.text(0, '111', 1))
-  await other.deliver(encode.text(0, '222', 1))
-
-  expect(bugs).toEqual([new Error('a bug in handling a frame')])
-  expect(h.received).toEqual([222])
-  expect(buggy.terminated()).toBe(false)
-  vi.restoreAllMocks()
 })

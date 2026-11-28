@@ -1,11 +1,11 @@
 export { parseResponse }
-export { BaseStreamReader } from './BaseStreamReader.js'
 
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertWarning } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { Fifo } from '../../../../utils/Fifo.js'
+import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
@@ -13,24 +13,17 @@ import { setAbortController } from '../../../../client/abort.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import { makeAbortError, throwAbortError, throwBugError } from '../../../../client/remoteTelefunctionCall/errors.js'
-import { BaseStreamReader } from './BaseStreamReader.js'
+import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
-import { StreamReader } from './StreamReader.js'
-import { SseStreamReader } from './SseStreamReader.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
-import { GcRegistry } from '../../../../utils/GcRegistry.js'
+import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
 import { STREAMING_ERROR_TYPE } from '../../../constants.js'
-import { ownIndexedPayload } from '../../../wire/envelope.js'
-import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
-
-const globalObject = getGlobalObject('wire-protocol/values/client/response/parse.ts', {
-  gcRegistry: new GcRegistry(),
-})
+import { textDecoder, ownIndexedPayload } from '../../../wire/envelope.js'
 
 // ===== Types =====
 
@@ -66,14 +59,10 @@ async function parseResponse(
   if (isStreaming) {
     assert(response.body)
     const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-    const isSSE = contentType.includes('text/event-stream')
-    const streamReader = isSSE
-      ? //
-        new SseStreamReader(reader, callContext)
-      : new StreamReader(reader, callContext)
+    const streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
     const metaLen = await streamReader.readU32()
     const metaBytes = await streamReader.readExact(metaLen)
-    const metaText = new TextDecoder().decode(metaBytes)
+    const metaText = textDecoder.decode(metaBytes)
     return reviveResponse(metaText, callContext, connection, streamReader)
   }
 
@@ -88,7 +77,7 @@ async function reviveResponse(
   body: string,
   callContext: CallContext,
   connection: ConnectionOptions,
-  bodyStreamReader: BaseStreamReader | null,
+  bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
 
@@ -124,7 +113,7 @@ async function reviveResponse(
       })
     },
     receiveStream(metadata) {
-      if ('channelId' in metadata) {
+      if (metadata.channelId !== undefined) {
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
         return ChannelStreamSource.create(channel, { throwError: throwStreamError })
       }
@@ -169,7 +158,7 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = globalObject.gcRegistry.register(wrapper, close)
+      const forget = getGcRegistry().register(wrapper, close)
       // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
       onEnd?.(forget)
       closeHandlers.set(wrapper, close)
@@ -225,19 +214,15 @@ const STALL_WARNING_MS = 5_000
  *  The upstream reader is cancelled once every consumer is terminal and at least one cancelled. */
 class FrameDemuxer {
   private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024 // 1 MB
-  private streamReader: BaseStreamReader
+  private streamReader: InlineStreamReader
   private telefunctionName: string
-  private pendingFrames = new Map<number, Fifo<Uint8Array<ArrayBuffer>>>()
-  private pendingBytes = new Map<number, number>()
-  private indexWaiters = new Map<
-    number,
-    { resolve: (v: Uint8Array<ArrayBuffer> | null) => void; reject: (e: unknown) => void }
-  >()
+  private pending = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
+  private indexWaiters = new Map<number, Deferred<Uint8Array<ArrayBuffer> | null>>()
   private reading = false
   /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
   private pausedByIndex: number | null = null
   private ended = false
-  private streamError: unknown = null
+  private streamError: { reason: unknown } | null = null
   private cancelledIndices = new Set<number>()
   private doneIndices = new Set<number>()
   private totalConsumers = 0
@@ -246,7 +231,7 @@ class FrameDemuxer {
   /** The stall warning's timer, while reading stopped with a consumer waiting; `'warned'` once it warned. */
   private stallWarning: ReturnType<typeof setTimeout> | 'warned' | undefined
 
-  constructor(streamReader: BaseStreamReader, telefunctionName: string) {
+  constructor(streamReader: InlineStreamReader, telefunctionName: string) {
     this.streamReader = streamReader
     this.telefunctionName = telefunctionName
   }
@@ -261,8 +246,7 @@ class FrameDemuxer {
     if (this.cancelledIndices.has(index)) return
     // Drop buffered frames for this index. A finished one isn't counted as cancelled too: counted twice, it would cancel
     // the body under a stream still being read.
-    this.pendingFrames.delete(index)
-    this.pendingBytes.delete(index)
+    this.pending.delete(index)
     if (this.doneIndices.has(index)) return
     this.cancelledIndices.add(index)
     // Resolve any pending waiter with null (stream ended for this consumer)
@@ -287,11 +271,12 @@ class FrameDemuxer {
 
   async readNextChunkForIndex(index: number): Promise<Uint8Array<ArrayBuffer> | null> {
     if (this.cancelledIndices.has(index)) return null
-    if (this.streamError) throw this.streamError
+    if (this.streamError) throw this.streamError.reason
 
-    const buffered = this.pendingFrames.get(index)?.shift()
-    if (buffered) {
-      this.pendingBytes.set(index, (this.pendingBytes.get(index) ?? 0) - buffered.byteLength)
+    const pending = this.pending.get(index)
+    const buffered = pending?.frames.shift()
+    if (pending && buffered) {
+      pending.bytes -= buffered.byteLength
       this.resumeIfUnblocked(index)
       this.ensureReading()
       return buffered
@@ -299,15 +284,10 @@ class FrameDemuxer {
     if (this.doneIndices.has(index)) return null
     if (this.ended) return null
 
-    let resolve: (v: Uint8Array<ArrayBuffer> | null) => void
-    let reject: (e: unknown) => void
-    const promise = new Promise<Uint8Array<ArrayBuffer> | null>((res, rej) => {
-      resolve = res
-      reject = rej
-    })
-    this.indexWaiters.set(index, { resolve: resolve!, reject: reject! })
+    const waiter = createDeferred<Uint8Array<ArrayBuffer> | null>()
+    this.indexWaiters.set(index, waiter)
     this.ensureReading()
-    return promise
+    return waiter.promise
   }
 
   create(index: number): StreamSource {
@@ -381,13 +361,12 @@ class FrameDemuxer {
       return false
     }
     // No consumer waiting — buffer it
-    let pending = this.pendingFrames.get(index)
-    if (!pending) this.pendingFrames.set(index, (pending = new Fifo()))
-    pending.push(payload)
-    const newBytes = (this.pendingBytes.get(index) ?? 0) + payload.byteLength
-    this.pendingBytes.set(index, newBytes)
+    let pending = this.pending.get(index)
+    if (!pending) this.pending.set(index, (pending = { frames: new Fifo(), bytes: 0 }))
+    pending.frames.push(payload)
+    pending.bytes += payload.byteLength
     // Per-index backpressure: stop reading when this index's buffer exceeds 1 MB.
-    if (!this.canStopReading || newBytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX) return false
+    if (!this.canStopReading || pending.bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX) return false
     this.pausedByIndex = index
     return true
   }
@@ -396,7 +375,7 @@ class FrameDemuxer {
   private resumeIfUnblocked(index: number): void {
     if (this.pausedByIndex !== index) return
     this.pausedByIndex = null
-    for (const [other, bytes] of this.pendingBytes) {
+    for (const [other, { bytes }] of this.pending) {
       if (bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX || this.doneIndices.has(other)) continue
       this.pausedByIndex = other
       return
@@ -405,7 +384,7 @@ class FrameDemuxer {
 
   private failWaiters(err: unknown): void {
     this.clearStallTimer()
-    this.streamError ??= err
+    this.streamError ??= { reason: err }
     for (const [, w] of this.indexWaiters) w.reject(err)
     this.indexWaiters.clear()
   }

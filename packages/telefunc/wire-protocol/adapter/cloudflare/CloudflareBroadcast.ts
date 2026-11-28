@@ -13,6 +13,7 @@ import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
 import type { BroadcastDelivery, CloudflareRegions, TelefuncExtensionStub } from './extensions.js'
@@ -296,10 +297,10 @@ function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): 
 function carriedError(error: unknown): CarriedError {
   const marks: ErrorMarks = {}
   if (typeof error === 'object' && error !== null) {
-    if ('remote' in error && typeof error.remote === 'boolean') marks.remote = error.remote
-    if ('retryable' in error && typeof error.retryable === 'boolean') marks.retryable = error.retryable
-    if ('overloaded' in error && typeof error.overloaded === 'boolean') marks.overloaded = error.overloaded
-    if ('durableObjectId' in error && typeof error.durableObjectId === 'string') {
+    if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
+    if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
+    if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
+    if (hasProp(error, 'durableObjectId', 'string')) {
       marks.durableObjectId = error.durableObjectId
     }
   }

@@ -2,7 +2,6 @@ export { GcRegistry, getGcRegistry }
 
 import { getGlobalObject } from './getGlobalObject.js'
 import { unrefTimer } from './unrefTimer.js'
-import { isNavigatedAwayRealm } from '../workarounds/chrome158IframeFinalization.js'
 
 type CloseFn = () => void | Promise<void>
 
@@ -35,8 +34,10 @@ class GcRegistry {
   private scanTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly periodicScanMs = 5000) {
-    this.finalReg = new FinalizationRegistry<Entry>((entry) => {
-      if (!isNavigatedAwayRealm()) this.fireCleanup(entry)
+    this.finalReg = new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
+    // A page leaving for good closes its channels on pagehide. Forgetting entries stops the scan timer.
+    globalThis.addEventListener?.('pagehide', (event) => {
+      if (!event.persisted) for (const entry of this.entries) this.forget(entry)
     })
   }
 

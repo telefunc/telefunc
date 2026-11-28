@@ -28,7 +28,7 @@ import {
   memberLeaseCellKey,
   memberMetaCellPrefix,
 } from './cells.js'
-import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './lease.js'
+import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 
 // A member's cells: written with its join under a lease, removed with its leave, each one operation.
 

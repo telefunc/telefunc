@@ -2,8 +2,8 @@ export { LossyDelivery }
 export type { LossyHost }
 
 import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
-import { nearBudget } from './channelMemory.js'
-import type { IndexedPeer } from './IndexedPeer.js'
+import { channelMemory } from './channelMemory.js'
+import type { IndexedPeer } from './ServerReplay.js'
 import type { ServerReplay } from './ServerReplay.js'
 
 /** What a channel gives the delivery of its lossy sends. `U` is one send: a broadcast's publish body, or a channel's
@@ -109,7 +109,7 @@ class LossyDelivery<U> {
   private memoryFull(held: number): boolean {
     if (this.host.peer() === null) return false
     const replay = this.host.replay()
-    return replay?.unconfirmedSince !== undefined && nearBudget(held + replay.supersededPublishBytes)
+    return replay?.unconfirmedSince !== undefined && channelMemory.nearBudget(held + replay.supersededPublishBytes)
   }
 
   /** Takes out those waiting of `stream`, all of them without `stream`, oldest first. */

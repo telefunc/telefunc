@@ -17,6 +17,7 @@ import {
   restartProxy,
   stopProxy,
   startProxy,
+  networkSettled,
   countConnections,
   sleep,
   defined,
@@ -172,12 +173,28 @@ function testChannel(isDev: boolean, inDocker = false) {
     throw new Error(`Unsupported channel transport in e2e: ${channelTransport}`)
   }
 
-  /** Waits for the page to reconnect once `proxyCall`, a `docker compose` call, returned. The call blocks the event loop, so
-   *  the wait is armed as it returns, in the same tick: what the page did meanwhile still reaches the wait, and its 15 s
-   *  count the page's time, not `docker compose`'s. */
-  function reconnectAfter(proxyCall: () => void): Promise<void> {
-    proxyCall()
-    return waitForTransportReconnectSignal()
+  /** Watches before restarting the proxy, then waits for the host network to settle. */
+  async function reconnectAfter(proxyCall: () => Promise<void>): Promise<void> {
+    const reconnected = waitForTransportReconnectSignal()
+    await proxyCall()
+    await reconnected
+    await networkSettled()
+  }
+
+  async function whileOffline(action: () => Promise<void>): Promise<void> {
+    if (inDocker) await stopProxy()
+    else await page.context().setOffline(true)
+    await page.waitForTimeout(3000)
+    await action()
+
+    if (inDocker) {
+      return reconnectAfter(startProxy)
+    }
+
+    // Arm the reconnect wait before bringing the browser back online.
+    const reconnectSignalPromise = waitForTransportReconnectSignal()
+    await page.context().setOffline(false)
+    await reconnectSignalPromise
   }
 
   // Each navigates to a page of its own; the tests from the connect test on share the page that one connects.
@@ -575,20 +592,12 @@ function testChannel(isDev: boolean, inDocker = false) {
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('2')
       })
 
-      // Go offline
-      if (inDocker) await stopProxy()
-      else await page.context().setOffline(true)
-      await page.waitForTimeout(3000)
-
-      // Send 3 more messages while offline — they buffer in the client replay buffer
-      await page.click('#channel-test-upstream-send')
-      await page.click('#channel-test-upstream-send')
-      await page.click('#channel-test-upstream-send')
-
-      // Arm reconnect watcher, then come back online.
-      const reconnectSignalPromise = inDocker ? reconnectAfter(startProxy) : waitForTransportReconnectSignal()
-      if (!inDocker) await page.context().setOffline(false)
-      await reconnectSignalPromise
+      await whileOffline(async () => {
+        // Send 3 more messages while offline — they buffer in the client replay buffer
+        await page.click('#channel-test-upstream-send')
+        await page.click('#channel-test-upstream-send')
+        await page.click('#channel-test-upstream-send')
+      })
 
       // Server must have received all 5 messages exactly once, in order, with no gaps
       await autoRetry(async () => {
@@ -684,15 +693,7 @@ function testChannel(isDev: boolean, inDocker = false) {
         channelId = state.clientPendingAckCloseReconnectChannelId
       })
 
-      if (inDocker) await stopProxy()
-      else await page.context().setOffline(true)
-      await page.waitForTimeout(3000)
-
-      await page.click('#channel-test-client-pending-ack-close-reconnect')
-
-      const reconnectSignalPromise = inDocker ? reconnectAfter(startProxy) : waitForTransportReconnectSignal()
-      if (!inDocker) await page.context().setOffline(false)
-      await reconnectSignalPromise
+      await whileOffline(() => page.click('#channel-test-client-pending-ack-close-reconnect'))
 
       await autoRetry(async () => {
         const state = await getResult<ChannelState>('#channel-state')
@@ -1188,13 +1189,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await page.click('#channel-test-lossy-from-page-open')
       await autoRetry(async () => expect(await readLossyFromPage()).deep.equal([]))
 
-      if (inDocker) await stopProxy()
-      else await page.context().setOffline(true)
-      await page.waitForTimeout(3000)
-      await page.click('#channel-test-lossy-from-page-send')
-      const reconnectSignalPromise = inDocker ? reconnectAfter(startProxy) : waitForTransportReconnectSignal()
-      if (!inDocker) await page.context().setOffline(false)
-      await reconnectSignalPromise
+      await whileOffline(() => page.click('#channel-test-lossy-from-page-send'))
 
       let read: string[] = []
       await autoRetry(async () => {

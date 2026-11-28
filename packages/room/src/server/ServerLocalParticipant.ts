@@ -18,7 +18,7 @@ import { RoomParticipantStub, type RoomParticipantStubOptions } from './RoomPart
 import type { RoomDemand } from './lanes/RoomDemand.js'
 import { reportRoomError } from './reportRoomError.js'
 import type { RemoteParticipant, Sender } from '../types.js'
-import { RoomHandle } from './RoomHandle.js'
+import type { RoomHandle } from './RoomHandle.js'
 import type { RoomRemotes } from '../shared/RoomView.js'
 assertIsNotBrowser()
 

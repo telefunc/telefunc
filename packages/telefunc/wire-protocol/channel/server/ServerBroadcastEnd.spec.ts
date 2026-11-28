@@ -1,4 +1,5 @@
-import { ATTACHABLE_NOW, ServerChannel } from './ServerChannel.js'
+import { ServerChannel } from './ServerChannel.js'
+import { EVERY_STREAM } from '../ownStream.js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config, getChannelConfig } from '../../../node/server/serverConfig.js'
 import { getChannelMux } from './ChannelMux.js'
@@ -6,35 +7,33 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
 import { decodeChannelFrame } from '../../wire/decode.fixture.js'
 import { Broadcast, ServerBroadcast } from './ServerBroadcast.js'
-import { hold, releaseHolder } from './channelMemory.js'
+import { MemoryAccount, PublishBody } from './channelMemory.js'
 import { binaryData } from '../broadcastPayload.js'
 import { ServerBroadcastEnd } from './ServerBroadcastEnd.js'
-import { IndexedPeer } from './IndexedPeer.js'
-import { ServerReplay } from './ServerReplay.js'
-import { PublishBody, publishBody } from './PublishBody.js'
+import { IndexedPeer, ServerReplay } from './ServerReplay.js'
 import { disposeBackend } from '../../backend/install.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 
 // A file of its own: `config.channel` is set before the first channel exists.
 const MAX_PENDING_BYTES = 2 * 1024 * 1024
-config.channel = { maxPendingBytes: MAX_PENDING_BYTES, maxMemory: '512m' }
+config.channel = { maxChannelMemory: MAX_PENDING_BYTES, maxMemory: '512m' }
 
 afterEach(() => disposeBackend())
 
 // A lossy publish a plain one of its stream followed is never replaced, so it counts toward the bound as a plain one does:
 // where the bound can't be kept, the page fell behind and its channel ends.
-it('holds no more than maxPendingBytes for a page that is away, lossy publishes a plain one followed included', () => {
+it('holds no more than maxChannelMemory for a page that is away, lossy publishes a plain one followed included', () => {
   const end = awayEnd()
   let seq = 0
   for (let group = 0; group < 120; group++) {
     for (let i = 0; i < 5; i++) {
-      end.deliver(publishBody(new Uint8Array(32 * 1024), { seq: ++seq, timestamp: seq }, 'cursor', true))
+      end.deliver(PublishBody.from(new Uint8Array(32 * 1024), { seq: ++seq, timestamp: seq }, 'cursor', true))
     }
-    end.deliver(publishBody('"plain"', { seq: ++seq, timestamp: seq }, 'cursor', false))
+    end.deliver(PublishBody.from('"plain"', { seq: ++seq, timestamp: seq }, 'cursor', false))
   }
 
-  expect(end.heldBytes).toBeLessThanOrEqual(MAX_PENDING_BYTES)
+  expect(end._memory.heldBytes).toBeLessThanOrEqual(MAX_PENDING_BYTES)
   expect(end._phase).toBe('ended')
 })
 
@@ -42,7 +41,7 @@ it('holds no more than maxPendingBytes for a page that is away, lossy publishes 
 function awayEnd(): ServerBroadcastEnd {
   const end = new ServerBroadcastEnd()
   end.setOwner({ _onPagePublish() {}, _onPagePublishBinary() {} })
-  end._registerChannel(ATTACHABLE_NOW)
+  end._registerChannel()
   const peer = new IndexedPeer({
     sender: {
       send() {},
@@ -94,7 +93,7 @@ describe.each(Object.entries(PAGES))('to a page that %s', (page, { behindAfter, 
     const replacingAt = behindAfter < 0 ? 0 : awayAt
     for (const [i, { id, stream, lossy }] of publishes.entries()) {
       if (i === awayAt) end._onPeerDisconnect(peer, 60_000)
-      end.deliver(publishBody(String(id), { seq: id, timestamp: id }, stream, lossy))
+      end.deliver(PublishBody.from(String(id), { seq: id, timestamp: id }, stream, lossy))
     }
     void end.close()
 
@@ -131,7 +130,7 @@ function pageEnd(behindAfter: number, waiting: number, broadcast?: ServerBroadca
 }
 
 function attachPage(end: ServerChannel, behindAfter: number, waiting = 0): IndexedPeer {
-  end._registerChannel(ATTACHABLE_NOW)
+  end._registerChannel()
   const peer = new IndexedPeer({
     sender: {
       send() {},
@@ -194,8 +193,7 @@ it('a call without a session token applies no want to any channel, though the br
     },
   })
   const call = new Request('https://example.test/_telefunc', { method: 'POST' })
-  end._carriedBy = call
-  mux.registerChannel(end, ATTACHABLE_NOW)
+  mux.registerChannel(end)
   expect(
     mux.applyCallWants(call, [{ channel: end.id, version: 1, text: false, binary: false, parts: {} }]),
   ).toBeUndefined()
@@ -205,7 +203,7 @@ it('a call without a session token applies no want to any channel, though the br
 
 it('partial confirmation and dropping a stale lossy publish keep the newest route and timing', () => {
   vi.useFakeTimers({ toFake: ['performance'] })
-  const holder = { heldBytes: 0 }
+  const holder = new MemoryAccount()
   const replay = new ServerReplay(holder)
   const bodies = [1, 3, 4, 5, 6].map(
     (seq) => new PublishBody(encode.publishBinary(Uint8Array.of(seq), { seq, timestamp: 1 }), 'cursor', true),
@@ -253,7 +251,83 @@ it('partial confirmation and dropping a stale lossy publish keep the newest rout
   }
 })
 
-const ledger = getGlobalObject('channelMemory.ts', { total: 0, maxMemory: 0, reserved: 0 })
+const ledger = getGlobalObject('channelMemory.ts', { total: 0, maxMemory: 0, reserved: 0, accounts: new Set() })
+
+it('registers each pending hold of a shared publish and leaves unlisted releases off the ledger', () => {
+  const { total, accounts } = ledger
+  const accountCount = accounts.size
+  const listed = new MemoryAccount()
+  const pending = new MemoryAccount({}, 'unlisted')
+  const abandoned = new MemoryAccount({}, 'unlisted')
+  const body = new PublishBody(encode.publish('1', { seq: 1, timestamp: 1 }), 'cursor', true)
+  const replaced = new PublishBody(encode.publish('2', { seq: 2, timestamp: 2 }), 'cursor', true)
+  try {
+    listed.hold(body)
+    pending.hold(body)
+    pending.hold(body)
+    abandoned.hold(body)
+    pending.hold(replaced)
+    pending.letGo(replaced)
+    expect(body.refs).toBe(1)
+    expect(ledger.total).toBe(total + body.heldBytes)
+    expect(accounts.size).toBe(accountCount + 1)
+
+    abandoned.release()
+    expect(body.refs).toBe(1)
+    expect(ledger.total).toBe(total + body.heldBytes)
+
+    pending.list()
+    expect(body.refs).toBe(3)
+    expect(replaced.refs).toBe(0)
+    expect(pending.heldBytes).toBe(2 * body.heldBytes)
+    expect(ledger.total).toBe(total + body.heldBytes + 2 * PublishBody.recordBytes)
+    expect(accounts.size).toBe(accountCount + 2)
+  } finally {
+    pending.letGo(body)
+    pending.letGo(body)
+    listed.letGo(body)
+    pending.release()
+    listed.release()
+  }
+  expect(body.refs).toBe(0)
+  expect(ledger.total).toBe(total)
+  expect(accounts.size).toBe(accountCount)
+})
+
+it.each(['before first attach', 'while disconnected'])(
+  'drops unhanded lossy publishes on abort %s and delivers the rest before ABORT',
+  (state) => {
+    const end = new ServerBroadcast({ key: 'abort-away' })._end
+    end._registerChannel()
+    const replay = replayOf(end)
+    if (state === 'while disconnected') {
+      const peer = attachPage(end, Infinity)
+      end._onPeerDisconnect(peer, 60_000)
+    }
+    onTestFinished(() => end._release())
+    const publishes = [
+      { id: 1, stream: 'cursor', lossy: true },
+      { id: 2, stream: 'cursor', lossy: false },
+      { id: 3, stream: 'position', lossy: true },
+      { id: 4, stream: EVERY_STREAM, lossy: false },
+      { id: 5, stream: 'cursor', lossy: true },
+      { id: 6, stream: 'position', lossy: false },
+    ]
+    const bodies = publishes.map(({ id, stream, lossy }) => {
+      const body = PublishBody.from(String(id), { seq: id, timestamp: id }, stream, lossy)
+      end.deliver(body)
+      return body
+    })
+    expect(bodies.map((body) => body.refs)).toEqual([1, 1, 1, 1, 1, 1])
+    end.abort('stopped')
+    expect(bodies.map((body) => body.refs)).toEqual([1, 1, 1, 1, 0, 1])
+    expect(end._memory.heldBytes).toBe(bodies.filter((_, i) => i !== 4).reduce((sum, body) => sum + body.heldBytes, 0))
+
+    attachPage(end, Infinity)
+    expect(replayedIds(end)).toEqual([1, 2, 3, 4, 6])
+    expect(replay.getAfter(0).map(decode).at(-1)?.tag).toBe(TAG.ABORT)
+  },
+)
 
 function useSmallMemory(reserved = 0) {
   const { maxMemory: previousMax, reserved: previousReserved } = ledger
@@ -299,7 +373,7 @@ it('replaces both handed and waiting lossy bodies under the memory cap', async (
     for (const value of [2, 3, 4, 5])
       await Broadcast.publishBinary(key, new Uint8Array(1152 * 1024).fill(value), { lossy: true })
     expect(end.isClosed).toBe(false)
-    expect(end.heldBytes).toBeLessThan(2 * 1024 * 1024)
+    expect(end._memory.heldBytes).toBeLessThan(2 * 1024 * 1024)
     const dropped = replay
       .getAfter(0)
       .map(decode)
@@ -313,7 +387,7 @@ it('replaces both handed and waiting lossy bodies under the memory cap', async (
       .filter((frame) => frame.tag === TAG.PUBLISH_BINARY)
     expect(remaining.map((frame) => binaryData(frame.data)[0])).toEqual([5])
     end._dispatchFrame(decodeChannelFrame(encode.window(peer.index, 0, replay.seq)))
-    expect(end.heldBytes).toBe(0)
+    expect(end._memory.heldBytes).toBe(0)
   } finally {
     end.abort()
     end._release()
@@ -363,7 +437,7 @@ for (const kind of ['text', 'binary'] as const) {
       const key = crypto.randomUUID()
       const broadcast = new ServerBroadcast<string>({ key })
       const end = broadcast._end
-      end._registerChannel(ATTACHABLE_NOW)
+      end._registerChannel()
       onTestFinished(() => {
         if (!end.isClosed) end.abort()
         end._release()
@@ -403,8 +477,8 @@ for (const kind of ['text', 'binary'] as const) {
       for (const name of ['p1', 'p2', 'p3']) await publish(name, 600_000)
       const closing = broadcast.close()
       const after = lossy ? 900_000 : 600_000
-      const filler = { heldBytes: 0 }
-      hold(filler, (getChannelConfig().maxMemory * 7) / 8 - ledger.total - after / 2)
+      const filler = new MemoryAccount()
+      filler.hold((getChannelConfig().maxMemory * 7) / 8 - ledger.total - after / 2)
       try {
         await publish('p4', after)
         const owed = replay.getAfter(0).map(decode)
@@ -417,7 +491,7 @@ for (const kind of ['text', 'binary'] as const) {
         end._dispatchFrame(decodeChannelFrame(encode.closeDone(0, replay.seq, 2)))
         await expect(closing).resolves.toBeNull()
       } finally {
-        releaseHolder(filler)
+        filler.release()
       }
     })
   }

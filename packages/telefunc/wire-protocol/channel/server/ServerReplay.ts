@@ -1,20 +1,14 @@
-export { ServerReplay }
-export type { Dropped }
+export { IndexedPeer, ServerReplay }
+export type { PeerSender }
 
 import { assert } from '../../../utils/assert.js'
-import {
-  HELD_PUBLISH_OVERHEAD_BYTES,
-  HELD_SEND_OVERHEAD_BYTES,
-  hasRoomFor,
-  heldPublishBytes,
-  hold,
-  letGo,
-  type MemoryHolder,
-} from './channelMemory.js'
-import { encode } from '../../wire/frame.js'
+import { channelMemory, type MemoryAccount, PublishBody } from './channelMemory.js'
+import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
+import { ACK_STATUS, encode, type AckResultStatus, type SequencedEncoder } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
-import type { PublishBody } from './PublishBody.js'
-import { PublishQueue } from './PublishQueue.js'
+import type { SendWait } from '../../flowControl/SendWaits.js'
+import type { Urgency } from '../../flowControl/credit.js'
+import type { WireQueue } from '../../flowControl/server/waitingPublishes.js'
 import { SeqQueue } from '../SeqQueue.js'
 import { DrainRate } from '../../flowControl/DrainRate.js'
 import { EVERY_STREAM, OWN_STREAM } from '../ownStream.js'
@@ -29,7 +23,7 @@ type Dropped = { seqs: number[]; bytes: number }
 class ServerReplay {
   private readonly frames = new SeqQueue<Uint8Array<ArrayBuffer>>()
   private readonly publishes = new PublishQueue()
-  private readonly holder: MemoryHolder
+  private readonly account: MemoryAccount
   private issuedSeq = 0
   private pushedSeq = 0
   /** The seq of an end it sent without keeping it, `maxMemory` having no room for it; 0 once its page has it. */
@@ -41,6 +35,8 @@ class ServerReplay {
   private confirmedBytes = 0
   private unconfirmedPublishBytes = 0
   private supersededBytes = 0
+  private leastConfirmAtMs = Number.POSITIVE_INFINITY
+  private leastConfirmBytes = 0
   /** The rate its page confirms at: a publish that went behind others measures what crossed ahead of it, over what its
    *  confirmation took past the least. */
   private readonly confirms = new DrainRate()
@@ -48,8 +44,8 @@ class ServerReplay {
    *  owed, and nothing below walks. */
   private lossyHeld: Map<string, number> | null = null
 
-  constructor(holder: MemoryHolder) {
-    this.holder = holder
+  constructor(account: MemoryAccount) {
+    this.account = account
   }
 
   /** The last seq handed out (see `nextSeq`). */
@@ -66,12 +62,12 @@ class ServerReplay {
     const bytes = frame.byteLength + HELD_SEND_OVERHEAD_BYTES
     // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
     const tag = frame[0]
-    if (tag !== undefined && isClosingTag(tag) && !hasRoomFor(bytes)) {
+    if (tag !== undefined && isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
       this.unkeptEnd = seq
       return
     }
     this.frames.push(seq, frame)
-    hold(this.holder, bytes)
+    this.account.hold(bytes)
   }
 
   /** Whether a page that has every frame through `lastSeq` lacks an end it didn't keep. */
@@ -84,17 +80,13 @@ class ServerReplay {
     const alone = this.publishes.length === 0 && this.frames.length === 0
     this.publishes.push(seq, index, body, performance.now(), alone, this.confirmedBytes)
     this.unconfirmedPublishBytes += body.frame.byteLength
-    hold(this.holder, body)
+    this.account.hold(body)
     const { stream } = body
     if (body.lossy && stream !== null) {
       this.lossyHeld ??= new Map()
       this.lossyHeld.set(stream, (this.lossyHeld.get(stream) ?? 0) + 1)
     }
   }
-
-  /** The quickest confirmation and the bytes it covered: a lone publish's sets them, any other's only lowers them. */
-  private leastConfirmAtMs = Number.POSITIVE_INFINITY
-  private leastConfirmBytes = 0
 
   /** The least a publish waits for its page's confirmation, its own transfer aside: `Infinity` before the first. */
   get leastConfirmMs(): number {
@@ -197,7 +189,7 @@ class ServerReplay {
     let held = 0
     const firstUnhanded = this.publishes.length - unhanded
     this.walkReplaceable(stream, (index, body) => {
-      held += index >= firstUnhanded ? heldPublishBytes(body) : body.frame.byteLength
+      held += index >= firstUnhanded ? body.heldBytes : body.frame.byteLength
     })
     return held
   }
@@ -227,7 +219,7 @@ class ServerReplay {
         this.letPublishGo(body)
         this.supersededBytes += body.frame.byteLength
         this.unconfirmedPublishBytes += body.frame.byteLength
-        hold(this.holder, HELD_PUBLISH_OVERHEAD_BYTES)
+        this.account.hold(PublishBody.recordBytes)
       }
     })
     return this.take(goes)
@@ -246,12 +238,12 @@ class ServerReplay {
     return this.take(goes)
   }
 
-  /** An abort, which its page gets behind its plain publishes. Of its newest `droppable`, the lossy ones go. */
+  /** An abort drops lossy publishes among its newest `droppable` unless a plain publish followed them. */
   dropLossy(droppable: number): Dropped {
     if (this.lossyHeld === null) return { seqs: [], bytes: 0 }
     const goes: number[] = []
-    this.walkNewest(droppable, (index, { lossy }) => {
-      if (lossy) goes.push(index)
+    this.walkNewest(droppable, (index, _body, owed) => {
+      if (!owed) goes.push(index)
     })
     return this.take(goes)
   }
@@ -261,7 +253,7 @@ class ServerReplay {
    *  nothing reaches the page past the gap. Returns how many publishes went. */
   dropFromGap(toBytes: number, droppable: number): number {
     const waiting = Math.min(this.publishes.length, droppable)
-    if (waiting === 0 || this.holder.heldBytes <= toBytes) return 0
+    if (waiting === 0 || this.account.heldBytes <= toBytes) return 0
     if (toBytes > 0 && !this.owedOver(toBytes, waiting)) return 0
     const gap = this.publishes.seqAt(this.publishes.length - waiting)
     while (this.frames.length > 0 && this.frames.seqAt(this.frames.length - 1) >= gap)
@@ -356,7 +348,7 @@ class ServerReplay {
       if (owed) owedCount++
       else replaceableBytes += body.frame.byteLength
     })
-    return owedCount > 1 && this.holder.heldBytes - replaceableBytes > toBytes
+    return owedCount > 1 && this.account.heldBytes - replaceableBytes > toBytes
   }
 
   /** Takes out the publishes at `indices`, newest first. */
@@ -378,17 +370,17 @@ class ServerReplay {
   }
 
   private letFrameGo(frame: Uint8Array<ArrayBuffer>): void {
-    letGo(this.holder, frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.letGo(frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
   }
 
   private letPublishGo(body: PublishBody | number): void {
     this.unconfirmedPublishBytes -= publishBytes(body)
     if (typeof body === 'number') {
       this.supersededBytes -= body
-      letGo(this.holder, HELD_PUBLISH_OVERHEAD_BYTES)
+      this.account.letGo(PublishBody.recordBytes)
       return
     }
-    letGo(this.holder, body)
+    this.account.letGo(body)
     const { stream } = body
     if (!body.lossy || stream === null || this.lossyHeld === null) return
     const held = this.lossyHeld.get(stream) ?? 0
@@ -399,4 +391,310 @@ class ServerReplay {
 
 function publishBytes(body: PublishBody | number): number {
   return typeof body === 'number' ? body : body.frame.byteLength
+}
+
+/** Publish records in seq order, with a byte count in place of a superseded body that the wire already took. */
+class PublishQueue {
+  private readonly bodies: (PublishBody | number | undefined)[] = []
+  private readonly seqs: number[] = []
+  private readonly indexes: number[] = []
+  private readonly sentAt: number[] = []
+  private readonly confirmed: number[] = []
+  private readonly alone: boolean[] = []
+  private head = 0
+
+  get length(): number {
+    return this.bodies.length - this.head
+  }
+
+  seqAt(i: number): number {
+    const seq = this.seqs[this.head + i]
+    assert(seq !== undefined)
+    return seq
+  }
+
+  bodyAt(i: number): PublishBody | number {
+    const body = this.bodies[this.head + i]
+    assert(body !== undefined)
+    return body
+  }
+
+  /** Keeps only the byte count of a superseded publish until its wire confirms it. */
+  forgetBody(i: number, bytes: number): void {
+    this.bodies[this.head + i] = bytes
+  }
+
+  discardForgotten(release: (bytes: number) => void): number {
+    let discarded = 0
+    for (let i = this.length - 1; i >= 0; i--) {
+      const body = this.bodyAt(i)
+      if (typeof body !== 'number') continue
+      this.removeAt(i)
+      release(body)
+      discarded++
+    }
+    return discarded
+  }
+
+  indexAt(i: number): number {
+    const index = this.indexes[this.head + i]
+    assert(index !== undefined)
+    return index
+  }
+
+  timeAt(i: number): number {
+    const time = this.sentAt[this.head + i]
+    assert(time !== undefined)
+    return time
+  }
+
+  confirmedBefore(i: number): number {
+    const confirmed = this.confirmed[this.head + i]
+    assert(confirmed !== undefined)
+    return confirmed
+  }
+
+  wasAlone(i: number): boolean {
+    return this.alone[this.head + i] === true
+  }
+
+  indexAfter(seq: number): number {
+    const seqs = this.seqs
+    let i = this.head
+    let issued = seqs[i]
+    while (issued !== undefined && issued <= seq) issued = seqs[++i]
+    return i - this.head
+  }
+
+  push(seq: number, index: number, body: PublishBody, at: number, alone: boolean, confirmedBefore: number): void {
+    this.bodies.push(body)
+    this.seqs.push(seq)
+    this.indexes.push(index)
+    this.sentAt.push(at)
+    this.alone.push(alone)
+    this.confirmed.push(confirmedBefore)
+  }
+
+  dropOldest(count: number): void {
+    if (count === 0) return
+    const head = this.head + count
+    if (head >= this.bodies.length) return this.clear()
+    if (head >= this.bodies.length - head) {
+      discardPrefix(this.bodies, head)
+      discardPrefix(this.seqs, head)
+      discardPrefix(this.indexes, head)
+      discardPrefix(this.sentAt, head)
+      discardPrefix(this.alone, head)
+      discardPrefix(this.confirmed, head)
+      this.head = 0
+      return
+    }
+    for (let i = this.head; i < head; i++) this.bodies[i] = undefined
+    this.head = head
+  }
+
+  pop(): PublishBody | number {
+    const body = this.bodies.pop()
+    assert(body !== undefined)
+    if (this.head >= this.bodies.length) this.clear()
+    else {
+      this.seqs.pop()
+      this.indexes.pop()
+      this.sentAt.pop()
+      this.alone.pop()
+      this.confirmed.pop()
+    }
+    return body
+  }
+
+  /** Takes out the record at `i`, from among the newest. */
+  removeAt(i: number): PublishBody | number {
+    const body = this.bodyAt(i)
+    const at = this.head + i
+    this.bodies.splice(at, 1)
+    this.seqs.splice(at, 1)
+    this.indexes.splice(at, 1)
+    this.sentAt.splice(at, 1)
+    this.alone.splice(at, 1)
+    this.confirmed.splice(at, 1)
+    if (this.head >= this.bodies.length) this.clear()
+    return body
+  }
+
+  private clear(): void {
+    this.bodies.length = 0
+    this.seqs.length = 0
+    this.indexes.length = 0
+    this.sentAt.length = 0
+    this.alone.length = 0
+    this.confirmed.length = 0
+    this.head = 0
+  }
+}
+
+/** Moves the live slots forward before releasing the discarded tail. */
+function discardPrefix<T>(items: (T | undefined)[], count: number): void {
+  const remaining = items.length - count
+  for (let i = 0; i < remaining; i++) items[i] = items[count + i]
+  items.length = remaining
+}
+
+interface PeerSender extends WireQueue {
+  /** How long a lossy page on the wire may leave a publish unconfirmed before it counts as behind, where a confirmation
+   *  takes at least `roundTrip` ms: `Infinity` before one was measured. */
+  behindAfter(roundTrip: number): number
+  send(frame: Uint8Array): void
+  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
+  /** Sends `frame` in the next message the wire sends, where it can carry one (see `PieceSender.carry`). */
+  carry(frame: Uint8Array): void
+  /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
+  bufferedAmount(): number | undefined
+  /** The wait the wire reports for the frames that go at once (see `SocketWait`). */
+  sendWait(): SendWait
+  /** The bytes the wire delivered in the `ms` before the frame it's handling arrived. */
+  deliveredBefore(ms: number): number
+  /** Ends the wire, as a frame that breaks the protocol does. */
+  terminate(): void
+}
+
+type IndexedPeerOptions = {
+  sender: PeerSender
+  index: number
+  replay: ServerReplay
+}
+
+/** Encodes a channel's frames with its index; a sequenced one joins the replay buffer as it goes to the wire. */
+class IndexedPeer {
+  readonly sender: PeerSender
+  readonly index: number
+  private replay: ServerReplay
+
+  constructor({ sender, index, replay }: IndexedPeerOptions) {
+    this.sender = sender
+    this.index = index
+    this.replay = replay
+  }
+
+  /** Encodes `data` by `encodeFrame` at the next seq; `onQueued` gets its seq before the wire has it. Returns the bytes
+   *  the frame counts against flow control. */
+  sendSequenced<T>(encodeFrame: SequencedEncoder<T>, data: T, onQueued?: (seq: number) => void): number {
+    const seq = this.replay.nextSeq()
+    const frame = encodeFrame(this.index, data, seq)
+    onQueued?.(seq)
+    this.commit(seq, frame)
+    return frame.byteLength
+  }
+
+  /** Sends `body` behind a head naming this channel and its next seq; both join the replay and the wire in one call. */
+  sendPublish(body: PublishBody): void {
+    this.sendBehindHead(this.replay.nextSeq(), body)
+  }
+
+  /** Sends `data` by `encodeFrame` at the next seq as a publish of this channel's own, which a newer one may replace while
+   *  it waits on the wire. Returns the bytes the frame counts against flow control. */
+  sendOwn<T>(encodeFrame: SequencedEncoder<T>, data: T): number {
+    const seq = this.replay.nextSeq()
+    const frame = encodeFrame(this.index, data, seq)
+    this.sendBehindHead(seq, new PublishBody(frame, OWN_STREAM, true))
+    return frame.byteLength
+  }
+
+  /** Send an acknowledgement response for a message the client sent.
+   *  ACK_RES frames use the normal sequenced send path and are replayable on reconnect. */
+  sendAckRes(ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
+    const seq = this.replay.nextSeq()
+    this.commit(seq, encode.ackRes(this.index, seq, ackedSeq, result, status))
+  }
+
+  sendCloseRequest(timeoutMs: number): void {
+    const seq = this.replay.nextSeq()
+    this.commit(seq, encode.close(this.index, timeoutMs, seq))
+  }
+
+  /** `lastSeq`: the last seq the server read from the page on this channel. */
+  sendCloseAck(lastSeq: number): void {
+    const seq = this.replay.nextSeq()
+    this.commit(seq, encode.closeAck(this.index, lastSeq, seq))
+  }
+
+  /** `lastSeq`: as `sendCloseAck`'s. */
+  sendCloseDone(lastSeq: number): void {
+    const seq = this.replay.nextSeq()
+    this.commit(seq, encode.closeDone(this.index, lastSeq, seq))
+  }
+
+  /** `lastSeq`: the last seq the server has of what the page sent on the channel. */
+  sendByteLimit(limit: number, lastSeq: number, urgency: Urgency): void {
+    this.sendLimit(encode.window(this.index, limit, lastSeq), urgency)
+  }
+
+  sendMessageLimit(limit: number, urgency: Urgency): void {
+    this.sendLimit(encode.msgWindow(this.index, limit), urgency)
+  }
+
+  sendBdpPing(probe: number): void {
+    this.sender.send(encode.bdpPing(this.index, probe))
+  }
+
+  sendBdpPingAck(probe: number, backlog: number, pathRtt: number): void {
+    this.sender.send(encode.bdpPingAck(this.index, probe, backlog, pathRtt))
+  }
+
+  sendWanted(version: number): void {
+    this.sender.send(encode.wanted(this.index, version))
+  }
+
+  /** How many of its publishes no wire has taken: their heads still wait in its wire's queue, and they are the replay's
+   *  newest. */
+  unhanded(): number {
+    return this.sender.waitingPublishes(this.index)
+  }
+
+  /** For an aborted channel: takes its messages of which the socket has no byte back from the wire's queue and the
+   *  replay, whose newest they are: its lossy ones (`WireQueue.dropUngiven`). */
+  dropUngivenLossy(): void {
+    this.replay.dropUnhanded(this.sender.dropUngiven(this.index))
+  }
+
+  /** Takes back from the replay and the wire's queue its publishes that no wire has taken. */
+  dropUnhanded(): Dropped {
+    return this.offWire(this.replay.dropUnhanded(this.unhanded()))
+  }
+
+  /** Drops superseded replay entries. Only the wire's waiting suffix can be cancelled. */
+  dropSuperseded(stream: string): Dropped {
+    return this.offWire(this.replay.dropSuperseded(stream, this.unhanded()))
+  }
+
+  /** Takes back those of its lossy publishes, of every stream or only of `stream`, that no wire has taken and a newer
+   *  one of their stream made stale. */
+  dropStaleLossy(stream?: string): Dropped {
+    return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
+  }
+
+  /** Takes back replaceable lossy publishes that no wire has taken. */
+  dropUnhandedLossy(): Dropped {
+    return this.offWire(this.replay.dropLossy(this.unhanded()))
+  }
+
+  private offWire(dropped: Dropped): Dropped {
+    if (dropped.seqs.length > 0) this.sender.dropWaitingPublishes(this.index, dropped.seqs)
+    return dropped
+  }
+
+  private sendLimit(frame: Uint8Array, urgency: Urgency): void {
+    if (urgency === 'acknowledgement') this.sender.carry(frame)
+    else this.sender.send(frame)
+  }
+
+  private sendBehindHead(seq: number, body: PublishBody): void {
+    this.replay.pushPublish(seq, this.index, body)
+    this.sender.sendPublish(this.index, seq, body.frame)
+  }
+
+  /** Sends `frame` of `seq`, kept to replay, so a frame a dead wire lost goes again. */
+  private commit(seq: number, frame: Uint8Array<ArrayBuffer>): void {
+    this.replay.push(seq, frame)
+    this.sender.send(frame)
+  }
 }

@@ -8,7 +8,8 @@ export { isPeerGone } from './runTelefunc/isPeerGone.js'
 export { hostLocal } from '../../wire-protocol/channel/server/ChannelMux.js'
 export { reconnectWindow } from './serverConfig.js'
 export { MAX_CHANNELS_PER_CONNECTION, PUBLISH_HOLD_BYTES } from '../../wire-protocol/constants.js'
-export { HELD_SEND_OVERHEAD_BYTES, queueMemory } from '../../wire-protocol/channel/server/channelMemory.js'
+export { HELD_SEND_OVERHEAD_BYTES } from '../../wire-protocol/constants.js'
+export { MemoryAccount, PublishBody } from '../../wire-protocol/channel/server/channelMemory.js'
 export type { QueueMemory } from '../../wire-protocol/channel/channelMessages.js'
 
 // Utilities the add-ons share with core.
@@ -28,7 +29,7 @@ export type { ClientBroadcast } from '../../client/__internal.js'
 export type { BroadcastEndOwner, ServerBroadcastEnd } from '../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 export type { BroadcastKind } from '../../wire-protocol/wire/payloads.js'
 export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/channel/channel.js'
-export { publishBody, type PublishBody } from '../../wire-protocol/channel/server/PublishBody.js'
+
 export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 export {
