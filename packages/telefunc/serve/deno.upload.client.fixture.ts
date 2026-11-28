@@ -28,7 +28,7 @@ type Row = {
   row: string
   parts: number
   readAfterMs: number | null
-  rest: { pacedMs: number } | { leaveAfterMs: number }
+  rest: { pacedMs: number; leaveAfterMs?: never } | { leaveAfterMs: number; pacedMs?: never }
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -64,7 +64,7 @@ async function startCall(port: number, row: Row): Promise<Socket> {
 
 /** Does `row`'s rest on `socket`, whose first part is sent: `'all sent'`, where it stalled, or `'left'`. */
 async function sendRest(socket: Socket, row: Row): Promise<string> {
-  if ('leaveAfterMs' in row.rest) {
+  if (row.rest.leaveAfterMs !== undefined) {
     await pause(row.rest.leaveAfterMs)
     socket.destroy()
     return 'left'

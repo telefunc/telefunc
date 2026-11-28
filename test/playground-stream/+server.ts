@@ -220,6 +220,7 @@ app.all('/_telefunc', async (c) => {
     // request body parsing and response writing.
     const { req, res } = node!
     if (USE_NATIVE) {
+      if (req.headers['content-type'] === 'text/plain') req.setEncoding('utf8')
       console.log(`[INST=${INST}] Handling /_telefunc via node-native adapter`)
       await tf!.serve({ req, res })
       return new Response(null)

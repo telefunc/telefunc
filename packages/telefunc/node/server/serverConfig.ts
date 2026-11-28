@@ -101,7 +101,7 @@ type ChannelConfigUser = {
    */
   maxMemory?: number | string
   /**
-   * The maximum memory a single channel can use for buffered data, within `maxMemory`.
+   * Per-channel budget for sending and buffering data, within `maxMemory`. In-flight messages can exceed it until confirmed.
    *
    * https://telefunc.com/channel-config
    *

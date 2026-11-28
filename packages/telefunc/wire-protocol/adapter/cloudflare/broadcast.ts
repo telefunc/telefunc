@@ -173,11 +173,6 @@ class MemberBucketState {
    *  they never are, nor any it gets until a refresh writes it or it has none left. */
   readonly unwritten = new Map<string, Outcome>()
   readonly refreshTimers = new Map<string, ReturnType<typeof setInterval>>()
-
-  stopRefresh(): void {
-    for (const timer of this.refreshTimers.values()) clearInterval(timer)
-    this.refreshTimers.clear()
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +611,6 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     // The setup in flight tears it down once done, if no subscriber came meanwhile.
     if (memberState.setupsInFlight > 0 || memberState.pendingPublishes.flushing) return
 
-    memberState.stopRefresh()
     this.memberStates.delete(key)
   }
 

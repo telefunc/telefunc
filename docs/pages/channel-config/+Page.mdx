@@ -16,13 +16,13 @@ config.channel = {
   connectTtl: 15_000,        // Wait for client to connect to new channel (ms)
   allowedOrigins: [],        // Origins of other sites' pages that may open a WebSocket
   maxMemory: '1g',           // Shared channel buffer budget (bytes or '512m')
-  maxChannelMemory: '320m',  // One channel's share of maxMemory, at most (bytes or '512m')
+  maxChannelMemory: '320m',  // Per-channel send and backlog budget (bytes or '512m')
 }
 ```
 
 > This is the **server-side** `config.channel` — a separate object from the **client-side** <Link href="/transport"><code>config.channel.transports</code></Link> (`telefunc/client`).
 
-> `maxMemory` is the server's shared budget for channel buffers, including unconfirmed messages and messages still being handled by listeners. It defaults to a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare). Each channel uses up to the available budget, and at most `maxChannelMemory` (320 MiB by default). Transport buffers can add to memory usage. See <Link href="/channel#errors" />.
+> `maxMemory` is the server's shared budget for channel buffers, including unconfirmed messages and messages still being handled by listeners. It defaults to a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare). Within `maxMemory`, each channel's send and backlog budget is set by `maxChannelMemory` (320 MiB by default). In-flight messages can exceed the per-channel budget until the client confirms receipt. Transport buffers can add to memory usage. See <Link href="/channel#errors" />.
 
 > **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
 > - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout` (how long the server holds a channel open while a client is gone).

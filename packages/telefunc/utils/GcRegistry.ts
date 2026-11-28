@@ -34,10 +34,10 @@ class GcRegistry {
   private scanTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly periodicScanMs = 5000) {
-    this.finalReg = new FinalizationRegistry<Entry>((entry) => {
-      // A navigated-away iframe's finalizers must leave the current page's timers alone.
-      if (typeof document !== 'undefined' && document.defaultView === null) return
-      this.fireCleanup(entry)
+    this.finalReg = new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
+    // A page leaving for good closes its channels on pagehide. Forgetting entries stops the scan timer.
+    globalThis.addEventListener?.('pagehide', (event) => {
+      if (!event.persisted) for (const entry of this.entries) this.forget(entry)
     })
   }
 
