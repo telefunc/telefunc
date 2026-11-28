@@ -46,8 +46,7 @@ import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegi
 import { AwaitedChannels, RegistrationWaits, type AwaitedChannel, type RecvBacklog } from './AwaitedChannels.js'
 import type { ServerChannel } from './ServerChannel.js'
 
-/** A transport-owned wire handle. The mux never looks inside one — it only compares them by
- *  identity and hands them back to the transport that created it. */
+/** Opaque handle supplied by the transport. */
 type Wire = unknown
 
 type ServerTransport<TWire> = {
@@ -55,7 +54,7 @@ type ServerTransport<TWire> = {
    *  traffic across requests (WebSocket: every frame already lands on the same socket). */
   getConnId(wire: TWire): string | null
   sendNow(wire: TWire, frame: Uint8Array<ArrayBuffer>): void
-  /** Which transport the wire is, whose ping deadline allows for the PING its page may hold. */
+  /** The transport determines the wire's ping deadline. */
   type: ChannelTransport
   /** True if the runtime keeps a copy of each message it's handed, as Bun, Deno and workerd do: Node keeps the bytes. */
   copiesOnSend?: boolean
@@ -64,8 +63,7 @@ type ServerTransport<TWire> = {
   /** The part of `bufferedAmount` a frame sent now waits behind, where it can pass the rest (SSE). Without this
    *  method, a frame waits behind all of `bufferedAmount`. */
   queuedAhead?(wire: TWire): number | undefined
-  /** Ends the wire as `end` says, and tells the mux nothing: the mux forgot the wire before. `held`: the session the
-   *  wire held, which an HTTP transport keeps for the page's close POST. */
+  /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
   close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
 } & (
   | {
@@ -79,23 +77,19 @@ type ServerTransport<TWire> = {
     }
 )
 
-/** How the server ends a wire: lost, or for good for a session cause. `refusal`: the end the server decided, which the
- *  wire's own end carries (a WebSocket's close, the event stream's last event); null for a plain loss, which tells
- *  nothing. */
+/** A transient loss or a terminal refusal carried by the transport's close signal. */
 type ServerEnd = { how: Exclude<WireClose, 'pageLeft'>; refusal: Refusal | null }
 
-/** What the server can't go on with on a wire, which `endFault` ends. */
+/** The scope and cause of a failure the server must handle on a wire. */
 type Fault =
-  /** A frame of the channel at `ix` it can't take: that channel ends with `cause`. `wire`: whether the wire goes on, or
-   *  closes as a loss, the others reattaching under their session. An `ix` the session holds in no form (undefined
-   *  where the frame names none) makes it a fault of the session. */
+  /** A refused channel frame. An unknown index escalates the fault to the session. */
   | { scope: 'channel'; ix: number | undefined; cause: FrameRefusalCause; wire: 'kept' | 'loss' }
-  /** Every channel of the page's session ends with `cause`, and the wire for good. */
+  /** A terminal fault for all channels in the session. */
   | { scope: 'session'; cause: SessionCause }
   /** The wire is lost: its channels wait `reconnectTimeout` for their page. */
   | { scope: 'loss' }
 
-/** What a RECONCILE or a barrier settled, which `sendReconciled` answers with the RECONCILED. */
+/** The result used to send RECONCILED after a RECONCILE or BARRIER. */
 type ReconcileOutcome = {
   sessionId: string
   /** Each `lastSeq` is read as the RECONCILED goes out, so it counts what was dispatched before then. */
@@ -128,7 +122,7 @@ type MuxServerOptions = {
  *  session cause, which each channel of the session ends with. */
 type WireClose = 'transient' | 'pageLeft' | SessionCause
 
-/** A session as one wire held it: its id, and the page's number for that wire. */
+/** A wire's session ID and connection attempt. */
 type SessionHold = { sessionId: string; attempt: number }
 
 type DetachReason = WireClose | 'recoveryFailed'
@@ -142,7 +136,7 @@ type WireState = {
   /** When the last PONG went out. */
   pongedAt: number
   recvChain: Promise<unknown> | null
-  /** The turn of the RECONCILE or BARRIER the message being dispatched completed: a message completes one at most. */
+  /** A message can complete at most one RECONCILE or BARRIER. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
   recvBacklog: RecvBacklog
   awaited: AwaitedChannels
@@ -158,11 +152,9 @@ type WireEntry = {
   sender: WireSender
   /** The request that opened the wire, where one did. */
   request: Request | undefined
-  /** The session the wire holds, which it alone speaks for; null on a wire that holds none: one before its first
-   *  RECONCILE, a staged probe, and one whose session a reopen or an upgrade's commit took. */
+  /** The session this wire can act for, or null before it claims one or after it loses ownership. */
   holds: Session | null
-  /** How the wire closed, decided by the server or seen by its transport; null while it is open. A turn queued on the
-   *  wire reads it at its start. */
+  /** Close reason, or null while open. Queued receives check it before dispatch. */
   closed: WireClose | null
 }
 
@@ -170,9 +162,7 @@ function getChannelMux(): ChannelMux {
   return getGlobals().mux
 }
 
-/** The server's channel kernel: it owns the channels, the sessions and each wire's state. Transports report a wire
- *  through `onWireOpen` and name it by identity from then on; a deployment with several instances relies on sticky
- *  sessions at its load balancer. */
+/** Owns channels, sessions, and wire state across the server's transports. */
 class ChannelMux implements UpgradeStagesOwner {
   /** Only calls from the session that carried a channel can change what its page wants. */
   private readonly channels = new Map<string, { channel: ServerChannel; session?: string }>()
@@ -208,7 +198,7 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.options.connectTtl
   }
 
-  /** Exposed for SSE's read-off of a closed wire's bodies, bounded by the wire's ping deadline. */
+  /** Bounds how long SSE can read a request body after its wire closes. */
   get pingInterval(): number {
     return this.options.pingInterval
   }
@@ -217,21 +207,18 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Makes a channel available for the client to attach. */
   registerChannel(channel: ServerChannel<any, any>, request?: Request): void {
-    // Registered before any waiter attaches it: its `onOpen` may end it, and it tells this mux when it does.
+    // Track the channel before attaching any waiter because `onOpen` can close it.
     channel._registerChannel(this, request)
     const session = request && getSessionToken(request)
     this.channels.set(channel.id, { channel, session })
-    // A channel that ended before a response carried it waits for its page, as any ended channel does.
+    // Keep an ended channel available for its client to attach and read the outcome.
     if (channel._phase === 'ended') this.ended.keep(channel, this.options.reconnectTimeout)
     for (const awaited of this.registrationWaits.take(channel.id)) {
       if (this.registrationWaits.stop(awaited)) this.attachAwaited(awaited, channel)
     }
   }
 
-  /** Applies the wants `call` carries to the channels its session's earlier calls returned, and settles once each is in
-   *  effect or its channel ended (`_applyCallWant`, which ends one still on its way after `connectTtl`). A want of a
-   *  channel another session holds, or none, changes nothing.
-   *  Undefined where nothing has to happen first. */
+  /** Applies this session's subscription changes and waits for them to take effect or for the channels to close. */
   applyCallWants(call: Request, wants: CallWant[]): Promise<unknown> | undefined {
     const session = getSessionToken(call)
     const pending: Promise<void>[] = []
@@ -249,7 +236,7 @@ class ChannelMux implements UpgradeStagesOwner {
     this.sessions.removeChannel(channelId)
   }
 
-  /** An ended channel its page may still need (`keep`) stays attachable; the mux forgets any other. */
+  /** Keeps an ended channel attachable while its client still needs to read the outcome. */
   onChannelEnded(
     channel: ServerChannel<any, any>,
     { keep, pageAttached }: { keep: boolean; pageAttached: boolean },
@@ -381,9 +368,7 @@ class ChannelMux implements UpgradeStagesOwner {
     return session === null ? null : { sessionId: session.id, attempt: session.high }
   }
 
-  /** Drops what the closed wire held: its timer, what it awaits, its sender, its stage, its session, whose channels
-   *  detach as `reason` says, the app's callbacks running there, and last the probe its page was moving to, whose
-   *  transport may throw as it closes. */
+  /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
   private dispose(entry: WireEntry, reason: WireClose): void {
     const { wire } = entry
     entry.state.pingTimer.disarm()
@@ -394,15 +379,13 @@ class ChannelMux implements UpgradeStagesOwner {
     const session = entry.holds
     if (session === null) return
     const stagedProbe = this.stages.probeFor(session.id)
-    this.sessions.release(entry)
+    this.releaseSession(entry)
     // Channels survive a transient close (`_onPeerDisconnect`'s reconnectTimeout grace); the others end them.
     this.detachSession(session, reason)
     if (stagedProbe !== undefined) this.stages.abandon(stagedProbe)
   }
 
-  /** The page of a session that no wire holds left, `hold` naming the wire its leaving came for: ends its channels as
-   *  that wire's close would have, where that wire was the last to hold the session. A session a later wire took is
-   *  that wire's to end, held or not. */
+  /** Ends a departed page's session if its wire still has the newest connection attempt. */
   endSession(hold: SessionHold): void {
     const session = this.sessions.get(hold.sessionId)
     if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
@@ -546,8 +529,7 @@ class ChannelMux implements UpgradeStagesOwner {
     if (performance.now() - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
   }
 
-  /** What `rawFrame` is over, if anything: its cap (only data frames and pieces get the raw frame cap), or the backlog
-   *  of what the wire received and hasn't handled, which adds a full window per channel of the session. */
+  /** Checks message and receive-backlog limits before accepting the frame. */
   private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): 'frame' | 'backlog' | null {
     const tag = readTag(rawFrame)
     const maxFrameBytes = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : WIRE_MAX_RAW_FRAME_BYTES
@@ -598,11 +580,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
   }
 
-  /** Every end the server decides on `wire` is decided here: what `fault` ends and how the wire goes. `wire` may be a
-   *  wire other than the one that sent the offending frame: a barrier's violation is the staged probe's. An end that
-   *  keeps the wire is its channel's, told on its own down stream; one that closes the wire rides the wire's own end,
-   *  its refusal (see `ServerTransport.close`). What the others sent that the server didn't confirm goes again on the
-   *  next wire. */
+  /** Ends the affected channel or session and closes the wire when the fault requires it. */
   endFault(wire: Wire, fault: Fault): void {
     const entry = this.wires.get(wire)
     if (!entry) return
@@ -633,16 +611,14 @@ class ChannelMux implements UpgradeStagesOwner {
     this.endSessionOn(entry, cause)
   }
 
-  /** The session ends for `cause` on `entry`'s wire, which closes for good with it as its last word: its channels end as
-   *  the wire closes (`detachHandle`), and those it awaits, as they register. */
+  /** Refuses unregistered channels before closing the wire and ending the session's registered channels. */
   private endSessionOn(entry: WireEntry, cause: SessionCause): void {
     entry.sender.close('first')
     entry.state.awaited.refuseAll(cause)
     this.closeWire(entry, { how: cause, refusal: frameRefusal(cause, undefined) })
   }
 
-  /** Ends the channel at `ix` with `cause` where the session holds it, or keeps the cause for its registration where
-   *  the wire awaits it; false where neither, as for a frame that names no channel. */
+  /** Refuses a channel now or when it registers. Returns false if the wire does not know this index. */
   private endChannelAt(entry: WireEntry, ix: number | undefined, cause: FrameRefusalCause): boolean {
     if (ix === undefined) return false
     const handle = entry.holds?.channels.get(ix)
@@ -683,7 +659,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const channelFrame = frame as ChannelFrame
     // A frame for a channel the wire awaits is held until the channel attaches, counted in the recv backlog meanwhile.
     const awaited = entry.state.awaited.get(channelFrame.index)
-    if (awaited && awaited.phase !== 'expired') {
+    if (awaited && awaited.status.tag !== 'expired') {
       entry.state.awaited.hold(awaited, channelFrame, rawFrame.byteLength)
       return null
     }
@@ -691,8 +667,7 @@ class ChannelMux implements UpgradeStagesOwner {
     return null
   }
 
-  /** The bytes the page says it took off this wire, which a frame may carry: more than it was sent is a broken peer, and
-   *  the wire ends. */
+  /** Records bytes the page confirms receiving and checks the count against bytes sent. */
   private countTook(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): void {
     const took = tookOf(rawFrame)
     const pieces = entry.sender.pieces
@@ -702,8 +677,7 @@ class ChannelMux implements UpgradeStagesOwner {
     entry.sender.rebalanceMemory()
   }
 
-  /** A PING is answered with a PONG, whose answers for the channels it names wait for the frames the page sent ahead
-   *  of it. */
+  /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
   private handlePing(entry: WireEntry, ended: PingEntry[]): void {
     assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
     this.resetPingTimer(entry)
@@ -769,18 +743,14 @@ class ChannelMux implements UpgradeStagesOwner {
           channelId: each.id,
           open: each,
           entry,
-          held: [],
-          phase: 'waiting',
-          ttl: null,
-          refused: cause,
+          status: { tag: 'waiting', timer: null, result: { tag: 'refused', cause } },
         }
         this.registrationWaits.wait(refused, this.options.connectTtl)
       }
     }
   }
 
-  /** Refuses a RECONCILE its wire can't send, before anything of a session is made, claimed or handed over: a refused
-   *  wire leaves nothing behind. */
+  /** Refuses an invalid RECONCILE before it can claim a session or change any channels. */
   private admitReconcile(entry: WireEntry, ctrl: ReconcilePayload): void {
     const held = entry.holds
     // A page has one session, and names it on every wire: a wire that holds one speaks for that one alone.
@@ -831,8 +801,7 @@ class ChannelMux implements UpgradeStagesOwner {
     session.channels.get(frame.index)?.channel._dispatchFrame(frame)
   }
 
-  /** A RECONCILE on a wire that holds no session abandons the probe staged for the session it names (`admitReconcile`
-   *  refused one that names another than its wire's). A claim on a stage that is committing is refused. */
+  /** An ordinary reconnect cancels a staged upgrade for the same session. */
   private claimSessionForReconcile(ctrl: ReconcilePayload, entry: WireEntry): void {
     if (ctrl.sessionId === entry.holds?.id) return
     this.stages.claim(ctrl.sessionId)
@@ -854,8 +823,7 @@ class ChannelMux implements UpgradeStagesOwner {
     return null
   }
 
-  /** A barrier is admitted before any stage or channel is touched: its wire holds the session it names, and that
-   *  session's stage is staged under its `upgradeId`, for an attempt newer than the session's. */
+  /** Verifies that the barrier belongs to the session and staged WebSocket before applying it. */
   private handleBarrier(entry: WireEntry, ctrl: BarrierPayload): Promise<ReconcileOutcome> | null {
     const probe = this.stages.probeFor(ctrl.sessionId)
     const stage = probe === undefined ? undefined : this.stages.get(probe)
@@ -937,9 +905,12 @@ class ChannelMux implements UpgradeStagesOwner {
     // holds it, and a barrier's old wire read up to its FIN, still deliver them.
     const replay = !isBarrier && session.holder !== entry
     const { released } = ctrl
-    // The wire that held the session holds nothing from now on: what it reads later is a loss of its own, and the
-    // channels it awaited attach where the new holder's RECONCILE names them.
-    const previous = this.sessions.handOver(session, entry, ctrl.attempt ?? session.high)
+    // Transfer ownership before any channel callbacks can run on the new wire.
+    const previous = session.holder === entry ? null : session.holder
+    if (previous !== null) previous.holds = null
+    session.holder = entry
+    session.high = Math.max(session.high, ctrl.attempt ?? session.high)
+    entry.holds = session
     previous?.state.awaited.stop()
     const retiredWire = isBarrier ? (previous?.wire ?? null) : null
     const attached =
@@ -950,7 +921,7 @@ class ChannelMux implements UpgradeStagesOwner {
     // Closed while this RECONCILE settled: a transient close keeps its channels' reconnect grace, the others end them.
     if (entry.closed !== null) {
       state.attaching.clear()
-      this.sessions.release(entry)
+      this.releaseSession(entry)
       this.detachSession(session, entry.closed)
       state.awaited.stop()
       throw new ProtocolViolationError('wire closed mid-reconcile')
@@ -1012,14 +983,13 @@ class ChannelMux implements UpgradeStagesOwner {
     return handles
   }
 
-  /** Returns null to leave the channel out of the RECONCILED; an initial channel not registered yet is awaited until
-   *  its ATTACH_RESULT. */
+  /** Attaches registered channels and defers initial channels still waiting for registration. */
   private attach(open: ReconcileOpenEntry, entry: WireEntry, replay: boolean): ChannelHandle | null {
     if (open.probe !== undefined) entry.sender.answerProbe(open.ix, open.probe)
     const awaited = entry.state.awaited.get(open.ix)
     if (awaited) {
       awaited.open = open
-      if (awaited.phase !== 'attached') return null
+      if (awaited.status.tag !== 'attached') return null
     }
     const existing = this.channels.get(open.id)?.channel
     if (existing) {
@@ -1035,25 +1005,21 @@ class ChannelMux implements UpgradeStagesOwner {
       channelId: open.id,
       open,
       entry,
-      held: [],
-      phase: 'waiting',
-      ttl: null,
-      refused: null,
+      status: { tag: 'waiting', timer: null, result: { tag: 'pending', frames: [] } },
     }
     this.registrationWaits.wait(awaited, this.options.connectTtl)
     entry.state.awaited.add(awaited)
   }
 
-  /** Runs in `registerChannel`, between two reconciles. Waiters attach in the order they began; the latest one keeps
-   *  the channel. */
+  /** Attaches waiters in start order so the latest one owns the channel. */
   private attachAwaited(awaited: AwaitedChannel, channel: ServerChannel): void {
-    // Its page sent it a frame the server can't take while it was awaited: it ends with that cause, unattached.
-    if (awaited.refused !== null) return channel._onServerEnd(awaited.refused)
-    const { entry } = awaited
+    const { entry, status } = awaited
+    assert(status.tag === 'waiting')
+    if (status.result.tag === 'refused') return channel._onServerEnd(status.result.cause)
     const session = entry.holds
     // A wire awaits only while it holds its session: the handover and the wire's close stop its waits.
     assert(session !== null, 'a wire that holds no session awaits a channel')
-    // A page holds one end of a channel: one that awaits it at a second index broke the protocol.
+    // A session can address a channel at only one index.
     if (this.sessions.indexOf(session.id, channel.id) !== undefined) {
       return this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
     }
@@ -1077,8 +1043,7 @@ class ChannelMux implements UpgradeStagesOwner {
     void this.chainRecv(entry, settle).catch(handleTelefunctionBug)
   }
 
-  /** Dispatches the frames held for `awaited`. One that breaks the protocol ends its channel alone: what the page sent
-   *  meanwhile was all read, so the wire goes on. */
+  /** Dispatches queued frames and refuses only the affected channel if a frame violates the protocol. */
   private dispatchHeld(awaited: AwaitedChannel): void {
     const { entry } = awaited
     const held = entry.state.awaited.take(awaited)
@@ -1097,7 +1062,7 @@ class ChannelMux implements UpgradeStagesOwner {
     for (const { ix } of open) {
       const awaited = oldEntry.state.awaited.get(ix)
       if (!awaited) continue
-      if (awaited.phase === 'attached') this.dispatchHeld(awaited)
+      if (awaited.status.tag === 'attached') this.dispatchHeld(awaited)
       else {
         // The WebSocket awaits it from now on, with what it held.
         const held = oldEntry.state.awaited.take(awaited)
@@ -1107,8 +1072,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
   }
 
-  /** Attaches `channel` to the wire. With `replay`, first sends what the page missed. Null once the channel keeps
-   *  nothing for a page (its replay was released). */
+  /** Attaches a channel and optionally replays frames the page missed. Returns null if the replay was released. */
   private attachChannel(
     channel: ServerChannel,
     open: ReconcileOpenEntry,
@@ -1125,10 +1089,17 @@ class ChannelMux implements UpgradeStagesOwner {
     return { channel, ix: open.ix, peer }
   }
 
-  /** Transient: leave registry entries so the next reconcile's prev-comparison can fire
-   *  `recovery-failed` on abandoned channels. The page left or the server ended the session: remove outright — no
-   *  resume. */
+  private releaseSession(entry: WireEntry): void {
+    const session = entry.holds
+    if (session === null) return
+    entry.holds = null
+    session.holder = null
+    this.sessions.dropIfEmpty(session)
+  }
+
+  /** Keeps channels for reconnection after a transient loss and removes the registry entries after a terminal close. */
   private detachSession(session: Session, reason: DetachReason): void {
+    if (reason !== 'transient' && session.holder !== null) this.releaseSession(session.holder)
     const channels =
       reason === 'transient' ? [...session.channels.values()] : this.sessions.removeSession(session).values()
     for (const handle of channels) this.detachHandle(handle, reason)
@@ -1138,8 +1109,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const { peer } = h
     // The session keeps its channels for the page's reconnect, and nothing of the wire that went.
     h.peer = null
-    // An ended channel waits out a lost wire for its page, which lets it go by releasing it, leaving it out of a new
-    // wire's RECONCILE, or leaving for good.
+    // Keep ended channels attachable during the reconnect window after a transient loss.
     if (this.ended.has(h.channel)) {
       if (peer) h.channel._onPeerDisconnect(peer, this.options.reconnectTimeout)
       if (reason === 'transient') this.ended.keep(h.channel, this.options.reconnectTimeout)
@@ -1183,8 +1153,7 @@ class ChannelMux implements UpgradeStagesOwner {
     this.armPingDeadline(entry, entry.state.lastReceivedAt + this.pingDeadlineOf(entry))
   }
 
-  /** Judges the wire at `dueAt`, on the `performance` clock. `recheck`: the deadline had passed when the timer last
-   *  ran, and is judged again once the server read its sockets. */
+  /** Checks for a dead wire after giving already-queued socket reads a chance to run. */
   private armPingDeadline(entry: WireEntry, dueAt: number, recheck = false): void {
     const { wire, state } = entry
     state.pingTimer.arm(dueAt, () => {
