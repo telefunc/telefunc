@@ -77,6 +77,7 @@ const HARD_QUEUE_BYTES = 2 * QUEUE_BYTES
 const FORWARD_BYTES = QUEUE_BYTES + 2 * WINDOW_BYTES
 const PUBLISH_BYTES = QUEUE_BYTES + 3 * WINDOW_BYTES
 const BLIP_MS = 50
+const STALL_MS = 500
 const IDLE_MS = 1000
 const ENTRY_BYTES = 256
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024 + 1
@@ -96,9 +97,12 @@ class QueueBudget {
   }
 
   count(entry: Entry, delta: 1 | -1): void {
-    this.overheadBytes += delta * (entry.bytes - entry.payloadBytes)
+    this.overheadBytes += delta * ENTRY_BYTES
     const { payload, payloadBytes } = entry
-    if (payload === undefined) return
+    if (payload === undefined) {
+      this.payloadBytes += delta * payloadBytes
+      return
+    }
     const refs = this.payloadRefs.get(payload) ?? 0
     if (refs === 0) this.payloadBytes += payloadBytes
     if (refs + delta === 0) {
@@ -111,11 +115,12 @@ class QueueBudget {
 
   payloadWith(entry: Entry, replaced?: Entry): number {
     let bytes = this.payloadBytes
-    if (replaced?.payload === entry.payload) return bytes
-    if (replaced?.payload !== undefined && this.payloadRefs.get(replaced.payload) === 1) {
+    const { payload, payloadBytes } = entry
+    if (payload !== undefined && replaced?.payload === payload) return bytes
+    if (replaced !== undefined && (replaced.payload === undefined || this.payloadRefs.get(replaced.payload) === 1)) {
       bytes -= replaced.payloadBytes
     }
-    if (entry.payload !== undefined && !this.payloadRefs.has(entry.payload)) bytes += entry.payloadBytes
+    if (payload === undefined || !this.payloadRefs.has(payload)) bytes += payloadBytes
     return bytes
   }
 }
@@ -161,9 +166,10 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
+    const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
-      bytes: ENTRY_BYTES + (options?.bytes ?? 0),
-      payloadBytes: 0,
+      bytes: ENTRY_BYTES + payloadBytes,
+      payloadBytes,
       opens: options?.opensLink === true,
       answer: createDeferred(),
       options,
@@ -433,7 +439,7 @@ class Links {
     const cap = line.queue.size > 1 ? line.queue.values().next().value?.settledCap : undefined
     if (cap !== undefined && line.settledBytes + line.queued > cap) {
       if (!this.settledPressure.has(line)) {
-        const grace = cap === FORWARD_BYTES ? 2 * BLIP_MS : 3 * BLIP_MS
+        const grace = cap === FORWARD_BYTES ? 2 * STALL_MS : 3 * STALL_MS
         this.settledPressure.set(line, { since: Date.now(), grace })
       }
     } else if (this.settledPressure.size > 0) {
@@ -466,25 +472,33 @@ class Links {
 
     let next = Infinity
     while (this.ordinaryQueued > QUEUE_BYTES) {
-      const hard = this.ordinaryQueued > HARD_QUEUE_BYTES
+      const reliable = this.ordinaryQueued > HARD_QUEUE_BYTES ? new QueueBudget() : undefined
       let heaviest: Line | undefined
+      let heaviestReliable: Line | undefined
       let lossy: QueuedLossy | undefined
       let oldest = Infinity
       for (const line of this.lines.values()) {
         if (line.queued === 0 || hasLargeFrame(line)) continue
         // A send that advances the queue restarts the stall window.
-        const deadline = Math.max(line.waitingSince, line.lastSentAt) + BLIP_MS
+        const deadline = Math.max(line.waitingSince, line.lastSentAt) + STALL_MS
         oldest = Math.min(oldest, deadline)
-        if (!hard && deadline > now) continue
+        if (reliable === undefined && deadline > now) continue
         if (heaviest === undefined || line.queued > heaviest.queued) heaviest = line
-        if (!hard || line.queued > QUEUE_BYTES) lossy = heaviestLossy(line, lossy)
+        for (const [key, entry] of line.queue) {
+          if (entry.slot === undefined) {
+            reliable?.count(entry, 1)
+            if (heaviestReliable === undefined || line.queued > heaviestReliable.queued) heaviestReliable = line
+          } else if (lossy === undefined || entry.bytes > lossy.entry.bytes) {
+            lossy = { line, key, entry }
+          }
+        }
       }
-      if (hard && lossy === undefined && heaviest !== undefined) lossy = heaviestLossy(heaviest)
-      if (lossy !== undefined) {
+      const shed = heaviestReliable ?? heaviest
+      if (lossy !== undefined && (reliable === undefined || reliable.bytes <= HARD_QUEUE_BYTES)) {
         this.drop(lossy.line, lossy.key, lossy.entry)
         this.checkLargePressure()
-      } else if (heaviest !== undefined) {
-        this.shed(heaviest)
+      } else if (shed !== undefined) {
+        this.shed(shed)
       } else {
         next = Math.min(next, oldest)
         break
@@ -599,15 +613,6 @@ class Links {
 
 function hasLargeFrame(line: Line): boolean {
   return line.queued > QUEUE_BYTES && line.queued <= MAX_FRAME_BYTES && line.queue.size === 1
-}
-
-function heaviestLossy(line: Line, lossy?: QueuedLossy): QueuedLossy | undefined {
-  for (const [key, entry] of line.queue) {
-    if (entry.slot !== undefined && (lossy === undefined || entry.bytes > lossy.entry.bytes)) {
-      lossy = { line, key, entry }
-    }
-  }
-  return lossy
 }
 
 function settledCap(frame: DataFrame): number | undefined {

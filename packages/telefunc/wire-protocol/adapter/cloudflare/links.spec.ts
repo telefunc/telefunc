@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { binaryPayload } from '../../channel/broadcastPayload.js'
 import { Links, type Frame, type Invoke, type CallOptions } from './linkQueue.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
@@ -216,8 +216,12 @@ function deliveryLinks() {
     }),
     async telefuncDurableObjectCall() {},
   }))
+  onTestFinished(() => links.close())
   return {
     disposed,
+    call(name: string, bytes: number) {
+      return links.call({ name }, async () => (bytes === 16 ? first.promise : 0), { bytes, opensLink: true })
+    },
     send(name: string, seq: number, payload: string | Uint8Array, slot?: string) {
       return links.send(
         { name },
@@ -231,7 +235,14 @@ function deliveryLinks() {
   }
 }
 
+function useFakeTimers() {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+}
+
 describe('the outgoing Cloudflare link for settled fan-out', () => {
+  beforeEach(useFakeTimers)
+
   function openLinks(take: (frame: Frame) => Promise<unknown>) {
     const links = new Links(() => ({
       telefuncLink: () => ({ take, [Symbol.dispose]() {} }),
@@ -242,11 +253,9 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   }
 
   it.each([
-    ['forward', 35, 100],
-    ['publish', 37, 150],
+    ['forward', 35, 1000],
+    ['publish', 37, 1500],
   ] as const)('sheds a stalled %s after its grace', async (kind, count, grace) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const held = Promise.withResolvers<null>()
     const take = vi.fn(() => held.promise)
     const links = openLinks(take)
@@ -285,10 +294,8 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   it.each([
     ['forward', 60],
     ['publish', 65],
-  ] as const)('keeps a settled %s moving beyond its initial grace', async (kind, count) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
-    let nextAnswerAt = Date.now()
+  ] as const)('keeps a settled %s moving after a 150 ms inter-region delay', async (kind, count) => {
+    let nextAnswerAt = Date.now() + 150 - 10
     const take = vi.fn(() => {
       const now = Date.now()
       nextAnswerAt = Math.max(nextAnswerAt, now) + 10
@@ -316,7 +323,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
         return answer
       }),
     )
-    await vi.advanceTimersByTimeAsync(count * 10)
+    await vi.advanceTimersByTimeAsync(150 + (count - 1) * 10)
     expect(await sent).toEqual(Array(count).fill({ status: 'fulfilled', value: null }))
     expect(take).toHaveBeenCalledTimes(count)
   })
@@ -326,8 +333,6 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     [10, 10],
     [10, 9],
   ])('waits for an in-flight %i MiB publish before sending a sole %i MiB publish', async (firstMiB, secondMiB) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const held = Promise.withResolvers<null>()
     const take = vi.fn(() => held.promise)
     const links = openLinks(take)
@@ -351,9 +356,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('keeps an ordinary link that is still draining an above-budget burst', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
+  it.each([60, 80])('keeps an above-budget leaf burst draining across a %i ms delay', async (delay) => {
     const first = Promise.withResolvers<number>()
     const second = Promise.withResolvers<number>()
     const take = vi.fn().mockReturnValue(0).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -369,7 +372,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
         ),
       ),
     )
-    await vi.advanceTimersByTimeAsync(49)
+    await vi.advanceTimersByTimeAsync(delay)
     first.resolve(0)
     await vi.advanceTimersByTimeAsync(1)
     expect(take).toHaveBeenCalledTimes(2)
@@ -380,8 +383,6 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   })
 
   it('uses one timer for leaf pressure and a later settled deadline', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const held = Promise.withResolvers<null>()
     const links = openLinks(() => held.promise)
     const route = { key: 'video', kind: 'binary' } as const
@@ -403,9 +404,9 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
       ),
     )
     expect(vi.getTimerCount()).toBe(3)
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(500)
     expect(vi.getTimerCount()).toBe(2)
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(500)
     expect(vi.getTimerCount()).toBe(0)
     held.resolve(null)
     expect((await leaf).filter(({ status }) => status === 'rejected')).toHaveLength(33)
@@ -413,8 +414,6 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   })
 
   it('clears every link timer when closed after a lossy intake receipt', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const first = Promise.withResolvers<null>()
     const second = Promise.withResolvers<null>()
     const take = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -439,11 +438,12 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
 })
 
 describe('the outgoing Cloudflare link queue', () => {
+  beforeEach(useFakeTimers)
+
   const tiny = Uint8Array.of(1)
 
   it.each(['binary', 'text'])('waits behind a small frame with a valid large %s frame', async (kind) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('peer', 1, tiny)
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(8.5 * MiB)
     const large = wire.send('peer', 2, payload)
@@ -458,7 +458,6 @@ describe('the outgoing Cloudflare link queue', () => {
     [8, 2],
   ])('keeps reliable and lossy siblings with %i MiB waiting on each of %i other links', async (size, count) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const waiting = Array.from({ length: count }, (_, i) => [
       wire.send('slow-large-' + i, 1, new Uint8Array(16)),
       wire.send('slow-large-' + i, 2, new Uint8Array(size * MiB)),
@@ -485,7 +484,6 @@ describe('the outgoing Cloudflare link queue', () => {
     'charges fan-out payloads once and keeps every waiting frame (slot = %s)',
     async (slot) => {
       const wire = deliveryLinks()
-      onTestFinished(wire.close)
       const names = Array.from({ length: 10 }, (_, i) => 'viewer-' + i)
       const received = Promise.allSettled([
         ...names.map((name) => wire.send(name, 1, tiny)),
@@ -507,7 +505,6 @@ describe('the outgoing Cloudflare link queue', () => {
     ['text', true],
   ] as const)('tracks a shared %s frame across both budgets (close = %s)', async (kind, close) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(17 * MiB)
     const first = [wire.send('first', 1, tiny), wire.send('second', 1, tiny)]
     const shared = [wire.send('first', 2, payload), wire.send('second', 2, payload)]
@@ -527,10 +524,7 @@ describe('the outgoing Cloudflare link queue', () => {
     [30, 1, 0, 15],
     [100, 1, 69, 85],
   ])('bounds %i stalled siblings with %i MiB of ordinary frames each', async (count, size, immediate, shed) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const outcomes = Promise.allSettled(
       Array.from({ length: count }, (_, i) => [
         wire.send('slow-' + i, 1, tiny),
@@ -539,7 +533,7 @@ describe('the outgoing Cloudflare link queue', () => {
     )
     const fast = wire.send('healthy', 2, tiny)
     expect(wire.disposed).toHaveLength(immediate)
-    await vi.advanceTimersByTimeAsync(49)
+    await vi.advanceTimersByTimeAsync(499)
     expect(wire.disposed).toHaveLength(immediate)
     await vi.advanceTimersByTimeAsync(1)
     expect(wire.disposed).toHaveLength(shed)
@@ -552,10 +546,7 @@ describe('the outgoing Cloudflare link queue', () => {
   })
 
   it.each([false, true])('clears shared pressure after drain or close (close = %s)', async (close) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('first', 1, tiny)
     const second = wire.send('second', 1, tiny)
     const waiting = Promise.allSettled([
@@ -573,10 +564,7 @@ describe('the outgoing Cloudflare link queue', () => {
   })
 
   it('coalesces waiting lossy frames before shedding a link above 32 MiB', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const payload = new Uint8Array(MiB)
     const held = [wire.send('viewer', 1, payload), wire.send('sibling', 1, payload)]
     const superseded = Promise.allSettled(
@@ -605,10 +593,7 @@ describe('the outgoing Cloudflare link queue', () => {
     [50, false, [1, 3, 4, 6]],
     [50, true, [1, 3, 4, 7]],
   ] as const)('orders waiting lossy frames after %i ms (enqueue = %s)', async (elapsed, enqueue, expected) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('peer', 1, new Uint8Array(MiB))
     const firstSegment = [wire.send('peer', 2, tiny, 'cursor'), wire.send('peer', 3, tiny, 'cursor')]
     const reliable = wire.send('peer', 4, tiny)
@@ -630,7 +615,6 @@ describe('the outgoing Cloudflare link queue', () => {
     [18, 17, 'older', 'newer'],
   ] as const)('sheds the excess large frame with %i MiB waiting before %i MiB', async (older, newer, shed, keep) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = [wire.send('newer', 1, tiny), wire.send('older', 1, tiny)]
     const waiting = {
       older: wire.send('older', 2, new Uint8Array(older * MiB)),
@@ -646,9 +630,29 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.received).not.toContainEqual([shed, 2])
   })
 
+  it.each([false, true])('caps large call payloads (mixed with sends = %s)', async (mixed) => {
+    const wire = deliveryLinks()
+    const names = mixed ? ['room'] : ['room-0', 'room-1', 'room-2', 'room-3']
+    const first: Promise<number | undefined>[] = names.map((name) => wire.call(name, 16))
+    if (mixed) first.push(wire.send('broadcast', 1, tiny))
+    const large: Promise<number | undefined>[] = names.map((name) => wire.call(name, 20 * MiB))
+    if (mixed) large.push(wire.send('broadcast', 2, new Uint8Array(20 * MiB)))
+    const outcomes = Promise.allSettled(large)
+    expect(wire.queued()).toBe(20 * MiB + 256)
+    wire.release()
+    await Promise.all(first)
+    expect(await outcomes).toEqual([
+      { status: 'fulfilled', value: 0 },
+      ...large.slice(1).map(() => ({
+        status: 'rejected',
+        reason: expect.objectContaining({ message: expect.stringContaining('queue budget') }),
+      })),
+    ])
+    expect(wire.queued()).toBe(0)
+  })
+
   it('delivers a sole 32 MiB waiting binary frame with its escape byte', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const source = new Uint8Array(32 * MiB)
     source[0] = 0xfd
     const first = wire.send('peer', 1, tiny)
@@ -666,7 +670,6 @@ describe('the outgoing Cloudflare link queue', () => {
     [10, 0, undefined],
   ] as const)('delivers a shared frame to %i links at 32 MiB minus %i bytes (slot %s)', async (count, spare, slot) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const payload = new Uint8Array(32 * MiB - spare)
     const names = Array.from({ length: count }, (_, i) => 'peer-' + i)
     const deliveries = Promise.allSettled(
@@ -681,7 +684,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('replaces a waiting lossy frame when its payload at the limit is shared', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const payload = new Uint8Array(32 * MiB)
     const waiting = Promise.allSettled([
       wire.send('first', 1, tiny),
@@ -696,14 +698,11 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
-  it.each([false, true])('gives a small frame behind a large frame 50 ms of grace (stalled = %s)', async (stalled) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
+  it.each([false, true])('gives a small frame behind a large frame 500 ms of grace (stalled = %s)', async (stalled) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('peer', 1, tiny)
     const waiting = Promise.allSettled([wire.send('peer', 2, new Uint8Array(17 * MiB)), wire.send('peer', 3, tiny)])
-    await vi.advanceTimersByTimeAsync(49)
+    await vi.advanceTimersByTimeAsync(499)
     expect(wire.disposed).toEqual([])
     if (!stalled) {
       wire.release()
@@ -719,10 +718,7 @@ describe('the outgoing Cloudflare link queue', () => {
   })
 
   it('sheds the backed-up sibling after its grace and delivers the new cursor frame', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const held = new Uint8Array(MiB)
     const slow = wire.send('slow', 1, held)
     const backlog = Promise.allSettled(
@@ -733,7 +729,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const old = wire.send('fast', 2, new Uint8Array(10 * 1024), 'cursor')
     const latest = wire.send('fast', 3, new Uint8Array(200 * 1024), 'cursor')
     await expect(old).resolves.toBeUndefined()
-    await vi.advanceTimersByTimeAsync(48)
+    await vi.advanceTimersByTimeAsync(498)
     expect(wire.disposed).toEqual([])
     expect(vi.getTimerCount()).toBe(3)
     await vi.advanceTimersByTimeAsync(1)
@@ -754,19 +750,22 @@ describe('the outgoing Cloudflare link queue', () => {
     ])
   })
 
-  it('keeps a healthy cursor when stalled reliable siblings cross 32 MiB', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
+  it.each([
+    [11, 1],
+    [15, 5],
+  ])('keeps healthy cursors (%i MiB per stalled reliable link, %i cursors)', async (size, cursors) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
-    const fast = [wire.send('fast', 1, new Uint8Array(MiB)), wire.send('fast', 2, new Uint8Array(1024), 'cursor')]
+    const fast = Array.from({ length: cursors }, (_, i) => [
+      wire.send('fast-' + i, 1, new Uint8Array(MiB)),
+      wire.send('fast-' + i, 2, new Uint8Array(1024), 'cursor'),
+    ]).flat()
     const slow = ['slow-0', 'slow-1', 'slow-2']
     const pending = Promise.allSettled(
-      slow.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, new Uint8Array(15 * MiB))]),
+      slow.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, new Uint8Array(size * MiB))]),
     )
     expect(wire.disposed).toEqual(['slow-0'])
     wire.release()
-    await expect(Promise.all(fast)).resolves.toEqual([0, 0])
+    await expect(Promise.all(fast)).resolves.toEqual(Array(2 * cursors).fill(0))
     expect((await pending).map(({ status }) => status)).toEqual([
       'fulfilled',
       'rejected',
@@ -775,22 +774,53 @@ describe('the outgoing Cloudflare link queue', () => {
       'fulfilled',
       'fulfilled',
     ])
-    expect(wire.received).toContainEqual(['fast', 2])
   })
 
-  it('drops a lossy frame from the heaviest link when no link alone exceeds 16 MiB', async () => {
+  it('sheds a reliable link when the heaviest link holds only shared lossy frames', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
-    const names = ['light', 'heavy', 'last']
-    const held = names.map((name) => wire.send(name, 1, tiny))
+    const shared = new Uint8Array(12 * MiB)
+    const first = ['lossy', 'reliable-1', 'reliable-2'].map((name) => wire.send(name, 1, tiny))
+    const lossy = [wire.send('lossy', 2, shared, 'camera'), wire.send('lossy', 3, shared, 'screen')]
+    const reliable = Promise.allSettled([
+      wire.send('reliable-1', 2, shared),
+      wire.send('reliable-2', 2, shared),
+      wire.send('reliable-1', 3, new Uint8Array(10 * MiB)),
+      wire.send('reliable-2', 3, new Uint8Array(11 * MiB)),
+    ])
+    expect(wire.disposed).toEqual(['reliable-2'])
+    wire.release()
+    await Promise.all(first)
+    await expect(Promise.all(lossy)).resolves.toEqual([0, 0])
+    expect((await reliable).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'rejected'])
+  })
+
+  it.each([
+    [[11, 12, 11], [], [1]],
+    [[11, 11], [12], [0]],
+    [[11, 11], [12, 12, 12], [0]],
+    [[15.9], [8.5, 8], [0]],
+    [[8, 8, 8, 8], [9], [0, 1]],
+  ])('drops the heaviest lossy frame at hard pressure (%j lossy, %j reliable)', async (sizes, reliable, dropped) => {
+    const wire = deliveryLinks()
+    const names = [...sizes.map((_, i) => 'lossy-' + i), 'reliable', 'cursor']
+    const held = names.map((name) => wire.send(name, 1, name === 'cursor' ? new Uint8Array(MiB) : tiny))
+    const shared = new Uint8Array((reliable[0] ?? 0) * MiB)
+    const reliableAnswers = reliable.map((size, i) =>
+      wire.send('reliable', i + 2, size === reliable[0] ? shared : new Uint8Array(size * MiB)),
+    )
     const waiting = Promise.allSettled([
-      wire.send('light', 2, new Uint8Array(11 * MiB), 'video'),
-      wire.send('heavy', 2, new Uint8Array(12 * MiB), 'video'),
-      wire.send('last', 2, new Uint8Array(11 * MiB), 'video'),
+      wire.send('cursor', 2, new Uint8Array(1024), 'cursor'),
+      ...sizes.map((size, i) => wire.send('lossy-' + i, 2, new Uint8Array(size * MiB), 'video')),
+      ...reliableAnswers,
     ])
     wire.release()
     await Promise.all(held)
-    expect(await waiting).toEqual([0, undefined, 0].map((value) => ({ status: 'fulfilled', value })))
+    expect(await waiting).toEqual(
+      Array.from({ length: 1 + sizes.length + reliable.length }, (_, i) => ({
+        status: 'fulfilled',
+        value: dropped.includes(i - 1) ? undefined : 0,
+      })),
+    )
     expect(wire.disposed).toEqual([])
   })
 
@@ -799,16 +829,13 @@ describe('the outgoing Cloudflare link queue', () => {
     ['a heavier reliable sibling', 'second', 11 * MiB, undefined, 10 * MiB],
     ['another lossy track', 'first', 9 * MiB, 'screen', 9 * MiB],
   ] as const)('drops a stalled lossy frame before shedding %s', async (_case, target, size, slot, lossySize) => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const held = [...new Set(['first', target])].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
     const waiting = Promise.allSettled([
       wire.send(target, 2, new Uint8Array(size), slot),
       wire.send('first', 3, new Uint8Array(lossySize), 'cam'),
     ])
-    await vi.advanceTimersByTimeAsync(49)
+    await vi.advanceTimersByTimeAsync(499)
     expect(wire.disposed).toEqual([])
     expect(wire.queued()).toBeGreaterThan(16 * MiB)
     await vi.advanceTimersByTimeAsync(1)
@@ -824,7 +851,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it.each([17, 18])('keeps a cursor whose replacement competes with a %i MiB reliable frame', async (size) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const held = [wire.send('viewer', 1, new Uint8Array(MiB)), wire.send('sibling', 1, tiny)]
     const waiting = Promise.allSettled([
       wire.send('viewer', 2, new Uint8Array(1024), 'cursor'),
@@ -840,7 +866,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it.each([32, 33])('drops a %i MiB lossy frame behind a waiting reliable frame', async (size) => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('viewer', 1, new Uint8Array(MiB))
     const reliable = Promise.allSettled([wire.send('viewer', 2, new Uint8Array(1024))])
     const lossy = wire.send('viewer', 3, new Uint8Array(size * MiB), 'cursor')
@@ -853,7 +878,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('drops an oversized lossy frame before opening the carrier', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     await expect(wire.send('viewer', 2, new Uint8Array(33 * MiB), 'cursor')).resolves.toBeUndefined()
     expect(wire.received).toEqual([])
     expect(wire.queued()).toBe(0)
@@ -861,7 +885,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('drops a sole large lossy frame before shedding a heavier reliable sibling', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const held = [wire.send('viewer', 1, tiny), wire.send('sibling', 1, tiny)]
     const waiting = Promise.allSettled([
       wire.send('sibling', 2, new Uint8Array(18 * MiB)),
@@ -878,7 +901,6 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('keeps the waiting cursor and its place when its replacement would overflow the same link', async () => {
     const wire = deliveryLinks()
-    onTestFinished(wire.close)
     const first = wire.send('peer', 1, new Uint8Array(MiB))
     const old = wire.send('peer', 2, tiny, 'cursor')
     const other = wire.send('peer', 3, tiny, 'other')
