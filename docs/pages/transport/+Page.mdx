@@ -102,6 +102,8 @@ config.channel.allowedOrigins = ['https://app.example.com']
 ```
 
 > A leading `*.` stands for any one subdomain, as in `'https://*.example.com'`.
+>
+> If your reverse proxy terminates TLS or rewrites `Host`, configure the trusted edge proxy to overwrite any client-supplied `X-Forwarded-Host` and `X-Forwarded-Proto` with the public host and scheme, and configure additional trusted hops to preserve that first value.
 
 
 

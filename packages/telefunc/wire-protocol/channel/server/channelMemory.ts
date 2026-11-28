@@ -1,58 +1,27 @@
-export {
-  HELD_PUBLISH_OVERHEAD_BYTES,
-  HELD_SEND_OVERHEAD_BYTES,
-  addWireCopies,
-  admit,
-  admitPublish,
-  admitSend,
-  dropWireCopies,
-  fits,
-  fitsPublish,
-  hasCopyRoom,
-  hasRoomFor,
-  heldAnswerBytes,
-  heldPublishBytes,
-  heldSendBytes,
-  hold,
-  holdsAtMost,
-  holdsEnough,
-  letGo,
-  maxPendingBytesOf,
-  nearBudget,
-  publishHoldCost,
-  queueMemory,
-  releaseHolder,
-  RoomWait,
-  tryHold,
-}
-export type { MemoryHolder }
+export { channelMemory, MemoryAccount, PublishBody }
+export type { RoomWait }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getChannelConfig } from '../../../node/server/serverConfig.js'
+import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { HEADER } from '../../wire/header.js'
-import { MESSAGE_FRAME_OVERHEAD_MAX_BYTES } from '../../wire/frame.js'
+import { hasProp } from '../../../utils/hasProp.js'
+import type { WirePublishInfo } from '../../wire/publishInfo.js'
+import { encode, MESSAGE_FRAME_OVERHEAD_MAX_BYTES } from '../../wire/frame.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { Fifo } from '../../../utils/Fifo.js'
-import type { PublishBody } from './PublishBody.js'
-import type { QueueMemory } from '../channelMessages.js'
 import { assert } from '../../../utils/assert.js'
 
-/** What a held send takes beyond its payload, its callbacks and promise, rounded up: one buffered, waiting as a lossy
- *  channel's newest, awaiting its answer or credit, kept to replay, or waiting in a broadcast backend. A lossy send kept
- *  to replay is a publish, and holds what one does. */
-const HELD_SEND_OVERHEAD_BYTES = 512
 /** What a held publish takes beyond its share of the body: its head and its entries. */
 const HELD_PUBLISH_OVERHEAD_BYTES = 200
+const PUBLISH_BODY_BRAND = Symbol.for('telefunc.PublishBody')
 
-/** Holds bytes for a page. `shed` frees what no wire has, down to `toBytes`, and its own object ends it where its page
- *  would miss a message it may not, or at 0. A lossy stream's holder only waits on its newest, so above 0 it frees
- *  nothing of it. One without `shed` refuses instead. `newestUnhanded` is its newest publish where no wire has it yet. */
-interface MemoryHolder {
-  heldBytes: number
-  /** Its owner ended, so nothing is held for it any more (see `releaseHolder`). */
-  released?: boolean
+/** What an account's holder does for the ledger. `shed` frees what no wire has, down to `toBytes`, and its own object
+ *  ends it where its page would miss a message it may not, or at 0. A lossy subscriber's holder only waits on its newest,
+ *  so above 0 it frees nothing. One without `shed` refuses instead. `newestUnhanded` is its newest publish where no wire
+ *  has it yet. */
+type MemoryHolder = {
   shed?(toBytes: number): void
-  /** A newer publish of lossy `stream` reaches its pages: what of that stream it replaces goes. */
   replaceSuperseded?(stream: string): void
   /** Lets go of all it holds where that is only the outcome of a close its page is in, having confirmed the server's
    *  CLOSE: reclaiming asks it before anything sheds. */
@@ -60,14 +29,82 @@ interface MemoryHolder {
   readonly newestUnhanded?: PublishBody | undefined
 }
 
+/** A publish's frame, which every subscriber on this server holds and sends behind a head of its own. */
+class PublishBody {
+  readonly [PUBLISH_BODY_BRAND] = true
+  static readonly recordBytes = HELD_PUBLISH_OVERHEAD_BYTES
+  readonly frame: Uint8Array<ArrayBuffer>
+  /** The accounts holding this body, which the ledger counts once. */
+  refs = 0
+
+  constructor(
+    frame: Uint8Array<ArrayBuffer>,
+    readonly stream: string | null = null,
+    readonly lossy = false,
+  ) {
+    this.frame = frame
+  }
+
+  static isPublishBody(value: unknown): value is PublishBody {
+    return hasProp(value, PUBLISH_BODY_BRAND)
+  }
+
+  static from(payload: string | Uint8Array, info: WirePublishInfo, stream: string | null, lossy: boolean): PublishBody {
+    const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
+    const body = new PublishBody(frame, stream, lossy)
+    body.admit()
+    return body
+  }
+
+  get holdCost(): number {
+    return HELD_PUBLISH_OVERHEAD_BYTES + (this.refs === 0 ? this.frame.byteLength : 0)
+  }
+
+  /** What it holds for one page. */
+  get heldBytes(): number {
+    return this.frame.byteLength + HELD_PUBLISH_OVERHEAD_BYTES
+  }
+
+  /** Releases superseded lossy publishes near the budget, then reclaims from the largest accounts. If the body still
+   *  cannot fit, it ends pages whose newest publish has no wire, starting with the fewest sharers. */
+  private admit(): void {
+    const maxMemory = maxMemoryOf()
+    const bytes = this.heldBytes
+    // Nothing let go makes room for one that can't fit at all: its own pages end (`fits`), and no other page does.
+    if (bytes > maxMemory) return
+    const target = shedTarget(maxMemory)
+    const most = heldAtMost(maxMemory, memory.reserved)
+    if (nearBudget(bytes)) {
+      if (this.lossy && this.stream !== null) {
+        for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(this.stream)
+      }
+      if (memory.total + bytes > target) reclaim(bytes, target)
+    }
+    if (memory.total + bytes <= most) return
+    for (const [newest, accounts] of newestsThatEndingFrees()) {
+      if (memory.total + bytes <= most) return
+      if (accounts.length !== newest.refs) continue
+      for (const account of accounts) {
+        assert(account.holder.shed)
+        account.holder.shed(0)
+      }
+    }
+  }
+
+  /** Whether one more page may hold it within `maxMemory`, once `admit` made what room it could. */
+  fits(): boolean {
+    return memory.total + this.holdCost <= heldAtMost(maxMemoryOf(), memory.reserved)
+  }
+}
+
 const memory = getGlobalObject('channelMemory.ts', {
   total: 0,
-  holders: new Set<MemoryHolder>(),
+  accounts: new Set<MemoryAccount>(),
   maxMemory: 0,
-  maxPendingBytes: 0,
-  /** What wires hold as copies, on no holder: a replay holds the same bytes. */
+  maxChannelMemory: 0,
+  /** What wires hold as copies, on no account: a replay holds the same bytes. */
   wireCopies: 0,
-  /** The sends waiting for room, in the order they were made: at most one per holder (`admitSend`). */
+  /** The sends waiting for room, in the order they were made: at most one per account (`admitSend`). */
   waiting: new Fifo<RoomWait>(),
   /** What the sends waiting for room will hold. Held bytes and these together never pass `maxMemory` (`heldAtMost`). */
   reserved: 0,
@@ -75,32 +112,134 @@ const memory = getGlobalObject('channelMemory.ts', {
   wakeQueued: false,
 })
 
-/** Whether a send of `bytes` for `holder` is admitted now, is refused, or is to wait for room (`RoomWait`), its bytes
- *  reserved. Sends wait in the order they were made, so one made while others wait waits too. One is refused where it is
- *  past what one holder may hold when it holds nothing, or where `maxMemory` has no room left for it with what is held
- *  and what waits. */
-function admitSend(holder: MemoryHolder, bytes: number): 'now' | 'refused' | 'wait' {
-  if (bytes > holdsAtMost()) return 'refused'
-  if (memory.waiting.length === 0 && admit(holder, bytes)) return 'now'
-  return hasRoomFor(bytes) ? 'wait' : 'refused'
+/** The bytes one holder holds: a channel's for its page, a wire's copies, a `messages()` queue's or a stream reader's.
+ *  Every byte held has an owner, and when that owner ends all it holds goes, wherever it was charged (`release`). */
+class MemoryAccount {
+  readonly holder: MemoryHolder
+  private held = 0
+  /** Unlisted, it counts on itself alone till `list`: a channel whose telefunction threw is never listed, and just goes.
+   *  Released, it holds nothing and what still runs for its owner, like a listener, lets go of nothing. */
+  private state: 'unlisted' | 'listed' | 'released'
+
+  constructor(holder: MemoryHolder = {}, state: 'unlisted' | 'listed' = 'listed') {
+    this.holder = holder
+    this.state = state
+  }
+
+  get heldBytes(): number {
+    return this.held
+  }
+
+  /** Puts it on the ledger, holding nothing: its holder holds anew what it counted on itself. */
+  list(): void {
+    this.held = 0
+    this.state = 'listed'
+  }
+
+  /** Only counts: never reclaims, so whoever's mid-mutation finishes first. */
+  hold(held: number | PublishBody): void {
+    if (this.state !== 'listed') return this.countAside(held, 1)
+    if (this.held === 0) memory.accounts.add(this)
+    if (typeof held === 'number') {
+      this.held += held
+      memory.total += held
+    } else {
+      this.held += held.heldBytes
+      memory.total += HELD_PUBLISH_OVERHEAD_BYTES
+      if (held.refs === 0) memory.total += held.frame.byteLength
+      held.refs++
+    }
+  }
+
+  /** Holds `bytes` where `admit` admits them, and says whether it did. */
+  tryHold(bytes: number): boolean {
+    if (!this.admit(bytes)) return false
+    this.hold(bytes)
+    return true
+  }
+
+  letGo(held: number | PublishBody): void {
+    if (this.state !== 'listed') return this.countAside(held, -1)
+    if (typeof held === 'number') {
+      this.held -= held
+      memory.total -= held
+    } else {
+      this.held -= held.heldBytes
+      held.refs--
+      memory.total -= HELD_PUBLISH_OVERHEAD_BYTES
+      if (held.refs === 0) memory.total -= held.frame.byteLength
+    }
+    if (this.held === 0) memory.accounts.delete(this)
+    wakeSoon()
+  }
+
+  /** Its owner ended: all it holds goes. Publish bodies have to go first, as others share them. */
+  release(): void {
+    if (this.state === 'listed') {
+      memory.total -= this.held
+      memory.accounts.delete(this)
+      wakeSoon()
+    }
+    this.held = 0
+    this.state = 'released'
+  }
+
+  /** Whether `bytes` may be held with nothing let go to make room for them: `admit` then admits them as well. */
+  fits(bytes: number): boolean {
+    const maxMemory = maxMemoryOf()
+    return (
+      memory.waiting.length === 0 &&
+      this.held + bytes <= holdsAtMost() &&
+      memory.total + bytes <= Math.min(shedTarget(maxMemory), heldAtMost(maxMemory, memory.reserved))
+    )
+  }
+
+  /** Whether `bytes` may be held; its caller tells whoever asked when not. Near the budget, an account past an equal share
+   *  is refused, so one still under it has room. A subscriber cut to make room ends after this returns. */
+  admit(bytes: number): boolean {
+    const maxMemory = maxMemoryOf()
+    // Nothing let go makes room for more than one account may ever hold, so nothing goes for it.
+    if (this.held + bytes > holdsAtMost()) return false
+    const target = shedTarget(maxMemory)
+    if (memory.total + bytes > target) reclaim(bytes, target)
+    return admitsAsIs(this, bytes, 0, maxMemory, heldAtMost(maxMemory, memory.reserved))
+  }
+
+  /** Whether a send of `bytes` is admitted now, is refused, or is to wait for room (`waitForRoom`), its bytes reserved.
+   *  Sends wait in the order they were made, so one made while others wait waits too. One is refused where it is past
+   *  what one account may hold when it holds nothing, or where `maxMemory` has no room left for it with what is held and
+   *  what waits. */
+  admitSend(bytes: number): 'now' | 'refused' | 'wait' {
+    if (bytes > holdsAtMost()) return 'refused'
+    if (memory.waiting.length === 0 && this.admit(bytes)) return 'now'
+    return hasRoomFor(bytes) ? 'wait' : 'refused'
+  }
+
+  /** A send of `bytes` that `admitSend` found to wait: `go` makes it, holding its bytes (`RoomWait`). */
+  waitForRoom<Behind>(bytes: number, go: () => void, inLine: boolean): RoomWait<Behind> {
+    return new RoomWait<Behind>(this, bytes, go, inLine)
+  }
+
+  /** What an unlisted account counts, which is never a publish; a released one counts nothing. */
+  private countAside(held: number | PublishBody, sign: 1 | -1): void {
+    if (this.state === 'unlisted' && typeof held === 'number') this.held += sign * held
+  }
 }
 
-/** A send of `bytes` for `holder` waiting for room, which `admitSend` found: `go` makes it, holding its bytes, once
+/** A send of `bytes` for `account` waiting for room, which `admitSend` found: `go` makes it, holding its bytes, once
  *  `admit` admits them and what the lossy send behind it reserves (`putBehind`). The line is looked at once this task
- *  ends, so a send that fits already goes then. One made out of line (`inLine: false`) reserves nothing, so a holder
+ *  ends, so a send that fits already goes then. One made out of line (`inLine: false`) reserves nothing, so an account
  *  dropped before the ledger counts it leaves the ledger nothing, till `joinLine`. */
 class RoomWait<Behind = unknown> {
-  readonly holder: MemoryHolder
+  readonly account: MemoryAccount
   readonly bytes: number
   private readonly go: () => void
-  private parked = true
-  /** It was made, or is never made: it is out of line. */
-  private gone = false
+  private state: 'parked' | 'in-line' | 'gone' = 'parked'
   /** The lossy send to make right after it, and what that reserves. */
   private behind: { send: Behind; bytes: number } | null = null
 
-  constructor({ holder, bytes, go, inLine }: { holder: MemoryHolder; bytes: number; go: () => void; inLine: boolean }) {
-    this.holder = holder
+  constructor(account: MemoryAccount, bytes: number, go: () => void, inLine: boolean) {
+    this.account = account
     this.bytes = bytes
     this.go = go
     if (inLine) this.enterLine()
@@ -108,7 +247,7 @@ class RoomWait<Behind = unknown> {
 
   /** Whether it waits in line: it joined it, and is neither made nor cancelled. */
   get inLine(): boolean {
-    return !this.parked && !this.gone
+    return this.state === 'in-line'
   }
 
   /** What it reserves, which it holds once made: its bytes, and what the lossy send behind it reserves. */
@@ -133,10 +272,12 @@ class RoomWait<Behind = unknown> {
    *  only then. It goes in this one's turn, never ahead of an older wait. */
   putBehind(bytes: number, makeSend: () => Behind): boolean {
     const added = bytes - this.behindBytes
-    if (!this.parked && added > 0 && !hasRoomFor(added)) return false
+    if (this.inLine && added > 0 && !hasRoomFor(added)) return false
     const send = makeSend()
-    if (!this.parked && added > 0) memory.reserved += added
-    if (!this.parked && added < 0) unreserve(-added)
+    if (this.inLine) {
+      if (added > 0) memory.reserved += added
+      if (added < 0) unreserve(-added)
+    }
     this.behind = { send, bytes }
     return true
   }
@@ -146,39 +287,60 @@ class RoomWait<Behind = unknown> {
     const behind = this.behind
     if (behind === null) return null
     this.behind = null
-    if (!this.parked) unreserve(behind.bytes)
+    if (this.inLine) unreserve(behind.bytes)
     return behind.send
   }
 
   /** It goes now, out of turn, holding what it reserved: its channel ends, and its page reads what was sent first. */
   goNow(): void {
-    if (this.gone) return
-    this.gone = true
-    if (!this.parked) unreserve(this.bytes)
-    this.go()
+    if (this.state === 'gone') return
+    if (this.inLine) unreserve(this.bytes)
+    this.run()
   }
 
   /** Its turn came (`wake`): it goes holding what it reserved, so the next one in line sees it held. */
   goInTurn(): void {
-    this.gone = true
     memory.reserved -= this.bytes
-    this.go()
+    this.run()
   }
 
   /** It is never made: its reservation goes, and the line moves on without it. */
   cancel(): void {
-    if (this.gone) return
-    this.gone = true
-    if (!this.parked) unreserve(this.reserved)
+    if (this.state === 'gone') return
+    if (this.inLine) unreserve(this.reserved)
+    this.state = 'gone'
     this.behind = null
   }
 
+  private run(): void {
+    try {
+      // The callback takes the lossy send while its reservation is still in line.
+      this.go()
+    } finally {
+      this.state = 'gone'
+    }
+  }
+
   private enterLine(): void {
-    this.parked = false
+    this.state = 'in-line'
     memory.waiting.push(this)
     memory.reserved += this.reserved
     wakeSoon()
   }
+}
+
+/** The server's channel memory, past what one account holds: its room, and the copies its wires hold. */
+const channelMemory = {
+  nearBudget,
+  hasRoomFor,
+  holdsAtMost,
+  holdsEnough,
+  maxChannelMemory,
+  hasCopyRoom,
+  addWireCopies,
+  dropWireCopies,
+  heldSendBytes,
+  heldAnswerBytes,
 }
 
 /** Whether `maxMemory` has room for `bytes` more with what is held and what waits. */
@@ -191,32 +353,21 @@ function unreserve(bytes: number): void {
   wakeSoon()
 }
 
-/** Whether `bytes` for `holder` may be held; its caller tells whoever asked when not. Near the budget, a holder past an
- *  equal share is refused, so one still under it has room. A subscriber cut to make room ends after this returns. */
-function admit(holder: MemoryHolder, bytes: number): boolean {
-  const maxMemory = maxMemoryOf()
-  // Nothing let go makes room for more than one holder may ever hold, so nothing goes for it.
-  if (holder.heldBytes + bytes > holdsAtMost()) return false
-  const target = shedTarget(maxMemory)
-  if (memory.total + bytes > target) reclaim(bytes, target)
-  return admitsAsIs(holder, bytes, 0, maxMemory, heldAtMost(maxMemory, memory.reserved))
-}
-
-/** Whether `bytes` for `holder` fit what is held now and `ahead`, which waits ahead of them: under the target, or, near
+/** Whether `bytes` for `account` fit what is held now and `ahead`, which waits ahead of them: under the target, or, near
  *  the budget, within an equal share and `most`. */
-function admitsAsIs(holder: MemoryHolder, bytes: number, ahead: number, maxMemory: number, most: number): boolean {
+function admitsAsIs(account: MemoryAccount, bytes: number, ahead: number, maxMemory: number, most: number): boolean {
   const total = memory.total + ahead + bytes
   if (total > most) return false
   if (total <= shedTarget(maxMemory)) return true
   // One holding nothing is under any share.
-  return holder.heldBytes === 0 || holder.heldBytes + bytes <= maxMemory / memory.holders.size
+  return account.heldBytes === 0 || account.heldBytes + bytes <= maxMemory / memory.accounts.size
 }
 
 /** The room `maxMemory` keeps for sends waiting to be held: the most one channel may hold, within the top eighth. Held
  *  bytes stop short of it, so a send made while the ledger is full can still wait; and with what waits, they never pass
  *  `maxMemory`. */
 function waitingRoom(maxMemory: number): number {
-  return Math.min(maxPendingBytesOf(), maxMemory - shedTarget(maxMemory))
+  return Math.min(maxChannelMemory(), maxMemory - shedTarget(maxMemory))
 }
 
 /** The most bytes held, where `reserved` waits: `maxMemory` less the room for waiting sends, or less what waits. */
@@ -233,16 +384,15 @@ function wake(): void {
   // A send made from the line holds what it reserved, so it goes within the held bytes' room alone.
   const most = maxMemory - waitingRoom(maxMemory)
   // What waits ahead, held back by the cap.
-  let ahead = memory.reserved
-  for (const wait of memory.waiting) if (wait.inLine) ahead -= wait.reserved
+  let ahead = 0
   let reclaimed = false
-  const perHolder = holdsAtMost()
+  const perAccount = holdsAtMost()
   memory.waiting.remove((wait) => {
     if (!wait.inLine) return true
     // It goes with the lossy send behind it.
     const bytes = wait.reserved
     // One past its channel's limit waits for its own page, and holds back no other channel.
-    if (wait.holder.heldBytes + bytes > perHolder) return false
+    if (wait.account.heldBytes + bytes > perAccount) return false
     if (ahead + memory.total + bytes > most) {
       ahead += bytes
       return false
@@ -252,7 +402,7 @@ function wake(): void {
       reclaim(ahead + bytes, target)
     }
     // One its share holds back leaves its room to the sends behind it, as one past its channel's limit does.
-    if (!admitsAsIs(wait.holder, bytes, ahead, maxMemory, most)) return false
+    if (!admitsAsIs(wait.account, bytes, ahead, maxMemory, most)) return false
     wait.goInTurn()
     return true
   })
@@ -264,57 +414,15 @@ function wakeSoon(): void {
   queueMicrotask(wake)
 }
 
-/** Whether `bytes` for `holder` may be held with nothing let go to make room for them: `admit` then admits them as well. */
-function fits(holder: MemoryHolder, bytes: number): boolean {
-  const maxMemory = maxMemoryOf()
-  return (
-    memory.waiting.length === 0 &&
-    holder.heldBytes + bytes <= holdsAtMost() &&
-    memory.total + bytes <= Math.min(shedTarget(maxMemory), heldAtMost(maxMemory, memory.reserved))
-  )
-}
-
-/** Makes room for a delivery, which nobody can refuse. Near the budget, each page releases the bodies the new lossy
- *  publish replaces before admission measures what stays. Past that, it
- *  ends the pages whose newest no wire has, fewest sharers first, until the body fits or none is left: where ending them
- *  can't make room, they end all the same, and so do its own pages (`fitsPublish`). */
-function admitPublish(body: PublishBody): void {
-  const maxMemory = maxMemoryOf()
-  const bytes = heldPublishBytes(body)
-  // Nothing let go makes room for one that can't fit at all: its own pages end (`fitsPublish`), and no other page does.
-  if (bytes > maxMemory) return
-  const target = shedTarget(maxMemory)
-  const most = heldAtMost(maxMemory, memory.reserved)
-  if (nearBudget(bytes)) {
-    const { stream } = body
-    if (body.lossy && stream !== null) for (const holder of [...memory.holders]) holder.replaceSuperseded?.(stream)
-    if (memory.total + bytes > target) reclaim(bytes, target)
-  }
-  if (memory.total + bytes <= most) return
-  for (const [newest, holders] of newestsThatEndingFrees()) {
-    if (memory.total + bytes <= most) return
-    if (holders.length !== newest.refs) continue
-    for (const holder of holders) {
-      assert(holder.shed)
-      holder.shed(0)
-    }
-  }
-}
-
-/** Whether one more page may hold `body` within `maxMemory`, once `admitPublish` made what room it could. */
-function fitsPublish(body: PublishBody): boolean {
-  return memory.total + publishHoldCost(body) <= heldAtMost(maxMemoryOf(), memory.reserved)
-}
-
-/** Fewest sharers first. A body another page has on the wire counts more references than holders here, so it's left. */
-function newestsThatEndingFrees(): [PublishBody, MemoryHolder[]][] {
-  const byBody = new Map<PublishBody, MemoryHolder[]>()
-  for (const holder of memory.holders) {
-    const newest = holder.newestUnhanded
+/** Fewest sharers first. A body another page has on the wire counts more references than accounts here, so it's left. */
+function newestsThatEndingFrees(): [PublishBody, MemoryAccount[]][] {
+  const byBody = new Map<PublishBody, MemoryAccount[]>()
+  for (const account of memory.accounts) {
+    const newest = account.holder.newestUnhanded
     if (!newest) continue
-    const holders = byBody.get(newest)
-    if (holders) holders.push(holder)
-    else byBody.set(newest, [holder])
+    const accounts = byBody.get(newest)
+    if (accounts) accounts.push(account)
+    else byBody.set(newest, [account])
   }
   return [...byBody].sort((a, b) => a[1].length - b[1].length)
 }
@@ -324,64 +432,9 @@ function heldSendBytes(bytes: number): number {
   return bytes + HEADER + HELD_SEND_OVERHEAD_BYTES
 }
 
-/** What a publish holds for one page. */
-function heldPublishBytes(body: PublishBody): number {
-  return body.frame.byteLength + HELD_PUBLISH_OVERHEAD_BYTES
-}
-
-/** What one more holder adds to the ledger. */
-function publishHoldCost(body: PublishBody): number {
-  return HELD_PUBLISH_OVERHEAD_BYTES + (body.refs === 0 ? body.frame.byteLength : 0)
-}
-
 /** What an answer of `result` holds in a replay, or while its page is away. */
 function heldAnswerBytes(result: string): number {
   return utf8ByteLength(result) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES + HELD_SEND_OVERHEAD_BYTES
-}
-
-/** Only counts: never reclaims, so whoever's mid-mutation finishes first. */
-function hold(holder: MemoryHolder, held: number | PublishBody): void {
-  if (holder.released) return
-  if (holder.heldBytes === 0) memory.holders.add(holder)
-  if (typeof held === 'number') {
-    holder.heldBytes += held
-    memory.total += held
-  } else {
-    holder.heldBytes += heldPublishBytes(held)
-    memory.total += publishHoldCost(held)
-    held.refs++
-  }
-}
-
-/** Holds `bytes` for `holder` where `admit` admits them, and says whether it did. */
-function tryHold(holder: MemoryHolder, bytes: number): boolean {
-  if (!admit(holder, bytes)) return false
-  hold(holder, bytes)
-  return true
-}
-
-function letGo(holder: MemoryHolder, held: number | PublishBody): void {
-  if (holder.released) return
-  if (typeof held === 'number') {
-    holder.heldBytes -= held
-    memory.total -= held
-  } else {
-    holder.heldBytes -= heldPublishBytes(held)
-    held.refs--
-    memory.total -= publishHoldCost(held)
-  }
-  if (holder.heldBytes === 0) memory.holders.delete(holder)
-  wakeSoon()
-}
-
-/** Every byte held has an owner, and when that owner ends all it holds goes, wherever it was charged: what still runs
- *  for it, like a listener, lets go of nothing after this. Publish bodies have to go first, as others share them. */
-function releaseHolder(holder: MemoryHolder): void {
-  memory.total -= holder.heldBytes
-  holder.heldBytes = 0
-  holder.released = true
-  memory.holders.delete(holder)
-  wakeSoon()
 }
 
 /** Whether a wire may hand more copies: what a replay shares, a wire's socket can't. The top eighth is theirs, so the
@@ -403,28 +456,17 @@ function holdsEnough(): boolean {
   return memory.total + memory.reserved > shedTarget(maxMemoryOf())
 }
 
-/** What a `messages()` loop's queue, a stream's reader, or the upload a call keeps for its files once it has answered
- *  holds, on the ledger as a holder of its own: nothing else can lower it. */
-function queueMemory(): QueueMemory {
-  const holder: MemoryHolder = { heldBytes: 0 }
-  return {
-    tryHold: (bytes) => tryHold(holder, bytes),
-    letGo: (bytes) => letGo(holder, bytes),
-    release: () => releaseHolder(holder),
-  }
-}
-
 /** What its page may already have goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
- *  goes only with its last holder, so the level drops until the total does. A holder that can't reach it, its bytes on the
- *  wire, leaves this pass; 1, not 0, as its newest stays. */
+ *  goes only with its last account, so the level drops until the total does. An account that can't reach it, its bytes on
+ *  the wire, leaves this pass; 1, not 0, as its newest stays. */
 function reclaim(need: number, target: number): void {
   if (memory.total + need <= target) return
-  // A holder let go leaves the set as the walk reaches it, which the walk over the rest allows.
-  for (const holder of memory.holders) {
-    holder.letGoKept?.()
+  // An account let go leaves the set as the walk reaches it, which the walk over the rest allows.
+  for (const account of memory.accounts) {
+    account.holder.letGoKept?.()
     if (memory.total + need <= target) return
   }
-  const stuck = new Set<MemoryHolder>()
+  const stuck = new Set<MemoryAccount>()
   while (memory.total + need > target) {
     const largest = largestSheddable(stuck)
     const level = Math.max(1, largest - (memory.total + need - target))
@@ -433,21 +475,21 @@ function reclaim(need: number, target: number): void {
   }
 }
 
-/** The most a holder that sheds holds, of those not in `stuck`. */
-function largestSheddable(stuck: ReadonlySet<MemoryHolder>): number {
+/** The most an account whose holder sheds holds, of those not in `stuck`. */
+function largestSheddable(stuck: ReadonlySet<MemoryAccount>): number {
   let largest = 0
-  for (const holder of memory.holders) {
-    if (holder.shed && !stuck.has(holder) && holder.heldBytes > largest) largest = holder.heldBytes
+  for (const account of memory.accounts) {
+    if (account.holder.shed && !stuck.has(account) && account.heldBytes > largest) largest = account.heldBytes
   }
   return largest
 }
 
-/** Every holder that sheds, of those not in `stuck`, comes down to `level`; one that can't joins `stuck`. */
-function shedTo(level: number, stuck: Set<MemoryHolder>): void {
-  for (const holder of [...memory.holders]) {
-    if (!holder.shed || stuck.has(holder) || holder.heldBytes <= level) continue
-    holder.shed(level)
-    if (holder.heldBytes > level) stuck.add(holder)
+/** Every account whose holder sheds, of those not in `stuck`, comes down to `level`; one that can't joins `stuck`. */
+function shedTo(level: number, stuck: Set<MemoryAccount>): void {
+  for (const account of [...memory.accounts]) {
+    if (!account.holder.shed || stuck.has(account) || account.heldBytes <= level) continue
+    account.holder.shed(level)
+    if (account.heldBytes > level) stuck.add(account)
   }
 }
 
@@ -457,23 +499,23 @@ function maxMemoryOf(): number {
 }
 
 /** The most one channel holds, as `maxMemoryOf`. */
-function maxPendingBytesOf(): number {
-  return (memory.maxPendingBytes ||= getChannelConfig().maxPendingBytes)
+function maxChannelMemory(): number {
+  return (memory.maxChannelMemory ||= getChannelConfig().maxChannelMemory)
 }
 
-/** The most one holder may ever hold: a channel's limit, within what `maxMemory` holds past the room for waiting sends. */
+/** The most one account may ever hold: a channel's limit, within what `maxMemory` holds past the room for waiting sends. */
 function holdsAtMost(): number {
   const maxMemory = maxMemoryOf()
-  return Math.min(maxPendingBytesOf(), maxMemory - waitingRoom(maxMemory))
+  return Math.min(maxChannelMemory(), maxMemory - waitingRoom(maxMemory))
 }
 
-/** The top eighth is for wires' copies and for those under an equal share. */
-/** Whether `bytes` more would reach past the shedding target or the space left by waiting sends. */
+/** Whether these bytes would cross the shedding target or the room left by waiting sends. */
 function nearBudget(bytes: number): boolean {
   const maxMemory = maxMemoryOf()
   return memory.total + bytes > Math.min(shedTarget(maxMemory), heldAtMost(maxMemory, memory.reserved))
 }
 
+/** The top eighth is for wires' copies and for those under an equal share. */
 function shedTarget(maxMemory: number): number {
   return (maxMemory * 7) / 8
 }

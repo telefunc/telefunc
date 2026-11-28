@@ -73,17 +73,16 @@ async function onKeptUpload(first: File, second: File, third: File) {
   } finally {
     reader.releaseLock()
   }
+  const secondBytes = new Uint8Array(await second.arrayBuffer())
+  const secondResult =
+    secondBytes.length === 768 * 1024 && secondBytes.every((byte, i) => byte === i % 251)
+      ? 'bytes match'
+      : `read ${secondBytes.length} bytes`
+  const thirdResult = `read ${(await third.arrayBuffer()).byteLength} bytes`
   const channel = new Channel<(msg: 'answer' | 'second' | 'third') => string, never>()
-  channel.listen(async (msg) => {
+  channel.listen((msg) => {
     if (msg === 'answer') return 'x'.repeat(512 * 1024)
-    try {
-      const bytes = new Uint8Array(await (msg === 'second' ? second : third).arrayBuffer())
-      return bytes.length === 768 * 1024 && bytes.every((byte, i) => byte === i % 251)
-        ? 'bytes match'
-        : `read ${bytes.length} bytes`
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err)
-    }
+    return msg === 'second' ? secondResult : thirdResult
   })
   return channel.client
 }

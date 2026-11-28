@@ -2,6 +2,7 @@ export { MemoryRoomDriver }
 
 // The in-process Room driver, and the reference for Room SPI semantics: its clock is authority time.
 
+import { hasKey } from '../shared/hasKey.js'
 import type {
   CellCount,
   CellCounter,
@@ -367,7 +368,7 @@ class MemoryRoomDriver implements RoomDriver {
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
     const incarnation = this.readableIncarnation(roomId, inc)
     if (incarnation === null) return { kind: 'stale-incarnation' }
-    const keys = 'keys' in sel ? sel.keys : cellKeysWithPrefix(incarnation, sel.prefix)
+    const keys = hasKey(sel, 'keys') ? sel.keys : cellKeysWithPrefix(incarnation, sel.prefix)
     return cellsRead(incarnation, keys, Date.now(), sel.beside)
   }
 
@@ -563,7 +564,9 @@ class MemoryRoomDriver implements RoomDriver {
     const incarnation = this.storedIncarnation(roomId, inc)
     if (incarnation === undefined) return []
     if (of === undefined) return Array.from(incarnation.retained.values(), (entry) => copyLane(entry.lane))
-    const keys = 'member' in of ? incarnation.retainedOf.get(of.member) : incarnation.retainedOfTrack.get(of.track)
+    const keys = hasKey(of, 'member')
+      ? incarnation.retainedOf.get(of.member)
+      : incarnation.retainedOfTrack.get(of.track)
     return Array.from(keys ?? [], (key) => {
       const entry = incarnation.retained.get(key)
       assert(entry !== undefined)

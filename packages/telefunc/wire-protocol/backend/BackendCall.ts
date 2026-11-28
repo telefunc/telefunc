@@ -24,15 +24,15 @@ class BackendCall {
    *  changes for this call. Its failure is told as the call stands then. The close waits for nothing else. */
   static async run<T>(work: (call: BackendCall) => Promise<T>): Promise<T> {
     const call = new BackendCall()
-    let result: { value: T } | { error: unknown }
+    let result: { ok: true; value: T } | { ok: false; error: unknown }
     try {
-      result = { value: await work(call) }
+      result = { ok: true, value: await work(call) }
     } catch (error) {
-      result = { error }
+      result = { ok: false, error }
     }
     call.closed = true
     while (call.unsettled.size > 0) await Promise.allSettled(call.unsettled)
-    if ('error' in result) throw call.failure(result.error)
+    if (!result.ok) throw call.failure(result.error)
     return result.value
   }
 

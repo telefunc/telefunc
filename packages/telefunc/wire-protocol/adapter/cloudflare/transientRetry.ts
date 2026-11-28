@@ -1,13 +1,11 @@
-export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry, isOverloaded }
+export { TransientRetry }
 
-import { CallNotSent } from './OrderedStubs.js'
+import { CallNotSent, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './OrderedStubs.js'
+import { hasProp } from '../../../utils/hasProp.js'
 
 /** As Cloudflare's error-handling page shows: 3 attempts, the waits between them drawn as `100 ms × random × 2^n`. */
 const TRANSIENT_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_BASE_MS = 100
-/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
- *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
-const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** A Durable Object call that is made again where it failed as Cloudflare says to retry, from its first attempt on. */
 class TransientRetry {
@@ -45,11 +43,5 @@ class TransientRetry {
 
 /** A failure Cloudflare marks as transient: `.retryable`, unless `.overloaded`, which it says not to retry. */
 function isRetryable(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false
-  return 'retryable' in error && error.retryable === true && !isOverloaded(error)
-}
-
-/** A failure Cloudflare marks `.overloaded`, which it says not to retry. */
-function isOverloaded(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'overloaded' in error && error.overloaded === true
+  return hasProp(error, 'retryable', 'boolean') && error.retryable && !isOverloaded(error)
 }

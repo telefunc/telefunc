@@ -11,7 +11,7 @@ export {
   resolveCloudflareLocationHint,
   resolveSessionRoutingTarget,
 }
-export type { CloudflareScale, LocationBucket, SessionRoutingTarget }
+export type { CloudflareScale, LocationBucket }
 
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
 import { assert, assertUsage } from '../../../utils/assert.js'

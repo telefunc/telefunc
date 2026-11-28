@@ -28,12 +28,12 @@ import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { queueMemory } from './channelMemory.js'
+import { MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
-import { publishBody, type PublishBody } from './PublishBody.js'
+
 import { EVERY_STREAM } from '../ownStream.js'
 import type { BroadcastKind } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
@@ -124,7 +124,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   }
 
   messages(options?: { signal?: AbortSignal }) {
-    return broadcastMessages<ChannelData<T>>(this, options, queueMemory())
+    return broadcastMessages<ChannelData<T>>(this, options, new MemoryAccount())
   }
 
   // Channel methods that don't apply to broadcast: throw at runtime.
@@ -388,7 +388,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
   let body = globalObject.publishBodies.get(info)
   if (!body) {
     const lossy = isLossy(payload)
-    body = publishBody(payload, info, lossy ? stream : EVERY_STREAM, lossy)
+    body = PublishBody.from(payload, info, lossy ? stream : EVERY_STREAM, lossy)
     globalObject.publishBodies.set(info, body)
   }
   return body

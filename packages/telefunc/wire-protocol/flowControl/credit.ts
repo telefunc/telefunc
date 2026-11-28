@@ -21,8 +21,8 @@ interface CreditOwner {
   holdsEnough?(): boolean
 }
 
-/** The largest credit window, each way, of a server whose channels hold `maxMemory` together and `maxPendingBytes`
+/** The largest credit window, each way, of a server whose channels hold `maxMemory` together and `maxChannelMemory`
  *  each: what a small host or channel holds is small. */
-function creditWindowOf(maxMemory: number, maxPendingBytes: number): number {
-  return Math.min(CREDIT_WINDOW_MAX_BYTES, Math.min(maxMemory, maxPendingBytes) / 2)
+function creditWindowOf(maxMemory: number, maxChannelMemory: number): number {
+  return Math.min(CREDIT_WINDOW_MAX_BYTES, Math.min(maxMemory, maxChannelMemory) / 2)
 }

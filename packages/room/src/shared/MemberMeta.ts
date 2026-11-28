@@ -1,6 +1,7 @@
 export { MemberMeta, assignAttributes, sameValue }
 export type { MetaRewinds, MetaWrite }
 
+import { hasKey } from './hasKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { freezeMeta } from './freezeMeta.js'
 import type { MemberMetaUpdate } from './protocol.js'
@@ -65,7 +66,7 @@ class MemberMeta {
 
   /** Whether `write` leaves the meta another value. */
   changedBy(write: MetaWrite): boolean {
-    if ('meta' in write) return !sameValue(write.meta, this.object)
+    if (hasKey(write, 'meta')) return !sameValue(write.meta, this.object)
     return Object.entries(write.attrs).some(([key, value]) => {
       if (this.setKeys?.has(key)) return value === undefined || !sameValue(value, this.setKeys.get(key))
       const held = Object.hasOwn(this._object, key) && !this.removedKeys?.has(key)
@@ -91,7 +92,7 @@ class MemberMeta {
     const seq = this.seq
     if (update.seq <= seq) return 'stale'
     let changed: boolean
-    if ('meta' in update) {
+    if (hasKey(update, 'meta')) {
       const metaChanged = this.changedBy(update)
       if (metaChanged) this._object = freezeMeta(update.meta)
       const connected = update.disconnected !== true
@@ -99,7 +100,7 @@ class MemberMeta {
       this._connected = connected
     } else if (update.seq > seq + 1) {
       return 'gap'
-    } else if ('connected' in update) {
+    } else if (hasKey(update, 'connected')) {
       changed = update.connected !== this._connected
       this._connected = update.connected
     } else {

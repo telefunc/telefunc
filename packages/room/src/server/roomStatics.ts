@@ -1,6 +1,7 @@
 export { roomStatics, sendToParticipantRef }
 export type { ParticipantInfo, RoomGuardHooks, RoomGuards, RoomStatic }
 
+import { hasKey } from '../shared/hasKey.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
@@ -381,7 +382,7 @@ async function closeRoom(id: string): Promise<void> {
 /** `target` checked and copied: `{ id }` when it has an `id`, else `{ identity }`. */
 function ownParticipantRef(target: unknown): ParticipantRef {
   assertUsage(isObject(target), 'The participant ref should be { id } or { identity }')
-  if ('id' in target) {
+  if (Object.hasOwn(target, 'id')) {
     const { id } = target
     assertUsage(typeof id === 'string' && id.length > 0, 'The participant { id } should be a non-empty string')
     return { id }
@@ -400,7 +401,7 @@ async function resolveParticipantRef(
   checkBeforeWriting: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
   const ref = ownParticipantRef(target)
-  if ('id' in ref) {
+  if (hasKey(ref, 'id')) {
     const members = await reapAndReadMembersById(store, incarnation, [ref.id], checkBeforeWriting)
     if (members.length === 0) throw participantGoneError(ref.id)
     return members
@@ -419,7 +420,7 @@ async function removeParticipant(id: string, target: ParticipantRef & { reason?:
     const incarnation = await findRoom(store, id)
     if (incarnation === null) {
       // An `{ identity }` matches nobody in a room that is missing or closed; an `{ id }` names one who isn't there.
-      if ('id' in ref) throw roomNotFoundError(id)
+      if (hasKey(ref, 'id')) throw roomNotFoundError(id)
       return
     }
     // No tab goes while another tab's leave would be refused for its size.
@@ -487,7 +488,7 @@ async function sendToParticipantRef(
     const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
     const members = await resolveParticipantRef(store, incarnation, target, commitFitsBeforeWriting(store, dms))
-    if ('id' in target)
+    if (hasKey(target, 'id'))
       return deliveredOrThrow(id, await sendDm(store, id, incarnation.inc, target.id, dms.of(target.id)))
     const receipts: RoomSendReceipt[] = []
     // Each send goes on after another failed, so the failure is told once every one settled.

@@ -6,13 +6,8 @@ import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import {
-  HELD_SEND_OVERHEAD_BYTES,
-  letGo,
-  releaseHolder,
-  tryHold,
-  type MemoryHolder,
-} from '../channel/server/channelMemory.js'
+import { HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
+import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
 import { BackendError } from './BackendError.js'
@@ -137,7 +132,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private attempt: DriverAttempt | null = null
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
-  private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryHolder } | null | undefined
+  private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
   private drainingStartup = false
   private startupFailure?: { error: unknown }
   /** It stopped or closed: what the attempt says from here on is ignored. */
@@ -194,14 +189,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     if (payload === null) return
     const targets = this.targets()
     if (this.early === null) return this.dispatch(payload, ordering, targets)
-    const early = (this.early ??= { messages: new Fifo(), memory: { heldBytes: 0 } })
+    const early = (this.early ??= { messages: new Fifo(), memory: new MemoryAccount() })
 
     // Account for the payload, queue entry and the references in its snapshot before copying the driver's bytes.
     const bytes =
       (typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength) +
       HELD_SEND_OVERHEAD_BYTES +
       targets.length * 8
-    if (!tryHold(early.memory, bytes)) {
+    if (!early.memory.tryHold(bytes)) {
       return this.failStartup(
         new ChannelOverflowError('Backend subscription closed: its startup messages exceeded the channel memory limit'),
       )
@@ -275,7 +270,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
       const message = early.messages.shift()
       if (message === undefined) break
       const { payload, ordering, targets, bytes } = message
-      letGo(early.memory, bytes)
+      early.memory.letGo(bytes)
       this.dispatch(payload, ordering, targets)
     }
     this.clearEarly()
@@ -294,7 +289,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private clearEarly(): void {
-    if (this.early) releaseHolder(this.early.memory)
+    if (this.early) this.early.memory.release()
     this.early = null
   }
 

@@ -405,9 +405,9 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 
 | Method | Description |
 |---|---|
-| `publish(data, { lossy? }?)` | Publish to every subscriber of the key. Returns a receipt. |
+| `publish(data, { lossy? }?)` | Publish to subscribers of the key, subject to the <Link href="#errors">limits below</Link>. Returns a receipt. |
 | `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect, or once you remove it while the channel is open. |
-| `publishBinary(data, { lossy? }?)` | Publish raw binary to every subscriber. Returns a receipt. |
+| `publishBinary(data, { lossy? }?)` | Publish raw binary to subscribers of the key. Returns a receipt. |
 | `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function whose `opened` promise follows the same rules. |
 | `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
 | `onOpen(cb)` | Called when the channel opens. |
@@ -446,8 +446,8 @@ Server code can join a broadcast by its `key`. A client joins when a telefunctio
 |---|---|---|
 | Topology | One server ↔ one client | All members sharing a `key` (server and client) |
 | Methods | `send()` / `listen()` | `publish()` / `subscribe()` |
-| Delivery | The other end | Every subscriber of the `key`, including the publisher |
-| Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientToServer, ServerToClient>`</li><li>The server uses the `new Channel()` instance, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance</li></ul> |
+| Delivery | The other end | Subscribers of the `key`, including the publisher if subscribed |
+| Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientMessageType, ServerMessageType>`</li><li>The server uses the `new Channel()` instance, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance</li></ul> |
 | Message return | The other end's reply (if `{ ack: true }`) | A receipt: `{ key, seq, timestamp }` |
 | Skip to the newest | Per send, in either direction: `send(data, { lossy: true })` | Per publish, from any member: `publish(data, { lossy: true })` |
 | `close()` | Closes the channel for both ends | Detaches this member; the group lives on |
@@ -463,7 +463,7 @@ Use `await` inside `try` to handle errors from a send or publish.
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
 | `NetworkError` (`isChannel: true`) | The connection stayed down past `reconnectTimeout`, the server ran out of room for messages to resend, or the user left the page (server only) | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelOverflowError` | A `send()` hit the server's memory limit | **Open** | `await` your sends (only that call rejects; `{ ack: true }` may have run already) |
+| `ChannelOverflowError` | A `send()` hit the server's memory limit | Open, unless the refusal itself cannot fit | Await each send. Recreate the channel if it closed. Before retrying an acknowledged send, account for any work the listener may already have done. |
 | `ChannelOverflowError` | Client messages outran the server's memory limit | Closed | Recreate the channel; `await` sends and finish `listen()` callbacks sooner |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
 | `BackendError` (`publish()`) | With <Link href="/redis">`@telefunc/redis`</Link>, Redis couldn't run the publish | Open | See <Link href="/redis#errors">Redis errors</Link> |

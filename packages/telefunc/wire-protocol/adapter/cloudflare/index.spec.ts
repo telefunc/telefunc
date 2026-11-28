@@ -48,8 +48,7 @@ const mocks = vi.hoisted(() => {
   return {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
-    setAdapterMaxFrameBytes: vi.fn(),
-    setAdapterMaxMemory: vi.fn(),
+    setAdapterLimits: vi.fn(),
     getServerConfig: vi.fn(() => ({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })),
     jsonResponse,
     telefuncMock: vi.fn(async () => jsonResponse()),
@@ -82,13 +81,13 @@ vi.mock('../../channel/server/ws.js', () => ({
 
 vi.mock('../../../node/server/serverConfig.js', () => ({
   getServerConfig: mocks.getServerConfig,
+  onBroadcastTransportChange: () => {},
   getTelefuncUrl: () => '/_telefunc',
-  setAdapterMaxFrameBytes: mocks.setAdapterMaxFrameBytes,
-  setAdapterMaxMemory: mocks.setAdapterMaxMemory,
+  setAdapterLimits: mocks.setAdapterLimits,
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
-  serveRuntimeRequest: mocks.telefuncMock,
+  serve: mocks.telefuncMock,
 }))
 
 vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
@@ -110,7 +109,6 @@ import type { BroadcastPublishRequest } from './broadcastRpc.js'
 import type { BroadcastDelivery } from './extensions.js'
 import { assert } from '../../../utils/assert.js'
 import { durableObjectState, webSocket } from '../../test/cloudflareRuntime.js'
-import { upgradesTakenHere } from '../../../node/server/runTelefunc/takesUpgrades.js'
 
 function createBinding() {
   const fetch = vi.fn(async (request: Request) => new Response(request.headers.get('x-telefunc-shard') ?? 'missing'))
@@ -139,7 +137,7 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableUpgrade.mockReset()
   mocks.crosswsAdapter.handleDurableMessage.mockReset()
   mocks.crosswsAdapter.handleDurableClose.mockReset()
-  mocks.setAdapterMaxFrameBytes.mockClear()
+  mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
   mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })
   mocks.telefuncMock.mockClear()
@@ -290,11 +288,10 @@ describe('cloudflare adapter entrypoint', () => {
         headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
       }),
     )
-    // The Durable Object answers the upgrade itself, so its pages are offered WebSocket.
-    expect(mocks.telefuncMock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ clientGone: expect.any(AbortSignal), takesUpgrades: upgradesTakenHere }),
-    )
+    expect(mocks.telefuncMock).toHaveBeenCalledWith({
+      request: expect.any(Request),
+      context: { userId: 'user-1' },
+    })
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
     const [transport] = mocks.transportInstances
     const [member] = transport?.members ?? []

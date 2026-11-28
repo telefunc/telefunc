@@ -1,7 +1,7 @@
 export { unorderedEventBody, orderedBody, trackFrameBody, MemberMessageBodies }
 
 import { stringify } from '@brillout/json-serializer/stringify'
-import { publishBody, type OrderingInfo, type PublishBody } from 'telefunc/__internal'
+import { PublishBody, type OrderingInfo } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { BinaryFrame } from '../shared/binary.js'
 import type {
@@ -20,20 +20,20 @@ assertIsNotBrowser()
 function unorderedEventBody(
   event: RoomCtrlEnvelope | RoomRosterEvent | RoomJoinedEvent | RoomDemandEvent | ParticipantStubNotice,
 ): PublishBody {
-  return publishBody(stringify(event), { seq: 0, timestamp: Date.now() }, null, false)
+  return PublishBody.from(stringify(event), { seq: 0, timestamp: Date.now() }, null, false)
 }
 
 /** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays
  *  whole. */
 function orderedBody(serialized: string, info: OrderingInfo): PublishBody {
-  return publishBody(serialized, info, null, false)
+  return PublishBody.from(serialized, info, null, false)
 }
 
 /** A track's frame as its lane carried it, in its track's stream. One published with `lossy: true` gives way to a newer
  *  lossy one of its track that no wire has taken; a plain one goes after the lossy one waiting before it. */
 function trackFrameBody(frame: BinaryFrame, framed: Uint8Array, info: OrderingInfo): PublishBody {
   const stream = encodeLaneKey({ kind: 'binary', member: frame.from, track: frame.track })
-  return publishBody(framed, info, stream, frame.lossy)
+  return PublishBody.from(framed, info, stream, frame.lossy)
 }
 
 /** A member's message as its lane carried it, stamped, and without the stamp, each made once for every client. */

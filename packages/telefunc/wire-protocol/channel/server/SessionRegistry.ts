@@ -2,31 +2,24 @@ export { SessionRegistry }
 export type { ChannelHandle, Session }
 
 import type { ServerChannel } from './ServerChannel.js'
-import type { IndexedPeer } from './IndexedPeer.js'
+import type { IndexedPeer } from './ServerReplay.js'
 import type { WireEntry } from './ChannelMux.js'
 import type { SessionCause } from '../endCause.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
-import { catchUpDroppedTimer } from '../../../workarounds/workerdDroppedTimers.js'
 
-/** A channel as one session holds it: its index there and the peer it sends through, none once its wire went. */
+/** A channel's index and current peer in its session. */
 type ChannelHandle = { channel: ServerChannel; ix: number; peer: IndexedPeer | null }
 
-/** A page's session, under one id for its life: its channels by index, and the one wire that holds it, which alone
- *  speaks for its channels. */
+/** The page's channels and the wire currently authorized to dispatch their frames. */
 type Session = {
   readonly id: string
   readonly channels: Map<number, ChannelHandle>
   holder: WireEntry | null
-  /** The page's number for the newest of its wires that took the session: an older attempt's RECONCILE or PREPARE,
-   *  read later, takes nothing. */
+  /** The highest connection attempt that took this session. Older attempts cannot take it back. */
   high: number
 }
 
-/** What the server keeps of a session that left the registry, under its id, until `leavesAt`: why the server ended it,
- *  or `retired` where it emptied with no wire holding it or its page left; and the highest attempt of its page's that
- *  took it or that its end answered, which an attempt read later must be above to take anything, and which only rises.
- *  A reopen answered from it raises that attempt in place and nothing more: no record is written again, and its instant
- *  never moves. */
+/** The terminal result and latest attempt kept for a removed session until its fixed deadline. */
 type KeptEnd = {
   readonly end: SessionCause | 'retired'
   high: number
@@ -34,23 +27,17 @@ type KeptEnd = {
 }
 
 type SessionRegistryOptions = {
-  /** The instant, on the `performance` clock, a session that retires now leaves its record at. */
+  /** Computes a retired session's deadline on the performance clock. */
   retiredLeavesAt: () => number
 }
 
-/** Each session by id, and the sessions each channel is in: a frame finds its channel by session and index, and an
- *  ending channel leaves every session in O(its sessions). Every change writes both maps. A session is stored while a
- *  wire holds it or it has a channel. One that leaves is kept under its id as a record, written once, until an instant
- *  fixed as it is written: a page that missed its wire's last word reopens naming its session, and is answered with
- *  the same end; an older attempt of the page's, read after a newer one, takes nothing. Records are written with one
- *  window, so the map's insertion order is their instants' order, and one timer frees them; where a host dropped that
- *  timer, the next record written does. */
+/** Indexes sessions by ID and channel. Retains terminal results until the reconnect window expires. */
 class SessionRegistry {
   private readonly bySession = new Map<string, Session>()
   private readonly byChannel = new Map<string, Map<string, number>>()
   private readonly kept = new Map<string, KeptEnd>()
   private readonly sweep = new DeadlineTimer({ unref: true })
-  /** The instant the sweep waits for, while it waits. */
+  /** The deadline armed on the sweep timer. */
   private sweepAt: number | null = null
   private readonly retiredLeavesAt: () => number
 
@@ -58,23 +45,24 @@ class SessionRegistry {
     this.retiredLeavesAt = retiredLeavesAt
   }
 
-  /** Keeps `end` under `sessionId` until `leavesAt`, where no record is kept under it; one kept already stands. */
+  /** Records the first terminal result for a session. */
   keepEnd(sessionId: string, end: KeptEnd['end'], high: number, leavesAt: number): void {
     if (this.keptOf(sessionId) !== undefined) return
-    catchUpDroppedTimer(this.sweepAt, this.drain)
-    // One past its instant that the sweep hasn't freed yet goes, so that the map stays in the order of the instants.
+    // Workerd can drop timers when the request that armed them ends.
+    if (this.sweepAt !== null && this.sweepAt <= performance.now()) this.drain()
+    // Reinsert an expired record to keep the map ordered by deadline.
     this.kept.delete(sessionId)
     this.kept.set(sessionId, { end, high, leavesAt })
     if (this.kept.size === 1) this.waitFor(leavesAt)
   }
 
-  /** The record kept under `sessionId`, before its instant; from the instant on, none. */
+  /** Returns the terminal record if it is still live. */
   keptOf(sessionId: string): KeptEnd | undefined {
     const kept = this.kept.get(sessionId)
     return kept !== undefined && performance.now() < kept.leavesAt ? kept : undefined
   }
 
-  /** A newer attempt of the page's takes the retired session `sessionId` again: its record goes. */
+  /** Lets a newer connection attempt reopen the retired session. */
   revive(sessionId: string): void {
     this.kept.delete(sessionId)
   }
@@ -110,26 +98,6 @@ class SessionRegistry {
     return this.byChannel.get(channelId)?.get(sessionId)
   }
 
-  /** `entry`, the page's wire numbered `attempt`, holds the session from now on; another wire that held it holds
-   *  nothing, and is returned. */
-  handOver(session: Session, entry: WireEntry, attempt: number): WireEntry | null {
-    const previous = session.holder === entry ? null : session.holder
-    if (previous !== null) previous.holds = null
-    session.holder = entry
-    session.high = Math.max(session.high, attempt)
-    entry.holds = session
-    return previous
-  }
-
-  /** `entry` holds nothing from now on; a session that no wire holds and that has no channel goes. */
-  release(entry: WireEntry): void {
-    const session = entry.holds
-    if (session === null) return
-    entry.holds = null
-    session.holder = null
-    this.dropIfEmpty(session)
-  }
-
   /** Replaces the session's channels with `handles`, and returns those it had. */
   setChannels(session: Session, handles: Iterable<ChannelHandle>): Map<number, ChannelHandle> {
     const previous = new Map(session.channels)
@@ -151,7 +119,7 @@ class SessionRegistry {
     bindings.set(session.id, h.ix)
   }
 
-  /** Takes the channel at `ix` out of the session and returns it; an emptied session goes, as in `removeChannel`. */
+  /** Removes the channel at this index and retires the session if it is empty and detached. */
   remove(session: Session, ix: number): ChannelHandle | undefined {
     const handle = session.channels.get(ix)
     if (handle === undefined) return undefined
@@ -161,11 +129,9 @@ class SessionRegistry {
     return handle
   }
 
-  /** Takes the session out, its holder releasing it, and returns its channels, for the caller to detach. */
+  /** Removes a detached session and returns its channels so the mux can close them. */
   removeSession(session: Session): Map<number, ChannelHandle> {
     if (this.bySession.get(session.id) === session) this.leave(session)
-    if (session.holder !== null) session.holder.holds = null
-    session.holder = null
     const channels = new Map(session.channels)
     for (const handle of channels.values()) this.unbind(session.id, handle)
     session.channels.clear()
@@ -180,8 +146,6 @@ class SessionRegistry {
       const session = this.bySession.get(sessionId)
       if (!session) continue
       session.channels.delete(ix)
-      // Last channel gone and no wire holding it: drop the session, or it outlives every reconcile that could ever
-      // name it (a session whose wire was lost is otherwise only removed by a reconcile or its page's leaving).
       this.dropIfEmpty(session)
     }
   }
@@ -192,13 +156,13 @@ class SessionRegistry {
     if (bindings?.size === 0) this.byChannel.delete(handle.channel.id)
   }
 
-  private dropIfEmpty(session: Session): void {
+  dropIfEmpty(session: Session): void {
     if (session.channels.size === 0 && session.holder === null && this.bySession.get(session.id) === session) {
       this.leave(session)
     }
   }
 
-  /** The session leaves the registry. Unless the server ended it, whose end is kept already, it is kept as retired. */
+  /** Records a session as retired unless a terminal result is already present. */
   private leave(session: Session): void {
     this.bySession.delete(session.id)
     this.keepEnd(session.id, 'retired', session.high, this.retiredLeavesAt())

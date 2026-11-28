@@ -1,6 +1,5 @@
 export {
   ACK_STATUS,
-  ERROR_REASON,
   encode,
   withTook,
   stampWindowHold,
@@ -9,18 +8,17 @@ export {
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   isOneFrame,
   messageFrames,
+  writeMessageFrame,
   lengthBytes,
   decode,
   decodeClientFrame,
   isSequencedFrame,
-  peekTag,
   isCloseOutcomeFrame,
   tellsLastRead,
   channelOf,
 }
 export type {
   AckResultStatus,
-  ErrorReason,
   DecodedFrame,
   ChannelFrame,
   ChannelCtrlFrame,
@@ -45,7 +43,7 @@ import {
   readU32,
   readU64,
 } from './header.js'
-import { TAG, isSequencedTag, isWireCtrlTag } from './tags.js'
+import { TAG, WIRE_ERROR_CODE, isSequencedTag, isWireCtrlTag, type WireErrorCode } from './tags.js'
 import {
   parseBarrierPayload,
   parseJsonPayload,
@@ -68,8 +66,6 @@ import {
 } from './publishInfo.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder, textEncoder } from './envelope.js'
-import { assert } from '../../utils/assert.js'
-import { END_CAUSE } from '../channel/endCause.js'
 
 const PING_ENTRY_BYTES = 6
 const PONG_ENTRY_BYTES = 7
@@ -102,31 +98,12 @@ const ACK_STATUS = {
 
 type AckResultStatus = (typeof ACK_STATUS)[keyof typeof ACK_STATUS]
 
-/** Why a channel ended, as `ERROR` carries it: each cause's code (`END_CAUSE`, which says what each means). */
-const ERROR_REASON = {
-  OVERFLOW: END_CAUSE.overflow.code,
-  LOST: END_CAUSE.lost.code,
-  NOT_IN_EFFECT: END_CAUSE.notInEffect.code,
-  ENDED: END_CAUSE.ended.code,
-  CLOSE_TIMED_OUT: END_CAUSE.closeTimedOut.code,
-  FRAME_OVER_LIMIT: END_CAUSE.frameOverLimit.code,
-  FRAME_REFUSED: END_CAUSE.frameRefused.code,
-  UNCONFIRMED: END_CAUSE.unconfirmed.code,
-  UNREADABLE: END_CAUSE.unreadable.code,
-  RECEIVE_BUDGET: END_CAUSE.receiveBudget.code,
-  SEND_BUDGET: END_CAUSE.sendBudget.code,
-  END_NOT_KEPT: END_CAUSE.endNotKept.code,
-}
-
-type ErrorReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON]
-
 // ===== Decoded frame =====
 
-/** `bytes`: the whole frame, what flow control counts, so an empty message counts too. `lossy`: it came behind a
- *  `PUBLISH_TO`, as a send a newer one may have replaced. */
+/** `bytes`: the whole frame, what flow control counts, so an empty message counts too. */
 type ChannelDataFrame = { index: number; seq: number; bytes: number } & (
-  | { tag: typeof TAG.TEXT; text: string; lossy?: true }
-  | { tag: typeof TAG.BINARY; data: Uint8Array; lossy?: true }
+  | { tag: typeof TAG.TEXT; text: string }
+  | { tag: typeof TAG.BINARY; data: Uint8Array }
   | { tag: typeof TAG.TEXT_ACK_REQ; text: string }
   | { tag: typeof TAG.BINARY_ACK_REQ; data: Uint8Array }
   | { tag: typeof TAG.ACK_RES; ackedSeq: number; status: AckResultStatus; text: string }
@@ -332,39 +309,6 @@ const encode = {
     writeU32(frame, HEADER, bytes)
     return frame
   },
-  /** Writes the frames in order. A null slot takes the next publish index and sequence from `routes`. */
-  message(
-    frames: readonly (Uint8Array | null)[],
-    bytes: number,
-    routes?: readonly number[],
-    count = frames.length,
-  ): Uint8Array<ArrayBuffer> {
-    const message = new Uint8Array(bytes)
-    const last = count - 1
-    let at = 0
-    let route = 0
-    for (let i = 0; i <= last; i++) {
-      const frame = frames[i]
-      if (frame === null) {
-        const index = routes?.[route++]
-        const seq = routes?.[route++]
-        assert(index !== undefined && seq !== undefined)
-        writeHeader(message, TAG.PUBLISH_TO, index, seq, at)
-        at += HEADER
-        continue
-      }
-      assert(frame !== undefined)
-      const tag = frame[0]
-      if (i < last && (tag === undefined || lengthBytes(tag) > 0)) {
-        writeHeader(message, TAG.LENGTH, 0, frame.byteLength, at)
-        at += HEADER
-      }
-      message.set(frame, at)
-      at += frame.byteLength
-    }
-    return message
-  },
-
   // ── Per-channel ctrls ──
   close(index: number, timeoutMs: number, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 4)
@@ -377,7 +321,7 @@ const encode = {
   /** Wire: [header][u32 lastSeq], as CLOSE_ACK. */
   closeDone: (index: number, lastSeq: number, seq: number) => encodeReadThrough(TAG.CLOSE_DONE, index, lastSeq, seq),
   abort: (index: number, abortValue: string, seq: number) => encodeTextFrame(TAG.ABORT, index, abortValue, seq),
-  error(index: number, reason: ErrorReason, seq: number): Uint8Array<ArrayBuffer> {
+  error(index: number, reason: WireErrorCode, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 1)
     writeHeader(frame, TAG.ERROR, index, seq)
     frame[HEADER] = reason
@@ -475,29 +419,40 @@ function fixedBytes(tag: number): number {
 }
 
 const FIXED_BYTES: Partial<Record<number, number>> = {
-  [TAG.FIN]: encode.fin().byteLength,
-  [TAG.PUBLISH_TO]: encode.publishTo(0, 0).byteLength,
-  [TAG.STREAM_REQUEST_OPEN_ACK]: encode.streamRequestOpenAck().byteLength,
-  [TAG.RECONCILE_TAKEN]: encode.reconcileTaken().byteLength,
-  [TAG.PIECES_ACK_REQ]: encode.piecesAckReq().byteLength,
-  [TAG.PIECES_ACK]: encode.piecesAck(0, 0, 0).byteLength,
-  [TAG.ANNOUNCE]: encode.announce(0, 0).byteLength,
-  [TAG.CLOSE]: encode.close(0, 0, 0).byteLength,
-  [TAG.CLOSE_ACK]: encode.closeAck(0, 0, 0).byteLength,
-  [TAG.CLOSE_DONE]: encode.closeDone(0, 0, 0).byteLength,
-  [TAG.ERROR]: encode.error(0, ERROR_REASON.LOST, 0).byteLength,
-  [TAG.WINDOW]: encode.window(0, 0, 0).byteLength,
-  [TAG.WANTED]: encode.wanted(0, 0).byteLength,
-  [TAG.BDP_PING]: encode.bdpPing(0, 0).byteLength,
-  [TAG.BDP_PING_ACK]: encode.bdpPingAck(0, 0, 0, 0).byteLength,
-  [TAG.MSG_WINDOW]: encode.msgWindow(0, 0).byteLength,
-  [TAG.ATTACH_RESULT]: encode.attachResult(0, null).byteLength,
+  [TAG.FIN]: HEADER,
+  [TAG.PUBLISH_TO]: HEADER,
+  [TAG.STREAM_REQUEST_OPEN_ACK]: HEADER,
+  [TAG.RECONCILE_TAKEN]: HEADER,
+  [TAG.PIECES_ACK_REQ]: HEADER,
+  [TAG.PIECES_ACK]: HEADER + 12,
+  [TAG.ANNOUNCE]: HEADER + 4,
+  [TAG.CLOSE]: HEADER + 4,
+  [TAG.CLOSE_ACK]: HEADER + 4,
+  [TAG.CLOSE_DONE]: HEADER + 4,
+  [TAG.ERROR]: HEADER + 1,
+  [TAG.WINDOW]: HEADER + 10,
+  [TAG.WANTED]: HEADER + 4,
+  [TAG.BDP_PING]: HEADER + 4,
+  [TAG.BDP_PING_ACK]: HEADER + 12,
+  [TAG.MSG_WINDOW]: HEADER + 4,
+  [TAG.ATTACH_RESULT]: HEADER + 5,
 }
 
 /** The bytes of the LENGTH a frame of `tag` needs ahead of it when another follows it in its message: 0 where its
  *  tag fixes its bytes. */
 function lengthBytes(tag: number): number {
   return fixedBytes(tag) === 0 ? HEADER : 0
+}
+
+/** Write a frame and its LENGTH prefix if another frame follows and its tag does not specify its size. */
+function writeMessageFrame(message: Uint8Array, at: number, frame: Uint8Array, hasNext: boolean): number {
+  const tag = frame[0]
+  if (hasNext && (tag === undefined || lengthBytes(tag) > 0)) {
+    writeHeader(message, TAG.LENGTH, 0, frame.byteLength, at)
+    at += HEADER
+  }
+  message.set(frame, at)
+  return at + frame.byteLength
 }
 
 /** Whether a transport message holds one frame. */
@@ -526,16 +481,11 @@ function* messageFrames(message: Uint8Array<ArrayBuffer>): Generator<Uint8Array<
   }
 }
 
-/** The tag is the first header byte — readable before the frame is known to be well-formed. */
-function peekTag(raw: Uint8Array): number | undefined {
-  return raw[0]
-}
-
 /** A frame that answers a close or ends it: CLOSE_ACK, CLOSE_DONE, or the ERROR of a close that timed out. The CLOSE that
  *  begins it is not one. */
 function isCloseOutcomeFrame(frame: Uint8Array): boolean {
-  const tag = frame[0]
-  if (tag === TAG.ERROR) return frame[HEADER] === ERROR_REASON.CLOSE_TIMED_OUT
+  const tag = readTag(frame)
+  if (tag === TAG.ERROR) return frame[HEADER] === WIRE_ERROR_CODE.CLOSE_TIMED_OUT
   return tag === TAG.CLOSE_ACK || tag === TAG.CLOSE_DONE
 }
 
@@ -549,8 +499,8 @@ function tellsLastRead<F extends DecodedFrame>(
 /** The channel a frame is on, from its header alone: none for a frame of the connection's own, or for one too short to
  *  have a header. */
 function channelOf(raw: Uint8Array): number | undefined {
-  const tag = raw[0]
-  return tag !== undefined && !isWireCtrlTag(tag) && raw.byteLength >= HEADER ? readU16(raw, 1) : undefined
+  const tag = readTag(raw)
+  return tag !== 0 && !isWireCtrlTag(tag) && raw.byteLength >= HEADER ? readU16(raw, 1) : undefined
 }
 
 function decode(frame: Uint8Array): DecodedFrame {
@@ -750,9 +700,16 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
  *  size cap. Both are checked on the raw bytes because their job is to bound what an unauthenticated
  *  peer can make us parse. After `decode` they would be bounding nothing. */
 function decodeClientFrame(raw: Uint8Array<ArrayBuffer>, maxUpgradeFrameBytes: number): DecodedFrame {
-  const tag = peekTag(raw)
-  assertProtocol(tag !== undefined && CLIENT_TAGS.has(tag), `client sent a server-only frame ${tag}`)
+  const tag = readTag(raw)
+  assertProtocol(CLIENT_TAGS.has(tag), `client sent a server-only frame ${tag}`)
   const isUpgradeFrame = tag === TAG.PREPARE || tag === TAG.BARRIER
   assertProtocol(!isUpgradeFrame || raw.byteLength <= maxUpgradeFrameBytes, 'upgrade frame over byte cap')
-  return decode(raw)
+  const frame = decode(raw)
+  // SSE reads can return a view of a chunk containing several frames. Retain only the binary payload.
+  if (raw.byteOffset !== 0 || raw.byteLength !== raw.buffer.byteLength) {
+    if (frame.tag === TAG.BINARY || frame.tag === TAG.BINARY_ACK_REQ || frame.tag === TAG.PUBLISH_BINARY_ACK_REQ) {
+      frame.data = new Uint8Array(frame.data)
+    }
+  }
+  return frame
 }

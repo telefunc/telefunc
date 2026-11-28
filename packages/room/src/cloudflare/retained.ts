@@ -1,5 +1,6 @@
 export { installRetained, readRetained, retainedOwner, listRetained, deleteRetained }
 
+import { hasKey } from '../shared/hasKey.js'
 import type { LaneId, RetainedFrame, RetainedOf } from '../backend/contract.js'
 import { binaryLaneKeyPrefix, decodeLaneKey, encodeLaneKey } from '../backend/laneKey.js'
 import {
@@ -74,7 +75,7 @@ function listRetained(sql: SqlStore, inc: string, of?: RetainedOf): LaneId[] {
   const query = 'SELECT lane_key FROM rt_manifest WHERE inc = ?'
   let rows: SqlCursor
   if (of === undefined) rows = sql.exec(query, inc)
-  else if ('track' in of) rows = sql.exec(`${query} AND track = ?`, inc, of.track)
+  else if (hasKey(of, 'track')) rows = sql.exec(`${query} AND track = ?`, inc, of.track)
   else {
     const range = keyRange('lane_key', binaryLaneKeyPrefix(of.member))
     rows = sql.exec(`${query} AND ${range.where}`, inc, ...range.args)

@@ -1,6 +1,7 @@
 export { RoomModel, departureCause }
 export type { MemberEntry, MembershipEvent, ResolvedSender, SenderClaim, RosterRead, RoomModelOwner, ServerModelOwner }
 
+import { hasKey } from './hasKey.js'
 import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
@@ -127,7 +128,7 @@ class RoomModel {
     this.metaState = new RoomMetaState({ entries: opts.meta, seq: opts.metaSeq })
     this.closed = opts.closed === true
     this.owner = opts.owner
-    if ('members' in opts.seed) {
+    if (hasKey(opts.seed, 'members')) {
       this._rosterKnown = true
       for (const member of opts.seed.members) this.createEntry(member)
     } else {
@@ -355,7 +356,7 @@ class RoomModel {
     if (applied === 'unchanged') return true
     const connectionChanged = this.isConnected(entry) !== wasConnected
     // The room's record of a connection this side holds itself changes nothing it shows.
-    if (connectionChanged || !('connected' in update)) this.memberChanged(entry)
+    if (connectionChanged || !hasKey(update, 'connected')) this.memberChanged(entry)
     if (connectionChanged) this.connectionChanged(entry)
     return true
   }
@@ -543,9 +544,9 @@ function replayMembershipEvent(
   departing: Map<string, LeaveCause>,
   event: MembershipEvent,
 ): void {
-  if ('join' in event) {
+  if (hasKey(event, 'join')) {
     if (!members.has(event.join.id)) members.set(event.join.id, event.join)
-  } else if ('leave' in event) {
+  } else if (hasKey(event, 'leave')) {
     members.delete(event.leave)
     departing.delete(event.leave)
   } else {

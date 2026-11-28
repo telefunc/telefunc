@@ -18,7 +18,7 @@ export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, Le
 
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { CallNotSent, type Invoke } from './OrderedStubs.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS } from './transientRetry.js'
+import { CLOUDFLARE_RETRY_WINDOW_MS } from './OrderedStubs.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
 
 // A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A

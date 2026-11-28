@@ -49,9 +49,8 @@ class FakeWebSocket {
   onmessage: ((ev: { data: ArrayBuffer }) => void) | null = null
   binaryType = 'blob'
   readyState = 1
-  /** Frames the client sent on this socket, decoded, and the bytes of its messages. */
+  /** Frames the client sent on this socket, decoded. */
   readonly sent: DecodedFrame[] = []
-  sentBytes = 0
   private onSent: ((frame: DecodedFrame) => void) | null = null
 
   constructor(_url: string) {
@@ -60,7 +59,6 @@ class FakeWebSocket {
   }
   send(data: ArrayBuffer | Uint8Array): void {
     const message = bytes(data instanceof Uint8Array ? data : new Uint8Array(data))
-    this.sentBytes += message.byteLength
     for (const raw of isOneFrame(message) ? [message] : messageFrames(message)) {
       const frame = decode(raw)
       this.sent.push(frame)
@@ -81,13 +79,13 @@ class FakeWebSocket {
   }
 }
 
-function reconciled(extra: { ix: number; sessionId: string; upgradeId?: string; pingInterval?: number }) {
+function reconciled(extra: { ix: number; sessionId: string; upgradeId?: string }) {
   return encode.reconciled({
     sessionId: extra.sessionId,
     open: [{ ix: extra.ix, lastSeq: 0 }],
     reconnectTimeout: 60_000,
     idleTimeout: 60_000,
-    pingInterval: extra.pingInterval ?? 100_000,
+    pingInterval: 100_000,
     maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
     creditWindow: 1_000_000,
     sseFlushThrottle: 300,
@@ -130,8 +128,6 @@ type Harness = {
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
-  /** Registers `other` on the same connection. */
-  register: (other: MuxChannel) => void
 }
 
 /** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
@@ -204,10 +200,11 @@ async function upgradeToBarrier(): Promise<Harness> {
     })
   }) as unknown as typeof fetch
 
-  const options = { transports: ['sse' as const, 'ws' as const], fetchImpl, connectionKey: crypto.randomUUID() }
-  const register = (other: MuxChannel) =>
-    void ClientConnection.getOrCreate('http://test.local/_telefunc', other, options)
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', channel, options)
+  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
+    transports: ['sse', 'ws'],
+    fetchImpl,
+    connectionKey: crypto.randomUUID(),
+  })
 
   await settle()
   const probe = FakeWebSocket.last
@@ -223,7 +220,7 @@ async function upgradeToBarrier(): Promise<Harness> {
   const barrier = await Promise.race([barrierSent, settle().then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe: defined(probe), barrierSent, pushOld: downstream.push, dispatched, connection, channel, register }
+  return { ix, probe: defined(probe), barrierSent, pushOld: downstream.push, dispatched, connection, channel }
 }
 
 const realWebSocket = globalThis.WebSocket

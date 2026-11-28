@@ -1,14 +1,17 @@
 import { expect, test, vi } from 'vitest'
 
-import { WIRE_VERSION } from '../../constants.js'
+import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_PART, WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { config } from '../../../node/server/serverConfig.js'
-import { handleSseChannelRequest, type SseChannelHttpResponse } from './sse.js'
-import { noUpgrades } from '../../../node/server/runTelefunc/takesUpgrades.js'
+import { NetworkError } from '../../../shared/NetworkError.js'
+import type { ReconcileOpenEntry } from '../../wire/payloads.js'
+import { getChannelMux } from './ChannelMux.js'
+import { ServerChannel } from './ServerChannel.js'
+import { handleSseChannelRequest } from './sse.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
@@ -17,23 +20,26 @@ function post(body: BodyInit) {
   const url = `http://test.local/_telefunc?wire=${WIRE_VERSION}`
   // Node's Request takes `duplex`, which the DOM's RequestInit doesn't name.
   const init = { method: 'POST', body, duplex: 'half' }
-  return handleSseChannelRequest(new Request(url, init), undefined, () => false, noUpgrades)
+  return handleSseChannelRequest(new Request(url, init), undefined)
+}
+
+function opening(connId: string, open: ReconcileOpenEntry[] = []) {
+  return encodeSseRequest({ connId, streamResponse: true }, [
+    encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open }),
+  ])
 }
 
 /** The event stream an open POST was answered with. */
-function eventsOf({ body }: SseChannelHttpResponse): ReadableStream<Uint8Array<ArrayBuffer>> {
-  if (!(body instanceof ReadableStream)) throw new Error('no event stream')
-  return body
+async function openWire(body: BodyInit) {
+  const { statusCode, body: events } = await post(body)
+  expect(statusCode).toBe(200)
+  if (!(events instanceof ReadableStream)) throw new Error('no event stream')
+  return events
 }
 
 test('a batch POST whose wire closed before its frames ran is refused', async () => {
   const connId = crypto.randomUUID()
-  const opened = await post(
-    encodeSseRequest({ connId, streamResponse: true }, [
-      encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }),
-    ]),
-  )
-  expect(opened.statusCode).toBe(200)
+  const opened = await openWire(opening(connId))
 
   // The batch's metadata arrives at once, its frame only once the handler reads for it.
   const reading = createDeferred<ReadableStreamDefaultController<Uint8Array>>()
@@ -51,7 +57,7 @@ test('a batch POST whose wire closed before its frames ran is refused', async ()
   const controller = await reading.promise
 
   // The page's event stream is cancelled, closing the wire, while the batch's frame is on its way.
-  await eventsOf(opened).cancel()
+  await opened.cancel()
   const ping = encode.ping([])
   controller.enqueue(encodeU32(ping.byteLength))
   controller.enqueue(ping)
@@ -62,14 +68,9 @@ test('a batch POST whose wire closed before its frames ran is refused', async ()
 
 test('a page whose upload POST is read only after server code held the event loop past the ping deadline keeps its wire', async () => {
   const connId = crypto.randomUUID()
-  const opened = await post(
-    encodeSseRequest({ connId, streamResponse: true }, [
-      encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }),
-    ]),
-  )
-  expect(opened.statusCode).toBe(200)
+  const opened = await openWire(opening(connId))
   // Its RECONCILED: the server ran the open's RECONCILE, which starts the deadline.
-  expect((await eventsOf(opened).getReader().read()).done).toBe(false)
+  expect((await opened.getReader().read()).done).toBe(false)
 
   // Server code holds the event loop 1 s past the deadline, as a synchronous loop of sends does: the deadline's timer
   // runs 1 s late, which leaves the read of the upload below room on a loaded machine.
@@ -100,14 +101,9 @@ test('a page whose upload POST is read only after server code held the event loo
 
 test('a page that held its PING for a POST, then stalled for most of an interval, keeps its wire', async () => {
   const connId = crypto.randomUUID()
-  const opened = await post(
-    encodeSseRequest({ connId, streamResponse: true }, [
-      encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }),
-    ]),
-  )
-  expect(opened.statusCode).toBe(200)
+  const opened = await openWire(opening(connId))
   // Its RECONCILED: the server ran the open's RECONCILE, which starts the deadline.
-  expect((await eventsOf(opened).getReader().read()).done).toBe(false)
+  expect((await opened.getReader().read()).done).toBe(false)
 
   // Its PING goes an interval on, held half an interval for a POST, and the page stalls 0.8 interval more.
   await new Promise((resolve) => setTimeout(resolve, 2_300))
@@ -120,11 +116,7 @@ test("a page whose open's RECONCILE crosses for longer than the ping deadline, i
     const connId = crypto.randomUUID()
     // 64 channels' entries, 512 bytes every 500 ms: about 4.5 s, past the deadline of 2.5 s.
     const open = Array.from({ length: 64 }, (_, ix) => ({ id: crypto.randomUUID(), ix, lastSeq: 0 }))
-    const bytes = new Uint8Array(
-      await encodeSseRequest({ connId, streamResponse: true }, [
-        encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open }),
-      ]).arrayBuffer(),
-    )
+    const bytes = new Uint8Array(await opening(connId, open).arrayBuffer())
     let sent = 0
     const body = new ReadableStream<Uint8Array>(
       {
@@ -143,12 +135,11 @@ test("a page whose open's RECONCILE crosses for longer than the ping deadline, i
       },
       { highWaterMark: 0 },
     )
-    const answering = post(body)
+    const answering = openWire(body)
     let answered = false
     void answering.then(() => void (answered = true))
     while (!answered) await vi.advanceTimersByTimeAsync(100)
-    const opened = await answering
-    const events = eventsOf(opened).getReader()
+    const events = (await answering).getReader()
     const decoder = new SseEvents()
     // What the page reads first of the two: the RECONCILED, or the stream's end.
     const order: string[] = []
@@ -174,14 +165,7 @@ test("a page whose open's RECONCILE crosses for longer than the ping deadline, i
 test('a page that stays silent past the ping deadline loses its wire', async () => {
   const connId = crypto.randomUUID()
   const openedAt = performance.now()
-  const opened = await post(
-    encodeSseRequest({ connId, streamResponse: true }, [
-      encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }),
-    ]),
-  )
-  expect(opened.statusCode).toBe(200)
-
-  const events = eventsOf(opened).getReader()
+  const events = (await openWire(opening(connId))).getReader()
   while (!(await events.read()).done);
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
 })
@@ -203,13 +187,7 @@ test('a silent page whose ping deadline is judged while its timer runs ahead of 
   })
   try {
     const connId = crypto.randomUUID()
-    const opened = await post(
-      encodeSseRequest({ connId, streamResponse: true }, [
-        encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }),
-      ]),
-    )
-    expect(opened.statusCode).toBe(200)
-    const events = eventsOf(opened).getReader()
+    const events = (await openWire(opening(connId))).getReader()
     // The open's RECONCILE arms the deadline again once the server read the POST's body, some turns after it answered:
     // as many as this Node takes. Its RECONCILED, the stream's first event after a comment, shows it ran.
     const decoder = new TextDecoder()
@@ -236,5 +214,50 @@ test('a silent page whose ping deadline is judged while its timer runs ahead of 
     setTimeoutSpy.mockRestore()
     now.mockRestore()
     vi.useRealTimers()
+  }
+})
+
+test.each(['truncated', 'cancelled'])('an SSE batch isolates payloads with a %s stream chunk', async (ending) => {
+  const channel = new ServerChannel()
+  const streamChannel = new ServerChannel()
+  const binary = createDeferred<Uint8Array>()
+  channel.listenBinary((data) => binary.resolve(data))
+  const source = streamChannel._receiveStream()
+  const connId = crypto.randomUUID()
+  const open = [channel, streamChannel].map((channel, ix) => {
+    getChannelMux().registerChannel(channel)
+    return { id: channel.id, ix, lastSeq: 0, initial: true as const }
+  })
+  const reply = (await openWire(opening(connId, open))).getReader()
+  try {
+    await reply.read()
+    const data = new Uint8Array([1, 2, 3, 4, 5])
+    const frames = [
+      encode.text(0, JSON.stringify('a'.repeat(60_000)), 1),
+      encode.binary(0, data, 2),
+      encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_PART, 1]), 1),
+    ]
+    if (ending === 'truncated') frames.push(encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_END]), 2))
+    // Send the whole batch as one body chunk so the binary payload is a view into the batch.
+    const body = await encodeSseRequest({ connId }, frames).arrayBuffer()
+    expect((await post(body)).statusCode).toBe(200)
+    const received = await binary.promise
+    expect(received).toEqual(data)
+    expect(received.buffer.byteLength).toBe(data.byteLength)
+    const reading = source.readNextChunk()
+    if (ending === 'truncated') {
+      await expect(reading).rejects.toBeInstanceOf(NetworkError)
+      return
+    }
+    // Let the pending read consume the queued part before cancelling.
+    await Promise.resolve()
+    source.cancel()
+    const close = [encode.closeAck(1, 1, 2), encode.closeDone(1, 1, 3)]
+    const [closed] = await Promise.all([post(encodeSseRequest({ connId }, close)), expect(reading).resolves.toBeNull()])
+    expect(closed.statusCode).toBe(200)
+  } finally {
+    channel.abort()
+    streamChannel.abort()
+    await reply.cancel()
   }
 })

@@ -384,20 +384,17 @@ function testSmallPending() {
     )
   })
 
-  test('channel: a retained upload drops the cancelled first file and the refused tail, keeping the second file and room for an answer', async () => {
+  test('channel: an upload skips the cancelled first file, streams the later files, and leaves room for an answer', async () => {
     await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-kept-upload')
     await autoRetry(
       async () => {
         const result = defined((await stateOf()).keptUpload, 'keptUpload')
-        expect({
-          ...result,
-          third: result.third.includes('the rest was dropped.') ? 'refused' : result.third,
-        }).deep.equal({
+        expect(result).deep.equal({
           next: 'hello',
           answer: `${512 * 1024} bytes`,
           second: 'bytes match',
-          third: 'refused',
+          third: `read ${1536 * 1024} bytes`,
         })
       },
       { timeout: 30_000 },

@@ -3,11 +3,9 @@ export {
   parsePreparePayload,
   parseReconcilePayload,
   parseBarrierPayload,
-  isWant,
   isCallWant,
   isChannelId,
   MAX_U32,
-  WIDEST_ENTRY,
   WIRE_MAX_CTRL_FRAME_BYTES,
 }
 export type {

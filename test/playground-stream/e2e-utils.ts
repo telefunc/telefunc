@@ -35,6 +35,7 @@ export {
   rewindRedis,
   moveRedisSlot,
   retryOnNetworkChange,
+  networkSettled,
   countConnections,
   serverRuntime,
   setServerRuntime,
@@ -145,6 +146,21 @@ async function moveRedisSlot(key: string) {
   if (!resp.ok) throw new Error(`moveRedisSlot() failed: ${await resp.text()}`)
   return { moved: numberAt(await resp.json(), 'moved') }
 }
+
+/**
+ * Waits, at most `NETWORK_SETTLE_MAX_MS`, until no IPv6 address on the host is tentative. A new interface's address stays
+ * tentative for a second or two after its container is up, and Chromium then treats it settling as a network change and
+ * fails what is in flight with `ERR_NETWORK_CHANGED`. Without `ip`, as on macOS, whose browser doesn't see Docker's
+ * interfaces, there is nothing to wait for.
+ */
+async function networkSettled() {
+  const deadline = Date.now() + NETWORK_SETTLE_MAX_MS
+  while (Date.now() < deadline && execSync('ip -6 addr show tentative 2>/dev/null || true').length > 0) {
+    await sleep(NETWORK_SETTLE_POLL_MS)
+  }
+}
+const NETWORK_SETTLE_MAX_MS = 10_000
+const NETWORK_SETTLE_POLL_MS = 50
 
 type ServerRuntime = 'node' | 'bun' | 'deno'
 let runtime: ServerRuntime = 'node'

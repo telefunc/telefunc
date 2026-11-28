@@ -5,16 +5,12 @@ export {
   CLAIM_LEASE,
   RENEW_CLAIM,
   REMOVE_LEASE,
-  RoomLease,
-  leaseHosting,
-  runHosted,
   holdViews,
   removeView,
   renewLease,
   reapLapsedLeases,
   reapLeases,
 }
-export type { LeaseState }
 
 // A server's lease in one room incarnation, on the store's clock: the members it joined and the pages' views it holds
 // name it, its server renews it, and once it lapses one other server claims it and removes them. The lease is a cell
@@ -22,9 +18,9 @@ export type { LeaseState }
 // last write: the store keeps both deadlines on its own clock, and its reads and commits judge them.
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import type { CellCounter, CellMutation, OperationTx, RoomOperation } from '../../backend/contract.js'
+import type { CellMutation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { ROOM_CLOSE_LEASE_MS, ROOM_LEASE_TTL_MS } from '../constants.js'
+import { ROOM_CLOSE_LEASE_MS } from '../constants.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
 import type { HoldConfig, RoomIncarnation } from '../protocol.js'
 import {
@@ -41,15 +37,11 @@ import { readPrefix, readPrefixAt, type CellsAt } from './cellStore.js'
 import { eachInFlight, failingAfter } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
+import { leaseMutation, leaseHosting, runHosted, type RoomLease, type LeaseState } from './RoomLease.js'
 assertIsNotBrowser()
 
 const claimEncoder = new TextEncoder()
 const claimDecoder = new TextDecoder()
-
-/** The lease's cell, written again: it lapses `ROOM_LEASE_TTL_MS` from now. */
-function leaseMutation(id: string): CellMutation {
-  return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: ROOM_LEASE_TTL_MS }
-}
 
 /** `cleaner`'s claim on lease `id`, a lease on the reap's work as long as a close's, which the reap renews while it
  *  runs. */
@@ -61,63 +53,6 @@ function claimMutation(id: string, cleaner: string): CellMutation {
 function claimedBy(tx: OperationTx, id: string, cleaner: string): boolean {
   const raw = tx.cell(leaseClaimCellKey(id))
   return raw !== undefined && claimDecoder.decode(raw) === cleaner
-}
-
-/** One per replica. Its id changes once its cell is lost: claimed, or removed after a claim. */
-class RoomLease {
-  private _id = crypto.randomUUID()
-  /** Whether a write hosting something under `_id` committed, so its cell was written. */
-  private _created = false
-
-  get id(): string {
-    return this._id
-  }
-
-  get created(): boolean {
-    return this._created
-  }
-
-  hosted(id: string): void {
-    if (id === this._id) this._created = true
-  }
-
-  /** The lease `id` was found lost; what it hosted is its cleaner's. */
-  lost(id: string): void {
-    if (id !== this._id) return
-    this._id = crypto.randomUUID()
-    this._created = false
-  }
-}
-
-/** A lease as a write hosting something under it saw it: its id, and whether a write created its cell. */
-type LeaseState = { id: string; created: boolean }
-
-/** What a write hosting something under `lease` adds, given its plan's read of the lease's cell: nothing while the cell
- *  is live, the lease written again while it lapsed unclaimed or wasn't created yet, `null` once the lease is lost: a
- *  claim took its cell. A lease not known as created may still have been, by a write whose reply was lost, so its
- *  claim is read with its cell. */
-function leaseHosting({ id, created }: LeaseState, tx: OperationTx): CellMutation[] | null {
-  const key = leaseCellKey(id)
-  const claimed = !created && tx.cell(leaseClaimCellKey(id)) !== undefined
-  if (tx.cell(key) === undefined) return created || claimed ? null : [leaseMutation(id)]
-  return tx.lapsed(key) ? [leaseMutation(id)] : []
-}
-
-/** Runs an operation that hosts something under `lease`, as `run` runs it under the lease's state. A lease found lost
- *  is replaced, and the operation runs again under the replacement, whose cell it writes. */
-async function runHosted<Value>(
-  lease: RoomLease,
-  run: (state: LeaseState) => Promise<{ value: Value | 'lease-lost'; counters: Map<string, CellCounter> }>,
-): Promise<{ value: Value; counters: Map<string, CellCounter> }> {
-  for (;;) {
-    const id = lease.id
-    const { value, counters } = await run({ id, created: lease.created })
-    if (value !== 'lease-lost') {
-      lease.hosted(id)
-      return { value, counters }
-    }
-    lease.lost(id)
-  }
 }
 
 type HoldViewsArgs = { lease: LeaseState; ids: string[]; hold: HoldConfig }

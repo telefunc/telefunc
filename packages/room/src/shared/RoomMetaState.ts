@@ -1,5 +1,6 @@
 export { RoomMetaState, compareMetaEntries, metaEntriesAt, metaObject }
 
+import { hasKey } from './hasKey.js'
 import { freezeMeta } from './freezeMeta.js'
 import type { RoomMetaEntry, RoomMetaUpdate } from './protocol.js'
 import type { RoomMeta } from '../types.js'
@@ -67,7 +68,7 @@ class RoomMetaState {
    *  waiting changes that follow. A change past the next seq waits. */
   apply(update: RoomMetaUpdate): RoomMetaUpdate[] {
     if (update.seq <= this._seq) return []
-    if ('changes' in update && update.seq > this._seq + 1) {
+    if (hasKey(update, 'changes') && update.seq > this._seq + 1) {
       this.pendingUpdates.set(update.seq, update)
       return []
     }
@@ -89,7 +90,7 @@ class RoomMetaState {
   private applyOne(update: RoomMetaUpdate): void {
     this._seq = update.seq
     this._object = null
-    if ('meta' in update) {
+    if (hasKey(update, 'meta')) {
       this._entries = new Map(update.meta.map((entry) => [entry[0], entry]))
       this.last = update.meta.at(-1)
       this.ordered = true

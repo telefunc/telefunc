@@ -8,10 +8,8 @@ import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { getServerConfig, setAdapterMaxFrameBytes, setAdapterMaxMemory } from '../node/server/serverConfig.js'
-import { serveRuntimeRequest } from '../node/server/telefunc.js'
-import { noTransportEvidence } from '../node/server/runTelefunc/clientLeft.js'
-import { upgradesTakenHere } from '../node/server/runTelefunc/takesUpgrades.js'
+import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { serve } from '../node/server/telefunc.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
@@ -49,8 +47,9 @@ import {
   type CloudflareSession,
 } from '../wire-protocol/adapter/cloudflare/session.js'
 import type { TelefuncDurableObjectNamespace } from '../wire-protocol/adapter/cloudflare/namespace.js'
-import { getTelefuncRequestUrl, toResponse } from './shared.js'
-import { REQUEST_KIND, getRequestKind, getSessionToken, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
+import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { readRequestUrl } from '../utils/getUrlPathname.js'
+import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
@@ -105,8 +104,7 @@ class Telefunc {
 }
 
 function telefunc(options?: CloudflareOptions): TelefuncServe {
-  setAdapterMaxFrameBytes(DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES)
-  setAdapterMaxMemory(DURABLE_OBJECT_MAX_MEMORY)
+  setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const baseInstanceName = options?.instanceName ?? 'telefunc'
   const scale = options?.scale
@@ -175,22 +173,15 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
       return withCloudflareSession(this.session, async () => {
         const target = readForwardedTarget(request)
         if (target) this.session.broadcast.locate(target.locationBucket)
-        if (request.headers.get('upgrade') === 'websocket') {
+        if (isWebSocketUpgrade(request)) {
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const response = toResponse(
-          await serveRuntimeRequest(context ? { request, context } : { request }, {
-            clientLeft: noTransportEvidence,
-            clientGone: request.signal,
-            takesUpgrades: upgradesTakenHere,
-          }),
-        )
+        const response = await serve(context ? { request, context } : { request })
         // The page names it from then on, so it reaches this Durable Object from any region.
-        if (target) response.headers.set(SESSION_HOME_HEADER, target.locationBucket)
-        return response
+        return toResponse(response, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
     }
 
@@ -283,13 +274,13 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      const url = getTelefuncRequestUrl(request)
-      if (url === null) return undefined
+      const url = readRequestUrl(request.url)
+      if (url?.pathname !== getTelefuncUrl()) return undefined
       const config = getServerConfig()
 
       const binding = telefuncNamespace(env)
 
-      const isWebSocketRequest = request.headers.get('upgrade') === 'websocket'
+      const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
         return new Response(null, { status: 400 })
       }
@@ -314,7 +305,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         scale,
         request,
         locationFallback,
-        getSessionToken(request) || crypto.randomUUID(),
+        url.searchParams.get('session') || crypto.randomUUID(),
         url.searchParams.get('home'),
       )
 

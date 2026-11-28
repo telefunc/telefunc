@@ -1,8 +1,17 @@
-export { OrderedStubs, CallNotSent, CallTimedOut }
+export { OrderedStubs, CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded }
 export type { CallOptions, Invoke }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import { hasProp } from '../../../utils/hasProp.js'
+
+/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
+ *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
+const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
+
+/** A failure Cloudflare marks `.overloaded`, which it says not to retry. */
+function isOverloaded(error: unknown): boolean {
+  return hasProp(error, 'overloaded', 'boolean') && error.overloaded
+}
 
 type Line<Stub> = {
   readonly stub: Stub

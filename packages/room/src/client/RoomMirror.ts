@@ -1,6 +1,7 @@
 export { RoomMirror }
 export type { RoomMirrorOptions, MirrorEvent }
 
+import { hasKey } from '../shared/hasKey.js'
 import {
   joinedMember,
   leaveCauseFromWire,
@@ -74,7 +75,7 @@ class RoomMirror implements RoomModelOwner {
    *  `RoomModel.resolveSender`). */
   senderOf(stamp: SenderClaim): Pick<Sender, 'meta' | 'identity'> {
     const resolved = this.model.resolveSender(stamp)
-    if (!('entry' in resolved)) return resolved.sender
+    if (!hasKey(resolved, 'entry')) return resolved.sender
     return { meta: resolved.entry.meta.object, identity: resolved.entry.identity }
   }
 
