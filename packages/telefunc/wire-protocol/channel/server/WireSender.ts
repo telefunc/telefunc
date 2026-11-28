@@ -26,7 +26,7 @@ import { SocketWait, type SocketWaitOwner } from '../../flowControl/server/Socke
 import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
 import { ServerPieceReceiver } from '../../flowControl/server/ServerPieceReceiver.js'
 import type { PieceReceiverOwner, PieceSocket } from '../../flowControl/pieces.js'
-import { fits, hold, letGo, releaseHolder, tryHold, type MemoryHolder } from './channelMemory.js'
+import { MemoryAccount } from './channelMemory.js'
 
 type WireSenderOptions = {
   wire: Wire
@@ -72,7 +72,7 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   /** What may be written before the backlog is measured again (`measureBacklogRoom`). */
   private backlogRoom = 0
   /** What the wire holds for its page that none of its channels holds, held in the ledger as of its last measure. */
-  private readonly memory: MemoryHolder = { heldBytes: 0 }
+  private readonly memory = new MemoryAccount()
   /** The largest frame sent on the wire. */
   private largestSent = 0
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
@@ -315,11 +315,11 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
    *  still holds, which stay in it till the stream lets go of them (`whenLetGo`). */
   private releaseMemory(): void {
     const { mode } = this
-    if (mode.kind === 'pieced') return releaseHolder(this.memory)
+    if (mode.kind === 'pieced') return this.memory.release()
     const more = mode.queue.copiedBytes - this.memory.heldBytes
-    if (more > 0) hold(this.memory, more)
-    else letGo(this.memory, -more)
-    mode.queue.whenLetGo(() => releaseHolder(this.memory))
+    if (more > 0) this.memory.hold(more)
+    else this.memory.letGo(-more)
+    mode.queue.whenLetGo(() => this.memory.release())
   }
 
   /** Gives the transport the channels' ends `close('first')` kept, as they would have gone on the wire. */
@@ -369,7 +369,7 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private measureBacklogRoom(): number {
     const socket = this.bufferedAmount()
     let allowed = this.largestSent
-    for (const channel of this.channels()) allowed += channel.heldBytes
+    for (const channel of this.channels()) allowed += channel._memory.heldBytes
     // What the wire's events take as copies of their frames: SSE's base64.
     const copied = this.mode.kind === 'buffered' ? this.mode.queue.copiedBytes : 0
     const holds = (socket ?? 0) + this.heldBytes + copied
@@ -383,10 +383,10 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     const need = Math.max(0, bytes)
     const held = this.memory.heldBytes
     if (need <= held) {
-      if (held > 2 * need) letGo(this.memory, held - 2 * need)
+      if (held > 2 * need) this.memory.letGo(held - 2 * need)
       return
     }
-    if (tryHold(this.memory, need - held) && fits(this.memory, need)) hold(this.memory, need)
+    if (this.memory.tryHold(need - held) && this.memory.fits(need)) this.memory.hold(need)
   }
 
   /** The channels the wire's send backlog counts: its session's, and those attaching in this turn. */

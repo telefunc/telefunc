@@ -178,7 +178,7 @@ async function onChannelCounted() {
 }
 
 /** A channel the server aborts, before or once its page opened it, with a reason it can't send: one JSON can't hold, or
- *  one past the 320 MiB a channel holds by default (`maxPendingBytes`). `cleanupState[`abortUnsendable_${id}`]` says what the `abort()` call did. */
+ *  one past the 320 MiB a channel holds by default (`maxChannelMemory`). `cleanupState[`abortUnsendable_${id}`]` says what the `abort()` call did. */
 async function onChannelAbortUnsendable(reason: 'circular' | 'oversize', beforeOpen: boolean) {
   const ch = new Channel<never, never>()
   const id = crypto.randomUUID()
@@ -293,9 +293,9 @@ declare global {
 const heldBytesState = (globalThis.telefuncHeldBytesState ??= { heldBytes: undefined, lateAnswer: Promise.resolve() })
 
 /** What `ch` holds, by the server channel's own count, which `Channel`'s type doesn't show. */
-function heldBytesOf(ch: object): number {
-  if (!('heldBytes' in ch) || typeof ch.heldBytes !== 'number') throw new Error('Expected a server channel')
-  return ch.heldBytes
+function heldBytesOf(ch: { _memory?: { heldBytes?: unknown } }): number {
+  if (typeof ch._memory?.heldBytes !== 'number') throw new Error('Expected a server channel')
+  return ch._memory.heldBytes
 }
 
 /** A listener's `Abort` ends the channel from inside the delivery of the message it got. */

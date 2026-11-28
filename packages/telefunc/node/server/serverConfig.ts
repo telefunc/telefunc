@@ -4,21 +4,13 @@ export { getTelefuncUrl }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
-export { setAdapterMaxFrameBytes }
-export { setAdapterMaxMemory }
+export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
 export { getChannelConfig, enableWebSocket, isWebSocketEnabled }
 export { getAllowedOrigins }
 export { reconnectWindow }
-export type {
-  ConfigUser,
-  ConfigResolved,
-  StreamConfigUser,
-  ChannelConfigUser,
-  ChannelConfigResolved,
-  BroadcastConfigUser,
-}
+export type { ConfigUser, ConfigResolved }
 
 import { assertUsage } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
@@ -109,11 +101,13 @@ type ChannelConfigUser = {
    */
   maxMemory?: number | string
   /**
-   * The maximum number of bytes a single channel can buffer within `maxMemory`.
+   * The maximum memory a single channel can use for buffered data, within `maxMemory`.
    *
-   * @default 335544320
+   * https://telefunc.com/channel-config
+   *
+   * @default '320m'
    */
-  maxPendingBytes?: number
+  maxChannelMemory?: number | string
   /**
    * How long, in milliseconds, a newly created channel waits for the client to connect before closing automatically.
    */
@@ -130,7 +124,7 @@ type ChannelConfigResolved = {
   idleTimeout: number
   pingInterval: number
   maxMemory: number
-  maxPendingBytes: number
+  maxChannelMemory: number
   connectTtl: number
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
@@ -373,7 +367,7 @@ function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved
       parseMemorySize(channel.maxMemory) ??
       globalObject.adapterMaxMemory ??
       (globalObject.defaultMaxMemory ??= defaultMaxMemory()),
-    maxPendingBytes: channel.maxPendingBytes ?? CHANNEL_HOLD_MAX_BYTES,
+    maxChannelMemory: parseMemorySize(channel.maxChannelMemory) ?? CHANNEL_HOLD_MAX_BYTES,
     sseFlushThrottle: channel.sseFlushThrottle ?? SSE_FLUSH_THROTTLE_MS,
     ssePostIdleFlushDelay: channel.ssePostIdleFlushDelay ?? SSE_POST_IDLE_FLUSH_DELAY_MS,
   }
@@ -455,14 +449,11 @@ function getServerExtensionTypes() {
   }
 }
 
-/** @internal The runtime ends a WebSocket on a larger message: the page refuses one, told by each channel the server makes and by each RECONCILED. */
-function setAdapterMaxFrameBytes(bytes: number | undefined): void {
-  globalObject.adapterMaxFrameBytes = bytes
-}
-
-/** @internal */
-function setAdapterMaxMemory(bytes: number): void {
-  globalObject.adapterMaxMemory = bytes
+/** @internal The runtime's limits. It ends a WebSocket on a message past `maxFrameBytes`: the page refuses one, told by each
+ *  channel the server makes and by each RECONCILED. */
+function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number; maxMemory: number }): void {
+  globalObject.adapterMaxFrameBytes = maxFrameBytes
+  globalObject.adapterMaxMemory = maxMemory
 }
 
 function getAdapterMaxFrameBytes(): number | undefined {
@@ -604,14 +595,8 @@ function applyChannelConfig(val: unknown): void {
         )
         next[key] = value
         break
-      case 'maxPendingBytes':
-        assertUsage(
-          typeof value === 'number' && Number.isSafeInteger(value) && value >= CREDIT_WINDOW_INITIAL_BYTES,
-          `\`${configPath}\` should be an integer of at least ${CREDIT_WINDOW_INITIAL_BYTES}: a channel's credit window starts at that`,
-        )
-        next[key] = value
-        break
-      case 'maxMemory': {
+      case 'maxMemory':
+      case 'maxChannelMemory': {
         const bytes = parseMemorySize(value)
         assertUsage(
           bytes !== null && bytes >= CREDIT_WINDOW_INITIAL_BYTES,

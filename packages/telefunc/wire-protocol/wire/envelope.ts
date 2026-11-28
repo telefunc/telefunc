@@ -5,7 +5,6 @@ export {
   concat,
   concatAll,
   splitOwned,
-  encodeLengthPrefixedString,
   encodeIndexedFrame,
   decodeIndexedFrame,
   ownIndexedPayload,
@@ -17,7 +16,7 @@ export {
   textEncoder,
   textDecoder,
 }
-export type { SseRequestMetadata, WireSseRequestMetadata }
+export type { SseRequestMetadata }
 
 import { assertProtocol } from './protocolViolation.js'
 
@@ -101,15 +100,6 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
 }
 
-/** Encode a string as `[u32 BE byte length][UTF-8 bytes]`. */
-function encodeLengthPrefixedString(s: string): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(s)
-  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
-  writeU32(out, 0, bytes.byteLength)
-  out.set(bytes, U32_SIZE)
-  return out
-}
-
 // ===== SSE requests =====
 
 /** The metadata header that opens every SSE POST. Its `kind`:
@@ -139,7 +129,11 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  return encodeLengthPrefixedString(JSON.stringify(metadata))
+  const bytes = textEncoder.encode(JSON.stringify(metadata))
+  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
+  writeU32(out, 0, bytes.byteLength)
+  out.set(bytes, U32_SIZE)
+  return out
 }
 
 /** A POST's body: its metadata, then `frames` length-prefixed after `head`, in a Blob that takes the frames as they

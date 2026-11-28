@@ -10,14 +10,13 @@ import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 
 type HttpRequestResolved = {
   request: Request
   /** Node `Readable` source for the request body, when the entry adapter has one
    *  (currently: `serve/node.ts` passes its `IncomingMessage`). Downstream body
-   *  consumers read it directly for binary and SSE requests, which have no Web body.
+   *  consumers read it directly: the request then has no Web body.
    *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
   readable?: Readable
   context?: Telefunc.Context
@@ -67,7 +66,7 @@ async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
 }
 
 async function runRequest(httpRequest: HttpRequest, response?: Writable): Promise<HttpResponse> {
-  const httpRequestResolved = await resolveHttpRequest(httpRequest, response)
+  const httpRequestResolved = resolveHttpRequest(httpRequest, response)
   let releaseClientGone = true
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
@@ -132,10 +131,10 @@ async function telefunc(httpRequest: HttpRequest): Promise<HttpResponse> {
   return serve(httpRequest)
 }
 
-async function resolveHttpRequest(
+function resolveHttpRequest(
   httpRequest: HttpRequest,
   response?: Writable,
-): Promise<HttpRequestResolved & { unwatch?: () => void; unwatchClientGone?: () => void }> {
+): HttpRequestResolved & { unwatch?: () => void; unwatchClientGone?: () => void } {
   if ('request' in httpRequest) {
     // A `Request` handed over as it is: its signal says its client left, as the Fetch standard has it.
     return {
@@ -148,15 +147,11 @@ async function resolveHttpRequest(
   const url = readRequestUrl(httpRequest.url)
   assertUsage(url, '`serve({ url })`: argument `url` should be a valid request URL or path.')
   if ('readable' in httpRequest) {
-    const headers = new Headers(normalizeHeaders(httpRequest.headers))
-    const kind = headers.get(REQUEST_KIND_HEADER)
-    const nativeBody = kind === REQUEST_KIND.BINARY || kind === REQUEST_KIND.SSE
-    const { request, unwatch, unwatchClientGone, clientGone } = await nodeReadableToWebRequest({
+    const { request, unwatch, unwatchClientGone, clientGone } = nodeReadableToWebRequest({
       readable: httpRequest.readable,
       url: url.href,
       method: httpRequest.method,
-      headers,
-      nativeBody,
+      headers: new Headers(normalizeHeaders(httpRequest.headers)),
       response,
     })
     return {

@@ -1,9 +1,6 @@
 export { Upgrade }
 export type {
-  AttemptEnd,
-  AttemptHooks,
   BarrierEmission,
-  HandoffFrame,
   JoinRelease,
   ProbeOwner,
   ProbeSession,

@@ -29,22 +29,7 @@ import type { IndexedPeer } from './IndexedPeer.js'
 import type { ChannelMux } from './ChannelMux.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import {
-  admitSend,
-  admit,
-  fits,
-  heldAnswerBytes,
-  heldSendBytes,
-  hold,
-  holdsAtMost,
-  holdsEnough,
-  letGo,
-  releaseHolder,
-  RoomWait,
-  tryHold,
-  type MemoryHolder,
-  queueMemory,
-} from './channelMemory.js'
+import { channelMemory, MemoryAccount, type RoomWait } from './channelMemory.js'
 import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
@@ -102,7 +87,7 @@ function parsePeerText(text: string): unknown {
 }
 
 /** What a refusal holds: every ack request being answered holds at least this, so its refusal can take its place. */
-const REFUSAL_BYTES = heldAnswerBytes('')
+const REFUSAL_BYTES = channelMemory.heldAnswerBytes('')
 const TOO_MANY_ANSWERS_TEXT =
   'Channel closed: more `{ ack: true }` sends and `publish()` calls wait for their answers than the server can hold even refusals for, see config.channel.maxMemory'
 const UNHELD_MESSAGE_TEXT =
@@ -121,7 +106,7 @@ type WaitingSend = { wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
 type ChannelOptions = { ack?: boolean; id?: string }
 
 class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
-  implements Channel<ClientToServer, ServerToClient>, ChannelLifecycleOwner, BufferedSender, MemoryHolder
+  implements Channel<ClientToServer, ServerToClient>, ChannelLifecycleOwner, BufferedSender
 {
   readonly [SERVER_CHANNEL_BRAND] = true
   /** @see ChannelShield in ../channel.ts — `data` checks what the page sends, `ack` the page's answers to this
@@ -154,9 +139,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private readonly listeners = new Listeners<ChannelListener<ClientToServer>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected offlineBuffer = new ServerChannelBuffer<ChannelAck<ServerToClient>>(this)
-  /** What it holds for its page. */
-  heldBytes = 0
-  released = false
+  /** @internal What it holds for its page. */
+  readonly _memory = new MemoryAccount(this, 'unlisted')
   protected pendingAcks = new Map<number, PendingAck<ServerToClient>>()
   protected readonly lifecycle = new ChannelLifecycle({
     owner: this,
@@ -203,7 +187,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _receiveStream() {
-    return ChannelStreamSource.create(this, { memory: queueMemory() })
+    return ChannelStreamSource.create(this, { memory: new MemoryAccount() })
   }
 
   /** Shield validators keyed by name (see `ChannelShield` in ../channel.ts).
@@ -228,13 +212,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       sendBdpPing: (probe) => this.peer?.sendBdpPing(probe),
       backlogBytes: () => this.peer?.sender.bufferedAmount(),
       deliveredBefore: (ms) => this.peer?.sender.deliveredBefore(ms) ?? 0,
-      holdsEnough,
+      holdsEnough: channelMemory.holdsEnough,
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     const c = getChannelConfig()
-    this.receiveCredit.capWindow(creditWindowOf(c.maxMemory, c.maxPendingBytes))
-    this.sendCredit.capWindow(creditWindowOf(c.maxMemory, c.maxPendingBytes))
+    this.receiveCredit.capWindow(creditWindowOf(c.maxMemory, c.maxChannelMemory))
+    this.sendCredit.capWindow(creditWindowOf(c.maxMemory, c.maxChannelMemory))
   }
 
   get opened(): Promise<void> {
@@ -283,9 +267,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const serialized = stringifyValue(data, 'send')
     if (opts?.lossy) return this.sendLossy(TAG.TEXT, serialized, utf8ByteLength(serialized))
     // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
-    if (this.roomWait === null && fits(this, heldSendBytes(serialized.length * 3)))
+    if (this.roomWait === null && this._memory.fits(channelMemory.heldSendBytes(serialized.length * 3)))
       return this.sendText(serialized, needsAck)
-    return this.admitted(heldSendBytes(utf8ByteLength(serialized)), () => this.sendText(serialized, needsAck))
+    return this.admitted(channelMemory.heldSendBytes(utf8ByteLength(serialized)), () =>
+      this.sendText(serialized, needsAck),
+    )
   }
 
   private sendText(serialized: string, needsAck: boolean): void | Promise<unknown> {
@@ -330,11 +316,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (opts?.lossy) assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
     const needsAck = opts?.ack === true
     if (opts?.lossy) return this.sendLossy(TAG.BINARY, data, data.byteLength)
-    if (this.roomWait === null && fits(this, heldSendBytes(data.byteLength))) return this.sendBytes(data, needsAck)
+    const held = channelMemory.heldSendBytes(data.byteLength)
+    if (this.roomWait === null && this._memory.fits(held)) return this.sendBytes(data, needsAck)
     let bytes = data
     // The caller may write into its bytes once `sendBinary` returned, so a send that waits keeps a copy.
     const keep = () => void (bytes = new Uint8Array(data))
-    return this.admitted(heldSendBytes(data.byteLength), () => this.sendBytes(bytes, needsAck), keep)
+    return this.admitted(held, () => this.sendBytes(bytes, needsAck), keep)
   }
 
   private sendBytes(data: Uint8Array, needsAck: boolean): void | Promise<unknown> | Promise<void> {
@@ -359,10 +346,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** A lossy send replaces queued sends only after the ledger admits its additional bytes. */
   private sendLossy(tag: typeof TAG.TEXT | typeof TAG.BINARY, data: EntryData, bytes: number): void | Promise<void> {
-    const held = heldSendBytes(bytes)
+    const held = channelMemory.heldSendBytes(bytes)
     if (this.roomWait !== null) return this.sendLossyBehind(this.roomWait, { tag, data, bytes, held })
     const added = held - this.replaceableHeld()
-    if (added > 0 && !admit(this, added)) return Promise.reject<void>(this.refuseSend(added))
+    if (added > 0 && !this._memory.admit(added)) return Promise.reject<void>(this.refuseSend(added))
     return this.makeLossy({ tag, data, bytes, held })
   }
 
@@ -376,7 +363,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
   private sendLossyBehind({ wait }: WaitingSend, lossy: LossyBehind): void | Promise<void> {
     // The two go together, so a lossy one they can't both fit in its channel is refused, leaving the other its turn.
-    if (wait.bytes + lossy.held > holdsAtMost()) return Promise.reject<void>(this.refuseSend(lossy.held, false))
+    if (wait.bytes + lossy.held > channelMemory.holdsAtMost())
+      return Promise.reject<void>(this.refuseSend(lossy.held, false))
     // The caller may write into its bytes once `send` returned, as for a send that waits.
     const keep = () => ({ ...lossy, data: typeof lossy.data === 'string' ? lossy.data : new Uint8Array(lossy.data) })
     if (!wait.putBehind(lossy.held, keep))
@@ -464,7 +452,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  settles once, with `go`'s outcome, or with the channel's end. */
   private admitted(held: number, go: () => void | Promise<unknown>, keep?: () => void): void | Promise<unknown> {
     if (this.roomWait !== null) return Promise.reject<void>(this.refuseSend(held))
-    const verdict = admitSend(this, held)
+    const verdict = this._memory.admitSend(held)
     if (verdict === 'now') return go()
     if (verdict === 'refused') return Promise.reject<void>(this.refuseSend(held))
     keep?.()
@@ -475,7 +463,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         const lossy = wait.takeBehind()
         if (lossy !== null) void this.makeLossy(lossy)
       }
-      const wait = new RoomWait<LossyBehind>({ holder: this, bytes: held, go: made, inLine: this.didRegister })
+      const wait = this._memory.waitForRoom<LossyBehind>(held, made, this.didRegister)
       this.roomWait = { wait, reject }
     })
   }
@@ -495,8 +483,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       let limit: string
       if (othersWait) {
         limit = 'another `send()` of this channel already waits for room'
-      } else if (bytes > holdsAtMost()) {
-        limit = `it would hold more than ${holdsAtMost()} bytes, the most for one channel`
+      } else if (bytes > channelMemory.holdsAtMost()) {
+        limit = `it would hold more than ${channelMemory.holdsAtMost()} bytes, the most for one channel`
       } else {
         limit = `what this server's channels hold and the sends waiting for room fill \`config.channel.maxMemory\`, ${getChannelConfig().maxMemory} bytes`
       }
@@ -608,11 +596,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Allocate the replay buffer up-front: registration is the moment the channel
     // becomes addressable on the wire, so a peer can attach immediately after this
     // returns.
-    this._replayBuffer = new ServerReplay(this)
-    this.heldBytes = 0
+    this._replayBuffer = new ServerReplay(this._memory)
+    this._memory.list()
     // Its sends counted on it alone until now; from here they count with all this server's channels.
     this.offlineBuffer.admitAgain(
-      (held) => admit(this, held),
+      (held) => this._memory.admit(held),
       (held) => this.refuseSend(held),
     )
     // Its send waiting for room joins the line behind them, or is refused where `maxMemory` has no room for it.
@@ -846,7 +834,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  only paces a page, and one that doesn't await its sends passes it: where the server can't hold what it sent, its
    *  channel ends. */
   private received(bytes: number): boolean {
-    if (!tryHold(this, bytes)) {
+    if (!this._memory.tryHold(bytes)) {
       this.endForLackOfMemory(UNHELD_MESSAGE_TEXT)
       return false
     }
@@ -855,7 +843,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   private consumed(bytes: number): void {
-    letGo(this, bytes)
+    this._memory.letGo(bytes)
     this.receiveCredit.onConsumed(bytes)
   }
 
@@ -1026,14 +1014,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal `BufferedSender`. */
   _holdOffline(bytes: number): void {
-    if (this.didRegister) hold(this, bytes)
-    else this.heldBytes += bytes
+    this._memory.hold(bytes)
   }
 
   /** @internal `BufferedSender`. */
   _letGoOffline(bytes: number): void {
-    if (this.didRegister) letGo(this, bytes)
-    else this.heldBytes -= bytes
+    this._memory.letGo(bytes)
   }
 
   /** @internal `BufferedSender`: sends `peer` a frame buffered while no page was attached, as it would have gone then.
@@ -1068,7 +1054,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const answers = this.pendingAckRes
     this.pendingAckRes = []
     for (const ack of answers) {
-      letGo(this, heldAnswerBytes(ack.result))
+      this._memory.letGo(channelMemory.heldAnswerBytes(ack.result))
       peer.sendAckRes(ack.ackedSeq, ack.result, ack.status)
     }
   }
@@ -1113,10 +1099,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const room = this.answering.get(ackedSeq)
     if (room !== undefined) {
       this.answering.delete(ackedSeq)
-      letGo(this, room)
+      this._memory.letGo(room)
     }
-    if (!admit(this, heldAnswerBytes(result))) {
-      if (room === undefined && !admit(this, REFUSAL_BYTES)) return this.endForLackOfMemory(TOO_MANY_ANSWERS_TEXT)
+    if (!this._memory.admit(channelMemory.heldAnswerBytes(result))) {
+      if (room === undefined && !this._memory.admit(REFUSAL_BYTES))
+        return this.endForLackOfMemory(TOO_MANY_ANSWERS_TEXT)
       result = ''
       status = ACK_STATUS.OVERFLOW
     }
@@ -1124,7 +1111,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.peer.sendAckRes(ackedSeq, result, status)
       if (ackedSeq === this._lastClientSeq) this.receiveCredit.answered()
     } else {
-      hold(this, heldAnswerBytes(result))
+      this._memory.hold(channelMemory.heldAnswerBytes(result))
       this.pendingAckRes.push({ ackedSeq, result, status })
     }
   }
@@ -1134,13 +1121,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  `answer` doesn't run. */
   protected async answerHeld(seq: number, bytes: number, answer: () => Promise<void>): Promise<void> {
     const held = Math.max(bytes, REFUSAL_BYTES)
-    if (!tryHold(this, held)) return this.sendAckRes(seq, '', ACK_STATUS.OVERFLOW)
+    if (!this._memory.tryHold(held)) return this.sendAckRes(seq, '', ACK_STATUS.OVERFLOW)
     this.answering.set(seq, held)
     try {
       await this.lifecycle.trackAck(answer())
     } finally {
       // Where no answer took its place, nor the channel's end.
-      if (this.answering.delete(seq)) letGo(this, held)
+      if (this.answering.delete(seq)) this._memory.letGo(held)
     }
   }
 
@@ -1217,7 +1204,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
     this.pendingAcks.clear()
     // Nothing answers its requests once it ends, so what they held goes.
-    for (const held of this.answering.values()) letGo(this, held)
+    for (const held of this.answering.values()) this._memory.letGo(held)
     this.answering.clear()
   }
 
@@ -1230,7 +1217,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     waiting.reject(this.lifecycle.waitingSendOutcome ?? err ?? this.endError())
   }
 
-  /** @internal `MemoryHolder`: ended with its page in the close, which confirmed reading what the server sent of it up to
+  /** @internal For its `MemoryAccount`: ended with its page in the close, which confirmed reading what the server sent of it up to
    *  its CLOSE, it keeps only its close's own frames, no message, answer or abort, so letting go costs its page at most
    *  the close's outcome, where the network lost them. A page that never read the CLOSE learns from them alone that the
    *  channel ended. */
@@ -1255,7 +1242,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.dropPending(
       this.offlineBuffer.size === 0 ? undefined : (this.lifecycle.closeError ?? new ChannelClosedError()),
     )
-    if (this.didRegister) releaseHolder(this)
+    this._memory.release()
   }
 
   /** Drops all buffered while no page was attached; buffered sends reject with `err` when it is given. */
@@ -1267,7 +1254,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Drops the answers and the frames that end it, held for a page not attached: the sends answered settle as the
    *  channel ends. */
   protected dropPendingFrames(): void {
-    for (const { result } of this.pendingAckRes) letGo(this, heldAnswerBytes(result))
+    for (const { result } of this.pendingAckRes) this._memory.letGo(channelMemory.heldAnswerBytes(result))
     this.pendingAckRes = []
     this.pendingEnd = []
   }
@@ -1281,8 +1268,8 @@ function assertNotDetached(data: Uint8Array): void {
 /** The abort is held until its page has it: a reason that alone is more than one channel may hold goes without it. */
 function serializeHeldAbortReason(value: unknown): AbortReason {
   return serializeBoundedAbortReason(value, {
-    max: holdsAtMost(),
-    bytesOf: (serialized) => heldSendBytes(utf8ByteLength(serialized)),
+    max: channelMemory.holdsAtMost(),
+    bytesOf: (serialized) => channelMemory.heldSendBytes(utf8ByteLength(serialized)),
     what: 'one channel may hold',
   })
 }

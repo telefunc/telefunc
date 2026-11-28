@@ -6,7 +6,7 @@ import {
   WIRE_SEND_AHEAD_MIN_BYTES,
   WIRE_SEND_AHEAD_ROUND_TRIPS,
 } from '../../constants.js'
-import { addWireCopies, dropWireCopies, hasCopyRoom } from '../../channel/server/channelMemory.js'
+import { channelMemory } from '../../channel/server/channelMemory.js'
 import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
 import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
@@ -126,7 +126,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     this.inPathAt = now
     if (copied) {
       this.copied.push({ end: this.sender.transmittedBytes, bytes })
-      addWireCopies(bytes)
+      channelMemory.addWireCopies(bytes)
     }
     if (!data) {
       this.handedSinceData += bytes
@@ -163,12 +163,12 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
 
   /** `PieceSenderOwner`: the most copies this wire may hold once its page took all it handed. */
   copyAllowance(): number {
-    return hasCopyRoom() ? Number.POSITIVE_INFINITY : WIRE_SEND_AHEAD_MIN_BYTES
+    return channelMemory.hasCopyRoom() ? Number.POSITIVE_INFINITY : WIRE_SEND_AHEAD_MIN_BYTES
   }
 
   /** `PieceSenderOwner`: the bytes the sender can copy without waiting for another receipt. */
   copyRoom(): number {
-    if (hasCopyRoom()) return Number.POSITIVE_INFINITY
+    if (channelMemory.hasCopyRoom()) return Number.POSITIVE_INFINITY
     const { transmittedBytes, confirmedBytes, ungivenBytes } = this.sender
     const room = WIRE_SEND_AHEAD_MIN_BYTES - (transmittedBytes - confirmedBytes) - ungivenBytes
     return room < WIRE_PIECES_ACK_BYTES ? 0 : room
@@ -221,7 +221,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
       released += copy.bytes
       this.copied.shift()
     }
-    if (released > 0) dropWireCopies(released)
+    if (released > 0) channelMemory.dropWireCopies(released)
   }
 
   /** Takes a PIECES_ACK (see `PieceSender.acknowledged`), then sends what the freed headroom allows. */

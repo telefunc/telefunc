@@ -36,8 +36,7 @@ const mocks = vi.hoisted(() => {
   return {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
-    setAdapterMaxFrameBytes: vi.fn(),
-    setAdapterMaxMemory: vi.fn(),
+    setAdapterLimits: vi.fn(),
     getServerConfig: vi.fn(() => ({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })),
     telefuncMock: vi.fn(async () => ({
       statusCode: 200,
@@ -77,8 +76,7 @@ vi.mock('../../channel/server/ws.js', () => ({
 vi.mock('../../../node/server/serverConfig.js', () => ({
   getServerConfig: mocks.getServerConfig,
   getTelefuncUrl: () => '/_telefunc',
-  setAdapterMaxFrameBytes: mocks.setAdapterMaxFrameBytes,
-  setAdapterMaxMemory: mocks.setAdapterMaxMemory,
+  setAdapterLimits: mocks.setAdapterLimits,
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
@@ -137,7 +135,7 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableUpgrade.mockReset()
   mocks.crosswsAdapter.handleDurableMessage.mockReset()
   mocks.crosswsAdapter.handleDurableClose.mockReset()
-  mocks.setAdapterMaxFrameBytes.mockClear()
+  mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
   mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })
   mocks.telefuncMock.mockClear()

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { getEventListeners } from 'node:events'
 import { Broadcast, ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { ServerReplay } from '../channel/server/ServerReplay.js'
+import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
@@ -176,7 +177,7 @@ describe('keyed in-process broadcast', () => {
           dropWaitingFrom() {},
         },
         index: 7,
-        replay: new ServerReplay({ heldBytes: 0 }),
+        replay: new ServerReplay(new MemoryAccount()),
       }),
     )
 
@@ -772,7 +773,7 @@ describe('Broadcast shield validation', () => {
           dropWaitingFrom() {},
         },
         index: 7,
-        replay: new ServerReplay({ heldBytes: 0 }),
+        replay: new ServerReplay(new MemoryAccount()),
       }),
     )
 
@@ -814,7 +815,7 @@ describe('Broadcast shield validation', () => {
           dropWaitingFrom() {},
         },
         index: 7,
-        replay: new ServerReplay({ heldBytes: 0 }),
+        replay: new ServerReplay(new MemoryAccount()),
       }),
     )
     void sender._onPeerPublishAckReqMessage(JSON.stringify({ text: 'malicious' }), 1)

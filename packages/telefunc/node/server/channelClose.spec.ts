@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import { ServerReplay } from '../../wire-protocol/channel/server/ServerReplay.js'
+import { MemoryAccount } from '../../wire-protocol/channel/server/channelMemory.js'
 import { ACK_STATUS, decode, encode, type AckResultStatus, type ChannelFrame } from '../../wire-protocol/wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../../wire-protocol/wire/tags.js'
 import { ProtocolViolationError } from '../../wire-protocol/wire/protocolViolation.js'
@@ -39,7 +40,7 @@ function createPeer(frames: Uint8Array[]) {
       dropWaitingFrom() {},
     },
     index: 7,
-    replay: new ServerReplay({ heldBytes: 0 }),
+    replay: new ServerReplay(new MemoryAccount()),
   })
 }
 

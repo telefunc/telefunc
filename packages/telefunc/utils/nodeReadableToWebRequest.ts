@@ -2,27 +2,25 @@ export { nodeReadableToWebRequest, normalizeHeaders }
 
 import type { EventEmitter } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
-import { getStreamNodeModule, loadStreamNodeModuleOnce } from './loadStreamNodeModule.js'
 import { assertIsNotBrowser } from './assertIsNotBrowser.js'
 assertIsNotBrowser()
 
 type HeadersInput = Record<string, string | string[] | undefined> | [string, string][] | Headers
 
-async function nodeReadableToWebRequest({
+/** The `Request` of a Node body, which carries none: its readers read `readable`. */
+function nodeReadableToWebRequest({
   readable,
   url,
   method,
   headers,
-  nativeBody,
   response,
 }: {
   readable: Readable
   url: string
   method: string
   headers: Headers
-  nativeBody: boolean
   response?: Writable
-}): Promise<{ request: Request; unwatch: () => void; unwatchClientGone: () => void; clientGone: AbortSignal }> {
+}): { request: Request; unwatch: () => void; unwatchClientGone: () => void; clientGone: AbortSignal } {
   // Even a closed readable can still emit its error on the next tick.
   const unwatchEarlyError = () => {
     readable.off('error', ignoreEarlyReadableError)
@@ -47,20 +45,7 @@ async function nodeReadableToWebRequest({
   readable.once('close', () => {
     if (readable.readableAborted) abortController.abort(readable.errored ?? undefined)
   })
-  let body: ReadableStream<Uint8Array<ArrayBuffer>> | null = null
-  if (!nativeBody && !['GET', 'HEAD'].includes(method.toUpperCase())) {
-    await loadStreamNodeModuleOnce()
-    const { Readable } = getStreamNodeModule()
-    body = Readable.toWeb(readable, { strategy: { highWaterMark: 0 } }) as ReadableStream<Uint8Array<ArrayBuffer>>
-  }
-  const request = new Request(url, {
-    method,
-    headers,
-    body,
-    signal: abortController.signal,
-    // @ts-expect-error duplex required for streaming request bodies
-    duplex: 'half',
-  })
+  const request = new Request(url, { method, headers, signal: abortController.signal })
   // A disconnect after the body was read shows on the response, else on `req.socket`, which HTTP/1 keep-alive reuses.
   let unwatch = () => {}
   const socket = (readable as { socket?: EventEmitter | null }).socket

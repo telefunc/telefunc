@@ -1,5 +1,5 @@
-export { readAnswer, asksLater, endOfWire, telefuncAnswer, telefuncEndOf }
-export type { HttpAnswer, TelefuncAnswer }
+export { readAnswer, asksLater, endOfWire, telefuncEndOf }
+export type { HttpAnswer }
 
 import { REFUSAL_MEDIA_TYPE, wireEnd } from '../../refusal.js'
 import { refusalCauseOf } from '../endCause.js'
@@ -43,22 +43,14 @@ function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAns
   }
 }
 
-type TelefuncAnswer = Extract<HttpAnswer, { tag: 'otherWireVersion' | 'retry' | 'route' }>
-
-/** One of Telefunc's own refusals (`refusal.ts`). */
-function telefuncAnswer(answer: HttpAnswer | null | 'left'): answer is TelefuncAnswer {
-  return (
-    answer !== null &&
-    answer !== 'left' &&
-    (answer.tag === 'otherWireVersion' || answer.tag === 'retry' || answer.tag === 'route')
-  )
-}
-
-/** Why a wire ends whose request Telefunc refused with `answer`. */
-function telefuncEndOf(answer: TelefuncAnswer): TransportEnd {
+/** Why a wire ends whose request Telefunc refused with `answer`, one of its own refusals (`refusal.ts`); undefined for
+ *  any other answer. */
+function telefuncEndOf(answer: HttpAnswer | null | 'left'): TransportEnd | undefined {
+  if (answer === null || answer === 'left') return undefined
   if (answer.tag === 'otherWireVersion') return { kind: 'wrong-wire-version' }
   if (answer.tag === 'retry') return { kind: 'lost', reason: answer.reason }
-  return { kind: 'sse-routed-away', reason: answer.reason }
+  if (answer.tag === 'route') return { kind: 'sse-routed-away', reason: answer.reason }
+  return undefined
 }
 
 /** The end the server decided for a wire, as the wire's own end carries it (a WebSocket's close reason, the event

@@ -1,7 +1,7 @@
 export { ServerReplay }
 
 import { assert } from '../../../utils/assert.js'
-import { hasRoomFor, heldPublishBytes, hold, letGo, type MemoryHolder, type PublishBody } from './channelMemory.js'
+import { channelMemory, type MemoryAccount, type PublishBody } from './channelMemory.js'
 import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
@@ -18,7 +18,7 @@ type Stall = { since: number }
 class ServerReplay {
   private readonly frames = new SeqQueue<Uint8Array<ArrayBuffer>>()
   private readonly publishes = new PublishQueue()
-  private readonly holder: MemoryHolder
+  private readonly account: MemoryAccount
   private issuedSeq = 0
   private pushedSeq = 0
   /** The seq of an end it sent without keeping it, `maxMemory` having no room for it; 0 once its page has it. */
@@ -36,8 +36,8 @@ class ServerReplay {
   private leastConfirmAtMs = Number.POSITIVE_INFINITY
   private leastConfirmBytes = 0
 
-  constructor(holder: MemoryHolder) {
-    this.holder = holder
+  constructor(account: MemoryAccount) {
+    this.account = account
   }
 
   /** The last seq handed out (see `nextSeq`). */
@@ -54,12 +54,12 @@ class ServerReplay {
     const bytes = frame.byteLength + HELD_SEND_OVERHEAD_BYTES
     // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
     const tag = frame[0]
-    if (tag !== undefined && isClosingTag(tag) && !hasRoomFor(bytes)) {
+    if (tag !== undefined && isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
       this.unkeptEnd = seq
       return
     }
     this.frames.push(seq, frame)
-    hold(this.holder, bytes)
+    this.account.hold(bytes)
   }
 
   /** Whether a page that has every frame through `lastSeq` lacks an end it didn't keep. */
@@ -72,7 +72,7 @@ class ServerReplay {
     const alone = this.publishes.length === 0 && this.frames.length === 0
     this.publishes.push(seq, index, body, performance.now(), alone, this.confirmedBytes)
     this.heldPublishBytes += body.frame.byteLength
-    hold(this.holder, body)
+    this.account.hold(body)
   }
 
   /** The least a publish waits for its page's confirmation, its own transfer aside: `Infinity` before the first. */
@@ -175,7 +175,7 @@ class ServerReplay {
   heldByNewestPublishes(count: number): number {
     let held = 0
     for (let i = Math.max(0, this.publishes.length - count); i < this.publishes.length; i++)
-      held += heldPublishBytes(this.publishes.bodyAt(i))
+      held += this.publishes.bodyAt(i).heldBytes
     return held
   }
 
@@ -208,13 +208,13 @@ class ServerReplay {
     for (const body of this.publishes.dropBeforeNewest(count)) this.letPublishGo(body)
   }
 
-  /** For a page that may miss none: where its holder holds more than `toBytes`, and one of its newest `droppable`
+  /** For a page that may miss none: where its account holds more than `toBytes`, and one of its newest `droppable`
    *  publishes waits (any at 0; above 0, where more than one waits), the oldest of them goes with every frame after it,
    *  receipts too, so nothing reaches the page past the gap. Returns how many publishes went. */
   dropFromGap(toBytes: number, droppable: number): number {
     const waiting = Math.min(this.publishes.length, droppable)
     const mayGo = toBytes === 0 ? waiting : waiting - 1
-    if (mayGo <= 0 || this.holder.heldBytes <= toBytes) return 0
+    if (mayGo <= 0 || this.account.heldBytes <= toBytes) return 0
     const gap = this.publishes.seqAt(this.publishes.length - waiting)
     while (this.frames.length > 0 && this.frames.seqAt(this.frames.length - 1) >= gap)
       this.letFrameGo(this.frames.pop())
@@ -260,11 +260,11 @@ class ServerReplay {
   }
 
   private letFrameGo(frame: Uint8Array<ArrayBuffer>): void {
-    letGo(this.holder, frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.letGo(frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
   }
 
   private letPublishGo(body: PublishBody): void {
     this.heldPublishBytes -= body.frame.byteLength
-    letGo(this.holder, body)
+    this.account.letGo(body)
   }
 }

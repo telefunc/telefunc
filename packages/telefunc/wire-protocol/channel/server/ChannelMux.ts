@@ -1180,7 +1180,7 @@ function resolveMuxServerOptions(): MuxServerOptions {
     reconnectTimeout: c.reconnectTimeout,
     idleTimeout: c.idleTimeout,
     pingInterval: c.pingInterval,
-    creditWindow: creditWindowOf(c.maxMemory, c.maxPendingBytes),
+    creditWindow: creditWindowOf(c.maxMemory, c.maxChannelMemory),
     connectTtl: c.connectTtl,
     sseFlushThrottle: c.sseFlushThrottle,
     ssePostIdleFlushDelay: c.ssePostIdleFlushDelay,

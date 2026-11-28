@@ -8,7 +8,7 @@ import { getRequestPathname } from '../../../utils/getUrlPathname.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
-import { textDecoder } from '../../../wire-protocol/wire/envelope.js'
+import { concatAll, textDecoder } from '../../../wire-protocol/wire/envelope.js'
 import { UploadBodyReader } from '../../../wire-protocol/values/server/request/UploadBodyReader.js'
 import { OversizeFrameError, StreamTruncatedError } from '../../../wire-protocol/wire/FrameReader.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire-protocol/wire/requestKind.js'
@@ -31,8 +31,7 @@ import { getServerExtensionTypes } from '../serverConfig.js'
 type RunContext = {
   request: Request
   /** Node `IncomingMessage` (or any `Readable`) when the entry adapter has one. Body
-   *  consumers (SSE upstream, binary RPC) prefer it over `request.body` to skip Node's
-   *  webstreams `dequeueValue` overhead. Other runtimes only ever pass `request`. */
+   *  consumers read it, as `request` has no body then. Other runtimes only ever pass `request`. */
   readable?: Readable
   clientGone: AbortSignal
   requestContext: RequestContext
@@ -253,9 +252,17 @@ async function readBody(
   }
   return {
     isMalformedRequest: false,
-    text: await request.text(),
+    text: await textOf(request, readable),
     registerFile: () => noBinaryFrameStream,
   }
+}
+
+/** A text request's body, read from the Node body where the adapter has one. */
+async function textOf(request: Request, readable: Readable | undefined): Promise<string> {
+  if (!readable) return request.text()
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  for await (const chunk of readable) chunks.push(chunk)
+  return textDecoder.decode(concatAll(chunks))
 }
 
 /** A text request carries no files: a value that names one gets a stream that fails. */

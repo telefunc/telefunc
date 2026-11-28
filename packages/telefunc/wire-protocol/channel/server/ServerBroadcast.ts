@@ -26,16 +26,7 @@ import type {
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertUsage } from '../../../utils/assert.js'
-import {
-  admitPublish,
-  fitsPublish,
-  hold,
-  letGo,
-  maxPendingBytesOf,
-  PublishBody,
-  queueMemory,
-  type MemoryHolder,
-} from './channelMemory.js'
+import { channelMemory, MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
@@ -76,7 +67,7 @@ type PublishState =
   | { status: 'abort-owed'; peer: IndexedPeer | null; queued?: PublishBody[]; overflow?: string }
   | { status: 'ended'; queued?: PublishBody[] }
 
-class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder {
+class ServerBroadcast<T = unknown> extends ServerChannel {
   readonly [SERVER_BROADCAST_BRAND] = true
   /** Validates incoming client publishes. The server creates publish acknowledgements. */
   declare readonly [TELEFUNC_SHIELDS]: {
@@ -114,8 +105,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
             assert(peer)
             peer.sendPublish(body)
           },
-          hold: (body) => hold(this, body),
-          letGo: (body) => letGo(this, body),
+          hold: (body) => this._memory.hold(body),
+          letGo: (body) => this._memory.letGo(body),
           dropReplaceable: () => this.dropUnhanded(),
           // A broadcast's publishes count against no credit.
           outOfCredit: () => false,
@@ -153,7 +144,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
   }
 
   override messages(options?: { signal?: AbortSignal }) {
-    return broadcastMessages<ChannelData<T>>(this, options, queueMemory())
+    return broadcastMessages<ChannelData<T>>(this, options, new MemoryAccount())
   }
 
   /** Subscribes to text publishes. See https://telefunc.com/channel#broadcastchannel-methods. */
@@ -285,12 +276,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     const state = this.publishes
     if (state.status === 'ended') return
     if (state.overflow !== undefined) return this.endOverflowed()
-    if (!fitsPublish(body)) return this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
+    if (!body.fits()) return this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
     if (state.status === 'first-attach') {
       if (this.lossy) this.dropBeforeAttach()
       state.queued.push(body)
-      hold(this, body)
-      if (this.heldBytes > maxPendingBytesOf()) {
+      this._memory.hold(body)
+      if (this._memory.heldBytes > channelMemory.maxChannelMemory()) {
         this.dropBeforeAttach()
         this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
       }
@@ -300,8 +291,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     assert(peer)
     if (this.lossyPublishes) return this.lossyPublishes.send(body)
     peer.sendPublish(body)
-    const most = maxPendingBytesOf()
-    if (this.heldBytes > most) this.shed(most, this.owner)
+    const most = channelMemory.maxChannelMemory()
+    if (this._memory.heldBytes > most) this.shed(most, this.owner)
   }
 
   private dropBeforeAttach(): PublishBody[] | undefined {
@@ -310,7 +301,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     const queued = state.queued
     if (!queued?.length) return
     state.queued = []
-    for (const body of queued) letGo(this, body)
+    for (const body of queued) this._memory.letGo(body)
     return queued
   }
 
@@ -359,7 +350,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
   }
 
   /** Drops a superseded lossy publish on the same key and server object before admitting its successor. */
-  private readonly replaceIn = (holder: MemoryHolder, body: PublishBody): void => {
+  private readonly replaceIn = (holder: unknown, body: PublishBody): void => {
     if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes || holder.key !== this.key) return
     if (holder.owner !== this.owner) return
     const subscribed = wantsBody(holder.pageWant, body)
@@ -410,7 +401,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel implements MemoryHolder
     if (!replay || state.status === 'ended' || (this.lossy && toBytes > 0)) return
     if (toBytes === 0) this.lossyPublishes?.dispose()
     const queued = state.status === 'first-attach' || state.status === 'abort-owed' ? state.queued : undefined
-    const canDropQueued = (queued?.length ?? 0) > (toBytes === 0 ? 0 : 1) && this.heldBytes > toBytes
+    const canDropQueued = (queued?.length ?? 0) > (toBytes === 0 ? 0 : 1) && this._memory.heldBytes > toBytes
     const gap = canDropQueued ? !!this.dropBeforeAttach() : replay.dropFromGap(toBytes, this.unhanded()) > 0
     const peer = state.status === 'abort-owed' ? state.peer : this.peer
     if (gap) {
@@ -781,12 +772,12 @@ function bodyOf<T>(
   info: WirePublishInfo,
   delivery: BroadcastDelivery | undefined,
   owner: string | undefined,
-  replace: (holder: MemoryHolder, body: PublishBody) => void,
+  replace: (holder: unknown, body: PublishBody) => void,
 ): PublishBody {
   let body = delivery?.body
   if (!body) {
     body = new PublishBody(encodeBody(data, info))
-    admitPublish(body, owner, replace)
+    body.admit(owner, replace)
     if (delivery) delivery.body = body
   }
   return body

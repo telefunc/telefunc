@@ -6,12 +6,7 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import {
-  getServerConfig,
-  getTelefuncUrl,
-  setAdapterMaxFrameBytes,
-  setAdapterMaxMemory,
-} from '../node/server/serverConfig.js'
+import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
 import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
@@ -80,8 +75,7 @@ class Telefunc {
 }
 
 function telefunc(options?: CloudflareOptions): TelefuncServe {
-  setAdapterMaxFrameBytes(DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES)
-  setAdapterMaxMemory(DURABLE_OBJECT_MAX_MEMORY)
+  setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const kvBindingName = options?.kvBindingName ?? 'TelefuncKV'
   const baseInstanceName = options?.instanceName ?? 'telefunc'

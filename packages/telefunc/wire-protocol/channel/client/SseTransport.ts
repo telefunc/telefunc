@@ -42,7 +42,7 @@ import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { TransportEnd, TransportOwner } from './WireLifecycle.js'
 import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
+import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number; queuedAt: number; receivedAt?: number }
 
@@ -426,8 +426,9 @@ class SseTransport implements UpgradeSource {
       return null
     }
     const answer = readAnswer(response, 'event-stream')
-    if (telefuncAnswer(answer)) {
-      this.failOpen(stage, abortController, telefuncEndOf(answer))
+    const refusedBy = telefuncEndOf(answer)
+    if (refusedBy) {
+      this.failOpen(stage, abortController, refusedBy)
       return null
     }
     // A login page or an app's HTML fallback, also behind a followed redirect, is no event stream.
@@ -504,7 +505,7 @@ class SseTransport implements UpgradeSource {
       return
     }
     const asksAgain =
-      answer === null || telefuncAnswer(answer) || (answer.tag === 'refused' && asksLater(answer.status))
+      answer === null || telefuncEndOf(answer) !== undefined || (answer.tag === 'refused' && asksLater(answer.status))
     // An ordinary response to the probe means this connection should keep batching.
     if (!asksAgain && probeOnly) {
       this.streamRequest = { tag: 'failed' }
@@ -741,10 +742,11 @@ class SseTransport implements UpgradeSource {
     }
     // Telefunc's own: the server no longer has the wire, ended a channel or the page's session, or isn't served so.
     // Nothing of it is counted as a refusal of the data.
-    if (telefuncAnswer(answer)) {
+    const refusedBy = telefuncEndOf(answer)
+    if (refusedBy) {
       this.requeue(queued)
       this.abandonActiveTransport()
-      this.owner.onTransportClosed(this, telefuncEndOf(answer))
+      this.owner.onTransportClosed(this, refusedBy)
       return
     }
     if (answer?.tag === 'tooLarge') {
@@ -972,9 +974,10 @@ class SseTransport implements UpgradeSource {
       this.postAndRead(encodeSseRequest({ connId: this.connId }, frames), wire.signal),
       wire,
     )
-    if (!telefuncAnswer(answer)) return
+    const refusedBy = telefuncEndOf(answer)
+    if (!refusedBy) return
     this.abandonActiveTransport()
-    this.owner.onTransportClosed(this, telefuncEndOf(answer))
+    this.owner.onTransportClosed(this, refusedBy)
   }
 
   /** Not the control frames waiting for the next POST: a channel out of credit with only those waiting was starved. */
@@ -1182,8 +1185,11 @@ async function answerOf(request: Promise<Response>): Promise<HttpAnswer | null> 
 /** Why a wire ends whose batch POST got `answer`: null where none came, a dropped connection. */
 function endOf(answer: HttpAnswer | null): TransportEnd {
   if (answer === null || answer.tag === 'expected') return { kind: 'lost' }
-  if (telefuncAnswer(answer)) return telefuncEndOf(answer)
-  return { kind: 'payload-refused', answer: answer.answer, retryAfterMs: answer.retryAfterMs }
+  if (answer.tag === 'refused' || answer.tag === 'tooLarge')
+    return { kind: 'payload-refused', answer: answer.answer, retryAfterMs: answer.retryAfterMs }
+  const end = telefuncEndOf(answer)
+  assert(end)
+  return end
 }
 
 function stalledPostCause(answer: HttpAnswer | null): string | null {
