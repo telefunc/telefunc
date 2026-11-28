@@ -8,6 +8,7 @@ export {
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   isOneFrame,
   messageFrames,
+  writeMessageFrame,
   lengthBytes,
   decode,
   decodeClientFrame,
@@ -65,7 +66,6 @@ import {
 } from './publishInfo.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder, textEncoder } from './envelope.js'
-import { assert } from '../../utils/assert.js'
 
 const PING_ENTRY_BYTES = 6
 const PONG_ENTRY_BYTES = 7
@@ -308,39 +308,6 @@ const encode = {
     writeU32(frame, HEADER, bytes)
     return frame
   },
-  /** Writes the frames in order. A null slot takes the next publish index and sequence from `routes`. */
-  message(
-    frames: readonly (Uint8Array | null)[],
-    bytes: number,
-    routes?: readonly number[],
-    count = frames.length,
-  ): Uint8Array<ArrayBuffer> {
-    const message = new Uint8Array(bytes)
-    const last = count - 1
-    let at = 0
-    let route = 0
-    for (let i = 0; i <= last; i++) {
-      const frame = frames[i]
-      if (frame === null) {
-        const index = routes?.[route++]
-        const seq = routes?.[route++]
-        assert(index !== undefined && seq !== undefined)
-        writeHeader(message, TAG.PUBLISH_TO, index, seq, at)
-        at += HEADER
-        continue
-      }
-      assert(frame !== undefined)
-      const tag = frame[0]
-      if (i < last && (tag === undefined || lengthBytes(tag) > 0)) {
-        writeHeader(message, TAG.LENGTH, 0, frame.byteLength, at)
-        at += HEADER
-      }
-      message.set(frame, at)
-      at += frame.byteLength
-    }
-    return message
-  },
-
   // ── Per-channel ctrls ──
   close(index: number, timeoutMs: number, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 4)
@@ -472,6 +439,17 @@ const FIXED_BYTES: Partial<Record<number, number>> = {
  *  tag fixes its bytes. */
 function lengthBytes(tag: number): number {
   return fixedBytes(tag) === 0 ? HEADER : 0
+}
+
+/** Write a frame and its LENGTH prefix if another frame follows and its tag does not specify its size. */
+function writeMessageFrame(message: Uint8Array, at: number, frame: Uint8Array, hasNext: boolean): number {
+  const tag = frame[0]
+  if (hasNext && (tag === undefined || lengthBytes(tag) > 0)) {
+    writeHeader(message, TAG.LENGTH, 0, frame.byteLength, at)
+    at += HEADER
+  }
+  message.set(frame, at)
+  return at + frame.byteLength
 }
 
 /** Whether a transport message holds one frame. */
