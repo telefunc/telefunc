@@ -22,6 +22,7 @@ export {
   compareExchangeCells,
   dropCellPrefix,
   advanceOrder,
+  writeOrder,
   dropLaneOrderRows,
   dropIncarnationRows,
   keyRange,
@@ -398,9 +399,14 @@ function cellRow(sql: SqlStore, inc: string, key: string): CellRow | undefined {
 }
 
 /** The cell `key` as a commit's check of its required cells finds it (`unheldRequiredCell()`). */
-function heldCell(sql: SqlStore, inc: string, key: string, now: number): HeldCell | undefined {
+function heldCell(
+  sql: SqlStore,
+  inc: string,
+  key: string,
+  now: number,
+): (HeldCell & { lapsesAt: number | null }) | undefined {
   const row = cellRow(sql, inc, key)
-  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now) }
+  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
 }
 
 function selectCellRows(sql: SqlStore, inc: string, sel: CellSelector): CellRow[] {
@@ -540,6 +546,11 @@ function readOrder(sql: SqlStore, inc: string, domain: string): OrderingInfo | n
 /** `seq` strictly increases for the lifetime of a domain instance. */
 function advanceOrder(sql: SqlStore, inc: string, domain: string, now: number): OrderingInfo {
   const mark = nextOrdering(readOrder(sql, inc, domain) ?? undefined, now)
+  writeOrder(sql, inc, domain, mark)
+  return mark
+}
+
+function writeOrder(sql: SqlStore, inc: string, domain: string, mark: OrderingInfo): void {
   sql.exec(
     'INSERT OR REPLACE INTO ord (inc, domain, seq, ts) VALUES (?, ?, ?, ?)',
     inc,
@@ -547,7 +558,6 @@ function advanceOrder(sql: SqlStore, inc: string, domain: string, now: number): 
     mark.seq,
     mark.timestamp,
   )
-  return mark
 }
 
 /** A member's binary lanes are a primary-key range: their keys share its prefix. */

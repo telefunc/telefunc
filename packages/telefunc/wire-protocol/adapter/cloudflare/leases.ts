@@ -179,16 +179,16 @@ function liveLeases<Lease>(
   sql: SqlStore,
   scopes: readonly string[],
   now: number,
-  build: (holder: string, bucket: string) => Lease,
+  build: (holder: string, bucket: string, expiresAt: number) => Lease,
 ): Lease[] {
   return sql
     .exec(
-      `SELECT holder, bucket FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
+      `SELECT holder, bucket, expires_at FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
       ...scopes,
       now,
     )
     .toArray()
-    .map((row) => build(textColumn(row, 'holder'), textColumn(row, 'bucket')))
+    .map((row) => build(textColumn(row, 'holder'), textColumn(row, 'bucket'), integerColumn(row, 'expires_at')))
 }
 
 /** Drops each holder that has held no unexpired lease for LEASE_TTL_MS, with its grant and rows. Called inside a

@@ -24,6 +24,7 @@ import type {
   BroadcastReleaseRequest,
 } from './broadcastRpc.js'
 
+const SEQUENCE_BLOCK = 65_536
 const AUTHORITY_SCHEMA = 'CREATE TABLE IF NOT EXISTS broadcast_key (key TEXT PRIMARY KEY, seq INTEGER NOT NULL)'
 
 /** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and each route's member presence.
@@ -31,6 +32,7 @@ const AUTHORITY_SCHEMA = 'CREATE TABLE IF NOT EXISTS broadcast_key (key TEXT PRI
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
   private schema = false
+  private readonly sequences = new Map<string, { next: number; end: number }>()
   /** The alarm this run of the object set, null for none; undefined until it first sets or clears it. */
   private alarmAt: number | null | undefined = undefined
 
@@ -39,13 +41,19 @@ class CloudflareBroadcastAuthorityState {
   }
 
   nextSequence(key: string): number {
-    const sql = this.sql()
-    return this.storage.transactionSync(() => {
-      const row = sql.exec('SELECT seq FROM broadcast_key WHERE key = ?', key).toArray()[0]
-      const seq = (row === undefined ? 0 : integerColumn(row, 'seq')) + 1
-      sql.exec('INSERT OR REPLACE INTO broadcast_key (key, seq) VALUES (?, ?)', key, seq)
-      return seq
-    })
+    let block = this.sequences.get(key)
+    if (block === undefined || block.next > block.end) {
+      const sql = this.sql()
+      block = this.storage.transactionSync(() => {
+        const row = sql.exec('SELECT seq FROM broadcast_key WHERE key = ?', key).toArray()[0]
+        const reserved = row === undefined ? 0 : integerColumn(row, 'seq')
+        const end = reserved + SEQUENCE_BLOCK
+        sql.exec('INSERT OR REPLACE INTO broadcast_key (key, seq) VALUES (?, ?)', key, end)
+        return { next: reserved + 1, end }
+      })
+      this.sequences.set(key, block)
+    }
+    return block.next++
   }
 
   /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */

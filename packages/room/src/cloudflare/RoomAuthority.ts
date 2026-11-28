@@ -25,6 +25,7 @@ import type {
 import {
   LEASE_CALL_DEADLINE_MS,
   type Links,
+  getOrCreate,
   grantHolder,
   leaseRegistered,
   liveLeases,
@@ -54,7 +55,7 @@ import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/
 import { ROOM_TOMBSTONE_TTL_MS } from '../server/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/config.js'
-import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
+import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { Fanout } from './Fanout.js'
 import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
@@ -62,6 +63,7 @@ import { deleteRetained, installRetained, listRetained, readRetained, retainedOw
 import { routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   advanceOrder,
+  writeOrder,
   compareExchangeCells,
   heldCell,
   compareExchangeHead,
@@ -178,8 +180,18 @@ const ROOM_MAINTENANCE_RETRY_MS = 30_000
 const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
+const BINARY_SEQUENCE_BLOCK = 65_536
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const CONTROL_LANE: LaneId = { kind: 'control' }
+
+type BinaryLane = Extract<LaneId, { kind: 'binary' }>
+type BinaryOrder = { mark: OrderingInfo; end: number }
+type BinaryReads = {
+  head: NonNullable<ReturnType<typeof readLiveHead>>
+  until: number
+  cells: Map<string, ReturnType<typeof heldCell>>
+  routes: Map<string, AcceptedCommit['routes']>
+}
 
 /** Room's part of a Durable Object that is a room's authority, fanning out through Broadcast's `regions`. Its tables are
  *  created on first use. */
@@ -198,6 +210,8 @@ class RoomAuthority {
   /** Whether this run handed on what an earlier one stored and didn't. */
   private resumed = false
   private schema = false
+  private binaryReads: BinaryReads | undefined
+  private readonly binaryOrders = new Map<string, Map<string, BinaryOrder>>()
 
   constructor(ctx: { storage: DurableStorage }, { regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
@@ -254,18 +268,81 @@ class RoomAuthority {
     opts?: CommitOptions,
   ): Promise<CommitWire> {
     const now = Date.now()
-    const outcome = this.transaction((sql): StaleCommit | AcceptedCommit => {
-      if (!commitPreconditionHolds(readLiveHead(sql, now), inc, lane.kind, opts?.closingLease, now)) {
-        return { kind: 'stale-incarnation' }
-      }
-      const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => heldCell(sql, inc, key, now))
-      if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
-      return commitIn(sql, inc, lane, payload, opts ?? {}, now)
-    })
+    const outcome =
+      lane.kind === 'binary'
+        ? this.commitBinary(inc, lane, payload, opts, now)
+        : this.transaction((sql): StaleCommit | AcceptedCommit => {
+            if (!commitPreconditionHolds(readLiveHead(sql, now), inc, lane.kind, opts?.closingLease, now)) {
+              return { kind: 'stale-incarnation' }
+            }
+            const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => heldCell(sql, inc, key, now))
+            if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
+            return commitIn(sql, inc, lane, payload, opts ?? {}, now)
+          })
     if (outcome.kind !== 'accepted') return outcome
     const slot =
       lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true ? encodeLaneKey(lane) : undefined
     return await this.deliver(roomId, inc, lane, payload, outcome, slot)
+  }
+
+  /** The commit is ordered from memory until its durable reservation runs out. */
+  private commitBinary(
+    inc: string,
+    lane: BinaryLane,
+    payload: Uint8Array,
+    options: CommitOptions | undefined,
+    now: number,
+  ): AcceptedCommit | StaleCommit {
+    const sql = this.sql()
+    let reads = this.binaryReads
+    if (reads === undefined || reads.until <= now) {
+      const head = readLiveHead(sql, now)
+      if (head === null) return { kind: 'stale-incarnation' }
+      reads = { head, until: head.expiresAt ?? Infinity, cells: new Map(), routes: new Map() }
+      this.binaryReads = reads
+    }
+    if (!commitPreconditionHolds(reads.head, inc, lane.kind, options?.closingLease, now)) {
+      return { kind: 'stale-incarnation' }
+    }
+    const snapshot = reads
+    const unheld =
+      options?.required &&
+      unheldRequiredCell(options.required, (key) =>
+        getOrCreate(snapshot.cells, key, () => {
+          const cell = heldCell(sql, inc, key, now)
+          if (cell?.lapsesAt != null && !cell.lapsed) snapshot.until = Math.min(snapshot.until, cell.lapsesAt + 1)
+          return cell
+        }),
+      )
+    if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
+
+    const key = encodeLaneKey(lane)
+    const laneKeys = [key, everyTrackLaneKey(lane.member), everyMemberLaneKey(lane.track)]
+    const routes = getOrCreate(snapshot.routes, key, () =>
+      liveLeases(
+        sql,
+        laneKeys.map((laneKey) => routeScope(inc, laneKey)),
+        now,
+        (holder, bucket, expiry) => {
+          snapshot.until = Math.min(snapshot.until, expiry)
+          return routeHolder(holder, bucket)
+        },
+      ),
+    )
+    const orders = getOrCreate(this.binaryOrders, inc, () => new Map<string, BinaryOrder>())
+    const block = orders.get(key)
+    const reserve = block === undefined || block.mark.seq === block.end
+    const previous = block?.mark ?? readOrder(sql, inc, key)
+    const mark = { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
+    const end = reserve ? mark.seq + BINARY_SEQUENCE_BLOCK - 1 : block.end
+    if (reserve || options?.retain === true) {
+      this.ctx.storage.transactionSync(() => {
+        if (reserve) writeOrder(sql, inc, key, { ...mark, seq: end })
+        if (options?.retain === true) installRetained(sql, inc, lane, payload, mark, options.owner)
+      })
+    }
+    orders.set(key, { mark, end })
+    return { kind: 'accepted', mark, laneKeys, routes }
   }
 
   /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit
@@ -341,7 +418,14 @@ class RoomAuthority {
     if (outcome.kind === 'regrant') return 'regrant'
     if (outcome.kind === 'repeated') return this.answerAgain(inc, outcome.answer, outcome.lost)
     if (outcome.kind !== 'done') return outcome
-    const { value, counters, handoff } = outcome
+    const { value, counters, handoff, removed } = outcome
+    const orders = this.binaryOrders.get(inc)
+    if (orders !== undefined) {
+      for (const member of removed) {
+        const prefix = binaryLaneKeyPrefix(member)
+        for (const key of orders.keys()) if (key.startsWith(prefix)) orders.delete(key)
+      }
+    }
     // In this turn, so it leaves before anything committed after it.
     const handing = handoff === null ? null : this.handOn(handoff)
     // The alarm deletes the expiring cells and the stored answer, as no server may be on the room by then, and hands on
@@ -432,7 +516,8 @@ class RoomAuthority {
   }
 
   async readLaneOrder(inc: string, lane: LaneId): Promise<OrderingInfo | null> {
-    return readOrder(this.sql(), inc, encodeLaneKey(lane))
+    const key = encodeLaneKey(lane)
+    return this.binaryOrders.get(inc)?.get(key)?.mark ?? readOrder(this.sql(), inc, key)
   }
 
   async readRetained(inc: string, lane: LaneId): Promise<RetainedFrame | null> {
@@ -483,9 +568,12 @@ class RoomAuthority {
   }
 
   async dropIncarnation(inc: string): Promise<void> {
-    this.transaction((sql) => {
-      if (readLiveHead(sql, Date.now())?.currentInc !== inc) dropIncarnationRows(sql, inc)
+    const dropped = this.transaction((sql) => {
+      if (readLiveHead(sql, Date.now())?.currentInc === inc) return false
+      dropIncarnationRows(sql, inc)
+      return true
     })
+    if (dropped) this.binaryOrders.delete(inc)
     await this.scheduleMaintenanceIfNeeded()
   }
 
@@ -554,15 +642,18 @@ class RoomAuthority {
   /** Storage only: a session whose route lapsed or whose incarnation went learns it at its next renewal, and the
    *  listing of a lapsed head goes. */
   private runSweep(now: number): void {
-    this.transaction((sql) => {
+    const dropped = this.transaction((sql) => {
       settleListing(sql, now)
       const currentInc = readLiveHead(sql, now)?.currentInc ?? null
       deleteLapsedHead(sql, now)
       sweepLeases(sql, now)
       deleteExpiredCells(sql, now)
       deleteExpiredAnswers(sql, now)
-      for (const inc of listOrphanIncarnations(sql, currentInc)) dropIncarnationRows(sql, inc)
+      const orphans = listOrphanIncarnations(sql, currentInc)
+      for (const inc of orphans) dropIncarnationRows(sql, inc)
+      return orphans
     })
+    for (const inc of dropped) this.binaryOrders.delete(inc)
   }
 
   /** The listing's unsent version to its region's directory, and each newer one that comes meanwhile; one whose call
@@ -596,7 +687,9 @@ class RoomAuthority {
   /** The schema is created outside the transaction, so a refused first write can't roll it back. */
   private transaction<T>(fn: (sql: SqlStore) => T): T {
     const sql = this.sql()
-    return this.ctx.storage.transactionSync(() => fn(sql))
+    const result = this.ctx.storage.transactionSync(() => fn(sql))
+    this.binaryReads = undefined
+    return result
   }
 
   private sql(): SqlStore {
@@ -631,7 +724,7 @@ class RoomAuthority {
 function commitIn(
   sql: SqlStore,
   inc: string,
-  lane: LaneId,
+  lane: Exclude<LaneId, BinaryLane>,
   payload: Uint8Array,
   { retain, owner }: Pick<CommitOptions, 'retain' | 'owner'>,
   now: number,
@@ -639,9 +732,7 @@ function commitIn(
   const key = encodeLaneKey(lane)
   const mark = advanceOrder(sql, inc, key, now)
   if (retain === true) installRetained(sql, inc, lane, payload, mark, owner)
-  // A binary commit also reaches its member's every-track lane and its track's every-member lane.
-  const laneKeys =
-    lane.kind === 'binary' ? [key, everyTrackLaneKey(lane.member), everyMemberLaneKey(lane.track)] : [key]
+  const laneKeys = [key]
   const routes = liveLeases(
     sql,
     laneKeys.map((laneKey) => routeScope(inc, laneKey)),
@@ -665,6 +756,7 @@ type OperationApplied<Value> = {
   /** Its commit, stored until handed on, or null where it committed nothing. */
   handoff: Handoff | null
   expiring: boolean
+  removed: readonly string[]
 }
 
 /** A plan that wrote nothing, whose transaction rolls back the inbox lease it registered. */
@@ -699,7 +791,14 @@ function applyOperation<Value>(
     handoff = { inc, laneKey, seq, timestamp, payload: writes.commit }
     storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
   }
-  return { kind: 'done', value, counters: exchanged.counters, handoff, expiring: writes.expiring.length > 0 }
+  return {
+    kind: 'done',
+    value,
+    counters: exchanged.counters,
+    handoff,
+    expiring: writes.expiring.length > 0,
+    removed: writes.members,
+  }
 }
 
 /** A stored commit's receipt, once its hand-on settled. */
