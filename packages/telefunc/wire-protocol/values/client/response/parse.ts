@@ -5,6 +5,7 @@ import { assert, assertWarning } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { Fifo } from '../../../../utils/Fifo.js'
+import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
@@ -200,15 +201,12 @@ class FrameDemuxer {
   private streamReader: InlineStreamReader
   private telefunctionName: string
   private pending = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
-  private indexWaiters = new Map<
-    number,
-    { resolve: (v: Uint8Array<ArrayBuffer> | null) => void; reject: (e: unknown) => void }
-  >()
+  private indexWaiters = new Map<number, Deferred<Uint8Array<ArrayBuffer> | null>>()
   private reading = false
   /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
   private pausedByIndex: number | null = null
   private ended = false
-  private streamError: unknown = null
+  private streamError: { reason: unknown } | null = null
   private cancelledIndices = new Set<number>()
   private doneIndices = new Set<number>()
   private totalConsumers = 0
@@ -257,7 +255,7 @@ class FrameDemuxer {
 
   async readNextChunkForIndex(index: number): Promise<Uint8Array<ArrayBuffer> | null> {
     if (this.cancelledIndices.has(index)) return null
-    if (this.streamError) throw this.streamError
+    if (this.streamError) throw this.streamError.reason
 
     const pending = this.pending.get(index)
     const buffered = pending?.frames.shift()
@@ -270,15 +268,10 @@ class FrameDemuxer {
     if (this.doneIndices.has(index)) return null
     if (this.ended) return null
 
-    let resolve: (v: Uint8Array<ArrayBuffer> | null) => void
-    let reject: (e: unknown) => void
-    const promise = new Promise<Uint8Array<ArrayBuffer> | null>((res, rej) => {
-      resolve = res
-      reject = rej
-    })
-    this.indexWaiters.set(index, { resolve: resolve!, reject: reject! })
+    const waiter = createDeferred<Uint8Array<ArrayBuffer> | null>()
+    this.indexWaiters.set(index, waiter)
     this.ensureReading()
-    return promise
+    return waiter.promise
   }
 
   create(index: number): StreamSource {
@@ -375,7 +368,7 @@ class FrameDemuxer {
 
   private failWaiters(err: unknown): void {
     this.clearStallTimer()
-    this.streamError ??= err
+    this.streamError ??= { reason: err }
     for (const [, w] of this.indexWaiters) w.reject(err)
     this.indexWaiters.clear()
   }

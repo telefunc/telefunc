@@ -66,14 +66,10 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   Req,
   Res
 > {
-  function isNodeServeInput(input: ServeInput<Req, Res>): input is ServeInputNode<Req, Res> {
-    return 'req' in input
-  }
-
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
-    if (!isNodeServeInput(input)) {
+    if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
       const httpResponse = await serveTelefunc(context ? { request, context } : { request })

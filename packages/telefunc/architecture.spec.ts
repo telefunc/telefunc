@@ -48,7 +48,10 @@ test('production modules have no circular imports or forbidden dependencies', ()
     if (path.startsWith('workarounds/')) {
       if (!hasComment(source, /remove once/i)) {
         violations.push(`${path} needs a removal condition`)
-      } else if (path !== 'workarounds/chrome158IframeFinalization.ts' && !hasComment(source, /https:\/\/\S+/)) {
+      } else if (
+        path !== 'workarounds/chrome158IframeFinalization.ts' &&
+        !hasComment(source, /TODO: remove once.*https:\/\/\S+/i)
+      ) {
         violations.push(`${path} needs an upstream link`)
       }
     } else if (hasComment(source, /TODO: remove once/i)) {

@@ -164,7 +164,6 @@ function isStreamWritableWeb(writable: unknown): writable is StreamWritableWeb {
 }
 
 function isStreamWritableNode(writable: unknown): writable is StreamWritableNode {
-  if (isStreamWritableWeb(writable)) return false
   return hasProp(writable, 'write', 'function')
 }
 
