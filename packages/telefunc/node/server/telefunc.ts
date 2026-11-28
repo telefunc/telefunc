@@ -72,6 +72,17 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
     const httpResponse = await runTelefunc(httpRequestResolved)
     // A 2xx call can return a channel/stream that keeps reading its upload after answering.
     if (httpResponse.statusCode < 400) releaseClientGone = false
+    // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
+    const readable = httpRequestResolved.readable as (Readable & { httpVersionMajor?: number }) | undefined
+    if (
+      readable &&
+      readable.httpVersionMajor !== undefined &&
+      readable.httpVersionMajor < 2 &&
+      httpResponse.statusCode === 400 &&
+      !readable.readableEnded
+    ) {
+      httpResponse.headers.push(['Connection', 'close'])
+    }
     return httpResponse
   } finally {
     // Past this, `httpResponse.pipe(res)` ends a streaming response's body once the client is gone.
@@ -107,10 +118,6 @@ async function serveNode(
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)
-  // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
-  if (req.httpVersionMajor < 2 && httpResponse.statusCode === 400 && !req.readableEnded) {
-    res.setHeader('Connection', 'close')
-  }
   res.flushHeaders()
   await httpResponse.pipe(res)
   return true
