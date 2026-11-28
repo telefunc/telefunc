@@ -81,26 +81,13 @@ type BroadcastConfigUser = {
 
 type ChannelConfigUser = {
   /**
-   * Transports enabled on this server for Telefunc channels.
-   * Determines which transport(s) clients may connect with or upgrade to.
-   *
-   * - `['sse']`: SSE only
-   * - `['sse', 'ws']` (default): SSE and WebSocket — a page is offered WS only where its server takes upgrades
-   *   (`installWebSocket()`, `telefunc/bun`, `telefunc/deno`, a Durable Object)
-   * - `['ws']`: WebSocket only
-   *
-   * Connections arriving on a transport not listed here are immediately rejected.
+   * Transports enabled for Telefunc channels.
+   * @default ['sse', 'ws']
    */
   transports?: ChannelTransports
   /**
-   * The origins of other sites' pages that may open a WebSocket to this server, as a browser sends them
-   * (`'https://app.example.com'`, an app shell's `'capacitor://localhost'`). A leading `*.` stands for any one subdomain
-   * label, whoever runs it (`'https://*.example.com'`). A page of this server's own origin needs no entry, behind a
-   * proxy too where it forwards `X-Forwarded-Host`. `null` and `file:` can't be listed: any site can make its page send
-   * `null`, and one `file:` entry would stand for every local file.
-   *
+   * Additional origins allowed to open WebSockets. A leading `*.` matches one subdomain level.
    * https://telefunc.com/transport#websocket
-   *
    * @default []
    */
   allowedOrigins?: readonly string[]
@@ -109,16 +96,11 @@ type ChannelConfigUser = {
    * disconnects while waiting for a reconnect.
    */
   reconnectTimeout?: number
-  /**
-   * How long, in milliseconds, to keep the shared channel connection alive
-   * after the last channel closes. `0` closes it as soon as the server has
-   * what the channels sent.
-   */
+  /** Milliseconds to keep the shared connection alive after its last channel closes. */
   idleTimeout?: number
   /**
    * How often, in milliseconds, the client sends a ping for channel health
-   * checks. The server considers the client dead after 2x this interval, or 2.5x
-   * over SSE, where the client may hold its ping for a POST.
+   * checks. The server considers the client dead after 2x this interval.
    */
   pingInterval?: number
   /**
@@ -139,21 +121,9 @@ type ChannelConfigUser = {
    * How long, in milliseconds, a newly created channel waits for the client to connect before closing automatically.
    */
   connectTtl?: number
-  /**
-   * When using SSE channels, upstream client-to-server frames are batched for at
-   * most this many milliseconds before Telefunc sends a POST.
-   *
-   * This value also defines the idle window used to detect the first POST after
-   * an idle period.
-   */
+  /** Minimum interval between regular upstream SSE batch POSTs, in milliseconds. */
   sseFlushThrottle?: number
-  /**
-   * When using SSE channels, the first upstream batch POST after an idle period
-   * waits at most this many milliseconds before Telefunc flushes it.
-   *
-   * Idle means no upstream SSE batch POST has started within the current
-   * `sseFlushThrottle` window.
-   */
+  /** Delay in milliseconds before sending the first upstream SSE batch after an idle period. */
   ssePostIdleFlushDelay?: number
 }
 
