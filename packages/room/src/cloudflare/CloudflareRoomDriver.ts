@@ -112,7 +112,7 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSessionSubscriptions()
     const wire = await rowLimited(
       session
-        ? session.commitLane(roomId, [roomId, inc, lane, payload, opts])
+        ? session.commitLane(roomId, [roomId, inc, lane, new Uint8Array(payload), opts])
         : this.stub(roomId).commitLane(roomId, inc, lane, payload, opts),
     )
     return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire

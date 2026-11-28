@@ -2,6 +2,8 @@ export { Links }
 export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { isLossy } from '../../channel/broadcastPayload.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
@@ -38,6 +40,9 @@ type LinkStub = {
 type Peer = TelefuncExtensionStub & { telefuncLink(): LinkStub }
 type Entry = {
   bytes: number
+  windowed: boolean
+  yieldAfterIntake?: true
+  publishBurst?: true
   slot?: string
   answer: Deferred<unknown>
   send?: (carrier: ActiveCarrier) => Promise<unknown>
@@ -47,12 +52,15 @@ type Entry = {
 type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
+type PublishBurst = { bytes: number; timer?: ReturnType<typeof setTimeout> }
 type Line = {
   target: LinkTarget
   queue: Map<symbol, Entry>
   slots: Map<string, symbol>
   queued: number
   inFlight: number
+  windowBytes: number
+  publishBurst?: PublishBurst
   carrier: Carrier
   lastSentAt: number
   idle?: { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
@@ -60,8 +68,11 @@ type Line = {
 
 const WINDOW_BYTES = 1024 * 1024
 const QUEUE_BYTES = 16 * WINDOW_BYTES
+// Give leaf links a chance to process replies between bursts of publishes waiting for settlement.
+const PUBLISH_BURST_BYTES = 4 * WINDOW_BYTES
 const IDLE_MS = 1000
 const ENTRY_BYTES = 256
+const MAX_FRAME_BYTES = 32 * 1024 * 1024 + ENTRY_BYTES
 
 /** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
 class Links {
@@ -75,8 +86,13 @@ class Links {
   ) {}
 
   send<F extends DataFrame>(target: LinkTarget, frame: F): Promise<Answers[F['kind']] | undefined> {
+    const bytes = frameBytes(frame)
+    const windowed = waitsForIntake(frame)
     const entry: Entry = {
-      bytes: frameBytes(frame),
+      bytes,
+      windowed,
+      yieldAfterIntake: frame.kind === 'publish' && windowed && bytes >= WINDOW_BYTES ? true : undefined,
+      publishBurst: frame.kind === 'publish' && !windowed ? true : undefined,
       slot: frame.slot,
       opens: true,
       answer: createDeferred(),
@@ -97,6 +113,7 @@ class Links {
   ): Promise<T> {
     const entry: Entry = {
       bytes: ENTRY_BYTES + (options?.bytes ?? 0),
+      windowed: true,
       opens: options?.opensLink === true,
       answer: createDeferred(),
       options,
@@ -109,8 +126,8 @@ class Links {
       })
     }
     if (typeof invoke === 'function') entry.send = send(invoke)
-    const key = Symbol()
-    const { line, place } = this.enqueue(target, key, entry)
+    const place = Symbol()
+    const line = this.enqueue(target, place, entry)
     if (typeof invoke !== 'function') {
       void invoke.then(
         (fn) => {
@@ -151,7 +168,11 @@ class Links {
     return Math.max(left, 0)
   }
 
-  private enqueue(target: LinkTarget, key: symbol, entry: Entry): { line: Line; place: symbol } {
+  track(task: Promise<void>): void {
+    this.keepAlive?.(task)
+  }
+
+  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line {
     let line = this.lines.get(target.name)
     if (line === undefined) {
       line = {
@@ -160,6 +181,7 @@ class Links {
         slots: new Map(),
         queued: 0,
         inFlight: 0,
+        windowBytes: 0,
         carrier: { kind: 'closed' },
         lastSentAt: 0,
       }
@@ -171,27 +193,30 @@ class Links {
       line.slots.clear()
     }
     const priorKey = slot === undefined ? undefined : line.slots.get(slot)
-    if (priorKey !== undefined) {
-      const replaced = line.queue.get(priorKey)
-      if (replaced !== undefined) {
-        this.shift(line, priorKey, replaced)
-        replaced.answer.resolve(undefined)
+    const prior = priorKey === undefined ? undefined : line.queue.get(priorKey)
+    if (priorKey !== undefined && prior !== undefined) {
+      const growth = entry.bytes - prior.bytes
+      if (growth > 0 && !this.fitQueue(line, growth)) {
+        entry.answer.resolve(undefined)
+        return line
       }
+      this.shift(line, priorKey, prior)
+      prior.answer.resolve(undefined)
     }
     // A replacement enters at the tail so its order stays relative to surviving frames.
     if (slot !== undefined) line.slots.set(slot, key)
     line.queue.set(key, entry)
     this.count(line, entry.bytes)
     this.pump(line)
-    if (this.queued > QUEUE_BYTES) {
-      if (slot !== undefined && line.queue.has(key)) {
+    if (this.queued > QUEUE_BYTES && prior === undefined && line.queue.has(key) && !this.fitQueue(line)) {
+      if (slot !== undefined) {
         this.shift(line, key, entry)
         entry.answer.resolve(undefined)
-      } else {
-        this.shed()
+      } else if (canShed(line)) {
+        this.shed(line)
       }
     }
-    return { line, place: key }
+    return line
   }
 
   close(): void {
@@ -203,7 +228,15 @@ class Links {
     for (const [key, entry] of line.queue) {
       const { send } = entry
       if (send === undefined) return
-      if (line.inFlight > 0 && line.inFlight + entry.bytes > WINDOW_BYTES) return
+      if (entry.windowed && line.windowBytes > 0 && line.windowBytes + entry.bytes > WINDOW_BYTES) return
+      const burst = line.publishBurst
+      if (entry.publishBurst && burst !== undefined && burst.bytes + entry.bytes > PUBLISH_BURST_BYTES) {
+        burst.timer ??= setTimeout(() => {
+          line.publishBurst = undefined
+          this.pump(line)
+        }, 0)
+        return
+      }
       if (line.carrier.kind === 'unary' && entry.opens) {
         if (line.inFlight > 0) return
         line.carrier = { kind: 'closed' }
@@ -225,7 +258,9 @@ class Links {
             line.carrier = { kind: 'unary', peer }
           }
         }
-        line.inFlight += entry.bytes
+        line.inFlight++
+        if (entry.windowed) line.windowBytes += entry.bytes
+        if (entry.publishBurst) this.countPublishBurst(line, entry.bytes)
         line.lastSentAt = Date.now()
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
@@ -234,6 +269,19 @@ class Links {
       }
     }
     if (line.inFlight === 0 && line.carrier.kind !== 'open') this.lines.delete(line.target.name)
+  }
+
+  private countPublishBurst(line: Line, bytes: number): void {
+    const burst = line.publishBurst
+    if (burst !== undefined) {
+      burst.bytes += bytes
+      return
+    }
+    const started: PublishBurst = { bytes }
+    line.publishBurst = started
+    queueMicrotask(() => {
+      if (line.publishBurst === started && started.timer === undefined) line.publishBurst = undefined
+    })
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -252,6 +300,10 @@ class Links {
   ): Promise<void> {
     try {
       entry.answer.resolve(await send(carrier))
+      if (entry.yieldAfterIntake === true && line.queue.size > 0) {
+        // Let the peer's fan-out make progress before refilling this publish window.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
     } catch (error) {
       entry.answer.reject(error)
       if (isOverloaded(error)) {
@@ -263,7 +315,8 @@ class Links {
         else line.carrier = { kind: 'draining' }
       }
     } finally {
-      line.inFlight -= entry.bytes
+      line.inFlight--
+      if (entry.windowed) line.windowBytes -= entry.bytes
       if (line.inFlight === 0 && line.carrier.kind === 'draining') {
         line.carrier = { kind: 'closed' }
       }
@@ -290,14 +343,22 @@ class Links {
     this.queued += bytes
   }
 
-  private shed(): void {
-    let slowest: Line | undefined
-    for (const line of this.lines.values()) {
-      if (slowest === undefined || line.queued > slowest.queued) slowest = line
+  private fitQueue(line: Line, growth = 0): boolean {
+    const minimum = growth > 0 || canShed(line) ? line.queued + growth : 0
+    while (this.queued + growth > QUEUE_BYTES) {
+      let slowest: Line | undefined
+      for (const other of this.lines.values()) {
+        if (other === line || other.queued < minimum || !canShed(other)) continue
+        if (slowest === undefined || other.queued > slowest.queued) slowest = other
+      }
+      if (slowest === undefined) return false
+      this.shed(slowest)
     }
-    if (slowest !== undefined) {
-      this.fail(slowest, new Error(`Cloudflare link to '${slowest.target.name}' exceeded the outgoing queue budget`))
-    }
+    return true
+  }
+
+  private shed(line: Line): void {
+    this.fail(line, new Error(`Cloudflare link to '${line.target.name}' exceeded the outgoing queue budget`))
   }
 
   private fail(line: Line, error: unknown): void {
@@ -305,9 +366,9 @@ class Links {
     for (const entry of line.queue.values()) entry.answer.reject(error)
     line.queue.clear()
     line.slots.clear()
+    if (line.inFlight === 0) this.lines.delete(line.target.name)
     if (line.carrier.kind === 'open') this.dispose(line, line.carrier.end)
     else line.carrier = { kind: 'draining' }
-    if (line.inFlight === 0) this.lines.delete(line.target.name)
   }
 
   private checkIdle(line: Line, delay = IDLE_MS): void {
@@ -324,23 +385,45 @@ class Links {
         this.checkIdle(line)
         return
       }
-      this.dispose(line, line.carrier.end)
       this.lines.delete(line.target.name)
+      this.dispose(line, line.carrier.end)
     }, delay)
     line.idle = { timer, done }
-    this.keepAlive?.(done.promise)
+    this.track(done.promise)
   }
 
   private dispose(line: Line, end: LinkStub): void {
+    clearTimeout(line.publishBurst?.timer)
+    line.publishBurst = undefined
     clearTimeout(line.idle?.timer)
     line.idle?.done.resolve()
     line.idle = undefined
     line.carrier = { kind: 'draining' }
-    end[Symbol.dispose]()
+    try {
+      end[Symbol.dispose]()
+    } catch (error) {
+      console.error(error)
+    }
+  }
+}
+
+function canShed(line: Line): boolean {
+  return line.queue.size > 1 || line.queued > MAX_FRAME_BYTES
+}
+
+function waitsForIntake(frame: DataFrame): boolean {
+  // Awaited fan-out includes downstream settlement; each leaf link already windows its own deliveries.
+  switch (frame.kind) {
+    case 'publish':
+      return isLossy(frame.request.payload)
+    case 'forward':
+      return frame.request.settled !== true
+    case 'deliver':
+      return true
   }
 }
 
 function frameBytes(frame: DataFrame): number {
   const { payload } = frame.kind === 'deliver' ? frame.delivery : frame.request
-  return ENTRY_BYTES + (typeof payload === 'string' ? payload.length * 2 : payload.byteLength)
+  return ENTRY_BYTES + (typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength)
 }

@@ -133,6 +133,9 @@ async function exerciseLinks() {
     assert.deepEqual(await request('probes', { id: 'peer-sibling' }), [1, 2])
     const after = await request('counters')
     assert.equal(after.opens - before.opens, 2)
+    const cursor = await request('exercise', { mode: 'budget-slots', peer: 'peer-backlog' })
+    assert.deepEqual(cursor, { answers: [0, null, 0], shed: 32 })
+    assert.deepEqual(await request('probes', { id: 'peer-cursor' }), [1, 3])
     const killed = 'peer-abort'
     const pending = assert.rejects(request('exercise', { mode: 'killed', peer: killed }), /Durable Object/)
     await waitFor(
@@ -194,9 +197,103 @@ async function exerciseRelay() {
   })
 }
 
+async function exerciseFanout() {
+  for (const scale of [1, { weur: 2 }]) {
+    await withWorker(root, scale, async (request) => {
+      const relayed = scale !== 1
+      const modes = relayed ? ['room-reliable', 'relay-reliable'] : ['direct-lossy', 'direct-reliable']
+      for (const mode of modes) {
+        const room = mode === 'room-reliable'
+        const slow = mode + '-slow'
+        const fast = mode + '-fast'
+        const count = relayed ? 38 : 12
+        if (room) await request('room')
+        await request('receiver', { id: slow, mode, bucket: 'weur', stall: 1500 })
+        await request('receiver', { id: fast, mode, bucket: relayed ? 'weur' : 'wnam' })
+        const broadcast = request('regression', { mode })
+        void broadcast.catch(() => {})
+        const received = (id) => request('receiver-stats', { id, mode })
+        const duringStall = await waitFor(
+          () => received(fast),
+          (seqs) => seqs.length >= count,
+        )
+        checkSequence(duringStall, count)
+        if (room || mode === 'direct-lossy') checkSequence(await broadcast, count)
+        assert(await request('stalled', { id: slow }), `${mode}: slow member finished before the healthy burst`)
+        const answers = await broadcast
+        const slowReceived = await waitFor(
+          () => received(slow),
+          (seqs) => seqs.at(-1) === count,
+        )
+        checkSequence(await received(fast), count)
+        if (relayed) {
+          assert.equal(slowReceived[0], 1)
+          assert(slowReceived.length < count, `${mode}: relay did not shed its slow member`)
+          if (!room) {
+            const losses = answers.filter((answer) => typeof answer === 'object')
+            assert.equal(losses.length, count - slowReceived.length)
+            for (const { error, cause } of losses) {
+              assert.match(error, /lost to 1\/2 Durable Objects/)
+              assert.match(cause, /queue budget/)
+            }
+          }
+        } else if (mode === 'direct-lossy') {
+          assert.deepEqual(slowReceived, [1, 12])
+        } else {
+          checkSequence(answers, count)
+          checkSequence(slowReceived, count)
+        }
+        console.log(JSON.stringify({ mode, healthyDuringStall: duringStall.length, slowReceived }))
+      }
+    })
+  }
+}
+
+async function exercisePayloads() {
+  await withWorker(root, 1, async (request) => {
+    const MiB = 1024 * 1024
+    await request('room')
+    for (const [mode, expected] of [
+      [
+        'room-copy',
+        [
+          [1, 0x11],
+          [2, 0xaa],
+        ],
+      ],
+      [
+        'large-text',
+        [
+          [1, 1, true],
+          [2, 8.5 * MiB, true],
+        ],
+      ],
+      [
+        'large-binary',
+        [
+          [1, 16, true],
+          [2, 17 * MiB, true],
+        ],
+      ],
+    ]) {
+      const id = mode + '-receiver'
+      await request('receiver', { mode, id, bucket: 'weur', stall: 100 })
+      assert.deepEqual(await request('regression', { mode }), [1, 2])
+      const delivered = await waitFor(
+        () => request('receiver-stats', { mode, id }),
+        (frames) => frames.length >= 2,
+      )
+      assert.deepEqual(delivered, expected)
+      console.log(JSON.stringify({ mode, delivered }))
+    }
+  })
+}
+
 const [flag, baseline] = process.argv.slice(2)
 if (flag === '--baseline' && baseline !== undefined) await measure(resolve(baseline), 'baseline')
 await measure(root, 'head')
 await exerciseLinks()
 await exerciseRoom()
 await exerciseRelay()
+await exerciseFanout()
+await exercisePayloads()

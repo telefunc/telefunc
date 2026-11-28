@@ -28,8 +28,8 @@ type BroadcastPublishRequest = {
   payload: BroadcastPayload
 }
 
-/** A delivery, handed to one bucket relay for the member DOs it names by id. */
-type BroadcastForwardRequest = BroadcastDelivery & { members: string[] }
+/** A delivery to a bucket's member DOs by id. With `settled`, the relay answers once the member calls settle. */
+type BroadcastForwardRequest = BroadcastDelivery & { members: string[]; settled?: true }
 /** What a bucket relay lost of a forward: how many member DOs failed to take it, with the routes an owed one had
  *  no receiver for, and why: the first failure's error, else what had no receiver. */
 type ForwardLoss = { lost: number; reason: CarriedError }

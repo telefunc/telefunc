@@ -116,16 +116,22 @@ class CloudflareBroadcast {
     const routeKey = broadcastRouteKey(route)
     const presence = authorityState.livePresence(routeKey, info.timestamp)
     const slot = isLossy(payload) ? routeKey : undefined
-    const loss = await this.forward(links, key, { routes: [route], payload, info, slot }, presence)
+    const forwarding = this.forward(links, key, { routes: [route], payload, info, slot }, presence, slot === undefined)
+    if (slot !== undefined) {
+      links.track(reportLostPublish(key, forwarding))
+      return { kind: 'published', info }
+    }
+    const loss = await forwarding
     return loss === null ? { kind: 'published', info } : { kind: 'lost', ...loss }
   }
 
   /** Copies a delivery once across each bucket, directly or through its relay. */
-  async forward(
+  private async forward(
     links: Links,
     key: string,
     delivery: BroadcastDelivery,
     members: Iterable<MemberPlacement>,
+    settled: boolean,
   ): Promise<DeliveryLoss | null> {
     const membersByBucket = new Map<string, string[]>()
     let total = 0
@@ -141,12 +147,16 @@ class CloudflareBroadcast {
       try {
         let loss: ForwardLoss | null | undefined
         if (count === 0) {
-          loss = await this.forwardToBucket(links, { ...delivery, members })
+          loss = await deliverToMembers(links, members, delivery)
         } else {
           const name = this.relayName(key, bucket, count)
           loss = await links.send(
             { name, hint: bucket },
-            { kind: 'forward', request: { ...delivery, members }, slot: delivery.slot },
+            {
+              kind: 'forward',
+              request: { ...delivery, members, settled: settled ? true : undefined },
+              slot: delivery.slot,
+            },
           )
         }
         if (loss == null) return
@@ -164,19 +174,21 @@ class CloudflareBroadcast {
   regions(links: Links): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
-        const loss = await this.forward(links, key, delivery, members)
+        const loss = await this.forward(links, key, delivery, members, delivery.owed === true)
         if (loss !== null) throw lostDeliveryError(key, loss)
       },
     }
   }
 
   /** Delivers in arrival order to the session DOs in this bucket. */
-  async forwardToBucket(links: Links, { members, ...delivery }: BroadcastForwardRequest): Promise<ForwardLoss | null> {
-    const deliveries = await Promise.allSettled(
-      members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery, slot: delivery.slot })),
-    )
-    const keys = delivery.routes.map((route) => route.key).join("', '")
-    return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, deliveries)
+  async forwardToBucket(
+    links: Links,
+    { members, settled, ...delivery }: BroadcastForwardRequest,
+  ): Promise<ForwardLoss | null> {
+    const delivering = deliverToMembers(links, members, delivery)
+    if (settled === true) return delivering
+    links.track(reportUnexpectedLoss(delivering))
+    return null
   }
 
   links(keepAlive?: (task: Promise<void>) => void): Links {
@@ -206,6 +218,35 @@ class CloudflareBroadcast {
   private stubById(id: string): TelefuncBroadcastStub {
     const namespace = this.getNamespace()
     return namespace.get(namespace.idFromString(id))
+  }
+}
+
+async function deliverToMembers(
+  links: Links,
+  members: string[],
+  delivery: BroadcastDelivery,
+): Promise<ForwardLoss | null> {
+  const outcomes = await Promise.allSettled(
+    members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery, slot: delivery.slot })),
+  )
+  const keys = delivery.routes.map((route) => route.key).join("', '")
+  return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)
+}
+
+async function reportUnexpectedLoss(delivering: Promise<ForwardLoss | null>): Promise<void> {
+  try {
+    await delivering
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss | null>): Promise<void> {
+  try {
+    const loss = await forwarding
+    if (loss !== null) console.error(lostDeliveryError(key, loss))
+  } catch (error) {
+    console.error(error)
   }
 }
 

@@ -297,6 +297,41 @@ describe('cloudflare broadcast routing', () => {
     expect(() => assertLocationFallbackIsScaled(undefined, 'weur')).not.toThrow()
   })
 
+  it('acknowledges relay intake while the slow member waits and the other member keeps receiving', async () => {
+    const slow = Promise.withResolvers<number>()
+    const fast: number[] = []
+    const tasks = new Set<Promise<void>>()
+    const broadcast = createBroadcast(
+      createBasicBinding({
+        onDeliver({ name }, { info }) {
+          if (name === 'slow' && info.seq === 1) return slow.promise
+          if (name === 'fast') fast.push(info.seq)
+          return Promise.resolve(0)
+        },
+      }),
+    )
+    const links = broadcast.links((task) => tasks.add(task))
+    onTestFinished(() => {
+      slow.resolve(0)
+      links.close()
+    })
+    const send = (seq: number) =>
+      broadcast.forwardToBucket(links, {
+        routes: [{ key: 'room:test', kind: 'binary' }],
+        payload: new Uint8Array(1024 * 1024),
+        info: { seq, timestamp: 0 },
+        members: ['slow', 'fast'],
+      })
+    await expect(send(1)).resolves.toBeNull()
+    await expect(send(2)).resolves.toBeNull()
+    await flushMicrotasks()
+    expect(fast).toEqual([1, 2])
+    slow.resolve(0)
+    await flushMicrotasks()
+    links.close()
+    await Promise.all(tasks)
+  })
+
   it('forwarded publish delivers to DO names listed in the request', async () => {
     const deliveredTo: string[] = []
     const broadcast = createBroadcast(
@@ -320,6 +355,39 @@ describe('cloudflare broadcast routing', () => {
 })
 
 describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", () => {
+  it('returns a lossy sequence receipt while its delivery is pending and reports a later failure', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => logged.mockRestore())
+    const authority = createAuthorityState()
+    const slow = Promise.withResolvers<number>()
+    let delivered: number | undefined
+    const tasks: Promise<void>[] = []
+    const broadcast = createBroadcast(
+      createBasicBinding({
+        onDeliver(_id, { info }) {
+          delivered = info.seq
+          return slow.promise
+        },
+      }),
+      1,
+    )
+    const links = broadcast.links((task) => tasks.push(task))
+    onTestFinished(() => {
+      slow.resolve(0)
+      links.close()
+    })
+    await recordPresence(authority, 'cursor', 'slow', 'weur')
+    await expect(
+      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
+    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
+    expect(delivered).toBe(1)
+    expect(logged).not.toHaveBeenCalled()
+    slow.reject(new Error('delivery failed'))
+    links.close()
+    await Promise.all(tasks)
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('delivery failed'))
+  })
+
   it('authority forwards once to each populated bucket coordinator', async () => {
     const authorityState = createAuthorityState()
     const coordinators: string[] = []
@@ -1181,7 +1249,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
       // A Durable Object subscribes again while the withdrawal of its presence is on its way: that of its release, or the
       // one after a refresh the authority answered once it had left. Its one stub to the authority carries the withdrawal
-      // ahead of the new registration (OrderedStubs), so the authority applies them in that order.
+      // ahead of the new registration (Links), so the authority applies them in that order.
       for (const withdrawing of ['its release', 'a late refresh'] as const) {
         it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
           vi.useFakeTimers()

@@ -70,7 +70,7 @@ const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
-  /** Sends each delivery to the session DOs of its buckets, through relays where the bucket needs them. */
+  /** Sends to session DOs through relays where needed; a relay waits for its members only for owed deliveries. */
   forward(
     key: string,
     delivery: BroadcastDelivery,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Links, type Invoke, type CallOptions } from './linkQueue.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
 import type { TelefuncExtensionStub } from './extensions.js'
@@ -192,5 +192,106 @@ describe("a Durable Object's call with a deadline, through Links", () => {
     const { open } = target({})
     await stubs.call('target', open, (stub) => stub.send('answered'), { deadline: Date.now() + 10_000 })
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+const MiB = 1024 * 1024
+
+function deliveryLinks() {
+  const first = Promise.withResolvers<number>()
+  const received: [string, number][] = []
+  const links = new Links(({ name }) => ({
+    telefuncLink: () => ({
+      async take(frame) {
+        if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
+        const { seq } = frame.delivery.info
+        received.push([name, seq])
+        return seq === 1 ? first.promise : 0
+      },
+      [Symbol.dispose]() {},
+    }),
+    async telefuncDurableObjectCall() {},
+  }))
+  return {
+    send(name: string, seq: number, payload: string | Uint8Array, slot?: string) {
+      return links.send(
+        { name },
+        { kind: 'deliver', delivery: { routes: [], payload, info: { seq, timestamp: 0 } }, slot },
+      )
+    },
+    received,
+    release: () => first.resolve(0),
+    close: () => links.close(),
+  }
+}
+
+describe('the outgoing Cloudflare link queue', () => {
+  const tiny = Uint8Array.of(1)
+
+  it.each(['binary', 'text'])('waits behind a small frame with a valid large %s frame', async (kind) => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const first = wire.send('peer', 1, tiny)
+    const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(8.5 * MiB)
+    const large = wire.send('peer', 2, payload)
+    const queued = kind === 'text' ? [large, wire.send('peer', 3, tiny)] : [large]
+    expect(wire.received).toEqual([['peer', 1]])
+    wire.release()
+    await expect(Promise.all([first, ...queued])).resolves.toEqual(kind === 'text' ? [0, 0, 0] : [0, 0])
+  })
+
+  it('sheds a link whose large waiting frame is joined by another reliable frame', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const first = wire.send('peer', 1, tiny)
+    const large = wire.send('peer', 2, new Uint8Array(17 * MiB))
+    const next = wire.send('peer', 3, tiny)
+    await Promise.all([expect(large).rejects.toThrow('queue budget'), expect(next).rejects.toThrow('queue budget')])
+    wire.release()
+    await first
+    expect(wire.received).toEqual([['peer', 1]])
+  })
+
+  it('sheds the backed-up sibling and delivers the new cursor frame', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const held = new Uint8Array(MiB)
+    const slow = wire.send('slow', 1, held)
+    const backlog = Promise.allSettled(
+      Array.from({ length: 32 }, (_, i) => wire.send('slow', i + 2, new Uint8Array(i < 31 ? MiB / 2 : 400 * 1024))),
+    )
+    const fast = wire.send('fast', 1, held)
+    const old = wire.send('fast', 2, new Uint8Array(10 * 1024), 'cursor')
+    const latest = wire.send('fast', 3, new Uint8Array(200 * 1024), 'cursor')
+    await expect(old).resolves.toBeUndefined()
+    wire.release()
+    await expect(Promise.all([slow, fast, latest])).resolves.toEqual([0, 0, 0])
+    for (const outcome of await backlog) {
+      expect(outcome).toMatchObject({
+        status: 'rejected',
+        reason: { message: expect.stringContaining('queue budget') },
+      })
+    }
+    expect(wire.received).toEqual([
+      ['slow', 1],
+      ['fast', 1],
+      ['fast', 3],
+    ])
+  })
+
+  it('keeps the waiting cursor and its place when its replacement would overflow the same link', async () => {
+    const wire = deliveryLinks()
+    onTestFinished(wire.close)
+    const first = wire.send('peer', 1, new Uint8Array(MiB))
+    const old = wire.send('peer', 2, tiny, 'cursor')
+    const other = wire.send('peer', 3, tiny, 'other')
+    await expect(wire.send('peer', 4, new Uint8Array(16 * MiB), 'cursor')).resolves.toBeUndefined()
+    wire.release()
+    await expect(Promise.all([first, old, other])).resolves.toEqual([0, 0, 0])
+    expect(wire.received).toEqual([
+      ['peer', 1],
+      ['peer', 2],
+      ['peer', 3],
+    ])
   })
 })

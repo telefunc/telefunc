@@ -15,12 +15,24 @@ const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
 const inc = 'bench-inc'
 const benchmarkKey = { p4: 'broadcast-4k', p64: 'broadcast-64k' }
+const MiB = 1024 * 1024
+const stalled = new Set()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const samples = new Map()
 const probes = new Map()
 let slowRoom = false
 let slowStarted = 0
 let linked = false
+async function stallDelivery(name, ms, deliver) {
+  stalled.add(name)
+  try {
+    await delay(ms)
+    return await deliver()
+  } finally {
+    stalled.delete(name)
+  }
+}
+
 class MeasuredLink extends RpcTarget {
   constructor(read) {
     super()
@@ -49,6 +61,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         const { delivery } = frame
         const [route] = delivery.routes
         if (route.key === 'links-probe') return this.receiveProbe(delivery)
+        if (this.stallMs && delivery.info.seq === 1)
+          return stallDelivery(this.ctx.id.name, this.stallMs, () => link.take(frame))
         if (slowRoom && delivery.slot?.startsWith('binary:') && delivery.info.seq === 1) {
           slowStarted++
           return delay(350).then(() => link.take(frame))
@@ -108,6 +122,19 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     if (mode === 'killed') return send(peer, 1, 1024 * 1024)
     if (mode === 'after') return send(peer, 2, 1024)
     const first = send(peer, 1, 1024 * 1024)
+    if (mode === 'budget-slots') {
+      const backlog = Promise.allSettled(
+        Array.from({ length: 32 }, (_, i) => send(peer, i + 2, i < 31 ? MiB / 2 : 400 * 1024)),
+      )
+      const fast = 'peer-cursor'
+      const answers = await Promise.all([
+        send(fast, 1, MiB),
+        send(fast, 2, 10 * 1024, 'cursor'),
+        send(fast, 3, 200 * 1024, 'cursor'),
+      ])
+      await first
+      return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
+    }
     if (mode === 'slots') {
       const reliable = send(peer, 2, 1024)
       const older = send(peer, 3, 1024, 'track')
@@ -124,8 +151,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       Promise.allSettled([first]),
       Promise.all([sibling, nextSibling]),
     ])
-    return result.filter(({ status, reason }) => status === 'rejected' && String(reason).includes('queue budget'))
-      .length
+    return result.filter(queueBudgetRejection).length
   }
   async releaseRetryCount() {
     const clock = Date.now
@@ -188,13 +214,19 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   stop() {
     return this.ctx.abort()
   }
-  async receiver(bucket, mode) {
+  async receiver(bucket, mode, stallMs) {
+    this.stallMs = stallMs
     this.session.broadcast.locate(bucket)
     return withCloudflareSession(this.session, async () => {
       const seqs = []
       samples.set(this.ctx.id.name + ':' + mode, seqs)
-      const deliver = (_body, { seq }) => seqs.push(seq)
-      if (mode === 'room') {
+      const deliver = (body, { seq }) => {
+        if (mode === 'room-copy') seqs.push([seq, body[0]])
+        else if (mode === 'large-text') seqs.push([seq, body.length, body === 'x'.repeat(body.length)])
+        else if (mode === 'large-binary') seqs.push([seq, body.byteLength, body.every((byte) => byte === 0xaa)])
+        else seqs.push(seq)
+      }
+      if (mode.startsWith('room')) {
         const attempt = this.room().subscribe({ roomId, inc, lane }, { deliver })
         await new Promise((resolve, reject) =>
           attempt.onStateChange((state, reason) => {
@@ -202,8 +234,10 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
             if (state === 'closed') reject(reason)
           }),
         )
+      } else if (mode === 'large-text') {
+        await Broadcast.subscribe(mode, deliver).opened
       } else {
-        await Broadcast.subscribeBinary(benchmarkKey[mode], deliver).opened
+        await Broadcast.subscribeBinary(benchmarkKey[mode] ?? mode, deliver).opened
       }
     })
   }
@@ -240,7 +274,53 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       return { elapsed: Date.now() - start, first, last }
     })
   }
+  async regression(mode) {
+    this.session.broadcast.locate('weur')
+    return withCloudflareSession(this.session, async () => {
+      if (mode.startsWith('room')) {
+        const driver = this.room()
+        const required = hostedMembers(lane.member)
+        const commit = (payload) => driver.commitLane({ roomId, inc, lane }, payload, { required })
+        if (mode === 'room-copy') {
+          const first = commit(new Uint8Array(MiB).fill(0x11))
+          const reusable = new Uint8Array(4096).fill(0xaa)
+          const second = commit(reusable)
+          reusable.fill(0xbb)
+          return (await Promise.all([first, second])).map(({ seq }) => seq)
+        }
+        const payload = new Uint8Array(MiB / 2)
+        const accepted = []
+        for (let i = 0; i < 38; i++) {
+          accepted.push((await commit(payload)).seq)
+        }
+        return accepted
+      }
+      let publishes
+      if (mode === 'large-text') {
+        publishes = [Broadcast.publish(mode, 'x'), Broadcast.publish(mode, 'x'.repeat(8.5 * MiB))]
+      } else if (mode === 'large-binary') {
+        publishes = [
+          Broadcast.publishBinary(mode, new Uint8Array(16).fill(0xaa)),
+          Broadcast.publishBinary(mode, new Uint8Array(17 * MiB).fill(0xaa)),
+        ]
+      } else {
+        const relay = mode === 'relay-reliable'
+        const lossy = mode === 'direct-lossy'
+        publishes = Array.from({ length: relay ? 38 : 12 }, (_, i) =>
+          Broadcast.publishBinary(mode, new Uint8Array(relay ? MiB / 2 : i === 0 ? MiB : MiB / 16), { lossy }),
+        )
+      }
+      return (await Promise.allSettled(publishes)).map((result) => {
+        if (result.status === 'fulfilled') return result.value.seq
+        return { error: result.reason.message, cause: result.reason.cause?.message }
+      })
+    })
+  }
 }
+function queueBudgetRejection({ status, reason }) {
+  return status === 'rejected' && String(reason).includes('queue budget')
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -251,7 +331,7 @@ export default {
       mode === 'room' ? '__telefunc_room__:' + roomId : 'telefunc:broadcast:authority:' + benchmarkKey[mode]
     switch (url.pathname) {
       case '/receiver':
-        await ns.getByName(id).receiver(url.searchParams.get('bucket'), mode)
+        await ns.getByName(id).receiver(url.searchParams.get('bucket'), mode, +url.searchParams.get('stall'))
         break
       case '/publish': {
         const duration = await ns
@@ -259,6 +339,10 @@ export default {
           .publish(mode, +url.searchParams.get('count'), +url.searchParams.get('size'), +url.searchParams.get('hz'))
         return Response.json(duration)
       }
+      case '/regression':
+        return Response.json(await ns.getByName(id).regression(mode))
+      case '/stalled':
+        return Response.json(stalled.has(id))
       case '/join-for-alarm':
         await ns.getByName('join-probe').joinDisposableRoom(id)
         return Response.json(await ns.getByName('__telefunc_room__:' + id).nextAlarm())

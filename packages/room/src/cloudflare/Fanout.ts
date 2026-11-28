@@ -14,9 +14,7 @@ class Fanout {
     this.regions = regions
   }
 
-  /** Hands a frame committed on `laneKeys` to the session DO of every route, once per session DO however many of the
-   *  lanes it subscribes to; the returned delivery resolves once each took it, and rejects once one failed to take
-   *  it, or, where `owed`, had no receiver for it. */
+  /** Hands off a frame once per session DO; for owed deliveries, waits for them to take it. */
   send(
     inc: string,
     laneKeys: readonly string[],
