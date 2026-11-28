@@ -78,16 +78,17 @@ function testRedisBroadcastCrossInstance() {
           instance: 'B',
         })
       })
-      expect(
-        await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', message),
-      ).to.deep.include({
-        ok: true,
-        instance: 'A',
-      })
+      const published = await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', message)
+      expect(published).to.deep.include({ ok: true, instance: 'A' })
 
       await retry(10_000, async () => {
         const observed = await broadcastRequest('b', '/api/broadcast-cross-instance/received', key)
-        expect(observed).to.deep.equal({ ok: true, instance: 'B', received: [message] })
+        expect(observed).to.deep.equal({
+          ok: true,
+          instance: 'B',
+          received: [message],
+          ordering: [{ seq: published.seq, timestamp: published.timestamp }],
+        })
       })
     } finally {
       await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE').catch(() => {})
