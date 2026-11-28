@@ -13,6 +13,7 @@ import {
   HolderGrants,
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,
+  LEASE_TTL_MS,
   renewsAfterPause,
   type LeaseOrder,
   type LeaseRegistered,
@@ -111,9 +112,6 @@ class MemberAttempt extends DriverAttempt {
   }
 }
 
-/** The receiver of a local route released on purpose: what still comes for it is taken, and dropped. */
-const RELEASED: BackendReceiver = { deliver() {} }
-
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; links: Links }
 
 /** A session DO's Broadcast membership: its routes' presence at their key authorities, its subscriptions, and the
@@ -129,6 +127,8 @@ class CloudflareBroadcastMember {
   private readonly grants = new HolderGrants()
   /** The receivers of routes whose sender keeps its own list of receivers, by route key. */
   private readonly localReceivers = new Map<string, BackendReceiver>()
+  /** Recently released routes still take deliveries owed under their leases. */
+  private readonly released = new Map<string, number>()
 
   constructor({ broadcast, id, links }: CloudflareBroadcastMemberOptions) {
     this.broadcast = broadcast
@@ -160,27 +160,31 @@ class CloudflareBroadcastMember {
     return attempt
   }
 
-  /** Takes `route`'s deliveries for `receiver` with no presence at the key's authority: for a sender that keeps its
-   *  own list of receivers, as a room authority does. A later `subscribeLocal()` to the route replaces it. Released, the
-   *  route takes what still comes for it and drops it, as released on purpose, until it is subscribed again. */
+  /** Takes local deliveries for a sender that keeps its own list of receivers. */
   subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void {
     const routeKey = broadcastRouteKey(route)
     this.localReceivers.set(routeKey, receiver)
+    this.released.delete(routeKey)
     return () => {
-      if (this.localReceivers.get(routeKey) === receiver) this.localReceivers.set(routeKey, RELEASED)
+      if (this.localReceivers.get(routeKey) !== receiver) return
+      this.localReceivers.delete(routeKey)
+      const now = Date.now()
+      for (const [key, until] of this.released) {
+        if (until > now) break
+        this.released.delete(key)
+      }
+      this.released.set(routeKey, now + LEASE_TTL_MS)
     }
   }
 
-  /** A relay's delivery to this DO. The authority forwards only to an unexpired record, so what arrives is
-   *  owed, lost route or not. Returns how many of an owed delivery's routes this DO has no receiver for, as after it
-   *  restarted. */
+  /** Returns the number of owed routes that have no receiver. */
   deliver({ routes, payload, info, owed }: BroadcastDelivery): number {
     let missing = 0
     for (const route of routes) {
       const routeKey = broadcastRouteKey(route)
       const receiver = this.routes.get(routeKey)?.attempt?.receiver ?? this.localReceivers.get(routeKey)
       if (receiver === undefined) {
-        if (owed) missing++
+        if (owed && (this.released.get(routeKey) ?? 0) <= Date.now()) missing++
         continue
       }
       // A receiver's bug is no lost delivery, and the routes after it still get theirs.

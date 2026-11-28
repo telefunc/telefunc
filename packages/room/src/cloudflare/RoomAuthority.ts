@@ -486,6 +486,7 @@ class RoomAuthority {
       if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
     })
     this.handingOn.delete(handoffKey(handoff))
+    await this.scheduleMaintenanceIfNeeded()
     return lost
   }
 

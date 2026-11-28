@@ -13,7 +13,7 @@ type RouteInstallation = {
   laneKey: string
   sessionDoId: string
   leaseId: string
-  /** The bucket its session DO was placed in, where Broadcast's coordinators hand it the lane's frames. */
+  /** The bucket its session DO was placed in, where Broadcast delivers the lane's frames. */
   bucket: string
 }
 

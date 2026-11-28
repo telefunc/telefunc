@@ -13,7 +13,7 @@ import {
 } from 'telefunc/__internal'
 import { keyRange } from './storage.js'
 
-/** Retained payloads are internally chunked to 1.5 MB rows below workerd's 2 MB cap. */
+/** Retained payloads use 1.5 MB chunks, leaving space for the row's other columns. */
 const MAX_RETAINED_CHUNK_BYTES = 1_500_000
 
 /** Install retained state inside the acceptance `transactionSync`; partial chunk replacement rolls back. `owner` is the

@@ -1,6 +1,7 @@
 export {
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,
+  LEASE_TTL_MS,
   HolderGrants,
   renewsAfterPause,
   dropLeaseScopes,
@@ -314,11 +315,10 @@ class HolderGrants {
     }
   }
 
-  /** Sends a removal through `send` until the target answers it, waiting between tries a time that doubles, and at least
-   *  `pausedFor()`: what a write that failed or wasn't waited for may have stored goes, however long its target fails.
-   *  Settles once its first try did; the tries after it go on without a caller. Its first failure is reported. */
+  /** A release makes removal prompt while the lease is still live. The first failure is reported. */
   removeUntilDone(send: () => Promise<unknown>, pausedFor: () => number): Promise<void> {
     const first = createDeferred<void>()
+    const until = Date.now() + LEASE_TTL_MS
     void (async () => {
       for (let wait = REMOVE_RETRY_MIN_MS; ; wait = Math.min(wait * 2, REMOVE_RETRY_MAX_MS)) {
         try {
@@ -327,7 +327,10 @@ class HolderGrants {
         } catch (error) {
           if (wait === REMOVE_RETRY_MIN_MS) console.error(error)
           first.resolve()
-          await new Promise((resolve) => setTimeout(resolve, Math.max(wait, pausedFor())))
+          const delay = Math.max(wait, pausedFor())
+          if (Date.now() + delay >= until) return
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          if (Date.now() >= until) return
         }
       }
     })()

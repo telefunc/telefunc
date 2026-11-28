@@ -64,9 +64,8 @@ class RoomSessionSubscriptions {
     this.member = member
   }
 
-  /** The lane's frames reach `receiver` from the Broadcast coordinator in this session's bucket, which the route it
-   *  registers names, or the operation that carries it does. A later subscription to the lane takes them over, those
-   *  committed under this one's lease too. */
+  /** The lane's frames reach `receiver` in the bucket named by its route or the operation carrying it. A later
+   *  subscription takes over the lane, including frames committed under this one's lease. */
   subscribe({ roomId, inc, lane, registeredBy }: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
     const { bucket } = this.member
     assert(bucket !== null, 'A Room subscription registers from a session that knows its bucket')
