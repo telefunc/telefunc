@@ -35,6 +35,7 @@ export type {
 
 import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
+import { isObject } from '../../utils/isObject.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
 import type { Listeners, Registration } from '../../utils/Listeners.js'
@@ -58,9 +59,10 @@ type ChannelPublishAck = ChannelPublishInfo
 /** The options of a broadcast's `publish()` and `publishBinary()`. */
 type BroadcastPublishOptions = {
   /**
-   * Where only the newest message matters: a client that keeps up gets every message, and one that falls behind skips
-   * to the newest, with `info.seq` jumping over what it skipped. A message without it reaches every client, after the
-   * lossy ones published on the key before it.
+   * Where only the newest message matters: a client that keeps up gets every message, and one that falls behind misses
+   * older queued messages to make room for newer ones, with `info.seq` jumping over what it missed. Its channel closes
+   * with `ChannelOverflowError` if even the newest message cannot fit. A message without it reaches every client, after
+   * the lossy ones published on the key before it.
    *
    * https://telefunc.com/channel#lossy-broadcast
    *
@@ -125,7 +127,7 @@ const REFUSED: Record<ValueBy, (which: string) => string> = {
 function stringifyValue(value: unknown, by: ValueBy): string {
   return stringify(value, {
     replacer(key, slot) {
-      if (typeof slot !== 'object' || slot === null) return undefined
+      if (!isObject(slot)) return undefined
       if (!ArrayBuffer.isView(slot) && !isBytes(slot)) return undefined
       let name = toTag.call(slot).slice('[object '.length, -1)
       let at: string | null = null
@@ -184,7 +186,7 @@ function pathOf(value: unknown, holder: object, key: string): string | null {
     return `${path}.${key}`
   }
   const search = (at: unknown, path?: string): string | null => {
-    if (typeof at !== 'object' || at === null || seen.has(at)) return null
+    if (!isObject(at) || seen.has(at)) return null
     seen.add(at)
     if (at === holder) return step(path, at, key)
     for (const k of Object.keys(at)) {

@@ -246,16 +246,15 @@ class SendQueue {
     const frames: OutboundFrame[] = []
     const sendBuffer = this.sendBuffer
     // Send only the newest WINDOW and MSG_WINDOW for each channel.
-    const newestLimit = new Map<number, number>()
-    for (let readIx = 0; readIx < sendBuffer.length; readIx++) {
-      const key = limitKey(sendBuffer[readIx]!)
-      if (key !== null) newestLimit.set(key, readIx)
+    const newestLimit = new Map<number, BufferedFrame>()
+    for (const entry of sendBuffer) {
+      const key = limitKey(entry)
+      if (key !== null) newestLimit.set(key, entry)
     }
     let headroom = this.owner.transport.headroom()
     let writeIx = 0
     let behind = false
-    for (let readIx = 0; readIx < sendBuffer.length; readIx++) {
-      const entry = sendBuffer[readIx]!
+    for (const entry of sendBuffer) {
       const { frame, kind, channelIx, seq, receivedAt } = entry
       if (behind || !releasable(channelIx)) {
         behind ||= this.channels.isUndeclared(channelIx) || this.holdsBack(channelIx)
@@ -263,7 +262,7 @@ class SendQueue {
         continue
       }
       const key = limitKey(entry)
-      if (key !== null && newestLimit.get(key) !== readIx) continue
+      if (key !== null && newestLimit.get(key) !== entry) continue
       if (seq !== undefined) {
         if (headroom <= 0 || this.waitingForHeadroom.length > 0) {
           this.waitForHeadroom({ ...entry, seq })

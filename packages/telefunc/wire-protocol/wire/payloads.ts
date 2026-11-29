@@ -24,9 +24,11 @@ export type {
 
 import { MAX_CHANNELS_PER_CONNECTION, UPGRADE_MAX_ID_BYTES, type ChannelTransports } from '../constants.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
-import { textDecoder, textEncoder } from './envelope.js'
+import { textDecoder } from './envelope.js'
 import { HEADER } from './header.js'
 import { hasProp } from '../../utils/hasProp.js'
+import { isObject } from '../../utils/isObject.js'
+import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 
 // ===== Reconcile payloads (JSON-encoded after the header) =====
 
@@ -149,12 +151,8 @@ function parseJsonPayload(payload: Uint8Array): unknown {
 }
 
 function asObject(value: unknown): Record<string, unknown> {
-  assertProtocol(value !== null && typeof value === 'object' && !Array.isArray(value), 'payload is not an object')
-  return value as Record<string, unknown>
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0
+  assertProtocol(isObject(value) && !Array.isArray(value), 'payload is not an object')
+  return value
 }
 
 function isUint(value: unknown, max: number): value is number {
@@ -163,7 +161,7 @@ function isUint(value: unknown, max: number): value is number {
 
 /** The bytes `value` takes in a frame's JSON, its quotes aside: what the control-frame cap counts. */
 function jsonBytes(value: string): number {
-  return textEncoder.encode(JSON.stringify(value)).byteLength - 2
+  return utf8ByteLength(JSON.stringify(value)) - 2
 }
 
 /** A channel's id the cap counts: at most `UPGRADE_MAX_ID_BYTES` as JSON writes it. */
@@ -173,7 +171,7 @@ function isChannelId(value: unknown): value is string {
 
 /** An id Telefunc issues, a session's or an upgrade's, at most the length the cap counts it at. */
 function isIssuedId(value: unknown): value is string {
-  return isNonEmptyString(value) && jsonBytes(value) <= ISSUED_ID_BYTES
+  return typeof value === 'string' && value.length > 0 && jsonBytes(value) <= ISSUED_ID_BYTES
 }
 
 function parsePreparePayload(value: unknown): PreparePayload {

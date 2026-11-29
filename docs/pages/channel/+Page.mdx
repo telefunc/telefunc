@@ -388,7 +388,7 @@ broadcast.subscribe((n) => showToast(n))
 
 ### Lossy broadcast
 
-A client that falls behind skips superseded publishes with `lossy: true`:
+For updates such as prices, publish with `lossy: true`. When a subscriber falls behind, Telefunc drops older queued messages to make room for newer ones:
 
 ```ts
 // Prices.ts
@@ -400,6 +400,8 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 ```
 
 Give each value its own key and subscribe to that key with a `BroadcastChannel`. Use `lossy` with `publish()` or `publishBinary()` on either Broadcast API.
+
+> The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
 
 ### `BroadcastChannel` methods
 

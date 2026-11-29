@@ -4,7 +4,7 @@
   },
   "dependencies": {
     "@telefunc/room": "workspace:*",
-    "telefunc": "0.4.0"
+    "telefunc": "0.4.1"
   },
   "devDependencies": {
     "wrangler": "^4.157.0"

@@ -26,6 +26,7 @@ import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
 import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
 import { parse } from '@brillout/json-serializer/parse'
+import { hasProp } from '../../../utils/hasProp.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { MemoryAccount, PublishBody } from './channelMemory.js'
@@ -100,7 +101,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   }
 
   static isServerBroadcast(value: unknown): value is ServerBroadcast {
-    return value !== null && typeof value === 'object' && SERVER_BROADCAST_BRAND in value
+    return hasProp(value, SERVER_BROADCAST_BRAND)
   }
 
   get id(): string {
