@@ -2,7 +2,6 @@ import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from '../client/ClientConnection.js'
-import { SseTransport } from '../client/SseTransport.js'
 import { fakeMuxChannel } from '../client/fakeMuxChannel.fixture.js'
 import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_PART, WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
@@ -76,22 +75,23 @@ test('a frame lost on an active SSE upload replays before a send made while reco
   server.listen((value) => void received.push(value))
   getChannelMux().registerChannel(server)
   const client = fakeMuxChannel({ id: server.id })
-  let firstUpload = true
+  const resumeReconnect = createDeferred()
+  let uploadDropped = false
   const fetchImpl: typeof fetch = async (_url, init) => {
-    const { body, signal } = init ?? {}
-    assert(body instanceof Blob || body instanceof ReadableStream)
-    if (body instanceof ReadableStream && firstUpload) {
-      firstUpload = false
+    assert(init?.body)
+    if (uploadDropped) await resumeReconnect.promise
+    else if (init.body instanceof ReadableStream) {
       const cut = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
         transform(chunk, controller) {
           if (chunk[0] === TAG.TEXT) return controller.terminate()
           controller.enqueue(chunk)
         },
       })
-      await post(body.pipeThrough(cut, { signal: signal ?? undefined }))
+      await post(init.body.pipeThrough(cut, { signal: init.signal ?? undefined }))
+      uploadDropped = true
       throw new Error('upload connection dropped')
     }
-    const result = await post(body)
+    const result = await post(init.body)
     assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
     return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
   }
@@ -101,16 +101,15 @@ test('a frame lost on an active SSE upload replays before a send made while reco
     connectionKey: server.id,
     idleTimeout: 0,
   })
-  const lost = vi.spyOn(SseTransport.prototype, 'abandonActiveTransport')
   try {
     await server.opened
     connection.sendSequenced(client, 'data', encode.text, '1')
-    await vi.waitFor(() => expect(lost).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(uploadDropped).toBe(true))
     expect(received).toEqual([])
     connection.sendSequenced(client, 'data', encode.text, '2')
+    resumeReconnect.resolve()
     await vi.waitFor(() => expect(received).toEqual([1, 2]), { timeout: 3000 })
   } finally {
-    lost.mockRestore()
     connection.unregister(client)
     server.abort()
   }
