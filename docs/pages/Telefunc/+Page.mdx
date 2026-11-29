@@ -169,7 +169,7 @@ export default {
 
 > On Cloudflare `new Telefunc` also takes `bindingName`, `kvBindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
 
-Add the Durable Object and KV bindings, and the compatibility flags, to your `wrangler.jsonc`: see <Link href="/stream/cloudflare#setup" />.
+In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object and KV bindings. See the <Link href="/stream/cloudflare#setup">Cloudflare setup</Link>.
 
 > See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
 

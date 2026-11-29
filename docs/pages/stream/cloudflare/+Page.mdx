@@ -35,10 +35,9 @@ export default {
 ```jsonc
 // wrangler.jsonc
 {
-  "compatibility_date": "2025-08-15", // or later
+  "compatibility_date": "2026-11-17",
   // nodejs_als (or nodejs_compat): server code that subscribes to a broadcast needs it.
-  // enable_request_signal: a Worker's request.signal aborts when its client disconnects.
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
