@@ -895,7 +895,8 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
   private refuseReconciled(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, cause: SessionCause): void {
     if (readTag(rawFrame) !== TAG.RECONCILE) return
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
-    if (frame.tag === TAG.RECONCILE) this.refuseNamed(frame.payload.open, entry, cause)
+    assert(frame.tag === TAG.RECONCILE)
+    this.refuseNamed(frame.payload.open, entry, cause)
   }
 
   /** A RECONCILE an end of its session covers, `cause`'s, refuses each channel it names, registered or not: one the

@@ -160,20 +160,15 @@ class SseTransport implements UpgradeSource {
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
-    if (this.streamRequest.tag === 'active') return this.emitBarrierStreamRequest(buildFrame)
+    if (this.streamRequest.tag === 'active') {
+      assert(this.flushing === false && this.outbox.length === 0)
+      this.sendFrame(buildFrame())
+      this.closeStreamRequest()
+      return 'emitted'
+    }
     // The page leaves this wire: an upload not yet carrying anything goes with it.
     this.closeStreamRequest()
     return this.emitBarrierBatch(buildFrame, signal)
-  }
-
-  /** The barrier goes last on the streaming upload, whose end owns its answer as for every frame on it. */
-  private emitBarrierStreamRequest(buildFrame: () => OutboundFrame): BarrierEmission {
-    assert(this.streamRequest.tag === 'active' && !this.flushing && this.outbox.length === 0)
-    const frame = buildFrame()
-    this.streamRequest.upload.body.push(encodeU32(frame.frame.byteLength))
-    this.streamRequest.upload.body.push(frame.frame)
-    this.closeStreamRequest()
-    return 'emitted'
   }
 
   /** The barrier goes last in a POST of its own with the outbox, whatever its answer (see `sendStandalonePost`). Past a
@@ -336,9 +331,10 @@ class SseTransport implements UpgradeSource {
         ? -1
         : this.outbox.findIndex(({ frame }) => frame[0] === TAG.WINDOW)
     const count = windowAt === -1 ? this.outbox.length : windowAt
+    if (count <= (folded?.count ?? 0)) return
     const first = this.outbox[0]
     const last = this.outbox[count - 1]
-    if (count <= (folded?.count ?? 0) || first === undefined || last === undefined) return
+    assert(first && last)
     const rest = this.outbox.slice(folded?.count ?? 0, count).map((entry) => entry.frame)
     this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), count, first, last }
   }
@@ -627,7 +623,7 @@ class SseTransport implements UpgradeSource {
       const size = U32_SIZE + frame.byteLength
       if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
       const tag = frame[0]
-      if (stalled.size > 0 && tag !== undefined && isSequencedTag(tag)) {
+      if (stalled.size > 0 && isSequencedTag(tag)) {
         const ix = readU16(frame, 1)
         const of = stalled.has(ix) ? ix : 'others'
         if (carries !== null && carries !== of) break
@@ -654,11 +650,10 @@ class SseTransport implements UpgradeSource {
     return this.outbox.splice(0, count)
   }
 
-  /** Puts `entries` back at the head of the outbox. */
+  /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
     const kept: OutboxEntry[] = []
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]!
+    for (const entry of entries.reverse()) {
       if (entry.frame[0] === TAG.WINDOW) {
         const ix = readU16(entry.frame, 1)
         const index = this.windowIndex(ix, entry.receivedAt)
@@ -897,9 +892,8 @@ class SseTransport implements UpgradeSource {
    *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on; a network failure
    *  is the heartbeat's deadline to notice. */
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
-    if (!this.hasWire()) return
     const wire = this.transportAbort
-    assert(wire)
+    if (wire === null) return
     const answer = await this.answerOn(
       postAndRead(this.requests, encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
@@ -1068,8 +1062,7 @@ function isDataOf(entry: OutboxEntry, ix: number): boolean {
 }
 
 function isSequenced({ frame }: OutboxEntry): boolean {
-  const tag = frame[0]
-  return tag !== undefined && isSequencedTag(tag)
+  return isSequencedTag(frame[0])
 }
 
 function atSend({

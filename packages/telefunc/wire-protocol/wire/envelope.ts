@@ -19,6 +19,7 @@ export {
 }
 export type { SseRequestMetadata, WireSseRequestMetadata }
 
+import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
 
 const textEncoderInstance = new TextEncoder()
@@ -171,17 +172,15 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 }
 
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
-  assertProtocol(value !== null && typeof value === 'object', 'SSE request metadata is not an object')
-  const metadata = value as Record<string, unknown>
-  const { connId } = metadata
+  assertProtocol(isObject(value), 'SSE request metadata is not an object')
+  const { connId, uplink } = value
   assertProtocol(typeof connId === 'string' && connId.length > 0, 'SSE request connId')
   let kind: Exclude<SseRequestMetadata['kind'], 'uplink'> = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
-    if (metadata[flag] !== true) continue
+    if (value[flag] !== true) continue
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
-  const { uplink } = metadata
   if (uplink === undefined) return { connId, kind }
   assertProtocol(kind === 'batch', 'SSE request of two kinds')
   assertProtocol(

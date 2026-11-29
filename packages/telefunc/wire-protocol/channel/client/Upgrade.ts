@@ -42,7 +42,7 @@ type ProbeWire = {
   uplink: Uplink
 }
 
-/** What a probed WebSocket tells the upgrade, from the PONG that proves it until it closes or is adopted. */
+/** What the open probe tells the upgrade until it closes or is adopted. */
 interface ProbeOwner {
   onProbePong(): void
   onProbeFrame(frame: ReceivedFrame, byteLength: number): void
@@ -406,7 +406,7 @@ class Upgrade implements ProbeOwner {
       send: () => probe.ping(),
       onDead: () => attempt.abort(),
     })
-    heartbeat.start(true)
+    heartbeat.start(false)
     attempt.signal.addEventListener(
       'abort',
       () => {

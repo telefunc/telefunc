@@ -14,7 +14,7 @@ import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { normalizeHeaders } from '../utils/nodeReadableToWebRequest.js'
-import { assert } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
 import { isTelefuncRequest, toResponse } from './shared.js'
@@ -93,11 +93,10 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
 
 function installWebSocket(server: HttpServerOrWrapper): void {
   const httpServer = (server as { node?: { server?: HttpServer } })?.node?.server ?? (server as HttpServer)
-  if (typeof httpServer?.on !== 'function') {
-    throw new Error(
-      'installWebSocket() received an unsupported server object. Pass a Node.js `http.Server` or a srvx-compatible wrapper.',
-    )
-  }
+  assertUsage(
+    typeof httpServer?.on === 'function',
+    'installWebSocket() received an unsupported server object. Pass a Node.js `http.Server` or a srvx-compatible wrapper.',
+  )
   if (globalObject.registeredServers.has(httpServer)) return
   const ws = (globalObject.ws ??= crossws(
     getTelefuncChannelOptions({

@@ -122,7 +122,7 @@ export const ATTEMPT_ALLOWANCE_MIN_MS = 3_000
 /** Each attempt cut since the last open is given this many times as long as the one before it. */
 export const ATTEMPT_ALLOWANCE_GROWTH = 2
 
-/** How long to wait for a WebSocket probe ping/pong before giving up on the upgrade. */
+/** How long to wait for the probe WebSocket to open. */
 export const WS_PROBE_TIMEOUT_MS = 3_000
 
 /** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
