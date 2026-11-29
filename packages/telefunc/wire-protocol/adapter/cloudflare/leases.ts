@@ -3,33 +3,24 @@ export {
   LEASE_RENEW_EVERY_MS,
   LEASE_TTL_MS,
   HolderGrants,
+  Leases,
   renewsAfterPause,
-  dropLeaseScopes,
-  grantHolder,
-  initLeaseSchema,
   leaseRegistered,
-  liveLeases,
-  nextLeaseSweep,
-  registerLease,
-  removeLease,
-  renewLease,
-  sweepLeases,
 }
 export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, LeaseWritten }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import type { Invoke } from './linkQueue.js'
-import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
+import { integerColumn, nullableIntegerColumn, textColumn, type SqlStore } from './sqlStorage.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, isRetryable } from './transientRetry.js'
 
 // A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
 // call can reach the authority any time after it was sent, so the authority tells a late write from a current one by
 // a grant it issued to the holder, never by a time. Each register and removal carries the holder's grant and its own
-// sequence number: one under a grant the holder no longer has, or not after the row's latest, changes nothing. An
-// expired row stays, answered as lapsed, until its holder registers again; a holder's grant and rows go once it has
-// held no unexpired lease for LEASE_TTL_MS, and every write it sent before carries a grant the authority no longer has.
-// A register that carries the exact order of its row is that register again: it changes nothing.
+// sequence number. Writes under an expired grant or before the row's latest order leave the lease alone. A register
+// with the exact order of its row repeats the original answer. Delivery lapses after 90 seconds without activity in
+// this run. The holder and its rows can be reclaimed when its grant and every durable checkpoint have expired.
 
 const LEASE_TTL_MS = 90_000
 const LEASE_RENEW_EVERY_MS = LEASE_TTL_MS / 3
@@ -46,19 +37,14 @@ function renewsAfterPause(error: unknown, confirmedAt: number): boolean {
 const LEASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS telefunc_lease_grant (id INTEGER PRIMARY KEY CHECK (id = 0), last INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS telefunc_lease_holder
-    (holder TEXT PRIMARY KEY, grant_id INTEGER NOT NULL, active_at INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS telefunc_lease_holder_active_at ON telefunc_lease_holder(active_at);
+    (holder TEXT PRIMARY KEY, grant_id INTEGER NOT NULL, active_at INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS telefunc_lease
     (scope TEXT NOT NULL, holder TEXT NOT NULL, lease TEXT NOT NULL, grant_id INTEGER NOT NULL, seq INTEGER NOT NULL,
-     bucket TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (scope, holder));
+     bucket TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (scope, holder)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS telefunc_lease_by_holder ON telefunc_lease(holder);
 `
 
-/** Creates the lease tables in `sql`, if they aren't there: outside any transaction, which a refused write rolls
- *  back. */
-function initLeaseSchema(sql: SqlStore): void {
-  sql.exec(LEASE_SCHEMA)
-}
+const CHECKPOINT_MS = 3_600_000
 
 /** Where a write stands among its holder's writes: the grant its authority issued to the holder, then the holder's
  *  sequence number. */
@@ -80,175 +66,210 @@ type LeaseRemoved = 'removed' | 'regrant'
 
 type Fence = { lease: string; grant: number; seq: number }
 
-/** A new grant for `holder`, which ends its earlier one. Called inside a transaction. */
-function grantHolder(sql: SqlStore, holder: string, now: number): number {
-  const last = integerColumn(
-    sql
-      .exec(
-        'INSERT INTO telefunc_lease_grant (id, last) VALUES (0, 1) ' +
-          'ON CONFLICT (id) DO UPDATE SET last = last + 1 RETURNING last',
-      )
-      .one(),
-    'last',
-  )
-  sql.exec(
-    'INSERT OR REPLACE INTO telefunc_lease_holder (holder, grant_id, active_at) VALUES (?, ?, ?)',
-    holder,
-    last,
-    now,
-  )
-  return last
-}
+/** Durable membership and fences, with liveness and recipient sets held in memory for this run. */
+class Leases<Recipient> {
+  private readonly heardAt = new Map<string, number>()
+  private readonly recipients = new Map<string, { until: number; values: Recipient[] }>()
 
-/** Holds `lease` on its scope for its holder, unless a later write of the holder's came first. Called inside a
- *  transaction. */
-function registerLease(sql: SqlStore, lease: Lease, order: LeaseOrder, now: number): LeaseWritten {
-  if (!isCurrentGrant(sql, lease.holder, order.grant, now)) return 'regrant'
-  const fence = readFence(sql, lease.scope, lease.holder)
-  if (fence !== null && isSame(order, lease.lease, fence)) return 'repeated'
-  if (fence !== null && !isAfter(order, fence)) return 'stale'
-  sql.exec(
-    'INSERT OR REPLACE INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
-    lease.scope,
-    lease.holder,
-    lease.lease,
-    order.grant,
-    order.seq,
-    lease.bucket,
-    now + LEASE_TTL_MS,
-  )
-  return 'registered'
-}
+  private readonly initialBound: number
 
-/** Extends `lease` if it is the scope's unexpired lease of its holder; an expired one stays lapsed until its holder
- *  registers it again. Called inside a transaction. */
-function renewLease(sql: SqlStore, scope: string, holder: string, lease: string, now: number): LeaseRenewed {
-  const renewed = sql.exec(
-    'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ? AND lease = ? AND expires_at > ?',
-    now + LEASE_TTL_MS,
-    scope,
-    holder,
-    lease,
-    now,
-  ).rowsWritten
-  if (renewed === 0) return 'lapsed'
-  sql.exec('UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ?', now, holder)
-  return 'renewed'
-}
+  constructor(
+    private readonly sql: SqlStore,
+    now = Date.now(),
+  ) {
+    sql.exec(LEASE_SCHEMA)
+    const until = now + LEASE_TTL_MS
+    this.initialBound = until
+    sql.exec('UPDATE telefunc_lease SET expires_at = ? WHERE expires_at > ?', until, until)
+  }
 
-/** Ends `lease`, and only that lease, on its scope; a register of the holder's made before it is refused from then on,
- *  however late it comes. Called inside a transaction. */
-function removeLease(
-  sql: SqlStore,
-  scope: string,
-  holder: string,
-  lease: string,
-  order: LeaseOrder,
-  now: number,
-): LeaseRemoved {
-  if (!isCurrentGrant(sql, holder, order.grant, now)) return 'regrant'
-  const fence = readFence(sql, scope, holder)
-  if (fence === null) {
-    // The register it removes hasn't come yet.
-    sql.exec(
-      'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) VALUES (?, ?, ?, ?, ?, ?, 0)',
+  /** A new grant ends the holder's earlier one. Called inside a transaction. */
+  grant(holder: string, now: number): number {
+    const last = integerColumn(
+      this.sql
+        .exec(
+          'INSERT INTO telefunc_lease_grant (id, last) VALUES (0, 1) ' +
+            'ON CONFLICT (id) DO UPDATE SET last = last + 1 RETURNING last',
+        )
+        .one(),
+      'last',
+    )
+    this.sql.exec(
+      'INSERT OR REPLACE INTO telefunc_lease_holder (holder, grant_id, active_at) VALUES (?, ?, ?)',
+      holder,
+      last,
+      now,
+    )
+    return last
+  }
+
+  /** Called inside a transaction, which may also write the room state that needs this lease. */
+  register({ scope, holder, lease, bucket }: Lease, order: LeaseOrder, now: number): LeaseWritten {
+    if (!this.isCurrentGrant(holder, order.grant, now)) return 'regrant'
+    const fence = this.readFence(scope, holder)
+    if (fence !== null && isSame(order, lease, fence)) return 'repeated'
+    if (fence !== null && !isAfter(order, fence)) return 'stale'
+    this.sql.exec(
+      'INSERT OR REPLACE INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
       scope,
       holder,
       lease,
       order.grant,
       order.seq,
-      '',
+      bucket,
+      now + CHECKPOINT_MS,
     )
+    this.forget()
+    return 'registered'
+  }
+
+  /** A lapsed lease stays lapsed until its holder registers it again. */
+  renew(scope: string, holder: string, lease: string, now: number): LeaseRenewed {
+    const row = this.sql
+      .exec('SELECT expires_at FROM telefunc_lease WHERE scope = ? AND holder = ? AND lease = ?', scope, holder, lease)
+      .toArray()[0]
+    if (row === undefined) return 'lapsed'
+    const checkpoint = integerColumn(row, 'expires_at')
+    if (now >= this.expiresAt(lease, checkpoint)) return 'lapsed'
+    if (checkpoint - now < CHECKPOINT_MS / 2) {
+      this.sql.exec(
+        'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ?',
+        now + CHECKPOINT_MS,
+        scope,
+        holder,
+      )
+    }
+    this.heardAt.set(lease, now)
+    return 'renewed'
+  }
+
+  /** Ends only this lease and fences off earlier writes, even if its register has not arrived. */
+  remove(scope: string, holder: string, lease: string, order: LeaseOrder, now: number): LeaseRemoved {
+    if (!this.isCurrentGrant(holder, order.grant, now)) return 'regrant'
+    const fence = this.readFence(scope, holder)
+    if (fence === null) {
+      this.sql.exec(
+        'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) VALUES (?, ?, ?, ?, ?, ?, 0)',
+        scope,
+        holder,
+        lease,
+        order.grant,
+        order.seq,
+        '',
+      )
+    } else if (isAfter(order, fence)) {
+      this.sql.exec(
+        'UPDATE telefunc_lease SET grant_id = ?, seq = ?, ' +
+          'expires_at = CASE WHEN lease = ? THEN 0 ELSE expires_at END WHERE scope = ? AND holder = ?',
+        order.grant,
+        order.seq,
+        lease,
+        scope,
+        holder,
+      )
+    }
+    this.forget()
     return 'removed'
   }
-  if (!isAfter(order, fence)) return 'removed'
-  sql.exec(
-    'UPDATE telefunc_lease SET grant_id = ?, seq = ?, ' +
-      'expires_at = CASE WHEN lease = ? THEN 0 ELSE expires_at END WHERE scope = ? AND holder = ?',
-    order.grant,
-    order.seq,
-    lease,
-    scope,
-    holder,
-  )
-  return 'removed'
-}
 
-/** The unexpired leases on `scopes`, each as `build` makes it of its holder and the bucket the holder is in. */
-function liveLeases<Lease>(
-  sql: SqlStore,
-  scopes: readonly string[],
-  now: number,
-  build: (holder: string, bucket: string, expiresAt: number) => Lease,
-): Lease[] {
-  return sql
-    .exec(
-      `SELECT holder, bucket, expires_at FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
-      ...scopes,
-      now,
-    )
-    .toArray()
-    .map((row) => build(textColumn(row, 'holder'), textColumn(row, 'bucket'), integerColumn(row, 'expires_at')))
-}
-
-/** Drops each holder that has held no unexpired lease for LEASE_TTL_MS, with its grant and rows. Called inside a
- *  transaction. */
-function sweepLeases(sql: SqlStore, now: number): void {
-  const idle = sql
-    .exec(
-      'SELECT holder FROM telefunc_lease_holder h WHERE active_at <= ? AND NOT EXISTS ' +
-        '(SELECT 1 FROM telefunc_lease l WHERE l.holder = h.holder AND l.expires_at > ?)',
-      now - LEASE_TTL_MS,
-      now,
-    )
-    .toArray()
-  for (const row of idle) {
-    const holder = textColumn(row, 'holder')
-    sql.exec('DELETE FROM telefunc_lease WHERE holder = ?', holder)
-    sql.exec('DELETE FROM telefunc_lease_holder WHERE holder = ?', holder)
+  live(scopes: readonly string[], now: number, build: (holder: string, bucket: string) => Recipient): Recipient[] {
+    const key = JSON.stringify(scopes)
+    const cached = this.recipients.get(key)
+    if (cached !== undefined && now < cached.until) return cached.values
+    const rows = this.sql
+      .exec(
+        `SELECT holder, bucket, lease, expires_at FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
+        ...scopes,
+        now,
+      )
+      .toArray()
+    const values: Recipient[] = []
+    let until = Infinity
+    for (const row of rows) {
+      const expiresAt = this.expiresAt(textColumn(row, 'lease'), integerColumn(row, 'expires_at'))
+      if (now >= expiresAt) continue
+      until = Math.min(until, expiresAt)
+      values.push(build(textColumn(row, 'holder'), textColumn(row, 'bucket')))
+    }
+    this.recipients.set(key, { until, values })
+    return values
   }
-}
 
-/** When `sweepLeases()` may next drop a holder, or null while none is held. */
-function nextLeaseSweep(sql: SqlStore): number | null {
-  const active = nullableIntegerColumn(
-    sql.exec('SELECT MIN(active_at) AS active FROM telefunc_lease_holder').one(),
-    'active',
-  )
-  return active === null ? null : active + LEASE_TTL_MS
-}
+  /** Reclaims fences once neither a grant nor a durable lease checkpoint can still be current. */
+  sweep(now: number): void {
+    const idle = this.sql
+      .exec(
+        'SELECT holder FROM telefunc_lease_holder h WHERE active_at <= ? AND NOT EXISTS ' +
+          '(SELECT 1 FROM telefunc_lease l WHERE l.holder = h.holder AND l.expires_at > ?)',
+        now - LEASE_TTL_MS,
+        now,
+      )
+      .toArray()
+    for (const row of idle) {
+      const holder = textColumn(row, 'holder')
+      this.sql.exec('DELETE FROM telefunc_lease WHERE holder = ?', holder)
+      this.sql.exec('DELETE FROM telefunc_lease_holder WHERE holder = ?', holder)
+    }
+    for (const [lease, heardAt] of this.heardAt) {
+      if (now >= heardAt + LEASE_TTL_MS) this.heardAt.delete(lease)
+    }
+    this.forget()
+  }
 
-/** Deletes the rows of every scope that starts with `prefix`, whose writes its caller refuses from then on. */
-function dropLeaseScopes(sql: SqlStore, prefix: string): void {
-  sql.exec('DELETE FROM telefunc_lease WHERE substr(scope, 1, length(?)) = ?', prefix, prefix)
-}
+  nextSweep(now: number): number | null {
+    const next = nullableIntegerColumn(
+      this.sql
+        .exec(
+          'SELECT MIN(MAX(active_at + ?, COALESCE((SELECT MAX(expires_at) FROM telefunc_lease l ' +
+            'WHERE l.holder = h.holder), 0))) AS deadline FROM telefunc_lease_holder h',
+          LEASE_TTL_MS,
+        )
+        .one(),
+      'deadline',
+    )
+    return next === null ? null : Math.max(now, next)
+  }
 
-/** Whether `grant` is `holder`'s, and the holder hasn't gone idle as `sweepLeases()` tells it, whether or not a sweep
- *  ran since: a Cloudflare alarm can run late. It then counts as active now. */
-function isCurrentGrant(sql: SqlStore, holder: string, grant: number, now: number): boolean {
-  return (
-    sql.exec(
-      'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? AND (active_at > ? OR EXISTS ' +
-        '(SELECT 1 FROM telefunc_lease l WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
-      now,
-      holder,
-      grant,
-      now - LEASE_TTL_MS,
-      now,
-    ).rowsWritten > 0
-  )
-}
+  drop(prefix: string): void {
+    this.sql.exec('DELETE FROM telefunc_lease WHERE substr(scope, 1, length(?)) = ?', prefix, prefix)
+    this.forget()
+  }
 
-function readFence(sql: SqlStore, scope: string, holder: string): Fence | null {
-  const row = sql
-    .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
-    .toArray()[0]
-  return row === undefined ? null : fence(row)
-}
+  private forget(): void {
+    this.recipients.clear()
+  }
 
-function fence(row: SqlRow): Fence {
-  return { lease: textColumn(row, 'lease'), grant: integerColumn(row, 'grant_id'), seq: integerColumn(row, 'seq') }
+  private expiresAt(lease: string, checkpoint: number): number {
+    // Clamped deadlines are exact. Higher checkpoints also record the time of a transactional register.
+    if (checkpoint <= this.initialBound) return checkpoint
+    const heard = Math.max(this.heardAt.get(lease) ?? -Infinity, checkpoint - CHECKPOINT_MS)
+    return Math.min(checkpoint, heard + LEASE_TTL_MS)
+  }
+
+  /** A fenced write can count as activity while its holder or any of its checkpoints still holds. */
+  private isCurrentGrant(holder: string, grant: number, now: number): boolean {
+    return (
+      this.sql.exec(
+        'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? AND (active_at > ? OR EXISTS ' +
+          '(SELECT 1 FROM telefunc_lease l WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
+        now,
+        holder,
+        grant,
+        now - LEASE_TTL_MS,
+        now,
+      ).rowsWritten > 0
+    )
+  }
+
+  private readFence(scope: string, holder: string): Fence | null {
+    const row = this.sql
+      .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
+      .toArray()[0]
+    return row === undefined
+      ? null
+      : { lease: textColumn(row, 'lease'), grant: integerColumn(row, 'grant_id'), seq: integerColumn(row, 'seq') }
+  }
 }
 
 function isSame(order: LeaseOrder, lease: string, fence: Fence): boolean {

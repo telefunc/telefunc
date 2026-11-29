@@ -117,7 +117,7 @@ class CloudflareBroadcast {
     request: BroadcastPublishRequest,
   ): Promise<PublishAnswer> {
     const { key, kind, payload } = request
-    const info = { seq: authorityState.nextSequence(key), timestamp: Date.now() }
+    const info = authorityState.sequences.next(key, Date.now())
     const route = { key, kind }
     const routeKey = broadcastRouteKey(route)
     const presence = authorityState.livePresence(routeKey, info.timestamp)

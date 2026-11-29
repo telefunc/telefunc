@@ -91,19 +91,11 @@ export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapte
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   HolderGrants,
+  Leases,
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,
-  dropLeaseScopes,
   renewsAfterPause,
-  grantHolder,
-  initLeaseSchema,
   leaseRegistered,
-  liveLeases,
-  nextLeaseSweep,
-  registerLease,
-  removeLease,
-  renewLease,
-  sweepLeases,
 } from '../../wire-protocol/adapter/cloudflare/leases.js'
 export type {
   LeaseOrder,
@@ -123,3 +115,4 @@ export type {
   SqlRow,
   SqlStore,
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'
+export { SequenceBlocks } from '../../wire-protocol/adapter/cloudflare/sequenceBlocks.js'

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { measure } from './workerd.mjs'
 
 const [baseline] = process.argv.slice(2)
-assert(baseline, 'Pass a baseline worktree to bench:links')
+assert(baseline, 'Pass a baseline worktree with its dependencies installed to bench:links')
 const telefunc = resolve(baseline, 'packages/telefunc')
 const room = resolve(baseline, 'packages/room/src')
 await measure('baseline', {

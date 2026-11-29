@@ -228,10 +228,10 @@ class CloudflareRoomDriver implements RoomDriver {
  *  whole record, its header and every column. */
 const CLOUDFLARE_ROW_MAX_BYTES = 8 * 1024 * 1024 + 34
 /** The most a row `assertCommittable()` guards holds besides its payload, as SQLite records it: a DM reply's cell, of
- *  a 9-byte header, the incarnation (a UUID, 36 bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its
+ *  an 11-byte header, the incarnation (a UUID, 36 bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its
  *  version (8 bytes at most). A leave's handoff row holds 77 bytes besides its record, and its expiring cell 98 besides
  *  the leave's cause, which the record holds. */
-const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 130
+const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 132
 const CLOUDFLARE_PAYLOAD_MAX_BYTES = CLOUDFLARE_ROW_MAX_BYTES - CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES
 
 /** `call`, with the authority's refusal of a row over the limit as `ChannelOverflowError`: its transaction rolled

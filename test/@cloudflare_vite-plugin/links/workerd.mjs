@@ -108,7 +108,7 @@ async function measure(label = 'head', buildOptions) {
         assert.equal(counts.opens, 3)
         assert.equal(counts.forwards, 0)
         assert.equal(rows, 1)
-        await waitFor(
+        const closed = await waitFor(
           () => request('counters'),
           (got) => got.disposed >= after.disposed + 3,
         )
@@ -118,7 +118,7 @@ async function measure(label = 'head', buildOptions) {
         assert.equal(reopened.opens - after.opens, 3)
         await waitFor(
           () => request('counters'),
-          (got) => got.disposed >= reopened.disposed + 3,
+          (got) => got.disposed >= closed.disposed + 3,
         )
         await request('abort', { id: 'authority', mode })
         const restarted = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })

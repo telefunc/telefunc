@@ -1,7 +1,7 @@
 import { RpcTarget } from 'cloudflare:workers'
 import { Telefunc } from 'telefunc/cloudflare'
 import { Broadcast } from 'telefunc'
-import { HolderGrants, currentCloudflareMember, liveLeases } from 'telefunc/__internal'
+import { HolderGrants, currentCloudflareMember } from 'telefunc/__internal'
 import { Room, RoomError } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 
@@ -53,7 +53,10 @@ const burstSizes = {
   fanout: [16, 32 * MiB - 248],
   'worker-shared-large-lossy': [16, 32 * MiB - 512],
 }
-const stalled = new Set()
+const stalled = new Map()
+const releaseDelivery = Promise.withResolvers()
+let directReceiptSettled = false
+const releaseAuthority = Promise.withResolvers()
 const uplinkPaused = Promise.withResolvers()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const samples = new Map()
@@ -63,13 +66,15 @@ let slowRoom = false
 let slowStarted = 0
 const relayRooms = ['relay-a', 'relay-b']
 let linked = false
-async function stallDelivery(name, ms, deliver) {
-  stalled.add(name)
+async function stallDelivery(name, hold, deliver) {
+  stalled.set(name, (stalled.get(name) ?? 0) + 1)
   try {
-    await delay(ms)
+    await hold
     return await deliver()
   } finally {
-    stalled.delete(name)
+    const remaining = stalled.get(name) - 1
+    if (remaining === 0) stalled.delete(name)
+    else stalled.set(name, remaining)
   }
 }
 
@@ -106,11 +111,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         name?.startsWith('telefunc:broadcast:weur:')
       ) {
         heldCalls.relay++
-        return stallDelivery(name, 4800, () => link.take(frame))
+        return stallDelivery(name, delay(4800), () => link.take(frame))
       }
       if (frame.kind === 'publish' && frame.request.key.startsWith('stalled-authority')) {
         heldCalls.authority++
-        return stallDelivery(name, 6800, () => link.take(frame))
+        return stallDelivery(name, Promise.all([delay(6800), releaseAuthority.promise]), () => link.take(frame))
       }
       if (
         frame.kind === 'forward' &&
@@ -133,8 +138,10 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         if (route.key === 'links-probe') return this.receiveProbe(delivery)
         if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
         if (this.paceMs) return takeAfterDelay(this.paceMs)
-        if (this.stallMs && delivery.info.seq === 1)
-          return stallDelivery(this.ctx.id.name, this.stallMs, () => link.take(frame))
+        if (this.stallMs && delivery.info.seq === 1) {
+          const hold = route.key === 'direct-reliable' ? releaseDelivery.promise : delay(this.stallMs)
+          return stallDelivery(name, hold, () => link.take(frame))
+        }
         if (
           slowRoom &&
           delivery.slot !== undefined &&
@@ -218,11 +225,23 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       Date.now = clock
     }
   }
-  unexpiredLeases() {
-    const scope = JSON.stringify([inc, 'binary:publisher:video'])
-    const countAt = (now) => liveLeases(this.ctx.storage.sql, [scope], now, (holder) => holder).length
-    const now = Date.now()
-    return [countAt(now), countAt(now + 90_000)]
+  async leaseExpiry() {
+    const laneKey = 'binary:publisher:video'
+    const scope = JSON.stringify([inc, laneKey])
+    const { holder, lease, bucket } = this.ctx.storage.sql
+      .exec('SELECT holder, lease, bucket FROM telefunc_lease WHERE scope = ?', scope)
+      .one()
+    const route = { roomId, inc, laneKey, sessionDoId: holder, leaseId: lease, bucket }
+    const renew = () => this.telefuncDurableObjectCall('room', 'renewRoutes', [[route]])
+    const before = await renew()
+    const clock = Date.now
+    const deadline = clock() + 90_000
+    try {
+      Date.now = () => deadline
+      return [...before, ...(await renew())]
+    } finally {
+      Date.now = clock
+    }
   }
   releasedRouteDelivery() {
     return this.inSession('weur', async () => {
@@ -276,8 +295,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       }
       if (mode === 'room-shared-relay') {
         const plane = getRoomPlane()
-        const receive = (body) => seqs.push(body[0])
-        await Promise.all(relayRooms.map((roomId) => plane.subscribeLane(roomId, roomId, lane, receive).ready))
+        await Promise.all(
+          relayRooms.map(
+            (roomId) => plane.subscribeLane(roomId, roomId, lane, (body) => seqs.push([roomId, body[0]])).ready,
+          ),
+        )
       } else if (mode.startsWith('room')) {
         track ??= mode.startsWith('room-pressure') || mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
         await getRoomPlane().subscribeLane(roomId, inc, { ...lane, track }, deliver).ready
@@ -496,6 +518,8 @@ async function publishBinary(key, bytes, lossy, started) {
     return (await Broadcast.publishBinary(key, new Uint8Array(bytes), { lossy })).seq
   } catch (error) {
     return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
+  } finally {
+    if (key === 'direct-reliable' && bytes === MiB) directReceiptSettled = true
   }
 }
 
@@ -566,13 +590,21 @@ export default {
       }
       case '/held-calls':
         return Response.json(heldCalls)
+      case '/direct-receipt-settled':
+        return Response.json(directReceiptSettled)
+      case '/release-delivery':
+        releaseDelivery.resolve()
+        break
+      case '/release-authority':
+        releaseAuthority.resolve()
+        break
       case '/stalled':
         return Response.json(stalled.has(id))
       case '/join-for-alarm':
         await ns.getByName('join-probe').joinDisposableRoom(id)
         return Response.json(await ns.getByName('__telefunc_room__:' + id).nextAlarm())
       case '/lease-expiry':
-        return Response.json(await ns.getByName(authorityId).unexpiredLeases())
+        return Response.json(await ns.getByName(authorityId).leaseExpiry())
       case '/release-retries':
         return Response.json(await ns.getByName(id).releaseRetryCount())
       case '/released-route':

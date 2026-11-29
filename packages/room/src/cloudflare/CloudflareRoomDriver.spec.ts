@@ -33,13 +33,13 @@ function refusingDriver(refusal: Error): CloudflareRoomDriver {
 const exchange = { expect: [], mutations: [{ key: 'k', bytes: new Uint8Array(1) }] }
 
 describe('CloudflareRoomDriver: what its SQLite row limit refuses', () => {
-  it('takes a stored payload of 8,388,512 bytes, the row limit less what the rows it guards hold besides it, and refuses one more', () => {
+  it('takes a stored payload of 8,388,510 bytes, the row limit less what the rows it guards hold besides it, and refuses one more', () => {
     const driver = refusingDriver(new Error('The test makes no call'))
     const lane = { kind: 'control' } as const
-    expect(() => driver.assertCommittable(lane, new Uint8Array(8_388_512), 'stored')).not.toThrow()
+    expect(() => driver.assertCommittable(lane, new Uint8Array(8_388_510), 'stored')).not.toThrow()
     let refused: unknown
     try {
-      driver.assertCommittable(lane, new Uint8Array(8_388_513), 'stored')
+      driver.assertCommittable(lane, new Uint8Array(8_388_511), 'stored')
     } catch (error) {
       refused = error
     }

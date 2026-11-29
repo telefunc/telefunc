@@ -3,10 +3,9 @@ export type { PendingFrame, PressureLine }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 
-type Payload = string | Uint8Array
 type PendingFrame = {
   bytes: number
-  payload?: Payload
+  payload?: object
   payloadBytes: number
   settledCap?: number
   slot?: string
@@ -41,7 +40,7 @@ const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024 + 1
 const MAX_FRAME_BYTES = MAX_PAYLOAD_BYTES + ENTRY_BYTES
 
 class QueueBudget {
-  private readonly payloadRefs = new Map<Payload, number>()
+  private readonly payloadRefs = new Map<object, number>()
   private payloadBytes = 0
   private overheadBytes = 0
 

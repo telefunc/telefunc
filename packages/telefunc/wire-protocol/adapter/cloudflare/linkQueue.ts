@@ -63,15 +63,18 @@ type Line = PressureLine<Entry> & {
   inFlight: number
   windowBytes: number
   carrier: Carrier
+  sparse: boolean
   idle?: Timer
 }
 // Each upstream hop gives the next hop room to report a loss.
 const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
+const IDLE_HISTORY = 4096
 
 /** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
 class Links {
   private readonly lines = new Map<string, Line>()
+  private readonly lastSends = new Map<string, number>()
   private readonly pressure: LinkPressure<Entry, Line>
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
   private sweepAt = 0
@@ -94,11 +97,12 @@ class Links {
     options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES },
   ): Promise<Answers[F['kind']] | undefined> {
     this.sweepPauses()
-    const { payload } = frame.kind === 'deliver' ? frame.delivery : frame.request
+    const source = frame.kind === 'deliver' ? frame.delivery : frame.request
+    const { payload } = source
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
-      payload,
+      payload: typeof payload === 'string' ? source : payload,
       payloadBytes,
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
@@ -212,6 +216,7 @@ class Links {
 
   private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line {
     const existing = this.lines.get(target.name)
+    const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
     const line = existing ?? {
       target,
       queue: new Map(),
@@ -223,14 +228,18 @@ class Links {
       windowBytes: 0,
       settledBytes: 0,
       carrier: { kind: 'closed' },
-      lastSentAt: 0,
+      lastSentAt: -Infinity,
+      sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
     }
     const { slot } = entry
     if (!this.pressure.canEnqueue(entry)) {
       entry.answer.resolve(undefined)
       return line
     }
-    if (existing === undefined) this.lines.set(target.name, line)
+    if (existing === undefined) {
+      this.lastSends.delete(target.name)
+      this.lines.set(target.name, line)
+    }
     if (slot === undefined) {
       // Reliable frames mark an order boundary for subsequent lossy frames.
       line.slots.clear()
@@ -254,6 +263,7 @@ class Links {
 
   close(): void {
     for (const line of this.lines.values()) this.fail(line, new Error('Cloudflare links closed'))
+    this.lastSends.clear()
     this.pressure.close()
   }
 
@@ -281,7 +291,6 @@ class Links {
           const peer = this.peer(line.target)
           if (entry.opens) {
             line.carrier = { kind: 'open', end: peer.telefuncLink() }
-            this.checkIdle(line)
           } else {
             line.carrier = { kind: 'unary', peer }
           }
@@ -289,6 +298,7 @@ class Links {
         line.inFlight++
         if (cap === undefined) line.windowBytes += entry.bytes
         else line.settledBytes += entry.bytes
+        if (line.lastSentAt !== -Infinity) line.sparse = false
         line.lastSentAt = Date.now()
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
@@ -300,6 +310,7 @@ class Links {
       this.lines.delete(line.target.name)
     }
     this.pressure.afterPump(line)
+    this.checkIdle(line)
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -399,23 +410,28 @@ class Links {
     else line.carrier = { kind: 'draining' }
   }
 
-  private checkIdle(line: Line, delay = IDLE_MS): void {
-    const done = createDeferred()
-    const timer = setTimeout(() => {
-      done.resolve()
-      if (line.carrier.kind !== 'open') return
-      const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
-      if (remaining > 0) {
-        this.checkIdle(line, remaining)
-        return
-      }
-      if (line.inFlight > 0 || line.queue.size > 0) {
-        this.checkIdle(line)
-        return
-      }
+  private checkIdle(line: Line): void {
+    if (line.carrier.kind !== 'open') return
+    const settled = line.inFlight === 0 && line.queue.size === 0
+    if (line.idle !== undefined && !(line.sparse && settled)) return
+    const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
+    if (settled && (line.sparse || remaining <= 0)) {
+      const oldest = this.lastSends.keys().next().value
+      if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
+      this.lastSends.set(line.target.name, line.lastSentAt)
       this.lines.delete(line.target.name)
       this.dispose(line, line.carrier.end)
-    }, delay)
+      return
+    }
+    const done = createDeferred()
+    const timer = setTimeout(
+      () => {
+        line.idle = undefined
+        done.resolve()
+        this.checkIdle(line)
+      },
+      remaining > 0 ? remaining : IDLE_MS,
+    )
     line.idle = { timer, done }
     this.track(done.promise)
   }

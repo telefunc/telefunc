@@ -566,6 +566,33 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     }).toEqual({ leases: 0, holders: 0, alarm: null })
   })
 
+  it('schedules a future sweep for a live lease without refreshing the holder on renewal', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const start = Date.now()
+    const { storage } = sqliteStorage()
+    const scheduled = vi.spyOn(storage, 'setAlarm')
+    const authority = new CloudflareBroadcastAuthorityState({ storage })
+    const member = 'telefunc-shard-weur-0'
+    const grant = await authority.grant(member)
+    const route: BroadcastLeaseRequest = { key: 'live', kind: 'text', member, lease: 'live-lease' }
+    await authority.hold({ ...route, bucket: 'weur', order: { grant, seq: 1 } })
+    scheduled.mockClear()
+    for (const elapsed of [30_000, 60_000, 90_000]) {
+      vi.setSystemTime(start + elapsed)
+      expect(authority.renew(route)).toBe('renewed')
+    }
+    expect(scheduled).not.toHaveBeenCalled()
+    expect(storage.sql.exec('SELECT active_at FROM telefunc_lease_holder WHERE holder = ?', member).one()).toEqual({
+      active_at: start,
+    })
+
+    await storage.deleteAlarm()
+    await authority.alarm()
+    expect(scheduled.mock.calls).toEqual([[start + 3_600_000]])
+    expect(await authority.release({ ...route, order: { grant, seq: 2 } })).toBe('removed')
+  })
+
   // A Cloudflare alarm can run late: it is retried with backoff when it throws.
   for (const granted of [false, true]) {
     it(`a key's authority refuses a write under the grant of a member Durable Object that has held nothing for 90 s, while its alarm hasn't run${granted ? ', after another member asked for a grant' : ''}`, async () => {

@@ -55,7 +55,7 @@ async function exerciseRoom() {
     const mode = 'room'
     await request('room')
     await request('receiver', { mode, id: 'room-receiver', bucket: 'weur' })
-    assert.deepEqual(await request('lease-expiry', { mode }), [1, 0])
+    assert.deepEqual(await request('lease-expiry', { mode }), ['renewed', 'lapsed'])
     assert.deepEqual(await request('released-route'), [0, 1])
     assert.equal(await request('release-retries'), 1)
     const alarm = await request('join-for-alarm', { id: 'handoff' })
@@ -117,9 +117,19 @@ async function exerciseSharedRoomRelay() {
     assert.equal((await commit('relay-b', 3, MiB / 2)).seq, 1)
     const delivered = await waitFor(
       () => request('receiver-stats', { mode, id }),
-      (frames) => frames.includes(3),
+      (frames) => frames.length >= 3,
     )
-    assert.deepEqual(delivered, [1, 2, 3])
+    assert.deepEqual(
+      delivered.filter(([room]) => room === 'relay-a'),
+      [
+        ['relay-a', 1],
+        ['relay-a', 2],
+      ],
+    )
+    assert.deepEqual(
+      delivered.filter(([room]) => room === 'relay-b'),
+      [['relay-b', 3]],
+    )
     assert.equal((await request('counters')).forwards, 3)
     console.log(JSON.stringify({ mode, delivered }))
   })
@@ -162,17 +172,26 @@ async function exerciseFanout() {
       const publishers = crossRegion ? ['publisher', 'publisher-second'] : ['publisher']
       const pending = Promise.all(publishers.map((id) => request('regression', { id, mode })))
       void pending.catch(() => {})
-      await waitFor(() => request('stalled', { id: 'slow' }), Boolean)
-      const duringStall = await waitFor(
-        () => Promise.all(healthy.map(received)),
-        (results) => results.every((frames) => frames.length >= (duringPause ?? count)),
-        120,
-      )
-      if (room || lossy) checkSequence((await pending).flat(), count)
-      if (!crossRegion) assert(await request('stalled', { id: 'slow' }), mode + ': slow member finished early')
+      let duringStall
+      try {
+        await waitFor(() => request('stalled', { id: 'slow' }), Boolean)
+        duringStall = await waitFor(
+          () => Promise.all(healthy.map(received)),
+          (results) => results.every((frames) => frames.length >= (duringPause ?? count)),
+          120,
+        )
+        if (room || lossy) checkSequence((await pending).flat(), count)
+        if (!crossRegion) assert(await request('stalled', { id: 'slow' }), mode + ': slow member finished early')
+        if (mode === 'direct-reliable') {
+          assert.equal(await request('direct-receipt-settled'), false)
+        }
+      } finally {
+        if (mode === 'direct-reliable') await request('release-delivery')
+      }
       const answers = (await pending).flat()
       const losses = answers.filter((answer) => typeof answer === 'object')
       if (recovers) checkSequence(answers, count)
+      if (mode === 'direct-reliable') assert.equal(await request('direct-receipt-settled'), true)
       const expectedSlow = room ? 1 : count - losses.length
       const slowReceived = await waitFor(
         () => received('slow'),
@@ -232,12 +251,16 @@ async function exerciseStalledHops() {
     await request('receiver', { ...sibling, bucket: 'weur' })
     const stalled = request('regression', { mode })
     void stalled.catch(() => {})
-    await waitFor(
-      () => request('held-calls'),
-      ({ authority }) => authority === 74,
-    )
-    checkReceipts(await request('regression', { mode: sibling.mode }), 5)
-    checkSequence(await request('receiver-stats', sibling), 5)
+    try {
+      await waitFor(
+        () => request('held-calls'),
+        ({ authority }) => authority === 74,
+      )
+      checkReceipts(await request('regression', { mode: sibling.mode }), 5)
+      checkSequence(await request('receiver-stats', sibling), 5)
+    } finally {
+      await request('release-authority')
+    }
     const answers = await stalled
     const { authority } = await request('held-calls')
     assert.equal(authority, 74)

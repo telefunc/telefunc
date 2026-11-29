@@ -224,18 +224,18 @@ function deliveryLinks() {
     async telefuncDurableObjectCall() {},
   }))
   onTestFinished(() => links.close())
+  function sendDelivery(name: string, delivery: Extract<Frame, { kind: 'deliver' }>['delivery'], slot?: string) {
+    return links.send({ name }, { kind: 'deliver', delivery }, { slot })
+  }
   return {
+    sendDelivery,
     opened,
     disposed,
     call(name: string, bytes: number) {
       return links.call({ name }, async () => (bytes === 16 ? first.promise : 0), { bytes, opensLink: true })
     },
     send(name: string, seq: number, payload: string | Uint8Array, slot?: string) {
-      return links.send(
-        { name },
-        { kind: 'deliver', delivery: { routes: [], payload, info: { seq, timestamp: 0 } } },
-        { slot },
-      )
+      return sendDelivery(name, { routes: [], payload, info: { seq, timestamp: 0 } }, slot)
     },
     received,
     hold() {
@@ -534,17 +534,18 @@ describe('the outgoing Cloudflare link queue', () => {
   it.each(['binary', 'text'])('charges a shared %s payload to both budgets when a line changes class', async (kind) => {
     const wire = deliveryLinks()
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(17 * MiB)
+    const delivery = { routes: [], payload, info: { seq: 2, timestamp: 0 } }
     const names = ['large', 'mixed', 'ordinary']
     const first = names.map((name) => wire.send(name, 1, tiny))
-    const large = wire.send('large', 2, payload)
-    const mixed = Promise.allSettled([wire.send('mixed', 2, payload), wire.send('mixed', 3, tiny)])
+    const large = wire.sendDelivery('large', delivery)
+    const mixed = Promise.allSettled([wire.sendDelivery('mixed', delivery), wire.send('mixed', 3, tiny)])
     expect(wire.disposed).toEqual([])
     const ordinary = wire.send('ordinary', 2, new Uint8Array(15 * MiB))
     // The mixed line's frame now counts toward the 32 MiB ordinary hard cap.
     expect(wire.disposed).toEqual(['mixed'])
     const nextLarge = Promise.allSettled([
       wire.send('ordinary-large', 1, tiny),
-      wire.send('ordinary-large', 2, payload),
+      wire.sendDelivery('ordinary-large', delivery),
     ])
     wire.release()
     await expect(Promise.all([...first, large, ordinary])).resolves.toEqual(Array(5).fill(0))
@@ -864,19 +865,16 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual(slot === undefined ? ['slow'] : [])
   })
 
-  it('sheds unique binary frames ahead of a repeated reliable string', async () => {
+  it('charges separate reliable publishes of identical text to the queue budget', async () => {
     const wire = deliveryLinks()
-    void wire.send('text', 1, tiny)
-    void wire.send('binary', 1, tiny)
+    const first = wire.send('text', 1, new Uint8Array(MiB))
     const payload = 'x'.repeat(MiB / 2)
-    const text = Promise.allSettled(Array.from({ length: 70 }, (_, i) => wire.send('text', i + 2, payload)))
-    const binary = Promise.allSettled(
-      [16, 15.75].map((size, i) => wire.send('binary', i + 2, new Uint8Array(size * MiB))),
-    )
-    expect(wire.disposed).toEqual(['binary'])
+    const text = Promise.allSettled(Array.from({ length: 64 }, (_, i) => wire.send('text', i + 2, payload)))
+    expect(wire.disposed).toEqual(['text'])
     wire.release()
-    expect(await text).toEqual(Array(70).fill({ status: 'fulfilled', value: 0 }))
-    expect((await binary).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    await first
+    expect((await text).map(({ status }) => status)).toEqual(Array(64).fill('rejected'))
+    expect(wire.received).toEqual([['text', 1]])
   })
 
   it('sheds stalled links sharing 30 MiB ahead of a 5 MiB reliable peer', async () => {

@@ -149,7 +149,8 @@ type CommitKept = 'delivered' | 'stored'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the write, by the authority's
  *  clock (at once where it is negative): a read then lists it among `lapsed`, and a commit that requires it as a
- *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. */
+ *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. Writing a live lapsing cell
+ *  again with the same bytes renews it. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key past `of` and, where that cell
@@ -168,7 +169,8 @@ function cellSelection(sel: CellSelector): CellSelection {
 }
 
 /** The cells found, each with its version, and the authority time of the read; or the incarnation is no longer the
- *  head's. A write gives each cell it writes a version that cell never had in its incarnation. */
+ *  head's. A write gives each cell it writes a version that cell never had in its incarnation. A write that leaves a
+ *  live lapsing cell's bytes and lapse length as they are only moves its lapse, and may keep its version. */
 type CellsRead =
   | {
       kind: 'read'

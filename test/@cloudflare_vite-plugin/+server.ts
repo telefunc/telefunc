@@ -5,7 +5,11 @@ import { Telefunc } from 'telefunc/cloudflare'
 import { RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
-import { LAPSED_PRESENCE_REFUSED_FOR_MS, lapsedPresences } from './pages/lapsed-presence/presenceRecords'
+import {
+  LAPSED_PRESENCE_REFUSED_FOR_MS,
+  LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
+  lapsedPresences,
+} from './pages/lapsed-presence/presenceRecords'
 import { present, textAt } from '../checked'
 
 const tf = new Telefunc({
@@ -91,8 +95,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
       const { key, lease } = request
       const first = lapsedPresences.get(key)
-      if (first === undefined) lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
-      else if (first.lease === lease) first.rerecorded = true
+      if (first === undefined) {
+        lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
+        // Keep this authority resident so the test measures lapse and recovery in the same run.
+        this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS)))
+      } else if (first.lease === lease) first.rerecorded = true
       return held
     }
     if (method === 'telefuncBroadcastRenew') {
