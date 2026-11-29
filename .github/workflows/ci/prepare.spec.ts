@@ -122,7 +122,7 @@ describe('prepare()', () => {
                   "job": "Vite",
                 },
               },
-              "testFilePath": "test/standaloner_without-vike/test-preview.test.ts",
+              "testFilePath": "test/standaloner_without-vike/test-dev.test.ts",
             },
             {
               "localConfig": {
@@ -130,7 +130,7 @@ describe('prepare()', () => {
                   "job": "Vite",
                 },
               },
-              "testFilePath": "test/standaloner_without-vike/test-dev.test.ts",
+              "testFilePath": "test/standaloner_without-vike/test-preview.test.ts",
             },
           ],
           "splitFiles": false,

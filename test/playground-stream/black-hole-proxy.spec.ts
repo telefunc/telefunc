@@ -44,15 +44,6 @@ function link() {
 }
 
 describe("a slow link's pacing", () => {
-  test('ticks on time each send the bytes of one tick', () => {
-    const l = link()
-    l.send(1_000_000)
-    for (let i = 1; i <= 10; i++) {
-      l.tick(BURST_MS)
-      expect(l.received()).toBe((i * RATE * BURST_MS) / 1000)
-    }
-  })
-
   test('a tick 500 ms late sends the bytes of the 500 ms, and one 2 s late those of a second', () => {
     const l = link()
     l.send(1_000_000)

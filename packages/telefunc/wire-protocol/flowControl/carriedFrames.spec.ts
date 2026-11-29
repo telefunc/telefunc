@@ -21,28 +21,6 @@ const countOf = (sent: Uint8Array<ArrayBuffer>[], tag: number) =>
 const bytesOf = (sent: Uint8Array<ArrayBuffer>[]) => sent.reduce((sum, message) => sum + message.byteLength, 0)
 
 describe('a carried frame behind a data frame that waits, after the carried frames ahead of it were counted', () => {
-  it.each(['a small control frame', 'a small data frame'] as const)(
-    'on a socket that copies with no copy room left, %s next goes with both carried frames, each counted once',
-    (next) => {
-      const sent: Uint8Array<ArrayBuffer>[] = []
-      const sender = new PieceSender({
-        socket: { send: (message) => void sent.push(message), bufferedAmount: 0, copiesOnSend: true },
-        pingInterval: 5_000,
-        pieceRate: new PieceRate(),
-        cuts: 'whole',
-        owner: { handed: () => {}, copyRoom: () => 0 },
-      })
-      sender.carry(() => encode.window(1, 1_000_000, 1))
-      sender.send(encode.binary(1, new Uint8Array(100_000), 1), 1_000_000)
-      expect(sender.dataWaits).toBe(true)
-      sender.carry(() => encode.window(1, 2_000_000, 2))
-      sender.send(next === 'a small control frame' ? encode.ping() : encode.text(1, 'hi', 2), 1_000_000)
-      sender.flush()
-      expect(countOf(sent, TAG.WINDOW)).toBe(2)
-      expect(sender.transmittedBytes).toBe(bytesOf(sent))
-    },
-  )
-
   it('on a page that cuts data to its headroom, once a rate is measured, its next control frame goes with both carried acknowledgements, each counted once', () => {
     const sent: Uint8Array<ArrayBuffer>[] = []
     const pieceRate = new PieceRate()

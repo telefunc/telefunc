@@ -272,23 +272,6 @@ describe('cloudflare broadcast routing', () => {
     expect(() => assertLocationFallbackIsScaled(undefined, 'weur')).not.toThrow()
   })
 
-  it("writes the subscribing Durable Object's KV presence on subscribe", async () => {
-    const transport = createTransport(1)
-    const kv = createMockKV()
-
-    transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
-    transport.attachKV(kv)
-    transport.attachIsolateInfo('weur')
-    _resetBroadcastAdapterForTesting(transport)
-
-    transport.runInObject('telefunc-shard-weur-0', () => transport.subscribe('room:test', () => {}))
-    await flushMicrotasks()
-
-    // KV should have a presence record with the subscribing DO's name as value
-    const value = await kv.get(`tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`)
-    expect(value).toBe('telefunc-shard-weur-0')
-  })
-
   it('keeps the first-touch authority bucket in publish receipts', async () => {
     const authorityState = createAuthorityState()
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })

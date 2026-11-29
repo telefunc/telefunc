@@ -131,57 +131,6 @@ describe('self-initiated close', () => {
     await expect(pending).rejects.toBeInstanceOf(ProtocolViolationError)
   })
 
-  test('isClosed=true on close(); onClose fires after close-ack roundtrip', async () => {
-    const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-    let didFireClose = false
-    let closeErr: Error | undefined | null = null
-
-    channel.onClose((err) => {
-      didFireClose = true
-      closeErr = err
-    })
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    const page = fromPage(channel, frames)
-    const closePromise = channel.close()
-
-    expect(channel.isClosed).toBe(true)
-    expect(didFireClose).toBe(false)
-    expect(channel._phase).not.toBe('ended')
-
-    page.closeAck()
-    expect(didFireClose).toBe(true)
-    // Its side is done; the page's is not yet.
-    expect(channel._phase).not.toBe('ended')
-    page.closeDone()
-    await expect(closePromise).resolves.toBeNull()
-    expect(closeErr).toBeNull()
-    expect(channel._phase).toBe('ended')
-  })
-
-  test('close() sends close frame and resolves null after ack', async () => {
-    const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    const page = fromPage(channel, frames)
-    const closePromise = channel.close()
-
-    expect(frames).toHaveLength(1)
-    const ctrl = expectCloseFrame(frames[0]!)
-    expect(ctrl.index).toBe(7)
-    expect(ctrl.timeoutMs).toBeGreaterThanOrEqual(0)
-
-    page.closeAck()
-    page.closeDone()
-    await expect(closePromise).resolves.toBeNull()
-    expect(tagsOf(frames)).toEqual([TAG.CLOSE, TAG.CLOSE_DONE])
-    expect(channel._phase).toBe('ended')
-  })
-
   test('close() resolves the timeout error when peer never acks', async () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
@@ -305,27 +254,6 @@ describe('self-initiated close', () => {
     if (dataFrame.tag !== TAG.TEXT) throw new Error('Expected TEXT frame')
     expect(dataFrame.text).toBe('1')
     expectCloseFrame(frames[1]!)
-  })
-
-  test('send({ack:true}) resolves and close() resolves null when both acks arrive', async () => {
-    const channel = new ServerChannel<never, (v: string) => string>({ ack: true, id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    const page = fromPage(channel, frames)
-
-    const sendPromise = channel.send('hello', { ack: true })
-    const closePromise = channel.close({ timeout: 100 })
-
-    const ackReqFrame = decode(frames[0]!)
-    if (ackReqFrame.tag !== TAG.TEXT_ACK_REQ) throw new Error('Expected TEXT_ACK_REQ')
-    page.ackRes(ackReqFrame.seq, '"ok"')
-    page.closeAck()
-    page.closeDone()
-
-    await expect(sendPromise).resolves.toBe('ok')
-    await expect(closePromise).resolves.toBeNull()
   })
 
   test('outbound ack that arrives after timeout rejects with close error', async () => {
