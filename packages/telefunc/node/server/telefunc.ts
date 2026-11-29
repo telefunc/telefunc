@@ -200,7 +200,7 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     )
   }
   assertUsage(
-    !('context' in httpRequest) || hasProp(httpRequest, 'context', 'object'),
+    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
   const allowedKeys = hasRequest

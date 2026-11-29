@@ -25,6 +25,7 @@ import type {
 } from '../../broadcast/broadcastAdapter.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
+import { hasProp } from '../../../utils/hasProp.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { channelMemory, MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
@@ -119,7 +120,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private readonly callWaits = new Set<() => void>()
 
   static isServerBroadcast(value: unknown): value is ServerBroadcast {
-    return value !== null && typeof value === 'object' && SERVER_BROADCAST_BRAND in value
+    return hasProp(value, SERVER_BROADCAST_BRAND)
   }
 
   // Channel methods that don't apply to broadcast: throw at runtime.

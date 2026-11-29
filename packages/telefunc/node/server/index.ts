@@ -43,11 +43,12 @@ export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/de
 export { __applyReturnShields, __applyArgumentShields } from './shield.js'
 
 import { assertUsage } from '../../utils/assert.js'
+import { hasProp } from '../../utils/hasProp.js'
 
 assertServerSide()
 
 function assertServerSide() {
-  const isBrowser = typeof window !== 'undefined' && 'innerHTML' in (window?.document?.body || {})
+  const isBrowser = typeof window !== 'undefined' && hasProp(window.document?.body, 'innerHTML')
   assertUsage(
     !isBrowser,
     [

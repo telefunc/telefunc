@@ -5,6 +5,7 @@ export { isBlobDownload }
 
 import { LazyBlob, LazyFile } from '../../LazyFile.js'
 import type { StreamSource, FileDownloadMetadata, BlobDownloadMetadata, DownloadProgress } from '../../types.js'
+import { isObject } from '../../../../utils/isObject.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 
@@ -12,19 +13,11 @@ const FILE_DOWNLOAD_BRAND = Symbol.for('telefunc.client.FileDownload')
 const BLOB_DOWNLOAD_BRAND = Symbol.for('telefunc.client.BlobDownload')
 
 function isFileDownload(value: unknown): value is FileDownload {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { [FILE_DOWNLOAD_BRAND]?: true })[FILE_DOWNLOAD_BRAND] === true
-  )
+  return isObject(value) && value[FILE_DOWNLOAD_BRAND] === true
 }
 
 function isBlobDownload(value: unknown): value is BlobDownload {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { [BLOB_DOWNLOAD_BRAND]?: true })[BLOB_DOWNLOAD_BRAND] === true
-  )
+  return isObject(value) && value[BLOB_DOWNLOAD_BRAND] === true
 }
 
 /** File-shaped streaming download. Inherits Blob/File methods (`stream`/`arrayBuffer`/

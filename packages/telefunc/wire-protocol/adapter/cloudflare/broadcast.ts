@@ -4,6 +4,7 @@ export type { BroadcastDeliverRequest, BroadcastPublishRequest, TelefuncBroadcas
 
 import { PUBLISH_HOLD_BYTES } from '../../constants.js'
 import { KNOWN_BROADCAST_BUCKETS, getBucketCoordinatorScale, getDeterministicKeyBucketIndex } from './routing.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { Fifo } from '../../../utils/Fifo.js'
@@ -202,15 +203,13 @@ class CloudflareBroadcastAuthorityState {
 
   async runInAuthorityChain<T>(fn: () => Promise<T>): Promise<T> {
     const previous = this.authorityPublishChain
-    let release!: () => void
-    this.authorityPublishChain = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const { promise, resolve } = createDeferred()
+    this.authorityPublishChain = promise
     await previous
     try {
       return await fn()
     } finally {
-      release()
+      resolve()
     }
   }
 
