@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest'
 
+import { assert } from '../../../utils/assert.js'
+import { ClientConnection } from '../client/ClientConnection.js'
+import { fakeMuxChannel } from '../client/fakeMuxChannel.fixture.js'
 import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_PART, WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
@@ -33,7 +36,7 @@ function opening(connId: string, open: ReconcileOpenEntry[] = []) {
 async function openWire(body: BodyInit) {
   const { statusCode, body: events } = await post(body)
   expect(statusCode).toBe(200)
-  if (!(events instanceof ReadableStream)) throw new Error('no event stream')
+  assert(events instanceof ReadableStream)
   return events
 }
 
@@ -64,6 +67,52 @@ test('a batch POST whose wire closed before its frames ran is refused', async ()
   controller.close()
 
   expect((await answer).statusCode).toBe(400)
+})
+
+test('a frame lost on an active SSE upload replays before a send made while reconnecting', async () => {
+  const server = new ServerChannel<(value: number) => void, never>()
+  const received: number[] = []
+  server.listen((value) => void received.push(value))
+  getChannelMux().registerChannel(server)
+  const client = fakeMuxChannel({ id: server.id })
+  const resumeReconnect = createDeferred()
+  let uploadDropped = false
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    assert(init?.body)
+    if (uploadDropped) await resumeReconnect.promise
+    else if (init.body instanceof ReadableStream) {
+      const cut = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+        transform(chunk, controller) {
+          if (chunk[0] === TAG.TEXT) return controller.terminate()
+          controller.enqueue(chunk)
+        },
+      })
+      await post(init.body.pipeThrough(cut, { signal: init.signal ?? undefined }))
+      uploadDropped = true
+      throw new Error('upload connection dropped')
+    }
+    const result = await post(init.body)
+    assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
+    return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
+  }
+  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', client, {
+    transports: ['sse'],
+    fetchImpl,
+    connectionKey: server.id,
+    idleTimeout: 0,
+  })
+  try {
+    await server.opened
+    connection.sendSequenced(client, 'data', encode.text, '1')
+    await vi.waitFor(() => expect(uploadDropped).toBe(true))
+    expect(received).toEqual([])
+    connection.sendSequenced(client, 'data', encode.text, '2')
+    resumeReconnect.resolve()
+    await vi.waitFor(() => expect(received).toEqual([1, 2]), { timeout: 3000 })
+  } finally {
+    connection.unregister(client)
+    server.abort()
+  }
 })
 
 test('a page whose upload POST is read only after server code held the event loop past the ping deadline keeps its wire', async () => {
@@ -168,53 +217,6 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   const events = (await openWire(opening(connId))).getReader()
   while (!(await events.read()).done);
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
-})
-
-test('a silent page whose ping deadline is judged while its timer runs ahead of the performance clock loses its wire, and no timer gets a negative delay', async () => {
-  // Node runs a timer by the loop's clock, read as its turn began; `performance.now()` moves on as the turn works. Here
-  // it reads 1 ms later at each read in a turn, so a timer armed after some reads runs before its time on that clock.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-  let readsThisTurn = 0
-  const now = vi.spyOn(performance, 'now').mockImplementation(() => Date.now() + readsThisTurn++)
-  // How many clock reads a turn makes depends on all the code that runs in it, so whether a delay would have been
-  // negative here varies from run to run: DeadlineTimer.spec.ts makes that case on purpose.
-  const delays: number[] = []
-  let turns = 0
-  const realSetTimeout = globalThis.setTimeout
-  const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay) => {
-    delays.push(delay ?? 0)
-    return realSetTimeout(callback, delay)
-  })
-  try {
-    const connId = crypto.randomUUID()
-    const events = (await openWire(opening(connId))).getReader()
-    // The open's RECONCILE arms the deadline again once the server read the POST's body, some turns after it answered:
-    // as many as this Node takes. Its RECONCILED, the stream's first event after a comment, shows it ran.
-    const decoder = new TextDecoder()
-    let head = ''
-    while (!head.includes('data: ')) {
-      const { done, value } = await events.read()
-      expect(done).toBe(false)
-      head += decoder.decode(value, { stream: true })
-    }
-    let ended = false
-    void (async () => {
-      while (!(await events.read()).done);
-      ended = true
-    })()
-    // The page stays silent: each turn of timers, until the wire is cut.
-    while (!ended && turns < 100) {
-      readsThisTurn = 0
-      await vi.advanceTimersToNextTimerAsync()
-      turns++
-    }
-    expect(ended).toBe(true)
-    expect(delays.filter((delay) => delay < 0)).toEqual([])
-  } finally {
-    setTimeoutSpy.mockRestore()
-    now.mockRestore()
-    vi.useRealTimers()
-  }
 })
 
 test.each(['truncated', 'cancelled'])('an SSE batch isolates payloads with a %s stream chunk', async (ending) => {

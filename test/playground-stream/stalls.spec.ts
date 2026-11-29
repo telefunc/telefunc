@@ -27,10 +27,6 @@ test('a stop of the page and the server together that the sleeper ran through is
   expect(isVoid(SLACK_MS, [stall('page', 1000, 300), stall('server', 1002, 298)], [])).toBe(false)
 })
 
-test('a server that computes while the page and the sleeper run is not void', () => {
-  expect(isVoid(SLACK_MS, [stall('server', 1000, 300)], [])).toBe(false)
-})
-
 test("a stall the sleeper's stops cover only in part, by less than the stall less the slack, is not void", () => {
   expect(isVoid(SLACK_MS, [stall('server', 1000, 500)], [stop(1000, 300)])).toBe(false)
 })

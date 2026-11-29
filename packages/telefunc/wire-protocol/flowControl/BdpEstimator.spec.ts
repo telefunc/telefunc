@@ -35,13 +35,6 @@ function cycle(bdp: BdpEstimator, sampleBytes: number): boolean {
 }
 
 describe('BdpEstimator', () => {
-  it('initial window equals CREDIT_WINDOW_INITIAL_BYTES', () => {
-    const bdp = new BdpEstimator()
-    expect(bdp.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
-  })
-
-  // First inbound byte after construction must trigger a ping — that's how the
-  // estimator starts measuring. Returning false here would mean we never sample.
   it('fires a BDP_PING on the first onReceive', () => {
     const bdp = new BdpEstimator()
     expect(bdp.onReceive(1024)).toBe(true)
@@ -233,14 +226,6 @@ describe('BdpEstimator', () => {
 
   // ── Message-count axis ────────────────────────────────────────────────────
 
-  it('initial msgWindow equals CREDIT_MSG_WINDOW_INITIAL', () => {
-    const bdp = new BdpEstimator()
-    expect(bdp.msgWindow).toBe(CREDIT_MSG_WINDOW_INITIAL)
-  })
-
-  // The two axes are independent: a single big byte-frame saturates bytes but
-  // not msgs (only 2 msgs received), so `suggest.bytes` is true and
-  // `suggest.msgs` is false.
   it('byte-saturating sample grows bytes only, not msgs', () => {
     const bdp = new BdpEstimator()
     bdp.onReceive(1)

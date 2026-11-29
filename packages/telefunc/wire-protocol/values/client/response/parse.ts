@@ -1,6 +1,7 @@
 export { parseResponse }
 
 import { assert } from '../../../../utils/assert.js'
+import { hasProp } from '../../../../utils/hasProp.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
@@ -110,7 +111,7 @@ async function reviveResponse(
   const closeHandlers = new WeakMap<object, () => void>()
 
   const throwStreamError = (errorPayload: Record<string, unknown>): never => {
-    if (errorPayload.type === STREAMING_ERROR_TYPE.ABORT && 'abortValue' in errorPayload) {
+    if (errorPayload.type === STREAMING_ERROR_TYPE.ABORT && hasProp(errorPayload, 'abortValue')) {
       throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, errorPayload.abortValue)
     }
     throwBugError()

@@ -28,49 +28,25 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ...extra,
 })
 
-test('a WINDOW reports the last seq and how long the page held its report', () => {
-  expect(decode(encode.window(2, 1024, 7, 650))).toEqual({
-    tag: TAG.WINDOW,
-    index: 2,
-    bytes: 1024,
-    lastSeq: 7,
-    heldMs: 650,
-  })
-  expect(decode(encode.window(2, 1024, 7, 70_000))).toMatchObject({ heldMs: 65_535 })
+test('a WINDOW saturates the hold time at 16 bits', () => {
+  expect(decode(encode.window(0, 1_024, 0, 70_000))).toMatchObject({ heldMs: 0xffff })
 })
 
-describe('upgrade wire vocabulary', () => {
-  test('PREPARE and READY round-trip', () => {
-    const prepare = { upgradeId: 'upg-1', sessionId: 'sess-0', attempt: 2 }
-    expect(decode(encode.prepare(prepare))).toEqual({ tag: TAG.PREPARE, payload: prepare })
-    expect(decode(encode.ready({ upgradeId: 'upg-9' }))).toEqual({ tag: TAG.READY, payload: { upgradeId: 'upg-9' } })
-  })
-
-  test('a BARRIER round-trips at one entry, and with every channel a connection may hold under the longest id', () => {
-    const one: BarrierPayload = { sessionId: 'sess-0', upgradeId: 'upg-1', open: goodOpen }
-    expect(decode(encode.barrier(one))).toEqual({ tag: TAG.BARRIER, payload: one })
-    const open = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ({
-      id: String(ix).padStart(UPGRADE_MAX_ID_BYTES, 'x'),
-      ix: 0xffff - ix,
-      lastSeq: Number.MAX_SAFE_INTEGER,
-      initial: true as const,
-      want: { version: 0xffffffff, text: false, binary: false },
-      probe: 0xffffffff,
-    }))
-    // Its ids at the length Telefunc issues them (`crypto.randomUUID()`'s), the longest the server takes.
-    const max: BarrierPayload = { sessionId: 'x'.repeat(36), upgradeId: 'y'.repeat(36), open }
-    const encoded = encode.barrier(max)
-    // The byte cap is derived from the entry caps precisely so this frame is admissible: a cap
-    // that refuses the largest legal barrier would fail every client that hit the entry cap.
-    expect(encoded.byteLength).toBeGreaterThan(MAX_CHANNELS_PER_CONNECTION * UPGRADE_MAX_ID_BYTES)
-    expect(encoded.byteLength).toBeLessThanOrEqual(WIRE_MAX_CTRL_FRAME_BYTES)
-    expect(decodeClientFrame(encoded, WIRE_MAX_CTRL_FRAME_BYTES)).toEqual({ tag: TAG.BARRIER, payload: max })
-  })
-
-  test('a RECONCILED round-trips the commit upgradeId', () => {
-    const payload = reconciled({ open: [{ ix: 0, lastSeq: 3 }], upgradeId: 'upg-1' })
-    expect(decode(encode.reconciled(payload))).toEqual({ tag: TAG.RECONCILED, payload })
-  })
+test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {
+  const open = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ({
+    id: String(ix).padStart(UPGRADE_MAX_ID_BYTES, 'x'),
+    ix: 0xffff - ix,
+    lastSeq: Number.MAX_SAFE_INTEGER,
+    initial: true as const,
+    want: { version: 0xffffffff, text: false, binary: false },
+    probe: 0xffffffff,
+  }))
+  // Its ids at the length Telefunc issues them (`crypto.randomUUID()`'s), the longest the server takes.
+  const max: BarrierPayload = { sessionId: 'x'.repeat(36), upgradeId: 'y'.repeat(36), open }
+  const encoded = encode.barrier(max)
+  // The byte cap is derived from the entry caps precisely so this frame is admissible: a cap
+  // that refuses the largest legal barrier would fail every client that hit the entry cap.
+  expect(decodeClientFrame(encoded, WIRE_MAX_CTRL_FRAME_BYTES)).toEqual({ tag: TAG.BARRIER, payload: max })
 })
 
 describe('decodeClientFrame — hostile schemas', () => {

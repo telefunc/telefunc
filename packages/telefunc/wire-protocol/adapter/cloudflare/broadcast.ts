@@ -4,6 +4,7 @@ export type { BroadcastDeliverRequest, BroadcastPublishRequest, TelefuncBroadcas
 
 import { PUBLISH_HOLD_BYTES } from '../../constants.js'
 import { KNOWN_BROADCAST_BUCKETS, getBucketCoordinatorScale, getDeterministicKeyBucketIndex } from './routing.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { Fifo } from '../../../utils/Fifo.js'
@@ -202,15 +203,13 @@ class CloudflareBroadcastAuthorityState {
 
   async runInAuthorityChain<T>(fn: () => Promise<T>): Promise<T> {
     const previous = this.authorityPublishChain
-    let release!: () => void
-    this.authorityPublishChain = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const { promise, resolve } = createDeferred()
+    this.authorityPublishChain = promise
     await previous
     try {
       return await fn()
     } finally {
-      release()
+      resolve()
     }
   }
 
@@ -349,21 +348,19 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
   ): Promise<void> {
     // Its KV name is formed in the operation too: `encodeURIComponent` throws on a key with a lone surrogate.
     const presence = JSON.stringify([key, owner])
-    const previous = this.presenceOperations.get(presence) ?? Promise.resolve()
-    const done = previous.then(() => operation(this.requireKV(), this.getPresenceKey(key, owner)))
-    const settled = done.then(
-      () => {},
-      () => {},
-    )
-    this.presenceOperations.set(presence, settled)
-    void this.forgetPresenceOperation(presence, settled)
+    const previous = this.presenceOperations.get(presence)
+    const run = async () => {
+      await previous?.catch(() => {})
+      try {
+        await operation(this.requireKV(), this.getPresenceKey(key, owner))
+      } finally {
+        // A later operation may already own this presence's tail.
+        if (this.presenceOperations.get(presence) === done) this.presenceOperations.delete(presence)
+      }
+    }
+    const done = run()
+    this.presenceOperations.set(presence, done)
     return done
-  }
-
-  /** Drops `presence`'s queue once `settled`, its last operation, has settled, unless another one joined it meanwhile. */
-  private async forgetPresenceOperation(presence: string, settled: Promise<void>): Promise<void> {
-    await settled
-    if (this.presenceOperations.get(presence) === settled) this.presenceOperations.delete(presence)
   }
 
   private warnRefusedPresence(key: string, write: Promise<void>): Promise<boolean> {

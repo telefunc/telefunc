@@ -1,6 +1,7 @@
 export { Abort, AbortError, createAbortError }
 
 import { assertUsage } from '../utils/assert.js'
+import { hasProp } from '../utils/hasProp.js'
 import { markErrorClass } from './markErrorClass.js'
 
 const DEFAULT_ABORT_MESSAGE = 'Aborted'
@@ -47,8 +48,8 @@ function createAbortError(abortValue?: unknown, message?: string): AbortError {
 function getAbortMessage(abortValue: unknown): string {
   if (typeof abortValue === 'string') return abortValue
   if (abortValue instanceof Error) return abortValue.message
-  if (typeof abortValue === 'object' && abortValue !== null && 'message' in abortValue) {
-    const { message } = abortValue as { message?: unknown }
+  if (hasProp(abortValue, 'message')) {
+    const { message } = abortValue
     if (typeof message === 'string') return message
   }
   return DEFAULT_ABORT_MESSAGE

@@ -48,8 +48,9 @@ class EventStream implements BufferedWireQueue {
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
 
   constructor({ useNodeStream, onCancel }: EventStreamOptions) {
-    // A Web stream asks from inside `enqueue`: an ask waits, so that no push runs inside another.
-    const onTake = () => queueMicrotask(() => this.handWaiting())
+    // Node yields to the other sockets before encoding queued events. A Web stream may ask from inside `enqueue`.
+    const schedule = useNodeStream ? setImmediate : queueMicrotask
+    const onTake = () => schedule(() => this.handWaiting())
     const onGone = () => {
       this.letGo()
       onCancel()

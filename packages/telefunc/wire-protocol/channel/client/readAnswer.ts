@@ -1,6 +1,7 @@
 export { readAnswer, asksLater, endOfWire, telefuncEndOf }
 export type { HttpAnswer }
 
+import { assert } from '../../../utils/assert.js'
 import { REFUSAL_MEDIA_TYPE, wireEnd } from '../../refusal.js'
 import { refusalCauseOf } from '../endCause.js'
 import type { TransportEnd } from './WireLifecycle.js'
@@ -32,15 +33,11 @@ function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAns
       : response.status === 200 && type?.essence === 'text/event-stream' && response.body !== null
   if (expected) return { tag: 'expected' }
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type)
-  if (response.status === 413) {
-    return { tag: 'tooLarge', answer: describeAnswer(response), retryAfterMs: retryAfterMsOf(response) }
-  }
-  return {
-    tag: 'refused',
-    status: response.status,
-    answer: describeAnswer(response),
-    retryAfterMs: retryAfterMsOf(response),
-  }
+  const { status } = response
+  const answer = describeAnswer(response, status)
+  const retryAfterMs = retryAfterMsOf(response)
+  if (status === 413) return { tag: 'tooLarge', answer, retryAfterMs }
+  return { tag: 'refused', status, answer, retryAfterMs }
 }
 
 /** Why a wire ends whose request Telefunc refused with `answer`, one of its own refusals (`refusal.ts`); undefined for
@@ -110,8 +107,7 @@ function decimalOf(value: string | undefined): number | null {
 
 /** The MIME type a response carries, as Fetch extracts it from its `Content-Type` values
  *  (https://fetch.spec.whatwg.org/#concept-header-extract-mime-type): the last that parses and isn't `*\/*` wins. Null
- *  where none does. Written out, since a page can't ask the platform: Fetch types a body's `blob()` by this extraction,
- *  but Chromium 158 types it with the header as it came. */
+ *  where none does. */
 function mimeTypeOf(response: Response): MimeType | null {
   let type: MimeType | null = null
   for (const value of splitHeaderValue(response.headers.get('content-type') ?? '')) {
@@ -134,7 +130,8 @@ function parseMimeType(value: string): MimeType | null {
   const parameters = new Map<string, string>()
   const parameter = /;[\t\n\r ]*([^;=]*)(?:=(?:"((?:\\[\s\S]?|[^"\\])*)(?:"[^;]*)?|([^;]*)))?/g
   for (const [, rawName, quoted, unquoted] of value.slice(match[0].length).matchAll(parameter)) {
-    const name = rawName!.toLowerCase()
+    assert(rawName !== undefined)
+    const name = rawName.toLowerCase()
     if (!/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) || parameters.has(name)) continue
     if (quoted !== undefined) {
       parameters.set(name, quoted.replace(/\\([\s\S])/g, '$1'))
@@ -169,10 +166,10 @@ function splitHeaderValue(value: string): string[] {
 }
 
 /** A response's status and `Content-Type`, as an error message names them. */
-function describeAnswer(response: Response): string {
+function describeAnswer(response: Response, status: number): string {
   const contentType = response.headers.get('content-type')
   const type = contentType === null ? ' and no Content-Type' : ` ${contentType}`
-  return `${response.status}${type}${response.body ? '' : ' and no body'}`
+  return `${status}${type}${response.body ? '' : ' and no body'}`
 }
 
 /** The wait a `Retry-After` asks for, in seconds or as a date (RFC 9110, section 10.2.3); 0 without one, or where a

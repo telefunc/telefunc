@@ -493,41 +493,23 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
   } else if (prop === 'shield') {
-    assertUsage(
-      typeof val === 'boolean' || (typeof val === 'object' && val !== null),
-      'config.shield should be a boolean or object',
-    )
-    if (typeof val === 'object' && val !== null && 'dev' in val) {
-      assertUsage(typeof (val as { dev: unknown }).dev === 'boolean', 'config.shield.dev should be a boolean')
-    }
-    if (typeof val === 'object' && val !== null && 'prod' in val) {
-      assertUsage(typeof (val as { prod: unknown }).prod === 'boolean', 'config.shield.prod should be a boolean')
-    }
+    assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
+    if (hasProp(val, 'dev')) assertUsage(typeof val.dev === 'boolean', 'config.shield.dev should be a boolean')
+    if (hasProp(val, 'prod')) assertUsage(typeof val.prod === 'boolean', 'config.shield.prod should be a boolean')
     configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
-    assertUsage(typeof val === 'object' && val !== null, 'config.log should be an object')
-    if ('shieldErrors' in val) {
-      const shieldErrors = (val as { shieldErrors: unknown }).shieldErrors
-      if (typeof shieldErrors === 'boolean') {
-        // Boolean is valid
-      } else if (isObject(shieldErrors)) {
-        if ('dev' in shieldErrors) {
-          assertUsage(
-            typeof (shieldErrors as { dev: unknown }).dev === 'boolean',
-            'config.log.shieldErrors.dev should be a boolean',
-          )
-        }
-        if ('prod' in shieldErrors) {
-          assertUsage(
-            typeof (shieldErrors as { prod: unknown }).prod === 'boolean',
-            'config.log.shieldErrors.prod should be a boolean',
-          )
-        }
-      } else {
-        assertUsage(
-          false,
-          'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
-        )
+    assertUsage(isObject(val), 'config.log should be an object')
+    if (hasProp(val, 'shieldErrors')) {
+      const { shieldErrors } = val
+      assertUsage(
+        typeof shieldErrors === 'boolean' || isObject(shieldErrors),
+        'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
+      )
+      if (hasProp(shieldErrors, 'dev')) {
+        assertUsage(typeof shieldErrors.dev === 'boolean', 'config.log.shieldErrors.dev should be a boolean')
+      }
+      if (hasProp(shieldErrors, 'prod')) {
+        assertUsage(typeof shieldErrors.prod === 'boolean', 'config.log.shieldErrors.prod should be a boolean')
       }
     }
     configState.log = val as ConfigUser['log']
@@ -633,16 +615,13 @@ function parseMemorySize(value: unknown): number | null {
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
   for (const [key, value] of Object.entries(val)) {
-    if (key === 'transport') {
-      assertUsage(
-        isObject(value) && typeof (value as any).send === 'function' && typeof (value as any).listen === 'function',
-        'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
-      )
-      configState.broadcast.transport = value as BroadcastTransport
-      installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
-    } else {
-      assertUsage(false, `Unknown config.broadcast.${key}`)
-    }
+    assertUsage(key === 'transport', `Unknown config.broadcast.${key}`)
+    assertUsage(
+      isObject(value) && typeof value.send === 'function' && typeof value.listen === 'function',
+      'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
+    )
+    configState.broadcast.transport = value as BroadcastTransport
+    installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
   }
 }
 

@@ -35,10 +35,9 @@ export default {
 ```jsonc
 // wrangler.jsonc
 {
-  "compatibility_date": "2025-08-15", // or later
+  "compatibility_date": "2026-11-17",
   // nodejs_als (or nodejs_compat): server code that subscribes to a broadcast needs it.
-  // enable_request_signal: a Worker's request.signal aborts when its client disconnects.
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
@@ -161,7 +160,7 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 | Delivery | A publish waits for delivery to the Durable Objects Telefunc found in KV. Those objects forward it to their clients. |
 | Presence lag | A new subscriber may miss publishes from other locations until KV shows its presence record there, which [can take 60 seconds or more](https://developers.cloudflare.com/kv/concepts/how-kv-works/). |
 
-> Durable Objects buffer and replay reliable broadcasts like channel messages. A `lossy` subscriber that falls behind skips to the newest message.
+> Durable Objects buffer and replay reliable broadcasts like channel messages. When a `lossy` subscriber falls behind, Telefunc drops older queued messages to make room for newer ones. The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
 
 
 ## Configuration

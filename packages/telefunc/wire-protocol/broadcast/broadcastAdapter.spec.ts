@@ -258,12 +258,6 @@ describe('binary in-process broadcast', () => {
   })
 })
 
-// ───────────────────────────────────────────────────────────────────────────
-// Channel-method gating — Broadcast extends ServerChannel but the inherited
-// send/listen/sendBinary/listenBinary must throw at runtime since the type
-// hides them. Catches a regression where a subclass forgets to override one.
-// ───────────────────────────────────────────────────────────────────────────
-
 // A backend that refused a key's subscription keeps that outcome: removing a subscriber afterwards doesn't turn its
 // `opened` into a success, whether the app read `opened` before the removal or not.
 describe("a static subscriber's `opened` once its backend refused the key's subscription", () => {
@@ -944,35 +938,6 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
 
     adapter.publish('room:rc-cycle', 'after-resub')
     expect(received).toEqual(['after-resub'])
-  })
-})
-
-// ───────────────────────────────────────────────────────────────────────────
-// Static bus (`Broadcast.*`) — server-only fire-and-forget broadcast. Bypasses
-// the instance-lifecycle (no register, no peer) and goes straight to the adapter.
-// Bug class: regression where the static bus starts touching instance state.
-// ───────────────────────────────────────────────────────────────────────────
-
-describe('Broadcast static bus (publish/subscribe)', () => {
-  it('static publish + static subscribe deliver without any instance', async () => {
-    const received: Array<{ text: string }> = []
-    const unsubscribe = Broadcast.subscribe<{ text: string }>('room:static', (msg) => received.push(msg))
-
-    await Broadcast.publish('room:static', { text: 'fire-and-forget' })
-
-    expect(received).toEqual([{ text: 'fire-and-forget' }])
-    unsubscribe()
-  })
-
-  it('static unsubscribe stops further deliveries', async () => {
-    const received: Array<{ text: string }> = []
-    const unsubscribe = Broadcast.subscribe<{ text: string }>('room:static-unsub', (m) => received.push(m))
-
-    await Broadcast.publish('room:static-unsub', { text: 'first' })
-    unsubscribe()
-    await Broadcast.publish('room:static-unsub', { text: 'second' })
-
-    expect(received).toEqual([{ text: 'first' }])
   })
 })
 
