@@ -3,6 +3,7 @@
 
 import { expect, test, vi } from 'vitest'
 import { config as serverConfig, setAdapterLimits } from '../../node/server/serverConfig.js'
+import { assert } from '../../utils/assert.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import * as server from './server/UploadChain.js'
@@ -19,7 +20,8 @@ import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES, WS_CLOSE_PAGE_LEFT } from 
 
 vi.mock('../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../constants.js')>()),
-  UPLOAD_ROTATE_MESSAGES: 1,
+  UPLOAD_ROTATE_MESSAGES: 2,
+  UPLOAD_MAX_MESSAGES: 2,
 }))
 
 serverConfig.channel = { transports: ['sse', 'ws'] }
@@ -99,7 +101,7 @@ test('a page that leaves while its next WebSocket opens says so, once, on the on
   expect(next.closes).toEqual([WS_CLOSE_PAGE_LEFT])
 })
 
-test('while its oldest upload drains, the page opens uploads up to MAX_RETIRING_UPLOADS ahead, and the server reads each in order', async () => {
+test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window delivers in order on %s', async (mode) => {
   const delivered: string[] = []
   const faults: unknown[] = []
   const ends: unknown[] = []
@@ -128,11 +130,13 @@ test('while its oldest upload drains, the page opens uploads up to MAX_RETIRING_
     // Upload 0's end is still on its way when the next uploads arrive.
     if (requests++ === 0) body = body.pipeThrough(new TransformStream({ flush: () => firstUploadEnd.promise }))
     const reader = new FrameReader(body)
-    const metadata = parseSseRequestMetadata(JSON.parse(textDecoder.decode((await reader.readFrame(1024))!)))
-    if (metadata.kind !== 'uplink') throw new Error('Not an upload')
+    const header = await reader.readFrame(1024)
+    assert(header)
+    const metadata = parseSseRequestMetadata(JSON.parse(textDecoder.decode(header)))
+    assert(metadata.kind === 'uplink')
     opened.push(metadata.index)
     const outcome = await serverChain.read(metadata.index, reader)
-    return new Response(null, { status: outcome === 'ok' ? 200 : 400 })
+    return new Response(null, { status: { ok: 200, drained: 204, 'no-wire': 400, truncated: 400 }[outcome] })
   }) as typeof fetch
   const clientChain: client.UploadChain = new client.UploadChain({
     id: 'chain',
@@ -145,16 +149,25 @@ test('while its oldest upload drains, the page opens uploads up to MAX_RETIRING_
     onEnded: (end) => ends.push(end),
   })
   await settle()
-  for (let i = 0; i < 6; i++) {
-    clientChain.send(textEncoder.encode(`m${i}`))
+  const messages = Array.from({ length: 11 }, (_, i) => `m${i}`)
+  for (const message of messages) {
+    clientChain.send(textEncoder.encode(message))
     await settle()
   }
   expect(opened).toEqual([0, 1, 2, 3, 4])
-  expect(delivered).toEqual(['m0'])
+  expect(delivered).toEqual(['m0', 'm1'])
 
-  firstUploadEnd.resolve()
+  const finishing = mode === 'finish' ? clientChain.finish(1_000) : undefined
+  const finalIndex = mode === 'pagehide' ? clientChain.endForPageHide() : undefined
+  const draining =
+    finalIndex === undefined ? undefined : serverChain.drainForPageLeft(finalIndex, performance.now() + 1_000)
   await settle()
-  expect(delivered).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5'])
+  firstUploadEnd.resolve()
+  if (finishing) expect(await finishing).toEqual({ finalIndex: 5, outcome: 'verified' })
+  if (mode === 'pagehide') expect(finalIndex).toBe(5)
+  await draining
+  await settle()
+  expect(delivered).toEqual(messages)
   expect(opened).toEqual([0, 1, 2, 3, 4, 5])
   expect(faults).toEqual([])
   expect(ends).toEqual([])

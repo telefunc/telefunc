@@ -110,8 +110,8 @@ class UploadChain {
       if (state.tag === 'pre-fin' && index === 0 && state.parked === null)
         return await this.park(state, upload, clientGone)
       if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
-      // The page opens an upload once fewer than MAX_RETIRING_UPLOADS of its predecessors await their answer.
-      if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS) return 'no-wire'
+      // Up to MAX_RETIRING_UPLOADS retiring predecessors plus one final tail upload on close.
+      if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS + 1) return 'no-wire'
       if (state.tag === 'draining' && index > state.maxIndex) return 'no-wire'
       state.nextAdmissible++
       if (index !== state.turn) return await this.park(state, upload, clientGone)

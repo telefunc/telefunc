@@ -158,12 +158,16 @@ class UploadChain {
   }
 
   private open(index: number): OpeningUpload {
-    const { requests, id, openTimeoutMs } = this.options
+    const upload = this.openUpload(index)
+    const timer = setTimeout(() => this.openTimedOut(upload), this.options.openTimeoutMs)
+    void this.readEnd(upload)
+    return { upload, timer }
+  }
+
+  private openUpload(index: number): ChainUpload {
+    const { requests, id } = this.options
     const { upload, headerBytes } = openStreamUpload(requests, { connId: id, uplink: index }, '200')
-    const opening: ChainUpload = { ...upload, index, bodyBytes: headerBytes, messages: 0 }
-    const timer = setTimeout(() => this.openTimedOut(opening), openTimeoutMs)
-    void this.readEnd(opening)
-    return { upload: opening, timer }
+    return { ...upload, index, bodyBytes: headerBytes, messages: 0 }
   }
 
   private openTimedOut(upload: ChainUpload): void {
@@ -193,7 +197,7 @@ class UploadChain {
     this.options.onEnded(end)
   }
 
-  /** One opens while fewer than MAX_RETIRING_UPLOADS await their answer: the server admits none further ahead. */
+  /** Normal rotation waits for a receipt when MAX_RETIRING_UPLOADS are retiring. */
   private maybeOpenNext(state: Carrying): void {
     if (state.next !== null || state.retiring.size >= MAX_RETIRING_UPLOADS) return
     const { current } = state
@@ -224,14 +228,15 @@ class UploadChain {
     this.state = { tag: 'closed', switched: true }
     const uploads = [...state.retiring.values(), state.current]
     state.current.body.close()
-    const next = state.next
-    if (next !== null) {
-      clearTimeout(next.timer)
-      this.flushPending(state, next.upload)
-      next.upload.body.close()
-      uploads.push(next.upload)
+    if (state.next !== null) clearTimeout(state.next.timer)
+    let tail = state.next?.upload
+    if (tail === undefined && state.pending.length > 0) tail = this.openUpload(state.current.index + 1)
+    if (tail !== undefined) {
+      this.flushPending(state, tail)
+      tail.body.close()
+      uploads.push(tail)
     }
-    return { finalIndex: next?.upload.index ?? state.current.index, uploads }
+    return { finalIndex: tail?.index ?? state.current.index, uploads }
   }
 }
 
