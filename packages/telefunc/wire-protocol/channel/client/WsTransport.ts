@@ -287,8 +287,8 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
         sender.heartbeat(frame.took, at)
         this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
-      } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK && pieces.uploads instanceof UploadChain) {
-        pieces.uploads.acknowledged(frame.uploadIndex)
+      } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
+        if (pieces.uploads instanceof UploadChain) pieces.uploads.acknowledged(frame.uploadIndex)
       } else {
         const paired = pair(frame)
         if (paired) this.owner.onTransportFrame(paired, this, byteLength, ws === this.abandoned?.ws)

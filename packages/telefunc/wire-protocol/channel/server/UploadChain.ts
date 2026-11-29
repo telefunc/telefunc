@@ -116,7 +116,13 @@ class UploadChain {
       state.nextAdmissible++
       if (index !== state.turn) return await this.park(state, upload, clientGone)
       this.activate(state, upload)
-      if (state.tag === 'active') this.owner.acknowledgeUpload(this.wire, index)
+      try {
+        if (state.tag === 'active') this.owner.acknowledgeUpload(this.wire, index)
+      } catch (err) {
+        state.active = null
+        this.uploadLost()
+        throw err
+      }
       return await this.pump(upload)
     } finally {
       reader.letGo()

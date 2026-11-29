@@ -1,4 +1,5 @@
 export { getTelefuncChannelOptions }
+export type { CloudflareUplinkHooks }
 
 import { defineHooks, type Hooks, type Message, type Peer } from 'crossws'
 import { handleError } from '../../../node/server/runTelefunc/handleError.js'
@@ -16,7 +17,7 @@ type CloseDetails = (NonNullable<Parameters<Hooks['close']>[1]> & { wasClean?: b
 type CloudflareUplinkHooks = {
   wireHome(request: Request): string | undefined
   onUploadLoss(peer: Peer, held: SessionHold | null, terminate: (peer: Peer) => void): void
-  onClose(peer: Peer, details: CloseDetails): void
+  onClose(peer: Peer, details: CloseDetails): boolean
 }
 
 /** crossws's options for Telefunc's channels. `bufferedAmount` reads the socket's, which crossws reads as 0 where the
@@ -96,9 +97,11 @@ function getTelefuncChannelOptions({
     ),
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
-      cloudflareUplinks?.onClose ??
-        ((peer, details: CloseDetails) =>
-          getChannelMux().onWireClosed(peer, details?.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient')),
+      (peer, details: CloseDetails) => {
+        if (cloudflareUplinks?.onClose(peer, details)) return
+        if (details?.code === WS_CLOSE_PAGE_LEFT) getChannelMux().onWireClosed(peer, 'pageLeft', details.reason)
+        else getChannelMux().onWireClosed(peer, 'transient')
+      },
       null,
       handleError,
     ),

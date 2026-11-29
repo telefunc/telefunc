@@ -6,9 +6,8 @@ export type { CloudflareOptions }
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
 import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
-import type { Peer } from 'crossws'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { ChannelMux, getChannelMux, type SessionHold } from '../wire-protocol/channel/server/ChannelMux.js'
+import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
 import { handleSseChannelRequest } from '../wire-protocol/channel/server/sse.js'
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
@@ -31,17 +30,11 @@ import {
   resolveSessionRoutingTarget,
 } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { assertUsage } from '../utils/assert.js'
-import { unrefTimer } from '../utils/unrefTimer.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
-import {
-  CHANNEL_TRANSPORT,
-  SESSION_HOME_HEADER,
-  STATUS_CODE_WIRE_VERSION,
-  UPLOAD_LOSS_CLOSE_GRACE_MS,
-  WS_CLOSE_PAGE_LEFT,
-} from '../wire-protocol/constants.js'
+import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/CloudflareBackend.js'
+import { uploadLossCloseGrace } from '../wire-protocol/adapter/cloudflare/uploadLossCloseGrace.js'
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
@@ -122,14 +115,6 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
 
-  const deferredCloses = new Map<
-    Peer,
-    {
-      held: SessionHold | null
-      timer: ReturnType<typeof setTimeout>
-      deadlineAt: number
-    }
-  >()
   const crosswsAdapter = crossws({
     bindingName,
     instanceName: baseInstanceName,
@@ -139,45 +124,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
       // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
       cloudflareUplinks: {
         wireHome: (request) => readForwardedTarget(request)?.locationBucket,
-        onUploadLoss(peer, held, terminate) {
-          const graceMs = Math.min(UPLOAD_LOSS_CLOSE_GRACE_MS, getChannelMux().reconnectTimeout)
-          const deadlineAt = Date.now() + graceMs
-          const timer = unrefTimer(
-            setTimeout(() => {
-              deferredCloses.delete(peer)
-              terminate(peer)
-            }, graceMs),
-          )
-          deferredCloses.set(peer, { held, timer, deadlineAt })
-        },
-        onClose(peer, details) {
-          const mux = getChannelMux()
-          const pageLeft = details?.code === WS_CLOSE_PAGE_LEFT
-          const deferred = deferredCloses.get(peer)
-          if (deferred !== undefined) {
-            if (pageLeft || details?.wasClean === true) {
-              clearTimeout(deferred.timer)
-              deferredCloses.delete(peer)
-              if (pageLeft && deferred.held !== null && Date.now() < deferred.deadlineAt) mux.endSession(deferred.held)
-            }
-            return
-          }
-          if (pageLeft) {
-            mux.onWireClosed(peer, 'pageLeft', details?.reason)
-            return
-          }
-          const usedUploads = mux.usedStreamingUploads(peer)
-          const deadlineAt =
-            usedUploads && details?.wasClean === false
-              ? Date.now() + Math.min(UPLOAD_LOSS_CLOSE_GRACE_MS, mux.reconnectTimeout)
-              : 0
-          const held = mux.onWireClosed(peer, 'transient')
-          const remainingMs = deadlineAt - Date.now()
-          if (held !== undefined && remainingMs > 0) {
-            const timer = unrefTimer(setTimeout(() => deferredCloses.delete(peer), remainingMs))
-            deferredCloses.set(peer, { held, timer, deadlineAt })
-          }
-        },
+        ...uploadLossCloseGrace(),
       },
     }),
   })

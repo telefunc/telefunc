@@ -126,6 +126,8 @@ type MuxServerOptions = {
 type WireClose = 'transient' | 'pageLeft' | SessionCause
 
 /** A wire's session ID and connection attempt. */
+type UploadDispatch = { immediate: Promise<unknown>[]; sendReconciledInline: true }
+
 type SessionHold = { sessionId: string; attempt: number }
 
 type DetachReason = WireClose | 'recoveryFailed'
@@ -363,17 +365,13 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     const entry = this.wires.get(wire)
     if (entry === undefined) return null
     const immediate: Promise<unknown>[] = []
-    void this.dispatchMessage(entry, message, immediate)
+    void this.dispatchMessage(entry, message, { immediate, sendReconciledInline: true }).catch(handleTelefunctionBug)
     if (immediate.length === 0) return null
     return immediate.length === 1 ? (immediate[0] ?? null) : Promise.allSettled(immediate)
   }
 
   uploadChain(id: string): UploadChain | undefined {
     return this.uploadChains?.get(id)
-  }
-
-  usedStreamingUploads(wire: Wire): boolean {
-    return this.wires.get(wire)?.uploads?.socketEnded === true
   }
 
   canReply(wire: Wire): boolean {
@@ -542,11 +540,11 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
   private dispatchMessage(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    immediate?: Promise<unknown>[],
+    upload?: UploadDispatch,
   ): Promise<ReconcileOutcome | null> {
     entry.state.messageReconcile = null
     try {
-      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, 'alone', immediate)
+      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, 'alone', upload)
       // Every frame but the last arrives riding.
       assertProtocol(entry.sender.pieces, 'frames in one message on a wire that takes no pieces')
       const frames = messageFrames(rawFrame)
@@ -554,7 +552,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
       while (!next.done && entry.closed === null) {
         const frame = next.value
         next = frames.next()
-        void this.dispatchFrame(entry, frame, next.done ? 'alone' : 'riding', immediate)
+        void this.dispatchFrame(entry, frame, next.done ? 'alone' : 'riding', upload)
       }
     } catch (err) {
       if (!(err instanceof ProtocolViolationError)) throw err
@@ -569,7 +567,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
     arrival: 'alone' | 'riding' | 'pieced',
-    immediate?: Promise<unknown>[],
+    upload?: UploadDispatch,
   ): Promise<ReconcileOutcome | null> {
     const { state } = entry
     const byteLength = rawFrame.byteLength
@@ -584,7 +582,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
       return Promise.resolve(null)
     }
     const tag = readTag(rawFrame)
-    if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame, immediate)
+    if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame, upload)
     if (tag === TAG.ANNOUNCE) return this.receiveAnnounce(entry, rawFrame)
     const now = performance.now()
     if (arrival !== 'pieced') {
@@ -599,7 +597,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, delivery)
     if (tag === TAG.PING || tag === TAG.PIECES_ACK) {
       const work = exec()
-      immediate?.push(work)
+      upload?.immediate.push(work)
       return work
     }
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
@@ -608,14 +606,18 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     }
     // Each one owes a RECONCILED, and a page has one out at a time.
     assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
-    const turn =
-      immediate === undefined
-        ? exec
-        : async () => {
-            const outcome = await exec()
+    const turn = upload?.sendReconciledInline
+      ? async () => {
+          const outcome = await exec()
+          try {
             if (outcome !== null) this.sendReconciled(outcome)
-            return null
+          } catch (err) {
+            handleTelefunctionBug(err)
+            this.endFault(entry.wire, { scope: 'loss' })
           }
+          return null
+        }
+      : exec
     if (tag === TAG.BARRIER) {
       this.answerArrival(entry)
       state.messageReconcile = this.chainRecv(entry, turn)
@@ -636,7 +638,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
   private receivePiece(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    immediate?: Promise<unknown>[],
+    upload?: UploadDispatch,
   ): Promise<ReconcileOutcome | null> {
     const { state } = entry
     const now = performance.now()
@@ -658,7 +660,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     const isHeld = receiver.held > 0
     if (wasHeld !== isHeld) state.recvBacklog.frames += isHeld ? 1 : -1
     if (frame === null) return Promise.resolve(null)
-    return this.dispatchFrame(entry, frame, 'pieced', immediate)
+    return this.dispatchFrame(entry, frame, 'pieced', upload)
   }
 
   private receiveAnnounce(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
