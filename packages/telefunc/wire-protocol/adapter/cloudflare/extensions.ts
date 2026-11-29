@@ -96,7 +96,7 @@ type CloudflareMember = {
   readonly hostKey: string
   /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a sender that keeps its own
    *  list of receivers; returns what stops them. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): (removal?: Promise<boolean>) => void
+  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
 }
 
 /** The methods an extension's Durable Object serves, by name, which are all a call can reach of it. */

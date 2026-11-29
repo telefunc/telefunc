@@ -81,8 +81,8 @@ class RoomSessionSubscriptions {
       owner: this,
       route,
       registeredByOperation: registeredBy === 'operation',
-      stopDeliveries: (removal) => {
-        stopTaking(removal)
+      stopDeliveries: () => {
+        stopTaking()
         if (this.attempts.get(scope) === attempt) this.attempts.delete(scope)
       },
     })
@@ -189,7 +189,7 @@ class RoomSessionSubscriptions {
   }
 
   /** Removes `route` at its room's authority, as many times as it takes, whoever waits for it. */
-  removeRoute(route: RouteInstallation): Promise<boolean> {
+  removeRoute(route: RouteInstallation): Promise<void> {
     const remove = (deadline: number) =>
       this.writeRoute(route.roomId, (authority, order) => authority.unsubscribeRoute(route, order), {
         deadline,
@@ -264,7 +264,7 @@ type CloudflareRoomAttemptOptions = {
   /** Whether the operation that carries its route (a member's join) registers it first, instead of itself. */
   registeredByOperation: boolean
   /** Stops the lane's frames reaching its receiver. */
-  stopDeliveries: (removal?: Promise<boolean>) => void
+  stopDeliveries: () => void
 }
 
 /** Ready once the authority has durably registered this attempt's exact route: a member's join registers its inbox's
@@ -276,7 +276,7 @@ class CloudflareRoomAttempt extends DriverAttempt {
   readonly route: RouteInstallation
   readonly registeredByOperation: boolean
   private readonly owner: RoomSessionSubscriptions
-  private readonly stopDeliveries: (removal?: Promise<boolean>) => void
+  private readonly stopDeliveries: () => void
   private retry: ReturnType<typeof setTimeout> | null = null
   private retryDelay = REGISTER_RETRY_MIN_MS
   /** When the last write of its route went out, by this session's clock; null before the first. One that went out
@@ -336,9 +336,9 @@ class CloudflareRoomAttempt extends DriverAttempt {
     await removal
   }
 
-  private remove(): Promise<boolean> {
-    const removal = this.sentAt === null ? Promise.resolve(true) : this.owner.removeRoute(this.route)
-    this.stop(removal)
+  private remove(): Promise<void> | undefined {
+    const removal = this.sentAt === null ? undefined : this.owner.removeRoute(this.route)
+    this.stop()
     return removal
   }
 
@@ -404,11 +404,11 @@ class CloudflareRoomAttempt extends DriverAttempt {
     this.transition('closed')
   }
 
-  private stop(removal?: Promise<boolean>): void {
+  private stop(): void {
     if (this.retry !== null) clearTimeout(this.retry)
     this.retry = null
     this.owner.stopRenewing(this)
-    this.stopDeliveries(removal)
+    this.stopDeliveries()
   }
 
   /** Sent behind what this session sent the room before, with the grant it may ask for first, while it is wanted and
