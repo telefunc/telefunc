@@ -1,4 +1,4 @@
-export { testRun }
+export { clickRoomCard, testRun }
 export { testCloudflareBindings }
 
 import { autoRetry, expect, expectLog, getServerUrl, page, test } from '@brillout/test-e2e'

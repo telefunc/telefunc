@@ -5,6 +5,7 @@
     "test:links": "node links/run.mjs",
     "bench:links": "node links/benchmark.mjs",
     "preview": "vike build && vike preview",
+    "preview:uplink": "vike build && node preview-uplink.mjs",
     "deploy": "vike build && wrangler deploy",
     "cf-typegen": "wrangler types"
   },

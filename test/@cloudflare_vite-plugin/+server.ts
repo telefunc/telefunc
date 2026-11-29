@@ -5,6 +5,7 @@ import { Telefunc } from 'telefunc/cloudflare'
 import { RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
+import { webSocketUplinkCounts } from './pages/room/webSocketUplinkCounts'
 import {
   LAPSED_PRESENCE_REFUSED_FOR_MS,
   LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
@@ -36,6 +37,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
   override async fetch(request: Request) {
     this.region = request.headers.get('x-telefunc-broadcast-bucket') ?? this.region
     return super.fetch(request)
+  }
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    webSocketUplinkCounts.messages++
+    if (isUplinkFin(message)) webSocketUplinkCounts.fins++
+    return super.webSocketMessage(ws, message)
   }
   override telefuncLink(): TestLink {
     const link = super.telefuncLink()
@@ -139,6 +145,7 @@ type TelefuncDurableObjectWithRpcs = new (
   env: Env,
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
   fetch(request: Request): Promise<Response>
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void | Promise<void>
   telefuncLink(): TestLink
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
@@ -148,9 +155,15 @@ function withTestRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObj
   return base
 }
 function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithRpcs {
-  const methods = ['fetch', 'telefuncLink', 'telefuncDurableObjectCall']
+  const methods = ['fetch', 'webSocketMessage', 'telefuncLink', 'telefuncDurableObjectCall']
   return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
 }
+function isUplinkFin(message: string | ArrayBuffer): boolean {
+  if (typeof message === 'string' || message.byteLength !== 7) return false
+  const bytes = new Uint8Array(message)
+  return bytes[0] === 0x03 && bytes.subarray(1).every((byte) => byte === 0)
+}
+
 const realNow = Date.now
 let callsAhead = 0
 /** `work`, with `Date.now()` `ms` ahead of the real clock until it and every other call ahead settled. */
