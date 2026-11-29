@@ -27,6 +27,7 @@ function setup(
     grant?: Promise<number> | Array<number | Error | Promise<number>>
     /** The answers to the session's commits. */
     commit?: Array<Error | Promise<never>>
+    remove?: Promise<'removed'>
   },
   lane: LaneId = { kind: 'semantic' },
   registeredBy?: 'operation',
@@ -62,7 +63,7 @@ function setup(
     },
     registerRoute: () => (calls.register++, registeredAt.push(Date.now() - startedAt), answer(answers.register)),
     renewRoutes: () => (calls.renew++, answer(answers.renew).then((renewal) => [renewal])),
-    unsubscribeRoute: (args) => (removed.push(args[0]), Promise.resolve('removed')),
+    unsubscribeRoute: (args) => (removed.push(args[0]), answers.remove ?? Promise.resolve('removed')),
     commitLane: () => answer(answers.commit ?? []),
   }
   const namespace: TelefuncExtensionNamespace = {
@@ -77,7 +78,7 @@ function setup(
       }
     },
   }
-  const stopDeliveries = vi.fn<(removal?: Promise<boolean>) => void>()
+  const stopDeliveries = vi.fn<() => void>()
   const member: CloudflareMember = {
     links: testLinks(namespace),
     bucket: 'weur',
@@ -145,18 +146,22 @@ afterEach(() => {
 })
 
 describe('a Cloudflare Room lane', () => {
-  it.each([
-    [{ kind: 'control' }, undefined],
-    [{ kind: 'inbox', member: 'receiver' }, undefined],
-    [{ kind: 'semantic' }, true],
-  ] as const)(
-    'treats confirmed removal of %j according to whether the lane owes a handoff',
-    async (lane, confirmation) => {
-      const { attempt, stopDeliveries } = setup({ register: ['registered'], renew: [] }, lane)
+  it.each([{ kind: 'control' }, { kind: 'inbox', member: 'receiver' }, { kind: 'semantic' }] as const)(
+    'retires the local receiver for %j before the authority confirms removal',
+    async (lane) => {
+      const removal = Promise.withResolvers<'removed'>()
+      const { attempt, removed, stopDeliveries } = setup(
+        { register: ['registered'], renew: [], remove: removal.promise },
+        lane,
+      )
       await vi.advanceTimersByTimeAsync(0)
-      await attempt.unsubscribe()
-      expect(stopDeliveries).toHaveBeenCalledOnce()
-      expect(await stopDeliveries.mock.calls[0]?.[0]).toBe(confirmation)
+      const unsubscribed = attempt.unsubscribe()
+      expect(stopDeliveries).toHaveBeenCalledExactlyOnceWith()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(removed).toHaveLength(1)
+      expect(await Promise.race([unsubscribed, 'pending'])).toBe('pending')
+      removal.resolve('removed')
+      await unsubscribed
     },
   )
 

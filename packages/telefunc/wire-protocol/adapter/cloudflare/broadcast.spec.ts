@@ -612,6 +612,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       /** Where set, only calls of this kind fail with `fail`. */
       failOnly?: PresenceCall['op']
       held?: Promise<void>
+      waitForDelivery?: () => Promise<void>
       throwAtOnce?: Error
     } = { refuse: false }
     /** The writes of presence that reached the authority, not counting the grants each member asked for first. */
@@ -640,12 +641,13 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       onPublish: (_id, request) => broadcast.publishToSubscribers(authority, broadcast.links(), request),
       onForward: (_id, request) => broadcast.forwardToBucket(broadcast.links(), request),
       // Each member Durable Object takes a delivery in its own session, as its `telefuncBroadcastDeliver` does.
-      onDeliver(id, request) {
+      async onDeliver(id, request) {
+        if (state.waitForDelivery) await state.waitForDelivery()
         const session = byName.get(id.name)
-        if (session === undefined) return Promise.resolve(0)
+        if (session === undefined) return 0
         delivering.in = id.name
         try {
-          return Promise.resolve(withCloudflareSession(session, () => session.broadcast.deliver(request)))
+          return withCloudflareSession(session, () => session.broadcast.deliver(request))
         } finally {
           delivering.in = null
         }
@@ -808,11 +810,47 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         expect(taken).toEqual(['frame'])
       })
 
-      it('to a Durable Object whose receiver was released on purpose counts as taken', async () => {
-        const { forward, sessions } = worker()
-        const release = sessions.first.broadcast.subscribeLocal(route, { deliver() {} })
+      it('counts a forwarded delivery as taken after the authority confirms its receiver was released', async () => {
+        const { forward, present, sessions, state } = worker()
+        const member = sessions.first.broadcast
+        const received = vi.fn()
+        const receiver = { deliver: received }
+        const attempt = member.openSubscription(route, receiver)
+        const ready = Promise.withResolvers<void>()
+        attempt.onStateChange((state) => {
+          if (state === 'ready') ready.resolve()
+        })
+        await ready.promise
+
+        const release = member.subscribeLocal(route, receiver)
+        const forwarded = Promise.withResolvers<void>()
+        const deliver = Promise.withResolvers<void>()
+        state.waitForDelivery = () => {
+          forwarded.resolve()
+          return deliver.promise
+        }
+
+        const delivery = forward([route], [first], true)
+        await forwarded.promise
+        release()
+        await attempt.unsubscribe()
+        expect(present(route.key)).toEqual([])
+        deliver.resolve()
+        await expect(delivery).resolves.toBeUndefined()
+        expect(received).not.toHaveBeenCalled()
+
+        member.subscribeLocal(route, receiver)
         release()
         await expect(forward([route], [first], true)).resolves.toBeUndefined()
+        expect(received).toHaveBeenCalledOnce()
+      })
+
+      it('to a Durable Object whose receiver was released on purpose counts as taken', async () => {
+        const { forward, sessions } = worker()
+        const received = vi.fn()
+        sessions.first.broadcast.subscribeLocal(route, { deliver: received })()
+        await expect(forward([route], [first], true)).resolves.toBeUndefined()
+        expect(received).not.toHaveBeenCalled()
       })
 
       it('forgets an unconfirmed release when its lease expires', async () => {
@@ -828,13 +866,45 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       })
 
       it('forgets confirmed releases after a thousand local subscriptions', async () => {
-        const { sessions } = worker()
+        vi.useFakeTimers()
+        const { present, sessions } = worker()
         const member = sessions.first.broadcast
         const routes = Array.from({ length: 1_000 }, (_, index) => ({ key: String(index), kind: 'text' as const }))
-        const removal = Promise.resolve(true)
-        for (const route of routes) member.subscribeLocal(route, { deliver() {} })(removal)
-        await removal
-        expect(member.deliver({ routes, payload: 'frame', owed: true, info: { seq: 1, timestamp: 0 } })).toBe(1_000)
+        for (const route of routes) {
+          const receiver = { deliver() {} }
+          const attempt = member.openSubscription(route, receiver)
+          const ready = Promise.withResolvers<void>()
+          attempt.onStateChange((state) => {
+            if (state === 'ready') ready.resolve()
+          })
+          await ready.promise
+          const release = member.subscribeLocal(route, receiver)
+          release()
+          await attempt.unsubscribe()
+          expect(present(route.key)).toEqual([])
+        }
+        const delivery = { routes, payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+        vi.advanceTimersByTime(LEASE_TTL_MS - 1)
+        expect(member.deliver(delivery)).toBe(0)
+        vi.advanceTimersByTime(1)
+        expect(member.deliver(delivery)).toBe(1_000)
+      })
+
+      it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
+        vi.useFakeTimers()
+        const member = worker().sessions.first.broadcast
+        const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+        member.subscribeLocal(route, { deliver() {} })()
+        for (let index = 1; index < 1_000; index++) {
+          member.subscribeLocal({ key: String(index), kind: 'text' }, { deliver() {} })()
+        }
+        expect(vi.getTimerCount()).toBe(0)
+        vi.advanceTimersByTime(LEASE_TTL_MS - 1)
+        expect(member.deliver(delivery)).toBe(0)
+        expect(member['localReceivers'].size).toBe(1_000)
+        vi.advanceTimersByTime(1)
+        expect(member.deliver(delivery)).toBe(1)
+        expect(member['localReceivers'].size).toBe(0)
       })
 
       it('that is a publish, owed no receiver, resolves where a Durable Object has none', async () => {

@@ -126,7 +126,11 @@ class CloudflareBroadcastMember {
   private readonly routes = new Map<string, MemberRoute>()
   private readonly grants = new HolderGrants()
   /** The receivers of routes whose sender keeps its own list of receivers, by route key. */
-  private readonly localReceivers = new Map<string, BackendReceiver>()
+  private readonly localReceivers = new Map<
+    string,
+    { receiver: BackendReceiver; until?: never } | { until: number; receiver?: never }
+  >()
+  private nextRetirementExpiry = Infinity
 
   constructor({ broadcast, id, links }: CloudflareBroadcastMemberOptions) {
     this.broadcast = broadcast
@@ -158,36 +162,41 @@ class CloudflareBroadcastMember {
     return attempt
   }
 
-  /** Takes a route's deliveries when its sender keeps its own list of receivers. A released route drops deliveries
-   *  until its removal is confirmed or its lease has expired. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): (removal?: Promise<boolean>) => void {
+  /** A released route still accounts for deliveries the authority sent before removing it. */
+  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void {
+    this.sweepRetiredRoutes()
     const routeKey = broadcastRouteKey(route)
-    this.localReceivers.set(routeKey, receiver)
-    return (removal) => {
-      if (this.localReceivers.get(routeKey) !== receiver) return
-      const released: BackendReceiver = { deliver() {} }
-      this.localReceivers.set(routeKey, released)
-      const receivers = this.localReceivers
-      const timer = setTimeout(forget, LEASE_TTL_MS)
-      function forget() {
-        clearTimeout(timer)
-        if (receivers.get(routeKey) === released) receivers.delete(routeKey)
-      }
-      if (removal) void forgetWhenRemoved()
-      async function forgetWhenRemoved() {
-        if (await removal) forget()
-      }
+    const registration = { receiver }
+    this.localReceivers.set(routeKey, registration)
+    return () => {
+      if (this.localReceivers.get(routeKey) !== registration) return
+      const until = Date.now() + LEASE_TTL_MS
+      this.localReceivers.set(routeKey, { until })
+      this.nextRetirementExpiry = Math.min(this.nextRetirementExpiry, until)
+    }
+  }
+
+  private sweepRetiredRoutes(): void {
+    const now = Date.now()
+    if (now < this.nextRetirementExpiry) return
+    this.nextRetirementExpiry = Infinity
+    for (const [key, { until }] of this.localReceivers) {
+      if (until === undefined) continue
+      if (until <= now) this.localReceivers.delete(key)
+      else this.nextRetirementExpiry = Math.min(this.nextRetirementExpiry, until)
     }
   }
 
   /** Returns the number of owed routes that have no receiver. */
   deliver({ routes, payload, info, owed }: BroadcastDelivery): number {
+    this.sweepRetiredRoutes()
     let missing = 0
     for (const route of routes) {
       const routeKey = broadcastRouteKey(route)
-      const receiver = this.routes.get(routeKey)?.attempt?.receiver ?? this.localReceivers.get(routeKey)
+      const local = this.localReceivers.get(routeKey)
+      const receiver = this.routes.get(routeKey)?.attempt?.receiver ?? local?.receiver
       if (receiver === undefined) {
-        if (owed) missing++
+        if (owed && local === undefined) missing++
         continue
       }
       // A receiver's bug is no lost delivery, and the routes after it still get theirs.
@@ -276,7 +285,7 @@ class CloudflareBroadcastMember {
   }
 
   /** Releases the route's presence as many times as it takes, whoever waits for it. */
-  private async removeUntilDone(memberRoute: MemberRoute): Promise<void> {
+  private removeUntilDone(memberRoute: MemberRoute): Promise<void> {
     const request = this.leaseRequest(memberRoute)
     const release = (deadline: number) =>
       this.write(memberRoute.route, (authority, order) => authority.telefuncBroadcastRelease({ ...request, order }), {
@@ -284,7 +293,7 @@ class CloudflareBroadcastMember {
         paused: true,
       })
     const name = this.broadcast.authorityName(memberRoute.route.key)
-    await this.grants.removeUntilDone(release, () => this.links.pausedFor(name))
+    return this.grants.removeUntilDone(release, () => this.links.pausedFor(name))
   }
 
   /** While the route is wanted, in its time, and its key's authority isn't paused: a first one's attempt is made

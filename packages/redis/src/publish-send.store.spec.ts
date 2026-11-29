@@ -9,8 +9,9 @@
 //   refused before its commit's first write.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { Abort } from 'telefunc'
+import { Abort, BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { cellSelection } from '@telefunc/room/backend'
 import { atAnotherServer, hostingLease, joinedByAnotherServer } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
@@ -34,8 +35,9 @@ function countLookups(member: string): { count: number } {
     inc,
     sel,
   ) {
-    if ('keys' in sel && sel.keys.includes(`m:${member}`)) lookups.count++
-    return await readCells.bind(this)(roomId, inc, sel)
+    const selection = cellSelection(sel)
+    if (selection.kind === 'keys' && selection.keys.includes(`m:${member}`)) lookups.count++
+    return await readCells.call(this, roomId, inc, sel)
   })
   return lookups
 }
@@ -49,11 +51,8 @@ function reasonForHiddenLeave(bytes: number): string {
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  return {
-    name: error.name,
-    code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
-  }
+  if (error instanceof BackendError) return { name: error.name, code: error.code, outcome: error.outcome }
+  return { name: error.name, code: 'none', outcome: 'none' }
 }
 
 /** A lease of another server in room `id` that lapsed, hosting nothing, written as the backend writes a cell: a call

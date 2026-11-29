@@ -12,7 +12,7 @@ import {
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { normalizeHeaders } from '../utils/nodeReadableToWebRequest.js'
 import { assert } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -125,15 +125,16 @@ function installWebSocket(server: HttpServerOrWrapper): void {
   }
   void preloadServerProductionEntry()
   httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(
-    httpServer,
-    onUpgrade,
-    (req) =>
-      (isServerProductionEntryPending() &&
-        req.headers.upgrade?.toLowerCase() === 'websocket' &&
-        readRequestUrl(req.url ?? '')?.searchParams.has('wire') === true) ||
-      getRequestPathname(req.url ?? '') === getTelefuncUrl(),
-  )
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => {
+    const url = readRequestUrl(req.url ?? '')
+    if (url?.pathname === getTelefuncUrl()) return true
+    return (
+      isServerProductionEntryPending() &&
+      req.headers.upgrade?.toLowerCase() === 'websocket' &&
+      url?.searchParams.has('session') === true &&
+      /^\d+$/.test(url.searchParams.get('wire') ?? '')
+    )
+  })
   globalObject.registeredServers.add(httpServer)
 }
 

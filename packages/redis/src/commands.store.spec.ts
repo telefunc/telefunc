@@ -213,7 +213,7 @@ async function trial(
   store: Store,
   call: Recorded,
   fault: Fault,
-): Promise<'ran' | { refused: string } | { failure: string }> {
+): Promise<'ran' | { refused: string; failure?: never } | { refused?: never; failure: string }> {
   await restore(store.admin, call.before)
   await fault.plant(store.admin)
   const listener = new Redis({ host: store.admin.options.host })
@@ -274,6 +274,24 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
     expect(writing.filter((command) => !made.has(command.name)).map((command) => command.name)).toEqual([])
   })
 
+  async function checkTrials(name: string, faultsOf: (call: Recorded) => Fault[]): Promise<void> {
+    const store = stores.find((candidate) => candidate.name === name)
+    if (store === undefined) throw new Error(`${name} didn't start`)
+    const failures: string[] = []
+    let refused = 0
+    for (const call of recorded) {
+      for (const fault of faultsOf(call)) {
+        const verdict = await trial(store, call, fault)
+        if (verdict === 'ran') continue
+        if (verdict.failure === undefined) refused++
+        else failures.push(verdict.failure)
+      }
+    }
+    expect(failures).toEqual([])
+    // A fault the store never saw refuses nothing: the trials reached it.
+    expect(refused).toBeGreaterThan(0)
+  }
+
   for (const { name } of STORES) {
     it(`${name}: each write script's call that Redis doesn't refuse, by the commands and the TYPE calls it makes`, async () => {
       const store = stores.find((candidate) => candidate.name === name)
@@ -330,23 +348,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
   }
 
   for (const { name } of STORES) {
-    it(`${name}: each key in turn holding another type`, async () => {
-      const store = stores.find((candidate) => candidate.name === name)
-      if (store === undefined) throw new Error(`${name} didn't start`)
-      const failures: string[] = []
-      let refused = 0
-      for (const call of recorded) {
-        for (const fault of anotherType(call)) {
-          const verdict = await trial(store, call, fault)
-          if (verdict === 'ran') continue
-          if ('refused' in verdict) refused++
-          else failures.push(verdict.failure)
-        }
-      }
-      expect(failures).toEqual([])
-      // A fault the store never saw refuses nothing: the trials reached it.
-      expect(refused).toBeGreaterThan(0)
-    }, 300_000)
+    it(`${name}: each key in turn holding another type`, () => checkTrials(name, anotherType), 300_000)
 
     it(`${name}: a publish whose order holds another type is refused before its first write`, async () => {
       const store = stores.find((candidate) => candidate.name === name)
@@ -470,22 +472,6 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       expect(reply).toContain('a count of counter had no check before the first write')
     })
 
-    it(`${name}: each value in turn not as Telefunc wrote it`, async () => {
-      const store = stores.find((candidate) => candidate.name === name)
-      if (store === undefined) throw new Error(`${name} didn't start`)
-      const failures: string[] = []
-      let refused = 0
-      for (const call of recorded) {
-        for (const fault of corrupted(call)) {
-          const verdict = await trial(store, call, fault)
-          if (verdict === 'ran') continue
-          if ('refused' in verdict) refused++
-          else failures.push(verdict.failure)
-        }
-      }
-      expect(failures).toEqual([])
-      // A fault the store never saw refuses nothing: the trials reached it.
-      expect(refused).toBeGreaterThan(0)
-    }, 300_000)
+    it(`${name}: each value in turn not as Telefunc wrote it`, () => checkTrials(name, corrupted), 300_000)
   }
 })

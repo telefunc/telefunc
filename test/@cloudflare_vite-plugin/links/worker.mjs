@@ -225,8 +225,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     return this.inSession('weur', async () => {
       const route = { key: 'released-route', kind: 'binary' }
       const member = currentCloudflareMember()
-      const removal = Promise.withResolvers()
-      member.subscribeLocal(route, { deliver() {} })(removal.promise)
+      const release = member.subscribeLocal(route, { deliver() {} })
+      release()
       const link = super.telefuncLink()
       const take = () =>
         link.take({
@@ -234,9 +234,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
         })
       const withinLease = await take()
-      removal.resolve(true)
-      await removal.promise
-      return [withinLease, await take()]
+      const clock = Date.now
+      try {
+        Date.now = () => clock() + 90_000
+        return [withinLease, await take()]
+      } finally {
+        Date.now = clock
+      }
     })
   }
   joinDisposableRoom(roomId) {

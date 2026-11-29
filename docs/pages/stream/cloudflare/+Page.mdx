@@ -62,7 +62,7 @@ Bind its Durable Object in Wrangler:
 }
 ```
 
-Cloudflare requires a fresh deployment to switch an existing KV-backed `TelefuncDurableObject` to SQLite with `new_sqlite_classes`.
+If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
 
 > Keep `nodejs_als` (or `nodejs_compat`) enabled to join rooms or subscribe to rooms or broadcasts from the server.
 

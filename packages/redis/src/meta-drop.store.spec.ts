@@ -6,7 +6,7 @@ import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { getRoomPlane, type CellSelector } from '@telefunc/room/backend'
+import { cellSelection, getRoomPlane } from '@telefunc/room/backend'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -20,7 +20,6 @@ const META_DROP_PENDING_CELL_KEY = 'meta:drop:pending'
 const META_KEY_CELL_PREFIX = 'meta:k:'
 
 const refused = () => new BackendError({ code: 'denied', outcome: 'not-run', message: 'the store refused the read' })
-const isMarksRead = (selector: CellSelector) => 'prefix' in selector && selector.prefix === META_DROP_CELL_PREFIX
 const outcomeOf = (call: Promise<unknown>) =>
   call.then(
     () => 'resolved',
@@ -55,9 +54,8 @@ async function roomWithMeta(admin: Redis, id: string) {
   }
 }
 
-/** Each read of room `id`'s cells, once taken, goes to `step` before its answer, with the count of the marks' reads so
- *  far: a read `step` waits in answers what the store held when it was taken. */
-function onReads(id: string, step: (selector: CellSelector, marksRead: number) => Promise<void>): void {
+/** Lets `step` hold each completed read of the room's generation marks before returning its answer. */
+function onMarksRead(id: string, step: (marksRead: number) => Promise<void>): void {
   const { readCells } = RedisRoomDriver.prototype
   let marksRead = 0
   vi.spyOn(RedisRoomDriver.prototype, 'readCells').mockImplementation(async function (
@@ -67,7 +65,9 @@ function onReads(id: string, step: (selector: CellSelector, marksRead: number) =
     selector,
   ) {
     const read = await readCells.call(this, roomId, inc, selector)
-    if (roomId === id) await step(selector, isMarksRead(selector) ? ++marksRead : marksRead)
+    const selection = cellSelection(selector)
+    if (roomId === id && selection.kind === 'prefix' && selection.prefix === META_DROP_CELL_PREFIX)
+      await step(++marksRead)
     return read
   })
 }
@@ -81,8 +81,8 @@ describe.runIf(runs)('a meta replace whose drop of the old generation the store 
       const admin = await reached(store)
       const id = `meta-drop-merge-${i}`
       const held = await roomWithMeta(admin, id)
-      onReads(id, async (selector) => {
-        if (isMarksRead(selector)) throw refused()
+      onMarksRead(id, async () => {
+        throw refused()
       })
       const replaced = await outcomeOf(Room.setMeta(id, { replacement: true }))
       vi.restoreAllMocks()
@@ -104,8 +104,8 @@ describe.runIf(runs)('a meta replace whose drop of the old generation the store 
       const admin = await reached(store)
       const id = `meta-drop-newer-mark-${i}`
       const held = await roomWithMeta(admin, id)
-      onReads(id, async (selector) => {
-        if (isMarksRead(selector)) throw refused()
+      onMarksRead(id, async () => {
+        throw refused()
       })
       await outcomeOf(Room.setMeta(id, { first: true }))
       vi.restoreAllMocks()
@@ -113,8 +113,7 @@ describe.runIf(runs)('a meta replace whose drop of the old generation the store 
       const read = gate()
       const release = gate()
       let mergeSettled = false
-      onReads(id, async (selector, marksRead) => {
-        if (!isMarksRead(selector)) return
+      onMarksRead(id, async (marksRead) => {
         if (marksRead === 1 && !mergeSettled) {
           read.open()
           await release.opened

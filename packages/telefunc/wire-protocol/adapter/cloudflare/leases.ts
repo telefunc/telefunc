@@ -317,9 +317,9 @@ class HolderGrants {
     }
   }
 
-  /** Reports whether the first removal succeeded. Retries transient failures until the lease can no longer be live. */
-  removeUntilDone(send: (deadline: number) => Promise<unknown>, pausedFor: () => number): Promise<boolean> {
-    const first = createDeferred<boolean>()
+  /** Waits for the first removal attempt. Retries transient failures until the lease expires. */
+  removeUntilDone(send: (deadline: number) => Promise<unknown>, pausedFor: () => number): Promise<void> {
+    const first = createDeferred()
     const expires = Date.now() + LEASE_TTL_MS + CLOUDFLARE_RETRY_WINDOW_MS
     void remove()
     return first.promise
@@ -328,10 +328,10 @@ class HolderGrants {
       for (let wait = REMOVE_RETRY_MIN_MS; Date.now() < expires; wait = Math.min(wait * 2, REMOVE_RETRY_MAX_MS)) {
         try {
           await send(Math.min(Date.now() + LEASE_CALL_DEADLINE_MS, expires))
-          return first.resolve(true)
+          return first.resolve()
         } catch (error) {
           if (wait === REMOVE_RETRY_MIN_MS) console.error(error)
-          first.resolve(false)
+          first.resolve()
           if (!retryRemoval(error)) return
           const delay = Math.max(wait, pausedFor())
           if (Date.now() + delay >= expires) return
