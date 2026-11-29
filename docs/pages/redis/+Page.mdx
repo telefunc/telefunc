@@ -57,7 +57,7 @@ const subscription = Broadcast.subscribe(key, listener)
 await subscription.opened
 ```
 
-`opened` resolves when Redis confirms the subscription or you unsubscribe. If the subscription fails first, `opened` rejects and any <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link> using that subscription closes.
+`opened` resolves when Redis confirms the subscription. If the subscription fails first, `opened` rejects and any <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link> using that subscription closes.
 
 ## Channels
 

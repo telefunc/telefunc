@@ -147,8 +147,8 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 | Guarantee | Details |
 |---|---|
 | Ordering | Messages are delivered in order. |
-| Buffering | Unconfirmed messages count against <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB shared by default). The server releases them when the client confirms receipt. |
-| Replay | On reconnect, the server resends retained reliable messages and the client ignores duplicates. |
+| Buffering | Messages are buffered within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default). |
+| Replay | Both sides keep a replay buffer. On reconnect, missing messages are replayed and duplicates are ignored. |
 | Acknowledgements | `send(data, { ack: true })` resolves when the other side processes the message. |
 | Loss | If the disconnection lasts longer than `config.channel.reconnectTimeout`, the channel closes with <Link href="/channel#errors">`NetworkError`</Link>. |
 
@@ -160,7 +160,7 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 | Delivery | A publish waits for delivery to the Durable Objects Telefunc found in KV. Those objects forward it to their clients. |
 | Presence lag | A new subscriber may miss publishes from other locations until KV shows its presence record there, which [can take 60 seconds or more](https://developers.cloudflare.com/kv/concepts/how-kv-works/). |
 
-> Durable Objects buffer and replay reliable broadcasts like channel messages. When a `lossy` subscriber falls behind, Telefunc drops older queued messages to make room for newer ones. The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
+> Once a broadcast message reaches a Durable Object, it has the same buffering and replay guarantees as regular channel messages, and `lossy: true` skips to the newest message when a client falls behind.
 
 
 ## Configuration

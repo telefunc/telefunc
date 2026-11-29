@@ -39,7 +39,7 @@ backend telefunc
   server app2 app2:3000 check cookie app2
 ```
 
-> Sanity check: after deploying, open the browser network tab, refresh once, and confirm every request to `/_telefunc` carries the same `SERVERID` cookie. With all app instances healthy, if two consecutive requests carry different values, the load balancer isn't configured for sticky sessions.
+> Sanity check: after deploying, open the browser network tab, refresh once, and confirm every request to `/_telefunc` carries the same `SERVERID` cookie. If two consecutive requests carry different values, the load balancer isn't configured for sticky sessions.
 
 ### Caddy — `lb_policy cookie`
 
@@ -83,7 +83,7 @@ type BroadcastTransport = {
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 ```
 
-`send()` / `sendBinary()` must return the assigned `{ seq, timestamp }` so subscribers across nodes see a single global order per key. `listen()` / `listenBinary()` return an unsubscribe function, or `{ unsubscribe, opened }`, and Telefunc calls each at most once per key at a time.
+`send()` / `sendBinary()` must return the assigned `{ seq, timestamp }` so subscribers across nodes see a single global order per key. `listen()` / `listenBinary()` return an unsubscribe function, or `{ unsubscribe, opened }`, and Telefunc calls each at most once per key.
 
 A transport that sends `sendBinary()`'s `payload` after `sendBinary()` returns (after an `await`, or from a queue) must send a copy: the publisher may reuse its buffer once `publishBinary()` returns.
 
