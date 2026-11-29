@@ -618,12 +618,12 @@ function testRoom() {
     (r) => {
       expect(r).deep.equal({
         identity:
-          '[@telefunc/room@0.1.0][Wrong Usage] join() options.identity is server-assigned: identity is trusted, so set ' +
+          '[@telefunc/room][Wrong Usage] join() options.identity is server-assigned: identity is trusted, so set ' +
           'it where trust lives, in the granting telefunction (server-side join()), not on the client.',
         hidden:
-          '[@telefunc/room@0.1.0][Wrong Usage] join() options.hidden is server-side only: a hidden participant is ' +
+          '[@telefunc/room][Wrong Usage] join() options.hidden is server-side only: a hidden participant is ' +
           'created by the granting telefunction (server-side join({ hidden: true })), not by a client.',
-        listHidden: '[@telefunc/room@0.1.0][Wrong Usage] Hidden participants can only be enumerated on the server',
+        listHidden: '[@telefunc/room][Wrong Usage] Hidden participants can only be enumerated on the server',
       })
     },
   )
