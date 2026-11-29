@@ -1,20 +1,31 @@
 import { RpcTarget } from 'cloudflare:workers'
 import { Telefunc } from 'telefunc/cloudflare'
 import { Broadcast } from 'telefunc'
-import { HolderGrants, liveLeases } from 'telefunc-source/wire-protocol/adapter/cloudflare/leases.ts'
-import { withCloudflareSession } from 'telefunc-source/wire-protocol/adapter/cloudflare/session.ts'
-import { CloudflareRoomDriver } from 'room-source/cloudflare/CloudflareRoomDriver.ts'
-import { routeScope } from 'room-source/cloudflare/routes.ts'
-import { encodeLaneKey } from 'room-source/backend/laneKey.ts'
-import { hostedMembers, memberCellKey, memberLeaseCellKey, leaseCellKey } from 'room-source/server/store/cells.ts'
-import { Room } from 'room-source/index.ts'
+import { HolderGrants, currentCloudflareMember, liveLeases } from 'telefunc/__internal'
+import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
 
-const hub = new Telefunc({ scale: BENCH_SCALE })
-const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
+const sessionRequests = new WeakMap()
+const sessionComplete = Symbol()
+const hub = new Telefunc({
+  scale: LINKS_SCALE,
+  async context(request) {
+    const run = sessionRequests.get(request)
+    if (run === undefined) return {}
+    await run()
+    // The fixture runs in the adapter's session without sending a telefunction call.
+    throw sessionComplete
+  },
+})
+export const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
 const linkOpens = new Map()
 const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
 const inc = 'bench-inc'
+// The lane tests seed a member and a lease so commits check that the publisher has a live holder.
+const publisherCell = 'm:publisher'
+const publisherLease = 'bench-lease'
+const required = { keys: [publisherCell], beside: { of: 'm:', reference: 'ml:', target: 'session:' } }
 const benchmarkKey = { p4: 'broadcast-4k', p64: 'broadcast-64k' }
 const MiB = 1024 * 1024
 const burstSizes = {
@@ -139,20 +150,6 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       }
     })
   }
-  telefuncBroadcastPublish(request) {
-    counters.unary++
-    return super.telefuncBroadcastPublish(request)
-  }
-  telefuncBroadcastForward(request) {
-    counters.unary++
-    counters.forwards++
-    return super.telefuncBroadcastForward(request)
-  }
-  telefuncBroadcastDeliver(request) {
-    counters.unary++
-    counters.deliveries++
-    return super.telefuncBroadcastDeliver(request)
-  }
   telefuncDurableObjectCall(name, method, args) {
     if (!linked) counters.unary++
     return super.telefuncDurableObjectCall(name, method, args)
@@ -177,117 +174,28 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     else if ((info.seq === 1 && name.startsWith('slow-large')) || payload.byteLength >= MiB) await delay(350)
     return 0
   }
-  async exercise(mode, peer) {
-    const send = (name, seq, bytes, slot, fill = 0) =>
-      this.links.send(
-        { name },
-        {
-          kind: 'deliver',
-          delivery: {
-            routes: [{ key: 'links-probe', kind: 'binary' }],
-            info: { seq, timestamp: Date.now() },
-            payload: new Uint8Array(bytes).fill(fill),
-          },
-          slot,
-        },
-      )
-    if (mode === 'renew') {
-      return this.links.call({ name: '__telefunc_room__:' + roomId }, (stub) =>
-        stub.telefuncDurableObjectCall('room', 'renewRoutes', [[]]),
-      )
+  exercise(mode, peer) {
+    return this.inSession('weur', () => exerciseLinks(mode, peer))
+  }
+  async inSession(bucket, run) {
+    const request = new Request('http://links.test/_telefunc', {
+      method: 'POST',
+      headers: {
+        'x-telefunc-shard': this.ctx.id.name,
+        'x-telefunc-broadcast-bucket': bucket,
+      },
+    })
+    let result
+    sessionRequests.set(request, async function runTest() {
+      result = await run()
+    })
+    try {
+      await super.fetch(request)
+    } catch (error) {
+      if (error === sessionComplete) return result
+      throw error
     }
-    if (mode === 'killed') return send(peer, 1, 1024 * 1024)
-    if (mode === 'after') return send(peer, 2, 1024)
-    if (mode === 'ordinary-budget') {
-      const answers = []
-      for (let i = 0; i < 5; i++) {
-        answers.push(send('slow-large-ordinary-' + i, 1, 16))
-        answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
-      }
-      const slow = Promise.allSettled(answers)
-      const immediate = (await Promise.all(answers.map(alreadyShed))).filter(Boolean).length
-      await Promise.all([send('fast-ordinary', 1, 1024), send('fast-ordinary', 2, 1024)])
-      const shed = (await slow).filter(queueBudgetRejection).length
-      return { immediate, shed }
-
-      async function alreadyShed(answer) {
-        try {
-          await Promise.race([answer, undefined])
-          return false
-        } catch (reason) {
-          return queueBudgetRejection({ status: 'rejected', reason })
-        }
-      }
-    }
-    if (mode === 'room-call-budget' || mode === 'room-mixed-call-budget') {
-      const mixed = mode === 'room-mixed-call-budget'
-      this.getSession().broadcast.locate('weur')
-      return withCloudflareSession(this.getSession(), async () => {
-        const driver = this.room()
-        const required = hostedMembers(lane.member)
-        const commit = (roomId, bytes) => driver.commitLane({ roomId, inc, lane }, new Uint8Array(bytes), { required })
-        const rooms = mixed ? ['budget-mixed'] : Array.from({ length: 4 }, (_, i) => 'budget-' + i)
-        const first = rooms.map((roomId) => commit(roomId, 16))
-        if (mixed) first.push(send('peer-budget-mixed', 1, MiB))
-        const large = rooms.map((roomId) => commit(roomId, 20 * MiB))
-        if (mixed) large.push(send('peer-budget-mixed', 2, 20 * MiB))
-        const outcomes = Promise.allSettled(large)
-        return {
-          first: (await Promise.all(first)).map((receipt) => receipt.seq ?? receipt),
-          kept: (await outcomes).filter(({ status }) => status === 'fulfilled').length,
-          shed: (await outcomes).filter(queueBudgetRejection).length,
-        }
-      })
-    }
-    if (mode === 'large-siblings' || mode === 'large-budget') {
-      const first = send(peer, 1, 16)
-      const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
-      if (mode === 'large-budget') {
-        const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
-        return queued.filter(queueBudgetRejection).length
-      }
-      return Promise.all([
-        first,
-        large,
-        send('fast-sib', 1, MiB),
-        send('fast-sib', 2, 1024),
-        send('fast-sib', 3, 1024),
-        send('fast-lossy', 1, MiB),
-        send('fast-lossy', 2, 1024, 'cursor'),
-      ])
-    }
-    const first = send(peer, 1, 1024 * 1024)
-    if (mode === 'budget-slots') {
-      const backlog = Promise.allSettled(
-        Array.from({ length: 32 }, (_, i) => send(peer, i + 2, i < 31 ? MiB / 2 : 400 * 1024)),
-      )
-      await delay(10)
-      const fast = 'peer-cursor'
-      const answers = await Promise.all([
-        send(fast, 1, MiB),
-        send(fast, 2, 10 * 1024, 'cursor'),
-        send(fast, 3, 200 * 1024, 'cursor'),
-      ])
-      await first
-      return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
-    }
-    if (mode === 'slots') {
-      const reliable = send(peer, 2, 1024)
-      const older = send(peer, 3, 1024, 'track')
-      const sibling = send(peer, 4, 1024, 'other')
-      const newest = send(peer, 5, 1024, 'track')
-      const answers = await Promise.all([first, reliable, older, sibling, newest])
-      return answers
-    }
-    const sibling = send('peer-sibling', 1, 1024)
-    const queued = Array.from({ length: 32 }, (_, i) => send(peer, i + 2, 512 * 1024))
-    const nextSibling = send('peer-sibling', 2, 1024)
-    const [result] = await Promise.all([
-      Promise.allSettled(queued),
-      Promise.allSettled([first]),
-      Promise.all([sibling, nextSibling]),
-    ])
-    return result.filter(queueBudgetRejection).length
+    throw new Error('Test request did not enter the Telefunc session')
   }
   async releaseRetryCount() {
     const clock = Date.now
@@ -308,31 +216,31 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     }
   }
   unexpiredLeases() {
-    const scope = routeScope(inc, encodeLaneKey(lane))
+    const scope = JSON.stringify([inc, 'binary:publisher:video'])
     const countAt = (now) => liveLeases(this.ctx.storage.sql, [scope], now, (holder) => holder).length
     const now = Date.now()
     return [countAt(now), countAt(now + 90_000)]
   }
-  async releasedRouteDelivery() {
-    const route = { key: 'released-route', kind: 'binary' }
-    const member = this.getSession().broadcast
-    const removal = Promise.withResolvers()
-    member.subscribeLocal(route, { deliver() {} })(removal.promise)
-    const take = () =>
-      member.deliver({
-        routes: [route],
-        payload: new Uint8Array(),
-        info: { seq: 1, timestamp: Date.now() },
-        owed: true,
-      })
-    const withinLease = take()
-    removal.resolve(true)
-    await removal.promise
-    return [withinLease, take()]
+  releasedRouteDelivery() {
+    return this.inSession('weur', async () => {
+      const route = { key: 'released-route', kind: 'binary' }
+      const member = currentCloudflareMember()
+      const removal = Promise.withResolvers()
+      member.subscribeLocal(route, { deliver() {} })(removal.promise)
+      const link = super.telefuncLink()
+      const take = () =>
+        link.take({
+          kind: 'deliver',
+          delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
+        })
+      const withinLease = await take()
+      removal.resolve(true)
+      await removal.promise
+      return [withinLease, await take()]
+    })
   }
-  async joinDisposableRoom(roomId) {
-    this.getSession().broadcast.locate('weur')
-    return withCloudflareSession(this.getSession(), async () => {
+  joinDisposableRoom(roomId) {
+    return this.inSession('weur', async () => {
       const room = await Room.create(roomId)
       await room.join()
     })
@@ -350,8 +258,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   async receiver(bucket, mode, stallMs, paceMs, track) {
     this.stallMs = stallMs
     this.paceMs = paceMs
-    this.getSession().broadcast.locate(bucket)
-    return withCloudflareSession(this.getSession(), async () => {
+    return this.inSession(bucket, async () => {
       const seqs = []
       samples.set(this.ctx.id.name + ':' + mode, seqs)
       const deliver = (body, { seq }) => {
@@ -361,16 +268,12 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         else seqs.push(seq)
       }
       if (mode === 'room-shared-relay') {
-        const driver = this.room()
-        await Promise.all(relayRooms.map(subscribe))
-        async function subscribe(roomId) {
-          const receive = (body) => seqs.push(body[0])
-          await ready(driver.subscribe({ roomId, inc: roomId, lane }, { deliver: receive }))
-        }
+        const plane = getRoomPlane()
+        const receive = (body) => seqs.push(body[0])
+        await Promise.all(relayRooms.map((roomId) => plane.subscribeLane(roomId, roomId, lane, receive).ready))
       } else if (mode.startsWith('room')) {
         track ??= mode.startsWith('room-pressure') || mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
-        const attempt = this.room().subscribe({ roomId, inc, lane: { ...lane, track } }, { deliver })
-        await ready(attempt)
+        await getRoomPlane().subscribeLane(roomId, inc, { ...lane, track }, deliver).ready
       } else if (mode === 'large-text') {
         await Broadcast.subscribe(mode, deliver).opened
       } else {
@@ -378,19 +281,14 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       }
     })
   }
-  room() {
-    return new CloudflareRoomDriver({ getNamespace: () => this.env.TelefuncDurableObject, locationFallback: 'weur' })
-  }
   async publish(mode, count, size, hz) {
-    this.getSession().broadcast.locate('weur')
-    return withCloudflareSession(this.getSession(), async () => {
+    return this.inSession('weur', async () => {
       const payload = new Uint8Array(size)
       const start = Date.now()
-      const driver = this.room()
-      const required = hostedMembers(lane.member)
+      const store = getRoomPlane().direct
       const publish =
         mode === 'room'
-          ? () => driver.commitLane({ roomId, inc, lane }, payload, { lossy: true, required })
+          ? () => store.commitLane({ roomId, inc, lane }, payload, { lossy: true, required })
           : () => Broadcast.publishBinary(benchmarkKey[mode], payload)
       let first
       let last
@@ -412,17 +310,15 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     })
   }
   async regression(mode) {
-    this.getSession().broadcast.locate('weur')
-    return withCloudflareSession(this.getSession(), async () => {
+    return this.inSession('weur', async () => {
       if (mode.startsWith('room')) {
-        const driver = this.room()
-        const required = hostedMembers(lane.member)
-        const commit = (payload) => driver.commitLane({ roomId, inc, lane }, payload, { required })
+        const store = getRoomPlane().direct
+        const commit = (payload) => store.commitLane({ roomId, inc, lane }, payload, { required })
         if (mode === 'room-uplink') {
           const send = (value, bytes) => {
             const payload = new Uint8Array(bytes)
             payload[0] = value
-            return driver.commitLane({ roomId, inc, lane }, payload, { required, lossy: true })
+            return store.commitLane({ roomId, inc, lane }, payload, { required, lossy: true })
           }
           const [first, ...updates] = await Promise.allSettled([
             send(1, MiB),
@@ -467,13 +363,114 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     })
   }
 }
-function ready(attempt) {
-  return new Promise((resolve, reject) =>
-    attempt.onStateChange((state, reason) => {
-      if (state === 'ready') resolve()
-      if (state === 'closed') reject(reason)
-    }),
-  )
+async function exerciseLinks(mode, peer) {
+  const { links } = currentCloudflareMember()
+  const send = (name, seq, bytes, slot, fill = 0) =>
+    links.send(
+      { name },
+      {
+        kind: 'deliver',
+        delivery: {
+          routes: [{ key: 'links-probe', kind: 'binary' }],
+          info: { seq, timestamp: Date.now() },
+          payload: new Uint8Array(bytes).fill(fill),
+        },
+        slot,
+      },
+    )
+  if (mode === 'renew') {
+    return links.call({ name: '__telefunc_room__:' + roomId }, (stub) =>
+      stub.telefuncDurableObjectCall('room', 'renewRoutes', [[]]),
+    )
+  }
+  if (mode === 'killed') return send(peer, 1, 1024 * 1024)
+  if (mode === 'after') return send(peer, 2, 1024)
+  if (mode === 'ordinary-budget') {
+    const answers = []
+    for (let i = 0; i < 5; i++) {
+      answers.push(send('slow-large-ordinary-' + i, 1, 16))
+      answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
+    }
+    const slow = Promise.allSettled(answers)
+    const immediate = (await Promise.all(answers.map(alreadyShed))).filter(Boolean).length
+    await Promise.all([send('fast-ordinary', 1, 1024), send('fast-ordinary', 2, 1024)])
+    const shed = (await slow).filter(queueBudgetRejection).length
+    return { immediate, shed }
+
+    async function alreadyShed(answer) {
+      try {
+        await Promise.race([answer, undefined])
+        return false
+      } catch (reason) {
+        return queueBudgetRejection({ status: 'rejected', reason })
+      }
+    }
+  }
+  if (mode === 'room-call-budget' || mode === 'room-mixed-call-budget') {
+    const mixed = mode === 'room-mixed-call-budget'
+    const store = getRoomPlane().direct
+    const commit = (roomId, bytes) => store.commitLane({ roomId, inc, lane }, new Uint8Array(bytes), { required })
+    const rooms = mixed ? ['budget-mixed'] : Array.from({ length: 4 }, (_, i) => 'budget-' + i)
+    const first = rooms.map((roomId) => commit(roomId, 16))
+    if (mixed) first.push(send('peer-budget-mixed', 1, MiB))
+    const large = rooms.map((roomId) => commit(roomId, 20 * MiB))
+    if (mixed) large.push(send('peer-budget-mixed', 2, 20 * MiB))
+    const outcomes = Promise.allSettled(large)
+    return {
+      first: (await Promise.all(first)).map((receipt) => receipt.seq ?? receipt),
+      kept: (await outcomes).filter(({ status }) => status === 'fulfilled').length,
+      shed: (await outcomes).filter(queueBudgetRejection).length,
+    }
+  }
+  if (mode === 'large-siblings' || mode === 'large-budget') {
+    const first = send(peer, 1, 16)
+    const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
+    if (mode === 'large-budget') {
+      const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
+      return queued.filter(queueBudgetRejection).length
+    }
+    return Promise.all([
+      first,
+      large,
+      send('fast-sib', 1, MiB),
+      send('fast-sib', 2, 1024),
+      send('fast-sib', 3, 1024),
+      send('fast-lossy', 1, MiB),
+      send('fast-lossy', 2, 1024, 'cursor'),
+    ])
+  }
+  const first = send(peer, 1, 1024 * 1024)
+  if (mode === 'budget-slots') {
+    const backlog = Promise.allSettled(
+      Array.from({ length: 32 }, (_, i) => send(peer, i + 2, i < 31 ? MiB / 2 : 400 * 1024)),
+    )
+    await delay(10)
+    const fast = 'peer-cursor'
+    const answers = await Promise.all([
+      send(fast, 1, MiB),
+      send(fast, 2, 10 * 1024, 'cursor'),
+      send(fast, 3, 200 * 1024, 'cursor'),
+    ])
+    await first
+    return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
+  }
+  if (mode === 'slots') {
+    const reliable = send(peer, 2, 1024)
+    const older = send(peer, 3, 1024, 'track')
+    const sibling = send(peer, 4, 1024, 'other')
+    const newest = send(peer, 5, 1024, 'track')
+    const answers = await Promise.all([first, reliable, older, sibling, newest])
+    return answers
+  }
+  const sibling = send('peer-sibling', 1, 1024)
+  const queued = Array.from({ length: 32 }, (_, i) => send(peer, i + 2, 512 * 1024))
+  const nextSibling = send('peer-sibling', 2, 1024)
+  const [result] = await Promise.all([
+    Promise.allSettled(queued),
+    Promise.allSettled([first]),
+    Promise.all([sibling, nextSibling]),
+  ])
+  return result.filter(queueBudgetRejection).length
 }
 
 async function publishBurst(mode) {
@@ -525,24 +522,23 @@ export default {
       case '/regression': {
         const frameList = url.searchParams.get('frames')
         if (mode === 'room-shared-relay') {
-          const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
-          const payload = new Uint8Array(url.searchParams.get('bytes') * 1)
-          payload[0] = url.searchParams.get('value') * 1
-          const result = await driver.commitLane({ roomId: id, inc: id, lane }, payload, {
+          const store = getRoomPlane().direct
+          const payload = new Uint8Array(Number(url.searchParams.get('bytes')))
+          payload[0] = Number(url.searchParams.get('value'))
+          const result = await store.commitLane({ roomId: id, inc: id, lane }, payload, {
             lossy: true,
-            required: hostedMembers(lane.member),
+            required,
           })
           return Response.json(result)
         }
         if (frameList !== null || mode === 'room-worker') {
           const frames = frameList === null ? Array(5).fill([lane.track, MiB, false]) : JSON.parse(frameList)
-          const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
-          const required = hostedMembers(lane.member)
+          const store = getRoomPlane().direct
           const started = Date.now()
           const answers = frames.map(async ([key, bytes, lossy]) => {
             if (mode.startsWith('room')) {
               const payload = new Uint8Array(bytes)
-              const receipt = await driver.commitLane({ roomId, inc, lane: { ...lane, track: key } }, payload, {
+              const receipt = await store.commitLane({ roomId, inc, lane: { ...lane, track: key } }, payload, {
                 required,
                 lossy,
               })
@@ -595,22 +591,22 @@ export default {
         } catch {}
         break
       case '/room': {
-        const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
+        const store = getRoomPlane().direct
         const target = url.searchParams.get('id') ?? roomId
         const incarnation = relayRooms.includes(target) ? target : inc
-        await driver.compareExchangeHead(
+        await store.compareExchangeHead(
           target,
           { form: 'absent' },
           {
             head: { rev: '1', currentInc: incarnation, state: 'open', config: new Uint8Array() },
           },
         )
-        await driver.compareExchangeCells(target, incarnation, {
+        await store.compareExchangeCells(target, incarnation, {
           expect: [],
           mutations: [
-            { key: memberCellKey(lane.member), bytes: Uint8Array.of(1) },
-            { key: memberLeaseCellKey(lane.member), bytes: new TextEncoder().encode('bench-lease') },
-            { key: leaseCellKey('bench-lease'), bytes: Uint8Array.of(1), ttlMs: 120000 },
+            { key: publisherCell, bytes: Uint8Array.of(1) },
+            { key: 'ml:publisher', bytes: new TextEncoder().encode(publisherLease) },
+            { key: 'session:' + publisherLease, bytes: Uint8Array.of(1), ttlMs: 120000 },
           ],
         })
         break

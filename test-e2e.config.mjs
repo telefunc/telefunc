@@ -83,6 +83,11 @@ function getCiJobs() {
       setups: setupModern,
     },
     {
+      name: 'Cloudflare Links',
+      command: 'pnpm --dir test/@cloudflare_vite-plugin run test:links',
+      setups: setupModern,
+    },
+    {
       name: 'Next.js',
       setups,
     },
