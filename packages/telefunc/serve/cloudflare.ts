@@ -9,9 +9,12 @@ import crossws from 'crossws/adapters/cloudflare'
 import type { Peer } from 'crossws'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux, getChannelMux, type SessionHold } from '../wire-protocol/channel/server/ChannelMux.js'
+import { handleSseChannelRequest } from '../wire-protocol/channel/server/sse.js'
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
+import { createHttpResponse } from '../node/server/runTelefunc.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import { handleTelefunctionBug } from '../node/server/runTelefunc/validateTelefunctionError.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
 import {
@@ -53,7 +56,11 @@ import type { TelefuncDurableObjectNamespace } from '../wire-protocol/adapter/cl
 import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
-import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
+import {
+  STATUS_BODY_INTERNAL_SERVER_ERROR,
+  STATUS_CODE_INTERNAL_SERVER_ERROR,
+  STATUS_CODE_MALFORMED_REQUEST,
+} from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
@@ -107,12 +114,7 @@ class Telefunc {
 }
 
 function telefunc(options?: CloudflareOptions): TelefuncServe {
-  setAdapterLimits({
-    maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES,
-    maxMemory: DURABLE_OBJECT_MAX_MEMORY,
-    // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
-    billsIncomingWebSocketMessages: true,
-  })
+  setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const baseInstanceName = options?.instanceName ?? 'telefunc'
   const scale = options?.scale
@@ -134,6 +136,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     ...getTelefuncChannelOptions({
       bufferedAmount: () => undefined,
       copiesOnSend: true,
+      // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
       cloudflareUplinks: {
         wireHome: (request) => readForwardedTarget(request)?.locationBucket,
         onUploadLoss(peer, held, terminate) {
@@ -254,10 +257,28 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
+        // The page names it from then on, so it reaches this Durable Object from any region.
+        const extraHeaders: [string, string][] | undefined = target
+          ? [[SESSION_HOME_HEADER, target.locationBucket]]
+          : undefined
+        if (getRequestKind(request, getTelefuncUrl()) === REQUEST_KIND.SSE) {
+          try {
+            const sse = await handleSseChannelRequest(request, undefined, request.signal)
+            if (sse.drained) return new Response(null, { status: 204, headers: extraHeaders })
+            return toResponse(createHttpResponse(sse), extraHeaders)
+          } catch (err) {
+            handleTelefunctionBug(err)
+            const headers = new Headers(extraHeaders)
+            headers.set('Content-Type', 'text/plain')
+            return new Response(STATUS_BODY_INTERNAL_SERVER_ERROR, {
+              status: STATUS_CODE_INTERNAL_SERVER_ERROR,
+              headers,
+            })
+          }
+        }
         const context = getContext ? await getContext(request, this.env) : undefined
         const response = await serve(context ? { request, context } : { request })
-        // The page names it from then on, so it reaches this Durable Object from any region.
-        return toResponse(response, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
+        return toResponse(response, extraHeaders)
       })
     }
 

@@ -2,7 +2,7 @@
 // modules through fake sockets and requests, so the order of its steps is chosen rather than raced.
 
 import { expect, test, vi } from 'vitest'
-import { config as serverConfig, setAdapterLimits } from '../../node/server/serverConfig.js'
+import { config as serverConfig } from '../../node/server/serverConfig.js'
 import { assert } from '../../utils/assert.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
@@ -16,7 +16,7 @@ import { decode, encode, isOneFrame, messageFrames } from '../wire/frame.js'
 import { encodeU32, parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
 import { TAG } from '../wire/tags.js'
 import type { ReconciledPayload } from '../wire/payloads.js'
-import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES, WS_CLOSE_PAGE_LEFT } from '../constants.js'
+import { CHANNEL_TRANSPORT, WS_CLOSE_PAGE_LEFT } from '../constants.js'
 
 vi.mock('../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../constants.js')>()),
@@ -25,11 +25,6 @@ vi.mock('../constants.js', async (importOriginal) => ({
 }))
 
 serverConfig.channel = { transports: ['sse', 'ws'] }
-setAdapterLimits({
-  maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
-  maxMemory: 512 * 1024 * 1024,
-  billsIncomingWebSocketMessages: true,
-})
 
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 1))
@@ -190,7 +185,7 @@ test("a frame its channel refuses while the page's last upload drains ends the p
     bufferedAmount: () => 0,
     close: (_socket, end) => closes.push(end),
   }
-  mux.onWireOpen(socket, transport)
+  mux.onWireOpen(socket, transport, {})
   const ends: (Error | null)[] = []
   for (const id of ['A', 'B']) {
     const channel = new ServerChannel<string, never>({ id })

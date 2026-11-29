@@ -15,7 +15,7 @@ function isWebSocketUpgrade(request: Request): boolean {
 function toResponse(httpResponse: HttpResponse, extraHeaders?: readonly [string, string][]): Response {
   const headers = new Headers(httpResponse.headers)
   if (extraHeaders) for (const [name, value] of extraHeaders) headers.set(name, value)
-  return new Response(httpResponse.statusCode === 204 ? null : httpResponse.getReadableWebStream(), {
+  return new Response(httpResponse.getReadableWebStream(), {
     status: httpResponse.statusCode,
     headers,
   })

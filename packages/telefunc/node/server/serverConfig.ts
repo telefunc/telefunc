@@ -4,7 +4,7 @@ export { getTelefuncUrl }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
-export { billsIncomingWebSocketMessages, setAdapterLimits }
+export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
 export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
@@ -208,7 +208,6 @@ type ServerConfigState = {
   manifestConfig: Record<string, unknown>
   adapterMaxFrameBytes: number | undefined
   adapterMaxMemory: number | undefined
-  billsIncomingWebSocketMessages?: true
   defaultMaxMemory: number | undefined
   channelConfigInUse: boolean
   rootFromVite: string | null
@@ -456,18 +455,9 @@ function getServerExtensionTypes() {
 
 /** @internal The runtime's limits. It ends a WebSocket on a message past `maxFrameBytes`: the page refuses one, told by each
  *  channel the server makes and by each RECONCILED. */
-function setAdapterLimits(limits: {
-  maxFrameBytes: number
-  maxMemory: number
-  billsIncomingWebSocketMessages?: true
-}): void {
-  globalObject.adapterMaxFrameBytes = limits.maxFrameBytes
-  globalObject.adapterMaxMemory = limits.maxMemory
-  globalObject.billsIncomingWebSocketMessages = limits.billsIncomingWebSocketMessages
-}
-
-function billsIncomingWebSocketMessages(): boolean {
-  return globalObject.billsIncomingWebSocketMessages === true
+function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number; maxMemory: number }): void {
+  globalObject.adapterMaxFrameBytes = maxFrameBytes
+  globalObject.adapterMaxMemory = maxMemory
 }
 
 function getAdapterMaxFrameBytes(): number | undefined {

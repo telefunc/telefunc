@@ -81,7 +81,11 @@ function getTelefuncChannelOptions({
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
         if (!namesWireVersion(request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
-        getChannelMux().onWireOpen(peer, transport, cloudflareUplinks?.wireHome(request))
+        getChannelMux().onWireOpen(
+          peer,
+          transport,
+          cloudflareUplinks ? { home: cloudflareUplinks.wireHome(request) } : undefined,
+        )
       },
       terminate,
       handleError,

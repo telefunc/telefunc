@@ -32,10 +32,11 @@ import {
 import { pingDeadline } from '../../wire/pingDeadline.js'
 
 type SseChannelHttpResponse = {
-  statusCode: 200 | 204 | 400 | 409
+  statusCode: 200 | 400 | 409
   contentType: 'text/plain' | 'text/event-stream' | RefusalContentType
   headers: [string, string][]
   body: string | Readable | ReadableStream<Uint8Array<ArrayBuffer>>
+  drained?: true
 }
 
 type SseWire = {
@@ -125,8 +126,7 @@ class SseServerTransport {
           return await this.handleUplinkPost(connId, metadata.index, reader, clientGone)
       }
     } catch (err) {
-      // A body that ends mid-frame is the client's: refused, quietly. Anything else is our bug — rethrow so the request
-      // pipeline (`runTelefunc`) logs it and masks it as a 500.
+      // Refuse a body that ends mid-frame and let the caller report any unexpected error as a 500.
       if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
       throw err
     }
@@ -504,7 +504,7 @@ function okResponse(): SseChannelHttpResponse {
 }
 
 function drainedResponse(): SseChannelHttpResponse {
-  return { statusCode: 204, contentType: 'text/plain', headers: [], body: '' }
+  return { ...okResponse(), drained: true }
 }
 
 async function handleSseChannelRequest(

@@ -3,12 +3,7 @@ export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Se
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import {
-  billsIncomingWebSocketMessages,
-  getAdapterMaxFrameBytes,
-  getChannelConfig,
-  isWebSocketEnabled,
-} from '../../../node/server/serverConfig.js'
+import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { getRawContext } from '../../../node/server/context/context.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
@@ -290,7 +285,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
 
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
 
-  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, home?: string): void {
+  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, uploadChain?: { home?: string }): void {
     const recvBacklog = { bytes: 0, frames: 0 }
     const deliveries = new Deliveries()
     const attaching = new Set<ServerChannel>()
@@ -325,11 +320,16 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
       drainingPageLeft: false,
     }
     if (
+      uploadChain !== undefined &&
       transport.type === CHANNEL_TRANSPORT.WS &&
-      billsIncomingWebSocketMessages() &&
       this.options.transports.includes(CHANNEL_TRANSPORT.SSE)
     ) {
-      const uploads = new UploadChain({ wire, owner: this, preFinTimeoutMs: 3 * this.pingInterval, home })
+      const uploads = new UploadChain({
+        wire,
+        owner: this,
+        preFinTimeoutMs: 3 * this.pingInterval,
+        home: uploadChain.home,
+      })
       entry.uploads = uploads
       this.uploadChains ??= new Map()
       this.uploadChains.set(uploads.id, uploads)
