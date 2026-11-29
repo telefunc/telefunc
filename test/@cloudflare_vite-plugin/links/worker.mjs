@@ -380,8 +380,8 @@ async function exerciseLinks(mode, peer) {
           info: { seq, timestamp: Date.now() },
           payload: new Uint8Array(bytes).fill(fill),
         },
-        slot,
       },
+      { slot },
     )
   if (mode === 'renew') {
     return links.call({ name: '__telefunc_room__:' + roomId }, (stub) =>

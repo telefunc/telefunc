@@ -481,8 +481,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(
       createBasicBinding({
-        // The key's authority and the bucket's coordinator, as `telefuncBroadcastPublish` and `telefuncBroadcastForward`
-        // answer.
+        // The authority and relay each return an answer over their link.
         onPublish: async (_id, request) =>
           returned(await broadcast.publishToSubscribers(authorityState, broadcast.links(), request)),
         onForward: async (_id, request) => returned(await broadcast.forwardToBucket(broadcast.links(), request)),
@@ -642,7 +641,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       },
       onPublish: (_id, request) => broadcast.publishToSubscribers(authority, broadcast.links(), request),
       onForward: (_id, request) => broadcast.forwardToBucket(broadcast.links(), request),
-      // Each member Durable Object takes a delivery in its own session, as its `telefuncBroadcastDeliver` does.
+      // Each member Durable Object takes deliveries in its own session.
       async onDeliver(id, request) {
         if (state.waitForDelivery) await state.waitForDelivery()
         const session = byName.get(id.name)
@@ -782,6 +781,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         const frame = sending.mock.calls[0]?.[1]
         expect(payload).toEqual(Uint8Array.of(mark, first, 2))
         expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
+        expect(sending.mock.calls[0]?.[2]?.settled).toBe(lossy ? undefined : 'publish')
       },
     )
 

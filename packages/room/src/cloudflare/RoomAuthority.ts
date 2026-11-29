@@ -26,7 +26,7 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
   type BroadcastDelivery,
-  type Links,
+  type CloudflareLinks,
   getOrCreate,
   grantHolder,
   leaseRegistered,
@@ -201,7 +201,7 @@ class RoomAuthority {
   private readonly ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void }
   private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
-  private readonly links: Links
+  private readonly links: CloudflareLinks
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
   private directoryUnavailable = false

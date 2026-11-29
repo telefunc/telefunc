@@ -14,6 +14,7 @@ export type {
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
   CloudflareExtensionMethods,
+  CloudflareLinks,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
@@ -78,11 +79,16 @@ type CloudflareRegions = {
   ): Promise<void>
 }
 
+type CloudflareLinks = {
+  call: Links['call']
+  pausedFor(target: string): number
+}
+
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
   /** Sends through Broadcast's regions from this Durable Object. */
   regions: CloudflareRegions
-  links: Links
+  links: CloudflareLinks
   /** The Telefunc Durable Object namespace, for calls to other Durable Objects. */
   getNamespace: () => TelefuncExtensionNamespace
 }
@@ -97,7 +103,7 @@ type CloudflarePlaneKit = {
 
 /** The Broadcast member of a session Durable Object, as an extension's code running in it uses it. */
 type CloudflareMember = {
-  readonly links: Links
+  readonly links: CloudflareLinks
   /** The bucket the session was placed in, from the request that reached it; null before one did. */
   readonly bucket: string | null
   /** This incarnation of the session DO, as a driver's `hostKey()`. */

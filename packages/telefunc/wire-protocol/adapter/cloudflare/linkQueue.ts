@@ -3,7 +3,6 @@ export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import { isLossy } from '../../channel/broadcastPayload.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
@@ -18,9 +17,9 @@ import {
 } from './linkPressure.js'
 
 type Frame =
-  | { kind: 'publish'; request: BroadcastPublishRequest; slot?: string }
-  | { kind: 'forward'; request: BroadcastForwardRequest; slot?: string }
-  | { kind: 'deliver'; delivery: BroadcastDelivery; slot?: string }
+  | { kind: 'publish'; request: BroadcastPublishRequest }
+  | { kind: 'forward'; request: BroadcastForwardRequest }
+  | { kind: 'deliver'; delivery: BroadcastDelivery }
   | { kind: 'call'; extension: string; method: string; args: unknown[] }
 
 type DataFrame = Exclude<Frame, { kind: 'call' }>
@@ -66,6 +65,8 @@ type Line = PressureLine<Entry> & {
   carrier: Carrier
   idle?: Timer
 }
+// Each upstream hop gives the next hop room to report a loss.
+const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 
 /** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
@@ -87,7 +88,11 @@ class Links {
     })
   }
 
-  send<F extends DataFrame>(target: LinkTarget, frame: F): Promise<Answers[F['kind']] | undefined> {
+  send<F extends DataFrame>(
+    target: LinkTarget,
+    frame: F,
+    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES },
+  ): Promise<Answers[F['kind']] | undefined> {
     this.sweepPauses()
     const { payload } = frame.kind === 'deliver' ? frame.delivery : frame.request
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
@@ -95,8 +100,8 @@ class Links {
       bytes: ENTRY_BYTES + payloadBytes,
       payload,
       payloadBytes,
-      settledCap: settledCap(frame),
-      slot: frame.slot,
+      settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
+      slot: options?.slot,
       opens: true,
       answer: createDeferred(),
       send: (carrier) => {
@@ -426,11 +431,4 @@ class Links {
       console.error(error)
     }
   }
-}
-
-function settledCap(frame: DataFrame): number | undefined {
-  // Each upstream hop has another MiB in flight to give the next hop room to report a loss.
-  if (frame.kind === 'forward' && frame.request.settled === true) return FORWARD_BYTES
-  if (frame.kind === 'publish' && !isLossy(frame.request.payload)) return PUBLISH_BYTES
-  return undefined
 }

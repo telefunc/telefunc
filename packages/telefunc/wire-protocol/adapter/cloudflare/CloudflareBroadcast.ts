@@ -79,6 +79,7 @@ class CloudflareBroadcast {
       const answer = await links.send(
         { name: this.authorityName(route.key), hint: member?.bucket ?? undefined },
         { kind: 'publish', request },
+        { settled: isLossy(payload) ? undefined : 'publish' },
       )
       if (answer === undefined) throw new Error('A reliable Cloudflare publish was dropped')
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
@@ -162,14 +163,10 @@ class CloudflareBroadcast {
           // The delivery already logged direct lossy member failures.
           if (mode === 'lossy-publish') return
         } else {
-          const name = this.relayName(key, bucket, count)
           loss = await links.send(
-            { name, hint: bucket },
-            {
-              kind: 'forward',
-              request: { ...delivery, members, settled: mode === 'settled' ? true : undefined },
-              slot: delivery.slot,
-            },
+            { name: this.relayName(key, bucket, count), hint: bucket },
+            { kind: 'forward', request: { ...delivery, members, settled: mode === 'settled' ? true : undefined } },
+            { slot: delivery.slot, settled: mode === 'settled' ? 'forward' : undefined },
           )
         }
         if (loss == null) return
@@ -240,7 +237,7 @@ async function deliverToMembers(
   delivery: BroadcastDelivery,
 ): Promise<ForwardLoss | null> {
   const outcomes = await Promise.allSettled(
-    members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery, slot: delivery.slot })),
+    members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery }, { slot: delivery.slot })),
   )
   const keys = delivery.routes.map((route) => route.key).join("', '")
   return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)

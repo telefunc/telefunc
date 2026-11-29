@@ -233,7 +233,8 @@ function deliveryLinks() {
     send(name: string, seq: number, payload: string | Uint8Array, slot?: string) {
       return links.send(
         { name },
-        { kind: 'deliver', delivery: { routes: [], payload, info: { seq, timestamp: 0 } }, slot },
+        { kind: 'deliver', delivery: { routes: [], payload, info: { seq, timestamp: 0 } } },
+        { slot },
       )
     },
     received,
@@ -248,6 +249,13 @@ function deliveryLinks() {
 function useFakeTimers() {
   vi.useFakeTimers()
   onTestFinished(() => void vi.useRealTimers())
+}
+
+function settledFrame(kind: 'forward' | 'publish', payload: Uint8Array, seq = 1) {
+  const route = { key: 'video', kind: 'binary' } as const
+  if (kind === 'publish') return { kind, request: { ...route, payload } }
+  const request = { payload, info: { seq, timestamp: 0 }, routes: [route], members: ['viewer'], settled: true as const }
+  return { kind, request }
 }
 
 describe('the outgoing Cloudflare link for settled fan-out', () => {
@@ -270,15 +278,8 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     const take = vi.fn(() => held.promise)
     const links = openLinks(take)
     const payload = new Uint8Array(MiB / 2)
-    const route = { key: 'video', kind: 'binary' } as const
     const target = { name: 'stalled' }
-    const send = () =>
-      kind === 'forward'
-        ? links.send(target, {
-            kind,
-            request: { payload, info: { seq: 1, timestamp: 0 }, routes: [route], members: ['viewer'], settled: true },
-          })
-        : links.send(target, { kind, request: { ...route, payload } })
+    const send = () => links.send(target, settledFrame(kind, payload), { settled: kind })
     const sent = Array.from({ length: count }, send)
     const next = send()
     await vi.advanceTimersByTimeAsync(2 * grace)
@@ -311,26 +312,13 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     async (kind, peers, count, grace, lost) => {
       const held = Promise.withResolvers<null>()
       const links = openLinks(() => held.promise)
-      const route = { key: 'video', kind: 'binary' } as const
       const rejected = vi.fn()
       const answers = []
       for (let peer = 0; peer < peers; peer++) {
         for (let i = 0; i < count; i++) {
           const target = { name: String(peer) }
           const payload = new Uint8Array(MiB / 2)
-          const answer =
-            kind === 'forward'
-              ? links.send(target, {
-                  kind,
-                  request: {
-                    payload,
-                    info: { seq: i + 1, timestamp: 0 },
-                    routes: [route],
-                    members: ['viewer'],
-                    settled: true,
-                  },
-                })
-              : links.send(target, { kind, request: { ...route, payload } })
+          const answer = links.send(target, settledFrame(kind, payload, i + 1), { settled: kind })
           answers.push(answer.catch(rejected))
         }
       }
@@ -358,26 +346,11 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
       return new Promise<null>((resolve) => setTimeout(() => resolve(null), nextAnswerAt - now))
     })
     const links = openLinks(take)
-    const route = { key: 'video', kind: 'binary' } as const
     const target = { name: 'streaming' }
     const sent = Promise.allSettled(
-      Array.from({ length: count }, (_, i) => {
-        const payload = new Uint8Array(MiB / 2)
-        const answer =
-          kind === 'forward'
-            ? links.send(target, {
-                kind,
-                request: {
-                  payload,
-                  info: { seq: i + 1, timestamp: 0 },
-                  routes: [route],
-                  members: ['viewer'],
-                  settled: true,
-                },
-              })
-            : links.send(target, { kind, request: { ...route, payload } })
-        return answer
-      }),
+      Array.from({ length: count }, (_, i) =>
+        links.send(target, settledFrame(kind, new Uint8Array(MiB / 2), i + 1), { settled: kind }),
+      ),
     )
     await vi.advanceTimersByTimeAsync(150 + (count - 1) * 10)
     expect(await sent).toEqual(Array(count).fill({ status: 'fulfilled', value: null }))
@@ -399,6 +372,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
           kind: 'publish',
           request: { key: 'video', kind: 'binary', payload: new Uint8Array(bytes) },
         },
+        { settled: 'publish' },
       )
     const first = send(firstMiB * MiB)
     const second = send(secondMiB * MiB)
@@ -456,6 +430,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
             kind: 'forward',
             request: { ...delivery, payload: new Uint8Array(MiB / 2), members: ['viewer'], settled: true },
           },
+          { settled: 'forward' },
         ),
       ),
     )
