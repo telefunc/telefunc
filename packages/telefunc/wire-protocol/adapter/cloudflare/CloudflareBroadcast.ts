@@ -13,6 +13,7 @@ import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
@@ -81,7 +82,7 @@ class CloudflareBroadcast {
         { kind: 'publish', request },
         { settled: isLossy(payload) ? undefined : 'publish' },
       )
-      if (answer === undefined) throw new Error('A reliable Cloudflare publish was dropped')
+      assert(answer !== undefined)
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {

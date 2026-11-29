@@ -629,6 +629,14 @@ export default {
           await ns.getByName(id === 'authority' ? authorityId : id).stop()
         } catch {}
         break
+      case '/control': {
+        const store = getRoomPlane().direct
+        const lane = { kind: 'control' }
+        const result = url.searchParams.has('read')
+          ? await store.reads.readLaneOrder(roomId, inc, lane)
+          : await store.commitLane({ roomId, inc, lane }, Uint8Array.of(1))
+        return Response.json(result?.seq ?? null)
+      }
       case '/room': {
         const store = getRoomPlane().direct
         const target = url.searchParams.get('id') ?? roomId

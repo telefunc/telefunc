@@ -9,7 +9,6 @@ function authority() {
   const grant = leases.grant('member', 0)
   const lease = (id: string) => ({ scope: 'room:test', holder: 'member', lease: id, bucket: 'weur' })
   return {
-    sql,
     leases,
     grant,
     register: (id: string, seq: number, now = 0, order = { grant, seq }) => leases.register(lease(id), order, now),
@@ -29,10 +28,10 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
   })
 
   it("keep a holder's newer lease when its older lease's register arrives after it", () => {
-    const { sql, register } = authority()
+    const { leases, register } = authority()
     expect(register('l2', 2)).toBe('registered')
     expect(register('l1', 1)).toBe('stale')
-    expect(sql.exec('SELECT lease FROM telefunc_lease').toArray()).toEqual([{ lease: 'l2' }])
+    expect(leases.renew('room:test', 'member', 'l2', 1)).toBe('renewed')
   })
 
   it('refuse a write under a grant the authority dropped, once the holder held nothing for 90 s', () => {

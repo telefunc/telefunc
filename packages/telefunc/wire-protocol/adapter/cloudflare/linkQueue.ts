@@ -1,6 +1,7 @@
 export { Links }
 export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke }
 
+import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
@@ -109,7 +110,7 @@ class Links {
       opens: true,
       answer: createDeferred(),
       send: (carrier) => {
-        if (carrier.kind !== 'open') throw new Error('A Cloudflare data frame requires an open link')
+        assert(carrier.kind === 'open')
         return carrier.end.take(frame)
       },
     }

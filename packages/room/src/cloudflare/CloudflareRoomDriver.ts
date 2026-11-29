@@ -48,7 +48,8 @@ import {
   openRoomAuthority,
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
-import { operationRequest } from '../server/store/roomOperations.js'
+import { operationRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
+import { encodeRoomRecord } from '../server/lanes/lanes.js'
 import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
@@ -79,7 +80,11 @@ class CloudflareRoomDriver implements RoomDriver {
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     const place = { roomId, bucket: this.bucketHere() }
-    return this.call(roomId, (authority) => authority.compareExchangeHead(expected, next, place))
+    return this.call(
+      roomId,
+      (authority) => authority.compareExchangeHead(expected, next, place),
+      next.head.config.byteLength,
+    )
   }
 
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
@@ -101,7 +106,8 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
-    return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange))
+    const bytes = exchange.mutations.reduce((total, { bytes }) => total + (bytes?.byteLength ?? 0), 0)
+    return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), bytes)
   }
 
   async commitLane(
@@ -138,7 +144,12 @@ class CloudflareRoomDriver implements RoomDriver {
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
     const request = operationRequest(operation, args)
-    return operationResult(request.name, await this.call(roomId, (authority) => authority.runOperation(inc, request)))
+    const payload =
+      currentRoomSessionSubscriptions() === null ? undefined : operationPayload(request as RoomOperationRequest)
+    const wire =
+      payload === undefined || request.name === 'storeDmReply' ? request : { name: request.name, args: payload }
+    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, wire), payload?.byteLength)
+    return operationResult(request.name, answer)
   }
 
   /** As `runOperation()`. A join that waits for this session's inbox of its member, which the join registers, carries
@@ -207,9 +218,13 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  private call<T>(roomId: string, invoke: (authority: CloudflareRoomAuthorityStub) => Promise<T>): Promise<T> {
+  private call<T>(
+    roomId: string,
+    invoke: (authority: CloudflareRoomAuthorityStub) => Promise<T>,
+    bytes?: number,
+  ): Promise<T> {
     const session = currentRoomSessionSubscriptions()
-    return rowLimited(session === null ? invoke(this.stub(roomId)) : session.callAuthority(roomId, invoke))
+    return rowLimited(session === null ? invoke(this.stub(roomId)) : session.callAuthority(roomId, invoke, { bytes }))
   }
 
   /** A room's authority, which the call that creates it places in `bucketHere()`. */
@@ -220,6 +235,20 @@ class CloudflareRoomDriver implements RoomDriver {
   /** The bucket of the session this call runs in, else `locationFallback`: a cron or queue handler has none. */
   private bucketHere(): string {
     return currentCloudflareMember()?.bucket ?? this.locationFallback
+  }
+}
+
+/** Encodes the structured payload once, for both link admission and the authority call. */
+function operationPayload(request: RoomOperationRequest): Uint8Array | undefined {
+  switch (request.name) {
+    case 'holdViews':
+    case 'join':
+    case 'leave':
+    case 'setRoomMeta':
+    case 'setMemberMeta':
+      return encodeRoomRecord(request.args)
+    case 'storeDmReply':
+      return request.args.reply
   }
 }
 

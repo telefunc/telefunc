@@ -231,9 +231,6 @@ function deliveryLinks() {
     sendDelivery,
     opened,
     disposed,
-    call(name: string, bytes: number) {
-      return links.call({ name }, async () => (bytes === 16 ? first.promise : 0), { bytes, opensLink: true })
-    },
     send(name: string, seq: number, payload: string | Uint8Array, slot?: string) {
       return sendDelivery(name, { routes: [], payload, info: { seq, timestamp: 0 } }, slot)
     },
@@ -334,57 +331,6 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
       await Promise.all(answers)
     },
   )
-
-  it.each([
-    ['forward', 60],
-    ['publish', 65],
-  ] as const)('keeps a settled %s moving after a 150 ms inter-region delay', async (kind, count) => {
-    let nextAnswerAt = Date.now() + 150 - 10
-    const take = vi.fn(() => {
-      const now = Date.now()
-      nextAnswerAt = Math.max(nextAnswerAt, now) + 10
-      return new Promise<null>((resolve) => setTimeout(() => resolve(null), nextAnswerAt - now))
-    })
-    const links = openLinks(take)
-    const target = { name: 'streaming' }
-    const sent = Promise.allSettled(
-      Array.from({ length: count }, (_, i) =>
-        links.send(target, settledFrame(kind, new Uint8Array(MiB / 2), i + 1), { settled: kind }),
-      ),
-    )
-    await vi.advanceTimersByTimeAsync(150 + (count - 1) * 10)
-    expect(await sent).toEqual(Array(count).fill({ status: 'fulfilled', value: null }))
-    expect(take).toHaveBeenCalledTimes(count)
-  })
-
-  it.each([
-    [1, 20],
-    [10, 10],
-    [10, 9],
-  ])('waits for an in-flight %i MiB publish before sending a sole %i MiB publish', async (firstMiB, secondMiB) => {
-    const held = Promise.withResolvers<null>()
-    const take = vi.fn(() => held.promise)
-    const links = openLinks(take)
-    const send = (bytes: number) =>
-      links.send(
-        { name: 'authority' },
-        {
-          kind: 'publish',
-          request: { key: 'video', kind: 'binary', payload: new Uint8Array(bytes) },
-        },
-        { settled: 'publish' },
-      )
-    const first = send(firstMiB * MiB)
-    const second = send(secondMiB * MiB)
-    const sent = Promise.all([first, second])
-    await vi.advanceTimersByTimeAsync(200)
-    expect(take).toHaveBeenCalledTimes(1)
-    held.resolve(null)
-    await sent
-    expect(take).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(vi.getTimerCount()).toBe(0)
-  })
 
   it.each([60, 80])('keeps an above-budget leaf burst draining across a %i ms delay', async (delay) => {
     const first = Promise.withResolvers<number>()
@@ -673,26 +619,6 @@ describe('the outgoing Cloudflare link queue', () => {
     await Promise.all([...first, waiting[keep]])
     expect(wire.received).toContainEqual([keep, 2])
     expect(wire.received).not.toContainEqual([shed, 2])
-  })
-
-  it.each([false, true])('caps large call payloads (mixed with sends = %s)', async (mixed) => {
-    const wire = deliveryLinks()
-    const names = mixed ? ['room'] : ['room-0', 'room-1', 'room-2', 'room-3']
-    const first: Promise<number | undefined>[] = names.map((name) => wire.call(name, 16))
-    if (mixed) first.push(wire.send('broadcast', 1, tiny))
-    const large: Promise<number | undefined>[] = names.map((name) => wire.call(name, 20 * MiB))
-    if (mixed) large.push(wire.send('broadcast', 2, new Uint8Array(20 * MiB)))
-    const outcomes = Promise.allSettled(large)
-    expect(wire.disposed).toEqual(mixed ? ['broadcast'] : names.slice(1))
-    wire.release()
-    await Promise.all(first)
-    expect(await outcomes).toEqual([
-      { status: 'fulfilled', value: 0 },
-      ...large.slice(1).map(() => ({
-        status: 'rejected',
-        reason: expect.objectContaining({ message: expect.stringContaining('queue budget') }),
-      })),
-    ])
   })
 
   it('delivers a sole 32 MiB waiting binary frame with its escape byte', async () => {

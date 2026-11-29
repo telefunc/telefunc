@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { decodeRoomRecord } from '../server/lanes/lanes.js'
 import { testLinks } from '../test/cloudflareLinks.fixture.js'
 import {
   LEASE_RENEW_EVERY_MS as ROUTE_RENEW_EVERY_MS,
@@ -56,7 +57,8 @@ function setup(
       return Array.isArray(grant) ? answer(grant) : (grant ?? Promise.resolve(1))
     },
     runJoinWithInbox: (args) => {
-      carried.push(args[1])
+      expect(args[1]).toBeInstanceOf(Uint8Array)
+      carried.push(decodeRoomRecord(args[1] as Uint8Array))
       if (typeof args[2] === 'object' && args[2] !== null && 'order' in args[2]) carriedOrders.push(args[2].order)
       return answer(answers.carry ?? [])
     },

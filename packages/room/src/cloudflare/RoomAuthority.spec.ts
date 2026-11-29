@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDeferred, type TelefuncExtensionNamespace } from 'telefunc/__internal'
 import { testLinks } from '../test/cloudflareLinks.fixture.js'
+import { encodeRoomRecord } from '../server/lanes/lanes.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { OperationArgs } from '../server/store/roomOperations.js'
 import { hasNodeSqlite, sqliteStorage } from '../../../telefunc/wire-protocol/test/cloudflareSql.js'
@@ -74,7 +75,7 @@ describe.runIf(hasNodeSqlite)("RoomAuthority: a member's join, sent again", () =
     const { room, handedOn } = await openRoom()
     const grant = await room.grantHolder('session')
     const send = async () =>
-      answered(await room.runJoinWithInbox('inc', join, { route: inbox, order: { grant, seq: 1 } }))
+      answered(await room.runJoinWithInbox('inc', encodeRoomRecord(join), { route: inbox, order: { grant, seq: 1 } }))
     expect(await send()).toBe('joined')
     await vi.advanceTimersByTimeAsync(69_000)
     await room.alarm()

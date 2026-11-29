@@ -185,7 +185,7 @@ const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
-const CONTROL_LANE: LaneId = { kind: 'control' }
+const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
 
 type CommitSnapshot = {
   head: NonNullable<ReturnType<typeof readLiveHead>>
@@ -320,14 +320,18 @@ class RoomAuthority {
       routeHolder,
     )
     const orderKey = sequenceKey(inc, key)
+    const blockSize = lane.kind === 'control' ? 1 : undefined
     const mark =
       options?.retain === true
-        ? this.transaction((sql, { undo }) => {
-            const mark = this.sequences.next(orderKey, now, undo)
-            installRetained(sql, inc, lane, payload, mark, options.owner)
-            return mark
-          })
-        : this.sequences.next(orderKey, now)
+        ? this.transaction(
+            (sql, { undo }) => {
+              const mark = this.sequences.next(orderKey, now, undo, blockSize)
+              installRetained(sql, inc, lane, payload, mark, options.owner)
+              return mark
+            },
+            () => true,
+          )
+        : this.sequences.next(orderKey, now, undefined, blockSize)
     return { kind: 'accepted', mark, laneKeys, routes }
   }
 
@@ -335,9 +339,11 @@ class RoomAuthority {
    *  on. */
   async runOperation<N extends OperationName>(
     inc: string,
-    request: RoomOperationRequest<N>,
+    request: RoomOperationRequest<N> | { name: N; args: Uint8Array },
   ): Promise<OperationWire<OperationValue[N]>> {
-    const wire = await this.operate(inc, request, undefined)
+    const { name, args } = request
+    const decoded = args instanceof Uint8Array ? { name, args: decodeRoomRecord(args) } : request
+    const wire = await this.operate(inc, decoded as RoomOperationRequest<N>, undefined)
     assert(wire !== 'regrant') // only an inbox lease's write is under a grant
     return wire
   }
@@ -347,9 +353,10 @@ class RoomAuthority {
    *  the call was, its commit's loss included, and changes nothing. A join that writes nothing registers nothing. */
   async runJoinWithInbox(
     inc: string,
-    args: OperationArgs['join'],
+    payload: Uint8Array,
     inbox: InboxLease,
   ): Promise<OperationWire<OperationValue['join']> | 'regrant'> {
+    const args = decodeRoomRecord(payload) as OperationArgs['join']
     return this.operate(inc, { name: 'join', args }, { lease: inbox, valueOf: joinValueOf })
   }
 
@@ -428,9 +435,7 @@ class RoomAuthority {
   ): Promise<OperationWire<Value>> {
     if (commit === undefined) return { kind: 'done', value, counters, registered: true }
     this.resumeHandoffs()
-    const handing = this.handingOn.get(
-      handoffKey({ inc, laneKey: encodeLaneKey(OPERATION_COMMIT_LANE), seq: commit.seq }),
-    )
+    const handing = this.handingOn.get(handoffKey({ inc, laneKey: CONTROL_LANE_KEY, seq: commit.seq }))
     // One this run isn't handing on was handed on before, as its answer says.
     const receipt = await receiptOf(commit, handing ?? Promise.resolve(lost))
     return { kind: 'done', value, counters, commit: receipt, registered: true }
@@ -617,10 +622,7 @@ class RoomAuthority {
       if (head?.state !== 'closing' || head.closeLease === undefined || head.closeLease.until >= now) return null
       const inc = head.currentInc
       assert(inc !== null) // a closing head names its incarnation
-      const laneKey = encodeLaneKey(CONTROL_LANE)
-      const { seq, timestamp } = this.sequences.next(sequenceKey(inc, laneKey), now, changes.undo)
-      const handoff = { inc, laneKey, seq, timestamp, payload: encodeRoomRecord({ __r: 'closed' }) }
-      storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
+      const handoff = storeControlHandoff(sql, changes, inc, encodeRoomRecord({ __r: 'closed' }), now)
       const closed = compareExchangeHead(
         sql,
         changes,
@@ -774,13 +776,7 @@ function applyOperation<Value>(
     if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
   }
   for (const cell of writes.expiring) writeExpiringCell(sql, inc, cell, now)
-  let handoff: Handoff | null = null
-  if (writes.commit !== null) {
-    const laneKey = encodeLaneKey(OPERATION_COMMIT_LANE)
-    const { seq, timestamp } = sequences.next(sequenceKey(inc, laneKey), now, undo)
-    handoff = { inc, laneKey, seq, timestamp, payload: writes.commit }
-    storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
-  }
+  const handoff = writes.commit === null ? null : storeControlHandoff(sql, changes, inc, writes.commit, now)
   return {
     kind: 'done',
     value,
@@ -794,6 +790,19 @@ function applyOperation<Value>(
       writes.expiring.length > 0 ||
       handoff !== null,
   }
+}
+
+function storeControlHandoff(
+  sql: SqlStore,
+  { sequences, undo }: CellChanges,
+  inc: string,
+  payload: Uint8Array,
+  now: number,
+): Handoff {
+  const mark = sequences.next(sequenceKey(inc, CONTROL_LANE_KEY), now, undo, 1)
+  const handoff = { inc, laneKey: CONTROL_LANE_KEY, ...mark, payload }
+  storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
+  return handoff
 }
 
 /** A stored commit's receipt, once its hand-on settled. */
