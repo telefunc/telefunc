@@ -11,7 +11,7 @@ import {
 import { Links, type CallOptions, type Invoke } from './linkQueue.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
-import { isLossy } from '../../channel/broadcastPayload.js'
+import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
@@ -73,7 +73,7 @@ class CloudflareBroadcast {
     const request = {
       key: route.key,
       kind: route.kind,
-      payload: typeof payload === 'string' ? payload : new Uint8Array(payload),
+      payload: typeof payload === 'string' ? payload : ownBinaryPayload(payload),
     }
     try {
       const answer = await links.send(

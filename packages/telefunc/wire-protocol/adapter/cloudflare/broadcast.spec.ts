@@ -24,6 +24,8 @@ import type {
 } from './broadcastRpc.js'
 import { integerColumn } from './sqlStorage.js'
 import { LEASE_TTL_MS } from './leases.js'
+import { Links } from './linkQueue.js'
+import { PUBLISH_BYTES } from './linkPressure.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
@@ -761,6 +763,57 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   // subscribes needs it.
   describe('on a Worker with AsyncLocalStorage', () => {
     beforeAll(() => installAsyncContext(AsyncLocalStorage))
+
+    it.each([
+      { first: 0x01, lossy: true, mark: 0xfe },
+      { first: 0xfe, lossy: false, mark: 0xfd },
+      { first: 0xfd, lossy: false, mark: 0xfd },
+    ])(
+      'admits the same marked publish buffer with first byte $first and lossy=$lossy',
+      async ({ first, lossy, mark }) => {
+        const { inObject } = worker()
+        const publishing = vi.spyOn(CloudflareBroadcast.prototype, 'publish')
+        const sending = vi.spyOn(Links.prototype, 'send')
+        const data = Uint8Array.of(first, 2)
+
+        await inObject(() => Broadcast.publishBinary('room:binary', data, { lossy }))
+
+        const payload = publishing.mock.calls[0]?.[1]
+        const frame = sending.mock.calls[0]?.[1]
+        expect(payload).toEqual(Uint8Array.of(mark, first, 2))
+        expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
+      },
+    )
+
+    it('preserves queued binary publishes when callers mutate or detach their unmarked bytes', async () => {
+      const key = 'room:binary'
+      const { inObject, sessions, state } = worker()
+      const received: number[] = []
+      const remove = inObject(
+        () => Broadcast.subscribeBinary(key, (data) => received.push(data[0] ?? -1)),
+        sessions.second,
+      )
+      onTestFinished(() => remove())
+      await remove.opened
+
+      const delivering = Promise.withResolvers<void>()
+      state.waitForDelivery = () => delivering.promise
+      const atAuthority = vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers')
+      const blocker = inObject(() => Broadcast.publishBinary(key, new Uint8Array(PUBLISH_BYTES)))
+      const mutated = Uint8Array.of(1)
+      const detached = Uint8Array.of(2)
+      const buffer = detached.buffer
+      const first = inObject(() => Broadcast.publishBinary(key, mutated))
+      mutated[0] = 3
+      const second = inObject(() => Broadcast.publishBinary(key, detached))
+      structuredClone(buffer, { transfer: [buffer] })
+      const sentBeforeRelease = atAuthority.mock.calls.length
+      delivering.resolve()
+
+      await Promise.all([blocker, first, second])
+      expect(sentBeforeRelease).toBe(1)
+      expect(received).toEqual([0, 1, 2])
+    })
 
     // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
     it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {

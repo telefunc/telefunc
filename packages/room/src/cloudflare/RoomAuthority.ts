@@ -508,7 +508,7 @@ class RoomAuthority {
     const delivery = this.forward(inc, laneKeys, routes, payload, mark, owed, slot)
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
-      // No committer awaits a data or binary frame's handoff, so a lost one is reported here.
+      // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
       this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
     }
@@ -520,10 +520,9 @@ class RoomAuthority {
     return receipt
   }
 
-  /** Hands a frame committed on `laneKeys` to the session DO of every route, once per session DO however many of the
-   *  lanes it subscribes to; the returned delivery resolves once each took it, and rejects once one failed to take
-   *  it, or, where `owed`, had no receiver for it. The incarnation picks one coordinator per bucket, preserving
-   *  commit order at each session DO. */
+  /** Hands a commit to each distinct session DO in commit order, through one relay per bucket when needed.
+   *  Non-owed relay deliveries settle at relay intake, and the relay logs subsequent session RPC losses.
+   *  Direct and owed deliveries await the session DOs. A missing receiver counts as a loss for owed deliveries. */
   private forward(
     inc: string,
     laneKeys: readonly string[],

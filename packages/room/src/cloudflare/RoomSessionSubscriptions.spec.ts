@@ -7,7 +7,6 @@ import {
   type TelefuncExtensionNamespace,
 } from 'telefunc/__internal'
 import { RoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
-import { CloudflareRoomDriver } from './CloudflareRoomDriver.js'
 import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { LaneId } from '../backend/contract.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
@@ -85,7 +84,6 @@ function setup(
     hostKey: 'host',
     subscribeLocal: () => stopDeliveries,
   }
-  const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
   const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
   const receiver: BackendReceiver = { deliver() {} }
   const attempt = subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane, registeredBy }, receiver)
@@ -344,7 +342,6 @@ describe('a call of a Cloudflare Room lane to its room', () => {
       hostKey: 'host',
       subscribeLocal: () => () => {},
     }
-    const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
     const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
     const subscribe = () =>
       subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane: { kind: 'semantic' } }, { deliver() {} })
