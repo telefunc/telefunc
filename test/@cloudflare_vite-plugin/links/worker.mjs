@@ -2,7 +2,7 @@ import { RpcTarget } from 'cloudflare:workers'
 import { Telefunc } from 'telefunc/cloudflare'
 import { Broadcast } from 'telefunc'
 import { HolderGrants, currentCloudflareMember, liveLeases } from 'telefunc/__internal'
-import { Room } from '@telefunc/room'
+import { Room, RoomError } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 
 const sessionRequests = new WeakMap()
@@ -54,13 +54,13 @@ const burstSizes = {
   'worker-shared-large-lossy': [16, 32 * MiB - 512],
 }
 const stalled = new Set()
+const uplinkPaused = Promise.withResolvers()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const samples = new Map()
 const probes = new Map()
 const heldCalls = { relay: 0, authority: 0 }
 let slowRoom = false
 let slowStarted = 0
-let slowUplink = false
 const relayRooms = ['relay-a', 'relay-b']
 let linked = false
 async function stallDelivery(name, ms, deliver) {
@@ -119,11 +119,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       ) {
         return takeAfterDelay(150)
       }
-      if (slowUplink && frame.kind === 'call' && frame.method === 'commitLane' && frame.args[3].byteLength === MiB) {
-        return stallDelivery(name, 800, () => link.take(frame))
-      }
-      if (frame.kind === 'call' && frame.method === 'commitLane' && name?.startsWith('__telefunc_room__:budget-')) {
-        if (frame.args[3].byteLength === 16) return takeAfterDelay(350)
+      if (frame.kind === 'call' && frame.method === 'commitLane') {
+        const bytes = frame.args[3].byteLength
+        if (name === '__telefunc_room__:room-uplink' && bytes >= MiB) {
+          uplinkPaused.resolve()
+          return takeAfterDelay(800)
+        }
+        if (name?.startsWith('__telefunc_room__:budget-') && bytes === 16) return takeAfterDelay(350)
       }
       if (frame.kind === 'deliver') {
         const { delivery } = frame
@@ -267,7 +269,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       const seqs = []
       samples.set(this.ctx.id.name + ':' + mode, seqs)
       const deliver = (body, { seq }) => {
-        if (mode === 'room-copy' || mode === 'room-uplink') seqs.push([seq, body[0]])
+        if (mode === 'room-copy') seqs.push([seq, body[0]])
         else if (mode === 'large-text') seqs.push([seq, body.length, body === 'x'.repeat(body.length)])
         else if (mode === 'large-binary') seqs.push([seq, body.byteLength, body.every((byte) => byte === 0xaa)])
         else seqs.push(seq)
@@ -316,26 +318,29 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   }
   async regression(mode) {
     return this.inSession('weur', async () => {
+      if (mode === 'room-uplink') {
+        const room = await Room.create(mode)
+        const hooks = []
+        Room.guard(room, { onAfterPublish: (_from, payload, info) => hooks.push({ ...info, value: payload[0] }) })
+        const participant = await room.join()
+        const send = async (value, bytes) => {
+          const payload = new Uint8Array(bytes)
+          payload[0] = value
+          try {
+            return await participant.publishBinary(payload, { track: 'video', lossy: true })
+          } catch (error) {
+            if (error instanceof RoomError) return error.code
+            throw error
+          }
+        }
+        const first = send(1, MiB)
+        await Promise.race([uplinkPaused.promise, first])
+        const answers = await Promise.all([first, ...Array.from({ length: 35 }, (_, i) => send(i + 2, MiB / 2))])
+        return { answers, hooks }
+      }
       if (mode.startsWith('room')) {
         const store = getRoomPlane().direct
         const commit = (payload) => store.commitLane({ roomId, inc, lane }, payload, { required })
-        if (mode === 'room-uplink') {
-          const send = (value, bytes) => {
-            const payload = new Uint8Array(bytes)
-            payload[0] = value
-            return store.commitLane({ roomId, inc, lane }, payload, { required, lossy: true })
-          }
-          const [first, ...updates] = await Promise.allSettled([
-            send(1, MiB),
-            ...Array.from({ length: 35 }, (_, i) => send(i + 2, MiB / 2)),
-          ])
-          return {
-            first,
-            newest: updates.at(-1),
-            rejected: updates.filter(({ status }) => status === 'rejected').length,
-            dropped: updates.filter(({ value }) => value?.kind === 'dropped').length,
-          }
-        }
         if (mode === 'room-copy') {
           const first = commit(new Uint8Array(MiB).fill(0x11))
           const reusable = new Uint8Array(4096).fill(0xaa)
@@ -578,9 +583,6 @@ export default {
         return Response.json(probes.get(id) ?? [])
       case '/pause-room':
         slowRoom = true
-        break
-      case '/pause-uplink':
-        slowUplink = true
         break
       case '/slow-started':
         return Response.json(slowStarted)

@@ -85,24 +85,17 @@ async function exerciseRoom() {
 async function exerciseStalledRoomUplink() {
   await withWorker(1, async (request) => {
     const mode = 'room-uplink'
-    const id = 'uplink-receiver'
-    await request('room')
-    await request('receiver', { mode, id, bucket: 'weur' })
-    await request('pause-uplink')
-    const { first, newest, rejected, dropped } = await request('regression', { mode })
-    assert.equal(rejected, 0)
-    assert.equal(dropped, 34)
-    assert.equal(first.value?.seq, 1)
-    assert.equal(newest.value?.seq, 2)
-    const delivered = await waitFor(
-      () => request('receiver-stats', { mode, id }),
-      (frames) => frames.length === 2,
-    )
-    assert.deepEqual(delivered, [
-      [1, 1],
-      [2, 36],
+    const { answers, hooks } = await request('regression', { mode })
+    assert.deepEqual(answers.slice(1, -1), Array(34).fill('PUBLISH_DROPPED'))
+    const accepted = [answers[0], answers.at(-1)]
+    const receipts = hooks.map(({ seq, timestamp }) => ({ key: mode, seq, timestamp }))
+    assert.deepEqual(accepted, receipts)
+    const frames = hooks.map(({ seq, track, value }) => [seq, track, value])
+    assert.deepEqual(frames, [
+      [1, 'video', 1],
+      [2, 'video', 36],
     ])
-    console.log(JSON.stringify({ mode, rejected, dropped, delivered }))
+    console.log(JSON.stringify({ mode, dropped: answers.length - accepted.length, accepted, hooks }))
   })
 }
 
@@ -501,15 +494,12 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
 }
 
 const [flag] = process.argv.slice(2)
-if (flag === '--stalled-room-uplink') {
-  await exerciseStalledRoomUplink()
+if (flag !== undefined) {
+  if (flag === '--stalled-room-uplink') await exerciseStalledRoomUplink()
+  else if (flag === '--shared-room-relay') await exerciseSharedRoomRelay()
+  else assert.fail('Unknown Links test argument: ' + flag)
   process.exit(0)
 }
-if (flag === '--shared-room-relay') {
-  await exerciseSharedRoomRelay()
-  process.exit(0)
-}
-assert.equal(flag, undefined, 'Unknown Links test argument')
 await measure()
 await exerciseLinks()
 await exerciseRoom()
