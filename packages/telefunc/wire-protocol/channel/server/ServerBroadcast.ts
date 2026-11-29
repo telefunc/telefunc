@@ -26,6 +26,7 @@ import type {
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
 import { hasProp } from '../../../utils/hasProp.js'
+import { toError } from '../../../utils/toError.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { channelMemory, MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
@@ -63,10 +64,10 @@ const NO_SUBSCRIPTION = { status: 'none' } as const
 type Subscription = { state: SubscriptionState; waiting: Set<Outcome> }
 
 type PublishState =
-  | { status: 'first-attach'; queued: PublishBody[]; overflow?: string }
-  | { status: 'attached'; overflow?: string }
-  | { status: 'disconnected'; replayPeer: IndexedPeer; overflow?: string }
-  | { status: 'abort-owed'; peer: IndexedPeer | null; queued?: PublishBody[]; overflow?: string }
+  | { status: 'first-attach'; queued: PublishBody[] }
+  | { status: 'attached' }
+  | { status: 'disconnected'; replayPeer: IndexedPeer }
+  | { status: 'abort-owed'; peer: IndexedPeer | null; queued?: PublishBody[] }
   | { status: 'ended'; queued?: PublishBody[] }
 
 class ServerBroadcast<T = unknown> extends ServerChannel {
@@ -85,6 +86,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private readonly textSubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private readonly binarySubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private publishes: PublishState = { status: 'first-attach', queued: [] }
+  /** Why the broadcast overflowed, which ends it once its owner can (`endIfOverflowed`); null once its publishes ended. */
+  private overflowed: string | null = null
   /** The latest subscription request from the page. */
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
@@ -230,7 +233,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
       }
       if (this.callListener(listener, decoded.data, decoded.info)) return
     }
-    if (!this.takesPublish(this.pageWant.text)) return this.endOverflowed()
+    if (!this.takesPublish(this.pageWant.text)) return this.endIfOverflowed()
     const body = bodyOf(encode.publish, serialized, rawInfo, delivery, this.owner, this.replaceIn)
     this.forwardPublish(body)
   }
@@ -248,7 +251,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
       // Give each listener its own bytes so it can mutate or transfer them.
       if (this.callListener(listener, new Uint8Array(data), info)) return
     }
-    if (!this.takesPublish(this.pageWant.binary)) return this.endOverflowed()
+    if (!this.takesPublish(this.pageWant.binary)) return this.endIfOverflowed()
     const body = bodyOf(encode.publishBinary, data, rawInfo, delivery, this.owner, this.replaceIn)
     this.forwardPublish(body)
   }
@@ -276,7 +279,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private forwardPublish(body: PublishBody): void {
     const state = this.publishes
     if (state.status === 'ended') return
-    if (state.overflow !== undefined) return this.endOverflowed()
+    if (this.overflowed !== null) return this.endIfOverflowed()
     if (!body.fits()) return this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
     if (state.status === 'first-attach') {
       if (this.lossy) this.dropBeforeAttach()
@@ -307,7 +310,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   override close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
-    this.endOverflowed()
+    this.endIfOverflowed()
     return super.close(opts)
   }
 
@@ -318,7 +321,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   override abort(abortValue?: unknown, message?: string): void {
-    this.endOverflowed()
+    this.endIfOverflowed()
     super.abort(abortValue, message)
   }
 
@@ -335,7 +338,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
       status: 'abort-owed',
       peer: this.peer,
       queued: state.status === 'first-attach' ? state.queued : undefined,
-      overflow: state.overflow,
     }
     if (!this.lossy) return
     this.dropBeforeAttach()
@@ -421,26 +423,26 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Flushes pending publishes before sending their acknowledgement. */
   protected override sendAckRes(ackedSeq: number, result: string, status?: AckResultStatus): void {
-    if (this.publishes.status !== 'ended' && this.publishes.overflow !== undefined) return this.endOverflowed()
+    if (this.overflowed !== null) return this.endIfOverflowed()
     this.lossyPublishes?.flush()
     super.sendAckRes(ackedSeq, result, status)
   }
 
   /** Defers close callbacks until memory reclamation returns. Only the channel's owner can send its end. */
   private overflow(why: string, owner: string | undefined): void {
-    const state = this.publishes
-    if (state.status === 'ended') return
-    state.overflow ??= why
-    if (owner === this.owner) queueMicrotask(() => this.endOverflowed())
+    if (this.publishes.status === 'ended') return
+    this.overflowed ??= why
+    if (owner === this.owner) queueMicrotask(() => this.endIfOverflowed())
   }
 
-  private endOverflowed(): void {
+  private endIfOverflowed(): void {
     const state = this.publishes
-    if (state.status === 'ended' || state.overflow === undefined) return
+    if (this.overflowed === null) return
     if (this._phase !== 'ended') {
-      this.endWithError(WIRE_ERROR_CODE.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${state.overflow}`))
+      this.endWithError(WIRE_ERROR_CODE.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${this.overflowed}`))
     } else if (state.status === 'abort-owed') {
       this.publishes = { status: 'ended', queued: state.queued }
+      this.overflowed = null
       this.replaceEnd(WIRE_ERROR_CODE.OVERFLOW, state.peer)
     }
   }
@@ -520,7 +522,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (this._phase !== 'ended') {
       const state = this.publishes
       assert(state.status !== 'ended' && state.status !== 'abort-owed')
-      this.publishes = { status: 'attached', overflow: state.overflow }
+      this.publishes = { status: 'attached' }
     }
     if (held) for (const body of held) if (wantsBody(this.pageWant, body)) peer.sendPublish(body)
   }
@@ -529,14 +531,14 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     const publishes = this.publishes
     if (publishes.status === 'abort-owed' && this._phase === 'ended') publishes.peer = peer
     // A reconnect's want can send new publishes directly to its new peer.
-    if (publishes.status === 'disconnected') this.publishes = { status: 'attached', overflow: publishes.overflow }
+    if (publishes.status === 'disconnected') this.publishes = { status: 'attached' }
     super._attachPeer(peer, state)
-    this.endOverflowed()
+    this.endIfOverflowed()
   }
 
   override _acknowledge(): void {
     super._acknowledge()
-    this.endOverflowed()
+    this.endIfOverflowed()
   }
 
   /** @internal Releases resources once the page needs nothing more from this channel. */
@@ -544,6 +546,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.originRequest = undefined
     super._release()
     this.publishes = { status: 'ended' }
+    this.overflowed = null
   }
 
   /** Drops the disconnected wire's reference to an outstanding abort. */
@@ -552,7 +555,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (state.status === 'abort-owed' && state.peer?.sender === peer.sender) state.peer = null
     const attached = this.peer
     if (state.status === 'attached' && attached?.sender === peer.sender) {
-      this.publishes = { status: 'disconnected', replayPeer: attached, overflow: state.overflow }
+      this.publishes = { status: 'disconnected', replayPeer: attached }
     }
     super._onPeerDisconnect(peer, reconnectTimeout)
   }
@@ -565,10 +568,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Reports an overflow if it occurs before the close times out. */
   override _sendEnding(frame: EndingFrame): void {
-    const state = this.publishes
-    if (frame.kind === 'timedOut' && state.status !== 'ended' && state.overflow !== undefined) {
-      return this.endOverflowed()
-    }
+    if (frame.kind === 'timedOut' && this.overflowed !== null) return this.endIfOverflowed()
     super._sendEnding(frame)
   }
 
@@ -578,6 +578,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     const state = this.publishes
     if (state.status !== 'abort-owed') {
       this.publishes = { status: 'ended', queued: state.status === 'first-attach' ? state.queued : undefined }
+      this.overflowed = null
     }
     this.stopSubscription(this.textSubscription)
     this.stopSubscription(this.binarySubscription)
@@ -650,7 +651,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     try {
       started = subscribe()
     } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err))
+      const error = toError(err)
       if (forPage) {
         void this.whenListening(subscription, opening, Outcome.failed(error))
         return
@@ -680,7 +681,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     } catch (err) {
       if (subscription.state !== opening) return
       handleCallbackBug(err)
-      return this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, err instanceof Error ? err : new Error(String(err)))
+      return this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, toError(err))
     }
     if (subscription.state !== opening) return
     assert(opening.unsubscribe)

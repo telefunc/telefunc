@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getServerConfig } from '../../../node/server/serverConfig.js'
-import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
   CHANNEL_TRANSPORT,
   SSE_METADATA_MAX_BYTES,
@@ -148,7 +148,6 @@ class SseServerTransport {
       bodies: new Set([reader]),
     }
     this.mux.onWireOpen(wire, this.transport, request)
-    reader.onBytes = () => this.mux.onWireBytes(wire)
     this.resolvePendingWires(connId, wire)
     void this.runStreamResponse(wire, reader)
 
@@ -168,7 +167,6 @@ class SseServerTransport {
   private async handleStreamRequestPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
     const wire = await this.resolveWire(connId)
     if (!wire) return refuse(REFUSED.noWire)
-    reader.onBytes = () => this.mux.onWireBytes(wire)
     // The open-ack is the client's duplex probe (ACK ⇒ its upload bytes reached the server) and must
     // not wait on reconcile settlement, or a slow attach would falsely demote a healthy duplex wire to
     // sticky batch. Dispatch safety is owned by `runStreamResponse` releasing `ready` only after
@@ -183,12 +181,7 @@ class SseServerTransport {
    *  off and not run, until the server lets go of the body (`endStream`). */
   private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
     try {
-      while (true) {
-        if (wire.closed) return await reader.discardRest('server')
-        const raw = await this.nextFrame(wire, reader)
-        if (!raw) return
-        if (!wire.closed) this.dispatchAndReport(wire, raw)
-      }
+      await this.drain(wire, reader, null)
     } finally {
       await this.settlePendingDispatches(wire)
     }
@@ -213,7 +206,6 @@ class SseServerTransport {
   private async handleBatchPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
     const wire = await this.resolveWire(connId)
     if (!wire) return refuse(REFUSED.noWire)
-    reader.onBytes = () => this.mux.onWireBytes(wire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
     const drain = this.drain(wire, reader, (outcome) => {
       if (shouldSendReconciled(outcome, wire)) this.mux.sendReconciled(outcome)
@@ -295,17 +287,24 @@ class SseServerTransport {
   }
 
   /** Reads `reader`'s frames and dispatches each with `dispatchWireMessage`; a RECONCILE's outcome goes to
-   *  `onReconciled` before the next frame is read. After the wire's end, what the page writes is read off and not run. */
+   *  `onReconciled` before the next frame is read. With none, as on the streaming upload, which no frame may stall,
+   *  each frame is dispatched as it comes (`dispatchAndReport`). After the wire's end, what the page writes is read off
+   *  and not run. */
   private async drain(
     wire: SseWire,
     reader: FrameReader,
-    onReconciled: (outcome: ReconcileOutcome) => void | Promise<void>,
+    onReconciled: ((outcome: ReconcileOutcome) => void | Promise<void>) | null,
   ): Promise<void> {
+    reader.onBytes = () => this.mux.onWireBytes(wire)
     while (true) {
       if (wire.closed) return reader.discardRest('server')
       const raw = await this.nextFrame(wire, reader)
       if (!raw) return
       if (wire.closed) continue
+      if (onReconciled === null) {
+        this.dispatchAndReport(wire, raw)
+        continue
+      }
       const outcome = await this.mux.dispatchWireMessage(wire, raw)
       if (outcome !== null) await onReconciled(outcome)
     }
@@ -452,7 +451,7 @@ function faultOf(err: unknown): Fault | null {
 
 function reportDispatchBug(err: unknown): void {
   if (err instanceof OversizeFrameError || err instanceof StreamTruncatedError) return
-  handleTelefunctionBug(err instanceof Error ? err : new Error(String(err)))
+  handleCallbackBug(err)
 }
 
 /** A closed SSE wire has nothing to say — except on a barrier commit, where the RECONCILED is

@@ -39,7 +39,7 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
-import type { TransportEnd, TransportOwner } from './WireLifecycle.js'
+import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
@@ -81,7 +81,7 @@ type SseTransportOptions = {
   telefuncUrl: string
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
-  owner: TransportOwner
+  owner: SseTransportOwner
 }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
@@ -89,7 +89,7 @@ class SseTransport implements UpgradeSource {
   private readonly telefuncUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly userHeaders: Record<string, string> | undefined
-  private readonly owner: TransportOwner
+  private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
@@ -637,16 +637,15 @@ class SseTransport implements UpgradeSource {
     let count = 0
     let bytes = 0
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
-    const stalled = this.owner.stalledChannels
     let carries: number | 'others' | null = null
     for (const entry of this.outbox) {
       const { frame } = entry
       const size = U32_SIZE + frame.byteLength
       if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
       const tag = frame[0]
-      if (stalled.size > 0 && isSequencedTag(tag)) {
+      if (isSequencedTag(tag)) {
         const ix = readU16(frame, 1)
-        const of = stalled.has(ix) ? ix : 'others'
+        const of = this.owner.isStalled(ix) ? ix : 'others'
         if (carries !== null && carries !== of) break
         carries = of
       }
@@ -786,9 +785,9 @@ class SseTransport implements UpgradeSource {
 
   /** Whether `queued` carries sequenced data, all of channels whose data the server hasn't confirmed since a loss. */
   private carriesStalledOnly(queued: OutboxEntry[]): boolean {
-    const stalled = this.owner.stalledChannels
-    const data = queued.filter(isSequenced)
-    return data.length > 0 && data.every(({ frame }) => stalled.has(readU16(frame, 1)))
+    const stalledOrUnsequenced = (entry: OutboxEntry) =>
+      !isSequenced(entry) || this.owner.isStalled(readU16(entry.frame, 1))
+    return queued.some(isSequenced) && queued.every(stalledOrUnsequenced)
   }
 
   /** Delay the retry for data the server still lacks and keep subsequent data for the same channels behind it. */

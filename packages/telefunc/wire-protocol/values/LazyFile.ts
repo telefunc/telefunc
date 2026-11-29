@@ -50,8 +50,8 @@ abstract class BaseStreamBlob implements Blob {
 
   slice(start?: number, end?: number, contentType?: string): Blob {
     const size = this.size
-    const relStart = start === undefined ? 0 : start < 0 ? Math.max(size + start, 0) : Math.min(start, size)
-    const relEnd = end === undefined ? size : end < 0 ? Math.max(size + end, 0) : Math.min(end, size)
+    const relStart = sliceIndex(start ?? 0, size)
+    const relEnd = sliceIndex(end ?? size, size)
     const sliceSize = Math.max(relEnd - relStart, 0)
     return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
   }
@@ -59,6 +59,11 @@ abstract class BaseStreamBlob implements Blob {
   get [Symbol.toStringTag](): string {
     return 'Blob'
   }
+}
+
+/** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: counted from the end where below 0. */
+function sliceIndex(index: number, size: number): number {
+  return index < 0 ? Math.max(size + index, 0) : Math.min(index, size)
 }
 
 /**

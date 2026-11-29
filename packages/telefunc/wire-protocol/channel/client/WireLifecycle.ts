@@ -1,5 +1,5 @@
 export { WireLifecycle }
-export type { TransportOwner, TransportEnd, WireLifecycleOwner }
+export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwner }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
@@ -71,15 +71,19 @@ interface TransportOwner {
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
   onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
-  /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
-   *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
-  onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
   onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void
   onTransportPong(ended: PongEntry[]): void
   /** A piece of a RECONCILED came on a WebSocket, the RECONCILED not yet whole. */
   onTransportReconciledPiece(transport: ClientChannelTransport): void
   /** The transport may have headroom again, so the frames waiting for it are sent. */
   onTransportHeadroom(transport: ClientChannelTransport): void
+}
+
+/** What the SSE transport also asks of its connection, for its batch POSTs. */
+interface SseTransportOwner extends TransportOwner {
+  /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
+   *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
+  onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
   /** The wire's upload fell back to batch POSTs; a channel may have opened before that (see `onTransportOpen`). */
   onTransportBatched(transport: ClientChannelTransport): void
   /** An SSE wire's RECONCILE went out with the request that opens it, of `bytes`, before the wire opens (see
@@ -87,8 +91,8 @@ interface TransportOwner {
   onTransportReconcileSent(transport: ClientChannelTransport, bytes: number): void
   /** The most a batch POST carries, which a 413 taught the connection: `Infinity` before one. */
   readonly ssePostLimit: number
-  /** The channels whose data the server hasn't confirmed since a loss (`ReplayBuffer.stall`). */
-  readonly stalledChannels: ReadonlySet<number>
+  /** Whether the server hasn't confirmed channel `ix`'s data since a loss (`ReplayBuffer.stall`). */
+  isStalled(ix: number): boolean
   /** A POST of stalled channels' data alone got no answer, or one that asks for later, while its wire's event stream is
    *  up. Returns how long its data waits before it goes again. */
   onStalledPostLost(cause: string): number
@@ -145,7 +149,7 @@ type WireLifecycleOptions = {
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
  *  upgrade, the liveness and the attach exchange, and the frames the wire delivers to the channels. */
-class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
+class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
   private readonly owner: WireLifecycleOwner
   private readonly telefuncUrl: string
   private readonly connectionOptions: ClientConnectionOptions
@@ -519,10 +523,8 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     return this.postLimit
   }
 
-  get stalledChannels(): ReadonlySet<number> {
-    const stalled = new Set<number>()
-    for (const { ix, replay } of this.channels.values()) if (replay.stall !== null) stalled.add(ix)
-    return stalled
+  isStalled(ix: number): boolean {
+    return (this.channels.get(ix)?.replay.stall ?? null) !== null
   }
 
   onTransportTooLarge(bodyBytes: number): void {

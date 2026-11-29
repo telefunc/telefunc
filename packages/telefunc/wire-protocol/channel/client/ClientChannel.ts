@@ -37,6 +37,7 @@ import {
 import { TAG, countsCredit, isChannelCtrlTag, isSequencedTag } from '../../wire/tags.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
+import { toError } from '../../../utils/toError.js'
 import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ChannelOverflowError } from '../channelErrors.js'
@@ -478,7 +479,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
           pending.reject(new ChannelOverflowError(ACK_REFUSED_TEXT))
       }
     } catch (err) {
-      pending.reject(err instanceof Error ? err : new Error(String(err)))
+      pending.reject(toError(err))
       throw err
     } finally {
       this.pendingAcks.delete(ackedSeq)
@@ -603,5 +604,5 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 }
 
 function reportChannelError(err: unknown): void {
-  console.error('[telefunc:channel-error]', err instanceof Error ? err : new Error(String(err)))
+  console.error('[telefunc:channel-error]', toError(err))
 }

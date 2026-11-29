@@ -25,6 +25,7 @@ function createHarness() {
         dropWaitingPublishes() {},
         dropWaitingFrom() {},
         copiedBytes: 0,
+        whenTaken() {},
         whenLetGo: (onLetGo) => onLetGo(),
         canGatherPublish: () => false,
         gatherPublish() {

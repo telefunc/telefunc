@@ -31,6 +31,7 @@ export type {
 import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
+import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
 import { ChannelOverflowError } from './channelErrors.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
@@ -286,7 +287,7 @@ class Outcome {
     try {
       await promise
     } catch (err) {
-      return this.settle(err instanceof Error ? err : new Error(String(err)))
+      return this.settle(toError(err))
     }
     this.settle(true)
   }

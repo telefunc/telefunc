@@ -127,7 +127,7 @@ class EventStream implements BufferedWireQueue {
     const atOnce =
       tag === undefined ||
       passesData(tag) ||
-      (frame.byteLength <= WIRE_GATHER_BYTES && overtakes(frame, this.framesAhead()))
+      (frame.byteLength <= WIRE_GATHER_BYTES && overtakes(frame, this.headStarted, this.waiting))
     if (atOnce && this.current !== null) {
       this.passing.push(frame)
       this.waitingBytes += eventBytes(frame)
@@ -143,11 +143,6 @@ class EventStream implements BufferedWireQueue {
     }
     this.waiting.push(frame)
     this.waitingBytes += eventBytes(frame)
-  }
-
-  private *framesAhead(): Generator<Uint8Array> {
-    if (this.headStarted !== null) yield this.headStarted
-    yield* this.waiting
   }
 
   waitingPublishes(ix: number): number {
@@ -187,13 +182,14 @@ class EventStream implements BufferedWireQueue {
    *  each channel's end as its server channel settled with it. What the stream then holds goes `letGoAfter` ms later,
    *  unless its page left before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
-    const ends = last === null ? [] : [...this.passing, ...this.waiting].filter((frame) => frame[0] === TAG.ERROR)
+    const { passing, waiting } = this
     this.passing = new Fifo()
     this.waiting = new Fifo()
     this.waitingBytes = 0
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
-      for (const end of ends) this.stream.push(encodeSseEvent(end))
+      for (const queue of [passing, waiting])
+        for (const frame of queue) if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
       this.stream.push(encodeSseEvent(last))
     }
     this.current = null
@@ -256,19 +252,20 @@ function eventBytes(frame: Uint8Array<ArrayBuffer>): number {
   return encodedBytes(frame.byteLength) + 8
 }
 
-/** Whether data `frame` goes ahead of `ahead`, the frames its wire holds back: a channel orders only its own frames, so a
- *  slow page's publishes don't hold up its other channels. Publishes keep their line, being what falls behind. Any other
- *  frame of the channel, one that ends or closes it too, waits behind all of it, so the page gets what was sent before. */
-function overtakes(frame: Uint8Array, ahead: Iterable<Uint8Array>): boolean {
+/** Whether data `frame` goes ahead of what its wire holds back, the publish head whose body is next and the frames that
+ *  wait: a channel orders only its own frames, so a slow page's publishes don't hold up its other channels. Publishes
+ *  keep their line, being what falls behind. Any other frame of the channel, one that ends or closes it too, waits behind
+ *  all of it, so the page gets what was sent before. */
+function overtakes(frame: Uint8Array, headStarted: Uint8Array | null, waiting: Iterable<Uint8Array>): boolean {
   const tag = frame[0]
   if (tag === undefined || !isSequencedTag(tag) || tag === TAG.PUBLISH_TO || isPublishBody(tag)) return false
   const ix = readU16(frame, 1)
-  for (const other of ahead) {
+  if (headStarted !== null && readU16(headStarted, 1) === ix) return false
+  for (const other of waiting) {
     const otherTag = other[0]
     // A body's index names no channel; its head does.
-    if (otherTag === undefined || !isSequencedTag(otherTag) || isPublishBody(otherTag) || readU16(other, 1) !== ix)
-      continue
-    return false
+    if (otherTag !== undefined && isSequencedTag(otherTag) && !isPublishBody(otherTag) && readU16(other, 1) === ix)
+      return false
   }
   return true
 }

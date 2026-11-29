@@ -219,21 +219,8 @@ async function readBody(
       logParseError('The binary request ends before its envelope is complete.', runContext)
       return { isMalformedRequest: true }
     }
-    const reader = new UploadBodyReader(source)
-    const { clientGone } = runContext
-    const leftByClient = () => reader.leftByClient(clientGone.reason)
-    if (clientGone.aborted) leftByClient()
-    else clientGone.addEventListener('abort', leftByClient, { once: true })
-    const unwatch = () => clientGone.removeEventListener('abort', leftByClient)
-    reader.onEnd = unwatch
-    runContext.requestContext.onClose(async () => {
-      try {
-        await reader.discardRest(clientGone.aborted ? 'client' : 'server')
-      } finally {
-        unwatch()
-      }
-    })
-    let truncated: StreamTruncatedError
+    const reader = new UploadBodyReader(source, runContext.clientGone)
+    runContext.requestContext.onClose(() => reader.discardRest())
     try {
       const envelope = await reader.readFrame(CALL_METADATA_MAX_BYTES)
       if (envelope !== null) {
@@ -243,7 +230,6 @@ async function readBody(
           registerFile: (i, s) => reader.registerFile(i, s),
         }
       }
-      truncated = reader.truncation()
     } catch (err) {
       if (err instanceof OversizeFrameError) {
         logParseError(
@@ -254,8 +240,9 @@ async function readBody(
         return { isMalformedRequest: true }
       }
       if (!(err instanceof StreamTruncatedError)) throw err
-      truncated = err
     }
+    // The envelope stopped short, before it started or mid-way: the reader says who stopped it.
+    const truncated = reader.truncation()
     if (truncated.by !== 'body') throw truncated
     logParseError('The binary request ends before its envelope is complete.', runContext)
     return { isMalformedRequest: true }

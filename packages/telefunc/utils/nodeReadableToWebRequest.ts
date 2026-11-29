@@ -20,7 +20,7 @@ function nodeReadableToWebRequest({
   method: string
   headers: Headers
   response?: Writable
-}): { request: Request; unwatch: () => void; unwatchClientGone: () => void; clientGone: AbortSignal } {
+}): { request: Request; unwatch: () => void; clientGone: AbortSignal } {
   // Even a closed readable can still emit its error on the next tick.
   const unwatchEarlyError = () => {
     readable.off('error', ignoreEarlyReadableError)
@@ -59,17 +59,12 @@ function nodeReadableToWebRequest({
     unwatch = () => socket.off('close', abort)
   }
   // Even after unwatch(), a socket that closes before the body's end interrupts its upload.
-  let unwatchClientGone = () => {}
   if (socket && !readable.readableEnded) {
     const left = () => gone.abort()
     socket.once('close', left)
-    unwatchClientGone = () => {
-      socket.off('close', left)
-      readable.off('end', unwatchClientGone)
-    }
-    readable.once('end', unwatchClientGone)
+    readable.once('end', () => socket.off('close', left))
   }
-  return { request, unwatch, unwatchClientGone, clientGone: gone.signal }
+  return { request, unwatch, clientGone: gone.signal }
 }
 
 function ignoreEarlyReadableError(): void {}

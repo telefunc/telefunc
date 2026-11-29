@@ -88,7 +88,9 @@ class ChannelTable {
   /** The channels a RECONCILE on the wire that has the session names: the closed, then the undeclared, so the server
    *  lets go of what the closed kept before a new one's `onOpen()` may need it. */
   changed(): Set<ChannelRecord> {
-    return new Set([...this.closed, ...this.undeclared])
+    const changed = new Set(this.closed)
+    for (const record of this.undeclared) changed.add(record)
+    return changed
   }
 
   isUndeclared(ix: number): boolean {

@@ -21,6 +21,7 @@ import {
   droppingLossy,
   droppingPublishes,
   type BufferedWireQueue,
+  type WireQueue,
 } from '../../flowControl/server/waitingPublishes.js'
 import { SocketWait, type SocketWaitOwner } from '../../flowControl/server/SocketWait.js'
 import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
@@ -55,9 +56,7 @@ type WirePieces = { headroom: ServerHeadroom; receiver: ServerPieceReceiver }
 class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
-  private readonly mode:
-    | { kind: 'pieced'; pieces: WirePieces; queue: ServerHeadroom }
-    | { kind: 'buffered'; queue: BufferedWireQueue }
+  private readonly mode: ({ kind: 'pieced' } & WirePieces) | { kind: 'buffered'; queue: BufferedWireQueue }
   private readonly sseFlushThrottle: number
   /** How long the frames that go at once wait behind what the socket holds. */
   private readonly wait = new SocketWait({ owner: this })
@@ -101,24 +100,26 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     this.transport = transport
     if (transport.wholeMessages) {
       const headroom = new ServerHeadroom({ socket: new TransportSocket({ transport, wire }), pingInterval })
-      this.mode = {
-        kind: 'pieced',
-        pieces: { headroom, receiver: new ServerPieceReceiver({ owner: this }) },
-        queue: headroom,
-      }
+      this.mode = { kind: 'pieced', headroom, receiver: new ServerPieceReceiver({ owner: this }) }
     } else {
-      this.mode = { kind: 'buffered', queue: transport.queueOf(wire) }
+      const queue = transport.queueOf(wire)
+      this.mode = { kind: 'buffered', queue }
+      queue.whenTaken(this.rebalanceMemory)
     }
     this.sseFlushThrottle = sseFlushThrottle
     this.deliveries = deliveries
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
-    if (this.mode.kind === 'buffered') this.mode.queue.whenTaken?.(this.rebalanceMemory)
   }
 
   get pieces(): WirePieces | null {
-    return this.mode.kind === 'pieced' ? this.mode.pieces : null
+    return this.mode.kind === 'pieced' ? this.mode : null
+  }
+
+  private get queue(): WireQueue {
+    const { mode } = this
+    return mode.kind === 'pieced' ? mode.headroom : mode.queue
   }
 
   /** A WebSocket page's confirmation waits behind its wire's queues; an SSE page's waits for its POST's turn: the
@@ -138,29 +139,26 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void {
     if (this.state !== 'open') return
     const bytes = HEADER + body.byteLength
-    if (!this.owed && bytes <= this.backlogRoom) {
-      const { mode } = this
-      if (mode.kind === 'pieced') {
-        const room = mode.queue.gatherRoom(bytes)
-        if (room !== undefined) {
-          this.handGatheredPublish(body.byteLength, bytes)
-          mode.queue.sender.gatherPublish(index, seq, body, room)
-          return
-        }
-      } else if (mode.queue.canGatherPublish(bytes)) {
-        this.handGatheredPublish(body.byteLength, bytes)
-        mode.queue.gatherPublish(index, seq, body)
-        return
-      }
+    const room = !this.owed && bytes <= this.backlogRoom ? this.gatherRoomFor(bytes) : undefined
+    if (room === undefined) {
+      this.send(encode.publishTo(index, seq))
+      this.send(body)
+      return
     }
-    this.send(encode.publishTo(index, seq))
-    this.send(body)
+    this.backlogRoom -= bytes
+    this.largestSent = Math.max(this.largestSent, HEADER, body.byteLength)
+    this.wait.handed(bytes, false, performance.now())
+    const { mode } = this
+    if (mode.kind === 'pieced') mode.headroom.sender.gatherPublish(index, seq, body, room)
+    else mode.queue.gatherPublish(index, seq, body)
   }
 
-  private handGatheredPublish(bodyBytes: number, bytes: number): void {
-    this.backlogRoom -= bytes
-    this.largestSent = Math.max(this.largestSent, HEADER, bodyBytes)
-    this.wait.handed(bytes, false, performance.now())
+  /** The headroom a publish of `bytes` gathered in one message has where its wire can take it so: 0 on a buffered
+   *  wire, whose stream has no headroom to tell. */
+  private gatherRoomFor(bytes: number): number | undefined {
+    const { mode } = this
+    if (mode.kind === 'pieced') return mode.headroom.gatherRoom(bytes)
+    return mode.queue.canGatherPublish(bytes) ? 0 : undefined
   }
 
   /** A RECONCILE is answered: what is sent from now, its replay first, goes behind its RECONCILED (`sendReconciled`),
@@ -208,28 +206,28 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   }
 
   waitingPublishes(ix: number): number {
-    const queued = this.mode.queue.waitingPublishes(ix)
+    const queued = this.queue.waitingPublishes(ix)
     return this.held.length === 0 ? queued : queued + countWaitingPublishes(this.held, ix)
   }
 
   dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    if (this.held.length === 0) return this.mode.queue.dropWaitingPublishes(ix, keep, upTo)
-    const queued = this.mode.queue.waitingPublishes(ix)
-    this.mode.queue.dropWaitingPublishes(ix, keep, upTo)
+    if (this.held.length === 0) return this.queue.dropWaitingPublishes(ix, keep, upTo)
+    const queued = this.queue.waitingPublishes(ix)
+    this.queue.dropWaitingPublishes(ix, keep, upTo)
     this.dropHeld(droppingPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued))
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
-    if (this.held.length === 0) return this.mode.queue.dropWaitingFrom(ix, from)
+    if (this.held.length === 0) return this.queue.dropWaitingFrom(ix, from)
     // From a publish the transport holds on, all of the channel's frames held behind it go too.
-    const fromStart = from === 'start' || this.mode.queue.waitingPublishes(ix) > 0
-    this.mode.queue.dropWaitingFrom(ix, from)
+    const fromStart = from === 'start' || this.queue.waitingPublishes(ix) > 0
+    this.queue.dropWaitingFrom(ix, from)
     this.dropHeld(droppingFrom(ix, fromStart ? 'start' : 'publish'))
   }
 
   /** The socket has no byte of what the transport holds, nor of what the wire holds for a RECONCILED, which is newer. */
   dropUngiven(ix: number): number {
-    const dropped = this.mode.queue.dropUngiven(ix)
+    const dropped = this.queue.dropUngiven(ix)
     if (this.held.length === 0) return dropped
     const cut = droppingLossy(ix)
     this.dropHeld(cut.drops)
@@ -266,10 +264,11 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   /** Gives an admitted frame to the transport. */
   private hand(frame: Uint8Array<ArrayBuffer>): void {
     if (this.state !== 'open') return
-    if (frame[0] === TAG.ACK_RES) this.pieces?.receiver.answering()
+    const { mode } = this
+    if (frame[0] === TAG.ACK_RES && mode.kind === 'pieced') mode.receiver.answering()
     const at = performance.now()
     this.wait.handed(frame.byteLength, passesData(readTag(frame)), at)
-    if (this.pieces) this.pieces.headroom.send(frame)
+    if (mode.kind === 'pieced') mode.headroom.send(frame)
     else this.transport.sendNow(this.wire, frame)
   }
 
@@ -369,7 +368,9 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private measureBacklogRoom(): number {
     const socket = this.bufferedAmount()
     let allowed = this.largestSent
-    for (const channel of this.channels()) allowed += channel._memory.heldBytes
+    for (const channel of this.attaching) allowed += channel._memory.heldBytes
+    for (const { channel } of this.heldChannels()?.values() ?? [])
+      if (!this.attaching.has(channel)) allowed += channel._memory.heldBytes
     // What the wire's events take as copies of their frames: SSE's base64.
     const copied = this.mode.kind === 'buffered' ? this.mode.queue.copiedBytes : 0
     const holds = (socket ?? 0) + this.heldBytes + copied
@@ -387,13 +388,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
       return
     }
     if (this.memory.tryHold(need - held) && this.memory.fits(need)) this.memory.hold(need)
-  }
-
-  /** The channels the wire's send backlog counts: its session's, and those attaching in this turn. */
-  private channels(): Set<ServerChannel> {
-    const channels = new Set(this.attaching)
-    for (const { channel } of this.heldChannels()?.values() ?? []) channels.add(channel)
-    return channels
   }
 }
 

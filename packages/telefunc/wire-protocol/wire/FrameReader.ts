@@ -172,7 +172,8 @@ class FrameReader {
 
   /** The cause of a short read, with the runtime's error where a read failed. */
   truncation(): StreamTruncatedError {
-    return this.stopError ?? new StreamTruncatedError('server')
+    assert(this.stopError !== null)
+    return this.stopError
   }
 
   /** Take up to `max` bytes from the internal buffer, or null if empty. */
@@ -192,7 +193,7 @@ class FrameReader {
     let remaining = n - (this.takeBuffered(n)?.length ?? 0)
     while (remaining > 0) {
       const chunk = await this.pullBytes()
-      if (chunk === null || this.stopError !== null) throw this.truncation()
+      if (chunk === null) throw this.truncation()
       remaining -= chunk.length
       if (remaining < 0) this.buffer = chunk.subarray(chunk.length + remaining)
     }
@@ -206,7 +207,7 @@ class FrameReader {
       try {
         while (length < n) {
           const chunk = await this.pullBytes()
-          if (chunk === null || this.stopError !== null) throw this.truncation()
+          if (chunk === null) throw this.truncation()
           this.collected.push(chunk)
           length += chunk.length
         }
@@ -224,7 +225,7 @@ class FrameReader {
   private async readExactOrNull(n: number) {
     while (this.buffer.length === 0) {
       const chunk = await this.pullBytes()
-      if (chunk === null || this.stopError !== null) return null
+      if (chunk === null) return null
       this.buffer = chunk
     }
     return this.readExact(n)

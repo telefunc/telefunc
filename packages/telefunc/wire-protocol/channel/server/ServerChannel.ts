@@ -32,6 +32,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { channelMemory, MemoryAccount, type RoomWait } from './channelMemory.js'
 import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { ShieldValidator, ShieldValidators } from '../../../node/server/shield.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
@@ -870,7 +871,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     } catch (err) {
       // Settle the caller AND rethrow: the awaiting `send()` must not hang, and a malformed ack is
       // still a wire-level violation for the recv turn to act on.
-      pending.reject(err instanceof Error ? err : new Error(String(err)))
+      pending.reject(toError(err))
       throw err
     } finally {
       this.pendingAcks.delete(ackedSeq)

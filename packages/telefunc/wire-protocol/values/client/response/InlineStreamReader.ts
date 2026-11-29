@@ -5,8 +5,12 @@ import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
 import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
+import { assert } from '../../../../utils/assert.js'
 
 const EMPTY = new Uint8Array(0)
+/** What a read returns once the reader was cancelled. */
+const CANCELLED = Symbol('cancelled')
+type OrCancelled<T> = T | typeof CANCELLED
 
 type CallContext = {
   telefunctionName: string
@@ -36,36 +40,45 @@ class InlineStreamReader {
     this.reader.cancel().catch(() => {})
   }
 
-  async readU32(): Promise<number> {
-    const buf = await this.readExact(4) // sizeof uint32
-    return this.cancelled ? 0 : decodeU32(buf)
+  /** The response's metadata, which comes first, before anything may cancel the reader. */
+  async readMetadata(): Promise<Uint8Array<ArrayBuffer>> {
+    const metadata = await this.readSized()
+    assert(metadata !== CANCELLED)
+    return metadata
   }
 
   /** Read the next indexed frame from the wire.
    *  Returns { index, payload } or null on terminator. Throws on error frames. */
   async readNextFrame(): Promise<{ index: number; payload: Uint8Array<ArrayBuffer> } | null> {
     const len = await this.readU32()
-    if (this.cancelled) return null
-    if (len === 0) return null
+    if (len === CANCELLED || len === 0) return null
     if (len === STREAMING_ERROR_FRAME_MARKER) {
       // Error frame: [ERROR_MARKER][u32 payload_len][payload_bytes]
-      const errorLen = await this.readU32()
-      if (this.cancelled) return null
-      const errorBytes = await this.readExact(errorLen)
-      if (this.cancelled) return null
+      const errorBytes = await this.readSized()
+      if (errorBytes === CANCELLED) return null
       throwStreamError(errorBytes, this.callContext)
     }
     const frameData = await this.readExact(len)
-    if (this.cancelled) return null
-    return decodeIndexedFrame(frameData)
+    return frameData === CANCELLED ? null : decodeIndexedFrame(frameData)
   }
 
-  async readExact(n: number): Promise<Uint8Array<ArrayBuffer>> {
+  /** The bytes of a `[u32 length][bytes]`. */
+  private async readSized(): Promise<OrCancelled<Uint8Array<ArrayBuffer>>> {
+    const len = await this.readU32()
+    return len === CANCELLED ? CANCELLED : this.readExact(len)
+  }
+
+  private async readU32(): Promise<OrCancelled<number>> {
+    const buf = await this.readExact(4) // sizeof uint32
+    return buf === CANCELLED ? CANCELLED : decodeU32(buf)
+  }
+
+  private async readExact(n: number): Promise<OrCancelled<Uint8Array<ArrayBuffer>>> {
     let parts: Uint8Array<ArrayBuffer>[] | undefined
     let length = this.buffer.length
     while (length < n) {
       const value = await this.readNextChunk()
-      if (value === null) return EMPTY
+      if (value === CANCELLED) return CANCELLED
       const gathered = (parts ??= this.buffer.length > 0 ? [this.buffer] : [])
       if (this.sse === null) {
         gathered.push(value)
@@ -77,6 +90,7 @@ class InlineStreamReader {
         })
       }
     }
+    if (this.cancelled) return CANCELLED
     if (parts) {
       const [result, rest] = splitOwned(parts, n)
       this.buffer = rest
@@ -87,8 +101,8 @@ class InlineStreamReader {
     return result
   }
 
-  /** The body's next chunk, or null once the reader was cancelled. Throws when the body fails or ends before the frame. */
-  private async readNextChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
+  /** The body's next chunk. Throws when the body fails or ends before the frame. */
+  private async readNextChunk(): Promise<OrCancelled<Uint8Array<ArrayBuffer>>> {
     let readError: unknown
     try {
       const { done, value } = await this.reader.read()
@@ -99,7 +113,7 @@ class InlineStreamReader {
     if (this.callContext.abortController.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
-    if (this.cancelled) return null
+    if (this.cancelled) return CANCELLED
     throw (
       readError ??
       new Error(

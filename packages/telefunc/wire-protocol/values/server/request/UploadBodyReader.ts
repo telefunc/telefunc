@@ -9,6 +9,9 @@ import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
 /** Reads a framed metadata envelope followed by files in their declared order. */
 class UploadBodyReader {
   private readonly frames: FrameReader
+  /** Aborts once the client is gone. */
+  private readonly clientGone: AbortSignal
+  private readonly unwatchClient: () => void
   private readonly fileSizes = new Map<number, number>()
   /** Files with a stream, including cancelled files whose bytes a later pull still has to skip. */
   private readonly files = new Map<number, FileRead>()
@@ -22,12 +25,14 @@ class UploadBodyReader {
   /** Wakes waiting pulls when the position is released or an earlier file closes, cancels, or unlocks. */
   private positionChanged: Deferred<void> | null = null
 
-  constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable) {
+  constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable, clientGone: AbortSignal) {
     this.frames = new FrameReader(source)
-  }
-
-  set onEnd(callback: (() => void) | undefined) {
-    this.frames.onEnd = callback
+    this.clientGone = clientGone
+    const leftByClient = () => this.leftByClient(clientGone.reason)
+    if (clientGone.aborted) leftByClient()
+    else clientGone.addEventListener('abort', leftByClient, { once: true })
+    this.unwatchClient = () => clientGone.removeEventListener('abort', leftByClient)
+    this.frames.onEnd = this.unwatchClient
   }
 
   readFrame(maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -43,15 +48,20 @@ class UploadBodyReader {
     this.failOpenFiles()
   }
 
-  leftByClient(reason: unknown): void {
-    this.frames.leftByClient(reason)
-    if (this.frames.truncation().by !== 'body') this.failOpenFiles()
+  /** Reads off what's left once its request closes, so the host can reuse the connection. */
+  async discardRest(): Promise<void> {
+    try {
+      const draining = this.frames.discardRest(this.clientGone.aborted ? 'client' : 'server')
+      this.failOpenFiles()
+      await draining
+    } finally {
+      this.unwatchClient()
+    }
   }
 
-  discardRest(by: 'client' | 'server'): Promise<void> {
-    const draining = this.frames.discardRest(by)
-    this.failOpenFiles()
-    return draining
+  private leftByClient(reason: unknown): void {
+    this.frames.leftByClient(reason)
+    if (this.frames.truncation().by !== 'body') this.failOpenFiles()
   }
 
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */

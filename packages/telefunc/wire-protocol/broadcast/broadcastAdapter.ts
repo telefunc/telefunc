@@ -12,6 +12,7 @@ export type {
 
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { Fifo } from '../../utils/Fifo.js'
+import { toError } from '../../utils/toError.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
@@ -320,7 +321,7 @@ function startListening(
     subscribers.get(key)?.clear()
     subscribers.delete(key)
     removed.abort()
-    opened.settle(err instanceof Error ? err : new Error(String(err)))
+    opened.settle(toError(err))
     throw err
   }
   // Nothing can roll the start back now: a subscriber that comes from here on gets no signal to hold.

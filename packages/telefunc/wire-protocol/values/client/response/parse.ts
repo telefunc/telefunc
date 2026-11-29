@@ -58,9 +58,7 @@ async function parseResponse(
     assert(response.body)
     const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     const streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
-    const metaLen = await streamReader.readU32()
-    const metaBytes = await streamReader.readExact(metaLen)
-    const metaText = textDecoder.decode(metaBytes)
+    const metaText = textDecoder.decode(await streamReader.readMetadata())
     return reviveResponse(metaText, callContext, connection, streamReader)
   }
 

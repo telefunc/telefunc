@@ -6,6 +6,7 @@ import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isObject } from '../../../utils/isObject.js'
+import { toError } from '../../../utils/toError.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
 import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
@@ -29,7 +30,7 @@ function handleTelefunctionBug(err: unknown): void {
 
 /** Reports what a user's callback threw or rejected with, which may be no `Error`. */
 function handleCallbackBug(err: unknown): void {
-  handleTelefunctionBug(err instanceof Error ? err : new Error(String(err)))
+  handleTelefunctionBug(toError(err))
 }
 
 /** What a page is told of what a telefunction's stream threw: its `Abort()` where JSON holds the value, else a bug,

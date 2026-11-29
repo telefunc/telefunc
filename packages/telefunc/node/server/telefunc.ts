@@ -68,11 +68,8 @@ async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
 
 async function runRequest(httpRequest: HttpRequest, response?: Writable): Promise<HttpResponse> {
   const httpRequestResolved = resolveHttpRequest(httpRequest, response)
-  let releaseClientGone = true
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
-    // A 2xx call can return a channel/stream that keeps reading its upload after answering.
-    if (httpResponse.statusCode < 400) releaseClientGone = false
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
     const { readable } = httpRequestResolved
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
@@ -82,7 +79,6 @@ async function runRequest(httpRequest: HttpRequest, response?: Writable): Promis
   } finally {
     // Past this, `httpResponse.pipe(res)` ends a streaming response's body once the client is gone.
     httpRequestResolved.unwatch?.()
-    if (releaseClientGone) httpRequestResolved.unwatchClientGone?.()
   }
 }
 
@@ -136,7 +132,7 @@ async function telefunc(httpRequest: HttpRequest): Promise<HttpResponse> {
 function resolveHttpRequest(
   httpRequest: HttpRequest,
   response?: Writable,
-): HttpRequestResolved & { unwatch?: () => void; unwatchClientGone?: () => void } {
+): HttpRequestResolved & { unwatch?: () => void } {
   if ('request' in httpRequest) {
     // A `Request` handed over as it is: its signal says its client left, as the Fetch standard has it.
     return {
@@ -149,7 +145,7 @@ function resolveHttpRequest(
   const url = readRequestUrl(httpRequest.url)
   assertUsage(url, '`serve({ url })`: argument `url` should be a valid request URL or path.')
   if ('readable' in httpRequest) {
-    const { request, unwatch, unwatchClientGone, clientGone } = nodeReadableToWebRequest({
+    const { request, unwatch, clientGone } = nodeReadableToWebRequest({
       readable: httpRequest.readable,
       url: url.href,
       method: httpRequest.method,
@@ -162,7 +158,6 @@ function resolveHttpRequest(
       context: httpRequest.context,
       clientGone,
       unwatch,
-      unwatchClientGone,
     }
   }
   // Backward compat: construct a Request from primitives

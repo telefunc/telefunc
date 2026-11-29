@@ -7,6 +7,7 @@ import { KNOWN_BROADCAST_BUCKETS, getBucketCoordinatorScale, getDeterministicKey
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { toError } from '../../../utils/toError.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { OrderedStubs } from './OrderedStubs.js'
 import { Outcome } from '../../channel/channel.js'
@@ -129,7 +130,7 @@ class CloudflareBucketPublishBuffer {
           const ack = await entry.send()
           entry.pending.resolve(ack)
         } catch (err) {
-          entry.pending.reject(err instanceof Error ? err : new Error(String(err)))
+          entry.pending.reject(toError(err))
         }
       }
     } finally {
