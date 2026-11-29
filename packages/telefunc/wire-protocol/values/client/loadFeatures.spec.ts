@@ -187,11 +187,16 @@ test('two calls share a failing chunk load, then the next call retries it', asyn
   const { onAbort } = await import('../../../client/remoteTelefunctionCall/onAbort.js')
   let told = 0
   onAbort(() => told++)
-  respond = streamed({ gen: GENERATOR })
   const aborted: boolean[] = []
   // Each microtask from the chunk's failure to the second call's rejection.
   for (let ticks = 0; ticks <= 16; ticks++) {
     told = 0
+    const bodies: { cancelCount: number }[] = []
+    respond = () => {
+      const body = { cancelCount: 0 }
+      bodies.push(body)
+      return streamed({ gen: GENERATOR }, { onCancel: () => body.cancelCount++ })()
+    }
     gates.streams = createDeferred()
     failing.add('streams')
     const controller = new AbortController()
@@ -207,6 +212,8 @@ test('two calls share a failing chunk load, then the next call retries it', asyn
     const message = `aborted after ${ticks} microtasks: ${String(settled)}`
     expect(isAbort(settled) || settled instanceof ConnectionError, message).toBe(true)
     expect(told, message).toBe(isAbort(settled) ? 1 : 0)
+    const cancelCounts = bodies.map((body) => body.cancelCount)
+    expect(cancelCounts, message).toEqual([1, 1])
     expect(imported).toHaveLength(ticks + 1)
     aborted.push(isAbort(settled))
   }
@@ -531,6 +538,21 @@ test('a second client module instance gets a native File from the shared feature
   expect(ret.file.name).toBe('cat.txt')
   expect(ret.file.lastModified).toBe(12)
   expect(await ret.file.text()).toBe('cat')
+})
+
+test('a native response parses the text from a pre-import Response.prototype.text interceptor', async () => {
+  const readText = Response.prototype.text
+  const interceptor = vi.spyOn(Response.prototype, 'text').mockImplementation(async function (this: Response) {
+    return (await readText.call(this)).replace('original', 'intercepted')
+  })
+  try {
+    const { call } = await page()
+    respond = text('original')
+    expect(await call([])).toBe('intercepted')
+    expect(interceptor).toHaveBeenCalledOnce()
+  } finally {
+    interceptor.mockRestore()
+  }
 })
 
 test.each([

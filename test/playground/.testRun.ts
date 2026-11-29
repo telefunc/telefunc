@@ -205,7 +205,6 @@ const sharedWireModules = new Set([
   'values/client/request/registry.js',
   'values/client/response/PendingValue.js',
   'values/client/response/parse.js',
-  'values/client/response/readTextResponse.js',
   'values/client/response/registry.js',
   'values/client/response/replaceParsedValues.js',
   'values/producerOfStream.js',
