@@ -315,6 +315,10 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
         heldChannels: () => entry.holds?.channels,
         attaching,
         onPastBacklog: () => this.endFault(wire, { scope: 'session', cause: 'sendBudget' }),
+        onSendError: (err) => {
+          handleTelefunctionBug(err)
+          this.endFault(wire, { scope: 'loss' })
+        },
       }),
       holds: null,
       closed: null,
@@ -358,16 +362,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   private onUploadMessage(entry: WireEntryWithUploads, message: Uint8Array<ArrayBuffer>): Promise<unknown> | null {
     const immediate: Promise<unknown>[] = []
-    try {
-      void this.dispatchMessage(entry, message, { immediate, sendReconciledInline: true }).catch((err) => {
-        handleTelefunctionBug(err)
-        this.endFault(entry.wire, { scope: 'loss' })
-      })
-    } catch (err) {
-      handleTelefunctionBug(err)
-      this.endFault(entry.wire, { scope: 'loss' })
-      return null
-    }
+    void this.dispatchMessage(entry, message, { immediate, sendReconciledInline: true }).catch(handleTelefunctionBug)
     if (immediate.length === 0) return null
     return immediate.length === 1 ? (immediate[0] ?? null) : Promise.allSettled(immediate)
   }
@@ -580,12 +575,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     const turn = upload?.sendReconciledInline
       ? async () => {
           const outcome = await exec()
-          try {
-            if (outcome !== null) this.sendReconciled(outcome)
-          } catch (err) {
-            handleTelefunctionBug(err)
-            this.endFault(entry.wire, { scope: 'loss' })
-          }
+          if (outcome !== null) this.sendReconciled(outcome)
           return null
         }
       : exec

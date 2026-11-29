@@ -22,7 +22,6 @@ vi.mock('../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../constants.js')>()),
   UPLOAD_ROTATE_MESSAGES: 2,
   UPLOAD_MAX_MESSAGES: 2,
-  WIRE_GATHER_BYTES: 1,
 }))
 
 afterEach(() => {

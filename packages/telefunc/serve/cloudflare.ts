@@ -197,16 +197,10 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
-        // The page names it from then on, so it reaches this Durable Object from any region.
-        const extraHeaders: [string, string][] | undefined = target
-          ? [[SESSION_HOME_HEADER, target.locationBucket]]
-          : undefined
-        const context =
-          getContext && getRequestKind(request, getTelefuncUrl()) !== REQUEST_KIND.SSE
-            ? await getContext(request, this.env)
-            : undefined
+        const context = getContext ? await getContext(request, this.env) : undefined
         const response = await serve(context ? { request, context } : { request })
-        return toResponse(response, extraHeaders)
+        // The page names it from then on, so it reaches this Durable Object from any region.
+        return toResponse(response, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
     }
 
