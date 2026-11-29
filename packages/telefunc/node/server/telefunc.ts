@@ -7,6 +7,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { nodeReadableToWebRequest, normalizeHeaders } from '../../utils/nodeReadableToWebRequest.js'
 import type { Readable, Writable } from 'node:stream'
+import pc from '@brillout/picocolors'
 
 type HttpRequestResolved = {
   request: Request
@@ -65,12 +66,13 @@ async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
   }
 }
 
-/** Without the flag a Worker's `request.signal` never aborts, and nothing else tells a telefunction that hasn't answered. */
 function assertRequestSignalFlag(): void {
   const { Cloudflare } = globalThis as { Cloudflare?: { compatibilityFlags?: Record<string, boolean> } }
+  // Before the telefunction answers, context.signal and onClose() rely on request.signal to detect a client
+  // disconnect. Cloudflare Workers only abort that signal when enable_request_signal is enabled.
   assertWarning(
     Cloudflare?.compatibilityFlags?.enable_request_signal !== false,
-    'On this Cloudflare Worker, `context.signal` and `context.onClose()` miss client disconnects before the telefunction answers. In Wrangler, set `compatibility_date` to `2026-11-17` or later. To keep an earlier date, add `enable_request_signal` to `compatibility_flags`. Remove `disable_request_signal` if set. See https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests',
+    `Set your Cloudflare Worker's ${pc.code('compatibility_date')} to ${pc.code('2026-11-17')} or later. (Or add ${pc.code('enable_request_signal')} to ${pc.code('compatibility_flags')}.)`,
     { onlyOnce: true },
   )
 }
