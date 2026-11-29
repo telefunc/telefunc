@@ -59,6 +59,8 @@ type TransportEnd =
   /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
   | { kind: 'sse-routed-away'; reason: string }
 
+type WireRefusal = Extract<TransportEnd, { kind: 'session-ended' | 'frame-refused' }>
+
 /** What a transport tells its connection, and the reconcile batch it asks for when its wire opens. */
 interface TransportOwner {
   /** `startedAt`: when the socket or request that opened started. */
@@ -66,7 +68,8 @@ interface TransportOwner {
   /** The server answered the attempt (a WebSocket's open, or the event stream's head before the wire opens), or the
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
-  onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd, abandoned?: boolean): void
+  onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
+  onAbandonedRefusal(end: WireRefusal): void
   /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
    *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
   onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
@@ -558,21 +561,16 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.dropWire(transport)
   }
 
-  onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }, abandoned = false): void {
+  /** A terminal server frame can end a session or channel even on a retired wire. */
+  onAbandonedRefusal(end: WireRefusal): void {
+    if (!this.closed) this.applyWireRefusal(end)
+  }
+
+  onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
-    if (abandoned) {
-      if (end.kind === 'session-ended') this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
-      else if (end.kind === 'frame-refused') this.endRefusedChannel(end)
-      return
-    }
     if (transport === this.transport) this.sendQueue.onWireDisconnected()
     transport.detachHeartbeat()
-    // A terminal server frame can end the session or channel even on a retired wire.
-    if (end.kind === 'session-ended') {
-      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
-      return
-    }
-    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
+    if (this.applyWireRefusal(end)) return
     // Ignore transport failures on retired wires, except during an unfinished handoff.
     if (transport !== this.transport) {
       if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
@@ -618,6 +616,16 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
       if (this.unopenedInARow < 2) return
     }
     this.leaveWsWhereSse()
+  }
+
+  /** Applies a server refusal, returning true if it ended the session. */
+  private applyWireRefusal(end: TransportEnd): boolean {
+    if (end.kind === 'session-ended') {
+      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
+      return true
+    }
+    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
+    return false
   }
 
   /** End the refused channel, drop its queued frames and tell the server in the next RECONCILE. */

@@ -43,7 +43,7 @@ function getTelefuncChannelOptions({
     else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
   }
   const transport: ServerTransport<Peer> = {
-    // The mux indexes SSE wires by connId. Cloudflare WebSocket upload POSTs use ChannelMux.uploadChain().
+    // The mux indexes SSE wires by connId. Cloudflare WebSocket uploads have their own index.
     getConnId: () => null,
     sendNow: send,
     type: CHANNEL_TRANSPORT.WS,

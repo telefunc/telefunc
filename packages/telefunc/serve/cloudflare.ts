@@ -211,7 +211,6 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         if (getRequestKind(request, getTelefuncUrl()) === REQUEST_KIND.SSE) {
           try {
             const sse = await handleSseChannelRequest(request, undefined, request.signal)
-            if (sse.drained) return new Response(null, { status: 204, headers: extraHeaders })
             return toResponse(createHttpResponse(sse), extraHeaders)
           } catch (err) {
             handleTelefunctionBug(err)

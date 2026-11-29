@@ -105,19 +105,17 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
   const opened: number[] = []
   const firstUploadEnd = Promise.withResolvers<void>()
   const serverChain: server.UploadChain = new server.UploadChain({
-    wire: {},
     preFinTimeoutMs: 60_000,
     owner: {
-      onUploadMessage: (_wire, message) => {
+      onUploadMessage: (message) => {
         delivered.push(textDecoder.decode(message))
         return null
       },
       captureRecvTail: () => null,
       canReply: () => true,
-      isWireClosed: () => false,
       onWireBytes() {},
-      endFault: (_wire, fault) => faults.push(fault),
-      acknowledgeUpload: (_wire, index) => queueMicrotask(() => clientChain.acknowledged(index)),
+      endFault: (fault) => faults.push(fault),
+      acknowledgeUpload: (index) => queueMicrotask(() => clientChain.acknowledged(index)),
       onPreFinRetired() {},
     },
   })
@@ -133,14 +131,14 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
     assert(metadata.kind === 'uplink')
     opened.push(metadata.index)
     const outcome = await serverChain.read(metadata.index, reader)
-    return new Response(null, { status: { ok: 200, drained: 204, 'no-wire': 400, truncated: 400 }[outcome] })
+    return new Response(null, { status: { ok: 200, 'no-wire': 400, truncated: 400 }[outcome] })
   }) as typeof fetch
   const clientChain: client.UploadChain = new client.UploadChain({
     id: 'chain',
     requests: { url: () => 'http://localhost/_telefunc', fetchImpl, userHeaders: undefined },
     openTimeoutMs: 60_000,
     leaveSocket: () => {
-      queueMicrotask(() => serverChain.onSocketFin())
+      queueMicrotask(() => serverChain.onSocketMessage(encode.fin()))
       return true
     },
     onEnded: (end) => ends.push(end),
@@ -157,7 +155,9 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
   const finishing = mode === 'finish' ? clientChain.finish(1_000) : undefined
   const finalIndex = mode === 'pagehide' ? clientChain.endForPageHide() : undefined
   const draining =
-    finalIndex === undefined ? undefined : serverChain.drainForPageLeft(finalIndex, performance.now() + 1_000)
+    finalIndex === undefined
+      ? undefined
+      : serverChain.startPageLeftDrain(client.pageLeftUploadReason(finalIndex), performance.now() + 1_000)
   await settle()
   firstUploadEnd.resolve()
   if (finishing) expect(await finishing).toEqual({ finalIndex: 5, outcome: 'verified' })
@@ -208,7 +208,7 @@ test("a frame its channel refuses while the page's last upload drains ends the p
   const reconciled = sent.find((frame) => frame.tag === TAG.RECONCILED)
   const chainId = reconciled?.payload.uploadChain?.id
   assert(chainId)
-  const chain = mux.uploadChain(chainId)
+  const chain = server.getUploadChain(mux, chainId)
   assert(chain)
   const upload = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>()
   const writer = upload.writable.getWriter()

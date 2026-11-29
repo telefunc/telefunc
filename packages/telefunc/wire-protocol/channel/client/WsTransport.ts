@@ -424,8 +424,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
         headroom.close()
         if (code !== WS_CLOSE_REFUSED) return
         const end = endOfWire(reason)
-        if (end?.kind === 'session-ended' || end?.kind === 'frame-refused')
-          this.owner.onTransportClosed(this, end, true)
+        if (end?.kind === 'session-ended' || end?.kind === 'frame-refused') this.owner.onAbandonedRefusal(end)
       }
     } else {
       ws.onclose = () => headroom.close()
@@ -525,18 +524,17 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const socket = this.socket
     this.socket = IDLE_SOCKET
     if (socket.tag === 'open') {
-      assert(mode === 'leave')
       const { ws, pieces } = socket
       const { uploads } = pieces
       pieces.sender.flush()
       pieces.headroom.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      if (uploads instanceof UploadChain && uploads.carries) {
+      if (mode === 'leave' && uploads instanceof UploadChain && uploads.carries) {
         void closeAfterUploads(ws, uploads, pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
       } else {
         if (uploads instanceof UploadChain) uploads.abort()
         try {
-          ws.close(WS_CLOSE_PAGE_LEFT)
+          ws.close(mode === 'leave' ? WS_CLOSE_PAGE_LEFT : undefined)
         } catch {}
       }
     }

@@ -16,6 +16,7 @@ import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
+import { getUploadChain } from './UploadChain.js'
 import { EventStream } from './EventStream.js'
 import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
@@ -36,7 +37,6 @@ type SseChannelHttpResponse = {
   contentType: 'text/plain' | 'text/event-stream' | RefusalContentType
   headers: [string, string][]
   body: string | Readable | ReadableStream<Uint8Array<ArrayBuffer>>
-  drained?: true
 }
 
 type SseWire = {
@@ -208,7 +208,7 @@ class SseServerTransport {
     reader: FrameReader,
     clientGone?: AbortSignal,
   ): Promise<SseChannelHttpResponse> {
-    const chain = this.mux.uploadChain(connId)
+    const chain = getUploadChain(this.mux, connId)
     if (chain === undefined) {
       reader.letGo()
       return refuse(REFUSED.noWire)
@@ -216,8 +216,6 @@ class SseServerTransport {
     switch (await chain.read(index, reader, clientGone)) {
       case 'ok':
         return okResponse()
-      case 'drained':
-        return drainedResponse()
       case 'truncated':
         return refuse(REFUSED.truncated)
       case 'no-wire':
@@ -501,10 +499,6 @@ function refuse(refusal: Refusal, statusCode: 400 | 409 = 400): SseChannelHttpRe
 
 function okResponse(): SseChannelHttpResponse {
   return { statusCode: 200, contentType: 'text/plain', headers: [], body: '' }
-}
-
-function drainedResponse(): SseChannelHttpResponse {
-  return { ...okResponse(), drained: true }
 }
 
 async function handleSseChannelRequest(

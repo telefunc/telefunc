@@ -1013,7 +1013,7 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(): void {
+  dispose(mode: 'leave' | 'switch' = 'leave'): void {
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
@@ -1024,7 +1024,7 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
     if (abortController) {
-      this.postClose()
+      if (mode === 'leave') this.postClose()
       abortController.abort()
     }
     this.closeAbandonedTransport()

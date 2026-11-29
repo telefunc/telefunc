@@ -463,5 +463,5 @@ class Upgrade implements ProbeOwner {
 function retireOldWire(transport: ClientChannelTransport): void {
   transport.detachHeartbeat()
   transport.abandonActiveTransport()
-  transport.dispose()
+  transport.dispose('switch')
 }

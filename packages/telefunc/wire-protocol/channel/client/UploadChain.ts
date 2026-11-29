@@ -247,7 +247,7 @@ function abortUpload(upload: ChainUpload): void {
 
 function isStickyRefusal(answer: HttpAnswer | null, probeOnly: boolean): boolean {
   if (answer?.tag === 'expected') return probeOnly
-  if (answer?.tag === 'refused') return answer.status !== 204 && !asksLater(answer.status)
+  if (answer?.tag === 'refused') return !asksLater(answer.status)
   return answer?.tag === 'route' || answer?.tag === 'tooLarge'
 }
 
