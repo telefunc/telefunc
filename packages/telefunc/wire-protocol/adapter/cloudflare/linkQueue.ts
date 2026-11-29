@@ -203,39 +203,43 @@ class Links {
     if (typeof invoke === 'function') entry.send = send(invoke)
     const place = Symbol()
     const line = this.enqueue(target, place, entry)
-    if (typeof invoke !== 'function') {
-      void invoke.then(
-        (fn) => {
-          entry.send = send(fn)
-          if (line.queue.get(place) === entry) this.pump(line)
-        },
-        (error: unknown) => this.cancel(line, place, entry, error),
-      )
+    const links = this
+    if (typeof invoke !== 'function') void prepare(invoke)
+    const answer = entry.answer.promise as Promise<T | undefined>
+    if (options?.deadline === undefined) return answer
+    const result = createDeferred<T | undefined>()
+    const timer = setTimeout(
+      () => {
+        if (line.queue.get(place) === entry) {
+          links.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
+        } else {
+          result.reject(new CallTimedOut(target.name))
+        }
+      },
+      Math.max(0, options.deadline - Date.now()),
+    )
+    void settle()
+    return result.promise
+
+    async function prepare(deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
+      try {
+        entry.send = send(await deferred)
+      } catch (error) {
+        links.cancel(line, place, entry, error)
+        return
+      }
+      if (line.queue.get(place) === entry) links.pump(line)
     }
-    const { deadline } = options ?? {}
-    if (deadline === undefined) return entry.answer.promise as Promise<T>
-    return new Promise<T | undefined>((resolve, reject) => {
-      const timer = setTimeout(
-        () => {
-          if (line.queue.get(place) === entry) {
-            this.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
-          } else {
-            reject(new CallTimedOut(target.name))
-          }
-        },
-        Math.max(0, deadline - Date.now()),
-      )
-      void entry.answer.promise.then(
-        (value) => {
-          clearTimeout(timer)
-          resolve(value as T | undefined)
-        },
-        (error: unknown) => {
-          clearTimeout(timer)
-          reject(error)
-        },
-      )
-    })
+
+    async function settle(): Promise<void> {
+      try {
+        result.resolve(await answer)
+      } catch (error) {
+        result.reject(error)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
   }
 
   pausedFor(target: string): number {

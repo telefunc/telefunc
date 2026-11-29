@@ -29,11 +29,11 @@ function line() {
       open = make
       const dispatch = (fn: Invoke<Stub, void>) => (peer: TelefuncExtensionStub) =>
         fn({ send: async (what) => void (await peer.telefuncDurableObjectCall(what, '', [])) })
-      return links.call(
-        { name: target },
-        typeof invoke === 'function' ? dispatch(invoke) : invoke.then(dispatch),
-        options,
-      )
+      return links.call({ name: target }, typeof invoke === 'function' ? dispatch(invoke) : whenReady(invoke), options)
+
+      async function whenReady(deferred: Promise<Invoke<Stub, void>>) {
+        return dispatch(await deferred)
+      }
     },
   }
 }
@@ -111,11 +111,14 @@ describe("a Durable Object's call with a deadline, through Links", () => {
     }
     return { record, open }
   }
-  const outcome = (call: Promise<unknown>) =>
-    call.then(
-      () => 'answered',
-      (error: unknown) => (error instanceof Error ? error.constructor.name : 'thrown'),
-    )
+  async function outcome(call: Promise<unknown>) {
+    try {
+      await call
+      return 'answered'
+    } catch (error) {
+      return error instanceof Error ? error.constructor.name : 'thrown'
+    }
+  }
   const overloaded = () => Object.assign(new Error('overloaded'), { overloaded: true })
 
   it("that waits behind a call of a failed stub the target never answers rejects at its deadline as not sent, and isn't sent after", async () => {

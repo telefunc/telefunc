@@ -337,8 +337,13 @@ class CloudflareBroadcastMember {
     return this.grants.send(
       this.broadcast.authorityName(route.key),
       () => call((authority) => authority.telefuncBroadcastGrant(this.id)),
-      (order) => call(order.then((order) => (authority: BroadcastLeaseMethods) => write(authority, order))),
+      (order) => call(afterGrant(order)),
     )
+
+    async function afterGrant(grant: Promise<LeaseOrder>) {
+      const order = await grant
+      return (authority: BroadcastLeaseMethods) => write(authority, order)
+    }
   }
 
   private leaseRequest({ route, lease }: MemberRoute): BroadcastLeaseRequest {

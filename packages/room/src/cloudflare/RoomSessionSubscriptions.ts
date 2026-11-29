@@ -129,18 +129,22 @@ class RoomSessionSubscriptions {
     const retry = new TransientRetry()
     for (;;) {
       let sent = false
-      const send = order.then((order) => (authority: CloudflareRoomAuthorityStub) => {
-        sent = true
-        attempt.sending()
-        return authority.runJoinWithInbox(inc, args, { route: attempt.route, order })
-      })
       try {
-        return await this.callAuthority(roomId, send, options)
+        return await this.callAuthority(roomId, afterGrant(), options)
       } catch (error) {
         const reason = retry.reasonFor(error)
         const delay = sent ? retry.delayAfter(error) : null
         if (delay === null) throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
+      }
+
+      async function afterGrant() {
+        const granted = await order
+        return (authority: CloudflareRoomAuthorityStub) => {
+          sent = true
+          attempt.sending()
+          return authority.runJoinWithInbox(inc, args, { route: attempt.route, order: granted })
+        }
       }
     }
   }
@@ -155,9 +159,13 @@ class RoomSessionSubscriptions {
       fn(roomAuthorityStub(peer))
     return this.member.links.call(
       this.authorityTarget(roomId),
-      typeof invoke === 'function' ? through(invoke) : invoke.then(through),
+      typeof invoke === 'function' ? through(invoke) : whenReady(invoke),
       options,
     )
+
+    async function whenReady(deferred: Promise<Invoke<CloudflareRoomAuthorityStub, T>>) {
+      return through(await deferred)
+    }
   }
 
   async commitLane(args: Parameters<CloudflareRoomAuthorityStub['commitLane']>): Promise<CommitWire | DroppedCommit> {
@@ -193,13 +201,13 @@ class RoomSessionSubscriptions {
     return this.grants.send(
       roomId,
       () => this.grantHere(roomId, options),
-      (order) =>
-        this.callAuthority(
-          roomId,
-          order.then((order) => (authority: CloudflareRoomAuthorityStub) => write(authority, order)),
-          options,
-        ),
+      (order) => this.callAuthority(roomId, afterGrant(order), options),
     )
+
+    async function afterGrant(grant: Promise<LeaseOrder>) {
+      const order = await grant
+      return (authority: CloudflareRoomAuthorityStub) => write(authority, order)
+    }
   }
 
   /** A grant for this session's writes of routes at the room's authority. */

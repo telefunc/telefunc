@@ -99,9 +99,13 @@ class CloudflareBroadcast {
       call(extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS))
     return links.call(
       { name: this.authorityName(key), hint: locationHint ?? undefined },
-      typeof invoke === 'function' ? via(invoke) : invoke.then(via),
+      typeof invoke === 'function' ? via(invoke) : afterGrant(invoke),
       options,
     )
+
+    async function afterGrant(deferred: Promise<Invoke<BroadcastLeaseMethods, T>>) {
+      return via(await deferred)
+    }
   }
 
   /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,

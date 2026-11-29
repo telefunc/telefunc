@@ -299,10 +299,13 @@ async function exerciseFanout() {
         for (const id of healthy) await request('receiver', { id, mode, bucket })
         const received = (id) => request('receiver-stats', { id, mode })
         const publishers = mode === 'relay-cross-region' ? ['publisher', 'publisher-second'] : ['publisher']
-        const broadcast = Promise.all(publishers.map((id) => request('regression', { id, mode }))).then((answers) =>
-          answers.flat(),
-        )
+        const broadcast = publish()
         void broadcast.catch(() => {})
+
+        async function publish() {
+          const answers = await Promise.all(publishers.map((id) => request('regression', { id, mode })))
+          return answers.flat()
+        }
         await waitFor(() => request('stalled', { id: slow }), Boolean)
         for (const id of healthy) await checkDelivery(request, { id, mode }, count)
         if (room || lossy) checkSequence(await broadcast, count)

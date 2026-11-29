@@ -105,20 +105,20 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         ['session-38', 'relay-cross-region'].includes(frame.request.routes[0].key) &&
         name?.startsWith('telefunc:broadcast:wnam:')
       ) {
-        return delay(150).then(() => link.take(frame))
+        return takeAfterDelay(150)
       }
       if (slowUplink && frame.kind === 'call' && frame.method === 'commitLane' && frame.args[3].byteLength === MiB) {
         return stallDelivery(name, 800, () => link.take(frame))
       }
       if (frame.kind === 'call' && frame.method === 'commitLane' && name?.startsWith('__telefunc_room__:budget-')) {
-        if (frame.args[3].byteLength === 16) return delay(350).then(() => link.take(frame))
+        if (frame.args[3].byteLength === 16) return takeAfterDelay(350)
       }
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
         if (route.key === 'links-probe') return this.receiveProbe(delivery)
-        if (route.key === 'relay-stream' && delivery.info.seq === 10) return delay(60).then(() => link.take(frame))
-        if (this.paceMs) return delay(this.paceMs).then(() => link.take(frame))
+        if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
+        if (this.paceMs) return takeAfterDelay(this.paceMs)
         if (this.stallMs && delivery.info.seq === 1)
           return stallDelivery(this.ctx.id.name, this.stallMs, () => link.take(frame))
         if (
@@ -128,10 +128,15 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           delivery.info.seq === 1
         ) {
           slowStarted++
-          return delay(350).then(() => link.take(frame))
+          return takeAfterDelay(350)
         }
       }
       return link.take(frame)
+
+      async function takeAfterDelay(ms) {
+        await delay(ms)
+        return link.take(frame)
+      }
     })
   }
   telefuncBroadcastPublish(request) {
