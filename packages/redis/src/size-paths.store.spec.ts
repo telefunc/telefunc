@@ -19,8 +19,10 @@ import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { BackendError } from 'telefunc'
 import { Room, type LeaveCause } from '@telefunc/room'
 import {
+  cellSelection,
   getRoomPlane,
   type CommitOptions,
   type CommitResult,
@@ -47,7 +49,7 @@ const LARGE = 'x'.repeat(29 * 1024 * 1024)
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  return { name: error.name, outcome: 'outcome' in error ? String(error.outcome) : 'none' }
+  return { name: error.name, outcome: error instanceof BackendError ? error.outcome : 'none' }
 }
 
 async function valuesKey(admin: Redis, id: string): Promise<string> {
@@ -156,7 +158,8 @@ async function acknowledged(
   const read = reads.readCells.bind(reads)
   vi.spyOn(reads, 'readCells').mockImplementation(async (roomId, inc, sel) => {
     const cells = await read(roomId, inc, sel)
-    const isTimeoutRead = 'keys' in sel && sel.keys.some((key) => key.startsWith(`ack:${bob.id}:`))
+    const selection = cellSelection(sel)
+    const isTimeoutRead = selection.kind === 'keys' && selection.keys.some((key) => key.startsWith(`ack:${bob.id}:`))
     if (isTimeoutRead && store === 'during the timeout read') {
       storeHeld.resolve()
       await settledSender()

@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { MemoryRoomDriver } from '../backend/MemoryRoomDriver.js'
-import type {
-  OperationArgs,
-  OperationName,
-  OperationOf,
-  OperationOptions,
-  OperationResult,
-  OperationValue,
+import {
+  cellSelection,
+  type OperationArgs,
+  type OperationName,
+  type OperationOf,
+  type OperationOptions,
+  type OperationResult,
+  type OperationValue,
 } from '../backend/contract.js'
 import { Room } from '../index.js'
 import { configFromHead, encodeRoomRecord } from './lanes/lanes.js'
@@ -112,7 +113,8 @@ function refuseMetaReads(): void {
     inc,
     selector,
   ) {
-    if ('keys' in selector && selector.keys.includes(META_SEQ_CELL_KEY)) throw refused()
+    const selection = cellSelection(selector)
+    if (selection.kind === 'keys' && selection.keys.includes(META_SEQ_CELL_KEY)) throw refused()
     return await readCells.call(this, roomId, inc, selector)
   })
 }

@@ -11,7 +11,13 @@ import { ChannelOverflowError } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { MemoryRoomDriver } from '../backend/MemoryRoomDriver.js'
 import { RoomStore } from '../backend/RoomStore.js'
-import type { CommitOptions, CommitResult, CommitTarget, LaneId } from '../backend/contract.js'
+import {
+  cellSelection,
+  type CommitOptions,
+  type CommitResult,
+  type CommitTarget,
+  type LaneId,
+} from '../backend/contract.js'
 import { Room } from '../index.js'
 import { configFromHead, decodeRoomRecord, encodeRoomRecord } from './lanes/lanes.js'
 import { fieldsOf } from '../shared/readers.js'
@@ -115,8 +121,9 @@ function countLookups(member: string): { count: number } {
     inc,
     sel,
   ) {
-    if ('keys' in sel && sel.keys.includes(memberCellKey(member))) lookups.count++
-    return await readCells.bind(this)(roomId, inc, sel)
+    const selection = cellSelection(sel)
+    if (selection.kind === 'keys' && selection.keys.includes(memberCellKey(member))) lookups.count++
+    return await readCells.call(this, roomId, inc, sel)
   })
   return lookups
 }
