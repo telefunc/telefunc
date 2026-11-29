@@ -449,7 +449,7 @@ Pass `meta` and the timeouts from <Link href="/room-config" /> in the room optio
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> With `tail: true`, the room also holds the messages published after the call for the client's first `subscribe()`: up to 256 messages and about 2 MiB of text, for 60 seconds.
+> With `tail: true`, the room also holds the messages published after the call for the client's first `subscribe()`: up to 256 messages and 1,048,576 UTF-16 code units of serialized text, for 60 seconds.
 
 ### `room`
 

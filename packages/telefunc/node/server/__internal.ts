@@ -84,7 +84,7 @@ export type {
   CloudflareRegions,
   TelefuncExtensionNamespace,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
-export { OrderedStubs, CallNotSent } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
+export { OrderedStubs } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
 export type { CallOptions, Invoke } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
