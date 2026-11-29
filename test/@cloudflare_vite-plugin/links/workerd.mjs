@@ -120,7 +120,12 @@ async function measure(label = 'head', buildOptions) {
           () => request('counters'),
           (got) => got.disposed >= closed.disposed + 3,
         )
+        if (mode === 'room') assert.equal(await request('control'), 1)
         await request('abort', { id: 'authority', mode })
+        if (mode === 'room') {
+          assert.equal(await request('control', { read: '' }), 1)
+          assert.equal(await request('control'), 2)
+        }
         const restarted = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
         assert.equal(restarted.last, 65_537)
       },

@@ -16,13 +16,13 @@ class SequenceBlocks {
     )
   }
 
-  next(key: string, now: number, undo?: (() => void)[]): OrderingInfo {
+  next(key: string, now: number, undo?: (() => void)[], blockSize = BLOCK_SIZE): OrderingInfo {
     const block = this.blocks.get(key)
     this.remember(key, block, undo)
     const previous = block?.mark ?? this.last(key)
     const mark = { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
     if (block === undefined || mark.seq > block.end) {
-      const end = mark.seq + BLOCK_SIZE - 1
+      const end = mark.seq + blockSize - 1
       this.sql.exec(
         'INSERT OR REPLACE INTO telefunc_sequence (key, seq, ts) VALUES (?, ?, ?)',
         key,
