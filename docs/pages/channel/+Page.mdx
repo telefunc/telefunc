@@ -294,7 +294,7 @@ The receipt's `seq` orders publishes for a key, including text and binary. Use i
 
 > It creates a `Channel` to the one client that received it, and bridges that client onto a `Broadcast` key.
 >
-> Return it from a telefunction and the receiving client can `publish()` / `subscribe()` on the key — the server fans each message out to the members subscribed to the key, client-side and server-side. For a client that falls behind, see `lossy` and <Link href="#errors" /> below.
+> Return it from a telefunction and the receiving client can `publish()` / `subscribe()` on the key — every message reaches every member of the group (both client-side and server-side).
 
 
 <Warning>
@@ -388,7 +388,7 @@ broadcast.subscribe((n) => showToast(n))
 
 ### Lossy broadcast
 
-For updates such as prices, publish with `lossy: true`. When a subscriber falls behind, Telefunc drops older queued messages to make room for newer ones:
+Where only the newest message matters, such as a price, publish with `lossy: true`. A subscriber that falls behind skips to the newest message:
 
 ```ts
 // Prices.ts
@@ -401,16 +401,14 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 
 Give each value its own key and subscribe to that key with a `BroadcastChannel`. Use `lossy` with `publish()` or `publishBinary()` on either Broadcast API.
 
-> The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
-
 ### `BroadcastChannel` methods
 
 | Method | Description |
 |---|---|
-| `publish(data, { lossy? }?)` | Publish to subscribers of the key, subject to the <Link href="#errors">limits below</Link>. Returns a receipt. |
-| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect, or once you remove it while the channel is open. |
-| `publishBinary(data, { lossy? }?)` | Publish raw binary to subscribers of the key. Returns a receipt. |
-| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function whose `opened` promise follows the same rules. |
+| `publish(data, { lossy? }?)` | Publish to every subscriber of the key. Returns a receipt. |
+| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect. |
+| `publishBinary(data, { lossy? }?)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
+| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function. |
 | `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
@@ -434,7 +432,7 @@ The difference is what a message is addressed to: a channel message is addressed
 
 A channel is a conversation, like a phone call: two fixed ends (the server and the one client that received the channel), private to them, ending when either side hangs up.
 
-A broadcast is an announcement, like a radio frequency: whoever tunes in to the `key` hears what is published to it, members come and go, and the `key` belongs to no one.
+A broadcast is an announcement, like a radio frequency: whoever tunes in to the `key` receives everything published to it, members come and go, and the `key` belongs to no one.
 
 Server code can join a broadcast by its `key`. A client joins when a telefunction gives it a `BroadcastChannel` for that key.
 
@@ -448,7 +446,7 @@ Server code can join a broadcast by its `key`. A client joins when a telefunctio
 |---|---|---|
 | Topology | One server ↔ one client | All members sharing a `key` (server and client) |
 | Methods | `send()` / `listen()` | `publish()` / `subscribe()` |
-| Delivery | The other end | Subscribers of the `key`, including the publisher if subscribed |
+| Delivery | The other end | Every subscriber of the `key`, including the publisher |
 | Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientMessageType, ServerMessageType>`</li><li>The server uses the `new Channel()` instance, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance</li></ul> |
 | Message return | The other end's reply (if `{ ack: true }`) | A receipt: `{ key, seq, timestamp }` |
 | Skip to the newest | Per send, in either direction: `send(data, { lossy: true })` | Per publish, from any member: `publish(data, { lossy: true })` |
@@ -463,10 +461,9 @@ Use `await` inside `try` to handle errors from a send or publish.
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | The connection stayed down past `reconnectTimeout`, the server ran out of room for messages to resend, or the user left the page (server only) | Closed | Recreate if needed |
+| `NetworkError` (`isChannel: true`) | Connection lost beyond `reconnectTimeout` | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelOverflowError` | A `send()` hit the server's memory limit | Open, unless the refusal itself cannot fit | Await each send. Recreate the channel if it closed. Before retrying an acknowledged send, account for any work the listener may already have done. |
-| `ChannelOverflowError` | Client messages outran the server's memory limit | Closed | Recreate the channel; `await` sends and finish `listen()` callbacks sooner |
+| `ChannelOverflowError` | A `send()` was refused — the server already holds too much for that client | **Open** | Only the refused `send()` rejects; `await` your sends to apply backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
 | `BackendError` (`publish()`) | With <Link href="/redis">`@telefunc/redis`</Link>, Redis couldn't run the publish | Open | See <Link href="/redis#errors">Redis errors</Link> |
 
@@ -479,7 +476,7 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resends the reliable messages it still holds. Use `onDisconnect()`, `onReconnect()`, and `isConnected` to show connection status.
+If the connection drops, Telefunc reconnects automatically: messages sent while offline are delivered in order, and messages lost in the disconnect are resent. Use `onDisconnect()`, `onReconnect()`, and `isConnected` to show connection status.
 
 > If the client can't get back within <Link href="/channel-config">`reconnectTimeout`</Link>, the channel closes with `NetworkError`. Call its telefunction again to open a new one.
 
