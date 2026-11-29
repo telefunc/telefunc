@@ -51,7 +51,6 @@ class FakeWebSocket {
   readyState = 1
   /** Frames the client sent on this socket, decoded. */
   readonly sent: DecodedFrame[] = []
-  private onSent: ((frame: DecodedFrame) => void) | null = null
 
   constructor(_url: string) {
     FakeWebSocket.last = this
@@ -62,7 +61,6 @@ class FakeWebSocket {
     for (const raw of isOneFrame(message) ? [message] : messageFrames(message)) {
       const frame = decode(raw)
       this.sent.push(frame)
-      this.onSent?.(frame)
     }
   }
   close(): void {
@@ -73,9 +71,6 @@ class FakeWebSocket {
   /** Server→client on this socket. */
   deliver(frame: Uint8Array): void {
     this.onmessage?.({ data: bytes(frame).buffer })
-  }
-  answer(handler: (frame: DecodedFrame) => void): void {
-    this.onSent = handler
   }
 }
 
@@ -207,20 +202,14 @@ async function upgradeToBarrier(): Promise<Harness> {
   })
 
   await settle()
-  const probe = FakeWebSocket.last
-  expect(probe, 'the client should have probed a WebSocket').not.toBeNull()
-
-  // Probe handshake: PING→PONG proves the wire, then PREPARE→READY stages the upgrade.
-  probe!.answer((frame) => {
-    if (frame.tag === TAG.PING) probe!.deliver(encode.pong())
-    if (frame.tag === TAG.PREPARE) probe!.deliver(encode.ready({ upgradeId: frame.payload.upgradeId }))
-  })
-  probe!.deliver(encode.pong())
+  const probe = defined(FakeWebSocket.last)
+  const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
+  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
 
   const barrier = await Promise.race([barrierSent, settle().then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe: defined(probe), barrierSent, pushOld: downstream.push, dispatched, connection, channel }
+  return { ix, probe, barrierSent, pushOld: downstream.push, dispatched, connection, channel }
 }
 
 const realWebSocket = globalThis.WebSocket

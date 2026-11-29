@@ -173,20 +173,15 @@ class SseTransport implements UpgradeSource {
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
-    if (this.streamRequest.tag === 'active') return this.emitBarrierStreamRequest(buildFrame)
+    if (this.streamRequest.tag === 'active') {
+      assert(this.flushing === false && this.outbox.length === 0)
+      this.sendFrame(buildFrame())
+      this.closeStreamRequest()
+      return 'emitted'
+    }
     // The page leaves this wire: an upload not yet carrying anything goes with it.
     this.closeStreamRequest()
     return this.emitBarrierBatch(buildFrame, signal)
-  }
-
-  /** The barrier goes last on the streaming upload, whose end owns its answer as for every frame on it. */
-  private emitBarrierStreamRequest(buildFrame: () => OutboundFrame): BarrierEmission {
-    assert(this.streamRequest.tag === 'active' && !this.flushing && this.outbox.length === 0)
-    const frame = buildFrame()
-    this.streamRequest.upload.body.push(encodeU32(frame.frame.byteLength))
-    this.streamRequest.upload.body.push(frame.frame)
-    this.closeStreamRequest()
-    return 'emitted'
   }
 
   /** The barrier goes last in a POST of its own with the outbox, whatever its answer (see `sendStandalonePost`). Past a

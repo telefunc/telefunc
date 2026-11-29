@@ -47,7 +47,8 @@ assertIsNotBrowser()
 
 const SERVER_BROADCAST_BRAND: unique symbol = Symbol.for('ServerBroadcast')
 const NOT_EVEN_NEWEST = 'the server could not hold even the newest message for its client'
-const FELL_BEHIND = 'its client fell behind what the server holds for it; `lossy: true` lets it skip to the newest'
+const FELL_BEHIND =
+  'its client fell behind what the server holds for it; `lossy: true` lets it drop older queued messages'
 const NOT_IN_EFFECT =
   'Broadcast closed: its client subscribed, then made a telefunction call that ended before the subscription took effect'
 const NOT_IN_EFFECT_IN_TIME =
@@ -752,7 +753,8 @@ type BroadcastChannel<T = unknown> = {
 
 type BroadcastChannelOptions = {
   key: string
-  /** Lets a slow client skip to the newest publish. A client that keeps up receives every publish.
+  /** Drops older queued messages for a slow subscriber to make room for newer ones. The channel closes with
+   * `ChannelOverflowError` if even the newest message cannot fit.
    * https://telefunc.com/channel#broadcastchannel-methods
    * @default false
    */

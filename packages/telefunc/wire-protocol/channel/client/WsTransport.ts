@@ -116,9 +116,9 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const probe = new PendingProbe(ws, this.wirePieces(ws), owner, (ended) => {
       if (this.probed === ended) this.probed = null
     })
-    if (!(await probe.proven())) return null
     this.probed = probe
-    // Use the latest ping interval in case it changed while the probe waited for its PONG.
+    if ((await probe.opened()) === false) return null
+    // Use the latest ping interval in case it changed while the probe opened.
     probe.setPingInterval(this.pingInterval)
     return probe
   }
@@ -439,11 +439,10 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
   }
 }
 
-/** A probed WebSocket and its pieces, the probe's own till the transport adopts them: its first PONG proves the wire,
- *  and from then on, till it ends, what it receives goes to `owner`. */
+/** A WebSocket and its pieces, the probe's own till the transport adopts them. Once open, it reports to `owner`. */
 class PendingProbe implements ProbeWire {
-  private phase: 'proving' | 'reporting' | 'adopted' | 'ended' = 'proving'
-  private readonly proof: Deferred<boolean>
+  private phase: 'opening' | 'reporting' | 'adopted' | 'ended' = 'opening'
+  private readonly openResult: Deferred<boolean>
   private readonly timer: ReturnType<typeof setTimeout>
   private readonly ws: WebSocket
   private readonly pieces: WirePieces
@@ -456,8 +455,8 @@ class PendingProbe implements ProbeWire {
     this.pieces = pieces
     this.owner = owner
     this.onEnded = onEnded
-    this.proof = createDeferred<boolean>()
-    this.timer = setTimeout(() => this.proof.resolve(false), WS_PROBE_TIMEOUT_MS)
+    this.openResult = createDeferred<boolean>()
+    this.timer = setTimeout(() => this.openResult.resolve(false), WS_PROBE_TIMEOUT_MS)
     ws.onmessage = ({ data }: MessageEvent) => {
       if (!receiveMessage(pieces.receiver, new Uint8Array(data as ArrayBuffer), performance.now(), this.take))
         ws.close()
@@ -470,16 +469,16 @@ class PendingProbe implements ProbeWire {
         if (wasReporting) owner.onProbeClosed()
       }
       ws.onerror = () => {}
-      pieces.sender.send(encode.ping(), 0)
+      this.openResult.resolve(true)
     }
   }
 
-  /** Whether its PONG came in time; from then on it reports to its owner. If not, it ended. */
-  async proven(): Promise<boolean> {
-    const alive = await this.proof.promise
+  /** Whether the socket opened in time. READY proves the wire before the barrier goes. */
+  async opened(): Promise<boolean> {
+    const opened = await this.openResult.promise
     clearTimeout(this.timer)
-    // Its socket may have closed between the PONG and this line.
-    if (!alive || this.phase === 'ended') {
+    // The socket may have closed since the open event.
+    if (opened === false || this.phase === 'ended') {
       this.end()
       return false
     }
@@ -543,7 +542,6 @@ class PendingProbe implements ProbeWire {
     if (frame.tag === TAG.PONG) {
       sender.heartbeat(frame.took, at)
       if (this.phase === 'reporting') this.owner.onProbePong()
-      else this.proof.resolve(true)
     } else if (this.phase === 'reporting') {
       const paired = this.pieces.pair(frame)
       if (paired) this.owner.onProbeFrame(paired, byteLength)
@@ -557,7 +555,7 @@ class PendingProbe implements ProbeWire {
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
     clearTimeout(this.timer)
-    this.proof.resolve(false)
+    this.openResult.resolve(false)
     this.pieces.headroom.close()
     this.onEnded(this)
     try {
