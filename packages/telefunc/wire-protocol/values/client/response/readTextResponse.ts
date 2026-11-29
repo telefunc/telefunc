@@ -4,6 +4,8 @@ import { abortable, throwAbortError } from '../../../../client/remoteTelefunctio
 import { chromiumSharedTextDecoderInput } from '../../../../workarounds/chromiumSharedTextDecoder.js'
 import { createTextDecoder } from '../../../wire/envelope.js'
 
+const initialResponseText = globalThis.Response?.prototype.text
+const NATIVE_METHOD = /^function \w+\(\)\s*\{\s*\[native code\]\s*\}$/
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
 
 /** A text body, read as `response.text()` reads it, but that the call's abort cancels: an app's `config.fetch` may
@@ -54,11 +56,18 @@ async function readTextResponse(
 
 function hasNativeText(response: Response): boolean {
   const { text } = response
-  if (text === globalThis.Response?.prototype.text) return true
-  // An iframe's native Response has its own prototype and text method.
+  if (
+    typeof text !== 'function' ||
+    Object.prototype.hasOwnProperty.call(response, 'text') ||
+    Object.prototype.toString.call(response) !== '[object Response]'
+  )
+    return false
+  if (NATIVE_METHOD.test(Function.prototype.toString.call(text))) return true
+  // Node implements both methods in JavaScript.
+  const proto = Object.getPrototypeOf(response)
   return (
-    !Object.prototype.hasOwnProperty.call(response, 'text') &&
-    Object.prototype.toString.call(response) === '[object Response]' &&
-    /^function text\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(text))
+    text === initialResponseText &&
+    text === proto?.text &&
+    !(typeof proto?.clone === 'function' && NATIVE_METHOD.test(Function.prototype.toString.call(proto.clone)))
   )
 }

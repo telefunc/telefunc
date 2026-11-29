@@ -1063,6 +1063,21 @@ test.each(['instance', 'subclass', 'custom object'] as const)(
   },
 )
 
+test('plain RPC: configured fetch honors a Response.prototype.text interceptor', async () => {
+  const { call } = await page()
+  const original = Response.prototype.text
+  const interceptor = vi.spyOn(Response.prototype, 'text').mockImplementation(async function (this: Response) {
+    return (await original.call(this)).replace('Eva', 'Custom')
+  })
+  try {
+    respond = text('Welcome Eva')
+    await expect(call([])).resolves.toBe('Welcome Custom')
+    expect(interceptor).toHaveBeenCalledOnce()
+  } finally {
+    interceptor.mockRestore()
+  }
+})
+
 test('plain RPC: a response without a body stream, as fetch polyfills return, is read by its text()', async () => {
   const { call } = await page()
   const response = new Response(JSON.stringify({ ret: 'Welcome Eva' }), { headers: { 'content-type': 'text/plain' } })
@@ -1071,20 +1086,6 @@ test('plain RPC: a response without a body stream, as fetch polyfills return, is
   respond = () => response
   expect(await call([])).toBe('Welcome Eva')
 })
-
-/** A response as `whatwg-fetch` returns: no body stream, and a `text()` that the test settles. */
-class BodylessResponse extends Response {
-  reads = 0
-  settle: { resolve: (text: string) => void; reject: (err: unknown) => void } = { resolve() {}, reject() {} }
-  constructor() {
-    super()
-    Object.defineProperty(this, 'body', { value: null })
-  }
-  override text() {
-    this.reads++
-    return new Promise<string>((resolve, reject) => (this.settle = { resolve, reject }))
-  }
-}
 
 test.each([
   'before its text() starts',
@@ -1102,7 +1103,9 @@ test.each([
     const onUnhandled = (reason: unknown) => unhandled.push(reason)
     process.on('unhandledRejection', onUnhandled)
     try {
-      const response = new BodylessResponse()
+      const response = new Response() // A null body, as fetch polyfills return.
+      const body = createDeferred<string>()
+      response.text = vi.fn(() => body.promise)
       const controller = new AbortController()
       respond = () => {
         if (when === 'before its text() starts') controller.abort()
@@ -1110,15 +1113,14 @@ test.each([
       }
       const pending = withContext(call, { signal: controller.signal })([])
       if (when !== 'before its text() starts') {
-        await vi.waitFor(() => expect(response.reads).toBe(1))
+        await vi.waitFor(() => expect(response.text).toHaveBeenCalledOnce())
         controller.abort()
       }
       const rejected = await settledWithin(pending, 200)
       expect(isAbort(rejected)).toBe(true)
-      expect(response.reads).toBe(when === 'before its text() starts' ? 0 : 1)
-      if (when === 'while its text() reads, which then resolves') response.settle.resolve(JSON.stringify({ ret: 1 }))
-      if (when === 'while its text() reads, which then rejects')
-        response.settle.reject(new TypeError('Failed to fetch'))
+      expect(response.text).toHaveBeenCalledTimes(when === 'before its text() starts' ? 0 : 1)
+      if (when === 'while its text() reads, which then resolves') body.resolve(JSON.stringify({ ret: 1 }))
+      if (when === 'while its text() reads, which then rejects') body.reject(new TypeError('Failed to fetch'))
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(told).toHaveLength(1)
       expect(told[0]).toBe(rejected)
@@ -1146,49 +1148,35 @@ test('plain RPC: a response whose body an app read before rejects with TypeError
   await expect(call([])).rejects.toBeInstanceOf(TypeError)
 })
 
-test('plain RPC: DataView response chunks reject with TypeError, cancel the body and release its reader', async () => {
-  const { call } = await page()
-  const cancel = vi.fn()
-  const body = new ReadableStream(
-    {
-      start(controller) {
-        controller.enqueue(new DataView(textEncoder.encode('{"ret":"ok"}').buffer))
+test.each(['DataView', 'detached Uint8Array'] as const)(
+  'plain RPC: a %s chunk rejects with TypeError, cancels the body and releases its reader',
+  async (kind) => {
+    const { call } = await page()
+    const bytes = textEncoder.encode('WORLD')
+    let invalidChunk: DataView | Uint8Array = new DataView(bytes.buffer)
+    if (kind === 'detached Uint8Array') {
+      structuredClone(bytes.buffer, { transfer: [bytes.buffer] })
+      invalidChunk = bytes
+    }
+    const chunks = [textEncoder.encode('{"ret":"hello '), invalidChunk, textEncoder.encode('!"}')]
+    const cancel = vi.fn()
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          const chunk = chunks.shift()
+          if (chunk) controller.enqueue(chunk)
+          else controller.close()
+        },
+        cancel,
       },
-      pull(controller) {
-        controller.close()
-      },
-      cancel,
-    },
-    { highWaterMark: 0 },
-  )
-  respond = () => new Response(body)
-  await expect(call([])).rejects.toBeInstanceOf(TypeError)
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(body.locked).toBe(false)
-})
-
-test('plain RPC: a detached response chunk rejects with TypeError, cancels the body and releases its reader', async () => {
-  const { call } = await page()
-  const detached = textEncoder.encode('WORLD')
-  structuredClone(detached.buffer, { transfer: [detached.buffer] })
-  const chunks = [textEncoder.encode('{"ret":"hello '), detached, textEncoder.encode('!"}')]
-  const cancel = vi.fn()
-  const body = new ReadableStream(
-    {
-      pull(controller) {
-        const chunk = chunks.shift()
-        if (chunk) controller.enqueue(chunk)
-        else controller.close()
-      },
-      cancel,
-    },
-    { highWaterMark: 0 },
-  )
-  respond = () => new Response(body)
-  await expect(call([])).rejects.toBeInstanceOf(TypeError)
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(body.locked).toBe(false)
-})
+      { highWaterMark: 0 },
+    )
+    respond = () => new Response(body)
+    await expect(call([])).rejects.toBeInstanceOf(TypeError)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  },
+)
 
 test('plain RPC: a shared response chunk reaches the text decoder in a non-shared buffer', async () => {
   const { call } = await page()
