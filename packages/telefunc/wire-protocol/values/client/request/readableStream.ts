@@ -2,7 +2,7 @@ export { readableStreamReplacer }
 
 import type { ClientReplacerContext, StreamingReplacerType, ReadableStreamRequestContract } from '../../types.js'
 import { SERIALIZER_PREFIX_STREAM } from '../../../constants.js'
-import { producerOfStream } from '../../producerOfStream.js'
+import { createStreamProducer } from '../../createStreamProducer.js'
 import { assertUsage } from '../../../../utils/assert.js'
 
 const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContract, ClientReplacerContext> = {
@@ -13,7 +13,7 @@ const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContrac
     return { metadata, close, abort }
   },
   createProducer: (value) =>
-    producerOfStream(value, (chunk) => {
+    createStreamProducer(value, (chunk) => {
       try {
         assertUsage(chunk instanceof Uint8Array, 'Stream chunks given to a telefunction must be Uint8Array.')
       } catch (error) {

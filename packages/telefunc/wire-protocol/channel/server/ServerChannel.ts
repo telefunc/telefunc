@@ -187,7 +187,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _receiveStream() {
-    return ChannelStreamSource.create(this, { memory: new MemoryAccount() })
+    return new ChannelStreamSource(this, { memory: new MemoryAccount() })
   }
 
   /** Shield validators keyed by name (see `ChannelShield` in ../channel.ts).

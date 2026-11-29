@@ -4,28 +4,11 @@ export type { PushReadableStream }
 import { StreamAbortedError } from './StreamAbortedError.js'
 
 /**
- * Push-fed Web `ReadableStream` for streaming bodies on the Web side
- * (client SSE upstream, any cross-runtime use that hands a body to fetch /
- * Response). Mirrors `createPushReadable`: `readable` is a plain
- * `ReadableStream`, the body handed on; `push` / `close` / `isClosed` stay
- * with the producer.
+ * A Web `ReadableStream` fed by `push`: `readable` is the body handed on, the rest stays with the producer.
  *
- * Producer calls `push(chunk)` / `close()` synchronously; each chunk lands
- * directly in the stream's internal queue via `controller.enqueue`.
- * Consumers (fetch upstream, `pipeTo`) drain the queue natively — no async
- * generator, no `await` per chunk.
- *
- * Backpressure: `push` returns whether the queue has room once the chunk is in
- * it (`desiredSize > 0`), which is only while a read was waiting and took the
- * chunk, and `false` once closed. `onPull` runs when the consumer wants more:
- * a producer pacing on `push` (the server's SSE stream, an inline streaming
- * response) waits for it after a `false`. One bounded otherwise (the page's
- * SSE upload, by channel credit) passes no `onPull`, ignores the answer and
- * reads `bufferedAmount`.
- *
- * `onCancel` fires once when the consumer cancels the stream (fetch
- * aborted, `pipeTo` destination errored, etc.). Producer-side `close()`
- * is a normal end and does *not* fire `onCancel`.
+ * `push` answers whether the queue has room once the chunk is in it, which is only while a read was waiting and took
+ * it, and `false` once closed: a producer pacing on it waits for `onPull` after a `false`. `onCancel` fires once when
+ * the consumer cancels the stream; `close()` and `abort()` don't fire it.
  */
 
 type PushReadableStream<T extends Uint8Array = Uint8Array<ArrayBuffer>> = {

@@ -11,7 +11,7 @@ import { Fifo } from '../../utils/Fifo.js'
 import type { ChannelBase } from '../channel/channel.js'
 import type { QueueMemory } from '../channel/channelMessages.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { StreamSource } from './types.js'
+import type { StreamReadOptions, StreamSource } from './types.js'
 
 type StreamSourceOptions = {
   /** Throws an error frame's payload as its caller's error (`throwStreamError`). Without it, as on a server reading a
@@ -37,7 +37,7 @@ const CHUNK_OVERFLOW_TEXT =
  * This naturally preserves frame ordering — all data before an error is delivered
  * before the error is thrown.
  */
-class ChannelStreamSource {
+class ChannelStreamSource implements StreamSource {
   private readonly queue = new Fifo<{ frame: Uint8Array<ArrayBuffer>; onConsumed: () => void }>()
   private wake: (() => void) | null = null
   /** How the stream ended: its producer's END frame, or its channel closing, with `error` or cleanly (`null`). */
@@ -48,7 +48,7 @@ class ChannelStreamSource {
   private readonly throwError: StreamSourceOptions['throwError']
   private readonly memory: StreamSourceOptions['memory']
 
-  private constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions) {
+  constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions = {}) {
     this.channel = channel
     this.throwError = throwError
     this.memory = memory
@@ -56,51 +56,44 @@ class ChannelStreamSource {
     channel.listenBinary((frame) => {
       return new Promise<void>((resolve) => {
         this.queue.push({ frame: frame as Uint8Array<ArrayBuffer>, onConsumed: resolve })
-        this.wake?.()
-        this.wake = null
+        this.wakeReader()
       })
     })
 
     channel.onClose((err) => {
       if (this.end.tag === 'open') this.end = { tag: 'closed', error: err ?? null }
-      this.wake?.()
-      this.wake = null
+      this.wakeReader()
     })
   }
 
-  /** Returns a unified `StreamSource` — chunk-pull, byte-buffer, and lazy stream views
-   *  over the same channel. */
-  static create(channel: ChannelBase, options: StreamSourceOptions = {}): StreamSource {
-    const reader = new ChannelStreamSource(channel, options)
-    const readNextChunk = () => reader.readNextChunk()
-    const cancel = () => reader.cancel()
-    const isCancelled = () => reader.cancelled
-    return {
-      readNextChunk,
-      bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts),
-      // No pre-fetching — pull is only called when the consumer actually reads.
-      // This ensures window updates reflect true application consumption, not
-      // data sitting in the ReadableStream's internal buffer.
-      stream: (opts) =>
-        createReadableChunkStream({
-          readNextChunk,
-          cancel,
-          isCancelled,
-          readOptions: opts,
-          highWaterMark: 0,
-        }),
-      cancel,
-      abort: (e: AbortError) => channel.abort(e.abortValue, e.message),
-    }
-  }
-
   /** The producer's next chunk, one sent in parts joined: a value's reviver parses a chunk as one serialized value. */
-  private async readNextChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
+  readonly readNextChunk = async (): Promise<Uint8Array<ArrayBuffer> | null> => {
     const frame = await this.readNextFrame()
     if (frame === null) return null
     if (frame[0] === PUMP_TAG.PART) return this.readChunkInParts(frame)
     return frame.subarray(1)
   }
+
+  readonly bytes = (opts?: StreamReadOptions) => readChunksToBytes(this.readNextChunk, () => this.cancelled, opts)
+
+  /** Pulls only as the consumer reads, so the channel's credit reflects what the app took, not what a stream's queue
+   *  holds. */
+  readonly stream = (opts?: StreamReadOptions) =>
+    createReadableChunkStream({
+      readNextChunk: this.readNextChunk,
+      cancel: this.cancel,
+      isCancelled: () => this.cancelled,
+      readOptions: opts,
+      highWaterMark: 0,
+    })
+
+  readonly cancel = (): void => {
+    this.cancelled = true
+    this.channel.close()
+    this.wakeReader()
+  }
+
+  readonly abort = (e: AbortError): void => this.channel.abort(e.abortValue, e.message)
 
   /** The chunk whose first part is `first`. Its parts left the channel's queue, their credit returned, so they count
    *  toward `memory` until this read returns or throws, and a part that doesn't fit ends the read. */
@@ -154,10 +147,9 @@ class ChannelStreamSource {
     return null
   }
 
-  private cancel(): void {
-    this.cancelled = true
-    this.channel.close()
-    this.wake?.()
+  private wakeReader(): void {
+    const wake = this.wake
     this.wake = null
+    wake?.()
   }
 }

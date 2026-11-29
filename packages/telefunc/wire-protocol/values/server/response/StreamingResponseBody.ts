@@ -9,11 +9,8 @@ import { streamErrorOf } from '../../../../node/server/runTelefunc/validateTelef
 import { encodeStreamError } from '../../streamError.js'
 import type { ResponseAbortSource } from '../../../../node/server/context/requestContext.js'
 import type { TelefuncId } from '../../../../shared/TelefuncId.js'
-import { restoreContext } from '../../../../node/server/context/context.js'
-import type { Context } from '../../../../node/server/context/context.js'
-import { createPushReadable } from '../../../../utils/pushReadable.js'
+import { createPushSink } from '../../../../utils/pushReadable.js'
 import { serializeAbortReason } from '../../../channel/channel.js'
-import { createPushReadableStream } from '../../../../utils/pushReadableStream.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { assert } from '../../../../utils/assert.js'
 
@@ -52,7 +49,6 @@ function buildInlineResponseBody(runContext: {
   metadataSerialized: string
   producers: StreamingValueServer[]
   telefuncId: TelefuncId
-  context: Context
   abortSignal: AbortSignal
   responseAbort: Pick<ResponseAbortSource, 'errorPromise' | 'abort'>
   onComplete: () => void
@@ -63,7 +59,6 @@ function buildInlineResponseBody(runContext: {
     metadataSerialized,
     producers,
     telefuncId,
-    context,
     abortSignal,
     responseAbort,
     onComplete,
@@ -107,9 +102,7 @@ function buildInlineResponseBody(runContext: {
     cancelProducers()
   }
 
-  const sink = useNodeStream
-    ? createPushReadable(onConsumerGone, wakeDrain)
-    : createPushReadableStream<Uint8Array<ArrayBuffer>>(onConsumerGone, wakeDrain)
+  const sink = createPushSink(useNodeStream, onConsumerGone, wakeDrain)
 
   // Once the producers stopped, what's left (a frame each that settled, the error) goes without waiting for the page.
   const emit = async (frame: Uint8Array<ArrayBuffer>): Promise<void> => {
@@ -126,7 +119,7 @@ function buildInlineResponseBody(runContext: {
   }
   const pullNext = async (entry: StreamingValueServer) => {
     try {
-      settle({ ok: true, entry, result: await entry.producer.chunks.next() })
+      settle({ ok: true, entry, result: await entry.producer.next() })
     } catch (err) {
       settle({ ok: false, err })
     }
@@ -193,8 +186,7 @@ function buildInlineResponseBody(runContext: {
     abortSignal.addEventListener('abort', onConsumerGone, { once: true })
     responseAbort.errorPromise.catch(onResponseAborted)
     try {
-      // With AsyncLocalStorage, this one restore covers the producers for the whole loop.
-      await restoreContext(context, mergeProducers)
+      await mergeProducers()
     } catch (err) {
       // Cancel producers immediately so peer producers stop emitting work
       // that would never reach the consumer while we emit the error frames.

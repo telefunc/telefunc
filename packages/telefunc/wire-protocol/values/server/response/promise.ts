@@ -14,13 +14,15 @@ const promiseReplacer: StreamingReplacerType<PromiseContract, ServerReplacerCont
     return { metadata, close, abort }
   },
   createProducer: (value) => {
+    let settled = false
     return {
-      chunks: (async function* () {
-        yield textEncoder.encode(stringify(await value))
-      })(),
-      cancel: () => {
-        // Promises can't be cancelled
+      async next() {
+        if (settled) return { done: true, value: undefined }
+        settled = true
+        return { done: false, value: textEncoder.encode(stringify(await value)) }
       },
+      // Promises can't be cancelled
+      cancel() {},
     }
   },
 }

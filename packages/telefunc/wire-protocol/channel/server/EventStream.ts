@@ -3,8 +3,7 @@ export { EventStream }
 import { Fifo } from '../../../utils/Fifo.js'
 import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { createPushReadable, type PushReadable } from '../../../utils/pushReadable.js'
-import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
+import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
 import { WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
@@ -32,7 +31,7 @@ type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setT
 /** The event stream to the page: data waits for it to ask for more, and the frames that go at once pass that data. An
  *  event goes in chunks, as the stream asks, and nothing passes it once it started. */
 class EventStream implements BufferedWireQueue {
-  readonly stream: PushReadable | PushReadableStream<Uint8Array<ArrayBuffer>>
+  readonly stream: PushSink
   private waiting = new Fifo<Uint8Array<ArrayBuffer>>()
   /** The frames that go at once, waiting for the event going to the stream to end. */
   private passing = new Fifo<Uint8Array<ArrayBuffer>>()
@@ -59,9 +58,7 @@ class EventStream implements BufferedWireQueue {
       this.letGo()
       onCancel()
     }
-    this.stream = useNodeStream
-      ? createPushReadable(onGone, onTake)
-      : createPushReadableStream<Uint8Array<ArrayBuffer>>(onGone, onTake)
+    this.stream = createPushSink(useNodeStream, onGone, onTake)
     this.takes = this.stream.push(textEncoder.encode(': open\n\n'))
   }
 

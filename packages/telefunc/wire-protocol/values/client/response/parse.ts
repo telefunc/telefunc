@@ -103,7 +103,7 @@ async function reviveResponse(
     receiveStream(metadata) {
       if (metadata.channelId !== undefined) {
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
-        return ChannelStreamSource.create(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
+        return new ChannelStreamSource(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
       }
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
       demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
