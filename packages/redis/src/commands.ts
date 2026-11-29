@@ -1381,7 +1381,7 @@ const REDIS_COMMANDS = {
       return {
         keys: broadcastPublishKeys(prefix, route),
         // ioredis sends a string as UTF-8.
-        argv: [typeof payload === 'string' ? payload : toBuffer(payload), route.kind, drawCommitId()],
+        argv: [typeof payload === 'string' ? payload : toBuffer(payload), route.kind, toBuffer(drawCommitId())],
       }
     },
     parse: (reply) => {
@@ -2041,7 +2041,7 @@ function commitInvocation(prefix: string, input: CommitInput): { keys: string[];
   argv[COMMIT_ARGS.requiredOf] = of
   argv[COMMIT_ARGS.requiredReference] = reference
   argv[COMMIT_ARGS.requiredTarget] = target
-  argv[COMMIT_ARGS.id] = drawCommitId()
+  argv[COMMIT_ARGS.id] = toBuffer(drawCommitId())
   for (const key of required) argv.push(key)
   return { keys, argv }
 }

@@ -1,7 +1,6 @@
 export { NO_ID, drawCommitId, decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf }
 export type { LaneStart, StartRead, Starts }
 
-import { randomFillSync } from 'node:crypto'
 import type { BroadcastKind } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { orderRecordRefusal } from './redisFailure.js'
@@ -28,19 +27,19 @@ const NO_ID = BigInt(0)
 
 const ID_BYTES = 8
 const POOL_BYTES = 4096
-let pool = Buffer.alloc(0)
+let pool = new Uint8Array(0)
 let drawn = 0
 
 /** The id of one publish or commit attempt, which its frame carries and its lane's next commit names as before it.
  *  A pool is never refilled: a command ioredis holds still points into it. All zero means none, so it is never drawn. */
-function drawCommitId(): Buffer {
+function drawCommitId(): Uint8Array {
   for (;;) {
     if (drawn === pool.byteLength) {
-      pool = randomFillSync(Buffer.allocUnsafe(POOL_BYTES))
+      pool = crypto.getRandomValues(new Uint8Array(POOL_BYTES))
       drawn = 0
     }
     const id = pool.subarray(drawn, (drawn += ID_BYTES))
-    if (id.readBigUInt64BE(0) !== NO_ID) return id
+    if (new DataView(id.buffer, id.byteOffset, id.byteLength).getBigUint64(0) !== NO_ID) return id
   }
 }
 
@@ -55,9 +54,10 @@ function laneWhere(roomId: string, laneKey: string): string {
 }
 
 /** A Room lane's record, `<dc8>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
-function decodeLaneOrder(record: Buffer, where: string): LaneStart {
+function decodeLaneOrder(record: Uint8Array, where: string): LaneStart {
   if (record.byteLength === 16) {
-    const start = { place: record.readDoubleLE(0), id: record.readBigUInt64BE(8) }
+    const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
+    const start = { place: view.getFloat64(0, true), id: view.getBigUint64(8) }
     if (isCount(start.place) && (start.place === 0) === (start.id === NO_ID)) return start
   }
   throw orderRecordRefusal(where)
@@ -65,11 +65,12 @@ function decodeLaneOrder(record: Buffer, where: string): LaneStart {
 
 /** Where a Broadcast key's `kind` stands, from its `<dddc8c8>` record: the kinds share the seq, and each counts its own
  *  places. */
-function decodeBroadcastOrder(record: Buffer, kind: BroadcastKind, where: string): LaneStart {
+function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: string): LaneStart {
   if (record.byteLength === 40) {
-    const seq = record.readDoubleLE(0)
-    const text = { place: record.readDoubleLE(8), id: record.readBigUInt64BE(24) }
-    const binary = { place: record.readDoubleLE(16), id: record.readBigUInt64BE(32) }
+    const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
+    const seq = view.getFloat64(0, true)
+    const text = { place: view.getFloat64(8, true), id: view.getBigUint64(24) }
+    const binary = { place: view.getFloat64(16, true), id: view.getBigUint64(32) }
     const valid = (start: LaneStart) => isCount(start.place) && (start.place === 0) === (start.id === NO_ID)
     if (isCount(seq) && seq >= text.place + binary.place && valid(text) && valid(binary)) {
       return kind === 'text' ? text : binary

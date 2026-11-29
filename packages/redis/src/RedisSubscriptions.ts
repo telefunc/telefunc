@@ -1,8 +1,15 @@
 export { RedisSubscriptions, neverReachedSubscription }
 
-import { randomUUID } from 'node:crypto'
 import type { BackendReceiver } from 'telefunc/__internal'
-import { DriverAttempt, createDeferred, getOrCreate, unrefTimer, type Deferred } from 'telefunc/__internal'
+import {
+  DriverAttempt,
+  createDeferred,
+  getOrCreate,
+  HELD_SEND_OVERHEAD_BYTES,
+  MemoryAccount,
+  unrefTimer,
+  type Deferred,
+} from 'telefunc/__internal'
 import { assert } from './assert.js'
 import type { CommitChannels, FenceTokens } from './keys.js'
 import { slotOf, type FormerMaster, type RedisClient, type SubscriberSocket } from './ioredis.js'
@@ -207,7 +214,7 @@ class RedisSubscriptions {
     delivery: Promise<void>
     cancel(): void
   } {
-    const token = randomUUID()
+    const token = crypto.randomUUID()
     const arm = (channel: string | null) => {
       const attempts = channel === null ? [] : [...(this.byChannel.get(channel) ?? [])]
       return { attempts, armed: attempts.flatMap((attempt) => attempt.prepareFence(token) ?? []) }
@@ -567,6 +574,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   private authority: string | null = null
   /** The frames that arrived while it awaited confirmation, ordered once it knows where each lane starts. */
   private early: LaneFrame[] = []
+  private earlyMemory: MemoryAccount | undefined
+  private earlyOverflow = false
   /** A frame in another form was dropped and reported. */
   private foreignReported = false
   /** Sends that waited for its first ready went out before it: that ready tells it may have missed some. */
@@ -669,7 +678,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   /** `LaneRoute`: a frame its lane can't place. It reads where its key stands, and the frame waits for that read. */
   forked(frame: LaneFrame): void {
     this.owner.reread(this)
-    if (this.awaitsConfirmation()) this.early.push(frame)
+    if (this.awaitsConfirmation()) this.holdEarly(frame)
     else this.dropped(frame)
   }
 
@@ -691,8 +700,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     this.authority = authority
     const now = historyOf(authority)
     const early = new Map<string, LaneFrame[]>()
-    for (const frame of this.early) getOrCreate(early, frame.lane, () => []).push(frame)
-    this.early = []
+    for (const frame of this.takeEarly()) getOrCreate(early, frame.lane, () => []).push(frame)
     const lanes = new Set([...starts.keys(), ...early.keys()])
     for (const [laneKey, { history }] of resuming ? this.lanes : []) {
       if (lanes.has(laneKey)) continue
@@ -711,8 +719,9 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
       const follows = this.laneOf(laneKey).history.follows
       if (follows !== null && follows !== now) left.add(follows)
     }
-    let news = this.passedBySend
+    let news = this.passedBySend || this.earlyOverflow
     this.passedBySend = false
+    this.earlyOverflow = false
     for (const history of left) news = this.holder.leaves(history, now) || news
     if (news) this.tell(null)
     for (const laneKey of lanes) {
@@ -734,7 +743,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   /** Its connection dropped: what its lanes wait for can't arrive, and the commits awaiting its fences see `error`. */
   lose(error: unknown): void {
-    this.early = []
+    this.takeEarly()
     if (this.state() !== 'ready') return
     for (const { history } of this.lanes.values()) history.releaseParked()
     this.rejectFences(error)
@@ -756,7 +765,28 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     }
     if (!this.awaitsConfirmation()) return
     const frame = this.decode(message)
-    if (frame !== null) this.early.push(frame)
+    if (frame !== null) this.holdEarly(frame)
+  }
+
+  private holdEarly(frame: LaneFrame): void {
+    if (this.earlyOverflow) return this.dropped(frame)
+    const memory = (this.earlyMemory ??= new MemoryAccount())
+    const bytes = frame.payload.byteLength + frame.lane.length * 2 + HELD_SEND_OVERHEAD_BYTES
+    if (!memory.tryHold(bytes)) {
+      this.earlyOverflow = true
+      for (const queued of this.takeEarly()) this.dropped(queued)
+      return this.dropped(frame)
+    }
+    // A Redis parser's payload can be a view of a larger socket read.
+    this.early.push({ ...frame, payload: Uint8Array.from(frame.payload) })
+  }
+
+  private takeEarly(): LaneFrame[] {
+    const frames = this.early
+    this.early = []
+    this.earlyMemory?.release()
+    this.earlyMemory = undefined
+    return frames
   }
 
   /** `LaneRoute`: a frame its lane delivers. */
@@ -839,8 +869,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   private forgetFrames(): void {
     const early = new Map<string, LaneFrame[]>()
-    for (const frame of this.early) getOrCreate(early, frame.lane, () => []).push(frame)
-    this.early = []
+    for (const frame of this.takeEarly()) getOrCreate(early, frame.lane, () => []).push(frame)
     for (const [laneKey, { history }] of this.lanes) {
       this.holder.leaveLane(this.laneName(laneKey), history, this)
     }
