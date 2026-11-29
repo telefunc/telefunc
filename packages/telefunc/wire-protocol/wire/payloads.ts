@@ -149,10 +149,6 @@ function asObject(value: unknown): Record<string, unknown> {
   return value
 }
 
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0
-}
-
 function isUint(value: unknown, max: number): value is number {
   return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max
 }
@@ -169,7 +165,7 @@ function isChannelId(value: unknown): value is string {
 
 /** An id Telefunc issues, a session's or an upgrade's, at most the length the cap counts it at. */
 function isIssuedId(value: unknown): value is string {
-  return isNonEmptyString(value) && jsonBytes(value) <= ISSUED_ID_BYTES
+  return typeof value === 'string' && value.length > 0 && jsonBytes(value) <= ISSUED_ID_BYTES
 }
 
 function parsePreparePayload(value: unknown): PreparePayload {

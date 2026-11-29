@@ -649,7 +649,7 @@ class SseTransport implements UpgradeSource {
       const size = U32_SIZE + frame.byteLength
       if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
       const tag = frame[0]
-      if (stalled.size > 0 && tag !== undefined && isSequencedTag(tag)) {
+      if (stalled.size > 0 && isSequencedTag(tag)) {
         const ix = readU16(frame, 1)
         const of = stalled.has(ix) ? ix : 'others'
         if (carries !== null && carries !== of) break
@@ -950,9 +950,8 @@ class SseTransport implements UpgradeSource {
    *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on; a network failure
    *  is the heartbeat's deadline to notice. */
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
-    if (!this.hasWire()) return
     const wire = this.transportAbort
-    assert(wire)
+    if (wire === null) return
     const answer = await this.answerOn(
       this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
@@ -1121,8 +1120,7 @@ function isDataOf(entry: OutboxEntry, ix: number): boolean {
 }
 
 function isSequenced({ frame }: OutboxEntry): boolean {
-  const tag = frame[0]
-  return tag !== undefined && isSequencedTag(tag)
+  return isSequencedTag(frame[0])
 }
 
 function atSend({
