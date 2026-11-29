@@ -96,6 +96,11 @@ class QueueBudget {
     return this.payloadBytes
   }
 
+  share(entry: Entry): number {
+    const { payload, payloadBytes } = entry
+    return ENTRY_BYTES + (payload === undefined ? payloadBytes : payloadBytes / (this.payloadRefs.get(payload) ?? 1))
+  }
+
   count(entry: Entry, delta: 1 | -1): void {
     this.overheadBytes += delta * ENTRY_BYTES
     const { payload, payloadBytes } = entry
@@ -489,7 +494,7 @@ class Links {
         for (const [key, entry] of line.queue) {
           if (entry.slot === undefined) {
             reliable?.count(entry, 1)
-            lineReliable += entry.bytes
+            lineReliable += this.ordinaryBudget.share(entry)
           } else if (lossy === undefined || entry.bytes > lossy.entry.bytes) {
             lossy = { line, key, entry }
           }

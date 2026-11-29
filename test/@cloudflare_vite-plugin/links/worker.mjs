@@ -437,17 +437,15 @@ async function publishBurst(mode) {
   const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
   const keys = mode === 'stalled-authority' ? [mode, mode + '-second'] : [mode]
   const started = Date.now()
-  return Promise.all(
-    keys.flatMap((key) =>
-      sizes.map(async (bytes) => {
-        try {
-          return (await Broadcast.publishBinary(key, new Uint8Array(bytes), { lossy })).seq
-        } catch (error) {
-          return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
-        }
-      }),
-    ),
-  )
+  return Promise.all(keys.flatMap((key) => sizes.map((bytes) => publishBinary(key, bytes, lossy, started))))
+}
+
+async function publishBinary(key, bytes, lossy, started) {
+  try {
+    return (await Broadcast.publishBinary(key, new Uint8Array(bytes), { lossy })).seq
+  } catch (error) {
+    return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
+  }
 }
 
 function queueBudgetRejection({ status, reason }) {
@@ -486,15 +484,19 @@ export default {
           const frames = frameList === null ? Array(5).fill([lane.track, MiB, false]) : JSON.parse(frameList)
           const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
           const required = hostedMembers(lane.member)
-          const receipts = await Promise.all(
-            frames.map(([key, bytes, lossy]) => {
+          const started = Date.now()
+          const answers = frames.map(async ([key, bytes, lossy]) => {
+            if (mode.startsWith('room')) {
               const payload = new Uint8Array(bytes)
-              return mode.startsWith('room')
-                ? driver.commitLane({ roomId, inc, lane: { ...lane, track: key } }, payload, { required, lossy })
-                : Broadcast.publishBinary(key, payload, { lossy })
-            }),
-          )
-          return Response.json(receipts.map(({ seq }) => seq))
+              const receipt = await driver.commitLane({ roomId, inc, lane: { ...lane, track: key } }, payload, {
+                required,
+                lossy,
+              })
+              return receipt.seq
+            }
+            return publishBinary(key, bytes, lossy, started)
+          })
+          return Response.json(await Promise.all(answers))
         }
         return Response.json(
           await (mode.startsWith('worker-') || mode === 'fanout'

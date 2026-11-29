@@ -822,6 +822,60 @@ describe('the outgoing Cloudflare link queue', () => {
     ])
   })
 
+  it('sheds one stalled reliable link while a shared fan-out drains', async () => {
+    const wire = deliveryLinks()
+    const shared = new Uint8Array(15 * MiB)
+    const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
+    const deliveries = Promise.allSettled(
+      healthy.map((name) => {
+        void wire.send(name, 1, tiny)
+        return wire.send(name, 2, shared)
+      }),
+    )
+    const slow = Promise.allSettled(
+      ['slow-0', 'slow-1'].map((name) => {
+        void wire.send(name, 1, tiny)
+        return wire.send(name, 2, new Uint8Array(9 * MiB))
+      }),
+    )
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    expect(await deliveries).toEqual(Array(10).fill({ status: 'fulfilled', value: 0 }))
+    expect((await slow).map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+  })
+
+  it('sheds unique binary frames ahead of a repeated reliable string', async () => {
+    const wire = deliveryLinks()
+    void wire.send('text', 1, tiny)
+    void wire.send('binary', 1, tiny)
+    const payload = 'x'.repeat(MiB / 2)
+    const text = Promise.allSettled(Array.from({ length: 70 }, (_, i) => wire.send('text', i + 2, payload)))
+    const binary = Promise.allSettled(
+      [16, 15.75].map((size, i) => wire.send('binary', i + 2, new Uint8Array(size * MiB))),
+    )
+    expect(wire.disposed).toEqual(['binary'])
+    wire.release()
+    expect(await text).toEqual(Array(70).fill({ status: 'fulfilled', value: 0 }))
+    expect((await binary).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+  })
+
+  it('sheds stalled links sharing 30 MiB ahead of a 5 MiB reliable peer', async () => {
+    const wire = deliveryLinks()
+    const shared = [new Uint8Array(15 * MiB), new Uint8Array(15 * MiB)]
+    const slow = Promise.allSettled(
+      ['slow-0', 'slow-1'].flatMap((name) => {
+        void wire.send(name, 1, tiny)
+        return shared.map((payload, i) => wire.send(name, i + 2, payload))
+      }),
+    )
+    void wire.send('healthy', 1, tiny)
+    const healthy = Promise.allSettled([wire.send('healthy', 2, new Uint8Array(5 * MiB))])
+    expect(wire.disposed).toEqual(['slow-0', 'slow-1'])
+    wire.release()
+    expect(await healthy).toEqual([{ status: 'fulfilled', value: 0 }])
+    expect((await slow).map(({ status }) => status)).toEqual(Array(4).fill('rejected'))
+  })
+
   it('sheds a reliable link when the heaviest link holds only shared lossy frames', async () => {
     const wire = deliveryLinks()
     const shared = new Uint8Array(12 * MiB)

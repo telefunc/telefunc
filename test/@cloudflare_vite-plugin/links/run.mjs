@@ -458,7 +458,10 @@ async function exercisePressureIsolation() {
 }
 
 async function exerciseHardPressure() {
-  await withWorker(root, { weur: 2 }, (request) => pressure(request, 'relay-pressure', [12], [11, 11], 1))
+  await withWorker(root, { weur: 2 }, async (request) => {
+    await pressure(request, 'relay-pressure', [12], [11, 11], 1)
+    await sharedPressure(request, 'relay-shared-pressure', Array(32).fill(MiB / 2), Array(20).fill(MiB / 2), 450)
+  })
   await withWorker(root, 1, async (request) => {
     await request('room')
     await pressure(request, 'room-pressure-siblings', [12], [11, 11], 1)
@@ -468,7 +471,49 @@ async function exerciseHardPressure() {
     await pressure(request, 'room-pressure-cursors', [], [15, 15, 15], 1, 5)
     await mixedPressure(request, 2, 0.25, 15.7, 15.9)
     await mixedPressure(request, 4, 0.5, 7.6, 7.9)
+    await sharedPressure(request, 'room-shared-pressure', [MiB, 15 * MiB], [16, 9 * MiB], 350)
   })
+}
+
+async function sharedPressure(request, mode, sharedSizes, slowSizes, stall) {
+  const room = mode.startsWith('room')
+  const slowKeys = [mode + '-slow-0', mode + '-slow-1']
+  const healthy = Array.from({ length: 10 }, (_, i) => ({ id: mode + '-' + i, mode }))
+  const slow = slowKeys.map((id) => ({ id, mode: room ? mode : id }))
+  for (const target of healthy) await request('receiver', { ...target, bucket: 'weur', track: mode, pace: 80 })
+  for (const target of slow) await request('receiver', { ...target, bucket: 'weur', track: target.id, stall })
+  const frames = [
+    ...sharedSizes.map((bytes) => [mode, bytes, false]),
+    ...slowKeys.flatMap((key) => slowSizes.map((bytes) => [key, bytes, false])),
+  ]
+  const answers = await request('regression', { mode, frames: JSON.stringify(frames) })
+  const received = (target) => request('receiver-stats', target)
+  const healthySeqs = await waitFor(
+    () => Promise.all(healthy.map(received)),
+    (values) => values.every((seqs) => seqs.length >= sharedSizes.length),
+  )
+  for (const seqs of healthySeqs) checkSequence(seqs, sharedSizes.length)
+  const deliveries = await waitFor(
+    () => Promise.all(slow.map(received)),
+    (values) => values.every((seqs) => seqs.length > 0) && values.some((seqs) => seqs.length === slowSizes.length),
+  )
+  for (const seqs of deliveries) checkSequence(seqs, seqs.length)
+  const delivered = deliveries.map((seqs) => seqs.length).sort((a, b) => a - b)
+  assert(delivered[0] < slowSizes.length, JSON.stringify(deliveries))
+  assert.equal(answers.length, frames.length)
+  if (room) {
+    assert.deepEqual(delivered, [1, 2])
+    assert(answers.every(Number.isInteger), JSON.stringify(answers))
+  } else {
+    checkReceipts(answers.slice(0, sharedSizes.length), sharedSizes.length)
+    const losses = answers.filter((answer) => typeof answer === 'object')
+    assert.equal(losses.length, slowSizes.length - delivered[0])
+    for (const { error, cause } of losses) {
+      assert.match(error, /lost to 1\/1 Durable Objects/)
+      assert.match(cause, /queue budget/)
+    }
+  }
+  console.log(JSON.stringify({ mode, healthy: healthySeqs.map((seqs) => seqs.length), slow: delivered }))
 }
 
 async function mixedPressure(request, peers, docMiB, camMiB, slowMiB) {
