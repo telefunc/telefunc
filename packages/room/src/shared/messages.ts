@@ -27,6 +27,8 @@ type Source = {
   onClose(callback: () => void, options: { signal: AbortSignal }): () => void
 }
 
+const abandonedQueueMemory = new FinalizationRegistry<QueueMemory>((memory) => memory.release())
+
 function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory): AsyncIterableIterator<RoomMessage> {
   const lifetime = new AbortController()
   const queue = new MessageQueue(memory)
@@ -50,6 +52,12 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
   function cancel(): void {
     finish(null)
     queue.clear()
+    releaseMemory()
+  }
+
+  function releaseMemory(): void {
+    abandonedQueueMemory.unregister(iterator)
+    memory?.release()
   }
 
   function abort(): void {
@@ -63,7 +71,8 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
     untether(iterator)
     lifetime.abort()
     if (outcome !== null) queue.clear()
-    memory?.release()
+    if (queue.empty) releaseMemory()
+    else if (memory !== undefined) abandonedQueueMemory.register(iterator, memory, iterator)
     wake?.()
   }
 
@@ -94,8 +103,10 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
       while (true) {
         if (end) throw end.error
         const message = queue.shift()
-        if (message) yield message
-        else if (end === null) return
+        if (message) {
+          if (end === null && queue.empty) releaseMemory()
+          yield message
+        } else if (end === null) return
         else {
           const changed = createDeferred<void>()
           wake = changed.resolve
@@ -127,6 +138,10 @@ class MessageQueue {
   private readonly snapshotBytes = new WeakMap<Sender, number>()
 
   constructor(private readonly memory: QueueMemory | undefined) {}
+
+  get empty(): boolean {
+    return this.bytes === 0
+  }
 
   /** Queues `message`, its sender as it is now, unless its bytes would pass the limit; then it queues nothing. */
   push(message: RoomMessage, payloadBytes: number): boolean {

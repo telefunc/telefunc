@@ -6,7 +6,6 @@ import {
   createDeferred,
   HELD_SEND_OVERHEAD_BYTES,
   MemoryAccount,
-  utf8ByteLength,
   unrefTimer,
   type QueueMemory,
 } from 'telefunc/__internal'
@@ -82,7 +81,8 @@ class NewSubscriptionWait {
     if (wait === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
     // Copied before the send takes a place in the wait: a payload it can't copy (a detached buffer) throws with none.
     const owned = own(payload)
-    const bytes = (typeof owned === 'string' ? utf8ByteLength(owned) : owned.byteLength) + HELD_SEND_OVERHEAD_BYTES
+    const bytes =
+      (typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength) + HELD_SEND_OVERHEAD_BYTES
     const others = this.budgets.get(budget)
     const waiting = others ?? { sends: 0, memory: new MemoryAccount() }
     // The first waiting send goes whatever the ledger says, charged only where it admits it.
