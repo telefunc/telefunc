@@ -129,25 +129,26 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     return LOSSY_CONFIRM_SLACK_MS + wait + roundTrip
   }
 
-  send(frame: Uint8Array<ArrayBuffer>): void {
+  /** `at`: when the frame goes, where the caller read it. */
+  send(frame: Uint8Array<ArrayBuffer>, at?: number): void {
     if (!this.admit(frame)) return
-    if (!this.owed) return this.hand(frame)
+    if (!this.owed) return this.hand(frame, at)
     this.held.push(frame)
     this.heldBytes += frame.byteLength
   }
 
-  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void {
+  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, at: number): void {
     if (this.state !== 'open') return
     const bytes = HEADER + body.byteLength
-    const room = !this.owed && bytes <= this.backlogRoom ? this.gatherRoomFor(bytes) : undefined
+    const room = !this.owed && bytes <= this.backlogRoom ? this.gatherRoomFor(bytes, at) : undefined
     if (room === undefined) {
-      this.send(encode.publishTo(index, seq))
-      this.send(body)
+      this.send(encode.publishTo(index, seq), at)
+      this.send(body, at)
       return
     }
     this.backlogRoom -= bytes
     this.largestSent = Math.max(this.largestSent, HEADER, body.byteLength)
-    this.wait.handed(bytes, false, performance.now())
+    this.wait.handed(bytes, false, at)
     const { mode } = this
     if (mode.kind === 'pieced') mode.headroom.sender.gatherPublish(index, seq, body, room)
     else mode.queue.gatherPublish(index, seq, body)
@@ -155,9 +156,9 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
 
   /** The headroom a publish of `bytes` gathered in one message has where its wire can take it so: 0 on a buffered
    *  wire, whose stream has no headroom to tell. */
-  private gatherRoomFor(bytes: number): number | undefined {
+  private gatherRoomFor(bytes: number, at: number): number | undefined {
     const { mode } = this
-    if (mode.kind === 'pieced') return mode.headroom.gatherRoom(bytes)
+    if (mode.kind === 'pieced') return mode.headroom.gatherRoom(bytes, at)
     return mode.queue.canGatherPublish(bytes) ? 0 : undefined
   }
 
@@ -262,13 +263,12 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   }
 
   /** Gives an admitted frame to the transport. */
-  private hand(frame: Uint8Array<ArrayBuffer>): void {
+  private hand(frame: Uint8Array<ArrayBuffer>, at = performance.now()): void {
     if (this.state !== 'open') return
     const { mode } = this
     if (frame[0] === TAG.ACK_RES && mode.kind === 'pieced') mode.receiver.answering()
-    const at = performance.now()
     this.wait.handed(frame.byteLength, passesData(readTag(frame)), at)
-    if (mode.kind === 'pieced') mode.headroom.send(frame)
+    if (mode.kind === 'pieced') mode.headroom.send(frame, at)
     else this.transport.sendNow(this.wire, frame)
   }
 

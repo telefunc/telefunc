@@ -14,7 +14,8 @@ interface PeerSender extends WireQueue {
    *  takes at least `roundTrip` ms: `Infinity` before one was measured. */
   behindAfter(roundTrip: number): number
   send(frame: Uint8Array): void
-  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
+  /** `at`: when the publish goes, read once for the replay and the wire. */
+  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, at: number): void
   /** Sends `frame` in the next message the wire sends, where it can carry one (see `PieceSender.carry`). */
   carry(frame: Uint8Array): void
   /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
@@ -162,8 +163,9 @@ class IndexedPeer {
   }
 
   private sendBehindHead(seq: number, body: PublishBody): void {
-    this.replay.pushPublish(seq, this.index, body)
-    this.sender.sendPublish(this.index, seq, body.frame)
+    const now = performance.now()
+    this.replay.pushPublish(seq, this.index, body, now)
+    this.sender.sendPublish(this.index, seq, body.frame, now)
   }
 
   /** Sends `frame` of `seq`, kept to replay, so a frame a dead wire lost goes again. */

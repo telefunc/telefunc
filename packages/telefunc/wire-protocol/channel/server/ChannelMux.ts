@@ -459,17 +459,17 @@ class ChannelMux implements UpgradeStagesOwner {
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, delivery)
     if (tag === TAG.PING || tag === TAG.PIECES_ACK) return exec()
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
-      this.answerArrival(entry)
+      this.answerArrival(entry, now)
       return this.chainRecv(entry, exec)
     }
     // Each one owes a RECONCILED, and a page has one out at a time.
     assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
     if (tag === TAG.BARRIER) {
-      this.answerArrival(entry)
+      this.answerArrival(entry, now)
       state.messageReconcile = this.chainRecv(entry, exec)
       return state.messageReconcile
     }
-    this.answerArrival(entry)
+    this.answerArrival(entry, now)
     if (entry.sender.pieces) {
       const receipt = encode.reconcileTaken()
       // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
@@ -486,7 +486,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const now = performance.now()
     state.lastReceivedAt = now
     state.deliveries.note(now, rawFrame.byteLength)
-    this.answerArrival(entry)
+    this.answerArrival(entry, now)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
     assertProtocol(entry.sender.pieces, 'PIECE on a wire that takes no pieces')
@@ -521,12 +521,13 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return
     entry.state.lastReceivedAt = performance.now()
-    this.answerArrival(entry)
+    this.answerArrival(entry, entry.state.lastReceivedAt)
   }
 
-  /** A wire whose bytes keep arriving gets a PONG each ping interval, as its PING may wait behind an upload. */
-  private answerArrival(entry: WireEntry): void {
-    if (performance.now() - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
+  /** A wire whose bytes keep arriving, the latest at `now`, gets a PONG each ping interval, as its PING may wait behind
+   *  an upload. */
+  private answerArrival(entry: WireEntry, now: number): void {
+    if (now - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
   }
 
   /** Checks message and receive-backlog limits before accepting the frame. */

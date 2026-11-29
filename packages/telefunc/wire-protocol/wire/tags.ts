@@ -8,6 +8,7 @@ export {
   isPublishBody,
   passesData,
   replayKindOf,
+  carriesBytes,
   countsCredit,
 }
 export type { ReplayKind, WireErrorCode }
@@ -165,12 +166,13 @@ type ReplayKind = 'text' | 'binary' | 'closing'
 function replayKindOf(tag: number): ReplayKind {
   if (isClosingTag(tag)) return 'closing'
   assert(tag >= DATA_TAG_MIN && tag < CHANNEL_CTRL_TAG_MIN)
-  return tag === TAG.BINARY ||
-    tag === TAG.BINARY_ACK_REQ ||
-    tag === TAG.PUBLISH_BINARY ||
-    tag === TAG.PUBLISH_BINARY_ACK_REQ
-    ? 'binary'
-    : 'text'
+  return carriesBytes(tag) ? 'binary' : 'text'
+}
+
+/** Whether a frame's payload is bytes its receiver hands on, which then outlive the message that brought them. */
+function carriesBytes(tag: number | undefined): boolean {
+  const { BINARY, BINARY_ACK_REQ, PUBLISH_BINARY, PUBLISH_BINARY_ACK_REQ } = TAG
+  return tag === BINARY || tag === BINARY_ACK_REQ || tag === PUBLISH_BINARY || tag === PUBLISH_BINARY_ACK_REQ
 }
 
 /** Whether flow control counts a data frame (see `constants.ts`): a message, not an ack request or its answer. */

@@ -66,10 +66,10 @@ class ServerReplay {
     return this.unkeptEnd > lastSeq
   }
 
-  pushPublish(seq: number, index: number, body: PublishBody): void {
+  pushPublish(seq: number, index: number, body: PublishBody, at: number): void {
     this.pushed(seq)
     const alone = this.publishes.length === 0 && this.frames.length === 0
-    this.publishes.push(seq, index, body, performance.now(), alone, this.confirmedBytes)
+    this.publishes.push(seq, index, body, at, alone, this.confirmedBytes)
     this.heldPublishBytes += body.frame.byteLength
     this.account.hold(body)
   }

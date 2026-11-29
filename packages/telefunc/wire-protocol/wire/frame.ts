@@ -43,7 +43,7 @@ import {
   readU32,
   readU64,
 } from './header.js'
-import { TAG, WIRE_ERROR_CODE, isSequencedTag, isWireCtrlTag, type WireErrorCode } from './tags.js'
+import { TAG, WIRE_ERROR_CODE, carriesBytes, isSequencedTag, isWireCtrlTag, type WireErrorCode } from './tags.js'
 import {
   parseBarrierPayload,
   parseJsonPayload,
@@ -458,11 +458,11 @@ function isOneFrame(message: Uint8Array): boolean {
   return message[0] !== TAG.LENGTH && (bytes === 0 || message.byteLength <= bytes)
 }
 
-/** The frames of a message of several, each a copy (a `Buffer`'s `slice` is a view), read only as it is taken. */
+/** The frames of a message of several, read only as each is taken: a copy where its bytes outlive the message
+ *  (`carriesBytes`; a `Buffer`'s `slice` is a view), else a view, which a piece's receiver copies from. */
 function* messageFrames(message: Uint8Array<ArrayBuffer>): Generator<Uint8Array<ArrayBuffer>, undefined> {
   const end = message.byteLength
-  let at = 0
-  for (;;) {
+  for (let at = 0; at < end; ) {
     let bytes = fixedBytes(message[at]!)
     if (message[at] === TAG.LENGTH) {
       assertProtocol(end - at > HEADER, 'LENGTH last in its message')
@@ -470,10 +470,11 @@ function* messageFrames(message: Uint8Array<ArrayBuffer>): Generator<Uint8Array<
       at += HEADER
       assertProtocol(fixedBytes(message[at]!) === 0 && bytes >= HEADER && end - at > bytes, 'LENGTH of no frame')
     } else if (bytes === 0 || end - at <= bytes) {
-      yield new Uint8Array(message.subarray(at))
-      return
+      // The last frame, which takes the rest of the message.
+      bytes = end - at
     }
-    yield new Uint8Array(message.subarray(at, at + bytes))
+    const frame = message.subarray(at, at + bytes)
+    yield carriesBytes(frame[0]) ? new Uint8Array(frame) : frame
     at += bytes
   }
 }

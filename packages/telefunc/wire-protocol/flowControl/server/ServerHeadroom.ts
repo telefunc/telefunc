@@ -70,16 +70,16 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     })
   }
 
-  /** Sends `frame` through the sender. */
-  send(frame: Uint8Array<ArrayBuffer>): void {
-    this.sender.send(frame, this.headroom())
+  /** Sends `frame`, sent at `at`, through the sender. */
+  send(frame: Uint8Array<ArrayBuffer>, at = performance.now()): void {
+    this.sender.send(frame, this.headroom(at))
     this.pace()
   }
 
-  /** The headroom for gathering a publish while no copy-room receipt request is scheduled. */
-  gatherRoom(bytes: number): number | undefined {
+  /** The headroom at `at` for gathering a publish while no copy-room receipt request is scheduled. */
+  gatherRoom(bytes: number, at: number): number | undefined {
     if (this.askTimer !== null) return
-    const room = this.headroom()
+    const room = this.headroom(at)
     return this.sender.canGatherPublish(bytes, room) ? room : undefined
   }
 
@@ -101,9 +101,9 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     return cut.count()
   }
 
-  /** What the path takes past what it holds. Unmeasured, the kernel's TCP paces what the app hands. */
-  headroom(): number {
-    return this.window() - this.pathHolds(performance.now())
+  /** What the path takes at `at` past what it holds. Unmeasured, the kernel's TCP paces what the app hands. */
+  headroom(at = performance.now()): number {
+    return this.window() - this.pathHolds(at)
   }
 
   /** `PieceSenderOwner`: the most data the path may hold: what the page takes in `WIRE_SEND_AHEAD_ROUND_TRIPS` least

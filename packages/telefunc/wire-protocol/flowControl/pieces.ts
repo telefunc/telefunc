@@ -972,9 +972,11 @@ class SocketMessages {
   lengthAhead = 0
   /** The largest message handed: a browser may count a message in full while sending it. */
   largest = 0
+  /** Its first `frameCount` frames, in order: a null is a publish's head, whose channel index and seq are the next pair
+   *  in `routes`. A null past them is a slot `clear` emptied, which nothing reads before it holds a frame again. */
   private readonly frames: (Uint8Array<ArrayBuffer> | null)[] = []
   private frameCount = 0
-  /** For each publish header slot, store its channel index followed by its sequence. */
+  /** For each publish head slot, its channel index followed by its seq. */
   private readonly routes: number[] = []
   private routeLength = 0
   /** How many of its first frames are counted as handed: carried frames a message handed at once takes along. */
@@ -1035,7 +1037,8 @@ class SocketMessages {
   }
 
   private clear(): void {
-    // Keep the slots of an ordinary gathered message. A bigger write releases even the slots.
+    // Keep the slots of an ordinary gathered message, but not its frames: the ledger let go of them once handed. A bigger
+    // write releases even the slots.
     if (this.bytes > WIRE_GATHER_BYTES) this.frames.length = 0
     else for (let i = 0; i < this.frameCount; i++) this.frames[i] = null
     this.frameCount = 0
