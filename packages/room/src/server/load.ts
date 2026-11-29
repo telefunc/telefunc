@@ -20,9 +20,14 @@ function loadRoomServer(): Promise<RoomServer> {
 }
 
 async function importRoomServer(): Promise<RoomServer> {
-  const server = await import('./roomServer.js')
-  globalObject.loaded = server
-  return server
+  try {
+    const server = await import('./roomServer.js')
+    globalObject.loaded = server
+    return server
+  } catch (error) {
+    globalObject.loading = undefined
+    throw error
+  }
 }
 
 /** Room's server code once it is loaded; before, no room, participant or remote participant exists. */

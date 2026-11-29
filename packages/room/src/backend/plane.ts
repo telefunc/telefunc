@@ -31,6 +31,7 @@ const kit: RoomPlaneKit = {
 }
 
 const roomPlane: PlaneDefinition<RoomPlaneKit, RoomDriver, RoomPlane> = {
+  name: 'Room',
   key: ROOM_PLANE,
   kit,
   memoryDriver: () => new MemoryRoomDriver(),

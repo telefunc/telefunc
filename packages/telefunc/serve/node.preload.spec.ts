@@ -27,12 +27,15 @@ test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
     await once(server, 'listening')
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('no port')
-    const status = await new Promise<number | undefined>((resolve) =>
-      request(`http://127.0.0.1:${address.port}/status`, { headers: { connection: 'upgrade', upgrade: 'h2c' } })
-        .once('response', (response) => resolve(response.resume().statusCode))
-        .end(),
-    )
-    expect(status).toBe(200)
+    for (const upgrade of ['h2c', 'websocket']) {
+      const status = await new Promise<number | undefined>((resolve, reject) =>
+        request(`http://127.0.0.1:${address.port}/status`, { headers: { connection: 'upgrade', upgrade } })
+          .once('response', (response) => resolve(response.resume().statusCode))
+          .once('error', reject)
+          .end(),
+      )
+      expect(status).toBe(200)
+    }
     const ws = new WebSocket(`ws://127.0.0.1:${address.port}/api/_telefunc?wire=${WIRE_VERSION}`)
     await new Promise<void>((resolve) => (wsReachedServer = resolve))
     config.telefuncUrl = '/api/_telefunc'

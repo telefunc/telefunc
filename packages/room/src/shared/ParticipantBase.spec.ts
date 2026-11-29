@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { pageRoom } from '../test/pageRoom.js'
 import { Room } from '../index.js'
 import { ClientParticipant } from '../client/ClientParticipant.js'
@@ -22,6 +22,26 @@ async function joinedIn(members: Record<string, number>) {
 async function joinedAmong(members: Record<string, number>): Promise<ClientParticipant> {
   return (await joinedIn(members)).me
 }
+
+it("releases and reattaches the participant's sole room change observation", async () => {
+  const room = await Room.create('participant-change-observation')
+  onTestFinished(() => Room.close(room.id))
+  const me = await room.join()
+  assert(ServerLocalParticipant.isServerLocalParticipant(me))
+  const baseline = me.room.state.listenerCount
+  const controller = new AbortController()
+  const off = me.onChange(() => {})
+  me.onChange(() => {}, { signal: controller.signal })
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  off()
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  controller.abort()
+  expect(me.room.state.listenerCount).toBe(baseline)
+  const next = me.onChange(() => {})
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  next()
+  expect(me.room.state.listenerCount).toBe(baseline)
+})
 
 describe("a participant's demand", () => {
   it('keeps the tracks it showed when another track came and went between two reads', async () => {

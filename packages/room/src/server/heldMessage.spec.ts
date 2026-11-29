@@ -1,5 +1,6 @@
 import { expect, it, onTestFinished } from 'vitest'
 import { config } from 'telefunc'
+import { ChannelOverflowError } from 'telefunc/client'
 import { createRequestContext } from '../../../telefunc/dist/node/server/context/requestContext.js'
 import { serializeTelefunctionResult } from '../../../telefunc/dist/node/server/runTelefunc/serializeTelefunctionResult.js'
 import { getGlobalObject } from '../../../telefunc/dist/utils/getGlobalObject.js'
@@ -71,6 +72,45 @@ it('releases eight 250 KB DMs sent to Room members before they are returned to a
   }
   expect(ledger.total).toBe(0)
   expect(ledger.accounts.size).toBe(0)
+})
+
+it('releases the room message iterator after an abort or a throw with no value', async () => {
+  const room = await Room.create('message-cancellation')
+  onTestFinished(() => Room.close(room.id))
+  const controller = new AbortController()
+  const aborted = room.messages({ signal: controller.signal })
+  const read = aborted.next()
+  controller.abort(new Error('stopped'))
+  await expect(read).rejects.toThrow('stopped')
+  await expect(aborted.next()).resolves.toEqual({ done: true, value: undefined })
+
+  const thrown = room.messages()
+  const waiting = thrown.next()
+  await expect(thrown.throw?.(undefined)).rejects.toBeUndefined()
+  await expect(waiting).resolves.toEqual({ done: true, value: undefined })
+  await expect(thrown.next()).resolves.toEqual({ done: true, value: undefined })
+})
+
+it('bounds four concurrent room message iterators by the shared channel memory cap', async () => {
+  const ledger = getGlobalObject('channelMemory.ts', { total: 0, accounts: new Set() })
+  const room = await Room.create('held-room-messages')
+  const readers = Array.from({ length: 4 }, () => room.messages())
+  onTestFinished(async () => {
+    for (const reader of readers) await reader.return?.()
+    await Room.close(room.id)
+  })
+  const started = readers.map((reader) => reader.next())
+  await Room.publish(room.id, 'first')
+  await Promise.all(started)
+  await Room.publish(room.id, 'X'.repeat(750_000))
+  await Room.publish(room.id, 'Y'.repeat(750_000))
+  expect(ledger.total).toBeLessThanOrEqual(2 * 1024 * 1024)
+  const results = await Promise.allSettled(readers.map((reader) => reader.next()))
+  expect(results.some((result) => result.status === 'rejected' && result.reason instanceof ChannelOverflowError)).toBe(
+    true,
+  )
+  for (const reader of readers) await reader.return?.()
+  expect(ledger.total).toBe(0)
 })
 
 function attachPage(channel: ServerChannel): void {

@@ -1,7 +1,7 @@
 export { RoomHandle }
 export type { RoomHandleOptions, ServerJoin }
 
-import { type ChannelPublishAck, handleCallbackBug, type OrderingInfo } from 'telefunc/__internal'
+import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
@@ -114,6 +114,10 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
       acks,
       localParticipants: this.localParticipants,
     })
+  }
+
+  messageMemory(): MemoryAccount {
+    return new MemoryAccount()
   }
 
   get model(): RoomModel {

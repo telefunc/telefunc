@@ -129,7 +129,9 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     httpServer,
     onUpgrade,
     (req) =>
-      (isServerProductionEntryPending() && req.headers.upgrade?.toLowerCase() === 'websocket') ||
+      (isServerProductionEntryPending() &&
+        req.headers.upgrade?.toLowerCase() === 'websocket' &&
+        readRequestUrl(req.url ?? '')?.searchParams.has('wire') === true) ||
       getRequestPathname(req.url ?? '') === getTelefuncUrl(),
   )
   globalObject.registeredServers.add(httpServer)

@@ -253,7 +253,7 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   ): () => void
   /** Receive all members' binary frames, optionally filtered to one track at the source. */
   subscribeBinary(callback: BinaryListener<P>, options?: { track?: string; signal?: AbortSignal }): () => void
-  /** Iterate participant messages until aborted, closed, or the loop ends. */
+  /** Iterate default-track messages and all binary frames until aborted, closed, or the loop ends. */
   messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<RoomMessage<Pub, P>>
 
   /** A participant joined. */
@@ -325,11 +325,6 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
-
-  /** @internal Who receives any of `tracks` (a package's `watchersOf()`). */
-  _watchersOf(tracks: readonly string[]): TracksWatchers<P, Pub>
-  /** @internal A package's message to `to`, for its field `field` there (a package's `sendPrivate()`). */
-  _sendPrivate(to: string, field: string, data: unknown): Promise<void>
 } & RoomShield<Pub>
 
 /** Who receives some of your tracks: each person, and each page or server-side room with nobody to name, once. */

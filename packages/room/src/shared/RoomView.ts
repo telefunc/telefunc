@@ -274,7 +274,7 @@ class RoomView {
   }
 
   messages(options?: ListenerOptions): AsyncIterableIterator<RoomMessage> {
-    return roomMessages(this, options?.signal)
+    return roomMessages(this, options?.signal, this._remotes.state.messageMemory())
   }
 
   onJoin(callback: (member: RemoteParticipant) => void, options?: ListenerOptions): () => void {

@@ -28,6 +28,7 @@ import {
   senderSnapshot,
 } from './arguments.js'
 import { MemberMeta, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
+import { backingOf, localBackings, localParticipantKey } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
 import type {
@@ -95,6 +96,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private leaveListeners: Listeners<(cause: LeaveCause) => unknown> | null = null
   private messageListeners: Listeners<(data: unknown, from: Sender | null) => unknown> | null = null
   private changeListeners: Listeners<() => unknown> | null = null
+  private stopObservingChanges: (() => void) | undefined
+  private readonly [localParticipantKey] = {}
   /** What `onChange`'s listeners last heard of, while they listen. */
   private seen: Shown | null = null
   private changeDue = false
@@ -128,6 +131,10 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.selfDelivery = participant.selfDelivery
     this.identity = participant.identity
     this.link = link
+    localBackings.set(this[localParticipantKey], {
+      watchersOf: (tracks) => this.watchersOf(tracks),
+      sendPrivate: (to, field, data) => this.sendPrivate(to, field, data),
+    })
   }
 
   get meta(): ParticipantMeta {
@@ -222,8 +229,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return await this.link.request(this.id, request)
   }
 
-  /** @internal A package's message to `to`, for its field `field` there (`sendPrivate()`). */
-  async _sendPrivate(to: string, field: string, data: unknown): Promise<void> {
+  /** A package's message to `to`, for its field `field` there (`sendPrivate()`). */
+  private async sendPrivate(to: string, field: string, data: unknown): Promise<void> {
     this.assertActive()
     await this.link.request(this.id, { __r: 'req-private', to, field, data: this._ownMessage(data) })
   }
@@ -438,8 +445,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return Object.freeze({ track, watchers: Object.freeze(watchers), watcherCount })
   }
 
-  /** @internal Who receives any of `tracks`: each participant, and each page with nobody to name, once. */
-  _watchersOf(tracks: readonly string[]): TracksWatchers {
+  /** Who receives any of `tracks`: each participant, and each page with nobody to name, once. */
+  private watchersOf(tracks: readonly string[]): TracksWatchers {
     const union = { watchers: new Set<string>(), pages: new Set<string>() }
     for (const track of tracks) {
       const watch = this.watchesNow.get(trackKey(track))
@@ -466,13 +473,24 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   protected abstract get _remotes(): RoomRemotes
 
   onChange(callback: () => void, options?: ListenerOptions): () => void {
-    if (options?.signal?.aborted) return makeDisposer()
-    if (!this.changeListeners?.size) this.seen = this.shown()
-    if (this.changeListeners === null) {
-      this.changeListeners = new Listeners()
-      ;(this.listenerCleanups ??= new Set()).add(this._remotes.state.onChange(() => this._changed(), undefined, 'app'))
+    if (this._left || options?.signal?.aborted) return makeDisposer()
+    const listeners = (this.changeListeners ??= new Listeners())
+    if (listeners.size === 0) {
+      this.seen = this.shown()
+      this.stopObservingChanges = this._remotes.state.onChange(() => this._changed(), undefined, 'app')
     }
-    return this.register(this.changeListeners, callback, options)
+    const remove = listeners.add(callback)
+    return makeDisposer(
+      () => {
+        remove()
+        if (listeners.size > 0) return
+        this.stopObservingChanges?.()
+        this.stopObservingChanges = undefined
+        this.seen = null
+      },
+      (this.listenerCleanups ??= new Set()),
+      options?.signal,
+    )
   }
 
   /** @internal What it shows may have changed: its `onChange` listeners hear it once the current task's changes are
@@ -485,6 +503,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   private tellChanged(): void {
     this.changeDue = false
+    if (!this.changeListeners?.size) return
     const now = this.shown()
     const seen = this.seen
     this.seen = now
@@ -564,7 +583,7 @@ function watchersOf<P extends ParticipantMeta, Pub>(
   me: LocalParticipant<P, Pub>,
   tracks: readonly string[],
 ): TracksWatchers<P, Pub> {
-  return me._watchersOf(tracks)
+  return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub>
 }
 
 /** In code-unit order, as `sort()` orders strings; no two entries share a track. */

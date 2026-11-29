@@ -2,7 +2,13 @@ export { RoomState }
 export type { Adder, DeliveryInfo, RoomStateOwner, TrackListenerOptions, WantChange }
 
 import { assert, assertUsage } from '../utils/assert.js'
-import { invokeChannelListener, type ChannelPublishInfo, getOrCreate, Listeners } from 'telefunc/__internal'
+import {
+  invokeChannelListener,
+  type ChannelPublishInfo,
+  getOrCreate,
+  Listeners,
+  type QueueMemory,
+} from 'telefunc/__internal'
 import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import {
   EVERY_MEMBER,
@@ -84,6 +90,7 @@ type WantChange =
 
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
+  messageMemory?(): QueueMemory
   /** What its listeners want crossed: the side (de)activates its event source (adapter subscription, wire
    *  subscription). */
   onWantChanged(change: WantChange): void
@@ -187,6 +194,10 @@ class RoomState {
   /** Whether a listener takes `member`'s messages: a room-level `subscribe()`r, or one of `member`'s own. */
   wantsTextFrom(member: string): boolean {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
+  }
+
+  messageMemory(): QueueMemory | undefined {
+    return this.owner.messageMemory?.()
   }
 
   // Each registration returns its unlisten function, and counts its listener as `adder`'s.
