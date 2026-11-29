@@ -14,7 +14,7 @@ function forListener<T>(value: T, listeners: readonly unknown[], i: number, ahea
 }
 
 /** What `soleAnswer` returns once two listeners answered. */
-const TWO_ANSWERS = Symbol('TWO_ANSWERS')
+const TWO_ANSWERS = Symbol.for('telefunc.twoAnswers')
 
 /** Calls each of `listeners` with `data` and `args` in turn, awaiting each, and returns the value of the one that
  *  returned something: `undefined` answers nothing, so listeners that only observe can stand beside the one that

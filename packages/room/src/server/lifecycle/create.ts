@@ -86,7 +86,7 @@ function refusalOrRetry(conflicting: RoomHead | null): Refusal | typeof EXCHANGE
 /** This process's view of the new incarnation: its meta at seq 0, no members. */
 function seededRoom(id: string, created: RoomConfigRecord): ServerRoom {
   const meta = { entries: metaEntriesAt(created.meta, 0), seq: 0 }
-  return RoomReplica.seeded(id, created, meta, { members: [] }).handle()
+  return RoomReplica.seeded(id, created, meta, []).handle()
 }
 
 function normalizeRoomOptions(options: RoomOptions | undefined): {

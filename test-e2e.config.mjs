@@ -107,7 +107,7 @@ function tolerateError({ logSource, logText }) {
       //   - vite:css (7%)
       //   - ud:catch-all (7%)
       // See https://rolldown.rs/options/checks#plugintimings for more details.
-      '[PLUGIN_TIMINGS] Your build spent significant time in plugins.',
+      '[PLUGIN_TIMINGS] Your build spent significant time in plugin',
       // [22:41:29.864][\examples\next][npm run dev][stderr] Watchpack Error (initial scan): Error: EINVAL: invalid argument, lstat 'D:\DumpStack.log.tmp'
       'Watchpack Error (initial scan)',
       // Error: [DocPress][Warning] prop `text` is deprecated

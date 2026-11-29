@@ -1,7 +1,6 @@
 export { RoomDemand }
 export type { RoomDemandOptions }
 
-import { hasKey } from '../../shared/hasKey.js'
 import { EVERY_MEMBER, DEFAULT_TRACK, type EveryMember } from '../../shared/binary.js'
 import { getOrCreate } from 'telefunc/__internal'
 import { ROOM_DEMAND_TTL_MS } from '../constants.js'
@@ -88,7 +87,7 @@ class RoomDemand {
     reporter.page = page.page
     let tellsAgain = false
     for (const want of page.wants) {
-      if (!hasKey(want, 'again')) {
+      if (want.kind !== 'again') {
         this.take(instance, want, want.on)
       } else if (want.again) {
         tellsAgain = true
@@ -122,18 +121,18 @@ class RoomDemand {
    *  owner keeps its pairs; ownership is fixed from before the member exists anywhere. */
   take(instance: string, entry: DemandEntry, on: boolean): void {
     const report: Report = { instance, on, generation: this.reporters.get(instance)?.generation ?? 0 }
-    if (hasKey(entry, 'page')) {
+    if (entry.kind === 'who') {
       this.takeWho(entry, report)
-    } else if (hasKey(entry, 'except')) {
+    } else if (entry.kind === 'track' || entry.kind === 'except') {
       this.takeTrack(entry, report)
     } else if (!this.ownedMembers.has(entry.member)) {
       return
-    } else if (hasKey(entry, 'byMember')) {
+    } else if (entry.kind === 'fetched') {
       const { member } = entry
       const held = this.fetched.get(member)?.has(instance) === true
       lease(this.fetched, member, report)
       if (held !== on) this.queueFetched(instance, member)
-    } else if (hasKey(entry, 'track')) {
+    } else if (entry.kind === 'pair') {
       const { member, track } = entry
       const byTrack = getOrCreate(this.pairs, member, () => new Map())
       if (lease(byTrack, track, report)) this.queue(track, member)
@@ -276,11 +275,14 @@ class RoomDemand {
     }
   }
 
-  private takeTrack(entry: Extract<DemandEntry, { except: unknown }>, { instance, on, generation }: Report): void {
+  private takeTrack(
+    entry: Extract<DemandEntry, { kind: 'track' | 'except' }>,
+    { instance, on, generation }: Report,
+  ): void {
     const leases = this.tracks.get(entry.track)
     const held = leases?.get(instance)
     // A member's change follows its track's entry; a lease this process lost comes whole with the generation it asks.
-    if (hasKey(entry, 'member')) {
+    if (entry.kind === 'except') {
       if (held === undefined) return
       toggle(held.except, entry.member, on)
       return this.queue(entry.track, entry.member)

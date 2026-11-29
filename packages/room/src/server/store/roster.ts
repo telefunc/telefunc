@@ -92,10 +92,10 @@ async function reapAndReadMembersById(
     readPrefixAt(store, room.id, room.inc, LEASE_CELL_PREFIX),
     readMembersById(store, room, ids),
   ])
-  checkBeforeWriting?.check(members)
+  checkBeforeWriting?.(members)
   if (!(await reapLeases(store, room, leases))) return members
   const reread = await readMembersById(store, room, ids)
-  checkBeforeWriting?.check(reread)
+  checkBeforeWriting?.(reread)
   return reread
 }
 

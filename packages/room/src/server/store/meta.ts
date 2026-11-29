@@ -17,7 +17,7 @@ export type { StoredRoomMeta, RoomMetaWrite, MemberMetaWrite, MemberMetaCells }
 import { hasKey } from '../../shared/hasKey.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { getOrCreate } from 'telefunc/__internal'
-import { CELL_PAGE_SIZE, type CellMutation, type RoomOperation } from '../../backend/contract.js'
+import { CELL_PAGE_SIZE, type CellMutation, type OperationTx, type RoomOperation } from '../../backend/contract.js'
 import { assert } from '../../utils/assert.js'
 import { decodeCellCounter } from '../../backend/semantics.js'
 import { Slice } from '../../shared/Slice.js'
@@ -56,13 +56,19 @@ import { fieldsOf, numberOf } from '../../shared/readers.js'
 
 /** `entries` in key order; `seq` counts the writes that made them, so it orders `update` events. */
 type StoredRoomMeta = { entries: RoomMetaEntry[]; seq: number }
-type RoomMetaWrite = { replace: RoomMeta } | { merge: RoomMeta }
-type MemberMetaWrite = { replace: ParticipantMeta } | { merge: ParticipantMeta }
+type MetaWrite<Meta> = { replace: Meta } | { merge: Meta }
+type RoomMetaWrite = MetaWrite<RoomMeta>
+type MemberMetaWrite = MetaWrite<ParticipantMeta>
+
 /** A member's meta cells as read, by cell key. */
 type MemberMetaCells = Array<readonly [string, Uint8Array]>
 /** A key's place: the seq the write that added it was placed at, which every later write's is higher than, and its
  *  index in that write. Keys that concurrent writes added tie, and go by key. */
 type MetaKeyCell = { value: unknown; place: [seq: number, index: number] }
+
+function metaWriteOf<Meta>(write: MetaWrite<Meta>): { kind: 'replace' | 'merge'; attrs: Meta } {
+  return hasKey(write, 'replace') ? { kind: 'replace', attrs: write.replace } : { kind: 'merge', attrs: write.merge }
+}
 
 /** Paged reads that a write landing in invalidates before the read takes the meta in one call. */
 const META_PAGED_READS = 2
@@ -72,17 +78,12 @@ function metaKeyMutation(prefix: string, [key, value, placeSeq, placeIndex]: Roo
   return { key: metaKeyCellKey(prefix, key), bytes: encodeRoomRecord(cell) }
 }
 
-/** A merge's keys: one found in the `merging` cells read keeps its place, a new one is placed at `seq` by its index,
+/** A merge's keys: a cell keeps its place, a new one is placed at `seq` by its index,
  *  and an `undefined` value removes its key, as in `mergeAttributes`. */
-function metaChanges(
-  attrs: RoomMeta,
-  prefix: string,
-  seq: number,
-  merging: ReadonlyMap<string, Uint8Array>,
-): (RoomMetaEntry | [key: string])[] {
+function metaChanges(tx: OperationTx, attrs: RoomMeta, prefix: string, seq: number): (RoomMetaEntry | [key: string])[] {
   return Object.entries(attrs).map(([key, value], index) => {
+    const found = tx.cell(metaKeyCellKey(prefix, key))
     if (value === undefined) return [key]
-    const found = merging.get(metaKeyCellKey(prefix, key))
     const [placeSeq, placeIndex] = found === undefined ? [seq, index] : metaKeyCellOf(found).place
     return [key, value, placeSeq, placeIndex]
   })
@@ -246,12 +247,13 @@ type SetRoomMetaArgs = { write: RoomMetaWrite; created: RoomMeta }
 const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boolean }> = {
   name: 'setRoomMeta',
   plan(tx, { write, created }) {
+    const { kind, attrs } = metaWriteOf(write)
     const raw = tx.cell(META_SEQ_CELL_KEY)
     // Read with `meta:seq`, which a first write writes with it, and the flag a replace writes with it.
     const rawGen = tx.cell(META_GEN_CELL_KEY)
     const dropPending = tx.cell(META_DROP_PENDING_CELL_KEY) !== undefined
     if (raw === undefined) {
-      const meta = metaEntriesAt(hasKey(write, 'replace') ? write.replace : mergeAttributes(created, write.merge), 0)
+      const meta = metaEntriesAt(kind === 'replace' ? attrs : mergeAttributes(created, attrs), 0)
       const prefix = roomMetaGenPrefix(0)
       tx.write(genMutation(0))
       for (const entry of meta) tx.write(metaKeyMutation(prefix, entry))
@@ -263,8 +265,8 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
     const count = decodeCellCounter(raw).value
     const gen = metaGenOf(rawGen)
     tx.count({ key: META_SEQ_CELL_KEY, delta: 1 })
-    if (hasKey(write, 'replace')) {
-      const meta = metaEntriesAt(write.replace, count)
+    if (kind === 'replace') {
+      const meta = metaEntriesAt(attrs, count)
       const prefix = roomMetaGenPrefix(count)
       tx.write(genMutation(count))
       tx.write({ key: metaDropCellKey(gen), bytes: encodeRoomRecord(gen) })
@@ -274,13 +276,7 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
       return { drop: true }
     }
     const prefix = roomMetaGenPrefix(gen)
-    const merging = new Map<string, Uint8Array>()
-    for (const key of Object.keys(write.merge)) {
-      const cellKey = metaKeyCellKey(prefix, key)
-      const cell = tx.cell(cellKey)
-      if (cell !== undefined) merging.set(cellKey, cell)
-    }
-    const changes = metaChanges(write.merge, prefix, count, merging)
+    const changes = metaChanges(tx, attrs, prefix, count)
     for (const change of changes) tx.write(changeMutation(prefix, change))
     tx.commit(encodeRoomRecord({ __r: 'update', seq: count + 1, changes } satisfies RoomMetaUpdate))
     return { drop: dropPending }
@@ -365,29 +361,24 @@ type MemberMetaWritten = { update: MemberMetaUpdate; event: Extract<RoomCtrlEnve
 const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberMetaWritten | 'gone'> = {
   name: 'setMemberMeta',
   plan(tx, { id, write }) {
+    const { kind, attrs } = metaWriteOf(write)
     const memberKey = memberCellKey(id)
     const raw = tx.cell(memberKey)
     if (raw === undefined) return 'gone'
     const record = memberRecordOf(raw)
     const seq = record.metaSeq + 1
-    const gen = hasKey(write, 'replace') ? seq : record.metaGen
+    const gen = kind === 'replace' ? seq : record.metaGen
     const prefix = memberMetaGenPrefix(id, gen)
     let update: MemberMetaUpdate
-    if (hasKey(write, 'replace')) {
+    if (kind === 'replace') {
       tx.dropPrefix(memberMetaGenPrefix(id, record.metaGen))
-      for (const entry of metaEntriesAt(write.replace, seq)) tx.write(metaKeyMutation(prefix, entry))
+      for (const entry of metaEntriesAt(attrs, seq)) tx.write(metaKeyMutation(prefix, entry))
       tx.write({ key: prefix, bytes: new Uint8Array() })
-      update = { seq, meta: write.replace }
+      update = { seq, meta: attrs }
       if (record.disconnected) update.disconnected = true
     } else {
-      const merging = new Map<string, Uint8Array>()
-      for (const key of Object.keys(write.merge)) {
-        const cellKey = metaKeyCellKey(prefix, key)
-        const cell = tx.cell(cellKey)
-        if (cell !== undefined) merging.set(cellKey, cell)
-      }
-      for (const change of metaChanges(write.merge, prefix, seq, merging)) tx.write(changeMutation(prefix, change))
-      update = { seq, attrs: write.merge }
+      for (const change of metaChanges(tx, attrs, prefix, seq)) tx.write(changeMutation(prefix, change))
+      update = { seq, attrs }
     }
     tx.write({
       key: memberKey,

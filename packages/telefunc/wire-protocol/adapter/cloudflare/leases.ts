@@ -18,9 +18,10 @@ export {
 export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, LeaseWritten }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
+import { hasProp } from '../../../utils/hasProp.js'
 import type { Invoke } from './linkQueue.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
-import { CallNotSent, CLOUDFLARE_RETRY_WINDOW_MS } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, isRetryable } from './transientRetry.js'
 
 // A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
 // call can reach the authority any time after it was sent, so the authority tells a late write from a current one by
@@ -281,6 +282,7 @@ class HolderGrants {
   /** By target: when the latest call the target counted as this DO's activity was sent. */
   private readonly countedAt = new Map<string, number>()
   private seq = 0
+  private sweepAt = 0
 
   /** Sends `write` with this DO's next order at `target`, getting a grant from `grant` first where it has none, or
    *  where the target may have dropped it since, and again where the target answers that the grant is no longer this
@@ -291,6 +293,7 @@ class HolderGrants {
     grant: () => Promise<number>,
     write: (order: Promise<LeaseOrder>) => Promise<T | 'regrant'>,
   ): Promise<T> {
+    this.sweep(Date.now())
     for (let regrants = 0; ; regrants++) {
       const sentAt = Date.now()
       const known = this.grants.get(target)
@@ -314,26 +317,43 @@ class HolderGrants {
     }
   }
 
-  /** A release makes removal prompt while the lease is still live. The first failure is reported. */
-  removeUntilDone(send: () => Promise<unknown>, pausedFor: () => number): Promise<void> {
-    const first = createDeferred<void>()
-    const until = Date.now() + LEASE_TTL_MS
-    void (async () => {
-      for (let wait = REMOVE_RETRY_MIN_MS; ; wait = Math.min(wait * 2, REMOVE_RETRY_MAX_MS)) {
+  /** Reports whether the first removal succeeded. Retries transient failures until the lease can no longer be live. */
+  removeUntilDone(send: (deadline: number) => Promise<unknown>, pausedFor: () => number): Promise<boolean> {
+    const first = createDeferred<boolean>()
+    const expires = Date.now() + LEASE_TTL_MS + CLOUDFLARE_RETRY_WINDOW_MS
+    void remove()
+    return first.promise
+
+    async function remove() {
+      for (let wait = REMOVE_RETRY_MIN_MS; Date.now() < expires; wait = Math.min(wait * 2, REMOVE_RETRY_MAX_MS)) {
         try {
-          await send()
-          return first.resolve()
+          await send(Math.min(Date.now() + LEASE_CALL_DEADLINE_MS, expires))
+          return first.resolve(true)
         } catch (error) {
           if (wait === REMOVE_RETRY_MIN_MS) console.error(error)
-          first.resolve()
+          first.resolve(false)
+          if (!retryRemoval(error)) return
           const delay = Math.max(wait, pausedFor())
-          if (Date.now() + delay >= until) return
+          if (Date.now() + delay >= expires) return
           await new Promise((resolve) => setTimeout(resolve, delay))
-          if (Date.now() >= until) return
         }
       }
-    })()
-    return first.promise
+    }
+  }
+
+  private sweep(now: number): void {
+    if (now < this.sweepAt) return
+    this.sweepAt = now + LEASE_TTL_MS
+    for (const [target, grant] of this.grants) {
+      if (grant.state !== 'pending' && this.expired(target, now)) this.grants.delete(target)
+    }
+    for (const target of this.countedAt.keys()) {
+      if (this.expired(target, now)) this.countedAt.delete(target)
+    }
+  }
+
+  private expired(target: string, now: number): boolean {
+    return now - (this.countedAt.get(target) ?? -Infinity) >= LEASE_TTL_MS
   }
 
   /** A grant asked for now, which every write sent before it is answered waits for too. */
@@ -363,4 +383,10 @@ class HolderGrants {
   counted(target: string, sentAt: number): void {
     if (sentAt > (this.countedAt.get(target) ?? -Infinity)) this.countedAt.set(target, sentAt)
   }
+}
+
+function retryRemoval(error: unknown): boolean {
+  if (isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
+  if (error instanceof CallNotSent) return error.reason !== 'unwanted'
+  return hasProp(error, 'code', 'string') && (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT')
 }

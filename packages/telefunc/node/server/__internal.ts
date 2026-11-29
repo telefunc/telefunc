@@ -47,7 +47,6 @@ export type {
   BroadcastPayload,
   BroadcastRoute,
   PlaneKey,
-  PlaneServer,
   PublishResult,
   SubscriptionDriver,
 } from '../../wire-protocol/backend/driver.js'
@@ -81,7 +80,6 @@ export {
 export type {
   BroadcastDelivery,
   CloudflareExtensionKit,
-  CloudflareExtensionMethods,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
@@ -112,7 +110,6 @@ export type {
   LeaseOrder,
   LeaseRegistered,
   LeaseRemoved,
-  LeaseWritten,
 } from '../../wire-protocol/adapter/cloudflare/leases.js'
 export {
   blobColumn,
@@ -123,9 +120,7 @@ export {
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'
 export type {
   DurableStorage,
-  SqlBinding,
   SqlCursor,
   SqlRow,
   SqlStore,
-  SqlValue,
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'

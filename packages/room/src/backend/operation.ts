@@ -1,14 +1,12 @@
 export { OPERATION_COMMIT_LANE, recordOperation, beforeOperation }
 export type { OperationReads, OperationWrites }
 
-import { hasKey } from '../shared/hasKey.js'
 import type {
   CellCount,
   CellMutation,
   ExpiringCell,
   JoinOperationOptions,
   LaneId,
-  OperationOptions,
   OperationTx,
   RoomOperation,
 } from './contract.js'
@@ -36,8 +34,8 @@ type OperationWrites = {
 
 /** Waits for what `options` names, a join's inbox, then throws if the operation is no longer wanted: an executor that
  *  sends an operation as soon as it is called runs this first. */
-async function beforeOperation(options: OperationOptions | JoinOperationOptions | undefined): Promise<void> {
-  if (options !== undefined && hasKey(options, 'inbox')) await options.inbox.ready
+async function beforeOperation(options?: Partial<JoinOperationOptions>): Promise<void> {
+  if (options?.inbox !== undefined) await options.inbox.ready
   if (options?.wanted?.() === false) throw new Error('A Room operation was not sent: it was no longer wanted')
 }
 

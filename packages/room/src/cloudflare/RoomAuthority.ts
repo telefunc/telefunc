@@ -22,8 +22,10 @@ import type {
   ExpiringCellsRead,
   DirectoryEntry,
 } from '../backend/contract.js'
+import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
+  type BroadcastDelivery,
   type Links,
   getOrCreate,
   grantHolder,
@@ -34,6 +36,7 @@ import {
   renewLease,
   sweepLeases,
   type CloudflareExtensionKit,
+  type CloudflareRegions,
   type DurableStorage,
   type SqlStore,
   type LeaseOrder,
@@ -52,15 +55,14 @@ import {
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
 import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
-import { ROOM_TOMBSTONE_TTL_MS } from '../server/constants.js'
+import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/config.js'
 import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
-import { Fanout } from './Fanout.js'
 import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   advanceOrder,
   writeOrder,
@@ -196,12 +198,13 @@ type BinaryReads = {
 /** Room's part of a Durable Object that is a room's authority, fanning out through Broadcast's `regions`. Its tables are
  *  created on first use. */
 class RoomAuthority {
-  private readonly ctx: { storage: DurableStorage }
-  private readonly fanout: Fanout
+  private readonly ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void }
+  private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
   private readonly links: Links
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
+  private directoryUnavailable = false
   /** The alarm as this run set it, or undefined until it sets one: the first schedule of a run sets it, whatever an
    *  earlier run had set. */
   private alarmAt: number | null | undefined = undefined
@@ -213,10 +216,10 @@ class RoomAuthority {
   private binaryReads: BinaryReads | undefined
   private readonly binaryOrders = new Map<string, Map<string, BinaryOrder>>()
 
-  constructor(ctx: { storage: DurableStorage }, { regions, links }: CloudflareExtensionKit) {
+  constructor(ctx: RoomAuthority['ctx'], { regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
     this.links = links
-    this.fanout = new Fanout({ regions })
+    this.regions = regions
   }
 
   async readHead(): Promise<RoomHead | null> {
@@ -244,7 +247,7 @@ class RoomAuthority {
   }
 
   async readCells(inc: string, sel: CellSelector): Promise<CellsRead> {
-    return readCells(this.sql(), inc, sel, Date.now())
+    return readCells(this.sql(), inc, cellSelection(sel), Date.now())
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
@@ -459,7 +462,7 @@ class RoomAuthority {
   private resumeHandoffs(again = false): void {
     if (this.resumed && !again) return
     this.resumed = true
-    for (const handoff of listHandoffs(this.sql())) this.handOn(handoff)
+    for (const handoff of listHandoffs(this.sql())) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** Hands a stored commit on to the session DOs subscribed to its lane now, once per run of the object; its row goes
@@ -471,7 +474,7 @@ class RoomAuthority {
     if (handing !== undefined) return handing
     const { inc, laneKey, seq, timestamp, payload } = handoff
     const routes = liveLeases(this.sql(), [routeScope(inc, laneKey)], Date.now(), routeHolder)
-    const delivery = this.fanout.send(inc, [laneKey], routes, payload, { seq, timestamp }, true)
+    const delivery = this.forward(inc, [laneKey], routes, payload, { seq, timestamp }, true)
     const handed = this.settleHandOn(handoff, delivery)
     this.handingOn.set(key, handed)
     return handed
@@ -481,11 +484,14 @@ class RoomAuthority {
    *  lost, if it was, in the same transaction. */
   private async settleHandOn(handoff: Handoff, delivery: Promise<void>): Promise<string | null> {
     const lost = await lostReason(delivery)
-    this.transaction((sql) => {
-      deleteHandoff(sql, handoff)
-      if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
-    })
-    this.handingOn.delete(handoffKey(handoff))
+    try {
+      this.transaction((sql) => {
+        deleteHandoff(sql, handoff)
+        if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
+      })
+    } finally {
+      this.handingOn.delete(handoffKey(handoff))
+    }
     await this.scheduleMaintenanceIfNeeded()
     return lost
   }
@@ -501,11 +507,11 @@ class RoomAuthority {
   ): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const delivery = this.fanout.send(inc, laneKeys, routes, payload, mark, owed, slot)
+    const delivery = this.forward(inc, laneKeys, routes, payload, mark, owed, slot)
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // No committer awaits a data or binary frame's handoff, so a lost one is reported here.
-      void reportIfLost(delivery, roomId, lane)
+      this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
     }
     const lost =
@@ -514,6 +520,26 @@ class RoomAuthority {
         : await lostReason(delivery)
     if (lost !== null) receipt.lost = lost
     return receipt
+  }
+
+  /** Hands a frame committed on `laneKeys` to the session DO of every route, once per session DO however many of the
+   *  lanes it subscribes to; the returned delivery resolves once each took it, and rejects once one failed to take
+   *  it, or, where `owed`, had no receiver for it. The incarnation picks one coordinator per bucket, preserving
+   *  commit order at each session DO. */
+  private forward(
+    inc: string,
+    laneKeys: readonly string[],
+    routes: { holder: string; bucket: string }[],
+    payload: Uint8Array,
+    info: OrderingInfo,
+    owed: boolean,
+    slot?: string,
+  ): Promise<void> {
+    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
+    const delivery: BroadcastDelivery = { routes: routed, payload, info, slot }
+    if (owed) delivery.owed = true
+    return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, members.values())
   }
 
   async readLaneOrder(inc: string, lane: LaneId): Promise<OrderingInfo | null> {
@@ -526,7 +552,7 @@ class RoomAuthority {
   }
 
   async listRetained(inc: string, of?: RetainedOf): Promise<LaneId[]> {
-    return listRetained(this.sql(), inc, of)
+    return listRetained(this.sql(), inc, of === undefined ? undefined : retainedSelection(of))
   }
 
   /** A grant for a session DO's writes of routes here (`leases.ts` of core). */
@@ -589,7 +615,7 @@ class RoomAuthority {
     })
     await this.scheduleMaintenanceIfNeeded()
     // The listing is stored: what the directory shows of it follows, here or from the alarm.
-    await this.showInDirectory().catch(() => {})
+    await this.showInDirectory()
   }
 
   async directoryGet(): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
@@ -601,11 +627,11 @@ class RoomAuthority {
     this.alarmAt = null
     try {
       this.resumeHandoffs(true)
-      const now = Date.now()
-      this.finishStoppedClose(now)
-      this.runSweep(now)
+      this.finishStoppedClose(Date.now())
+      await Promise.allSettled(this.handingOn.values())
+      this.runSweep(Date.now())
       await this.scheduleMaintenanceIfNeeded()
-      await this.showInDirectory().catch(() => {})
+      await this.showInDirectory()
     } finally {
       await this.scheduleMaintenanceIfNeeded()
     }
@@ -658,7 +684,7 @@ class RoomAuthority {
   }
 
   /** The listing's unsent version to its region's directory, and each newer one that comes meanwhile; one whose call
-   *  fails is due again a retry from now, and rejects this. */
+   *  fails is due again a retry from now. */
   private showInDirectory(): Promise<void> {
     this.showing ??= this.sendListing().finally(() => {
       this.showing = null
@@ -676,10 +702,14 @@ class RoomAuthority {
           { deadline: Date.now() + LEASE_CALL_DEADLINE_MS },
         )
       } catch (error) {
+        if (!this.directoryUnavailable)
+          console.error(new Error(`Could not sync Room directory for '${roomId}'`, { cause: error }))
+        this.directoryUnavailable = true
         this.transaction((sql) => resendListing(sql, version, Date.now() + ROOM_MAINTENANCE_RETRY_MS))
         await this.scheduleMaintenanceIfNeeded()
-        throw error
+        return
       }
+      this.directoryUnavailable = false
       this.transaction((sql) => resendListing(sql, version, null))
       await this.scheduleMaintenanceIfNeeded()
     }
@@ -781,7 +811,7 @@ function applyOperation<Value>(
   assert(exchanged.kind === 'committed') // nothing expected, in an incarnation found open
   for (const member of writes.members) {
     dropLaneOrderRows(sql, inc, member)
-    for (const lane of listRetained(sql, inc, { member })) deleteRetained(sql, inc, lane)
+    for (const lane of listRetained(sql, inc, { kind: 'binary-all', member })) deleteRetained(sql, inc, lane)
     if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
   }
   for (const cell of writes.expiring) writeExpiringCell(sql, inc, cell, now)

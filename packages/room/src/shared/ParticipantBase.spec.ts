@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { pageRoom } from '../test/pageRoom.js'
 import { Room } from '../index.js'
 import { ClientParticipant } from '../client/ClientParticipant.js'
@@ -22,6 +22,26 @@ async function joinedIn(members: Record<string, number>) {
 async function joinedAmong(members: Record<string, number>): Promise<ClientParticipant> {
   return (await joinedIn(members)).me
 }
+
+it("releases and reattaches the participant's sole room change observation", async () => {
+  const room = await Room.create('participant-change-observation')
+  onTestFinished(() => Room.close(room.id))
+  const me = await room.join()
+  assert(ServerLocalParticipant.isServerLocalParticipant(me))
+  const baseline = me.room.state.listenerCount
+  const controller = new AbortController()
+  const off = me.onChange(() => {})
+  me.onChange(() => {}, { signal: controller.signal })
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  off()
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  controller.abort()
+  expect(me.room.state.listenerCount).toBe(baseline)
+  const next = me.onChange(() => {})
+  expect(me.room.state.listenerCount).toBe(baseline + 1)
+  next()
+  expect(me.room.state.listenerCount).toBe(baseline)
+})
 
 describe("a participant's demand", () => {
   it('keeps the tracks it showed when another track came and went between two reads', async () => {
@@ -96,8 +116,8 @@ describe("a participant's demand, as its room shows its watchers", () => {
   /** Another process's page receives `track` of `member` for `by`, or for nobody it names, or stops. */
   function report(incoming: RoomDemand, member: string, track: string, by: string | undefined, on: boolean) {
     const instance = `other-${by ?? 'anonymous'}`
-    incoming.take(instance, { member, track }, on)
-    incoming.take(instance, { member, track, by, page: instance }, on)
+    incoming.take(instance, { kind: 'pair', member, track }, on)
+    incoming.take(instance, { kind: 'who', member, track, by, page: instance }, on)
   }
 
   it('shows a watcher changed in the same task to a read and to its listener, which hears it once', async () => {

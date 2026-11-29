@@ -96,8 +96,8 @@ type RoomMetaEntry = [key: string, value: unknown, placeSeq: number, placeIndex:
 
 /** The room meta at `seq`, whole, or as the write at `seq` changed it: a key it removed as `[key]`. */
 type RoomMetaUpdate =
-  | { __r: 'update'; seq: number; meta: RoomMetaEntry[] }
-  | { __r: 'update'; seq: number; changes: (RoomMetaEntry | [key: string])[] }
+  | { __r: 'update'; seq: number; meta: RoomMetaEntry[]; changes?: never }
+  | { __r: 'update'; seq: number; changes: (RoomMetaEntry | [key: string])[]; meta?: never }
 
 /** A `LeaveCause` on the wire: no `cause` means the member left on its own. */
 type WireLeaveCause = { cause?: 'removed' | 'disconnected' | 'closed' | 'unknown'; reason?: unknown }
@@ -152,9 +152,9 @@ type UnstampedDm = { fromMeta?: null } & { [K in Exclude<keyof SenderStamp, 'fro
 /** A member's meta and connection at `seq`, whole, or as the write at `seq` changed them: a merge, with a key it
  *  removed as `undefined`, or the connection of the page holding the member. */
 type MemberMetaUpdate =
-  | { seq: number; meta: ParticipantMeta; disconnected?: true }
-  | { seq: number; attrs: ParticipantMeta }
-  | { seq: number; connected: boolean }
+  | { seq: number; meta: ParticipantMeta; disconnected?: true; attrs?: never; connected?: never }
+  | { seq: number; attrs: ParticipantMeta; meta?: never; connected?: never }
+  | { seq: number; connected: boolean; meta?: never; attrs?: never }
 type WholeMemberUpdate = Extract<MemberMetaUpdate, { meta: ParticipantMeta }>
 
 /** A safe Room failure: an Abort's value, or a caller-facing message tagged with the error it rejects as, a

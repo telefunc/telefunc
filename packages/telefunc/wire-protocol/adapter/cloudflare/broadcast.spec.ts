@@ -23,6 +23,7 @@ import type {
   ForwardLoss,
 } from './broadcastRpc.js'
 import { integerColumn } from './sqlStorage.js'
+import { LEASE_TTL_MS } from './leases.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
@@ -812,6 +813,28 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         const release = sessions.first.broadcast.subscribeLocal(route, { deliver() {} })
         release()
         await expect(forward([route], [first], true)).resolves.toBeUndefined()
+      })
+
+      it('forgets an unconfirmed release when its lease expires', async () => {
+        vi.useFakeTimers()
+        const { sessions } = worker()
+        const member = sessions.first.broadcast
+        member.subscribeLocal(route, { deliver() {} })()
+        const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+        await vi.advanceTimersByTimeAsync(LEASE_TTL_MS - 1)
+        expect(member.deliver(delivery)).toBe(0)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(member.deliver(delivery)).toBe(1)
+      })
+
+      it('forgets confirmed releases after a thousand local subscriptions', async () => {
+        const { sessions } = worker()
+        const member = sessions.first.broadcast
+        const routes = Array.from({ length: 1_000 }, (_, index) => ({ key: String(index), kind: 'text' as const }))
+        const removal = Promise.resolve(true)
+        for (const route of routes) member.subscribeLocal(route, { deliver() {} })(removal)
+        await removal
+        expect(member.deliver({ routes, payload: 'frame', owed: true, info: { seq: 1, timestamp: 0 } })).toBe(1_000)
       })
 
       it('that is a publish, owed no receiver, resolves where a Durable Object has none', async () => {

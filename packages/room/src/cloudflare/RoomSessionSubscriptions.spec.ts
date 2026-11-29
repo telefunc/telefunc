@@ -77,11 +77,12 @@ function setup(
       }
     },
   }
+  const stopDeliveries = vi.fn<(removal?: Promise<boolean>) => void>()
   const member: CloudflareMember = {
     links: testLinks(namespace),
     bucket: 'weur',
     hostKey: 'host',
-    subscribeLocal: () => () => {},
+    subscribeLocal: () => stopDeliveries,
   }
   const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
   const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
@@ -108,6 +109,7 @@ function setup(
   }
   return {
     attempt,
+    stopDeliveries,
     calls,
     grants,
     carried,
@@ -143,6 +145,21 @@ afterEach(() => {
 })
 
 describe('a Cloudflare Room lane', () => {
+  it.each([
+    [{ kind: 'control' }, undefined],
+    [{ kind: 'inbox', member: 'receiver' }, undefined],
+    [{ kind: 'semantic' }, true],
+  ] as const)(
+    'treats confirmed removal of %j according to whether the lane owes a handoff',
+    async (lane, confirmation) => {
+      const { attempt, stopDeliveries } = setup({ register: ['registered'], renew: [] }, lane)
+      await vi.advanceTimersByTimeAsync(0)
+      await attempt.unsubscribe()
+      expect(stopDeliveries).toHaveBeenCalledOnce()
+      expect(await stopDeliveries.mock.calls[0]?.[0]).toBe(confirmation)
+    },
+  )
+
   it('whose renewal the room never answers is lost once the renewal is given up, before its 90 s lease could have lapsed, and registers its route again', async () => {
     const { calls, states } = setup({ register: ['registered', 'registered'], renew: [new Promise<never>(() => {})] })
     await vi.advanceTimersByTimeAsync(0)

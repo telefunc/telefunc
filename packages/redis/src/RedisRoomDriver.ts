@@ -101,7 +101,7 @@ class RedisRoomDriver implements RoomDriver {
   }
 
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
-    return this.connection.run(REDIS_COMMANDS.readCells, { roomId, inc, sel })
+    return this.connection.run(REDIS_COMMANDS.readCells, { roomId, inc, sel: this.kit.cellSelection(sel) })
   }
 
   async *readCellPages(
@@ -448,10 +448,11 @@ class RedisRoomDriver implements RoomDriver {
   async listRetained(roomId: string, inc: string, of?: RetainedOf): Promise<LaneId[]> {
     let index = retainedLanesKey(this.connection.prefix, roomId, inc)
     if (of !== undefined) {
+      const selection = this.kit.retainedSelection(of)
       index =
-        'member' in of
-          ? retainedOfKey(this.connection.prefix, roomId, inc, of.member)
-          : retainedOfTrackKey(this.connection.prefix, roomId, inc, of.track)
+        selection.kind === 'binary-all'
+          ? retainedOfKey(this.connection.prefix, roomId, inc, selection.member)
+          : retainedOfTrackKey(this.connection.prefix, roomId, inc, selection.track)
     }
     return (await this.connection.send(RAW_COMMANDS.smembers, index)).map((laneKey) => this.kit.decodeLaneKey(laneKey))
   }

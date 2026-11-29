@@ -1,9 +1,14 @@
 export { RoomState }
-export type { Adder, MessageListener, RoomStateOwner, TrackListenerOptions, WantChange }
+export type { Adder, DeliveryInfo, RoomStateOwner, TrackListenerOptions, WantChange }
 
-import { hasKey } from './hasKey.js'
 import { assert, assertUsage } from '../utils/assert.js'
-import { invokeChannelListener, type ChannelPublishInfo, getOrCreate, Listeners } from 'telefunc/__internal'
+import {
+  invokeChannelListener,
+  type ChannelPublishInfo,
+  getOrCreate,
+  Listeners,
+  type QueueMemory,
+} from 'telefunc/__internal'
 import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import {
   EVERY_MEMBER,
@@ -26,15 +31,17 @@ import type { MemberWants, RoomDataEvent } from './protocol.js'
 import type { BinaryFrameInfo, LeaveCause } from '../types.js'
 
 type TrackListenerOptions = ListenerOptions & { track?: string }
+type TrackInfo = ChannelPublishInfo & BinaryFrameInfo & { kind: 'track' }
+type DeliveryInfo = (ChannelPublishInfo & { kind?: never }) | TrackInfo
 /** A `subscribe()` listener as the state calls it: a listener on a track gets the frame's fields in `info` too. */
-type MessageListener<From extends unknown[]> = (data: unknown, info: ChannelPublishInfo, ...from: From) => unknown
+type MessageListener<From extends ResolvedSender | null> = (data: unknown, info: DeliveryInfo, from: From) => unknown
 /** A track listener's filter: one track, or `EVERY_TRACK`. */
 type TrackFilter = TrackKey | EveryTrack
 /** A track listener list's filters as counts: every-track listeners, and listeners per lane track. */
 type TrackCounts = { all: number; named: Map<TrackKey, number> }
 type CountedTrack = { counts: TrackCounts; track: TrackFilter }
 /** A track listener's call with what a frame carries, its info and its sender. */
-type TrackCallback<Data> = (data: Data, info: ChannelPublishInfo & BinaryFrameInfo, from: ResolvedSender) => unknown
+type TrackCallback<Data> = (data: Data, info: TrackInfo, from: ResolvedSender) => unknown
 /** A listener on tracks: `subscribeBinary()`'s gets their binary frames, `subscribe({ track })`'s their messages. */
 type TrackListener = { track: TrackFilter } & (
   | { text: false; cb: TrackCallback<Uint8Array> }
@@ -47,7 +54,7 @@ type Adder = 'app' | 'field'
 
 /** The listeners on one member, each list made when its first listener is added: most members never get one. */
 type MemberListeners = {
-  data: Listeners<(data: unknown, info: ChannelPublishInfo, from: ResolvedSender) => unknown> | null
+  data: Listeners<MessageListener<ResolvedSender>> | null
   tracks: { listeners: Listeners<TrackListener>; counts: TrackCounts } | null
   change: Listeners<() => void> | null
   disconnect: Listeners<() => void> | null
@@ -83,6 +90,7 @@ type WantChange =
 
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
+  messageMemory?(): QueueMemory
   /** What its listeners want crossed: the side (de)activates its event source (adapter subscription, wire
    *  subscription). */
   onWantChanged(change: WantChange): void
@@ -107,9 +115,7 @@ class RoomState {
   private readonly reportError: (error: unknown) => void
 
   /** A listener on the room's messages; `from` is `null` for the server's. */
-  private readonly roomDataListeners: Listeners<
-    (data: unknown, info: ChannelPublishInfo, from: ResolvedSender | null) => unknown
-  > = new Listeners()
+  private readonly roomDataListeners = new Listeners<MessageListener<ResolvedSender | null>>()
 
   private readonly roomTrackListeners: Listeners<TrackListener> = new Listeners()
 
@@ -190,9 +196,13 @@ class RoomState {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
 
+  messageMemory(): QueueMemory | undefined {
+    return this.owner.messageMemory?.()
+  }
+
   // Each registration returns its unlisten function, and counts its listener as `adder`'s.
   subscribe(
-    cb: MessageListener<[ResolvedSender | null]>,
+    cb: MessageListener<ResolvedSender | null>,
     opts: TrackListenerOptions | undefined,
     adder: Adder,
   ): () => void {
@@ -200,11 +210,7 @@ class RoomState {
     return this.registerRoomTrack(textListener(cb, opts.track), opts, adder)
   }
 
-  subscribeBinary(
-    cb: (data: Uint8Array, info: ChannelPublishInfo & BinaryFrameInfo, from: ResolvedSender) => unknown,
-    opts: TrackListenerOptions | undefined,
-    adder: Adder,
-  ): () => void {
+  subscribeBinary(cb: TrackCallback<Uint8Array>, opts: TrackListenerOptions | undefined, adder: Adder): () => void {
     return this.registerRoomTrack(binaryListener(cb, opts), opts, adder)
   }
 
@@ -237,7 +243,7 @@ class RoomState {
   // A member's own listeners: one added after the member left is never held, as its listeners went at its leave.
   subscribeMember(
     entry: MemberEntry,
-    cb: MessageListener<[ResolvedSender]>,
+    cb: MessageListener<ResolvedSender>,
     opts: TrackListenerOptions | undefined,
     adder: Adder,
   ): () => void {
@@ -251,7 +257,7 @@ class RoomState {
 
   subscribeMemberBinary(
     entry: MemberEntry,
-    cb: (data: Uint8Array, info: ChannelPublishInfo & BinaryFrameInfo, from: ResolvedSender) => unknown,
+    cb: TrackCallback<Uint8Array>,
     opts: TrackListenerOptions | undefined,
     adder: Adder,
   ): () => void {
@@ -345,7 +351,7 @@ class RoomState {
   applyData(event: RoomDataEvent, info: ChannelPublishInfo): void {
     const from = event.from === '' ? null : this.model.resolveSender(event)
     this.fireAll(this.roomDataListeners, event.data, info, from)
-    if (from === null || !hasKey(from, 'entry')) return
+    if (from === null || from.kind !== 'member') return
     const dataListeners = this.memberListeners.get(from.entry)?.data
     if (dataListeners) this.fireAll(dataListeners, event.data, info, from)
   }
@@ -353,7 +359,8 @@ class RoomState {
   /** A frame names only its sender's id: one from a member not yet known surfaces as `{ id, meta: {} }`. */
   applyBinary(frame: BinaryFrame, info: ChannelPublishInfo): void {
     const { track, meta } = frame
-    const frameInfo: ChannelPublishInfo & BinaryFrameInfo = {
+    const frameInfo: TrackInfo = {
+      kind: 'track',
       key: info.key,
       seq: info.seq,
       timestamp: info.timestamp,
@@ -361,7 +368,9 @@ class RoomState {
       meta,
     }
     const entry = this.model.entry(frame.from)
-    const from: ResolvedSender = entry ? { entry } : { sender: senderSnapshot(frame.from, {}, null) }
+    const from: ResolvedSender = entry
+      ? { kind: 'member', entry }
+      : { kind: 'snapshot', sender: senderSnapshot(frame.from, {}, null) }
     for (const { listener } of this.roomTrackListeners.list()) {
       if (listener && hearsFrame(listener, frame)) this.fireTrack(listener, frame, frameInfo, from)
     }
@@ -374,12 +383,7 @@ class RoomState {
 
   /** `frame` to a listener that hears it: its message, or bytes of the listener's own, which it may write into or
    *  transfer. */
-  private fireTrack(
-    listener: TrackListener,
-    frame: BinaryFrame,
-    info: ChannelPublishInfo & BinaryFrameInfo,
-    from: ResolvedSender,
-  ): void {
+  private fireTrack(listener: TrackListener, frame: BinaryFrame, info: TrackInfo, from: ResolvedSender): void {
     if (listener.text) invokeChannelListener(listener.cb, [decodeFrameMessage(frame), info, from], this.reportError)
     else invokeChannelListener(listener.cb, [new Uint8Array(frame.payload), info, from], this.reportError)
   }

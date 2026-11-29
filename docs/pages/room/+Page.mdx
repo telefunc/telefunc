@@ -19,14 +19,14 @@ npm install @telefunc/room
 
 Return a room from a telefunction:
 
-```js
-// Lobby.telefunc.js
+```ts
+// Lobby.telefunc.ts
 // Environment: server
 
-import { Room } from '@telefunc/room'
+import { Room, type RoomMeta, type ParticipantMeta } from '@telefunc/room'
 
 export async function onGetLobby() {
-  const room = await Room.getOrCreate('lobby')
+  const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, { text: string }>('lobby')
   Room.guard(room, { anyoneCanJoin: true })
   return room
 }
@@ -102,7 +102,7 @@ room.onJoin(follow)
 await me.publish({ text: 'hello' })
 ```
 
-> Join with `selfDelivery: false` to skip your own publishes. To read messages in a loop, use `for await (const { type, data, info } of room.messages())`.
+> Join with `selfDelivery: false` to skip your own publishes. To read default-track messages and binary frames in a loop, use `for await (const { type, data, info } of room.messages())`.
 
 Use a named track for updates with their own audience. Where only the latest value matters, set `lossy: true`:
 
@@ -170,14 +170,14 @@ if (other) console.log(await me.send(other, { move: 'e4' }, { ack: true }))
 
 Publish to an existing room from a telefunction.
 
-```js
-// Announcements.telefunc.js
+```ts
+// Announcements.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onAnnounceWinner(userId) {
+export async function onAnnounceWinner(userId: string) {
   if (!getContext().user?.isModerator) throw Abort()
   await Room.publish('lobby', { text: 'The match is over.' })
   await Room.send('lobby', { identity: userId }, { text: 'You won!' })
@@ -190,14 +190,14 @@ The client receives these through `room.subscribe()` and `me.listen()` respectiv
 
 Check who can see the room in the telefunction that returns it. Add hooks to the returned room handle with `Room.guard()`. To set a trusted `identity`, join on the server and return both the room and the participant:
 
-```js
-// Chat.telefunc.js
+```ts
+// Chat.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onJoinChat(roomId) {
+export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!(await canRead(user, roomId))) throw Abort()
   const room = await Room.getOrCreate(roomId)
@@ -220,14 +220,14 @@ To let the browser call `room.join()`, set `anyoneCanJoin: true` or add an `onBe
 
 ## Remove a participant
 
-```js
-// Moderation.telefunc.js
+```ts
+// Moderation.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onRemove(roomId, participantId) {
+export async function onRemove(roomId: string, participantId: string) {
   if (!getContext().user.isModerator) throw Abort()
   await Room.removeParticipant(roomId, { id: participantId, reason: 'be nice' })
 }
@@ -256,8 +256,8 @@ Pass `{ identity, reason }` to remove all of a user's participants. Their `me.on
 
 Join with `hidden: true` to send and receive messages without appearing in the participant list:
 
-```js
-// Match.telefunc.js
+```ts
+// Match.telefunc.ts
 // Environment: server
 
 import { Abort } from 'telefunc'
@@ -274,7 +274,7 @@ export async function onStartMatch() {
   return room.id
 }
 
-export async function onJoinMatch(matchId) {
+export async function onJoinMatch(matchId: string) {
   const room = await Room.get(matchId)
   const [host] = room.getParticipants({ hidden: true })
   if (!host) throw Abort()
@@ -336,17 +336,19 @@ The room keeps its last retained room-wide message and each participant's last r
 
 Save each message in `onBeforePublish()`, then load the history after subscribing:
 
-```js
-// Chat.telefunc.js
+```ts
+// Chat.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type RoomMeta, type ParticipantMeta } from '@telefunc/room'
 
-export async function onJoinChat(roomId) {
+type ChatMessage = { id: string; text: string }
+
+export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!(await canRead(user, roomId))) throw Abort()
-  const room = await Room.getOrCreate(roomId)
+  const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId)
   Room.guard(room, {
     onBeforePublish: async (from, message) => {
       await db.messages.insert({ ...message, roomId, authorId: from.identity })
@@ -356,7 +358,7 @@ export async function onJoinChat(roomId) {
   return { room, me }
 }
 
-export async function onLoadHistory(roomId) {
+export async function onLoadHistory(roomId: string) {
   if (!(await canRead(getContext().user, roomId))) throw Abort()
   return await db.messages.latest(roomId, 50) // oldest first
 }
@@ -403,13 +405,17 @@ Use `room.onLeave()` to update the participant list or `me.onLeave()` to respond
 
 ## Close a room
 
-```js
-// Lobby.telefunc.js
+```ts
+// Lobby.telefunc.ts
 // Environment: server
 
+import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-await Room.close('lobby')
+export async function onCloseLobby() {
+  if (!getContext().user?.isModerator) throw Abort()
+  await Room.close('lobby')
+}
 ```
 
 Use `room.onClose()` to clean up. A room also closes automatically after all participants leave and no page has it open. Set the timeouts in <Link href="/room-config" />.
@@ -439,11 +445,11 @@ Server-side.
 | `Room.removeParticipant(id, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
 | `Room.close(id)` | Close a room. |
 
-`options` is `{ meta? }`, and the timeouts of <Link href="/room-config" />.
+Pass `meta` and the timeouts from <Link href="/room-config" /> in the room options.
 
-`Room.send()` resolves to `{ seq, timestamp }`, or with `{ identity }` to a list of receipts, one per participant reached.
+When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> With `tail: true`, the room also holds the messages published after the call for the client's first `subscribe()`: at most the last 256 of them and 1 Mi UTF-16 code units, for 60 seconds.
+> With `tail: true`, the room also holds the messages published after the call for the client's first `subscribe()`: up to 256 messages and about 2 MiB of text, for 60 seconds.
 
 ### `room`
 
@@ -458,7 +464,7 @@ Server-side.
 | `onJoin(cb)` / `onLeave(cb)` | Someone joined / left. |
 | `subscribe(cb, { track? }?)` | Receive messages sent without a track or on the selected track. |
 | `subscribeBinary(cb, { track? }?)` | Receive `Uint8Array` frames from all tracks or the selected track. |
-| `messages({ signal? }?)` | Everyone's messages and binary frames, to read with `for await`: each `{ type, data, info }`. |
+| `messages({ signal? }?)` | Read default-track messages and all binary frames with `for await`. Each item has `{ type, data, info }`. |
 | `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
 | `onClose(cb)` | Call `cb(cause)` when the room closes or the page's view ends. |
 
@@ -511,7 +517,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ### `RoomError`
 
-Catch `RoomError` from `@telefunc/room` or `@telefunc/room/client` and branch on its `code`:
+Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the server or `@telefunc/room/client` in the browser.
 
 | `code` | Why |
 |---|---|

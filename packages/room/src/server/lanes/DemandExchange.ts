@@ -106,9 +106,9 @@ class DemandExchange implements DemandReportOwner {
   }
 
   private async tellAll(): Promise<void> {
-    this.gossip.push({ again: true })
+    this.gossip.push({ kind: 'again', again: true })
     const slice = new Slice()
     for (const _ of this.outgoingDemand.all()) if (slice.over) await slice.next()
-    this.gossip.push({ again: false })
+    this.gossip.push({ kind: 'again', again: false })
   }
 }

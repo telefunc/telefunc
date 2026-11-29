@@ -26,6 +26,14 @@
   "exports": {
     "./package.json": "./package.json",
     ".": {
+      "worker": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "browser": {
+        "types": "./dist/client.d.ts",
+        "default": "./dist/client.js"
+      },
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },

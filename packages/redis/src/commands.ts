@@ -13,7 +13,7 @@ import type { BroadcastPayload, BroadcastRoute } from 'telefunc/__internal'
 import { ChannelOverflowError, isObject, publishedData } from 'telefunc/__internal'
 import type {
   CellCounter,
-  CellSelector,
+  CellSelection,
   CellsBeside,
   CellsExchange,
   CellsExchangeResult,
@@ -1381,7 +1381,7 @@ const REDIS_COMMANDS = {
       return {
         keys: broadcastPublishKeys(prefix, route),
         // ioredis sends a string as UTF-8.
-        argv: [typeof payload === 'string' ? payload : toBuffer(payload), route.kind, drawCommitId()],
+        argv: [typeof payload === 'string' ? payload : toBuffer(payload), route.kind, toBuffer(drawCommitId())],
       }
     },
     parse: (reply) => {
@@ -1445,7 +1445,7 @@ const REDIS_COMMANDS = {
     lua: READ_CELLS_LUA,
     numberOfKeys: 5,
     binaryReply: true,
-    invoke: (prefix, { roomId, inc, sel }: RoomInc & { sel: CellSelector }) => ({
+    invoke: (prefix, { roomId, inc, sel }: RoomInc & { sel: CellSelection }) => ({
       keys: [
         headKey(prefix, roomId),
         cellIndexKey(prefix, roomId, inc),
@@ -1453,7 +1453,7 @@ const REDIS_COMMANDS = {
         cellVersionsKey(prefix, roomId, inc),
         cellLapsesKey(prefix, roomId, inc),
       ],
-      argv: [inc, ...besideArgv(sel.beside), ...('keys' in sel ? ['keys', ...sel.keys] : ['prefix', sel.prefix])],
+      argv: [inc, ...besideArgv(sel.beside), ...(sel.kind === 'keys' ? ['keys', ...sel.keys] : ['prefix', sel.prefix])],
     }),
     parse: (reply): CellsRead => {
       const [tag, now, ...found] = cellsReply(reply)
@@ -2041,7 +2041,7 @@ function commitInvocation(prefix: string, input: CommitInput): { keys: string[];
   argv[COMMIT_ARGS.requiredOf] = of
   argv[COMMIT_ARGS.requiredReference] = reference
   argv[COMMIT_ARGS.requiredTarget] = target
-  argv[COMMIT_ARGS.id] = drawCommitId()
+  argv[COMMIT_ARGS.id] = toBuffer(drawCommitId())
   for (const key of required) argv.push(key)
   return { keys, argv }
 }

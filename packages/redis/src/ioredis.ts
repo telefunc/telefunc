@@ -26,12 +26,12 @@ export {
 }
 export type { RedisClient, SubscriberSocket, StoreScript, FormerMaster }
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { Writable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
 import { hasFlag } from '@ioredis/commands'
 import { Cluster, Command, Redis } from 'ioredis'
-import { isObject } from 'telefunc/__internal'
+import { isObject, utf8ByteLength } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { getGlobalObject } from './getGlobalObject.js'
 
@@ -44,12 +44,13 @@ function rawWrites(name: string): boolean {
 }
 
 /** A script as the backend sends it: its source and its SHA1, by which a socket that ran it once runs it again. */
-type StoreScript = { lua: string; sha: string }
+type StoreScript = { kind: 'script'; lua: string; sha: string }
+type StoreCommand = { kind: 'raw'; name: string } | StoreScript
 
 function scriptOf(lua: string): StoreScript {
   let script = scripts.get(lua)
   if (script === undefined) {
-    script = { lua, sha: createHash('sha1').update(lua).digest('hex') }
+    script = { kind: 'script', lua, sha: createHash('sha1').update(lua).digest('hex') }
     scripts.set(lua, script)
   }
   return script
@@ -68,9 +69,9 @@ class StoreRequest extends Command {
   /** The socket it was last written to. */
   private socket: object | undefined
 
-  constructor(sent: { command: string } | { script: StoreScript }, args: (string | Buffer)[], bytes: boolean) {
-    const script = 'script' in sent ? sent.script : undefined
-    const name = 'command' in sent ? sent.command : 'evalsha'
+  constructor(sent: StoreCommand, args: (string | Buffer)[], bytes: boolean) {
+    const script = sent.kind === 'script' ? sent : undefined
+    const name = sent.kind === 'raw' ? sent.name : 'evalsha'
     super(name, script === undefined ? args : [script.sha, ...args], { replyEncoding: bytes ? null : 'utf8' })
     this.script = script
   }
@@ -114,9 +115,9 @@ class StoreRequest extends Command {
 /** The length in bytes of the RESP frame of a command `name` with `args`, as ioredis writes it: each argument is
  *  `$<length>\r\n<argument>\r\n`. */
 function frameBytes(name: string, args: readonly unknown[]): number {
-  let bytes = Buffer.byteLength(frameHead(name, args))
+  let bytes = utf8ByteLength(frameHead(name, args))
   for (const arg of args) {
-    const length = Buffer.byteLength(argument(arg))
+    const length = argumentBytes(argument(arg))
     bytes += String(length).length + length + 5
   }
   return bytes
@@ -125,17 +126,21 @@ function frameBytes(name: string, args: readonly unknown[]): number {
 /** The RESP frame of a command `name` with `args`, as the pieces ioredis joins. */
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
   const pieces: (string | Buffer)[] = [frameHead(name, args)]
-  for (const arg of args) pieces.push(`$${Buffer.byteLength(argument(arg))}\r\n`, argument(arg), '\r\n')
+  for (const arg of args) pieces.push(`$${argumentBytes(argument(arg))}\r\n`, argument(arg), '\r\n')
   return pieces
 }
 
 const frameHead = (name: string, args: readonly unknown[]) =>
-  `*${args.length + 1}\r\n$${Buffer.byteLength(name)}\r\n${name}\r\n`
+  `*${args.length + 1}\r\n$${utf8ByteLength(name)}\r\n${name}\r\n`
 
 /** An argument as ioredis keeps it once it made the command: a string or bytes. */
 function argument(arg: unknown): string | Buffer {
   assert(typeof arg === 'string' || Buffer.isBuffer(arg))
   return arg
+}
+
+function argumentBytes(arg: string | Buffer): number {
+  return typeof arg === 'string' ? utf8ByteLength(arg) : arg.byteLength
 }
 
 /** The frame's pieces as slices of at most `SLICE_BYTES`: a piece longer than a slice is cut into views of itself. */
@@ -476,7 +481,7 @@ async function createSubscriberSocket(redis: RedisClient): Promise<SubscriberSoc
     source = redis
   }
   return source.duplicate({
-    connectionName: `telefunc-subscriber-${randomUUID()}`,
+    connectionName: `telefunc-subscriber-${crypto.randomUUID()}`,
     autoResubscribe: false,
     lazyConnect: true,
     retryStrategy: () => null,

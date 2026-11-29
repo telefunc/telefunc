@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
 import {
+  HolderGrants,
   grantHolder,
   initLeaseSchema,
   liveLeases,
@@ -56,4 +57,29 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
     expect(renewLease(sql, 'room:test', 'member', 'l1', 90_001)).toBe('lapsed')
     expect(live(90_001)).toEqual([])
   })
+})
+
+it('retries only transient removals and stops when the last lease could have expired', async () => {
+  vi.useFakeTimers()
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const grants = new HolderGrants()
+    const permanent = vi.fn(async () => {
+      throw new Error('unknown method')
+    })
+    const transient = vi.fn(async (_deadline: number) => {
+      throw Object.assign(new Error('connection reset'), { retryable: true })
+    })
+    const started = Date.now()
+    await grants.removeUntilDone(permanent, () => 0)
+    await grants.removeUntilDone(transient, () => 0)
+    await vi.advanceTimersByTimeAsync(100_000)
+    expect(permanent).toHaveBeenCalledTimes(1)
+    expect(transient.mock.calls.length).toBeGreaterThan(1)
+    expect(transient.mock.calls.at(-1)?.[0]).toBe(started + 100_000)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    logged.mockRestore()
+    vi.useRealTimers()
+  }
 })

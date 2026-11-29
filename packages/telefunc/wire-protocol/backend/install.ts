@@ -33,6 +33,7 @@ type PlaneDriver = SubscriptionDriver<never>
 
 /** An extension's plane, which `backendPlane()` builds once per installed backend. */
 type PlaneDefinition<Kit, Driver extends PlaneDriver, Plane extends BackendPlane> = {
+  readonly name: string
   /** The key a backend serves it under in `planes`. */
   readonly key: PlaneKey<string, Kit, Driver>
   /** What the extension gives a backend's `planes` entry to build its driver with. */
@@ -112,8 +113,7 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
 ): Plane {
   assertUsage(
     !(state.transport && (state.installed?.fallback ?? true)),
-    'config.broadcast.transport configures Broadcast only, and this call needs a full backend: install the Redis ' +
-      'backend or use the Cloudflare adapter.',
+    `config.broadcast.transport configures Broadcast only. To use ${plane.name}, install the Redis backend with \`installRedis()\` or use the Cloudflare adapter.`,
   )
   const installed = currentBackend()
   // `planes` holds each plane under its own key, a type a `Map` can't tie to its key.
@@ -122,7 +122,10 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
     if (installed.fallback) driver = plane.memoryDriver()
     else {
       const server = installed.backend.planes?.find(({ key }) => key === plane.key)
-      assertUsage(server, `The installed backend doesn't serve ${String(plane.key)}, which this call needs`)
+      assertUsage(
+        server,
+        `The installed backend doesn't support ${plane.name}. Use a backend that supports it, such as \`installRedis()\` or the Cloudflare adapter.`,
+      )
       // servePlane() or serveCloudflarePlane() typed the entry by its key, which is plane.key
       driver = (server.build as (kit: Kit) => Driver)(plane.kit)
     }

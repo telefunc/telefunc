@@ -1,10 +1,20 @@
-export { defineParticipantField, sendPrivate, participantFields, fieldValue, ownFieldValue }
+export {
+  defineParticipantField,
+  sendPrivate,
+  participantFields,
+  fieldValue,
+  ownFieldValue,
+  localParticipantKey,
+  localBackings,
+  backingOf,
+}
 export type { ParticipantField, ParticipantFieldView }
 
+import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { freezeMeta } from './freezeMeta.js'
 import { ownMessage, recipientId } from './arguments.js'
-import type { LocalParticipant, Room, Sender } from '../types.js'
+import type { LocalParticipant, Room, Sender, TracksWatchers } from '../types.js'
 
 /** What a package's field gets on each view of a room: the room, how to set a member's value there, and the package's
  *  messages. */
@@ -26,11 +36,26 @@ type ParticipantField<T> = {
   attach(view: ParticipantFieldView<T>): () => void
 }
 
+const localParticipantKey: unique symbol = Symbol.for('telefunc.room.localParticipantKey')
+type LocalBacking = {
+  watchersOf(tracks: readonly string[]): TracksWatchers
+  sendPrivate(to: string, field: string, data: unknown): Promise<void>
+}
+
+/** The key also reads through the tether proxy over a participant returned directly to a browser. */
+function backingOf(me: LocalParticipant): LocalBacking {
+  const key = (me as LocalParticipant & { [localParticipantKey]?: object })[localParticipantKey]
+  const backing = key && localBackings.get(key)
+  assert(backing)
+  return backing
+}
+
 // One registry for every copy of Room in the process: a second copy of the package defines its fields again.
 /** This file's state on `globalThis`. */
 function createGlobalObject() {
   return {
     fields: new Map<string, ParticipantField<unknown>>(),
+    localBackings: new WeakMap<object, LocalBacking>(),
   }
 }
 declare module '../utils/getGlobalObject.js' {
@@ -38,7 +63,7 @@ declare module '../utils/getGlobalObject.js' {
     'shared/participantFields.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { fields } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
+const { fields, localBackings } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
 
 /** `name` on every participant, and on every participant of `room.snapshot()`, as the package sets it. A name defined
  *  already keeps its first definition, as every copy of the package in the process shares the field. */
@@ -53,7 +78,7 @@ function defineParticipantField<T>(name: string, field: ParticipantField<T>): vo
 /** A package's message to `to`, which `to`'s side hands to the field `field`'s `onPrivate()`, never to the app's
  *  `listen()`. It goes through the room's send guards as any message a member sends. */
 function sendPrivate(me: LocalParticipant, to: string | Sender, field: string, data: unknown): Promise<void> {
-  return me._sendPrivate(recipientId(to), field, data)
+  return backingOf(me).sendPrivate(recipientId(to), field, data)
 }
 
 function participantFields(): ReadonlyMap<string, ParticipantField<unknown>> {

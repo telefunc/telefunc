@@ -15,6 +15,7 @@ import React from 'react'
 import { onChannelPublishesBehind, onChannelLossyTicker } from './Channel.telefunc'
 import { onBroadcastKeys } from './SmallPendingExtra.telefunc'
 import { openChannel } from './openChannel'
+import { byteAt } from '../../../checked'
 
 type BroadcastBackpressureState = {
   publishesBehind: {
@@ -456,7 +457,7 @@ function BroadcastAwayShared({ show }: { show: Show }) {
       broadcast.subscribeBinary((bytes, info) => {
         const ordinal = info.seq - before
         got.push(ordinal)
-        firstBytes.push(bytes[0]!)
+        firstBytes.push(byteAt(bytes))
         if (i === 0) bytes[0] = 0xff
         if (ordinal === 1) attached.resolve()
         if (ordinal === 19) newest.resolve()

@@ -831,6 +831,26 @@ describe("a frame on a subscribed channel that isn't in the form Telefunc's scri
   })
 })
 
+it('drops over-budget early frames and reports the loss once after confirmation', async () => {
+  const starts = createDeferred<Starts>()
+  const { listen, publish, delivered, missed } = setup()
+  const attempt = listen(TEXT, () => starts.promise)
+  await new Promise((resolve) => setImmediate(resolve))
+  const payload = 'x'.repeat(800_000)
+
+  for (let place = 1; place <= 5; place++) publish(TEXT, frameOf(place, payload))
+  expect(missed).toEqual([])
+  expect(delivered).toEqual([])
+  starts.resolve(none())
+  await expect.poll(() => attempt.state()).toBe('ready')
+  expect(missed).toEqual([null])
+  expect(delivered).toEqual([])
+
+  publish(TEXT, frameOf(1, 'live'))
+  expect(delivered).toEqual(['live'])
+  await attempt.unsubscribe()
+})
+
 describe('a subscriber connection Redis refuses at its login', () => {
   afterEach(() => vi.restoreAllMocks())
 

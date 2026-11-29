@@ -200,8 +200,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     }
     if (mode === 'room-call-budget' || mode === 'room-mixed-call-budget') {
       const mixed = mode === 'room-mixed-call-budget'
-      this.session.broadcast.locate('weur')
-      return withCloudflareSession(this.session, async () => {
+      this.getSession().broadcast.locate('weur')
+      return withCloudflareSession(this.getSession(), async () => {
         const driver = this.room()
         const required = hostedMembers(lane.member)
         const commit = (roomId, bytes) => driver.commitLane({ roomId, inc, lane }, new Uint8Array(bytes), { required })
@@ -277,8 +277,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       await new HolderGrants().removeUntilDone(
         () => {
           attempts++
-          Date.now = () => clock() + 91_000
-          return Promise.reject(new Error('Test: release authority unavailable'))
+          Date.now = () => clock() + 101_000
+          return Promise.reject(Object.assign(new Error('Test: release authority unavailable'), { retryable: true }))
         },
         () => 0,
       )
@@ -294,10 +294,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     const now = Date.now()
     return [countAt(now), countAt(now + 90_000)]
   }
-  releasedRouteDelivery() {
+  async releasedRouteDelivery() {
     const route = { key: 'released-route', kind: 'binary' }
-    const member = this.session.broadcast
-    member.subscribeLocal(route, { deliver() {} })()
+    const member = this.getSession().broadcast
+    const removal = Promise.withResolvers()
+    member.subscribeLocal(route, { deliver() {} })(removal.promise)
     const take = () =>
       member.deliver({
         routes: [route],
@@ -306,17 +307,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         owed: true,
       })
     const withinLease = take()
-    const clock = Date.now
-    try {
-      Date.now = () => clock() + 90_000
-      return [withinLease, take()]
-    } finally {
-      Date.now = clock
-    }
+    removal.resolve(true)
+    await removal.promise
+    return [withinLease, take()]
   }
   async joinDisposableRoom(roomId) {
-    this.session.broadcast.locate('weur')
-    return withCloudflareSession(this.session, async () => {
+    this.getSession().broadcast.locate('weur')
+    return withCloudflareSession(this.getSession(), async () => {
       const room = await Room.create(roomId)
       await room.join()
     })
@@ -334,8 +331,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   async receiver(bucket, mode, stallMs, paceMs, track) {
     this.stallMs = stallMs
     this.paceMs = paceMs
-    this.session.broadcast.locate(bucket)
-    return withCloudflareSession(this.session, async () => {
+    this.getSession().broadcast.locate(bucket)
+    return withCloudflareSession(this.getSession(), async () => {
       const seqs = []
       samples.set(this.ctx.id.name + ':' + mode, seqs)
       const deliver = (body, { seq }) => {
@@ -364,8 +361,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     return new CloudflareRoomDriver({ getNamespace: () => this.env.TelefuncDurableObject, locationFallback: 'weur' })
   }
   async publish(mode, count, size, hz) {
-    this.session.broadcast.locate('weur')
-    return withCloudflareSession(this.session, async () => {
+    this.getSession().broadcast.locate('weur')
+    return withCloudflareSession(this.getSession(), async () => {
       const payload = new Uint8Array(size)
       const start = Date.now()
       const driver = this.room()
@@ -394,8 +391,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     })
   }
   async regression(mode) {
-    this.session.broadcast.locate('weur')
-    return withCloudflareSession(this.session, async () => {
+    this.getSession().broadcast.locate('weur')
+    return withCloudflareSession(this.getSession(), async () => {
       if (mode.startsWith('room')) {
         const driver = this.room()
         const required = hostedMembers(lane.member)

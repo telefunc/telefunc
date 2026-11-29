@@ -1,4 +1,4 @@
-export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry, isOverloaded, CallNotSent, CallTimedOut }
+export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry, isOverloaded, isRetryable, CallNotSent, CallTimedOut }
 
 import { hasProp } from '../../../utils/hasProp.js'
 

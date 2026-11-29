@@ -139,6 +139,7 @@ class Links {
   private readonly settledPressure = new Map<Line, { since: number; grace: number }>()
   private pressureTimer?: Timer & { deadline: number }
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
+  private sweepAt = 0
 
   constructor(
     private readonly peer: (target: LinkTarget) => Peer,
@@ -146,6 +147,7 @@ class Links {
   ) {}
 
   send<F extends DataFrame>(target: LinkTarget, frame: F): Promise<Answers[F['kind']] | undefined> {
+    this.sweepPauses()
     const { payload } = frame.kind === 'deliver' ? frame.delivery : frame.request
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
     const entry: Entry = {
@@ -171,6 +173,7 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
+    this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
@@ -230,6 +233,16 @@ class Links {
     const left = pause.until - Date.now()
     if (left <= 0) this.pauses.delete(target)
     return Math.max(left, 0)
+  }
+
+  private sweepPauses(): void {
+    if (this.pauses.size === 0) return
+    const now = Date.now()
+    if (now < this.sweepAt) return
+    this.sweepAt = now + CLOUDFLARE_RETRY_WINDOW_MS
+    for (const [target, pause] of this.pauses) {
+      if (pause.until <= now) this.pauses.delete(target)
+    }
   }
 
   track(task: Promise<void>): void {

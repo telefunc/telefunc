@@ -22,7 +22,7 @@ type RedisBackendOptions = { connection: RedisConnection }
 /** The installed backend: Broadcast on `connection`, and Room's driver, built on the same connection. */
 class RedisBackend implements BroadcastDriver {
   readonly connection: RedisConnection
-  readonly planes = [
+  readonly planes: NonNullable<BroadcastDriver['planes']> = [
     servePlane(
       planeKey<RoomPlaneKey>('telefunc.room.plane'),
       (kit) => new RedisRoomDriver({ connection: this.connection, kit }),

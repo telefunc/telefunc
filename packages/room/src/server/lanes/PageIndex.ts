@@ -208,11 +208,11 @@ class PageIndex {
       const named = this.names(page, member)
       if (named === page.named.has(member)) continue
       toggle(page.named, member, named)
-      for (const scope of page.scopes) report.setWho({ page: page.token, by: member, ...scope }, named)
+      for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, by: member, ...scope }, named)
     }
     const nobody = page.named.size === 0
     if (nobody === wasNobody) return
-    for (const scope of page.scopes) report.setWho({ page: page.token, ...scope }, nobody)
+    for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, ...scope }, nobody)
   }
 
   /** A hidden participant, and one whose join hasn't applied here yet, is never named. */
@@ -230,7 +230,7 @@ function newPage(key: string | undefined): Page {
  *  they name none, in each scope. */
 function tellWho(page: Page, report: DemandReport, on: boolean): void {
   const who = page.named.size > 0 ? [...page.named].map((by) => ({ page: page.token, by })) : [{ page: page.token }]
-  for (const scope of page.scopes) for (const each of who) report.setWho({ ...each, ...scope }, on)
+  for (const scope of page.scopes) for (const each of who) report.setWho({ kind: 'who', ...each, ...scope }, on)
 }
 
 /** Each scope the wants cover. */
