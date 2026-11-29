@@ -23,7 +23,7 @@ import { inRequestScope } from './requestScope.js'
 
 const NOT_EVEN_NEWEST = 'the server could not hold even the newest message for its client'
 const FELL_BEHIND =
-  'its client fell behind what the server holds for it; a publish with `lossy: true` lets it skip to the newest'
+  'its client fell behind what the server holds for it; a publish with `lossy: true` lets it drop older queued messages'
 const NOT_IN_EFFECT =
   'Broadcast closed: its client subscribed, then made a telefunction call that ended before the subscription took effect'
 const NOT_IN_EFFECT_IN_TIME =

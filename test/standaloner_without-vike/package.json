@@ -6,7 +6,7 @@
     "preview:manual": "pnpm run build && cd dist/server && cross-env NODE_ENV=production TELEFUNC_MANUAL_FILES=1 node index.js"
   },
   "dependencies": {
-    "telefunc": "0.4.0"
+    "telefunc": "0.4.1"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",

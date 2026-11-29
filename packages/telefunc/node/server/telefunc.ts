@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
+import pc from '@brillout/picocolors'
 
 type HttpRequestResolved = {
   request: Request
@@ -90,12 +91,13 @@ function isHttp1Request(readable: Readable & { httpVersionMajor?: number }): boo
   return httpVersionMajor !== undefined && httpVersionMajor < 2
 }
 
-/** Without the flag a Worker's `request.signal` never aborts, and nothing else tells a telefunction that hasn't answered. */
 function assertRequestSignalFlag(): void {
   const { Cloudflare } = globalThis as { Cloudflare?: { compatibilityFlags?: Record<string, boolean> } }
+  // Before the telefunction answers, context.signal and onClose() rely on request.signal to detect a client
+  // disconnect. Cloudflare Workers only abort that signal when enable_request_signal is enabled.
   assertWarning(
     Cloudflare?.compatibilityFlags?.enable_request_signal !== false,
-    'Add `enable_request_signal` to `compatibility_flags` in your Wrangler configuration: without it, `context.signal` and `onClose()` miss a client that disconnects before its telefunction answers. See https://telefunc.com/onClose#context-signal',
+    `Set your Cloudflare Worker's ${pc.code('compatibility_date')} to ${pc.code('2026-11-17')} or later (or add ${pc.code('enable_request_signal')} to ${pc.code('compatibility_flags')})`,
     { onlyOnce: true },
   )
 }
@@ -187,26 +189,20 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
       httpRequest.request instanceof Request,
       '`serve({ request })`: argument `request` should be a Web Request object.',
     )
-  } else if (hasReadable) {
-    assertUsage(hasProp(httpRequest, 'url'), '`serve({ url })`: argument `url` is missing.')
-    assertUsage(hasProp(httpRequest, 'url', 'string'), '`serve({ url })`: argument `url` should be a string.')
-    assertUsage(hasProp(httpRequest, 'method'), '`serve({ method })`: argument `method` is missing.')
-    assertUsage(hasProp(httpRequest, 'method', 'string'), '`serve({ method })`: argument `method` should be a string.')
-    assertUsage(hasProp(httpRequest, 'headers'), '`serve({ headers })`: argument `headers` is missing.')
   } else {
     assertUsage(hasProp(httpRequest, 'url'), '`serve({ url })`: argument `url` is missing.')
     assertUsage(hasProp(httpRequest, 'url', 'string'), '`serve({ url })`: argument `url` should be a string.')
     assertUsage(hasProp(httpRequest, 'method'), '`serve({ method })`: argument `method` is missing.')
     assertUsage(hasProp(httpRequest, 'method', 'string'), '`serve({ method })`: argument `method` should be a string.')
-    assertUsage(hasProp(httpRequest, 'body'), '`serve({ body })`: argument `body` is missing.')
+    assertUsage(hasReadable || hasProp(httpRequest, 'body'), '`serve({ body })`: argument `body` is missing.')
     assertUsage(hasProp(httpRequest, 'headers'), '`serve({ headers })`: argument `headers` is missing.')
     assertUsage(
-      hasProp(httpRequest, 'body', 'string'),
+      hasReadable || hasProp(httpRequest, 'body', 'string'),
       '`serve({ body })`: argument `body` should be a string. Make sure `body` is the HTTP body string of the request. Note that with some server frameworks, such as Express.js, a server middleware is needed to parse the HTTP body of `Content-Type: text/plain` requests.',
     )
   }
   assertUsage(
-    !('context' in httpRequest) || hasProp(httpRequest, 'context', 'object'),
+    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
   const allowedKeys = hasRequest

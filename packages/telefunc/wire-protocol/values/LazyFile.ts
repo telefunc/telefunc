@@ -3,6 +3,7 @@ export { LazyFile }
 export { isLazyBlob }
 export { isLazyFile }
 
+import { isObject } from '../../utils/isObject.js'
 import { assertUsage } from '../../utils/assert.js'
 import { textDecoder, concatAll } from '../wire/envelope.js'
 
@@ -10,15 +11,11 @@ const LAZY_BLOB_BRAND = Symbol.for('telefunc.LazyBlob')
 const LAZY_FILE_BRAND = Symbol.for('telefunc.LazyFile')
 
 function isLazyBlob(value: unknown): value is LazyBlob {
-  return (
-    typeof value === 'object' && value !== null && (value as { [LAZY_BLOB_BRAND]?: true })[LAZY_BLOB_BRAND] === true
-  )
+  return isObject(value) && value[LAZY_BLOB_BRAND] === true
 }
 
 function isLazyFile(value: unknown): value is LazyFile {
-  return (
-    typeof value === 'object' && value !== null && (value as { [LAZY_FILE_BRAND]?: true })[LAZY_FILE_BRAND] === true
-  )
+  return isObject(value) && value[LAZY_FILE_BRAND] === true
 }
 
 // Caller builds the ReadableStream — including its `cancel` hook for upstream

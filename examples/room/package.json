@@ -7,7 +7,7 @@
   },
   "dependencies": {
     "@telefunc/room": "workspace:*",
-    "telefunc": "0.4.0",
+    "telefunc": "0.4.1",
     "typescript": "^7.0.2",
     "vite": "^8.0.16"
   },

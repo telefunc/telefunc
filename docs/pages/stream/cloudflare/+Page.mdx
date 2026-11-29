@@ -49,8 +49,8 @@ Bind its Durable Object in Wrangler:
 {
   "name": "my-app",
   "main": "./worker.ts",
-  "compatibility_date": "2025-08-15", // or later
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
+  "compatibility_date": "2026-11-17",
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
@@ -68,7 +68,7 @@ If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new clas
 
 {/* spellcheck-ignore:off */}
 
-> Run `npx wrangler types` to generate `Env`. Keep `enable_request_signal` to detect disconnects in <Link href="/onClose#context-signal">`context.signal` and `onClose()`</Link>.
+> Run `npx wrangler types` to generate `Env`.
 
 Build the Worker with <Link href="/vite-plugin">Telefunc's Vite plugin</Link> and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 

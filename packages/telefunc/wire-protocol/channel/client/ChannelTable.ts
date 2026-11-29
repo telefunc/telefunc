@@ -64,7 +64,10 @@ class ChannelTable {
 
   /** Every closed channel kept has at the server all the page sent on it, or the server ended it. */
   get delivered(): boolean {
-    for (const { state } of this.closed) if (state.tag === 'closed' && !state.delivered) return false
+    for (const { state } of this.closed) {
+      assert(state.tag === 'closed')
+      if (!state.delivered) return false
+    }
     return true
   }
 
