@@ -3,7 +3,6 @@ export type { ChannelPumpRunContext }
 
 import type { StreamingProducer } from '../../types.js'
 import { concat } from '../../../wire/envelope.js'
-import { CHANNEL_PUMP_TAG_ERROR } from '../../../constants.js'
 import { ServerChannel } from '../../../channel/server/ServerChannel.js'
 import { ChannelClosedError } from '../../../channel/channelErrors.js'
 import { getChannelMux } from '../../../channel/server/ChannelMux.js'
@@ -14,9 +13,9 @@ import { restoreContext } from '../../../../node/server/context/context.js'
 import type { Context } from '../../../../node/server/context/context.js'
 import type { RequestContext } from '../../../../node/server/context/requestContext.js'
 import { createDeferred } from '../../../../utils/createDeferred.js'
-import { sendChunks } from '../../sendChunks.js'
+import { PUMP_TAG, sendChunks } from '../../sendChunks.js'
 
-const TAG_ERROR = new Uint8Array([CHANNEL_PUMP_TAG_ERROR])
+const TAG_ERROR = new Uint8Array([PUMP_TAG.ERROR])
 
 type ChannelPumpRunContext = {
   context: Context
@@ -31,10 +30,8 @@ type ChannelPumpRunContext = {
  * Registers the channel, waits for client connection, then streams
  * chunks with proper context restoration and cleanup.
  *
- * Each binary send is tagged: `[TAG_DATA][payload]` for data (`[TAG_PART]` for a chunk's part before its last), `[TAG_ERROR][errorPayload]`
- * for errors, `[TAG_END]` at the producer's end. Tags are defined in constants.ts and shared with the client's
- * ChannelStreamSource. Errors are encoded with `encodeErrorPayload` — the same
- * payload format as inline streaming.
+ * Each binary send is tagged (`PUMP_TAG`, read by the page's ChannelStreamSource). Errors are encoded with
+ * `encodeErrorPayload`, the same payload format as inline streaming.
  *
  * Each wait, for the page to attach, for `producer.chunks.next()` and for the page's credit, races one `stop` promise,
  * built once from:

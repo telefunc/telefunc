@@ -5,7 +5,7 @@ import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushReadable, type PushReadable } from '../../../utils/pushReadable.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
-import { SSE_EVENT_SLICE_BYTES, WIRE_GATHER_BYTES } from '../../constants.js'
+import { WIRE_GATHER_BYTES } from '../../constants.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { textEncoder } from '../../wire/envelope.js'
 import { HEADER, readU16, writeHeader } from '../../wire/header.js'
@@ -17,6 +17,10 @@ import {
   droppingPublishes,
   type BufferedWireQueue,
 } from '../../flowControl/server/waitingPublishes.js'
+
+/** An event is encoded and goes to its stream a slice of its frame at a time, so nothing holds it whole. A multiple of 3,
+ *  as base64 of such a slice joins the next one's. */
+const SSE_EVENT_SLICE_BYTES = 48 * 1024
 
 type EventStreamOptions = {
   useNodeStream: boolean

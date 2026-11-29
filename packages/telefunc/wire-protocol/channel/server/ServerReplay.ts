@@ -2,7 +2,6 @@ export { ServerReplay }
 
 import { assert } from '../../../utils/assert.js'
 import { channelMemory, type MemoryAccount, type PublishBody } from './channelMemory.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
 import { PublishQueue } from './PublishQueue.js'
@@ -51,7 +50,7 @@ class ServerReplay {
 
   push(seq: number, frame: Uint8Array<ArrayBuffer>): void {
     this.pushed(seq)
-    const bytes = frame.byteLength + HELD_SEND_OVERHEAD_BYTES
+    const bytes = channelMemory.heldFrameBytes(frame.byteLength)
     // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
     const tag = frame[0]
     if (tag !== undefined && isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
@@ -260,7 +259,7 @@ class ServerReplay {
   }
 
   private letFrameGo(frame: Uint8Array<ArrayBuffer>): void {
-    this.account.letGo(frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.letGo(channelMemory.heldFrameBytes(frame.byteLength))
   }
 
   private letPublishGo(body: PublishBody): void {

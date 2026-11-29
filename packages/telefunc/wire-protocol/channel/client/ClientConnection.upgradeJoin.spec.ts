@@ -8,7 +8,7 @@
 // WebSocket, so each interleaving is chosen rather than raced.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { defined } from '../../../utils/defined.fixture.js'
+import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
 import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'

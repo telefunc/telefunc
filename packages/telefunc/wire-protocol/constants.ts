@@ -17,21 +17,6 @@ export const SERIALIZER_PREFIX_BROADCAST = '!TelefuncBroadcast:'
  *  caller's side — keeps the channel oblivious to shield semantics. */
 export const FN_SHIELD_ERROR_KEY = '__telefunc_fn_shield_error'
 
-/** What a held send takes beyond its payload, its callbacks and promise, rounded up: one buffered, waiting as a lossy
- *  channel's newest, awaiting its answer or credit, kept to replay, or waiting in the in-memory broadcast adapter. A
- *  lossy send kept to replay is a publish, and holds what one does. */
-export const HELD_SEND_OVERHEAD_BYTES = 512
-
-// ===== Channel pump frame tags =====
-
-/** 1-byte tag prefixed to every binary send in per-channel streaming pumps. */
-export const CHANNEL_PUMP_TAG_DATA = 0x00
-export const CHANNEL_PUMP_TAG_ERROR = 0x01
-/** The producer's end, before its close: a stream whose channel closes without it was cut short. */
-export const CHANNEL_PUMP_TAG_END = 0x02
-/** A chunk's part that more of it follows: the reader joins the parts up to the chunk's last, its `TAG_DATA`. */
-export const CHANNEL_PUMP_TAG_PART = 0x03
-
 // ===== Streaming error frames =====
 
 /** Marker u32 value used as frame length in streaming responses to signal an error frame. */
@@ -115,13 +100,6 @@ export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
 export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
-export const ATTEMPT_ALLOWANCE_OPENS = 3
-/** …and never sooner than 3 s, with no open measured too: a TLS open over Slow 3G takes 1.3 s. */
-export const ATTEMPT_ALLOWANCE_MIN_MS = 3_000
-/** Each attempt cut since the last open is given this many times as long as the one before it. */
-export const ATTEMPT_ALLOWANCE_GROWTH = 2
-
 /** How long to wait for the probe WebSocket to open. */
 export const WS_PROBE_TIMEOUT_MS = 3_000
 
@@ -184,14 +162,6 @@ export const WIRE_RECV_BACKLOG_BASE_BYTES = WIRE_MAX_RAW_FRAME_BYTES
 
 /** Largest SSE request metadata header the server will read off a POST body. */
 export const SSE_METADATA_MAX_BYTES = 64 * 1024
-/** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
- *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
- *  more either; a JSC one (Safari, Bun), whose strings hold 2,147,483,647, can, but no real call carries that much
- *  metadata: its files go in the body's binary frames. */
-export const CALL_METADATA_MAX_BYTES = 536_870_888 * 3
-/** An event is encoded and goes to its stream a slice of its frame at a time, so nothing holds it whole. A multiple of 3,
- *  as base64 of such a slice joins the next one's. */
-export const SSE_EVENT_SLICE_BYTES = 48 * 1024
 
 /** How long a RECONCILE waits for RECONCILED, and the wire for any frame where tracked, before the page reconnects. */
 export const RECONCILE_TIMEOUT_MS = 10_000
@@ -225,8 +195,6 @@ export const SSE_RECONCILE_DEADLINE_MS = 10
 // ===== Channel transport defaults =====
 
 export const CHANNEL_RECONNECT_TIMEOUT_MS = 60_000
-/** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
-export const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
 export const CHANNEL_IDLE_TIMEOUT_MS = 60_000
 export const CHANNEL_PING_INTERVAL_MS = 5_000
 export const CHANNEL_PING_INTERVAL_MIN_MS = 1_000
@@ -257,9 +225,6 @@ export const WIRE_ANNOUNCED_WAIT_MARGIN = 2
 export const WIRE_PIECE_RATE_WINDOW_MS = 60_000
 /** A receiver sends at most one PIECES_ACK this often, covering every frame it took since the last. */
 export const WIRE_PIECES_ACK_GAP_MS = 50
-/** A page acknowledges what it took once this much waits for a frame to say it: the server keeps each wire's copies
- *  `WIRE_SEND_AHEAD_MIN_BYTES` ahead of what the page said, and room for a piece past what arrives meanwhile. */
-export const WIRE_UNREPORTED_MAX_BYTES = 32 * 1024
 /** The same where its peer holds data back by what it acknowledges (see `flowControl/client/ClientHeadroom.ts`). */
 export const WIRE_SEND_ACK_GAP_MS = 10
 /** Where its peer holds data back, a receiver acks data this soon once `WIRE_SEND_ACK_MIN_BYTES` wait, not 16 KiB. */
@@ -284,9 +249,6 @@ export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
 /** The most one server channel holds for its page, however large `config.channel.maxMemory`: a sender that awaits each
  *  send holds one, so only sends nobody awaits reach it. */
 export const CHANNEL_HOLD_MAX_BYTES = 320 * 1024 * 1024
-/** A stream's chunk larger than this goes in parts, each a message under every channel's frame limit (32 MiB on
- *  Cloudflare) and under the smallest `maxMemory`; its reader gets the chunk whole. */
-export const STREAM_CHUNK_PART_BYTES = 1024 * 1024
 
 // Client-side channel reconnect defaults
 export const CHANNEL_RECONNECT_INITIAL_DELAY_MS = 500

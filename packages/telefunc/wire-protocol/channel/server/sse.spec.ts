@@ -3,7 +3,8 @@ import { expect, test, vi } from 'vitest'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from '../client/ClientConnection.js'
 import { fakeMuxChannel } from '../client/fakeMuxChannel.fixture.js'
-import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_PART, WIRE_VERSION } from '../../constants.js'
+import { WIRE_VERSION } from '../../constants.js'
+import { PUMP_TAG } from '../../values/sendChunks.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
@@ -237,9 +238,9 @@ test.each(['truncated', 'cancelled'])('an SSE batch isolates payloads with a %s 
     const frames = [
       encode.text(0, JSON.stringify('a'.repeat(60_000)), 1),
       encode.binary(0, data, 2),
-      encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_PART, 1]), 1),
+      encode.binary(1, new Uint8Array([PUMP_TAG.PART, 1]), 1),
     ]
-    if (ending === 'truncated') frames.push(encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_END]), 2))
+    if (ending === 'truncated') frames.push(encode.binary(1, new Uint8Array([PUMP_TAG.END]), 2))
     // Send the whole batch as one body chunk so the binary payload is a view into the batch.
     const body = await encodeSseRequest({ connId }, frames).arrayBuffer()
     expect((await post(body)).statusCode).toBe(200)

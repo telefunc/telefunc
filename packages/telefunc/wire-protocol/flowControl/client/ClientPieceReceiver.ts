@@ -1,8 +1,12 @@
 export { ClientPieceReceiver }
 
-import { WIRE_PIECES_ACK_GAP_MS, WIRE_UNREPORTED_MAX_BYTES } from '../../constants.js'
+import { WIRE_PIECES_ACK_GAP_MS } from '../../constants.js'
 import { TOOK_TAGS, withTook } from '../../wire/frame.js'
 import { PieceReceiver, acknowledges, type FrameArrival, type PieceArrival } from '../pieces.js'
+
+/** A page acknowledges what it took once this much waits for a frame to say it: the server keeps each wire's copies
+ *  `WIRE_SEND_AHEAD_MIN_BYTES` ahead of what the page said, and room for a piece past what arrives meanwhile. */
+const WIRE_UNREPORTED_MAX_BYTES = 32 * 1024
 
 /** The page's `PieceReceiver`, which puts a WebSocket frame sent in pieces back together. It acknowledges each frame
  *  over `WIRE_PIECES_ACK_BYTES` and the ANNOUNCE that closes an announcement, at most every `WIRE_PIECES_ACK_GAP_MS`.

@@ -2,7 +2,7 @@ export { ChannelStreamSource }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { concatAll, textDecoder } from '../wire/envelope.js'
-import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_ERROR, CHANNEL_PUMP_TAG_PART } from '../constants.js'
+import { PUMP_TAG } from './sendChunks.js'
 import { NetworkError } from '../../shared/NetworkError.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { isObject } from '../../utils/isObject.js'
@@ -29,10 +29,7 @@ const CHUNK_OVERFLOW_TEXT =
   'Stream ended: a chunk of it passed the most for one channel, or config.channel.maxMemory is held; send smaller chunks'
 
 /**
- * Receives tagged binary frames from a channel with credit-based backpressure.
- *
- * Each binary frame is tagged: `[TAG_DATA (0x00)][payload]`, `[TAG_PART (0x03)][payload]` where more of the chunk
- * follows, `[TAG_ERROR (0x01)][JSON error payload]`, or `[TAG_END (0x02)]` at the producer's end.
+ * Receives the tagged binary frames of a stream's channel (`PUMP_TAG`) with credit-based backpressure.
  *
  * Used by both directions:
  * - Client response: receives chunks from server-side channel pump
@@ -103,7 +100,7 @@ class ChannelStreamSource {
   private async readNextChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
     const frame = await this.readNextFrame()
     if (frame === null) return null
-    if (frame[0] === CHANNEL_PUMP_TAG_PART) return this.readChunkInParts(frame)
+    if (frame[0] === PUMP_TAG.PART) return this.readChunkInParts(frame)
     return frame.subarray(1)
   }
 
@@ -116,7 +113,7 @@ class ChannelStreamSource {
     try {
       for (let frame: Uint8Array<ArrayBuffer> | null = first; frame !== null; frame = await this.readNextFrame()) {
         parts.push(frame.subarray(1))
-        if (frame[0] !== CHANNEL_PUMP_TAG_PART) return concatAll(parts)
+        if (frame[0] !== PUMP_TAG.PART) return concatAll(parts)
         if (this.memory && !this.memory.tryHold(frame.byteLength)) throw new ChannelOverflowError(CHUNK_OVERFLOW_TEXT)
         held += frame.byteLength
       }
@@ -140,13 +137,12 @@ class ChannelStreamSource {
     assert(entry)
     // Signal the channel that this frame has been consumed — drives window updates.
     entry.onConsumed()
-    // Tag is the first byte: 0x00 = data, 0x01 = error, 0x02 = end, 0x03 = a part with more to follow.
     const tag = entry.frame[0]
-    if (tag === CHANNEL_PUMP_TAG_END) {
+    if (tag === PUMP_TAG.END) {
       this.end = { tag: 'ended' }
       return null
     }
-    if (tag === CHANNEL_PUMP_TAG_ERROR) {
+    if (tag === PUMP_TAG.ERROR) {
       const errorPayload: unknown = parse(textDecoder.decode(entry.frame.subarray(1)))
       assert(isObject(errorPayload))
       if (this.throwError) this.throwError(errorPayload)

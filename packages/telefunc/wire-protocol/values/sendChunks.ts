@@ -1,18 +1,21 @@
-export { sendChunks }
+export { sendChunks, PUMP_TAG }
 
-import {
-  CHANNEL_PUMP_TAG_DATA,
-  CHANNEL_PUMP_TAG_END,
-  CHANNEL_PUMP_TAG_PART,
-  STREAM_CHUNK_PART_BYTES,
-} from '../constants.js'
 import { concat } from '../wire/envelope.js'
 import { createStopRace } from '../../utils/createStopRace.js'
 import type { StreamingProducer } from './types.js'
 
-const TAG_DATA = new Uint8Array([CHANNEL_PUMP_TAG_DATA])
-const TAG_END = new Uint8Array([CHANNEL_PUMP_TAG_END])
-const TAG_PART = new Uint8Array([CHANNEL_PUMP_TAG_PART])
+/** The first byte of each binary send of a stream's channel: `[DATA][chunk]`, `[PART][chunk's part]` where more of the
+ *  chunk follows, `[ERROR][JSON error payload]`, or `[END]` at the producer's end, before its close: a stream whose
+ *  channel closes without it was cut short. */
+const PUMP_TAG = { DATA: 0x00, ERROR: 0x01, END: 0x02, PART: 0x03 } as const
+
+/** A chunk larger than this goes in parts, each a message under every channel's frame limit (32 MiB on Cloudflare) and
+ *  under the smallest `maxMemory`; its reader gets the chunk whole. */
+const STREAM_CHUNK_PART_BYTES = 1024 * 1024
+
+const TAG_DATA = new Uint8Array([PUMP_TAG.DATA])
+const TAG_END = new Uint8Array([PUMP_TAG.END])
+const TAG_PART = new Uint8Array([PUMP_TAG.PART])
 
 type ChunkChannel = {
   sendBinary(data: Uint8Array): Promise<void>

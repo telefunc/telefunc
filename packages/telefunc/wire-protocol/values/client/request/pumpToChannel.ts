@@ -1,15 +1,14 @@
 export { pumpClientProducerToChannel }
 
-import { CHANNEL_PUMP_TAG_ERROR } from '../../../constants.js'
 import { concat, textEncoder } from '../../../wire/envelope.js'
 import { ChannelClosedError } from '../../../channel/channelErrors.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import type { StreamingProducer } from '../../types.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 import { createDeferred } from '../../../../utils/createDeferred.js'
-import { sendChunks } from '../../sendChunks.js'
+import { PUMP_TAG, sendChunks } from '../../sendChunks.js'
 
-const TAG_ERROR = new Uint8Array([CHANNEL_PUMP_TAG_ERROR])
+const TAG_ERROR = new Uint8Array([PUMP_TAG.ERROR])
 
 /**
  * Pumps a single producer's chunks to the server through a channel of its own, and returns the channel's id as the

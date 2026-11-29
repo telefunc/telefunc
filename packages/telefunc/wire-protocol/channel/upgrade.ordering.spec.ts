@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { defined } from '../../utils/defined.fixture.js'
+import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'

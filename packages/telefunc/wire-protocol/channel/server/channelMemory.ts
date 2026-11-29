@@ -3,7 +3,6 @@ export type { RoomWait }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getChannelConfig } from '../../../node/server/serverConfig.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { HEADER } from '../../wire/header.js'
 import { MESSAGE_FRAME_OVERHEAD_MAX_BYTES } from '../../wire/frame.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
@@ -12,6 +11,10 @@ import { assert } from '../../../utils/assert.js'
 
 /** What a held publish takes beyond its share of the body: its head and its entries. */
 const HELD_PUBLISH_OVERHEAD_BYTES = 200
+/** What a held send takes beyond its payload, its callbacks and promise, rounded up: one buffered, waiting as a lossy
+ *  channel's newest, awaiting its answer or credit, kept to replay, or waiting in the in-memory broadcast adapter. A
+ *  lossy send kept to replay is a publish, and holds what one does. */
+const HELD_SEND_OVERHEAD_BYTES = 512
 
 /** What an account's holder does for the ledger. `shed` frees what no wire has, down to `toBytes`, and its own object
  *  ends it where its page would miss a message it may not, or at 0. A lossy subscriber's holder only waits on its newest,
@@ -315,6 +318,7 @@ const channelMemory = {
   addWireCopies,
   dropWireCopies,
   heldSendBytes,
+  heldFrameBytes,
   heldAnswerBytes,
 }
 
@@ -404,12 +408,17 @@ function newestsThatEndingFrees(): [PublishBody, MemoryAccount[]][] {
 
 /** What a send of `bytes` holds: its frame, and what it takes beyond that. */
 function heldSendBytes(bytes: number): number {
-  return bytes + HEADER + HELD_SEND_OVERHEAD_BYTES
+  return heldFrameBytes(bytes + HEADER)
+}
+
+/** What `bytes` held for a send, a frame kept or a payload queued, hold in all. */
+function heldFrameBytes(bytes: number): number {
+  return bytes + HELD_SEND_OVERHEAD_BYTES
 }
 
 /** What an answer of `result` holds in a replay, or while its page is away. */
 function heldAnswerBytes(result: string): number {
-  return utf8ByteLength(result) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES + HELD_SEND_OVERHEAD_BYTES
+  return heldFrameBytes(utf8ByteLength(result) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES)
 }
 
 /** Whether a wire may hand more copies: what a replay shares, a wire's socket can't. The top eighth is theirs, so the

@@ -8,9 +8,6 @@ import { assert, assertUsage } from '../../../utils/assert.js'
 import { endCauseOf } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import {
-  ATTEMPT_ALLOWANCE_GROWTH,
-  ATTEMPT_ALLOWANCE_MIN_MS,
-  ATTEMPT_ALLOWANCE_OPENS,
   CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
   CHANNEL_RECONNECT_INITIAL_DELAY_MS,
@@ -41,6 +38,13 @@ import { WsTransport } from './WsTransport.js'
 import { SseTransport } from './SseTransport.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
+
+/** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
+const ATTEMPT_ALLOWANCE_OPENS = 3
+/** …and never sooner than 3 s, with no open measured too: a TLS open over Slow 3G takes 1.3 s. */
+const ATTEMPT_ALLOWANCE_MIN_MS = 3_000
+/** Each attempt cut since the last open is given this many times as long as the one before it. */
+const ATTEMPT_ALLOWANCE_GROWTH = 2
 
 /** Why a transport's wire closed. */
 type TransportEnd =

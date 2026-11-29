@@ -13,10 +13,10 @@ export type {
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
-import { CHANNEL_HOLD_MAX_BYTES, HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
+import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { Outcome } from '../channel/channel.js'
-import type { PublishBody } from '../channel/server/channelMemory.js'
+import { channelMemory, type PublishBody } from '../channel/server/channelMemory.js'
 import type { WirePublishInfo } from '../wire/publishInfo.js'
 
 /** Transport-level publish result. */
@@ -218,7 +218,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   ): Promise<BroadcastPublishResult> {
     if (this.depth === MAX_ANSWER_DEPTH) return Promise.reject(endlessAnswersError())
     const isText = typeof data === 'string'
-    const size = (isText ? utf8ByteLength(data) : data.byteLength) + HELD_SEND_OVERHEAD_BYTES
+    const size = channelMemory.heldFrameBytes(isText ? utf8ByteLength(data) : data.byteLength)
     // One message alone goes through whatever its size.
     if (this.queuedBytes > 0 && this.queuedBytes + size > CHANNEL_HOLD_MAX_BYTES) {
       return Promise.reject(
