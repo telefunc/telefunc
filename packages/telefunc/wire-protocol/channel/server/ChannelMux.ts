@@ -766,6 +766,8 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner, UploadChainOwne
     } else {
       entry.sender.close('first')
       if (this.endChannelAt(entry, fault.ix, fault.cause)) {
+        // The page left for good: its other channels end now, with no reopen to wait for.
+        if (entry.drainingPageLeft) return this.endPageLeftDrain(entry)
         return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
       }
     }

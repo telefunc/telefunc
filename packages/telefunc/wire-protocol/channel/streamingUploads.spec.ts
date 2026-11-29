@@ -2,20 +2,32 @@
 // modules through fake sockets and requests, so the order of its steps is chosen rather than raced.
 
 import { expect, test, vi } from 'vitest'
+import { config as serverConfig, setAdapterLimits } from '../../node/server/serverConfig.js'
+import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
+import { ServerChannel } from './server/ServerChannel.js'
 import * as server from './server/UploadChain.js'
 import * as client from './client/UploadChain.js'
 import { WsTransport } from './client/WsTransport.js'
 import type { TransportOwner } from './client/WireLifecycle.js'
+import { ChannelPageLeftError } from './channelErrors.js'
 import { FrameReader } from '../wire/FrameReader.js'
-import { encode } from '../wire/frame.js'
-import { parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
+import { decode, encode, isOneFrame, messageFrames } from '../wire/frame.js'
+import { encodeU32, parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
+import { TAG } from '../wire/tags.js'
 import type { ReconciledPayload } from '../wire/payloads.js'
-import { WS_CLOSE_PAGE_LEFT } from '../constants.js'
+import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES, WS_CLOSE_PAGE_LEFT } from '../constants.js'
 
 vi.mock('../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../constants.js')>()),
   UPLOAD_ROTATE_MESSAGES: 1,
 }))
+
+serverConfig.channel = { transports: ['sse', 'ws'] }
+setAdapterLimits({
+  maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
+  maxMemory: 512 * 1024 * 1024,
+  billsIncomingWebSocketMessages: true,
+})
 
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 1))
@@ -148,4 +160,57 @@ test('while its oldest upload drains, the page opens uploads up to MAX_RETIRING_
   expect(ends).toEqual([])
   clientChain.abort()
   serverChain.close(0)
+})
+
+test("a frame its channel refuses while the page's last upload drains ends the page's other channels at once", async () => {
+  const mux = new ChannelMux()
+  const socket = {}
+  const sent: ReturnType<typeof decode>[] = []
+  const closes: unknown[] = []
+  const transport: ServerTransport<object> = {
+    getConnId: () => null,
+    type: CHANNEL_TRANSPORT.WS,
+    wholeMessages: true,
+    sendNow: (_socket, message) => {
+      for (const frame of isOneFrame(message) ? [message] : messageFrames(message)) sent.push(decode(frame))
+    },
+    bufferedAmount: () => 0,
+    close: (_socket, end) => closes.push(end),
+  }
+  mux.onWireOpen(socket, transport)
+  const ends: (Error | null)[] = []
+  for (const id of ['A', 'B']) {
+    const channel = new ServerChannel<string, never>({ id })
+    channel.onClose((err) => void ends.push(err))
+    mux.registerChannel(channel)
+  }
+  await mux.onWireMessage(
+    socket,
+    encode.reconcile({
+      sessionId: crypto.randomUUID(),
+      attempt: 1,
+      open: [
+        { id: 'A', ix: 0, lastSeq: 0, initial: true },
+        { id: 'B', ix: 1, lastSeq: 0, initial: true },
+      ],
+    }),
+  )
+  const reconciled = sent.find((frame) => frame.tag === TAG.RECONCILED)
+  const chainId = reconciled?.tag === TAG.RECONCILED ? reconciled.payload.uploadChain?.id : undefined
+  const chain = mux.uploadChain(chainId!)!
+  const upload = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>()
+  const writer = upload.writable.getWriter()
+  const read = chain.read(0, new FrameReader(upload.readable))
+  await mux.onWireMessage(socket, encode.fin())
+  mux.onWireClosed(socket, 'pageLeft', 'uplink=0')
+
+  const refused = encode.text(0, '{bad!', 1)
+  void writer.write(encodeU32(refused.byteLength))
+  void writer.write(refused)
+  await settle()
+  expect(ends).toHaveLength(2)
+  expect(ends[1]).toBeInstanceOf(ChannelPageLeftError)
+  expect(closes).toEqual([])
+  void writer.close()
+  await read
 })
