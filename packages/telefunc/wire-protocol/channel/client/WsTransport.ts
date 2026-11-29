@@ -433,14 +433,14 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     this.settleDrained()
   }
 
-  closeAbandonedTransport(): void {
+  closeAbandonedTransport(code?: number): void {
     if (!this.abandoned) return
     const { ws, headroom } = this.abandoned
     this.abandoned = null
     ws.onmessage = ws.onclose = null
     headroom.close()
     try {
-      ws.close()
+      ws.close(code)
     } catch {}
   }
 
@@ -493,9 +493,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
   private abandonedPageLeft(): void {
     const abandoned = this.abandoned
     if (!abandoned?.usedUploads || abandoned.ws.readyState !== WebSocket.OPEN) return
-    try {
-      abandoned.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
+    this.closeAbandonedTransport(WS_CLOSE_PAGE_LEFT)
   }
 
   sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
@@ -519,7 +517,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     socket.pieces.sender.send(socket.pieces.receiver.report(frame), 0)
   }
 
-  dispose(): void {
+  dispose(mode: 'leave' | 'switch' = 'leave'): void {
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
@@ -532,17 +530,16 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
       pieces.sender.flush()
       pieces.headroom.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      if (uploads instanceof UploadChain && uploads.carries) {
+      if (mode === 'leave' && uploads instanceof UploadChain && uploads.carries) {
         void closeAfterUploads(ws, uploads, pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
       } else {
         if (uploads instanceof UploadChain) uploads.abort()
         try {
-          ws.close(WS_CLOSE_PAGE_LEFT)
+          ws.close(mode === 'leave' ? WS_CLOSE_PAGE_LEFT : undefined)
         } catch {}
       }
-    } else {
-      this.abandonedPageLeft()
     }
+    if (mode === 'leave') this.abandonedPageLeft()
     this.closeAbandonedTransport()
     this.settleDrained()
   }
