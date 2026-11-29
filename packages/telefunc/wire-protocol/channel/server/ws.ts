@@ -42,8 +42,7 @@ function getTelefuncChannelOptions({
     else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
   }
   const transport: ServerTransport<Peer> = {
-    /** Persistent bidirectional WebSocket: no out-of-band POSTs to route, so no need for a
-     *  connId-based reverse lookup. */
+    // The mux indexes SSE wires by connId. Cloudflare WebSocket upload POSTs use ChannelMux.uploadChain().
     getConnId: () => null,
     sendNow: send,
     type: CHANNEL_TRANSPORT.WS,

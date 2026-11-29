@@ -72,7 +72,8 @@ function transportAfterLostUploads() {
     owner,
   })
   transport.start()
-  const carrying = FakeWebSocket.made[0]!
+  const carrying = FakeWebSocket.made[0]
+  assert(carrying)
   carrying.open()
   transport.applyReconciledSettings({ pingInterval: 60_000, uploadChain: { id: 'chain' } } as ReconciledPayload)
   carrying.deliver(encode.streamRequestOpenAck(0))
@@ -89,7 +90,8 @@ test('a page that goes on over SSE closes the WebSocket that carried its uploads
 test('a page that leaves while its next WebSocket opens says so, once, on the one that carried its uploads', () => {
   const { transport, carrying } = transportAfterLostUploads()
   transport.start()
-  const next = FakeWebSocket.made[1]!
+  const next = FakeWebSocket.made[1]
+  assert(next)
   next.open()
   transport.dispose()
   expect(carrying.closes).toEqual([WS_CLOSE_PAGE_LEFT])
@@ -204,8 +206,10 @@ test("a frame its channel refuses while the page's last upload drains ends the p
     }),
   )
   const reconciled = sent.find((frame) => frame.tag === TAG.RECONCILED)
-  const chainId = reconciled?.tag === TAG.RECONCILED ? reconciled.payload.uploadChain?.id : undefined
-  const chain = mux.uploadChain(chainId!)!
+  const chainId = reconciled?.payload.uploadChain?.id
+  assert(chainId)
+  const chain = mux.uploadChain(chainId)
+  assert(chain)
   const upload = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>()
   const writer = upload.writable.getWriter()
   const read = chain.read(0, new FrameReader(upload.readable))

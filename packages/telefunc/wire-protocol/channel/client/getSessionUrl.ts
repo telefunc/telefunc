@@ -3,7 +3,6 @@ export { getSessionUrl, getWireUrl, pinnedUploadUrl, setSessionHome }
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { REQUEST_KIND, getMarkedRequestUrl } from '../../wire/requestKind.js'
 
 type Session = { token: string; home: string | null }
 
@@ -27,7 +26,7 @@ function pinnedUploadUrl(wsUrl: string, serverHome: string | undefined): string 
   const url = new URL(wsUrl)
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
   if (serverHome !== undefined) url.searchParams.set('home', serverHome)
-  return getMarkedRequestUrl(url.href, REQUEST_KIND.SSE)
+  return url.href
 }
 
 function sessionParams(telefuncUrl: string): string {
