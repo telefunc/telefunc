@@ -704,6 +704,16 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         await expect(forward([route], [first], true)).resolves.toBeUndefined()
       })
 
+      it('forgets confirmed releases after a thousand local subscriptions', async () => {
+        const { sessions } = worker()
+        const member = sessions.first.broadcast
+        const routes = Array.from({ length: 1_000 }, (_, index) => ({ key: String(index), kind: 'text' as const }))
+        const removal = Promise.resolve(true)
+        for (const route of routes) member.subscribeLocal(route, { deliver() {} })(removal)
+        await removal
+        expect(member.deliver({ routes, payload: 'frame', owed: true, info: { seq: 1, timestamp: 0 } })).toBe(1_000)
+      })
+
       it('that is a publish, owed no receiver, resolves where a Durable Object has none', async () => {
         const { forward } = worker()
         await expect(forward([route], [first], false)).resolves.toBeUndefined()

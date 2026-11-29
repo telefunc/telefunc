@@ -1,4 +1,4 @@
-export { TransientRetry }
+export { TransientRetry, isRetryable }
 
 import { CallNotSent, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './OrderedStubs.js'
 import { hasProp } from '../../../utils/hasProp.js'

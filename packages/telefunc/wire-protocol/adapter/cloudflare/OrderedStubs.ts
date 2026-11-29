@@ -63,6 +63,7 @@ class OrderedStubs<Stub> {
   private readonly lines = new Map<string, Line<Stub>>()
   /** By target: until when it is paused, and the overloaded answer that paused it. */
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
+  private sweepAt = 0
 
   /** Never throws: a stub that can't be opened rejects the call, and the next call opens one again. An `invoke` that is
    *  still to come keeps the call's place: the calls made after it wait until it is sent, or isn't. */
@@ -72,6 +73,7 @@ class OrderedStubs<Stub> {
     invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>,
     options?: CallOptions,
   ): Promise<T> {
+    this.sweepPauses()
     // Awaited once the calls ahead of it were sent, or never: a rejection before then is this call's to report.
     if (typeof invoke !== 'function') invoke.catch(() => {})
     let line = this.lines.get(target)
@@ -100,6 +102,15 @@ class OrderedStubs<Stub> {
     const left = pause.until - Date.now()
     if (left <= 0) this.pauses.delete(target)
     return Math.max(left, 0)
+  }
+
+  private sweepPauses(): void {
+    const now = Date.now()
+    if (now < this.sweepAt) return
+    this.sweepAt = now + CLOUDFLARE_RETRY_WINDOW_MS
+    for (const [target, pause] of this.pauses) {
+      if (pause.until <= now) this.pauses.delete(target)
+    }
   }
 
   /** With nothing ahead, it invokes in this turn: a stub's calls keep their call order. Settles once the call was

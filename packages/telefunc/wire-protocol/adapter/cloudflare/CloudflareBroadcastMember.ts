@@ -13,6 +13,7 @@ import {
   HolderGrants,
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,
+  LEASE_TTL_MS,
   renewsAfterPause,
   type LeaseOrder,
   type LeaseRegistered,
@@ -111,9 +112,6 @@ class MemberAttempt extends DriverAttempt {
   }
 }
 
-/** The receiver of a local route released on purpose: what still comes for it is taken, and dropped. */
-const RELEASED: BackendReceiver = { deliver() {} }
-
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; calls: BroadcastCalls }
 
 /** A session DO's Broadcast membership: its routes' presence at their key authorities, its subscriptions, and the
@@ -160,14 +158,25 @@ class CloudflareBroadcastMember {
     return attempt
   }
 
-  /** Takes `route`'s deliveries for `receiver` with no presence at the key's authority: for a sender that keeps its
-   *  own list of receivers, as a room authority does. A later `subscribeLocal()` to the route replaces it. Released, the
-   *  route takes what still comes for it and drops it, as released on purpose, until it is subscribed again. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void {
+  /** Takes a route's deliveries when its sender keeps its own list of receivers. A released route drops deliveries
+   *  until its removal is confirmed or its lease has expired. */
+  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): (removal?: Promise<boolean>) => void {
     const routeKey = broadcastRouteKey(route)
     this.localReceivers.set(routeKey, receiver)
-    return () => {
-      if (this.localReceivers.get(routeKey) === receiver) this.localReceivers.set(routeKey, RELEASED)
+    return (removal) => {
+      if (this.localReceivers.get(routeKey) !== receiver) return
+      const released: BackendReceiver = { deliver() {} }
+      this.localReceivers.set(routeKey, released)
+      const receivers = this.localReceivers
+      const timer = setTimeout(forget, LEASE_TTL_MS)
+      function forget() {
+        clearTimeout(timer)
+        if (receivers.get(routeKey) === released) receivers.delete(routeKey)
+      }
+      if (removal) void forgetWhenRemoved()
+      async function forgetWhenRemoved() {
+        if (await removal) forget()
+      }
     }
   }
 
@@ -269,15 +278,15 @@ class CloudflareBroadcastMember {
   }
 
   /** Releases the route's presence as many times as it takes, whoever waits for it. */
-  private removeUntilDone(memberRoute: MemberRoute): Promise<void> {
+  private async removeUntilDone(memberRoute: MemberRoute): Promise<void> {
     const request = this.leaseRequest(memberRoute)
-    const release = () =>
+    const release = (deadline: number) =>
       this.write(memberRoute.route, (authority, order) => authority.telefuncBroadcastRelease({ ...request, order }), {
-        deadline: Date.now() + LEASE_CALL_DEADLINE_MS,
+        deadline,
         paused: true,
       })
     const name = this.broadcast.authorityName(memberRoute.route.key)
-    return this.grants.removeUntilDone(release, () => this.calls.pausedFor(name))
+    await this.grants.removeUntilDone(release, () => this.calls.pausedFor(name))
   }
 
   /** While the route is wanted, in its time, and its key's authority isn't paused: a first one's attempt is made

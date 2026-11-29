@@ -252,6 +252,12 @@ describe('cloudflare adapter entrypoint', () => {
     expect(mocks.transportInstances).toHaveLength(1)
   })
 
+  it('rejects an unsupported fallback when Telefunc is constructed', () => {
+    // JavaScript config can pass a location Cloudflare knows but Telefunc does not route to.
+    const locationFallback = 'sam' as 'weur'
+    expect(() => new Telefunc({ locationFallback })).toThrow(/locationFallback must be one of/)
+  })
+
   it('refuses a second install whose locationFallback differs', () => {
     new Telefunc()
 
@@ -272,15 +278,17 @@ describe('cloudflare adapter entrypoint', () => {
       telefuncBroadcastDeliver(delivery: BroadcastDelivery): void
     }
 
-    expect(mocks.crosswsAdapter.handleDurableInit).toHaveBeenCalledWith(instance, ctx, {
-      TelefuncDurableObject: binding,
-    })
+    expect(mocks.crosswsAdapter.handleDurableInit).not.toHaveBeenCalled()
+    expect(mocks.authorityInstances).toHaveLength(0)
 
     mocks.crosswsAdapter.handleDurableUpgrade.mockResolvedValue(new Response('upgrade'))
     const upgradeResponse = await instance.fetch(
       new Request('https://telefunc.test/_telefunc', { headers: { upgrade: 'websocket' } }),
     )
     expect(upgradeResponse).toBeInstanceOf(Response)
+    expect(mocks.crosswsAdapter.handleDurableInit).toHaveBeenCalledWith(instance, ctx, {
+      TelefuncDurableObject: binding,
+    })
     expect(mocks.crosswsAdapter.handleDurableUpgrade).toHaveBeenCalled()
 
     const response = await instance.fetch(

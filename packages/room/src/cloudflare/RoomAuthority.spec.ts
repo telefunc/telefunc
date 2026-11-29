@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TelefuncExtensionNamespace } from 'telefunc/__internal'
+import { createDeferred, type TelefuncExtensionNamespace } from 'telefunc/__internal'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { OperationArgs } from '../server/store/roomOperations.js'
 import { hasNodeSqlite, sqliteStorage } from '../../../telefunc/wire-protocol/test/cloudflareSql.js'
@@ -9,7 +9,7 @@ afterEach(() => vi.useRealTimers())
 
 /** An open room's authority on the SQLite stand-in, whose hand-ons and directory calls are taken at once: its storage,
  *  the seq of each commit it handed on, and the method and arguments of each call to a directory. */
-async function openRoom() {
+async function openRoom(forwarded?: Promise<void>) {
   const directoryCalls: unknown[][] = []
   const namespace: TelefuncExtensionNamespace = {
     idFromName: (name) => name,
@@ -24,9 +24,14 @@ async function openRoom() {
   const handedOn: number[] = []
   const { storage } = sqliteStorage()
   const room = new RoomAuthority(
-    { storage },
+    { storage, waitUntil() {} },
     {
-      regions: { forward: async (_key, delivery) => void handedOn.push(delivery.info.seq) },
+      regions: {
+        async forward(_key, delivery) {
+          handedOn.push(delivery.info.seq)
+          await forwarded
+        },
+      },
       getNamespace: () => namespace,
     },
   )
@@ -81,7 +86,8 @@ describe.runIf(hasNodeSqlite)("RoomAuthority: a member's join, sent again", () =
 describe.runIf(hasNodeSqlite)('RoomAuthority: a closing head whose closer stopped', () => {
   it("is closed on the alarm at its close lease's end: its closed frame handed on, its data dropped, its listing gone", async () => {
     vi.useFakeTimers()
-    const { room, storage, handedOn, directoryCalls } = await openRoom()
+    const forwarding = createDeferred<void>()
+    const { room, storage, handedOn, directoryCalls } = await openRoom(forwarding.promise)
     await room.commitLane('room', 'inc', { kind: 'semantic' }, new Uint8Array([1]))
     const closing = await room.compareExchangeHead(
       { form: 'rev', rev: 'rev' },
@@ -104,7 +110,14 @@ describe.runIf(hasNodeSqlite)('RoomAuthority: a closing head whose closer stoppe
     handedOn.length = 0
     directoryCalls.length = 0
     vi.setSystemTime(leaseEnd + 1)
-    await room.alarm()
+    const finished = vi.fn()
+    const alarmRun = room.alarm().then(finished)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(handedOn).toEqual([1])
+    expect(finished).not.toHaveBeenCalled()
+    forwarding.resolve()
+    await alarmRun
+    expect(storage.sql.exec('SELECT * FROM handoff').toArray()).toEqual([])
     expect({
       alarmPastLease: alarm !== null && alarm > leaseEnd && alarm <= leaseEnd + 1,
       state: (await room.readHead())?.state,

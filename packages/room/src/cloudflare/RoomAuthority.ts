@@ -186,13 +186,14 @@ const CONTROL_LANE: LaneId = { kind: 'control' }
 /** Room's part of a Durable Object that is a room's authority, fanning out through Broadcast's `regions`. Its tables are
  *  created on first use. */
 class RoomAuthority {
-  private readonly ctx: { storage: DurableStorage }
+  private readonly ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void }
   private readonly getNamespace: () => TelefuncExtensionNamespace
   private readonly fanout: Fanout
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
   private readonly directoryCalls = new OrderedStubs<RegionDirectoryStub>()
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
+  private directoryUnavailable = false
   /** The alarm as this run set it, or undefined until it sets one: the first schedule of a run sets it, whatever an
    *  earlier run had set. */
   private alarmAt: number | null | undefined = undefined
@@ -202,7 +203,7 @@ class RoomAuthority {
   private resumed = false
   private schema = false
 
-  constructor(ctx: { storage: DurableStorage }, { regions, getNamespace }: CloudflareExtensionKit) {
+  constructor(ctx: RoomAuthority['ctx'], { regions, getNamespace }: CloudflareExtensionKit) {
     this.ctx = ctx
     this.getNamespace = getNamespace
     this.fanout = new Fanout({ regions })
@@ -376,7 +377,7 @@ class RoomAuthority {
   private resumeHandoffs(again = false): void {
     if (this.resumed && !again) return
     this.resumed = true
-    for (const handoff of listHandoffs(this.sql())) this.handOn(handoff)
+    for (const handoff of listHandoffs(this.sql())) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** Hands a stored commit on to the session DOs subscribed to its lane now, once per run of the object; its row goes
@@ -398,11 +399,14 @@ class RoomAuthority {
    *  lost, if it was, in the same transaction. */
   private async settleHandOn(handoff: Handoff, delivery: Promise<void>): Promise<string | null> {
     const lost = await lostReason(delivery)
-    this.transaction((sql) => {
-      deleteHandoff(sql, handoff)
-      if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
-    })
-    this.handingOn.delete(handoffKey(handoff))
+    try {
+      this.transaction((sql) => {
+        deleteHandoff(sql, handoff)
+        if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
+      })
+    } finally {
+      this.handingOn.delete(handoffKey(handoff))
+    }
     return lost
   }
 
@@ -420,7 +424,7 @@ class RoomAuthority {
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // No committer awaits a data or binary frame's handoff, so a lost one is reported here.
-      void reportIfLost(delivery, roomId, lane)
+      this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
     }
     const lost =
@@ -500,7 +504,7 @@ class RoomAuthority {
     })
     await this.scheduleMaintenanceIfNeeded()
     // The listing is stored: what the directory shows of it follows, here or from the alarm.
-    await this.showInDirectory().catch(() => {})
+    await this.showInDirectory()
   }
 
   async directoryGet(): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
@@ -512,11 +516,11 @@ class RoomAuthority {
     this.alarmAt = null
     try {
       this.resumeHandoffs(true)
-      const now = Date.now()
-      this.finishStoppedClose(now)
-      this.runSweep(now)
+      this.finishStoppedClose(Date.now())
+      await Promise.allSettled(this.handingOn.values())
+      this.runSweep(Date.now())
       await this.scheduleMaintenanceIfNeeded()
-      await this.showInDirectory().catch(() => {})
+      await this.showInDirectory()
     } finally {
       await this.scheduleMaintenanceIfNeeded()
     }
@@ -566,7 +570,7 @@ class RoomAuthority {
   }
 
   /** The listing's unsent version to its region's directory, and each newer one that comes meanwhile; one whose call
-   *  fails is due again a retry from now, and rejects this. */
+   *  fails is due again a retry from now. */
   private showInDirectory(): Promise<void> {
     this.showing ??= this.sendListing().finally(() => {
       this.showing = null
@@ -582,10 +586,14 @@ class RoomAuthority {
         const show = (directory: RegionDirectoryStub) => directory.show(roomId, incTag, version)
         await this.directoryCalls.call(bucket, open, show, { deadline: Date.now() + LEASE_CALL_DEADLINE_MS })
       } catch (error) {
+        if (!this.directoryUnavailable)
+          console.error(new Error(`Could not sync Room directory for '${roomId}'`, { cause: error }))
+        this.directoryUnavailable = true
         this.transaction((sql) => resendListing(sql, version, Date.now() + ROOM_MAINTENANCE_RETRY_MS))
         await this.scheduleMaintenanceIfNeeded()
-        throw error
+        return
       }
+      this.directoryUnavailable = false
       this.transaction((sql) => resendListing(sql, version, null))
       await this.scheduleMaintenanceIfNeeded()
     }

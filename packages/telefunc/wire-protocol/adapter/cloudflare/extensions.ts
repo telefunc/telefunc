@@ -96,7 +96,7 @@ type CloudflareMember = {
   readonly hostKey: string
   /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a sender that keeps its own
    *  list of receivers; returns what stops them. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
+  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): (removal?: Promise<boolean>) => void
 }
 
 /** The methods an extension's Durable Object serves, by name, which are all a call can reach of it. */
@@ -129,7 +129,10 @@ type CloudflareExtension = {
   name: string
   /** Builds the extension's part of a Durable Object, once, on its first `telefuncDurableObjectCall()`; `ctx` holds the
    *  Durable Object's storage. Its `alarm()` gets the Durable Object's alarms. */
-  durableObject?: (ctx: { storage: DurableStorage }, kit: CloudflareExtensionKit) => CloudflareExtensionDurableObject
+  durableObject?: (
+    ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void },
+    kit: CloudflareExtensionKit,
+  ) => CloudflareExtensionDurableObject
   /** The backend planes the Cloudflare backend serves for the extension; `serveCloudflarePlane()` makes each. */
   planes?: readonly CloudflarePlane[]
 }

@@ -32,7 +32,7 @@ import {
 } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
+import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/CloudflareBackend.js'
 import {
@@ -82,7 +82,7 @@ type CloudflareOptions = {
   instanceName?: string
   context?: (request: Request, env: Cloudflare.Env) => TelefuncNamespace.Context | Promise<TelefuncNamespace.Context>
   scale?: CloudflareScale
-  locationFallback?: DurableObjectLocationHint
+  locationFallback?: LocationBucket
   jurisdiction?: DurableObjectJurisdiction
 }
 
@@ -150,9 +150,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   // One class for every role; an instance's name decides which: a session shard, a Broadcast key authority or
   // coordinator, or an extension's `durableObject`.
   const TelefuncDurableObject = class extends DurableObject<Cloudflare.Env> {
-    private readonly authorityState: CloudflareBroadcastAuthorityState
+    private authorityState: CloudflareBroadcastAuthorityState | undefined
     private readonly broadcastCalls: BroadcastCalls = new OrderedStubs()
-    private readonly session: CloudflareSession
+    private session: CloudflareSession | undefined
     // An own field, not a method: Workers RPC lets any stub call a method on a Durable Object's prototype.
     private readonly extensionDurableObject: (name: string) => CloudflareExtensionDurableObject
     /** The extension this Durable Object's storage is known to hold. */
@@ -160,19 +160,28 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
       super(ctx, env)
-      this.authorityState = new CloudflareBroadcastAuthorityState(ctx)
-      const id = ctx.id.toString()
-      this.session = cloudflareSession(broadcast.member(id, this.broadcastCalls), new ChannelMux({ hostId: id }))
       this.extensionDurableObject = extensionDurableObjects(ctx, env, this.broadcastCalls)
-      crosswsAdapter.handleDurableInit(this, ctx, env)
     }
+
+    private getSession = (): CloudflareSession => {
+      if (this.session === undefined) {
+        const id = this.ctx.id.toString()
+        this.session = cloudflareSession(broadcast.member(id, this.broadcastCalls), new ChannelMux({ hostId: id }))
+        crosswsAdapter.handleDurableInit(this, this.ctx, this.env)
+      }
+      return this.session
+    }
+
+    private authority = (): CloudflareBroadcastAuthorityState =>
+      (this.authorityState ??= new CloudflareBroadcastAuthorityState(this.ctx))
 
     // App code runs in every entry but the constructor and `telefuncBroadcastPublish`: each runs it as this object's.
     async fetch(request: Request) {
-      servesRequest(this.session, request)
-      return withCloudflareSession(this.session, async () => {
+      const session = this.getSession()
+      servesRequest(session, request)
+      return withCloudflareSession(session, async () => {
         const target = readForwardedTarget(request)
-        if (target) this.session.broadcast.locate(target.locationBucket)
+        if (target) session.broadcast.locate(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
@@ -186,22 +195,22 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     }
 
     webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-      return withCloudflareSession(this.session, () => crosswsAdapter.handleDurableMessage(this, ws, message))
+      return withCloudflareSession(this.getSession(), () => crosswsAdapter.handleDurableMessage(this, ws, message))
     }
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
-      return withCloudflareSession(this.session, () =>
+      return withCloudflareSession(this.getSession(), () =>
         crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean),
       )
     }
 
     webSocketError(ws: WebSocket) {
-      return withCloudflareSession(this.session, () => closeOnDurableError(crosswsAdapter, this, ws))
+      return withCloudflareSession(this.getSession(), () => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
     telefuncBroadcastPublish(request: BroadcastPublishRequest) {
-      return broadcast.publishToSubscribers(this.authorityState, this.broadcastCalls, request)
+      return broadcast.publishToSubscribers(this.authority(), this.broadcastCalls, request)
     }
 
     telefuncBroadcastForward(request: BroadcastForwardRequest) {
@@ -209,44 +218,43 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     }
 
     telefuncBroadcastDeliver(delivery: BroadcastDelivery) {
-      return withCloudflareSession(this.session, () => this.session.broadcast.deliver(delivery))
+      const session = this.getSession()
+      return withCloudflareSession(session, () => session.broadcast.deliver(delivery))
     }
 
     telefuncBroadcastGrant(member: string) {
-      return this.authorityState.grant(member)
+      return this.authority().grant(member)
     }
 
     telefuncBroadcastHold(request: BroadcastHoldRequest) {
-      return this.authorityState.hold(request)
+      return this.authority().hold(request)
     }
 
     telefuncBroadcastRenew(request: BroadcastLeaseRequest) {
-      return this.authorityState.renew(request)
+      return this.authority().renew(request)
     }
 
     telefuncBroadcastRelease(request: BroadcastReleaseRequest) {
-      return this.authorityState.release(request)
+      return this.authority().release(request)
     }
 
     /** The RPC method every extension's `durableObject` is called through. */
     async telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown> {
+      const storedName = this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY)
+      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
       const { methods } = this.extensionDurableObject(name)
       const call = Object.hasOwn(methods, method) ? methods[method] : undefined
       assertUsage(call, `The Cloudflare extension ${name} serves no Durable Object method ${method}()`)
-      if (this.storedExtension !== name) {
-        if ((await this.ctx.storage.get(EXTENSION_STORAGE_KEY)) !== name) {
-          await this.ctx.storage.put(EXTENSION_STORAGE_KEY, name)
-        }
-        this.storedExtension = name
-      }
+      if (storedName === undefined) this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
+      this.storedExtension = name
       return Reflect.apply(call, methods, args)
     }
 
     /** An extension's `durableObject` schedules its alarms; a Broadcast key's authority, which belongs to no extension,
      *  its sweep. */
     async alarm(): Promise<void> {
-      const name: unknown = await this.ctx.storage.get(EXTENSION_STORAGE_KEY)
-      if (typeof name !== 'string') return this.authorityState.alarm()
+      const name = this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY)
+      if (name === undefined) return this.authority().alarm()
       this.storedExtension = name
       await this.extensionDurableObject(name).alarm?.()
     }

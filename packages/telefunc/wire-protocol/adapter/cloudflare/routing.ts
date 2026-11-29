@@ -38,8 +38,8 @@ const BROADCAST_BUCKETS_BY_NAME = new Map<string, LocationBucket>(
   DEFAULT_BROADCAST_BUCKETS.map((bucket) => [bucket, bucket]),
 )
 
-type LocationBucket = DurableObjectLocationHint
-type CloudflareScale = number | Partial<Record<DurableObjectLocationHint, number>>
+type LocationBucket = (typeof DEFAULT_BROADCAST_BUCKETS)[number]
+type CloudflareScale = number | Partial<Record<LocationBucket, number>>
 type SessionRoutingTarget = {
   sessionInstanceName: string
   locationBucket: LocationBucket
@@ -53,7 +53,7 @@ const CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP = {
   OC: 'oc',
   SA: 'enam',
   AN: 'oc',
-} as const satisfies Partial<Record<string, DurableObjectLocationHint>>
+} as const satisfies Partial<Record<string, LocationBucket>>
 /** Each colo's bucket, and each continent's, by its code. */
 const BUCKETS_BY_COLO = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_COLO_LOCATION_HINT_MAP))
 const BUCKETS_BY_CONTINENT = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP))
@@ -82,7 +82,7 @@ function resolveSessionRoutingTarget(
   baseInstanceName: string,
   scale: CloudflareScale | undefined,
   request: Request,
-  locationFallback: DurableObjectLocationHint,
+  locationFallback: LocationBucket,
   token: string,
   home: string | null,
 ): SessionRoutingTarget {
@@ -127,15 +127,7 @@ function getDeterministicKeyBucketIndex(key: string, bucketCount: number): numbe
 }
 
 /** Resolves the canonical Cloudflare location hint for one request, or the explicit user fallback when no precise hint exists. */
-function resolveCloudflareLocationHint(
-  request: Request,
-  locationFallback: DurableObjectLocationHint,
-): DurableObjectLocationHint {
-  assert(
-    BROADCAST_BUCKETS_BY_NAME.has(locationFallback),
-    `Cloudflare locationFallback must be one of ${DEFAULT_BROADCAST_BUCKETS.join(', ')}. Received ${String(locationFallback)}.`,
-  )
-
+function resolveCloudflareLocationHint(request: Request, locationFallback: LocationBucket): LocationBucket {
   const { cf } = request
   return bucketOf(BUCKETS_BY_COLO, cf?.colo) ?? bucketOf(BUCKETS_BY_CONTINENT, cf?.continent) ?? locationFallback
 }
@@ -163,10 +155,11 @@ function getBucketScale(scale: CloudflareScale | undefined, locationBucket: Loca
  * That only works when `locationFallback` itself is scaled — otherwise the fallback lands on a bucket
  * with no shards and routing throws at request time. Enforce it once, at config time.
  */
-function assertLocationFallbackIsScaled(
-  scale: CloudflareScale | undefined,
-  locationFallback: DurableObjectLocationHint,
-): void {
+function assertLocationFallbackIsScaled(scale: CloudflareScale | undefined, locationFallback: LocationBucket): void {
+  assertUsage(
+    BROADCAST_BUCKETS_BY_NAME.has(locationFallback),
+    `Cloudflare locationFallback must be one of ${DEFAULT_BROADCAST_BUCKETS.join(', ')}. Received ${String(locationFallback)}.`,
+  )
   if (typeof scale !== 'object') return
   assertUsage(
     getScaleCountForBucket(scale, locationFallback) > 0,
