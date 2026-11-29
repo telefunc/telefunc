@@ -48,13 +48,12 @@ import {
   openRoomAuthority,
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
-import { operationRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
+import { operationRequest } from '../server/store/roomOperations.js'
 import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
 
-/** A subscription requires its session DO's context; a lane commit made in one goes through that session's ordered
- *  stub. */
+/** Authority calls from a session DO use its ordered line. Other callers use the authority stub. */
 class CloudflareRoomDriver implements RoomDriver {
   private readonly getNamespace: CloudflarePlaneKit['getNamespace']
   private readonly locationFallback: string
@@ -75,25 +74,26 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async readHead(roomId: string): Promise<RoomHead | null> {
-    return this.stub(roomId).readHead()
+    return this.call(roomId, (authority) => authority.readHead())
   }
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
-    return rowLimited(this.stub(roomId).compareExchangeHead(expected, next, { roomId, bucket: this.bucketHere() }))
+    const place = { roomId, bucket: this.bucketHere() }
+    return this.call(roomId, (authority) => authority.compareExchangeHead(expected, next, place))
   }
 
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
-    return this.stub(roomId).readCells(inc, sel)
+    return this.call(roomId, (authority) => authority.readCells(inc, sel))
   }
 
   async readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
-    return this.stub(roomId).readExpiringCells(inc, keys)
+    return this.call(roomId, (authority) => authority.readExpiringCells(inc, keys))
   }
 
   async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
     let cursor: string | undefined
     do {
-      const page = await this.stub(roomId).readCellPage(inc, prefix, cursor, beside)
+      const page = await this.call(roomId, (authority) => authority.readCellPage(inc, prefix, cursor, beside))
       yield page
       if (page.kind === 'stale-incarnation') return
       cursor = page.cursor
@@ -101,7 +101,7 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
-    return rowLimited(this.stub(roomId).compareExchangeCells(inc, exchange))
+    return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange))
   }
 
   async commitLane(
@@ -129,7 +129,6 @@ class CloudflareRoomDriver implements RoomDriver {
     )
   }
 
-  /** In the room's authority, by the operation's name, through the session's ordered stub as a commit goes. */
   async runOperation<N extends OperationName>(
     roomId: string,
     inc: string,
@@ -138,7 +137,8 @@ class CloudflareRoomDriver implements RoomDriver {
     options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
-    return this.sentOperation(roomId, inc, operationRequest(operation, args))
+    const request = operationRequest(operation, args)
+    return operationResult(request.name, await this.call(roomId, (authority) => authority.runOperation(inc, request)))
   }
 
   /** As `runOperation()`. A join that waits for this session's inbox of its member, which the join registers, carries
@@ -154,8 +154,7 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSessionSubscriptions()
     const inbox = session?.attemptOf(roomId, inc, { kind: 'inbox', member: options.inbox.member })
     if (session === null || inbox?.registeredByOperation !== true) {
-      await beforeOperation(options)
-      return this.sentOperation(roomId, inc, operationRequest(join, args))
+      return this.runOperation(roomId, inc, join, args, options)
     }
     const deadline = Date.now() + ROOM_JOIN_DEADLINE_MS
     return operationResult(
@@ -164,48 +163,35 @@ class CloudflareRoomDriver implements RoomDriver {
     )
   }
 
-  private async sentOperation<N extends OperationName>(
-    roomId: string,
-    inc: string,
-    request: RoomOperationRequest<N>,
-  ): Promise<OperationResult<OperationValue[N]>> {
-    const session = currentRoomSessionSubscriptions()
-    const run = (stub: CloudflareRoomAuthorityStub) => stub.runOperation(inc, request)
-    return operationResult(
-      request.name,
-      await rowLimited(session ? session.callAuthority(roomId, run) : run(this.stub(roomId))),
-    )
-  }
-
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {
-    return this.stub(roomId).readLaneOrder(inc, lane)
+    return this.call(roomId, (authority) => authority.readLaneOrder(inc, lane))
   }
 
   async readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null> {
-    return this.stub(roomId).readRetained(inc, lane)
+    return this.call(roomId, (authority) => authority.readRetained(inc, lane))
   }
 
   async listRetained(roomId: string, inc: string, of?: RetainedOf): Promise<LaneId[]> {
-    return this.stub(roomId).listRetained(inc, of)
+    return this.call(roomId, (authority) => authority.listRetained(inc, of))
   }
 
   async dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.stub(roomId).dropIncarnation(inc)
+    return this.call(roomId, (authority) => authority.dropIncarnation(inc))
   }
 
   // A room's listing is kept by its own authority, which lists what its head lists, with the head's exchange, and sends
   // it to its region's directory for `Room.list()`: a put or a delete sends it and waits for the directory.
 
   async directoryPut(roomId: string): Promise<void> {
-    return this.stub(roomId).directoryShow()
+    return this.call(roomId, (authority) => authority.directoryShow())
   }
 
   async directoryDelete(roomId: string, version: string): Promise<void> {
-    return this.stub(roomId).directoryShow(version)
+    return this.call(roomId, (authority) => authority.directoryShow(version))
   }
 
   async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
-    return this.stub(roomId).directoryGet()
+    return this.call(roomId, (authority) => authority.directoryGet())
   }
 
   async directoryList(prefix: string, cursor?: string): Promise<DirectoryPage> {
@@ -219,6 +205,11 @@ class CloudflareRoomDriver implements RoomDriver {
   /** Never any: each room's authority settles its own listing, and finishes a close its closer stopped, on its alarm. */
   async directoryDue(): Promise<DirectoryEntry[]> {
     return []
+  }
+
+  private call<T>(roomId: string, invoke: (authority: CloudflareRoomAuthorityStub) => Promise<T>): Promise<T> {
+    const session = currentRoomSessionSubscriptions()
+    return rowLimited(session === null ? invoke(this.stub(roomId)) : session.callAuthority(roomId, invoke))
   }
 
   /** A room's authority, which the call that creates it places in `bucketHere()`. */

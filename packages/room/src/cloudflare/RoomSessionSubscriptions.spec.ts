@@ -96,10 +96,7 @@ function setup(
   /** Another lane of the room, on the same ordered stub. */
   const subscribe = (other: LaneId) => subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane: other }, receiver)
   /** A commit of the session's to the room, through its ordered stub, as the driver's `commitLane` sends it. */
-  const commit = () =>
-    subscriptions
-      .callAuthority('room', (stub) => stub.commitLane('room', 'inc', { kind: 'semantic' }, new Uint8Array()))
-      .catch(() => {})
+  const commit = () => subscriptions.commitLane(['room', 'inc', { kind: 'semantic' }, new Uint8Array()]).catch(() => {})
   /** The session's attempt on `lane`, as its driver finds it. */
   const attemptOn = () => {
     const found = subscriptions.attemptOf('room', 'inc', lane)
