@@ -1,6 +1,8 @@
-import { expect, it, onTestFinished } from 'vitest'
+import { getEventListeners } from 'node:events'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { config } from 'telefunc'
 import { ChannelOverflowError } from 'telefunc/client'
+import { MemoryAccount } from 'telefunc/__internal'
 import { createRequestContext } from '../../../telefunc/dist/node/server/context/requestContext.js'
 import { serializeTelefunctionResult } from '../../../telefunc/dist/node/server/runTelefunc/serializeTelefunctionResult.js'
 import { getGlobalObject } from '../../../telefunc/dist/utils/getGlobalObject.js'
@@ -111,6 +113,64 @@ it('bounds four concurrent room message iterators by the shared channel memory c
   )
   for (const reader of readers) await reader.return?.()
   expect(ledger.total).toBe(0)
+})
+
+it('counts unread messages from closed rooms against the shared channel memory cap', async () => {
+  const ledger = getGlobalObject('channelMemory.ts', { total: 0, accounts: new Set() })
+  const first = await Room.create('closed-messages-first')
+  const second = await Room.create('closed-messages-second')
+  const controller = new AbortController()
+  const reader = first.messages({ signal: controller.signal })
+  const other = second.messages()
+  onTestFinished(async () => {
+    await reader.return?.()
+    await other.return?.()
+    await Room.close(first.id)
+    await Room.close(second.id)
+  })
+
+  const started = reader.next()
+  await Room.publish(first.id, 'first')
+  await started
+  const payload = 'X'.repeat(1_500_000)
+  await Room.publish(first.id, payload)
+  expect(ledger.total).toBe(1_500_066)
+
+  await Room.close(first.id)
+  expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+  controller.abort()
+  const otherStarted = other.next()
+  await Room.publish(second.id, 'first')
+  await otherStarted
+  await Room.publish(second.id, 'Y'.repeat(1_500_000))
+  await Room.close(second.id)
+  expect(ledger.total).toBe(1_500_066)
+  await expect(other.next()).rejects.toBeInstanceOf(ChannelOverflowError)
+
+  await expect(reader.next()).resolves.toMatchObject({ done: false, value: { type: 'text', data: payload } })
+  expect(ledger.total).toBe(0)
+  await expect(reader.next()).resolves.toEqual({ done: true, value: undefined })
+})
+
+it('releases the memory account of an empty Room iterator on close', async () => {
+  const room = await Room.create('closed-messages-empty')
+  const reader = room.messages()
+  onTestFinished(async () => {
+    await reader.return?.()
+    await Room.close(room.id)
+  })
+  const started = reader.next()
+  await Room.publish(room.id, 'first')
+  await started
+
+  const release = vi.spyOn(MemoryAccount.prototype, 'release')
+  try {
+    await Room.close(room.id)
+    expect(release).toHaveBeenCalledOnce()
+  } finally {
+    release.mockRestore()
+  }
+  await expect(reader.next()).resolves.toEqual({ done: true, value: undefined })
 })
 
 function attachPage(channel: ServerChannel): void {

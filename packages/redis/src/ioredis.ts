@@ -31,7 +31,7 @@ import { Writable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
 import { hasFlag } from '@ioredis/commands'
 import { Cluster, Command, Redis } from 'ioredis'
-import { isObject, utf8ByteLength } from 'telefunc/__internal'
+import { isObject } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { getGlobalObject } from './getGlobalObject.js'
 
@@ -115,9 +115,9 @@ class StoreRequest extends Command {
 /** The length in bytes of the RESP frame of a command `name` with `args`, as ioredis writes it: each argument is
  *  `$<length>\r\n<argument>\r\n`. */
 function frameBytes(name: string, args: readonly unknown[]): number {
-  let bytes = utf8ByteLength(frameHead(name, args))
+  let bytes = Buffer.byteLength(frameHead(name, args), 'utf8')
   for (const arg of args) {
-    const length = argumentBytes(argument(arg))
+    const length = Buffer.byteLength(argument(arg), 'utf8')
     bytes += String(length).length + length + 5
   }
   return bytes
@@ -126,21 +126,17 @@ function frameBytes(name: string, args: readonly unknown[]): number {
 /** The RESP frame of a command `name` with `args`, as the pieces ioredis joins. */
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
   const pieces: (string | Buffer)[] = [frameHead(name, args)]
-  for (const arg of args) pieces.push(`$${argumentBytes(argument(arg))}\r\n`, argument(arg), '\r\n')
+  for (const arg of args) pieces.push(`$${Buffer.byteLength(argument(arg), 'utf8')}\r\n`, argument(arg), '\r\n')
   return pieces
 }
 
 const frameHead = (name: string, args: readonly unknown[]) =>
-  `*${args.length + 1}\r\n$${utf8ByteLength(name)}\r\n${name}\r\n`
+  `*${args.length + 1}\r\n$${Buffer.byteLength(name, 'utf8')}\r\n${name}\r\n`
 
 /** An argument as ioredis keeps it once it made the command: a string or bytes. */
 function argument(arg: unknown): string | Buffer {
   assert(typeof arg === 'string' || Buffer.isBuffer(arg))
   return arg
-}
-
-function argumentBytes(arg: string | Buffer): number {
-  return typeof arg === 'string' ? utf8ByteLength(arg) : arg.byteLength
 }
 
 /** The frame's pieces as slices of at most `SLICE_BYTES`: a piece longer than a slice is cut into views of itself. */
