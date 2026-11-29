@@ -292,6 +292,52 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   })
 
   it.each([
+    ['forward', 1, 68, 1000, 33],
+    ['publish', 1, 70, 1500, 33],
+    ['publish', 2, 55, 1500, 36],
+    ['publish', 1, 101, 0, 64],
+  ] as const)(
+    'sheds %s under pressure (%i peers, %i frames each) at %i ms',
+    async (kind, peers, count, grace, lost) => {
+      const held = Promise.withResolvers<null>()
+      const links = openLinks(() => held.promise)
+      const route = { key: 'video', kind: 'binary' } as const
+      const rejected = vi.fn()
+      const answers = []
+      for (let peer = 0; peer < peers; peer++) {
+        for (let i = 0; i < count; i++) {
+          const target = { name: String(peer) }
+          const payload = new Uint8Array(MiB / 2)
+          const answer =
+            kind === 'forward'
+              ? links.send(target, {
+                  kind,
+                  request: {
+                    payload,
+                    info: { seq: i + 1, timestamp: 0 },
+                    routes: [route],
+                    members: ['viewer'],
+                    settled: true,
+                  },
+                })
+              : links.send(target, { kind, request: { ...route, payload } })
+          answers.push(answer.catch(rejected))
+        }
+      }
+      if (grace > 0) {
+        await vi.advanceTimersByTimeAsync(grace - 1)
+        expect(rejected).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+      } else {
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(rejected).toHaveBeenCalledTimes(lost)
+      held.resolve(null)
+      await Promise.all(answers)
+    },
+  )
+
+  it.each([
     ['forward', 60],
     ['publish', 65],
   ] as const)('keeps a settled %s moving after a 150 ms inter-region delay', async (kind, count) => {
@@ -792,6 +838,35 @@ describe('the outgoing Cloudflare link queue', () => {
     await Promise.all(first)
     await expect(Promise.all(lossy)).resolves.toEqual([0, 0])
     expect((await reliable).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'rejected'])
+  })
+
+  it.each([
+    [2, 0.25, 15.7, 15.9],
+    [4, 0.5, 7.6, 7.9],
+  ])('keeps a mixed carrier beside %i stalled reliable links under hard pressure', async (peers, doc, cam, stalled) => {
+    const wire = deliveryLinks()
+    const alice = [
+      wire.send('alice', 1, new Uint8Array(MiB)),
+      wire.send('alice', 2, new Uint8Array(doc * MiB)),
+      wire.send('alice', 3, new Uint8Array(cam * MiB), 'camera'),
+    ]
+    const healthy = Promise.all(alice)
+    void healthy.catch(() => {})
+    const slow = Promise.allSettled(
+      Array.from({ length: peers }, (_, i) => [
+        wire.send('slow-' + i, 1, tiny),
+        wire.send('slow-' + i, 2, new Uint8Array(stalled * MiB)),
+      ]).flat(),
+    )
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    await expect(healthy).resolves.toEqual([0, 0, 0])
+    expect((await slow).filter(({ status }) => status === 'rejected')).toHaveLength(1)
+    expect(wire.received.filter(([name]) => name === 'alice')).toEqual([
+      ['alice', 1],
+      ['alice', 2],
+      ['alice', 3],
+    ])
   })
 
   it.each([

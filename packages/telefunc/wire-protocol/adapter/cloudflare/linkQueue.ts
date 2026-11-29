@@ -439,8 +439,7 @@ class Links {
     const cap = line.queue.size > 1 ? line.queue.values().next().value?.settledCap : undefined
     if (cap !== undefined && line.settledBytes + line.queued > cap) {
       if (!this.settledPressure.has(line)) {
-        const grace = cap === FORWARD_BYTES ? 2 * STALL_MS : 3 * STALL_MS
-        this.settledPressure.set(line, { since: Date.now(), grace })
+        this.settledPressure.set(line, { since: Date.now(), grace: hopGrace(cap) })
       }
     } else if (this.settledPressure.size > 0) {
       this.settledPressure.delete(line)
@@ -475,22 +474,29 @@ class Links {
       const reliable = this.ordinaryQueued > HARD_QUEUE_BYTES ? new QueueBudget() : undefined
       let heaviest: Line | undefined
       let heaviestReliable: Line | undefined
+      let heaviestReliableBytes = 0
       let lossy: QueuedLossy | undefined
       let oldest = Infinity
       for (const line of this.lines.values()) {
         if (line.queued === 0 || hasLargeFrame(line)) continue
         // A send that advances the queue restarts the stall window.
-        const deadline = Math.max(line.waitingSince, line.lastSentAt) + STALL_MS
+        const grace = this.settledPressure.get(line)?.grace ?? hopGrace(line.queue.values().next().value?.settledCap)
+        const deadline = Math.max(line.waitingSince, line.lastSentAt) + grace
         oldest = Math.min(oldest, deadline)
         if (reliable === undefined && deadline > now) continue
         if (heaviest === undefined || line.queued > heaviest.queued) heaviest = line
+        let lineReliable = 0
         for (const [key, entry] of line.queue) {
           if (entry.slot === undefined) {
             reliable?.count(entry, 1)
-            if (heaviestReliable === undefined || line.queued > heaviestReliable.queued) heaviestReliable = line
+            lineReliable += entry.bytes
           } else if (lossy === undefined || entry.bytes > lossy.entry.bytes) {
             lossy = { line, key, entry }
           }
+        }
+        if (lineReliable > heaviestReliableBytes) {
+          heaviestReliable = line
+          heaviestReliableBytes = lineReliable
         }
       }
       const shed = heaviestReliable ?? heaviest
@@ -613,6 +619,12 @@ class Links {
 
 function hasLargeFrame(line: Line): boolean {
   return line.queued > QUEUE_BYTES && line.queued <= MAX_FRAME_BYTES && line.queue.size === 1
+}
+
+function hopGrace(cap?: number): number {
+  if (cap === FORWARD_BYTES) return 2 * STALL_MS
+  if (cap === PUBLISH_BYTES) return 3 * STALL_MS
+  return STALL_MS
 }
 
 function settledCap(frame: DataFrame): number | undefined {

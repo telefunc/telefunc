@@ -11,6 +11,7 @@ import { Room } from 'room-source/index.ts'
 
 const hub = new Telefunc({ scale: BENCH_SCALE })
 const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
+const linkOpens = new Map()
 const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
 const inc = 'bench-inc'
@@ -33,9 +34,10 @@ const burstSizes = {
   'direct-stream': Array(65).fill(MiB / 2),
   'large-order': [16, 17 * MiB, 16],
   'large-order-publish': [2 * MiB, 17 * MiB, 16],
-  'relay-reliable': Array(38).fill(MiB / 2),
-  'stalled-relay': Array(38).fill(MiB / 2),
-  'stalled-authority': Array(40).fill(MiB / 2),
+  'relay-reliable': Array(70).fill(MiB / 2),
+  'relay-cross-region': Array(35).fill(MiB / 2),
+  'stalled-relay': Array(70).fill(MiB / 2),
+  'stalled-authority': Array(55).fill(MiB / 2),
   fanout: [16, 32 * MiB - 248],
   'worker-shared-large-lossy': [16, 32 * MiB - 512],
 }
@@ -78,6 +80,8 @@ class MeasuredLink extends RpcTarget {
 }
 export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   telefuncLink() {
+    const id = this.ctx.id.name
+    linkOpens.set(id, (linkOpens.get(id) ?? 0) + 1)
     counters.opens++
     const link = super.telefuncLink()
     return new MeasuredLink((frame) => {
@@ -90,13 +94,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         heldCalls.relay++
         return stallDelivery(name, 2500, () => link.take(frame))
       }
-      if (frame.kind === 'publish' && frame.request.key === 'stalled-authority') {
+      if (frame.kind === 'publish' && frame.request.key.startsWith('stalled-authority')) {
         heldCalls.authority++
         return stallDelivery(name, 2500, () => link.take(frame))
       }
       if (
         frame.kind === 'forward' &&
-        frame.request.routes[0].key === 'session-38' &&
+        ['session-38', 'relay-cross-region'].includes(frame.request.routes[0].key) &&
         name?.startsWith('telefunc:broadcast:wnam:')
       ) {
         return delay(150).then(() => link.take(frame))
@@ -327,7 +331,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
   stop() {
     return this.ctx.abort()
   }
-  async receiver(bucket, mode, stallMs, paceMs) {
+  async receiver(bucket, mode, stallMs, paceMs, track) {
     this.stallMs = stallMs
     this.paceMs = paceMs
     this.session.broadcast.locate(bucket)
@@ -341,8 +345,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         else seqs.push(seq)
       }
       if (mode.startsWith('room')) {
-        const track =
-          mode.startsWith('room-pressure') || mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
+        track ??= mode.startsWith('room-pressure') || mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
         const attempt = this.room().subscribe({ roomId, inc, lane: { ...lane, track } }, { deliver })
         await new Promise((resolve, reject) =>
           attempt.onStateChange((state, reason) => {
@@ -432,15 +435,18 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
 async function publishBurst(mode) {
   const lossy = mode.endsWith('-lossy') || mode === 'lossy-25' || mode === 'worker-lossy-5'
   const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
+  const keys = mode === 'stalled-authority' ? [mode, mode + '-second'] : [mode]
   const started = Date.now()
   return Promise.all(
-    sizes.map(async (bytes) => {
-      try {
-        return (await Broadcast.publishBinary(mode, new Uint8Array(bytes), { lossy })).seq
-      } catch (error) {
-        return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
-      }
-    }),
+    keys.flatMap((key) =>
+      sizes.map(async (bytes) => {
+        try {
+          return (await Broadcast.publishBinary(key, new Uint8Array(bytes), { lossy })).seq
+        } catch (error) {
+          return { error: error.message, cause: error.cause?.message, elapsed: Date.now() - started }
+        }
+      }),
+    ),
   )
 }
 
@@ -460,7 +466,13 @@ export default {
       case '/receiver':
         await ns
           .getByName(id)
-          .receiver(url.searchParams.get('bucket'), mode, +url.searchParams.get('stall'), +url.searchParams.get('pace'))
+          .receiver(
+            url.searchParams.get('bucket'),
+            mode,
+            +url.searchParams.get('stall'),
+            +url.searchParams.get('pace'),
+            url.searchParams.get('track') ?? undefined,
+          )
         break
       case '/publish': {
         const duration = await ns
@@ -513,7 +525,7 @@ export default {
       case '/slow-started':
         return Response.json(slowStarted)
       case '/counters':
-        return Response.json(counters)
+        return Response.json(url.searchParams.has('id') ? (linkOpens.get(id) ?? 0) : counters)
       case '/receiver-stats':
         return Response.json(samples.get(id + ':' + mode) ?? [])
       case '/rows':
