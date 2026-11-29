@@ -1,4 +1,4 @@
-export { ParticipantBase, watchersOf }
+export { ParticipantBase }
 export type { ParticipantBaseOptions, MemberLink }
 
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -28,7 +28,7 @@ import {
   senderSnapshot,
 } from './arguments.js'
 import { MemberMeta, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
-import { backingOf, localBackings, localParticipantKey } from './participantFields.js'
+import { localParticipantKey, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
 import type {
@@ -97,7 +97,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private messageListeners: Listeners<(data: unknown, from: Sender | null) => unknown> | null = null
   private changeListeners: Listeners<() => unknown> | null = null
   private stopObservingChanges: (() => void) | undefined
-  private readonly [localParticipantKey] = {}
   /** What `onChange`'s listeners last heard of, while they listen. */
   private seen: Shown | null = null
   private changeDue = false
@@ -131,10 +130,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.selfDelivery = participant.selfDelivery
     this.identity = participant.identity
     this.link = link
-    localBackings.set(this[localParticipantKey], {
-      watchersOf: (tracks) => this.watchersOf(tracks),
-      sendPrivate: (to, field, data) => this.sendPrivate(to, field, data),
-    })
   }
 
   get meta(): ParticipantMeta {
@@ -227,12 +222,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     const request: MemberRequest = { __r: 'req-dm', to, data }
     if (ack) request.ack = true
     return await this.link.request(this.id, request)
-  }
-
-  /** A package's message to `to`, for its field `field` there (`sendPrivate()`). */
-  private async sendPrivate(to: string, field: string, data: unknown): Promise<void> {
-    this.assertActive()
-    await this.link.request(this.id, { __r: 'req-private', to, field, data: this._ownMessage(data) })
   }
 
   // Concurrent writes can commit out of request order: the participant adopts the sequence-accepted value, as
@@ -445,15 +434,20 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return Object.freeze({ track, watchers: Object.freeze(watchers), watcherCount })
   }
 
-  /** Who receives any of `tracks`: each participant, and each page with nobody to name, once. */
-  private watchersOf(tracks: readonly string[]): TracksWatchers {
-    const union = { watchers: new Set<string>(), pages: new Set<string>() }
-    for (const track of tracks) {
-      const watch = this.watchesNow.get(trackKey(track))
-      for (const id of watch?.watchers ?? []) union.watchers.add(id)
-      for (const page of watch?.pages ?? []) union.pages.add(page)
-    }
-    return this.watchersIn(union)
+  private readonly [localParticipantKey]: LocalBacking = {
+    sendPrivate: async (to, field, data) => {
+      this.assertActive()
+      await this.link.request(this.id, { __r: 'req-private', to, field, data: this._ownMessage(data) })
+    },
+    watchersOf: (tracks) => {
+      const union = { watchers: new Set<string>(), pages: new Set<string>() }
+      for (const track of tracks) {
+        const watch = this.watchesNow.get(trackKey(track))
+        for (const id of watch?.watchers ?? []) union.watchers.add(id)
+        for (const page of watch?.pages ?? []) union.pages.add(page)
+      }
+      return this.watchersIn(union)
+    },
   }
 
   /** The participants `watch` names as its room lists them, and how many receive the track. */
@@ -575,15 +569,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       if (listener) invokeChannelListener(listener, args, (err) => this._reportError(err))
     }
   }
-}
-
-/** Who receives any of your `tracks`, such as the tracks of one media source: each person, and each page or server-side
- *  room with nobody to name, once. */
-function watchersOf<P extends ParticipantMeta, Pub>(
-  me: LocalParticipant<P, Pub>,
-  tracks: readonly string[],
-): TracksWatchers<P, Pub> {
-  return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub>
 }
 
 /** In code-unit order, as `sort()` orders strings; no two entries share a track. */
