@@ -391,3 +391,11 @@ export const FC_PAGE_YIELD_BYTES = 64 * 1024
  *  hogging the loop doesn't affect this value, so we don't falsely throttle
  *  telefunc when the choke is elsewhere. */
 export const FC_SELF_UTIL_THRESHOLD = 0.5
+
+export const UPLOAD_ROTATE_BYTES = 56 * 1024 * 1024
+export const UPLOAD_MAX_BODY_BYTES = 92 * 1024 * 1024
+export const UPLOAD_HANDOFF_MAX_BYTES = 36 * 1024 * 1024
+export const MAX_RETIRING_UPLOADS = 4
+export const UPLOAD_LOSS_CLOSE_GRACE_MS = 2_000
+export const UPLOAD_ROTATE_MESSAGES = 40_000
+export const UPLOAD_MAX_MESSAGES = 50_000

@@ -14,7 +14,7 @@ import {
 } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
-import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
+import { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
 import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
@@ -32,7 +32,7 @@ import {
 import { pingDeadline } from '../../wire/pingDeadline.js'
 
 type SseChannelHttpResponse = {
-  statusCode: 200 | 400 | 409
+  statusCode: 200 | 204 | 400 | 409
   contentType: 'text/plain' | 'text/event-stream' | RefusalContentType
   headers: [string, string][]
   body: string | Readable | ReadableStream<Uint8Array<ArrayBuffer>>
@@ -84,7 +84,11 @@ class SseServerTransport {
     close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
   }
 
-  async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
+  async handleRequest(
+    request: Request,
+    readable: Readable | undefined,
+    clientGone?: AbortSignal,
+  ): Promise<SseChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (request.method !== 'POST') return refuse(REFUSED.notPost)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
@@ -117,6 +121,8 @@ class SseServerTransport {
           return this.handleClosePost(connId)
         case 'batch':
           return await this.handleBatchPost(connId, reader)
+        case 'uplink':
+          return await this.handleUplinkPost(connId, metadata.index, reader, clientGone)
       }
     } catch (err) {
       // A body that ends mid-frame is the client's: refused, quietly. Anything else is our bug — rethrow so the request
@@ -193,6 +199,29 @@ class SseServerTransport {
       }
     } finally {
       await this.settlePendingDispatches(wire)
+    }
+  }
+
+  private async handleUplinkPost(
+    connId: string,
+    index: number,
+    reader: FrameReader,
+    clientGone?: AbortSignal,
+  ): Promise<SseChannelHttpResponse> {
+    const chain = this.mux.uploadChain(connId)
+    if (chain === undefined) {
+      reader.letGo()
+      return refuse(REFUSED.noWire)
+    }
+    switch (await chain.read(index, reader, clientGone)) {
+      case 'ok':
+        return okResponse()
+      case 'drained':
+        return drainedResponse()
+      case 'truncated':
+        return refuse(REFUSED.truncated)
+      case 'no-wire':
+        return refuse(REFUSED.noWire)
     }
   }
 
@@ -419,16 +448,7 @@ class SseServerTransport {
     wire.resolveReady()
     const readOff = pingDeadline(this.mux.pingInterval, CHANNEL_TRANSPORT.SSE)
     wire.events.close(refused === null ? null : encode.end(wireEnd(refused)), readOff)
-    const { bodies } = wire
-    // Each request's own read awaits the same read-off, and takes its failure.
-    for (const body of bodies) body.discardRest('server').catch(() => {})
-    // Also with no body under read: a request that found the wire just before its end may yet start reading one. The
-    // timer holds the bodies alone, not the closed wire.
-    unrefTimer(
-      setTimeout(() => {
-        for (const body of bodies) body.letGo()
-      }, readOff),
-    )
+    letGoAfter(wire.bodies, readOff)
   }
 }
 
@@ -483,10 +503,15 @@ function okResponse(): SseChannelHttpResponse {
   return { statusCode: 200, contentType: 'text/plain', headers: [], body: '' }
 }
 
+function drainedResponse(): SseChannelHttpResponse {
+  return { statusCode: 204, contentType: 'text/plain', headers: [], body: '' }
+}
+
 async function handleSseChannelRequest(
   request: Request,
   readable: Readable | undefined,
+  clientGone?: AbortSignal,
 ): Promise<SseChannelHttpResponse> {
   globalObject.sseTransport ??= new SseServerTransport()
-  return globalObject.sseTransport.handleRequest(request, readable)
+  return globalObject.sseTransport.handleRequest(request, readable, clientGone)
 }

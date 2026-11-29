@@ -217,6 +217,10 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     this.heldBytes = 0
   }
 
+  get isOpen(): boolean {
+    return this.state === 'open'
+  }
+
   waitingPublishes(ix: number): number {
     const queued = this.mode.queue.waitingPublishes(ix)
     return this.held.length === 0 ? queued : queued + countWaitingPublishes(this.held, ix)

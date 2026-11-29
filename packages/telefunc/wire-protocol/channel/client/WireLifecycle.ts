@@ -66,7 +66,7 @@ interface TransportOwner {
   /** The server answered the attempt (a WebSocket's open, or the event stream's head before the wire opens), or the
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
-  onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
+  onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd, abandoned?: boolean): void
   /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
    *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
   onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
@@ -558,8 +558,13 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.dropWire(transport)
   }
 
-  onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
+  onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }, abandoned = false): void {
     if (this.closed) return
+    if (abandoned) {
+      if (end.kind === 'session-ended') this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
+      else if (end.kind === 'frame-refused') this.endRefusedChannel(end)
+      return
+    }
     if (transport === this.transport) this.sendQueue.onWireDisconnected()
     transport.detachHeartbeat()
     // A terminal server frame can end the session or channel even on a retired wire.
@@ -754,7 +759,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
-    const to = new WsTransport({ telefuncUrl: this.telefuncUrl, owner: this })
+    const to = newWsTransport(this.telefuncUrl, this.connectionOptions, this)
     const end = await this.upgrade.run(
       from,
       to,
@@ -1090,9 +1095,16 @@ const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
   (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
-  [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
+  [CHANNEL_TRANSPORT.WS]: newWsTransport,
   [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
     new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
+}
+
+function newWsTransport(telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle): WsTransport {
+  const uploadRequests = options.transports.includes(CHANNEL_TRANSPORT.SSE)
+    ? { fetchImpl: options.fetchImpl, userHeaders: options.headers }
+    : null
+  return new WsTransport({ telefuncUrl, uploadRequests, owner })
 }
 
 /** Convert a wire error code into the channel close error. */

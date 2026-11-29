@@ -6,8 +6,9 @@ export type { CloudflareOptions }
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
 import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
+import type { Peer } from 'crossws'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
+import { ChannelMux, getChannelMux, type SessionHold } from '../wire-protocol/channel/server/ChannelMux.js'
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
@@ -27,9 +28,16 @@ import {
   resolveSessionRoutingTarget,
 } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { assertUsage } from '../utils/assert.js'
+import { unrefTimer } from '../utils/unrefTimer.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
-import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
+import {
+  CHANNEL_TRANSPORT,
+  SESSION_HOME_HEADER,
+  STATUS_CODE_WIRE_VERSION,
+  UPLOAD_LOSS_CLOSE_GRACE_MS,
+  WS_CLOSE_PAGE_LEFT,
+} from '../wire-protocol/constants.js'
 import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/CloudflareBackend.js'
 import {
   getCloudflareExtension,
@@ -99,7 +107,12 @@ class Telefunc {
 }
 
 function telefunc(options?: CloudflareOptions): TelefuncServe {
-  setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
+  setAdapterLimits({
+    maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES,
+    maxMemory: DURABLE_OBJECT_MAX_MEMORY,
+    // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
+    billsIncomingWebSocketMessages: true,
+  })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const baseInstanceName = options?.instanceName ?? 'telefunc'
   const scale = options?.scale
@@ -107,10 +120,63 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
 
+  const deferredCloses = new Map<
+    Peer,
+    {
+      held: SessionHold | null
+      timer: ReturnType<typeof setTimeout>
+      deadlineAt: number
+    }
+  >()
   const crosswsAdapter = crossws({
     bindingName,
     instanceName: baseInstanceName,
-    ...getTelefuncChannelOptions({ bufferedAmount: () => undefined, copiesOnSend: true }),
+    ...getTelefuncChannelOptions({
+      bufferedAmount: () => undefined,
+      copiesOnSend: true,
+      cloudflareUplinks: {
+        wireHome: (request) => readForwardedTarget(request)?.locationBucket,
+        onUploadLoss(peer, held, terminate) {
+          const graceMs = Math.min(UPLOAD_LOSS_CLOSE_GRACE_MS, getChannelMux().reconnectTimeout)
+          const deadlineAt = Date.now() + graceMs
+          const timer = unrefTimer(
+            setTimeout(() => {
+              deferredCloses.delete(peer)
+              terminate(peer)
+            }, graceMs),
+          )
+          deferredCloses.set(peer, { held, timer, deadlineAt })
+        },
+        onClose(peer, details) {
+          const mux = getChannelMux()
+          const pageLeft = details?.code === WS_CLOSE_PAGE_LEFT
+          const deferred = deferredCloses.get(peer)
+          if (deferred !== undefined) {
+            if (pageLeft || details?.wasClean === true) {
+              clearTimeout(deferred.timer)
+              deferredCloses.delete(peer)
+              if (pageLeft && deferred.held !== null && Date.now() < deferred.deadlineAt) mux.endSession(deferred.held)
+            }
+            return
+          }
+          if (pageLeft) {
+            mux.onWireClosed(peer, 'pageLeft', details?.reason)
+            return
+          }
+          const usedUploads = mux.usedStreamingUploads(peer)
+          const deadlineAt =
+            usedUploads && details?.wasClean === false
+              ? Date.now() + Math.min(UPLOAD_LOSS_CLOSE_GRACE_MS, mux.reconnectTimeout)
+              : 0
+          const held = mux.onWireClosed(peer, 'transient')
+          const remainingMs = deadlineAt - Date.now()
+          if (held !== undefined && remainingMs > 0) {
+            const timer = unrefTimer(setTimeout(() => deferredCloses.delete(peer), remainingMs))
+            deferredCloses.set(peer, { held, timer, deadlineAt })
+          }
+        },
+      },
+    }),
   })
   function telefuncNamespace(env: Cloudflare.Env): TelefuncDurableObjectNamespace {
     // The binding is named at runtime, by `bindingName`, and the app's `Env` has no index signature: no type reaches it.

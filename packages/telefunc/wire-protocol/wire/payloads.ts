@@ -138,6 +138,7 @@ type ReconciledPayload = {
   ssePostIdleFlushDelay: number
   transports: ChannelTransports
   upgradeId?: string
+  uploadChain?: { id: string; home?: string }
 }
 
 function parseJsonPayload(payload: Uint8Array): unknown {

@@ -123,10 +123,9 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
  *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would. */
-type SseRequestMetadata = {
-  connId: string
-  kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
-}
+type SseRequestMetadata =
+  | { connId: string; kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close' }
+  | { connId: string; kind: 'uplink'; index: number }
 
 /** On the wire, a kind other than `batch` is its name set to `true`. */
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
@@ -134,6 +133,7 @@ const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const 
 /** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, else its kind set to `true`. */
 type WireSseRequestMetadata =
   | { connId: string }
+  | { connId: string; uplink: number }
   | {
       [Kind in (typeof SSE_REQUEST_FLAGS)[number]]: { connId: string } & Record<Kind, true>
     }[(typeof SSE_REQUEST_FLAGS)[number]]
@@ -176,13 +176,20 @@ function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
   const metadata = value as Record<string, unknown>
   const { connId } = metadata
   assertProtocol(typeof connId === 'string' && connId.length > 0, 'SSE request connId')
-  let kind: SseRequestMetadata['kind'] = 'batch'
+  let kind: Exclude<SseRequestMetadata['kind'], 'uplink'> = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
     if (metadata[flag] !== true) continue
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
-  return { connId, kind }
+  const { uplink } = metadata
+  if (uplink === undefined) return { connId, kind }
+  assertProtocol(kind === 'batch', 'SSE request of two kinds')
+  assertProtocol(
+    typeof uplink === 'number' && Number.isInteger(uplink) && uplink >= 0 && uplink <= 0xffffffff,
+    'SSE uplink index',
+  )
+  return { connId, kind: 'uplink', index: uplink }
 }
 
 // ===== Indexed frame (streaming multiplexing) =====
