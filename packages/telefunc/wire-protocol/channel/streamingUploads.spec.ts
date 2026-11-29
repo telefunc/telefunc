@@ -1,7 +1,7 @@
 // A Cloudflare page's uplink rides streaming uploads beside its WebSocket. Each case drives the real client and server
 // modules through fake sockets and requests, so the order of its steps is chosen rather than raced.
 
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { config as serverConfig } from '../../node/server/serverConfig.js'
 import { assert } from '../../utils/assert.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
@@ -23,6 +23,11 @@ vi.mock('../constants.js', async (importOriginal) => ({
   UPLOAD_ROTATE_MESSAGES: 2,
   UPLOAD_MAX_MESSAGES: 2,
 }))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 serverConfig.channel = { transports: ['sse', 'ws'] }
 
@@ -59,13 +64,13 @@ class FakeWebSocket {
   }
 }
 
-/** A transport whose WebSocket carried its uplink on an upload, then was lost. */
-function transportAfterLostUploads() {
+function transportWithUploadProbe(fetchImpl: typeof fetch, onTransportFrame = vi.fn()) {
   vi.stubGlobal('WebSocket', FakeWebSocket)
   FakeWebSocket.made = []
-  // What the transport tells its owner plays no part here.
-  const owner = new Proxy({}, { get: () => () => {} }) as TransportOwner
-  const fetchImpl = (() => new Promise<Response>(() => {})) as typeof fetch
+  const owner = new Proxy<Partial<TransportOwner>>(
+    { onTransportFrame },
+    { get: (target, key) => Reflect.get(target, key) ?? (() => {}) },
+  ) as TransportOwner
   const transport = new WsTransport({
     telefuncUrl: 'http://localhost/_telefunc',
     uploadRequests: { fetchImpl, userHeaders: undefined },
@@ -76,6 +81,12 @@ function transportAfterLostUploads() {
   assert(carrying)
   carrying.open()
   transport.applyReconciledSettings({ pingInterval: 60_000, uploadChain: { id: 'chain' } } as ReconciledPayload)
+  return { transport, carrying }
+}
+
+/** A transport whose WebSocket carried its uplink on an upload, then was lost. */
+function transportAfterLostUploads() {
+  const { transport, carrying } = transportWithUploadProbe(() => new Promise<Response>(() => {}))
   carrying.deliver(encode.streamRequestOpenAck(0))
   transport.abandonActiveTransport()
   return { transport, carrying }
@@ -97,6 +108,106 @@ test('a page that leaves while its next WebSocket opens says so, once, on the on
   expect(carrying.closes).toEqual([WS_CLOSE_PAGE_LEFT])
   expect(next.closes).toEqual([WS_CLOSE_PAGE_LEFT])
 })
+
+test('a late upload-open ACK after the probe is declined stays inside the WebSocket transport', async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 400 }))
+  const onTransportFrame = vi.fn()
+  const { transport, carrying } = transportWithUploadProbe(fetchImpl, onTransportFrame)
+  try {
+    await vi.waitFor(() => expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true))
+    carrying.deliver(encode.streamRequestOpenAck(0))
+    expect(onTransportFrame).not.toHaveBeenCalled()
+    carrying.deliver(encode.text(0, 'null', 1))
+    expect(onTransportFrame).toHaveBeenCalledOnce()
+  } finally {
+    transport.dispose()
+  }
+})
+
+test('a failed ACK for the next active upload releases its reader and ends the upload chain', async () => {
+  const error = new Error('socket closed while acknowledging')
+  const endFault = vi.fn(() => chain.close(0))
+  const chain: server.UploadChain = new server.UploadChain({
+    preFinTimeoutMs: 60_000,
+    owner: {
+      onUploadMessage: () => null,
+      captureRecvTail: () => null,
+      canReply: () => true,
+      onWireBytes() {},
+      endFault,
+      acknowledgeUpload: (index) => {
+        if (index === 1) throw error
+      },
+      onPreFinRetired() {},
+    },
+  })
+  const readFirst = chain.read(0, new FrameReader(uploadBody()))
+  chain.onSocketMessage(encode.fin())
+  expect(await readFirst).toBe('ok')
+
+  const discard = vi.spyOn(FrameReader.prototype, 'discardRest')
+  const body = uploadBody()
+  await expect(chain.read(1, new FrameReader(body))).rejects.toBe(error)
+  expect(endFault).toHaveBeenCalledExactlyOnceWith({ scope: 'loss', fromUpload: true })
+  expect(body.locked).toBe(false)
+  expect(discard).not.toHaveBeenCalled()
+})
+
+test('a failed RECONCILED send for an upload-carried RECONCILE ends the wire as a loss', async () => {
+  const error = new Error('socket closed while reconciling')
+  const mux = new ChannelMux()
+  const endFault = vi.spyOn(ChannelMux.prototype, 'endFault')
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const socket = {}
+  const close = vi.fn()
+  let chainId: string | undefined
+  let reconciled = 0
+  mux.onWireOpen(
+    socket,
+    {
+      getConnId: () => null,
+      type: CHANNEL_TRANSPORT.WS,
+      wholeMessages: true,
+      sendNow: (_socket, message) => {
+        for (const raw of isOneFrame(message) ? [message] : messageFrames(message)) {
+          const frame = decode(raw)
+          if (frame.tag !== TAG.RECONCILED) continue
+          if (++reconciled === 2) throw error
+          chainId = frame.payload.uploadChain?.id
+        }
+      },
+      bufferedAmount: () => 0,
+      close,
+    },
+    {},
+  )
+  const sessionId = crypto.randomUUID()
+  await mux.onWireMessage(socket, encode.reconcile({ sessionId, attempt: 1, open: [] }))
+  assert(chainId)
+  const chain = server.getUploadChain(mux, chainId)
+  assert(chain)
+  const followUp = encode.reconcile({ sessionId, open: [] })
+  const read = chain.read(0, new FrameReader(uploadBody(followUp)))
+  await mux.onWireMessage(socket, encode.fin())
+  expect(await read).toBe('no-wire')
+  expect(reconciled).toBe(2)
+  expect(endFault).toHaveBeenCalledExactlyOnceWith(socket, { scope: 'loss' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(report).toHaveBeenCalled()
+  expect(server.getUploadChain(mux, chainId)).toBeUndefined()
+})
+
+function uploadBody(frame?: Uint8Array<ArrayBuffer>): ReadableStream<Uint8Array<ArrayBuffer>> {
+  return new ReadableStream({
+    start(controller) {
+      if (frame !== undefined) {
+        controller.enqueue(encodeU32(frame.byteLength))
+        controller.enqueue(frame)
+      }
+      controller.close()
+    },
+  })
+}
 
 test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window delivers in order on %s', async (mode) => {
   const delivered: string[] = []
@@ -120,6 +231,7 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
     },
   })
   let requests = 0
+  const statuses: number[] = []
   const fetchImpl = (async (_url: string, init: RequestInit) => {
     let body = init.body as ReadableStream<Uint8Array<ArrayBuffer>>
     // Upload 0's end is still on its way when the next uploads arrive.
@@ -131,7 +243,9 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
     assert(metadata.kind === 'uplink')
     opened.push(metadata.index)
     const outcome = await serverChain.read(metadata.index, reader)
-    return new Response(null, { status: { ok: 200, 'no-wire': 400, truncated: 400 }[outcome] })
+    const status = { ok: 200, 'no-wire': 400, truncated: 400 }[outcome]
+    statuses.push(status)
+    return new Response(null, { status })
   }) as typeof fetch
   const clientChain: client.UploadChain = new client.UploadChain({
     id: 'chain',
@@ -161,9 +275,13 @@ test.each(['rotate', 'finish', 'pagehide'] as const)('a full upload window deliv
   await settle()
   firstUploadEnd.resolve()
   if (finishing) expect(await finishing).toEqual({ finalIndex: 5, outcome: 'verified' })
-  if (mode === 'pagehide') expect(finalIndex).toBe(5)
-  await draining
+  if (mode === 'pagehide') {
+    expect(finalIndex).toBe(5)
+    assert(draining)
+    await draining
+  }
   await settle()
+  if (mode === 'pagehide') expect(statuses).toEqual([200, 200, 200, 200, 200, 200])
   expect(delivered).toEqual(messages)
   expect(opened).toEqual([0, 1, 2, 3, 4, 5])
   expect(faults).toEqual([])

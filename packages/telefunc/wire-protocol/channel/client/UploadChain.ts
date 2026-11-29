@@ -50,6 +50,7 @@ type UploadChainOptions = {
   onEnded: (end: UploadChainEnd) => void
 }
 
+/** Moves a WebSocket uplink to ordered streaming POSTs and rotates them as they fill. */
 class UploadChain {
   private state: ChainState
   private readonly options: UploadChainOptions
@@ -72,7 +73,10 @@ class UploadChain {
     const state = this.state
     if (state.tag !== 'carrying') return 0
     const { body } = state.current
-    return (body.isClosed ? 0 : body.bufferedAmount) + state.pendingBytes
+    const buffered = body.bufferedAmount
+    // Fetch can cancel the current body before its request settles, clearing its queue.
+    assert(!body.isClosed || buffered === 0)
+    return buffered + state.pendingBytes
   }
 
   acknowledged(index: number): void {
@@ -187,7 +191,7 @@ class UploadChain {
       this.maybeOpenNext(state)
       return
     }
-    if (!retiring && state.next?.upload !== upload && (opening || state.current !== upload)) return
+    assert(retiring || state.next?.upload === upload || (!opening && state.current === upload))
     if (answer?.tag === 'otherWireVersion') this.fail({ kind: 'wrong-wire-version' })
     else this.fail({ kind: opening ? 'probe-failed' : 'wire-lost', sticky: isStickyRefusal(answer, opening) })
   }
@@ -245,6 +249,7 @@ function abortUpload(upload: ChainUpload): void {
   upload.body.abort()
 }
 
+/** An HTTP 200 before the probe was acknowledged means streaming uploads are unavailable on this route. */
 function isStickyRefusal(answer: HttpAnswer | null, probeOnly: boolean): boolean {
   if (answer?.tag === 'expected') return probeOnly
   if (answer?.tag === 'refused') return !asksLater(answer.status)

@@ -43,6 +43,7 @@ type ChainState =
 
 type UploadChainOptions = { owner: UploadChainOwner; preFinTimeoutMs: number; home?: string }
 
+/** Reads a WebSocket's streaming POST uploads in order once the socket hands off its uplink. */
 class UploadChain {
   readonly id = randomUuid()
   readonly home: string | undefined
