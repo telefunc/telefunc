@@ -1,11 +1,9 @@
 export { InlineStreamReader }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { assert } from '../../../../utils/assert.js'
-import { hasProp } from '../../../../utils/hasProp.js'
-import { decodeIndexedFrame, decodeU32, splitOwned, textDecoder } from '../../../wire/envelope.js'
-import { STREAMING_ERROR_FRAME_MARKER, STREAMING_ERROR_TYPE } from '../../../constants.js'
-import { throwAbortError, throwBugError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { decodeIndexedFrame, decodeU32, splitOwned } from '../../../wire/envelope.js'
+import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
+import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
 
 const EMPTY = new Uint8Array(0)
@@ -55,13 +53,7 @@ class InlineStreamReader {
       if (this.cancelled) return null
       const errorBytes = await this.readExact(errorLen)
       if (this.cancelled) return null
-      const errorPayload: unknown = parse(textDecoder.decode(errorBytes))
-      assert(hasProp(errorPayload, 'type'))
-      if (errorPayload.type === STREAMING_ERROR_TYPE.ABORT) {
-        assert(hasProp(errorPayload, 'abortValue'))
-        throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, errorPayload.abortValue)
-      }
-      throwBugError()
+      throwStreamError(errorBytes, this.callContext)
     }
     const frameData = await this.readExact(len)
     if (this.cancelled) return null

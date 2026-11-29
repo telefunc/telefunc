@@ -6,8 +6,8 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushReadable, type PushReadable } from '../../../utils/pushReadable.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { WIRE_GATHER_BYTES } from '../../constants.js'
-import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { textEncoder } from '../../wire/envelope.js'
+import { encodeSseEvent } from '../../wire/SseEvents.js'
 import { HEADER, readU16, writeHeader } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../../wire/tags.js'
 import {
@@ -121,7 +121,7 @@ class EventStream implements BufferedWireQueue {
     const message = new Uint8Array(HEADER + body.byteLength)
     writeHeader(message, TAG.PUBLISH_TO, index, seq)
     message.set(body, HEADER)
-    this.takes = this.stream.push(encodeChunk(message, 0, message.byteLength))
+    this.takes = this.stream.push(encodeSseEvent(message))
   }
 
   /** Data waits for the stream to ask for it, as the frame the replay also holds: it's encoded a slice at a time. */
@@ -196,8 +196,8 @@ class EventStream implements BufferedWireQueue {
     this.waitingBytes = 0
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
-      for (const end of ends) this.stream.push(encodeChunk(end, 0, end.byteLength))
-      this.stream.push(encodeChunk(last, 0, last.byteLength))
+      for (const end of ends) this.stream.push(encodeSseEvent(end))
+      this.stream.push(encodeSseEvent(last))
     }
     this.current = null
     this.stream.close()
@@ -237,23 +237,16 @@ class EventStream implements BufferedWireQueue {
     do {
       const start = current.offset
       const end = Math.min(frame.byteLength, start + SSE_EVENT_SLICE_BYTES)
-      this.takes = this.stream.push(encodeChunk(frame, start, end))
+      this.takes = this.stream.push(encodeSseEvent(frame, start, end))
       current.offset = end
     } while (this.takes && current.offset < frame.byteLength)
     if (current.offset < frame.byteLength) return
     this.current = null
     for (let passing = this.passing.shift(); passing !== undefined; passing = this.passing.shift()) {
       this.waitingBytes -= eventBytes(passing)
-      this.takes = this.stream.push(encodeChunk(passing, 0, passing.byteLength))
+      this.takes = this.stream.push(encodeSseEvent(passing))
     }
   }
-}
-
-/** The part of `frame`'s event that holds its bytes from `start` to `end`, the first and last parts with the event's
- *  ends. */
-function encodeChunk(frame: Uint8Array<ArrayBuffer>, start: number, end: number): Uint8Array<ArrayBuffer> {
-  const base64 = uint8ArrayToBase64url(frame.subarray(start, end))
-  return textEncoder.encode(`${start === 0 ? 'data: ' : ''}${base64}${end === frame.byteLength ? '\n\n' : ''}`)
 }
 
 /** What `bytes` of a frame take as base64url, unpadded. */

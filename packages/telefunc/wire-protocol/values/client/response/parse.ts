@@ -2,7 +2,6 @@ export { parseResponse }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertWarning } from '../../../../utils/assert.js'
-import { hasProp } from '../../../../utils/hasProp.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { Fifo } from '../../../../utils/Fifo.js'
@@ -12,7 +11,7 @@ import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { makeAbortError, throwAbortError, throwBugError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { makeAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
@@ -22,7 +21,7 @@ import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
-import { STREAMING_ERROR_TYPE } from '../../../constants.js'
+import { throwStreamError } from '../../streamError.js'
 import { textDecoder, ownIndexedPayload } from '../../../wire/envelope.js'
 
 // ===== Types =====
@@ -81,13 +80,6 @@ async function reviveResponse(
   const { extensionResponseTypes } = callContext
   const closeHandlers = new WeakMap<object, () => void>()
 
-  const throwStreamError = (errorPayload: Record<string, unknown>): never => {
-    if (errorPayload.type === STREAMING_ERROR_TYPE.ABORT && hasProp(errorPayload, 'abortValue')) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, errorPayload.abortValue)
-    }
-    throwBugError()
-  }
-
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
   const context: ClientReviverContext = {
@@ -111,7 +103,7 @@ async function reviveResponse(
     receiveStream(metadata) {
       if (metadata.channelId !== undefined) {
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
-        return ChannelStreamSource.create(channel, { throwError: throwStreamError })
+        return ChannelStreamSource.create(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
       }
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
       demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)

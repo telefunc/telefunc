@@ -1,5 +1,6 @@
 export { validateTelefunctionError }
 export { handleTelefunctionBug, handleCallbackBug }
+export { streamErrorOf }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
@@ -7,6 +8,8 @@ import { assertUsage } from '../../../utils/assert.js'
 import { isObject } from '../../../utils/isObject.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
+import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
+import type { StreamErrorPayload } from '../../../wire-protocol/values/streamError.js'
 
 function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
   assertUsage(
@@ -27,4 +30,26 @@ function handleTelefunctionBug(err: unknown): void {
 /** Reports what a user's callback threw or rejected with, which may be no `Error`. */
 function handleCallbackBug(err: unknown): void {
   handleTelefunctionBug(err instanceof Error ? err : new Error(String(err)))
+}
+
+/** What a page is told of what a telefunction's stream threw: its `Abort()` where JSON holds the value, else a bug,
+ *  reported here. */
+function streamErrorOf(err: unknown, telefuncId: TelefuncId): StreamErrorPayload {
+  try {
+    validateTelefunctionError(err, telefuncId)
+  } catch (usageErr) {
+    // A non-object or a bare `Abort` thrown: the mistake is what's reported, and the page gets a bug.
+    err = usageErr
+  }
+  if (err instanceof Abort) {
+    try {
+      // The rule for every abort reason, which refuses bytes JSON would turn into an object.
+      stringifyValue(err.abortValue, 'abort')
+      return { type: 'abort', abortValue: err.abortValue }
+    } catch (serializationErr) {
+      err = serializationErr
+    }
+  }
+  handleTelefunctionBug(err)
+  return { type: 'bug' }
 }

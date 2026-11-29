@@ -12,8 +12,7 @@ import { buildShieldValidators, type ShieldValidators, type ValueShields, type S
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
 import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
-import { textEncoder } from '../../../wire-protocol/wire/envelope.js'
-import { uint8ArrayToBase64url } from '../../../wire-protocol/wire/base64url.js'
+import { encodeSseEvent } from '../../../wire-protocol/wire/SseEvents.js'
 import type {
   ServerReplacerContext,
   StreamingProducer,
@@ -146,10 +145,7 @@ class ResponseValues {
         abortSignal: requestContext.abortSignal,
         responseAbort: requestContext.responseAbort,
         onComplete: requestContext.trackPending(),
-        encodeFrame:
-          run.streamTransport === STREAM_TRANSPORT.SSE_INLINE
-            ? (frame) => textEncoder.encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`)
-            : (frame) => frame,
+        encodeFrame: run.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? encodeSseEvent : (frame) => frame,
         useNodeStream: run.useNodeStream,
       }),
       streamTransport: run.streamTransport,

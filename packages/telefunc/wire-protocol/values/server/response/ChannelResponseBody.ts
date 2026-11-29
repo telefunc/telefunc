@@ -7,7 +7,8 @@ import { ServerChannel } from '../../../channel/server/ServerChannel.js'
 import { ChannelClosedError } from '../../../channel/channelErrors.js'
 import { getChannelMux } from '../../../channel/server/ChannelMux.js'
 import { Abort } from '../../../../node/server/Abort.js'
-import { encodeErrorPayload } from './StreamingResponseBody.js'
+import { streamErrorOf } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { encodeStreamError } from '../../streamError.js'
 import { serializeAbortReason } from '../../../channel/channel.js'
 import { restoreContext } from '../../../../node/server/context/context.js'
 import type { Context } from '../../../../node/server/context/context.js'
@@ -30,8 +31,8 @@ type ChannelPumpRunContext = {
  * Registers the channel, waits for client connection, then streams
  * chunks with proper context restoration and cleanup.
  *
- * Each binary send is tagged (`PUMP_TAG`, read by the page's ChannelStreamSource). Errors are encoded with
- * `encodeErrorPayload`, the same payload format as inline streaming.
+ * Each binary send is tagged (`PUMP_TAG`, read by the page's ChannelStreamSource); an error carries what an inline
+ * stream's does (`streamError.ts`).
  *
  * Each wait, for the page to attach, for `producer.chunks.next()` and for the page's credit, races one `stop` promise,
  * built once from:
@@ -79,7 +80,10 @@ function pumpProducerToChannel(
         runContext.requestContext.responseAbort.abort(serializeAbortReason(err.abortValue).value)
       if (channel.isClosed) return
       try {
-        await Promise.race([channel._sendBinary(concat(TAG_ERROR, encodeErrorPayload(err, telefuncId))), stop])
+        await Promise.race([
+          channel._sendBinary(concat(TAG_ERROR, encodeStreamError(streamErrorOf(err, telefuncId)))),
+          stop,
+        ])
       } catch {
         // The channel ended, or the response stopped: the pump doesn't wait for its page to take the frame.
       }

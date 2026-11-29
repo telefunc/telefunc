@@ -1,23 +1,18 @@
-export { buildInlineResponseBody, encodeErrorPayload }
+export { buildInlineResponseBody }
 
 import type { Readable } from 'node:stream'
 import type { StreamingValueServer } from '../../types.js'
-import { stringify } from '@brillout/json-serializer/stringify'
 import { encodeU32, encodeIndexedFrame, textEncoder } from '../../../wire/envelope.js'
-import { STREAMING_ERROR_FRAME_MARKER, STREAMING_ERROR_TYPE } from '../../../constants.js'
-import type { StreamingErrorFrameAbort, StreamingErrorFrameBug } from '../../../constants.js'
+import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
 import { Abort } from '../../../../node/server/Abort.js'
-import type { AbortError } from '../../../../shared/Abort.js'
-import {
-  handleTelefunctionBug,
-  validateTelefunctionError,
-} from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { streamErrorOf } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { encodeStreamError } from '../../streamError.js'
 import type { ResponseAbortSource } from '../../../../node/server/context/requestContext.js'
 import type { TelefuncId } from '../../../../shared/TelefuncId.js'
 import { restoreContext } from '../../../../node/server/context/context.js'
 import type { Context } from '../../../../node/server/context/context.js'
 import { createPushReadable } from '../../../../utils/pushReadable.js'
-import { serializeAbortReason, stringifyValue } from '../../../channel/channel.js'
+import { serializeAbortReason } from '../../../channel/channel.js'
 import { createPushReadableStream } from '../../../../utils/pushReadableStream.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { assert } from '../../../../utils/assert.js'
@@ -37,7 +32,7 @@ type Settled =
  *   - error frame: `0xFFFFFFFF [u32 payload_len][payload]` instead of terminator.
  *
  * For `'binary-inline'`: each frame is the raw bytes.
- * For `'sse-inline'`: `encodeFrame` wraps each frame as `data: <base64>\n\n`.
+ * For `'sse-inline'`: `encodeFrame` makes each frame an SSE event (`encodeSseEvent`).
  *
  * Push-based, not generator-based: the merge loop is a plain `async` function
  * that calls `sink.push(frame)` per emit, into a backpressured sink — `PushReadable`
@@ -209,7 +204,7 @@ function buildInlineResponseBody(runContext: {
       // consumer is already gone. A reason JSON can't hold goes to none of them: the error frame reports it.
       if (err instanceof Abort) responseAbort.abort(serializeAbortReason(err.abortValue).value)
       // Error frame: [marker][u32 payload_len][payload].
-      const errorBytes = encodeErrorPayload(err, telefuncId)
+      const errorBytes = encodeStreamError(streamErrorOf(err, telefuncId))
       await emit(encodeFrame(encodeU32(STREAMING_ERROR_FRAME_MARKER)))
       await emit(encodeFrame(encodeU32(errorBytes.byteLength)))
       await emit(encodeFrame(errorBytes))
@@ -223,39 +218,4 @@ function buildInlineResponseBody(runContext: {
   void runInlineResponse()
 
   return sink.readable
-}
-
-/** Serialize a streaming error as its on-wire payload string. Used by both the
- *  inline path (with a u32 marker prefix) and the channel pump path (with a
- *  tag prefix) — only the framing differs. */
-function encodeErrorPayload(err: unknown, telefuncId: TelefuncId): Uint8Array<ArrayBuffer> {
-  try {
-    validateTelefunctionError(err, telefuncId)
-  } catch (usageErr) {
-    // A non-object or a bare `Abort` thrown: the mistake is what's reported, and the page gets a bug.
-    err = usageErr
-  }
-  let errorPayload: string
-  if (err instanceof Abort) {
-    const abortError: AbortError = err
-    try {
-      const payload: StreamingErrorFrameAbort = {
-        type: STREAMING_ERROR_TYPE.ABORT,
-        abortValue: abortError.abortValue,
-      }
-      // The rule for every abort reason, which refuses bytes JSON would turn into an object.
-      stringifyValue(abortError.abortValue, 'abort')
-      errorPayload = stringify(payload)
-    } catch (serializationErr) {
-      // Abort value not serializable — fall back to bug.
-      handleTelefunctionBug(serializationErr)
-      const payload: StreamingErrorFrameBug = { type: STREAMING_ERROR_TYPE.BUG }
-      errorPayload = stringify(payload)
-    }
-  } else {
-    handleTelefunctionBug(err)
-    const payload: StreamingErrorFrameBug = { type: STREAMING_ERROR_TYPE.BUG }
-    errorPayload = stringify(payload)
-  }
-  return textEncoder.encode(errorPayload)
 }

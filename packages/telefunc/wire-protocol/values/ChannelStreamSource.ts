@@ -1,11 +1,9 @@
 export { ChannelStreamSource }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { concatAll, textDecoder } from '../wire/envelope.js'
+import { concatAll } from '../wire/envelope.js'
 import { PUMP_TAG } from './sendChunks.js'
 import { NetworkError } from '../../shared/NetworkError.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import { isObject } from '../../utils/isObject.js'
 import { assert } from '../../utils/assert.js'
 import { createReadableChunkStream } from './createReadableChunkStream.js'
 import { readChunksToBytes } from './readChunksToBytes.js'
@@ -16,9 +14,9 @@ import type { AbortError } from '../../shared/Abort.js'
 import type { StreamSource } from './types.js'
 
 type StreamSourceOptions = {
-  /** Throws an error frame's payload as its caller's error (telefunc's abort or bug error). Without it, as on a server
-   *  reading a client's upload, an error frame throws `UPLOAD_FAILED_TEXT`. */
-  throwError?: (errorPayload: Record<string, unknown>) => never
+  /** Throws an error frame's payload as its caller's error (`throwStreamError`). Without it, as on a server reading a
+   *  client's upload, an error frame throws `UPLOAD_FAILED_TEXT`. */
+  throwError?: (payload: Uint8Array<ArrayBuffer>) => never
   /** Where the parts of an unfinished chunk count: on a server, the ledger; a page counts nothing. */
   memory?: QueueMemory
 }
@@ -143,9 +141,7 @@ class ChannelStreamSource {
       return null
     }
     if (tag === PUMP_TAG.ERROR) {
-      const errorPayload: unknown = parse(textDecoder.decode(entry.frame.subarray(1)))
-      assert(isObject(errorPayload))
-      if (this.throwError) this.throwError(errorPayload)
+      this.throwError?.(entry.frame.subarray(1))
       throw new Error(UPLOAD_FAILED_TEXT)
     }
     return entry.frame

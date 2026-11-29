@@ -1,8 +1,9 @@
 export { REFUSAL_MEDIA_TYPE, REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, frameRefusal, refusalContentType, wireEnd }
+export { parseRefusal, parseWireEnd }
 export type { Refusal, RefusalContentType }
 
 import { STATUS_BODY_MALFORMED_REQUEST } from '../shared/constants.js'
-import { END_CAUSE, type RefusalCause } from './channel/endCause.js'
+import { END_CAUSE, refusalCauseOf, type RefusalCause } from './channel/endCause.js'
 
 /** The media type of Telefunc's own refusals of the page's SSE requests, so that the page tells them from an answer of
  *  anything in front of the server, at the headers, from any origin (`Content-Type` is a CORS-safelisted response
@@ -56,4 +57,27 @@ function wireEnd({ kind, channel, cause }: Pick<Refusal, 'kind' | 'channel' | 'c
   const named = channel === undefined ? '' : `; channel=${channel}`
   const caused = cause === undefined ? '' : `; cause=${cause}`
   return `${REFUSAL_MEDIA_TYPE}; kind=${kind}${named}${caused}`
+}
+
+/** The kind and the reason of a `Content-Type` value `refusalContentType` wrote. */
+function parseRefusal(value: string): { kind: string | undefined; reason: string | undefined } {
+  const kind = /; kind=([^;]*)/.exec(value)?.[1]
+  const reason = /; reason="((?:\\[\s\S]|[^"\\])*)"/.exec(value)?.[1]?.replace(/\\([\s\S])/g, '$1')
+  return { kind, reason }
+}
+
+/** The channel and the cause of an end `wireEnd` wrote, accepted only when it writes them back exactly as they came: a
+ *  session cause names no channel and a channel cause names a u16 index. Null for anything else, such as a value cut
+ *  short. */
+function parseWireEnd(value: string): { channel: number | undefined; cause: number } | null {
+  const prefix = `${REFUSAL_MEDIA_TYPE}; kind=frames`
+  if (!value.startsWith(prefix)) return null
+  const match = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/.exec(value.slice(prefix.length))
+  if (match === null) return null
+  const [, named, code] = match
+  const cause = refusalCauseOf(Number(code))
+  if (cause === undefined) return null
+  const channel = named === undefined ? undefined : Number(named)
+  if (cause.scope === 'session' ? channel !== undefined : channel === undefined || channel > 0xffff) return null
+  return wireEnd({ kind: 'frames', channel, cause: cause.code }) === value ? { channel, cause: cause.code } : null
 }
