@@ -4,13 +4,10 @@ import type { Readable } from 'node:stream'
 import type { StreamingValueServer } from '../../types.js'
 import { encodeU32, encodeIndexedFrame, textEncoder } from '../../../wire/envelope.js'
 import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
-import { Abort } from '../../../../node/server/Abort.js'
-import { streamErrorOf } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
-import { encodeStreamError } from '../../streamError.js'
+import { streamErrorFrame } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
 import type { ResponseAbortSource } from '../../../../node/server/context/requestContext.js'
 import type { TelefuncId } from '../../../../shared/TelefuncId.js'
 import { createPushSink } from '../../../../utils/pushReadable.js'
-import { serializeAbortReason } from '../../../channel/channel.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { assert } from '../../../../utils/assert.js'
 
@@ -50,7 +47,7 @@ function buildInlineResponseBody(runContext: {
   producers: StreamingValueServer[]
   telefuncId: TelefuncId
   abortSignal: AbortSignal
-  responseAbort: Pick<ResponseAbortSource, 'errorPromise' | 'abort'>
+  responseAbort: ResponseAbortSource
   onComplete: () => void
   encodeFrame: (frame: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>
   useNodeStream: boolean
@@ -191,12 +188,10 @@ function buildInlineResponseBody(runContext: {
       // Cancel producers immediately so peer producers stop emitting work
       // that would never reach the consumer while we emit the error frames.
       cancelProducers()
-      // Propagate aborts to side-channels (request argument channels etc.)
-      // regardless of cancellation state — listeners care even when the
-      // consumer is already gone. A reason JSON can't hold goes to none of them: the error frame reports it.
-      if (err instanceof Abort) responseAbort.abort(serializeAbortReason(err.abortValue).value)
+      // Propagates an `Abort()` to side-channels (request argument channels etc.) regardless of cancellation state:
+      // listeners care even when the consumer is already gone.
+      const errorBytes = streamErrorFrame(err, telefuncId, responseAbort)
       // Error frame: [marker][u32 payload_len][payload].
-      const errorBytes = encodeStreamError(streamErrorOf(err, telefuncId))
       await emit(encodeFrame(encodeU32(STREAMING_ERROR_FRAME_MARKER)))
       await emit(encodeFrame(encodeU32(errorBytes.byteLength)))
       await emit(encodeFrame(errorBytes))

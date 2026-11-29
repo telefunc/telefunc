@@ -68,9 +68,7 @@ function asksLater(status: number): boolean {
 /** What Telefunc's own refusal says, by its `kind` (`refusal.ts`). A kind the page doesn't know, or none, ends SSE for
  *  this connection rather than loops, naming the status; so does `frames`, which only a wire's own end carries. */
 function readRefusal(status: number, contentType: string): HttpAnswer {
-  const refusal = parseRefusal(contentType)
-  const { kind } = refusal
-  const reason = refusal.reason ?? `The server refused the request with ${status}.`
+  const { kind, reason = `The server refused the request with ${status}.` } = parseRefusal(contentType)
   if (kind === 'reload') return { tag: 'otherWireVersion' }
   if (kind === 'retry') return { tag: 'retry', reason }
   if (kind === 'route') return { tag: 'route', reason }

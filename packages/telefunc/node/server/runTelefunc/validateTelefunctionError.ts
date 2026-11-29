@@ -1,6 +1,6 @@
 export { validateTelefunctionError }
 export { handleTelefunctionBug, handleCallbackBug }
-export { streamErrorOf }
+export { streamErrorFrame }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
@@ -9,8 +9,9 @@ import { isObject } from '../../../utils/isObject.js'
 import { toError } from '../../../utils/toError.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
-import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
-import type { StreamErrorPayload } from '../../../wire-protocol/values/streamError.js'
+import { serializeAbortReason } from '../../../wire-protocol/channel/channel.js'
+import { encodeStreamError } from '../../../wire-protocol/values/streamError.js'
+import type { ResponseAbortSource } from '../context/requestContext.js'
 
 function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
   assertUsage(
@@ -33,24 +34,27 @@ function handleCallbackBug(err: unknown): void {
   handleTelefunctionBug(toError(err))
 }
 
-/** What a page is told of what a telefunction's stream threw: its `Abort()` where JSON holds the value, else a bug,
- *  reported here. */
-function streamErrorOf(err: unknown, telefuncId: TelefuncId): StreamErrorPayload {
+/** The error frame that tells a page what a telefunction's stream threw: its `Abort()` where JSON holds the value,
+ *  which also ends the response's other values, else a bug, reported here. */
+function streamErrorFrame(
+  err: unknown,
+  telefuncId: TelefuncId,
+  responseAbort: ResponseAbortSource,
+): Uint8Array<ArrayBuffer> {
   try {
     validateTelefunctionError(err, telefuncId)
-  } catch (usageErr) {
-    // A non-object or a bare `Abort` thrown: the mistake is what's reported, and the page gets a bug.
-    err = usageErr
-  }
-  if (err instanceof Abort) {
-    try {
-      // The rule for every abort reason, which refuses bytes JSON would turn into an object.
-      stringifyValue(err.abortValue, 'abort')
-      return { type: 'abort', abortValue: err.abortValue }
-    } catch (serializationErr) {
-      err = serializationErr
+    if (err instanceof Abort) {
+      // A reason JSON can't hold goes to none of the response's values: the bug frame reports it.
+      const { value, refusal } = serializeAbortReason(err.abortValue)
+      responseAbort.abort(value)
+      if (refusal === null) return encodeStreamError({ type: 'abort', abortValue: value })
+      err = refusal.error
     }
+  } catch (usageOrEncodingErr) {
+    // A non-object or a bare `Abort` thrown, or a value that serializes alone but not inside the frame (a `toJSON(key)`
+    // that depends on its key): the mistake is what's reported, and the page gets a bug.
+    err = usageOrEncodingErr
   }
   handleTelefunctionBug(err)
-  return { type: 'bug' }
+  return encodeStreamError({ type: 'bug' })
 }

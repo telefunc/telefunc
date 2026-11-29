@@ -33,8 +33,7 @@ abstract class BaseStreamBlob implements Blob {
   }
 
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    const stream = this.stream()
-    const reader = stream.getReader()
+    const reader = this.stream().getReader()
     const chunks: Uint8Array<ArrayBuffer>[] = []
     while (true) {
       const { done, value } = await reader.read()
@@ -48,10 +47,9 @@ abstract class BaseStreamBlob implements Blob {
     return textDecoder.decode(await this.bytes())
   }
 
-  slice(start?: number, end?: number, contentType?: string): Blob {
-    const size = this.size
-    const relStart = sliceIndex(start ?? 0, size)
-    const relEnd = sliceIndex(end ?? size, size)
+  slice(start = 0, end = this.size, contentType?: string): Blob {
+    const relStart = sliceIndex(start, this.size)
+    const relEnd = sliceIndex(end, this.size)
     const sliceSize = Math.max(relEnd - relStart, 0)
     return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
   }
@@ -61,9 +59,14 @@ abstract class BaseStreamBlob implements Blob {
   }
 }
 
-/** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: counted from the end where below 0. */
+/** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: converted as WebIDL's `[Clamp] long long` (NaN is
+ *  0, a half rounds to the even integer), then counted from the end where below 0. */
 function sliceIndex(index: number, size: number): number {
-  return index < 0 ? Math.max(size + index, 0) : Math.min(index, size)
+  let whole = Math.round(index)
+  if (Number.isNaN(whole)) return 0
+  // `Math.round` takes a half up: where that lands on an odd integer, the even one is below it.
+  if (whole - index === 0.5 && whole % 2 !== 0) whole--
+  return whole < 0 ? Math.max(size + whole, 0) : Math.min(whole, size)
 }
 
 /**

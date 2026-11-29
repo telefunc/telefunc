@@ -17,8 +17,9 @@ import {
   type BufferedWireQueue,
 } from '../../flowControl/server/waitingPublishes.js'
 
-/** An event is encoded and goes to its stream a slice of its frame at a time, so nothing holds it whole. A multiple of 3,
- *  as base64 of such a slice joins the next one's. */
+/** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
+ *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
+ *  one's. */
 const SSE_EVENT_SLICE_BYTES = 48 * 1024
 
 type EventStreamOptions = {
@@ -188,8 +189,11 @@ class EventStream implements BufferedWireQueue {
     this.waitingBytes = 0
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
-      for (const queue of [passing, waiting])
-        for (const frame of queue) if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
+      for (const queue of [passing, waiting]) {
+        for (const frame of queue) {
+          if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
+        }
+      }
       this.stream.push(encodeSseEvent(last))
     }
     this.current = null

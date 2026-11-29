@@ -59,11 +59,18 @@ function wireEnd({ kind, channel, cause }: Pick<Refusal, 'kind' | 'channel' | 'c
   return `${REFUSAL_MEDIA_TYPE}; kind=${kind}${named}${caused}`
 }
 
-/** The kind and the reason of a `Content-Type` value `refusalContentType` wrote. */
+/** The kind and the reason of a `Content-Type` value `refusalContentType` wrote, with its parameters read as MIME
+ *  Sniffing reads them (https://mimesniff.spec.whatwg.org/#parse-a-mime-type), whatever spacing and case an
+ *  intermediary gave them: the first of each name, in any case, its value quoted or a token. */
 function parseRefusal(value: string): { kind: string | undefined; reason: string | undefined } {
-  const kind = /; kind=([^;]*)/.exec(value)?.[1]
-  const reason = /; reason="((?:\\[\s\S]|[^"\\])*)"/.exec(value)?.[1]?.replace(/\\([\s\S])/g, '$1')
-  return { kind, reason }
+  const parameters = new Map<string, string>()
+  const parameter = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]?|[^"\\])*)"?[^;]*|([^;]*?)\s*(?=;|$))/g
+  for (const [, name = '', quoted, token = ''] of value.matchAll(parameter)) {
+    const key = name.toLowerCase()
+    if (parameters.has(key)) continue
+    parameters.set(key, quoted === undefined ? token : quoted.replace(/\\([\s\S])/g, '$1'))
+  }
+  return { kind: parameters.get('kind'), reason: parameters.get('reason') }
 }
 
 /** The channel and the cause of an end `wireEnd` wrote, accepted only when it writes them back exactly as they came: a
