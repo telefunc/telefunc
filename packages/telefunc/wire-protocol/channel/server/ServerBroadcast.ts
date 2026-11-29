@@ -88,7 +88,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   /** The latest subscription request from the page. */
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
-  /** Allows a slow receiver to skip to the newest publish. */
   readonly lossy: boolean
   private readonly lossyPublishes: LossyDelivery<PublishBody> | null
 

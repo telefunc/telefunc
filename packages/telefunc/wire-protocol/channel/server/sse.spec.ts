@@ -36,7 +36,7 @@ function opening(connId: string, open: ReconcileOpenEntry[] = []) {
 async function openWire(body: BodyInit) {
   const { statusCode, body: events } = await post(body)
   expect(statusCode).toBe(200)
-  if (!(events instanceof ReadableStream)) throw new Error('no event stream')
+  assert(events instanceof ReadableStream)
   return events
 }
 

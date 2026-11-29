@@ -20,7 +20,7 @@ const END_CAUSE = {
     code: WIRE_ERROR_CODE.OVERFLOW,
     error: () =>
       new ChannelOverflowError(
-        `Channel closed: the server couldn't hold more for this client. What it had yet to receive, or what it sent that the server was still working on, passed what the server holds for one channel (${CHANNEL_HOLD_MAX_BYTES / 2 ** 20} MiB by default) or config.channel.maxMemory. Read messages faster, send less or await each send and publish(), pass \`lossy: true\` to a BroadcastChannel that may skip to the newest, or raise config.channel.maxMemory`,
+        `Channel closed: messages the client hadn't received or the server was still handling exceeded config.channel.maxChannelMemory (${CHANNEL_HOLD_MAX_BYTES / 2 ** 20} MiB by default) or the shared config.channel.maxMemory budget. Read messages faster, send less or await each send and publish(), or raise the budget that was exceeded. For broadcasts that can drop older queued messages to make room for newer ones, use \`lossy: true\`.`,
       ),
   },
   /** A reconnect needed frames its sender's replay buffer had dropped to stay within its size. */

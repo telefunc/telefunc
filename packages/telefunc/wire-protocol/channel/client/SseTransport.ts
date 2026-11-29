@@ -671,11 +671,10 @@ class SseTransport implements UpgradeSource {
     return this.outbox.splice(0, count)
   }
 
-  /** Puts `entries` back at the head of the outbox. */
+  /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
     const kept: OutboxEntry[] = []
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]!
+    for (const entry of entries.reverse()) {
       if (entry.frame[0] === TAG.WINDOW) {
         const ix = readU16(entry.frame, 1)
         const index = this.windowIndex(ix, entry.receivedAt)

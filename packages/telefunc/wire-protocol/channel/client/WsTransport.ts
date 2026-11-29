@@ -63,8 +63,8 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
   readonly carriesReconcileInOpen = false
   readonly batched = false
   heartbeat: Heartbeat | null = null
-  /** The probe its PONG proved, till the transport adopts it or it ends: the server counts every frame its socket
-   *  carries, so adoption keeps its pieces. */
+  /** The transport tracks the probe from opening until it ends or is adopted. The server counts every frame on the
+   *  same socket, so adoption keeps its wire pieces. */
   private probed: PendingProbe | null = null
   private socket: SocketState = IDLE_SOCKET
   /** The wire the page left, still read until the next takes over; its headroom's timers may still send. */
@@ -447,7 +447,6 @@ class PendingProbe implements ProbeWire {
   private readonly ws: WebSocket
   private readonly pieces: WirePieces
   private readonly owner: ProbeOwner
-  /** Told once it ends, proven or not. */
   private readonly onEnded: (probe: PendingProbe) => void
 
   constructor(ws: WebSocket, pieces: WirePieces, owner: ProbeOwner, onEnded: (probe: PendingProbe) => void) {
@@ -549,7 +548,7 @@ class PendingProbe implements ProbeWire {
     return true
   }
 
-  /** The one way it ends: its socket closed, its proof failed, or the upgrade or the transport let it go. */
+  /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
   private end(): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
