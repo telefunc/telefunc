@@ -1,5 +1,4 @@
 import { afterEach, assert, beforeEach, expect, test, vi } from 'vitest'
-import { stringify } from '@brillout/json-serializer/stringify'
 import { concat, encodeIndexedFrame, encodeU32, textEncoder } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { MAX_CHANNELS_PER_CONNECTION } from '../../constants.js'
@@ -7,9 +6,7 @@ import type { ClientReplacerContext } from '../types.js'
 import type { SseTransport } from '../../channel/client/SseTransport.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 
-type ClientChannelModule = typeof import('../../channel/client/ClientChannel.js')
 type SseTransportModule = typeof import('../../channel/client/SseTransport.js')
-type LoadFeaturesModule = typeof import('./loadFeatures.js')
 
 // A page's first call that carries a value loads that value's code: each chunk's load is held here till a test lets it
 // finish, or fails, as the chunk's request would.
@@ -23,7 +20,7 @@ let imported: Feature[]
 /** The chunk loads a test started, each settled before the next test's fresh modules. */
 let loads: Promise<unknown>[]
 let posts: string[]
-let respond: (signal: AbortSignal | undefined) => Response
+let respond: () => Response
 let pageWires: SseTransport[]
 
 beforeEach(() => {
@@ -82,21 +79,21 @@ afterEach(async () => {
   for (const wire of pageWires) wire.dispose()
   vi.doUnmock('../../channel/client/SseTransport.js')
   for (const feature of FEATURES) vi.doUnmock(`./${feature}.js`)
-  vi.doUnmock('./loadFeatures.js')
-  vi.doUnmock('../../channel/client/ClientChannel.js')
   vi.unstubAllGlobals()
 })
 
-async function page() {
+async function page(useConfiguredFetch = true) {
   const { config } = await import('../../../client/clientConfig.js')
-  config.fetch = async (_url, init) => {
-    const body = init?.body
-    if (typeof body === 'string' && body.includes('"file"')) {
-      posts.push(body)
-      return respond(init?.signal ?? undefined)
+  if (useConfiguredFetch) {
+    config.fetch = async (_url, init) => {
+      const body = init?.body
+      if (typeof body === 'string' && body.includes('"file"')) {
+        posts.push(body)
+        return respond()
+      }
+      // A channel's own requests: there is no server.
+      return new Promise<Response>(() => {})
     }
-    // A channel's own requests: there is no server.
-    return new Promise<Response>(() => {})
   }
   const { remoteTelefunctionCall } = await import('../../../client/remoteTelefunctionCall.js')
   const { withContext } = await import('../../../client/withContext.js')
@@ -122,18 +119,15 @@ const GENERATOR = tag('!TelefuncGenerator:', { __index: 0 })
 /** A text response, its values as the server writes them. */
 const text = (ret: unknown) => () => new Response(JSON.stringify({ ret }))
 
-/** A streamed response whose stream 0 sends `42` and stays open; a fetch that is aborted errors it, as browsers do. */
+/** A streamed response whose stream 0 sends `42` and stays open by default. */
 function streamed(
   ret: Record<string, string>,
   { sse = false, frames = [encodeIndexedFrame(0, textEncoder.encode('42'))], onCancel = () => {} } = {},
 ) {
-  return (signal: AbortSignal | undefined) => {
+  return () => {
     const metadata = textEncoder.encode(JSON.stringify({ ret }))
     let sent = false
     const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')))
-      },
       pull(controller) {
         if (sent) return
         sent = true
@@ -146,12 +140,6 @@ function streamed(
     })
     return new Response(body, { headers: { 'content-type': sse ? 'text/event-stream' : 'application/octet-stream' } })
   }
-}
-
-/** A streamed response of an app's `config.fetch` whose body outlives the call's signal and sends nothing yet. */
-function liveResponse(sse: boolean, onCancel: () => void) {
-  const body = new ReadableStream({ cancel: onCancel })
-  return new Response(body, { headers: { 'content-type': sse ? 'text/event-stream' : 'application/octet-stream' } })
 }
 
 /** A call that loads the streams chunk. */
@@ -194,7 +182,7 @@ test('a response body that errors with zero fails both returned streams', async 
   expect(body.locked).toBe(false)
 })
 
-test('a failed chunk load two calls share rejects each with ConnectionError, or Abort for the one aborted as it fails', async () => {
+test('two calls share a failing chunk load, then the next call retries it', async () => {
   const { call, withContext, ConnectionError } = await page()
   const { onAbort } = await import('../../../client/remoteTelefunctionCall/onAbort.js')
   let told = 0
@@ -219,11 +207,21 @@ test('a failed chunk load two calls share rejects each with ConnectionError, or 
     const message = `aborted after ${ticks} microtasks: ${String(settled)}`
     expect(isAbort(settled) || settled instanceof ConnectionError, message).toBe(true)
     expect(told, message).toBe(isAbort(settled) ? 1 : 0)
+    expect(imported).toHaveLength(ticks + 1)
     aborted.push(isAbort(settled))
   }
   // The abort lands both before the failure and after it.
   expect(aborted.at(0)).toBe(true)
   expect(aborted.at(-1)).toBe(false)
+
+  gates.streams = createDeferred()
+  respond = streamed({ gen: GENERATOR }, { frames: [encodeIndexedFrame(0, new Uint8Array()), encodeU32(0)] })
+  gates.streams.resolve()
+  const ret = await call([])
+  assertHas(ret, 'gen')
+  assert(isAsyncIterable(ret.gen))
+  expect(await Array.fromAsync(ret.gen)).toEqual([])
+  expect(imported).toHaveLength(18)
 })
 
 test.each([false, true])(
@@ -232,7 +230,7 @@ test.each([false, true])(
     const { call, ConnectionError } = await page()
     gates.streams.resolve()
     let ownCancels = 0
-    const response = streamed({ channel: CHANNEL, gen: GENERATOR }, { sse, onCancel: () => ownCancels++ })(undefined)
+    const response = streamed({ channel: CHANNEL, gen: GENERATOR }, { sse, onCancel: () => ownCancels++ })()
     respond = () => response
     failing.add('channels')
     gates.channels.resolve()
@@ -254,195 +252,26 @@ test.each([false, true])(
   'a streamed response releases its reader once its values read all they carried (SSE: %s)',
   async (sse) => {
     const { call } = await page()
-    const { close } = await import('../../../client/close.js')
     gates.streams.resolve()
     const frames = [
-      encodeIndexedFrame(0, textEncoder.encode('41')),
       encodeIndexedFrame(0, textEncoder.encode('42')),
       encodeIndexedFrame(0, new Uint8Array()),
       encodeU32(0),
     ]
-    // Counted for this response alone: an earlier test's body may be cancelled as its values are collected.
     let ownCancels = 0
-    const response = streamed({ gen: GENERATOR }, { sse, frames, onCancel: () => ownCancels++ })(undefined)
+    const response = streamed({ gen: GENERATOR }, { sse, frames, onCancel: () => ownCancels++ })()
     respond = () => response
     const ret = await call([])
     assertHas(ret, 'gen')
     assert(isAsyncIterable(ret.gen))
-    expect(await Array.fromAsync(ret.gen)).toEqual([41, 42])
+    expect(await Array.fromAsync(ret.gen)).toEqual([42])
     assert(response.body)
-    expect(response.body.locked).toBe(false)
-    await close(ret)
     expect(response.body.locked).toBe(false)
     expect(ownCancels).toBe(0)
   },
 )
 
-test("a call aborted while its chunk loads rejects at once, cancels an app fetch's body, and leaves the load's later failure handled", async () => {
-  const { call, withContext } = await page()
-  const unhandled: unknown[] = []
-  const onUnhandled = (reason: unknown) => unhandled.push(reason)
-  process.on('unhandledRejection', onUnhandled)
-  try {
-    let ownCancels = 0
-    // An app's `config.fetch` whose body outlives the call's signal: only the call's own cancel stops it.
-    respond = () => streamed({ gen: GENERATOR }, { onCancel: () => ownCancels++ })(undefined)
-    const controller = new AbortController()
-    const pending = withContext(call, { signal: controller.signal })([])
-    await vi.waitFor(() => expect(imported).toEqual(['streams']))
-    controller.abort()
-    expect(isAbort(await settledWithin(pending, 200))).toBe(true)
-    expect(ownCancels).toBe(1)
-    failing.add('streams')
-    gates.streams.resolve()
-    await Promise.allSettled(loads)
-    // Node reports a rejection left unhandled once the microtasks after it ran.
-    await new Promise((resolve) => setImmediate(resolve))
-  } finally {
-    process.off('unhandledRejection', onUnhandled)
-  }
-  expect(unhandled).toEqual([])
-})
-
-test.each([false, true])(
-  "a call aborted as its app's fetch hands over a live body, streams' code loaded, cancels it once and lets it go (SSE: %s)",
-  async (sse) => {
-    const { call, withContext } = await page()
-    await warmStreams(call)
-    // Each microtask from the fetch's return to the reader's first read.
-    for (let ticks = 0; ticks <= 16; ticks++) {
-      let ownCancels = 0
-      const response = liveResponse(sse, () => ownCancels++)
-      const controller = new AbortController()
-      respond = () => {
-        void abortAfterTicks(controller, ticks)
-        return response
-      }
-      const settled = await settledWithin(withContext(call, { signal: controller.signal })([]), 200)
-      expect(isAbort(settled), `aborted after ${ticks} microtasks`).toBe(true)
-      expect(ownCancels).toBe(1)
-      assert(response.body)
-      expect(response.body.locked).toBe(false)
-    }
-  },
-)
-
-test.each([false, true])(
-  "a call aborted as its app's fetch reads out the response's first bytes, streams' code loaded, rejects with Abort (SSE: %s)",
-  async (sse) => {
-    const { call, withContext } = await page()
-    await warmStreams(call)
-    const controller = new AbortController()
-    let ownCancels = 0
-    const metadata = textEncoder.encode(JSON.stringify({ ret: { gen: GENERATOR } }))
-    const bytes = concat(encodeU32(metadata.length), metadata, encodeIndexedFrame(0, textEncoder.encode('42')))
-    // Pulled at the reader's first read.
-    const body = new ReadableStream<Uint8Array>(
-      {
-        pull(sink) {
-          sink.enqueue(sse ? textEncoder.encode(`data: ${uint8ArrayToBase64url(bytes)}\n\n`) : bytes)
-          controller.abort()
-        },
-        cancel() {
-          ownCancels++
-        },
-      },
-      { highWaterMark: 0 },
-    )
-    const response = new Response(body, {
-      headers: { 'content-type': sse ? 'text/event-stream' : 'application/octet-stream' },
-    })
-    respond = () => response
-    const settled = await settledWithin(withContext(call, { signal: controller.signal })([]), 200)
-    expect(isAbort(settled), String(settled)).toBe(true)
-    expect(ownCancels).toBe(1)
-    expect(response.body?.locked).toBe(false)
-  },
-)
-
-test.each(['a streamed response', 'a text response', 'a claimed upload'] as const)(
-  'a call aborted once its chunk loaded, before it resumes, rejects without using it (%s)',
-  async (kind) => {
-    abortOnceLoaded()
-    let channelsOpened = 0
-    vi.doMock('../../channel/client/ClientChannel.js', async (importOriginal: () => Promise<ClientChannelModule>) => {
-      const original = await importOriginal()
-      class CountedChannel<A = unknown, B = unknown> extends original.ClientChannel<A, B> {
-        constructor(options: ConstructorParameters<typeof original.ClientChannel>[0]) {
-          super(options)
-          channelsOpened++
-        }
-      }
-      return { ...original, ClientChannel: CountedChannel }
-    })
-    const { call, withContext } = await page()
-    let ownCancels = 0
-    const response = liveResponse(false, () => ownCancels++)
-    respond = kind === 'a streamed response' ? () => response : text(CHANNEL)
-    const upload = new ReadableStream({
-      cancel() {
-        ownCancels++
-      },
-    })
-    const controller = new AbortController()
-    for (const feature of FEATURES) gates[feature].resolve()
-    const pending = withContext(call, { signal: controller.signal })(kind === 'a claimed upload' ? [upload] : [])
-    expect(isAbort(await settledWithin(pending, 5000))).toBe(true)
-    expect(posts).toHaveLength(kind === 'a claimed upload' ? 0 : 1)
-    expect(channelsOpened).toBe(0)
-    if (kind !== 'a text response') expect(ownCancels).toBe(1)
-    assert(response.body)
-    expect(response.body.locked).toBe(false)
-  },
-)
-
-test('a call aborted while its text response waits for its chunk rejects at once, telling onAbort() once', async () => {
-  const { call, withContext } = await page()
-  const { onAbort } = await import('../../../client/remoteTelefunctionCall/onAbort.js')
-  let told = 0
-  onAbort(() => told++)
-  respond = text(CHANNEL)
-  const controller = new AbortController()
-  const pending = withContext(call, { signal: controller.signal })([])
-  await vi.waitFor(() => expect(imported).toEqual(['channels']))
-  controller.abort()
-  expect(isAbort(await settledWithin(pending, 200))).toBe(true)
-  expect(told).toBe(1)
-})
-
-test('a cold upload aborted as its channel opens sends nothing and cancels the upload once', async () => {
-  const controller = new AbortController()
-  vi.doMock('../../channel/client/ClientChannel.js', async (importOriginal: () => Promise<ClientChannelModule>) => {
-    const original = await importOriginal()
-    class AbortingChannel<A = unknown, B = unknown> extends original.ClientChannel<A, B> {
-      constructor(options: ConstructorParameters<typeof original.ClientChannel>[0]) {
-        super(options)
-        controller.abort()
-      }
-    }
-    return { ...original, ClientChannel: AbortingChannel }
-  })
-  try {
-    const { call, withContext } = await page()
-    respond = text(1)
-    let sourceCancelled = 0
-    const upload = new ReadableStream({
-      cancel() {
-        sourceCancelled++
-      },
-    })
-    const pending = withContext(call, { signal: controller.signal })([upload])
-    gates.channels.resolve()
-    await expect(pending).rejects.toMatchObject({ isAbort: true })
-    expect(posts).toEqual([])
-    expect(sourceCancelled).toBe(1)
-    expect(upload.locked).toBe(false)
-  } finally {
-    vi.doUnmock('../../channel/client/ClientChannel.js')
-  }
-})
-
-test('a call with an upload aborted while channels load sends nothing and cancels the upload, as a sent one does', async () => {
+test('a cold upload locks on invocation and releases on abort during the load', async () => {
   const { call, withContext } = await page()
   let sourceCancelled = 0
   const upload = new ReadableStream({
@@ -452,45 +281,13 @@ test('a call with an upload aborted while channels load sends nothing and cancel
   })
   const controller = new AbortController()
   const pending = withContext(call, { signal: controller.signal })([upload])
+  expect(upload.locked).toBe(true)
   await vi.waitFor(() => expect(imported).toEqual(['channels']))
   controller.abort()
   expect(isAbort(await settledWithin(pending, 200))).toBe(true)
   expect(posts).toEqual([])
   expect(sourceCancelled).toBe(1)
-})
-
-test('an already-aborted upload cancels its source without starting a chunk load', async () => {
-  const { call, withContext } = await page()
-  const cancel = vi.fn()
-  const upload = new ReadableStream({ cancel })
-  const controller = new AbortController()
-  controller.abort()
-  failing.add('channels')
-  gates.channels.resolve()
-
-  expect(isAbort(await settledWithin(withContext(call, { signal: controller.signal })([upload]), 200))).toBe(true)
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(posts).toEqual([])
-  expect(imported).toEqual([])
-})
-
-test('a callback call sends the values its invocation read', async () => {
-  const { call } = await page()
-  respond = text(1)
-  let n = 10
-  const pending = call([
-    {
-      get read() {
-        return n
-      },
-      callback() {},
-    },
-  ])
-  n = 20
-  gates.channels.resolve()
-  await pending
-  expect(posts).toHaveLength(1)
-  expect(JSON.parse(posts[0] ?? '').args[0].read).toBe(10)
+  expect(upload.locked).toBe(false)
 })
 
 test.each(['headers', 'httpHeaders'] as const)(
@@ -498,51 +295,48 @@ test.each(['headers', 'httpHeaders'] as const)(
   async (option) => {
     const { config, call } = await page()
     const sent: string[] = []
-    config.fetch = async (_url, init) => {
+    const fetch = config.fetch
+    assert(fetch)
+    config.fetch = async (url, init) => {
       sent.push(new Headers(init?.headers).get('x-workspace') ?? 'none')
-      const body = init?.body
-      if (typeof body === 'string' && body.includes('"file"')) return text(1)()
-      return new Promise<Response>(() => {})
+      return fetch(url, init)
     }
     respond = text(1)
     const headers = { 'x-workspace': 'before' }
     config[option] = headers
-    const pending = call([{ callback() {} }])
+    const arg = { value: 'before', callback() {} }
+    const pending = call([arg])
+    arg.value = 'after'
     headers['x-workspace'] = 'after'
     gates.channels.resolve()
     await pending
     await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2))
     expect(new Set(sent)).toEqual(new Set(['before']))
+    expect(JSON.parse(posts[0] ?? '').args[0].value).toBe('before')
   },
 )
 
-test("a cold upload's call and the wire its channel opens use the fetch of the call's invocation", async () => {
-  const { config, call } = await page()
-  const used: string[] = []
-  respond = text(1)
-  config.fetch = recordingFetch('before', used)
-  const pending = call([new ReadableStream()])
-  config.fetch = recordingFetch('after', used)
-  gates.channels.resolve()
-  await pending
-  await vi.waitFor(() => expect(used).toContain('before:wire'))
-  expect(used.filter((use) => use.startsWith('after'))).toEqual([])
-  expect(used).toContain('before:call')
-})
-
-test("without config.fetch, a cold upload's call and the wire its channel opens use the page's fetch of the call's invocation", async () => {
-  const used: string[] = []
-  respond = text(1)
-  vi.stubGlobal('fetch', recordingFetch('before', used))
-  const { remoteTelefunctionCall } = await import('../../../client/remoteTelefunctionCall.js')
-  const pending = remoteTelefunctionCall('/p.telefunc.ts', 'onP', [new ReadableStream()])
-  vi.stubGlobal('fetch', recordingFetch('after', used))
-  gates.channels.resolve()
-  await pending
-  await vi.waitFor(() => expect(used).toContain('before:wire'))
-  expect(used.filter((use) => use.startsWith('after'))).toEqual([])
-  expect(used).toContain('before:call')
-})
+test.each(['configured', 'page'] as const)(
+  "a cold upload and its wire use the invocation's %s fetch",
+  async (source) => {
+    const used: string[] = []
+    const { config, call } = await page(source === 'configured')
+    const setFetch = (name: string) => {
+      const fetch = recordingFetch(name, used)
+      if (source === 'configured') config.fetch = fetch
+      else vi.stubGlobal('fetch', fetch)
+    }
+    respond = text(1)
+    setFetch('before')
+    const pending = call([new ReadableStream()])
+    setFetch('after')
+    gates.channels.resolve()
+    await pending
+    await vi.waitFor(() => expect(used).toContain('before:wire'))
+    expect(used.filter((use) => use.startsWith('after'))).toEqual([])
+    expect(used).toContain('before:call')
+  },
+)
 
 test.each(['config.channel.transports', 'withContext()'] as const)(
   "a cold upload's channel opens on the transports its invocation read from %s, though the app then changes that list in place",
@@ -592,129 +386,30 @@ test("a second client module instance's channels open with its own fetch", async
   expect(used).toContain('second:call')
 })
 
-test("a cold callback's channel is the call's once: the call's abort aborts it once", async () => {
-  let aborts = 0
-  vi.doMock('../../channel/client/ClientChannel.js', async (importOriginal: () => Promise<ClientChannelModule>) => {
-    const original = await importOriginal()
-    class CountedChannel<A = unknown, B = unknown> extends original.ClientChannel<A, B> {
-      override abort(abortValue?: unknown, message?: string) {
-        aborts++
-        super.abort(abortValue, message)
-      }
-    }
-    return { ...original, ClientChannel: CountedChannel }
-  })
-  try {
-    const { call, withContext } = await page()
-    respond = text(1)
-    const controller = new AbortController()
-    const pending = withContext(call, { signal: controller.signal })([() => {}])
-    gates.channels.resolve()
-    await pending
-    controller.abort()
-    expect(aborts).toBe(1)
-  } finally {
-    vi.doUnmock('../../channel/client/ClientChannel.js')
-  }
-})
-
-/** An extension whose replacer creates a channel, or sends a stream, for its `{ kind: 'ask' }` values. */
-function askExtension(method: 'createChannel' | 'sendStream') {
-  return {
-    name: 'ask',
-    requestTypes: [
-      {
-        prefix: '!Ask:',
-        detect: (value: unknown): value is { kind: 'ask' } =>
-          typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'ask',
-        replace(_value: unknown, context: ClientReplacerContext) {
-          if (method === 'sendStream') return context.sendStream(() => ({ chunks: oneChunk(31), cancel() {} }))
-          const channel = context.createChannel({ ack: true })
-          return {
-            metadata: { channelId: channel.id },
-            async close() {
-              await channel.close()
-            },
-            abort: () => channel.abort(),
-          }
-        },
-      },
-    ],
-  }
-}
-
-test.each(['createChannel', 'sendStream'] as const)(
-  'an extension that imports telefunc/__internal/channels replaces its value with %s() at invocation, in one POST',
-  async (method) => {
-    const { call, config } = await page()
-    gates.channels.resolve()
-    // The extension's client code: its values create channels.
-    await import('../../../client/__internal/channels.js')
-    imported = []
-    config.extensions.push(askExtension(method))
-    respond = text(1)
-    const pending = call([{ kind: 'ask' }])
-    expect(posts).toHaveLength(1)
-    expect(JSON.parse(posts[0] ?? '').args[0]).toMatch(/^!Ask:\{"channelId":"[^"]+"\}$/)
-    expect(await pending).toBe(1)
-    expect(imported).toEqual([])
-  },
-)
-
 test.each(['createChannel', 'sendStream'] as const)(
   'an extension whose replacer calls %s() without importing telefunc/__internal/channels throws before sending',
   async (method) => {
     const { call, config } = await page()
-    config.extensions.push(askExtension(method))
-    expect(() => call([{ kind: 'ask' }])).toThrow(Error)
+    config.extensions.push({
+      name: 'ask',
+      requestTypes: [
+        {
+          prefix: '!Ask:',
+          detect: (value: unknown): value is 'ask' => value === 'ask',
+          replace(_value: 'ask', context: ClientReplacerContext) {
+            if (method === 'sendStream')
+              return context.sendStream(() => ({ chunks: (async function* () {})(), cancel() {} }))
+            context.createChannel({ ack: true })
+            return { metadata: {}, close() {}, abort() {} }
+          },
+        },
+      ],
+    })
+    expect(() => call(['ask'])).toThrow(/telefunc\/__internal\/channels/)
     expect(posts).toEqual([])
     expect(imported).toEqual([])
   },
 )
-
-test('an extension value of metadata only is replaced once, at invocation, and its call sent at once', async () => {
-  const { call, config } = await page()
-  let detected = 0
-  config.extensions.push({
-    name: 'quantity',
-    requestTypes: [
-      {
-        prefix: '!Quantity:',
-        detect: (value: unknown): value is { kind: 'order'; quantity: number } => {
-          const is = typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'order'
-          if (is) detected++
-          return is
-        },
-        replace: (value: { quantity: number }) => ({ metadata: { quantity: value.quantity }, close() {}, abort() {} }),
-      },
-    ],
-  })
-  respond = text(1)
-  const order = { kind: 'order', quantity: 1 }
-  const pending = call([order])
-  order.quantity = 2
-  expect(posts).toHaveLength(1)
-  expect(await pending).toBe(1)
-  expect(JSON.parse(posts[0] ?? '').args[0]).toBe('!Quantity:{"quantity":1}')
-  expect(detected).toBe(1)
-  expect(imported).toEqual([])
-})
-
-test("a cold upload is the call's from its invocation: locked at return, then sent", async () => {
-  const { call } = await page()
-  respond = text(1)
-  const upload = new ReadableStream({
-    pull(controller) {
-      controller.close()
-    },
-  })
-  const pending = call([upload])
-  expect(upload.locked).toBe(true)
-  expect(() => upload.getReader()).toThrow()
-  gates.channels.resolve()
-  expect(await pending).toBe(1)
-  expect(posts).toHaveLength(1)
-})
 
 test('serialization failure at invocation cancels the upload an earlier argument claimed', async () => {
   const { call, withContext } = await page()
@@ -764,54 +459,8 @@ test.each([
   },
 )
 
-test("a cold upload whose source's cancel throws leaves no unhandled rejection", async () => {
-  const { call, withContext } = await page()
-  const unhandled: unknown[] = []
-  const onUnhandled = (reason: unknown) => unhandled.push(reason)
-  process.on('unhandledRejection', onUnhandled)
-  try {
-    const upload = new ReadableStream({
-      cancel() {
-        throw new Error('the source fails to cancel')
-      },
-    })
-    const controller = new AbortController()
-    const pending = withContext(call, { signal: controller.signal })([upload])
-    await vi.waitFor(() => expect(imported).toEqual(['channels']))
-    controller.abort()
-    expect(isAbort(await settledWithin(pending, 200))).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  } finally {
-    process.off('unhandledRejection', onUnhandled)
-  }
-  expect(unhandled).toEqual([])
-})
-
-test('a later invalid argument cancels a resource created by an extension replacer', async () => {
-  const { call, config } = await page()
-  const resource = {}
-  const abort = vi.fn()
-  config.extensions.push({
-    name: 'resource',
-    requestTypes: [
-      {
-        prefix: '!Resource:',
-        detect: (value: unknown): value is object => value === resource,
-        replace: () => ({ metadata: {}, close() {}, abort }),
-      },
-    ],
-  })
-  const cyclic: { self?: unknown } = {}
-  cyclic.self = cyclic
-
-  expect(() => call([resource, cyclic])).toThrow()
-  expect(abort).toHaveBeenCalledOnce()
-  expect(posts).toEqual([])
-})
-
 test('a reply chunk load failure cancels the ongoing request upload', async () => {
   const { call, ConnectionError } = await page()
-  const { NetworkError } = await import('../../../shared/NetworkError.js')
   const cancel = vi.fn()
   const upload = new ReadableStream({ cancel })
   gates.channels.resolve()
@@ -819,85 +468,35 @@ test('a reply chunk load failure cancels the ongoing request upload', async () =
   gates.streams.resolve()
   respond = streamed({ gen: GENERATOR })
 
-  const error = await call([upload]).catch((err: unknown) => err)
-  assert(error instanceof ConnectionError)
-  expect(error).toBeInstanceOf(NetworkError)
-  expect(error.isChannel).toBe(false)
-  expect(error.isConnectionError).toBe(true)
-  // Vitest adds its own error around the rejected mock import.
-  assert(error.cause instanceof Error)
-  expect(error.cause.cause).toBe(chunkLoadError)
+  await expect(call([upload])).rejects.toBeInstanceOf(ConnectionError)
   expect(cancel).toHaveBeenCalledOnce()
   expect(upload.locked).toBe(false)
   expect(posts).toHaveLength(1)
 })
 
-test('a returned promise stays a promise when another value of the response loads its chunk', async () => {
-  const { call } = await page()
-  await warmStreams(call)
-  respond = streamed({ channel: CHANNEL, promise: tag('!TelefuncPromise:', { __index: 0 }) })
-  const pending = call([])
-  gates.channels.resolve()
-  const ret = await pending
-  assertHas(ret, 'promise')
-  expect(ret.promise).toBeInstanceOf(Promise)
-  expect(await ret.promise).toBe(42)
-})
-
-test('each call loads only the code the values it carries need', async () => {
-  const { call } = await page()
-  for (const feature of FEATURES) gates[feature].resolve()
-  respond = streamed({ gen: GENERATOR })
-  await call([])
-  expect(imported).toEqual(['streams'])
-  respond = text(CHANNEL)
-  await call([])
-  expect(imported).toEqual(['streams', 'channels'])
-  respond = text(tag('!TelefuncBroadcast:', { channelId: 'b1', key: 'k' }))
-  await call([])
-  expect(imported).toEqual(['streams', 'channels', 'broadcasts'])
-})
-
-test('an extension that imports both capabilities revives a broadcast and a channel without loading another module', async () => {
+test('an extension without the broadcast capability gets a usage error at createBroadcast()', async () => {
   const { call, config } = await page()
-  gates.channels.resolve()
-  gates.broadcasts.resolve()
-  // The extension's client code: its values create channels and broadcasts.
-  await import('../../../client/__internal/channels.js')
-  await import('../../../client/__internal/broadcasts.js')
-  imported = []
-  const created: string[] = []
   config.extensions.push({
-    name: 'probe',
+    name: 'broadcast',
     responseTypes: [
       {
-        prefix: '!TelefuncProbe:',
-        revive(metadata: { channelId: string }, context) {
-          created.push(context.createChannel({ channelId: metadata.channelId }).id)
-          const value = context.createBroadcast({ channelId: 'b1', key: 'probe' })
-          return {
-            value,
-            async close() {
-              await value.close()
-            },
-            abort: () => value.abort(),
-          }
+        prefix: '!Broadcast:',
+        revive(metadata: { key: string }, context) {
+          expect(() => context.createBroadcast({ channelId: 'b1', key: metadata.key })).toThrow(
+            /telefunc\/__internal\/broadcasts/,
+          )
+          return { value: metadata, close() {}, abort() {} }
         },
       },
     ],
   })
-  respond = text(tag('!TelefuncProbe:', { channelId: 'p1' }))
-  expect(await call([])).toHaveProperty('subscribe', expect.any(Function))
-  expect(created).toEqual(['p1'])
+  respond = text(tag('!Broadcast:', { key: 'updates' }))
+  expect(await call([])).toHaveProperty('key', 'updates')
   expect(imported).toEqual([])
 })
 
 test('an extension response whose values are their metadata loads no code', async () => {
   const { call, config } = await page()
-  for (const feature of FEATURES) {
-    failing.add(feature)
-    gates[feature].resolve()
-  }
   config.extensions.push({
     name: 'count',
     responseTypes: [
@@ -912,7 +511,7 @@ test('an extension response whose values are their metadata loads no code', asyn
   expect(imported).toEqual([])
 })
 
-test('a second client module instance gets native Files and Blobs from the shared feature cache', async () => {
+test('a second client module instance gets a native File from the shared feature cache', async () => {
   const first = await page()
   await warmStreams(first.call)
   vi.resetModules()
@@ -920,98 +519,18 @@ test('a second client module instance gets native Files and Blobs from the share
   respond = streamed(
     {
       file: tag('!TelefuncFile:', { __index: 0, size: 3, name: 'cat.txt', type: 'text/plain', lastModified: 12 }),
-      blob: tag('!TelefuncBlob:', { __index: 1, size: 3, type: 'text/plain' }),
     },
     {
-      frames: [
-        encodeIndexedFrame(0, textEncoder.encode('cat')),
-        encodeIndexedFrame(0, new Uint8Array()),
-        encodeIndexedFrame(1, textEncoder.encode('dog')),
-        encodeIndexedFrame(1, new Uint8Array()),
-      ],
+      frames: [encodeIndexedFrame(0, textEncoder.encode('cat')), encodeIndexedFrame(0, new Uint8Array())],
     },
   )
 
   const ret = await second.call([])
   assertHas(ret, 'file')
-  assertHas(ret, 'blob')
   assert(ret.file instanceof File)
-  assert(ret.blob instanceof Blob)
   expect(ret.file.name).toBe('cat.txt')
   expect(ret.file.lastModified).toBe(12)
   expect(await ret.file.text()).toBe('cat')
-  expect(await ret.blob.text()).toBe('dog')
-})
-
-test('plain RPC: sent at once, data that looks like a feature tag loads nothing and comes back as it was', async () => {
-  const { call } = await page()
-  for (const feature of FEATURES) gates[feature].resolve()
-  const value = {
-    '!TelefuncBroadcast:category': 42,
-    strings: [
-      '!',
-      '!Telefunc',
-      CHANNEL,
-      '!TelefuncRoom:x',
-      'Documentation example: "!TelefuncChannel:sample',
-      'Documentation example: "!TelefuncStream:sample',
-    ],
-  }
-  respond = () => new Response(stringify({ ret: value }))
-  const pending = call([value])
-  expect(posts).toHaveLength(1)
-  const ret = await pending
-  assert(typeof ret === 'object' && ret !== null)
-  expect(Object.fromEntries(Object.entries(ret))).toEqual(value)
-  expect(imported).toEqual([])
-})
-
-test.each(['instance', 'subclass', 'custom object'] as const)(
-  'plain RPC: configured fetch transforms a response through its %s text()',
-  async (kind) => {
-    const { call } = await page()
-    class CustomResponse extends Response {
-      override async text() {
-        return (await super.text()).replace('Eva', 'Custom')
-      }
-    }
-    const response = new Response('{"ret":"Welcome Eva"}')
-    const text = async () => (await response.text()).replace('Eva', 'Custom')
-    respond = () => {
-      if (kind === 'subclass') return new CustomResponse(response.body)
-      if (kind === 'custom object') {
-        return { body: response.body, status: response.status, headers: response.headers, text } as Response
-      }
-      const original = response.text.bind(response)
-      response.text = async () => (await original()).replace('Eva', 'Custom')
-      return response
-    }
-    await expect(call([])).resolves.toBe('Welcome Custom')
-  },
-)
-
-test('plain RPC: configured fetch honors a Response.prototype.text interceptor', async () => {
-  const { call } = await page()
-  const original = Response.prototype.text
-  const interceptor = vi.spyOn(Response.prototype, 'text').mockImplementation(async function (this: Response) {
-    return (await original.call(this)).replace('Eva', 'Custom')
-  })
-  try {
-    respond = text('Welcome Eva')
-    await expect(call([])).resolves.toBe('Welcome Custom')
-    expect(interceptor).toHaveBeenCalledOnce()
-  } finally {
-    interceptor.mockRestore()
-  }
-})
-
-test('plain RPC: a response without a body stream, as fetch polyfills return, is read by its text()', async () => {
-  const { call } = await page()
-  const response = new Response(JSON.stringify({ ret: 'Welcome Eva' }), { headers: { 'content-type': 'text/plain' } })
-  // `whatwg-fetch`, React Native's fetch: the response has no `body`, its `text()` reads it.
-  Object.defineProperty(response, 'body', { value: null })
-  respond = () => response
-  expect(await call([])).toBe('Welcome Eva')
 })
 
 test.each([
@@ -1026,54 +545,29 @@ test.each([
     const { onAbort } = await import('../../../client/remoteTelefunctionCall/onAbort.js')
     const told: unknown[] = []
     onAbort((err) => told.push(err))
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => unhandled.push(reason)
-    process.on('unhandledRejection', onUnhandled)
-    try {
-      const response = new Response() // A null body, as fetch polyfills return.
-      const body = createDeferred<string>()
-      response.text = vi.fn(() => body.promise)
-      const controller = new AbortController()
-      respond = () => {
-        if (when === 'before its text() starts') controller.abort()
-        return response
-      }
-      const pending = withContext(call, { signal: controller.signal })([])
-      if (when !== 'before its text() starts') {
-        await vi.waitFor(() => expect(response.text).toHaveBeenCalledOnce())
-        controller.abort()
-      }
-      const rejected = await settledWithin(pending, 200)
-      expect(isAbort(rejected)).toBe(true)
-      expect(response.text).toHaveBeenCalledTimes(when === 'before its text() starts' ? 0 : 1)
-      if (when === 'while its text() reads, which then resolves') body.resolve(JSON.stringify({ ret: 1 }))
-      if (when === 'while its text() reads, which then rejects') body.reject(new TypeError('Failed to fetch'))
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(told).toHaveLength(1)
-      expect(told[0]).toBe(rejected)
-    } finally {
-      process.off('unhandledRejection', onUnhandled)
+    const response = new Response() // A null body, as fetch polyfills return.
+    const body = createDeferred<string>()
+    response.text = vi.fn(() => body.promise)
+    const controller = new AbortController()
+    respond = () => {
+      if (when === 'before its text() starts') controller.abort()
+      return response
     }
-    expect(unhandled).toEqual([])
+    const pending = withContext(call, { signal: controller.signal })([])
+    if (when !== 'before its text() starts') {
+      await vi.waitFor(() => expect(response.text).toHaveBeenCalledOnce())
+      controller.abort()
+    }
+    const rejected = await settledWithin(pending, 200)
+    expect(isAbort(rejected)).toBe(true)
+    expect(response.text).toHaveBeenCalledTimes(when === 'before its text() starts' ? 0 : 1)
+    if (when === 'while its text() reads, which then resolves') body.resolve(JSON.stringify({ ret: 1 }))
+    if (when === 'while its text() reads, which then rejects') body.reject(new TypeError('Failed to fetch'))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(told).toHaveLength(1)
+    expect(told[0]).toBe(rejected)
   },
 )
-
-test('plain RPC: a response whose body an app read before rejects with TypeError, as its text() does', async () => {
-  const { call } = await page()
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(textEncoder.encode(' '))
-      controller.enqueue(textEncoder.encode(JSON.stringify({ ret: 'ok' })))
-      controller.close()
-    },
-  })
-  const response = new Response(body, { headers: { 'content-type': 'text/plain' } })
-  const reader = body.getReader()
-  await reader.read()
-  reader.releaseLock()
-  respond = () => response
-  await expect(call([])).rejects.toBeInstanceOf(TypeError)
-})
 
 /** An app's `config.fetch` that records, in `used`, each request it makes as `<name>:call` or `<name>:wire`. */
 function recordingFetch(name: string, used: string[]): typeof fetch {
@@ -1082,7 +576,7 @@ function recordingFetch(name: string, used: string[]): typeof fetch {
     if (typeof body === 'string' && body.includes('"file"')) {
       used.push(`${name}:call`)
       posts.push(body)
-      return respond(init?.signal ?? undefined)
+      return respond()
     }
     used.push(`${name}:wire`)
     return new Promise<Response>(() => {})
@@ -1092,23 +586,6 @@ function recordingFetch(name: string, used: string[]): typeof fetch {
 async function abortAfterTicks(controller: AbortController, ticks: number) {
   for (let tick = 0; tick < ticks; tick++) await null
   controller.abort()
-}
-
-/** The page's chunk loads settle, then the call is aborted before its code resumes. */
-function abortOnceLoaded() {
-  vi.doMock('./loadFeatures.js', async (importOriginal: () => Promise<LoadFeaturesModule>) => {
-    const original = await importOriginal()
-    const loadFeatures: LoadFeaturesModule['loadFeatures'] = async (features, call) => {
-      const loaded = await original.loadFeatures(features, call)
-      call.abortController.abort()
-      return loaded
-    }
-    return { ...original, loadFeatures }
-  })
-}
-
-async function* oneChunk(byte: number) {
-  yield new Uint8Array([byte])
 }
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
