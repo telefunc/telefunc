@@ -7,6 +7,7 @@ import type { ClientReviverContext, ReviverType, TypeContract } from '../../type
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import {
+  abortable,
   makeAbortError,
   throwAbortError,
   throwBugError,
@@ -21,7 +22,6 @@ import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { STREAMING_ERROR_TYPE } from '../../../constants.js'
 import { textDecoder } from '../../../wire/envelope.js'
 import { ResponseValues } from './registry.js'
-import { readTextResponse } from './readTextResponse.js'
 import { loadFeatures, loadedFeatures, loadedFeature } from '../loadFeatures.js'
 
 // ===== Types =====
@@ -62,7 +62,7 @@ async function parseResponse(
     }
 
     // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-    const body = await readTextResponse(response, callContext)
+    const body = await abortable(callContext, () => response.text())
     return await reviveResponse(body, callContext, connection, null)
   } catch (err) {
     for (const close of callContext.requestCloseHandlers) void closeOnFailure(close)

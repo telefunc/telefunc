@@ -15,7 +15,6 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
-  createTextDecoder,
   decodeTextChunks,
 }
 export type { SseRequestMetadata }
@@ -26,14 +25,10 @@ const textEncoderInstance = new TextEncoder()
 const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
-const textDecoder = createTextDecoder()
-
-function createTextDecoder(): TextDecoder {
-  return new TextDecoder()
-}
+const textDecoder = new TextDecoder()
 
 async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
-  const decoder = createTextDecoder()
+  const decoder = new TextDecoder()
   let text = ''
   for await (const chunk of chunks) {
     // A string ends the preceding run of UTF-8 bytes.
