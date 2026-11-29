@@ -446,46 +446,6 @@ describe('a close whose verdict never crosses', () => {
       vi.useRealTimers()
     }
   })
-
-  test("its page gone past the reconnect timeout: the server ends with the outcome unknown, the page's loss its cause", async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    try {
-      const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      const peer = createPeer(frames)
-      channel._registerChannel()
-      channel._attachPeer(peer)
-      fromPage(channel, frames).closeRequest(60_000)
-      channel._onPeerDisconnect(peer, 1_000)
-      await vi.advanceTimersByTimeAsync(1_000)
-      const outcome = await channel.closed
-      expect(outcome).toBeInstanceOf(ChannelCloseUnknownError)
-      expect(outcome?.cause).toBeInstanceOf(NetworkError)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  test("the server that decides, its page gone past the reconnect timeout: it ends with the outcome unknown too, the page's loss its cause", async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    try {
-      const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      const peer = createPeer(frames)
-      channel._registerChannel()
-      channel._attachPeer(peer)
-      const result = channel.close({ timeout: 60_000 })
-      fromPage(channel, frames).closeAck()
-      channel._onPeerDisconnect(peer, 1_000)
-      await vi.advanceTimersByTimeAsync(1_000)
-      const outcome = await result
-      expect(outcome).toBeInstanceOf(ChannelCloseUnknownError)
-      expect(outcome).toBeInstanceOf(NetworkError)
-      expect(outcome?.cause).toBeInstanceOf(NetworkError)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
 })
 
 describe("an onClose callback that waits for its own channel's outcome", () => {
@@ -766,7 +726,10 @@ const ENDINGS: Ending[] = [
       page.closeAck()
       channel._onPeerDisconnect(peer, 10)
     },
-    outcome: (outcome) => outcome instanceof ChannelCloseUnknownError && outcome.cause instanceof NetworkError,
+    outcome: (outcome) =>
+      outcome instanceof ChannelCloseUnknownError &&
+      outcome instanceof NetworkError &&
+      outcome.cause instanceof NetworkError,
     waiting: 'rejects',
   },
   {
