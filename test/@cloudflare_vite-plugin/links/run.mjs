@@ -215,6 +215,32 @@ async function exerciseRoom() {
   })
 }
 
+async function exerciseSharedRoomRelay() {
+  await withWorker(root, { weur: 2 }, async (request) => {
+    const mode = 'room-shared-relay'
+    const id = 'relay-receiver'
+    await request('room', { id: 'relay-a' })
+    await request('room', { id: 'relay-b' })
+    await request('receiver', { mode, id, bucket: 'weur' })
+    await request('pause-room')
+    const commit = (id, value, bytes) => request('regression', { mode, id, value, bytes })
+    assert.equal((await commit('relay-a', 1, MiB)).seq, 1)
+    await waitFor(
+      () => request('slow-started'),
+      (count) => count === 1,
+    )
+    assert.equal((await commit('relay-a', 2, MiB / 2)).seq, 2)
+    assert.equal((await commit('relay-b', 3, MiB / 2)).seq, 1)
+    const delivered = await waitFor(
+      () => request('receiver-stats', { mode, id }),
+      (frames) => frames.includes(3),
+    )
+    assert.deepEqual(delivered, [1, 2, 3])
+    assert.equal((await request('counters')).forwards, 3)
+    console.log(JSON.stringify({ mode, delivered }))
+  })
+}
+
 async function exerciseRelay() {
   await withWorker(root, { weur: 2, wnam: 1 }, async (request) => {
     const mode = 'p4'
@@ -585,10 +611,15 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
 }
 
 const [flag, baseline] = process.argv.slice(2)
+if (flag === '--shared-room-relay') {
+  await exerciseSharedRoomRelay()
+  process.exit(0)
+}
 if (flag === '--baseline' && baseline !== undefined) await measure(resolve(baseline), 'baseline')
 await measure(root, 'head')
 await exerciseLinks()
 await exerciseRoom()
+await exerciseSharedRoomRelay()
 await exerciseRelay()
 await exerciseFanout()
 await exerciseStalledHops()

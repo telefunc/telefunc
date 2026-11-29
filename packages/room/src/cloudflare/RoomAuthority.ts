@@ -284,7 +284,9 @@ class RoomAuthority {
           })
     if (outcome.kind !== 'accepted') return outcome
     const slot =
-      lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true ? encodeLaneKey(lane) : undefined
+      lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
+        ? laneRoute(inc, encodeLaneKey(lane)).key
+        : undefined
     return await this.deliver(roomId, inc, lane, payload, outcome, slot)
   }
 

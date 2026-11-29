@@ -48,6 +48,7 @@ const probes = new Map()
 const heldCalls = { relay: 0, authority: 0 }
 let slowRoom = false
 let slowStarted = 0
+const relayRooms = ['relay-a', 'relay-b']
 let linked = false
 async function stallDelivery(name, ms, deliver) {
   stalled.add(name)
@@ -116,7 +117,12 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         if (this.paceMs) return delay(this.paceMs).then(() => link.take(frame))
         if (this.stallMs && delivery.info.seq === 1)
           return stallDelivery(this.ctx.id.name, this.stallMs, () => link.take(frame))
-        if (slowRoom && delivery.slot?.startsWith('binary:') && delivery.info.seq === 1) {
+        if (
+          slowRoom &&
+          delivery.slot !== undefined &&
+          route.key.startsWith('__telefunc_room__:') &&
+          delivery.info.seq === 1
+        ) {
           slowStarted++
           return delay(350).then(() => link.take(frame))
         }
@@ -341,15 +347,17 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         else if (mode === 'large-binary') seqs.push([seq, body.byteLength, body.every((byte) => byte === 0xaa)])
         else seqs.push(seq)
       }
-      if (mode.startsWith('room')) {
+      if (mode === 'room-shared-relay') {
+        const driver = this.room()
+        await Promise.all(relayRooms.map(subscribe))
+        async function subscribe(roomId) {
+          const receive = (body) => seqs.push(body[0])
+          await ready(driver.subscribe({ roomId, inc: roomId, lane }, { deliver: receive }))
+        }
+      } else if (mode.startsWith('room')) {
         track ??= mode.startsWith('room-pressure') || mode === 'room-cursor-pressure' ? this.ctx.id.name : lane.track
         const attempt = this.room().subscribe({ roomId, inc, lane: { ...lane, track } }, { deliver })
-        await new Promise((resolve, reject) =>
-          attempt.onStateChange((state, reason) => {
-            if (state === 'ready') resolve()
-            if (state === 'closed') reject(reason)
-          }),
-        )
+        await ready(attempt)
       } else if (mode === 'large-text') {
         await Broadcast.subscribe(mode, deliver).opened
       } else {
@@ -429,6 +437,15 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     })
   }
 }
+function ready(attempt) {
+  return new Promise((resolve, reject) =>
+    attempt.onStateChange((state, reason) => {
+      if (state === 'ready') resolve()
+      if (state === 'closed') reject(reason)
+    }),
+  )
+}
+
 async function publishBurst(mode) {
   const lossy = mode.endsWith('-lossy') || mode === 'lossy-25' || mode === 'worker-lossy-5'
   const sizes = burstSizes[mode] ?? [MiB, ...Array(11).fill(MiB / 16)]
@@ -477,6 +494,16 @@ export default {
       }
       case '/regression': {
         const frameList = url.searchParams.get('frames')
+        if (mode === 'room-shared-relay') {
+          const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
+          const payload = new Uint8Array(url.searchParams.get('bytes') * 1)
+          payload[0] = url.searchParams.get('value') * 1
+          const result = await driver.commitLane({ roomId: id, inc: id, lane }, payload, {
+            lossy: true,
+            required: hostedMembers(lane.member),
+          })
+          return Response.json(result)
+        }
         if (frameList !== null || mode === 'room-worker') {
           const frames = frameList === null ? Array(5).fill([lane.track, MiB, false]) : JSON.parse(frameList)
           const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
@@ -537,14 +564,15 @@ export default {
       case '/room': {
         const driver = new CloudflareRoomDriver({ getNamespace: () => ns, locationFallback: 'weur' })
         const target = url.searchParams.get('id') ?? roomId
+        const incarnation = relayRooms.includes(target) ? target : inc
         await driver.compareExchangeHead(
           target,
           { form: 'absent' },
           {
-            head: { rev: '1', currentInc: inc, state: 'open', config: new Uint8Array() },
+            head: { rev: '1', currentInc: incarnation, state: 'open', config: new Uint8Array() },
           },
         )
-        await driver.compareExchangeCells(target, inc, {
+        await driver.compareExchangeCells(target, incarnation, {
           expect: [],
           mutations: [
             { key: memberCellKey(lane.member), bytes: Uint8Array.of(1) },
