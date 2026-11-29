@@ -72,7 +72,7 @@ function assertRequestSignalFlag(): void {
   // disconnect. Cloudflare Workers only abort that signal when enable_request_signal is enabled.
   assertWarning(
     Cloudflare?.compatibilityFlags?.enable_request_signal !== false,
-    `Set your Cloudflare Worker's ${pc.code('compatibility_date')} to ${pc.code('2026-11-17')} or later. (Or add ${pc.code('enable_request_signal')} to ${pc.code('compatibility_flags')}.)`,
+    `Set your Cloudflare Worker's ${pc.code('compatibility_date')} to ${pc.code('2026-11-17')} or later (or add ${pc.code('enable_request_signal')} to ${pc.code('compatibility_flags')})`,
     { onlyOnce: true },
   )
 }
