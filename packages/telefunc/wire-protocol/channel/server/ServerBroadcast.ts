@@ -390,7 +390,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Identifies the server object from the wire or the original telefunction request. */
   private get ownerRequest(): Request | undefined {
-    return this.wireRequest ?? this.originRequest
+    return this.peer?.request ?? this.originRequest
   }
 
   private get owner(): string | undefined {

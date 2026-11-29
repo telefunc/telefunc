@@ -619,11 +619,15 @@ function applyBroadcastConfig(val: unknown): void {
   for (const [key, value] of Object.entries(val)) {
     assertUsage(key === 'transport', `Unknown config.broadcast.${key}`)
     assertUsage(
-      isObject(value) && typeof value.send === 'function' && typeof value.listen === 'function',
-      'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
+      hasProp(value, 'send', 'function') &&
+        hasProp(value, 'listen', 'function') &&
+        hasProp(value, 'sendBinary', 'function') &&
+        hasProp(value, 'listenBinary', 'function'),
+      'config.broadcast.transport must be a BroadcastTransport with send(), listen(), sendBinary() and listenBinary() methods',
     )
-    configState.broadcast.transport = value as BroadcastTransport
-    installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
+    const transport = value as BroadcastTransport
+    configState.broadcast.transport = transport
+    installBroadcastAdapter(() => new DefaultBroadcastAdapter(transport))
   }
 }
 

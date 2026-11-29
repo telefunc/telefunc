@@ -213,7 +213,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (needsAck) {
       return this.sendAckReq<ChannelAck<ClientToServer>, string>(encode.textAckReq, serialized).receipt
     }
-    return this.sendCredit.decrement(this.connection.sendSequenced(this, 'data', encode.text, serialized))
+    return this.sendCredit.decrement(
+      this.connection.sendSequenced(this, 'data', encode.text, serialized)?.byteLength ?? 0,
+    )
   }
 
   sendBinary(data: Uint8Array): Promise<void>
@@ -243,7 +245,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (opts?.ack === true) {
       return this.sendAckReq<unknown, Uint8Array>(encode.binaryAckReq, data).receipt
     }
-    return this.sendCredit.decrement(this.connection.sendSequenced(this, 'data', encode.binary, data))
+    return this.sendCredit.decrement(this.connection.sendSequenced(this, 'data', encode.binary, data)?.byteLength ?? 0)
   }
 
   /** The listener takes effect immediately while the channel is open. */
@@ -547,7 +549,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.sendCredit.adjustBytes(added)
       return
     }
-    const sent = this.connection.sendSequencedWithSeq(this, 'data', encodeFrame, data)
+    const sent = this.connection.sendSequenced(this, 'data', encodeFrame, data)
     this.sendCredit.count(sent?.byteLength ?? 0)
     this.newestLossySeq = sent?.seq
   }
@@ -571,7 +573,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     data: D,
   ): { receipt: Promise<T>; seq: number | undefined } {
     const ack = createDeferred<T>()
-    const sent = this.connection.sendSequencedWithSeq(this, 'ack', encodeFrame, data, (seq) => {
+    const sent = this.connection.sendSequenced(this, 'ack', encodeFrame, data, (seq) => {
       this.pendingAcks.set(seq, ack)
     })
     return { receipt: this.lifecycle.trackAck(ack.promise), seq: sent?.seq }

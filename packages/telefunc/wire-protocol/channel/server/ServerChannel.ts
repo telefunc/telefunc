@@ -135,8 +135,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
   private didRegister = false
   protected peer: IndexedPeer | null = null
-  /** The request that opened the wire its page is attached on, while it is. */
-  protected wireRequest: Request | undefined = undefined
   private readonly listeners = new Listeners<ChannelListener<ClientToServer>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected offlineBuffer = new ServerChannelBuffer<ChannelAck<ServerToClient>>(this)
@@ -898,7 +896,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Flush into the replay buffer before detaching so the next wire can send the value.
     this.lossySends?.flush()
     this.peer = null
-    this.wireRequest = undefined
     this.receiveCredit.detach()
     if (this.endUnconfirmed(reconnectTimeout)) return
     this._replayBuffer?.dateStall(performance.now())
@@ -930,7 +927,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal The page reattached but never acknowledged this channel: its connection is lost for good. */
   _onPeerRecoveryFailure(): void {
     this.peer = null
-    this.wireRequest = undefined
     this.loseConnection(new NetworkError('Channel not acknowledged by client after reconnect', true))
   }
 
@@ -946,7 +942,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   _onPeerGone(err: Error): void {
     if (this._phase === 'ended') return
     this.peer = null
-    this.wireRequest = undefined
     this.shutdown(err, { pageGone: true })
   }
 
@@ -962,12 +957,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.receiveCredit.acknowledge()
   }
 
-  /** @internal The page attaches on the wire `request` opened, having received this channel's frames through
-   *  `lastSeq`. */
-  _onPageAttach(lastSeq: number, request: Request | undefined): void {
+  /** @internal The page attaches, having received this channel's frames through `lastSeq`. */
+  _onPageAttach(lastSeq: number): void {
     this.endLost = this._replayBuffer?.lacksEndAfter(lastSeq) ?? false
     this.onPageHas(lastSeq)
-    this.wireRequest = request
   }
 
   /** @internal */
@@ -1185,7 +1178,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lossySends?.dispose()
     const pageAttached = this.peer !== null
     this.peer = null
-    this.wireRequest = undefined
     this.receiveCredit.detach()
     this.stopPageWait()
     // Kept for a page that may still attach and lacks something, or for a response that has yet to carry it.

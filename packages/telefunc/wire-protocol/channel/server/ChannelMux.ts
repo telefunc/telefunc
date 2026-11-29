@@ -1083,8 +1083,8 @@ class ChannelMux implements UpgradeStagesOwner {
   ): ChannelHandle | null {
     const buffer = channel._replayBuffer
     if (buffer === null) return null
-    channel._onPageAttach(open.lastSeq, request)
-    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer })
+    channel._onPageAttach(open.lastSeq)
+    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer, request })
     if (replay) for (const frame of buffer.getAfter(open.lastSeq)) sender.send(frame)
     channel._attachPeer(peer, open)
     if (this.ended.has(channel)) this.ended.keep(channel, null)

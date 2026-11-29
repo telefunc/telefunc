@@ -63,13 +63,6 @@ interface MuxConnection {
     encodeFrame: SequencedEncoder<T>,
     data: T,
     onQueued?: (seq: number) => void,
-  ): number
-  sendSequencedWithSeq<T>(
-    channel: MuxChannel,
-    kind: 'data' | 'ack',
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-    onQueued?: (seq: number) => void,
   ): { seq: number; byteLength: number } | null
   /** Puts a newer frame in the place of the channel's frame `seq` while that still waits to go and is the channel's last,
    *  and returns the bytes it adds over that one: null once it went, or once the channel sent a frame after it. */
@@ -236,18 +229,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   /** Encodes `data` with `encodeFrame` at the next seq and only then takes the seq, so a refused frame uses none.
-   *  `onQueued` runs before the wire has the frame. Returns its bytes, or 0 once the channel sends nothing more. */
+   *  `onQueued` runs before the wire has the frame. Returns its seq and bytes, or null once the channel sends nothing
+   *  more. */
   sendSequenced<T>(
-    channel: MuxChannel,
-    kind: 'data' | 'ack',
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-    onQueued?: (seq: number) => void,
-  ): number {
-    return this.sendSequencedWithSeq(channel, kind, encodeFrame, data, onQueued)?.byteLength ?? 0
-  }
-
-  sendSequencedWithSeq<T>(
     channel: MuxChannel,
     kind: 'data' | 'ack',
     encodeFrame: SequencedEncoder<T>,

@@ -126,6 +126,11 @@ type UpgradeState =
   | (PreparedAttempt & Handoff & { tag: 'pre-flip'; held: ReceivedFrame[] })
   | JoiningUpgrade
 
+/** The upgrade hands the connection off, before its flip or after. */
+function inHandoff(u: UpgradeState): u is Extract<UpgradeState, { tag: 'pre-flip' | 'joining' }> {
+  return u.tag === 'pre-flip' || u.tag === 'joining'
+}
+
 /** FIN (old wire) and RECONCILED (new wire) complete the join; everything else is payload. */
 function isUpgradeCompletionFrame(frame: ReceivedFrame): boolean {
   return frame.tag === TAG.FIN || frame.tag === TAG.RECONCILED
@@ -170,7 +175,7 @@ class Upgrade implements ProbeOwner {
   /** Hold sends from the barrier until its RECONCILED arrives. */
   get gatesSends(): boolean {
     const u = this.state
-    return (u.tag === 'pre-flip' || u.tag === 'joining') && !u.committed
+    return inHandoff(u) && !u.committed
   }
 
   get ready(): boolean {
@@ -183,13 +188,13 @@ class Upgrade implements ProbeOwner {
   }
 
   get handingOff(): boolean {
-    return this.state.tag === 'pre-flip' || this.state.tag === 'joining'
+    return inHandoff(this.state)
   }
 
   /** Close channels omitted by the handoff's RECONCILED when the join ends. */
   deferOmitted(ixes: number[]): void {
     const u = this.state
-    if (u.tag !== 'pre-flip' && u.tag !== 'joining') return
+    if (!inHandoff(u)) return
     for (const ix of ixes) u.deferredOmitted.push(ix)
   }
 
@@ -212,11 +217,6 @@ class Upgrade implements ProbeOwner {
     return this.withinBudget(u, byteLength) ? 'held' : 'fallback'
   }
 
-  /** The connection left its open state. */
-  forget(): void {
-    this.teardown()
-  }
-
   /** No attempt is in flight, and none gave the upgrade up for good. */
   get canStart(): boolean {
     return !this.disabled && this.state.tag === 'none'
@@ -225,7 +225,7 @@ class Upgrade implements ProbeOwner {
   /** Reject a RECONCILED that answers a different upgrade. */
   onReconciled(ctrl: ReconciledPayload): boolean {
     const u = this.state
-    if (u.tag !== 'pre-flip' && u.tag !== 'joining') return true
+    if (!inHandoff(u)) return true
     if (u.committed) return true
     const upgradeId = u.tag === 'pre-flip' ? u.session.upgradeId : u.upgradeId
     if (ctrl.upgradeId !== upgradeId) return false
@@ -238,7 +238,8 @@ class Upgrade implements ProbeOwner {
     if (u.tag !== 'none' && u.tag !== 'joining') u.attempt.abort()
   }
 
-  private teardown(): JoiningUpgrade | null {
+  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
+  forget(): JoiningUpgrade | null {
     const u = this.state
     if (u.tag === 'none') return null
     if (u.tag === 'joining') {
@@ -252,7 +253,7 @@ class Upgrade implements ProbeOwner {
 
   /** Disable future upgrades and return any undelivered frames from the old wire. */
   abandon(): Omit<JoinRelease, 'new'> | null {
-    const abandoned = this.teardown()
+    const abandoned = this.forget()
     this.disabled = true
     if (abandoned === null) return null
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
@@ -287,7 +288,7 @@ class Upgrade implements ProbeOwner {
 
   handleFin(): JoinRelease | null {
     const u = this.state
-    if (u.tag !== 'pre-flip' && u.tag !== 'joining') return null
+    if (!inHandoff(u)) return null
     u.finReceived = true
     return this.tryComplete()
   }
@@ -422,24 +423,20 @@ class Upgrade implements ProbeOwner {
   private flip(to: UpgradeTarget): ReceivedFrame[] {
     const u = this.state
     assert(u.tag === 'pre-flip')
-    clearTimeout(u.deadline)
-    u.session.probeHeartbeat.stop()
+    const { tag, attempt, deadline, session, held, ...handoff } = u
+    clearTimeout(deadline)
+    session.probeHeartbeat.stop()
     const buffer: JoiningUpgrade['buffer'] = { old: [], new: [] }
     const completion: ReceivedFrame[] = []
-    for (const frame of u.held) {
+    for (const frame of held) {
       if (isUpgradeCompletionFrame(frame)) completion.push(frame)
       else buffer.new.push(frame)
     }
     this.state = {
+      ...handoff,
       tag: 'joining',
-      from: u.from,
-      upgradeId: u.session.upgradeId,
-      finReceived: u.finReceived,
-      committed: u.committed,
+      upgradeId: session.upgradeId,
       buffer,
-      deferredOmitted: u.deferredOmitted,
-      bufferedBytes: u.bufferedBytes,
-      bufferedFrames: u.bufferedFrames,
       oldDeliveredAt: performance.now(),
       joinTimer: setTimeout(() => this.onJoinTimeout(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS),
     }

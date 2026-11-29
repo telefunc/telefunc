@@ -30,18 +30,22 @@ type IndexedPeerOptions = {
   sender: PeerSender
   index: number
   replay: ServerReplay
+  /** The request that opened the wire. */
+  request?: Request
 }
 
 /** Encodes a channel's frames with its index; a sequenced one joins the replay buffer as it goes to the wire. */
 class IndexedPeer {
   readonly sender: PeerSender
   readonly index: number
+  readonly request: Request | undefined
   private replay: ServerReplay
 
-  constructor({ sender, index, replay }: IndexedPeerOptions) {
+  constructor({ sender, index, replay, request }: IndexedPeerOptions) {
     this.sender = sender
     this.index = index
     this.replay = replay
+    this.request = request
   }
 
   /** Encodes `data` by `encodeFrame` at the next seq; `onQueued` gets its seq before the wire has it. Returns the bytes

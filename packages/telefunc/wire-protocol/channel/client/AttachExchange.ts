@@ -513,16 +513,11 @@ class AttachExchange {
       if (skipUndeclared && isInitial && !record.awaited) continue
       this.channels.markDeclared(record)
       inFlight.ixes.set(ix, isInitial)
-      const payloadEntry: ReconcileOpenEntry = {
-        id: record.channel.id,
-        ix,
-        lastSeq: record.lastSeq,
-      }
-      if (isInitial) payloadEntry.initial = true
       const state = record.channel._attach.state(uplink)
       if (state.probe !== undefined) inFlight.probes.set(ix, state.probe)
-      Object.assign(payloadEntry, state)
       if (state.want) wanting.add(ix)
+      const payloadEntry: ReconcileOpenEntry = { id: record.channel.id, ix, lastSeq: record.lastSeq, ...state }
+      if (isInitial) payloadEntry.initial = true
       open.push(payloadEntry)
     }
     // The declared wants supersede the WANT frames queued before them.

@@ -17,6 +17,8 @@ type BufferedFrame = {
   receivedAt?: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
+/** A channel's last frame while it waits: `forHeadroom` for the transport's headroom, else held. */
+type QueuedLast = { record: ChannelRecord; entry: BufferedFrame; forHeadroom: boolean }
 /** Encode a frame with its channel index and sequence number. */
 type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
 
@@ -139,20 +141,9 @@ class SendQueue {
 
   /** Replace the most recent frame if it is still queued. */
   replaceHeld(channel: MuxChannel, seq: number, frameAt: FrameAt): boolean {
-    const record = this.channels.of(channel)
-    if (record === undefined || seq !== record.replay.seq) return false
-    const frame = frameAt(record, seq)
-    const { ix } = record
-    for (const entry of this.waitingForHeadroom) {
-      if (entry.channelIx !== ix || entry.seq !== seq) continue
-      this.waitingForHeadroomBytes += frame.byteLength - entry.frame.byteLength
-      entry.frame = frame
-      return true
-    }
-    const held = this.sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
-    if (held === undefined) return false
-    held.frame = frame
-    return true
+    const queued = this.queuedLast(channel, seq)
+    if (queued !== null) this.swap(queued, frameAt(queued.record, seq))
+    return queued !== null
   }
 
   /** Puts the frame `frameAt` makes in the place of `channel`'s frame `seq` while that waits, is the channel's last, and
@@ -160,25 +151,32 @@ class SendQueue {
    *  the channel sent a frame after it, which must not arrive ahead of what takes its place, or while the link keeps
    *  up. A page with no wire, and a channel no wire has opened yet, have no link to keep up with. */
   replaceWaiting(channel: MuxChannel, seq: number, frameAt: FrameAt): number | null {
+    const queued = this.queuedLast(channel, seq)
+    if (queued === null) return null
+    const { record, entry, forHeadroom } = queued
+    const away = !forHeadroom && (this.owner.reconnecting || record.state.tag === 'pending')
+    const oldest = forHeadroom
+      ? this.waitingForHeadroom.peek()
+      : this.sendBuffer.find((held) => held.channelIx === record.ix)
+    if (!away && !this.isBehind(oldest ?? entry)) return null
+    return this.swap(queued, this.fitting(channel, frameAt(record, seq)))
+  }
+
+  /** `channel`'s frame `seq` while it is the channel's last and still waits, for headroom or held. */
+  private queuedLast(channel: MuxChannel, seq: number): QueuedLast | null {
     const record = this.channels.of(channel)
     if (record === undefined || seq !== record.replay.seq) return null
-    const frame = this.fitting(channel, frameAt(record, seq))
-    const { ix } = record
-    for (const entry of this.waitingForHeadroom) {
-      if (entry.channelIx !== ix || entry.seq !== seq) continue
-      if (!this.isBehind(this.waitingForHeadroom.peek() ?? entry)) return null
-      const added = frame.byteLength - entry.frame.byteLength
-      this.waitingForHeadroomBytes += added
-      entry.frame = frame
-      return added
-    }
-    const sendBuffer = this.sendBuffer
-    const held = sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
-    if (held === undefined) return null
-    const away = this.owner.reconnecting || record.state.tag === 'pending'
-    if (!away && !this.isBehind(sendBuffer.find((entry) => entry.channelIx === ix) ?? held)) return null
-    const added = frame.byteLength - held.frame.byteLength
-    held.frame = frame
+    const isTheFrame = (entry: BufferedFrame) => entry.channelIx === record.ix && entry.seq === seq
+    for (const entry of this.waitingForHeadroom) if (isTheFrame(entry)) return { record, entry, forHeadroom: true }
+    const entry = this.sendBuffer.find(isTheFrame)
+    return entry === undefined ? null : { record, entry, forHeadroom: false }
+  }
+
+  /** Puts `frame` in the place of the queued one, and returns the bytes it adds over that one. */
+  private swap({ entry, forHeadroom }: QueuedLast, frame: Uint8Array<ArrayBuffer>): number {
+    const added = frame.byteLength - entry.frame.byteLength
+    if (forHeadroom) this.waitingForHeadroomBytes += added
+    entry.frame = frame
     return added
   }
 
