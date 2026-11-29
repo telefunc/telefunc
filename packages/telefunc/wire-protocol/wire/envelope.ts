@@ -17,7 +17,7 @@ export {
   textDecoder,
   decodeTextChunks,
 }
-export type { SseRequestMetadata }
+export type { SseRequestMetadata, WireSseRequestMetadata }
 
 import { assertProtocol } from './protocolViolation.js'
 

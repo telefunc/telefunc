@@ -1,0 +1,56 @@
+export { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireRequests }
+
+import { createPushReadableStream } from '../../../utils/pushReadableStream.js'
+import { encodeSseRequestMetadata, type WireSseRequestMetadata } from '../../wire/envelope.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { readAnswer } from './readAnswer.js'
+
+type WireRequests = { url: () => string; fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
+type PostOptions = { accept?: string; duplex?: 'half'; keepalive?: true }
+type StreamUpload = ReturnType<typeof openStreamUpload>['upload']
+
+function postWire(requests: WireRequests, body: BodyInit, signal?: AbortSignal, extra?: PostOptions) {
+  const headers: Record<string, string> = {
+    ...requests.userHeaders,
+    'Content-Type': 'application/octet-stream',
+    [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
+  }
+  if (extra?.accept) headers.Accept = extra.accept
+  return requests.fetchImpl(getMarkedRequestUrl(requests.url(), REQUEST_KIND.SSE), {
+    method: 'POST',
+    headers,
+    body,
+    signal,
+    keepalive: extra?.keepalive,
+    // @ts-ignore duplex is not yet in TypeScript's RequestInit
+    duplex: extra?.duplex,
+  })
+}
+
+/** Chrome reports a POST whose response is left unread as canceled. */
+async function postAndRead(requests: WireRequests, body: BodyInit, signal: AbortSignal, extra?: PostOptions) {
+  const response = await postWire(requests, body, signal, extra)
+  await response.arrayBuffer()
+  return response
+}
+
+async function answerOf(request: Promise<Response>, expects: Parameters<typeof readAnswer>[1] = 'ok') {
+  try {
+    return readAnswer(await request, expects)
+  } catch {
+    return null
+  }
+}
+
+function openStreamUpload(
+  requests: WireRequests,
+  metadata: WireSseRequestMetadata,
+  expects: Parameters<typeof readAnswer>[1] = 'ok',
+  abort = new AbortController(),
+) {
+  const body = createPushReadableStream<Uint8Array<ArrayBuffer>>()
+  const header = encodeSseRequestMetadata(metadata)
+  body.push(header)
+  const request = postAndRead(requests, body.readable, abort.signal, { duplex: 'half' })
+  return { upload: { body, abort, ended: answerOf(request, expects) }, headerBytes: header.byteLength }
+}
