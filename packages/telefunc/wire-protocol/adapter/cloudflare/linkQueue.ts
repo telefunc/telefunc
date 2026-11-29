@@ -434,10 +434,6 @@ class Links {
     return large ? this.largeBudget : this.ordinaryBudget
   }
 
-  private get queued(): number {
-    return this.ordinaryQueued + this.largeBudget.bytes
-  }
-
   private get ordinaryQueued(): number {
     return this.ordinaryBudget.bytes
   }

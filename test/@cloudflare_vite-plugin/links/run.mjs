@@ -155,9 +155,7 @@ async function exerciseLinks() {
     assert.deepEqual(cursor, { answers: [0, null, 0], shed: 32 })
     assert.deepEqual(await request('probes', { id: 'peer-cursor' }), [1, 3])
     const ordinary = await request('exercise', { mode: 'ordinary-budget' })
-    assert(ordinary.queuedImmediately <= 32 * MiB, JSON.stringify(ordinary))
-    assert(ordinary.queuedAfterGrace <= 16 * MiB, JSON.stringify(ordinary))
-    assert.equal(ordinary.shed, 4)
+    assert.deepEqual(ordinary, { immediate: 3, shed: 4 })
     assert.deepEqual(await request('probes', { id: 'fast-ordinary' }), [1, 2])
     console.log(JSON.stringify({ mode: 'ordinary-budget', ...ordinary, healthy: 2 }))
     for (const suffix of [0, 1, 2, 3, 'mixed']) await request('room', { id: 'budget-' + suffix })
@@ -166,7 +164,7 @@ async function exerciseLinks() {
       ['room-mixed-call-budget', [1, 0], 1],
     ]) {
       const result = await request('exercise', { mode })
-      assert.deepEqual(result, { queued: 20 * MiB + 256, first, kept: 1, shed })
+      assert.deepEqual(result, { first, kept: 1, shed })
       console.log(JSON.stringify({ mode, ...result }))
     }
     const killed = 'peer-abort'

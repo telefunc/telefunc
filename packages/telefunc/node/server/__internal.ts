@@ -88,7 +88,7 @@ export type {
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export { Links } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
 export { CallNotSent, CallTimedOut } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
-export type { CallOptions, Frame, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
+export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   HolderGrants,

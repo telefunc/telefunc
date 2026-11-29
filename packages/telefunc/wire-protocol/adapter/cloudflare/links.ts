@@ -1,5 +1,4 @@
 export { Links } from './linkQueue.js'
-export type { Frame, LinkTarget } from './linkQueue.js'
 export { LinkEnd }
 
 import { RpcTarget } from 'cloudflare:workers'

@@ -199,25 +199,30 @@ describe("a Durable Object's call with a deadline, through Links", () => {
 const MiB = 1024 * 1024
 
 function deliveryLinks() {
-  const first = Promise.withResolvers<number>()
+  let first = Promise.withResolvers<number>()
   const received: [string, number][] = []
+  const opened: string[] = []
   const disposed: string[] = []
   const links = new Links(({ name }) => ({
-    telefuncLink: () => ({
-      async take(frame) {
-        if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
-        const { seq } = frame.delivery.info
-        received.push([name, seq])
-        return seq === 1 ? first.promise : 0
-      },
-      [Symbol.dispose]() {
-        disposed.push(name)
-      },
-    }),
+    telefuncLink() {
+      opened.push(name)
+      return {
+        async take(frame) {
+          if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
+          const { seq } = frame.delivery.info
+          received.push([name, seq])
+          return seq === 1 ? first.promise : 0
+        },
+        [Symbol.dispose]() {
+          disposed.push(name)
+        },
+      }
+    },
     async telefuncDurableObjectCall() {},
   }))
   onTestFinished(() => links.close())
   return {
+    opened,
     disposed,
     call(name: string, bytes: number) {
       return links.call({ name }, async () => (bytes === 16 ? first.promise : 0), { bytes, opensLink: true })
@@ -229,7 +234,9 @@ function deliveryLinks() {
       )
     },
     received,
-    queued: () => links['queued'],
+    hold() {
+      first = Promise.withResolvers<number>()
+    },
     release: () => first.resolve(0),
     close: () => links.close(),
   }
@@ -538,31 +545,33 @@ describe('the outgoing Cloudflare link queue', () => {
           return names.map((name) => wire.send(name, i + 2, payload, slot))
         }).flat(),
       ])
-      expect(wire.queued()).toBe(5 * MiB + 50 * 256)
+      expect(wire.received).toEqual(names.map((name) => [name, 1]))
       expect(wire.disposed).toEqual([])
       wire.release()
       expect(await received).toEqual(Array(60).fill({ status: 'fulfilled', value: 0 }))
-      expect(wire.queued()).toBe(0)
+      expect(wire.received).toHaveLength(60)
     },
   )
 
-  it.each([
-    ['binary', false],
-    ['text', true],
-  ] as const)('tracks a shared %s frame across both budgets (close = %s)', async (kind, close) => {
+  it.each(['binary', 'text'])('charges a shared %s payload to both budgets when a line changes class', async (kind) => {
     const wire = deliveryLinks()
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(17 * MiB)
-    const first = [wire.send('first', 1, tiny), wire.send('second', 1, tiny)]
-    const shared = [wire.send('first', 2, payload), wire.send('second', 2, payload)]
-    const largeBytes = 17 * MiB + 256
-    expect(wire.queued()).toBe(largeBytes + 256)
-    const waiting = Promise.allSettled([...shared, wire.send('second', 3, tiny)])
-    expect(wire.queued()).toBe(2 * largeBytes + tiny.byteLength + 256)
-    if (close) wire.close()
+    const names = ['large', 'mixed', 'ordinary']
+    const first = names.map((name) => wire.send(name, 1, tiny))
+    const large = wire.send('large', 2, payload)
+    const mixed = Promise.allSettled([wire.send('mixed', 2, payload), wire.send('mixed', 3, tiny)])
+    expect(wire.disposed).toEqual([])
+    const ordinary = wire.send('ordinary', 2, new Uint8Array(15 * MiB))
+    // The mixed line's frame now counts toward the 32 MiB ordinary hard cap.
+    expect(wire.disposed).toEqual(['mixed'])
+    const nextLarge = Promise.allSettled([
+      wire.send('ordinary-large', 1, tiny),
+      wire.send('ordinary-large', 2, payload),
+    ])
     wire.release()
-    await Promise.all(first)
-    expect((await waiting).map(({ status }) => status)).toEqual(Array(3).fill(close ? 'rejected' : 'fulfilled'))
-    expect(wire.queued()).toBe(0)
+    await expect(Promise.all([...first, large, ordinary])).resolves.toEqual(Array(5).fill(0))
+    expect((await mixed).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    expect(await nextLarge).toEqual(Array(2).fill({ status: 'fulfilled', value: 0 }))
   })
 
   it.each([
@@ -607,6 +616,16 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(vi.getTimerCount()).toBe(close ? 0 : 2)
     await vi.advanceTimersByTimeAsync(1000)
     expect(vi.getTimerCount()).toBe(0)
+
+    wire.hold()
+    const next = Promise.allSettled([
+      wire.send('fresh', 1, tiny),
+      wire.send('fresh', 2, new Uint8Array(16 * MiB - 513)),
+      wire.send('fresh', 3, Uint8Array.of(1)),
+    ])
+    await vi.advanceTimersByTimeAsync(500)
+    wire.release()
+    expect(await next).toEqual(Array(3).fill({ status: 'fulfilled', value: 0 }))
   })
 
   it('coalesces waiting lossy frames before shedding a link above 32 MiB', async () => {
@@ -684,7 +703,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const large: Promise<number | undefined>[] = names.map((name) => wire.call(name, 20 * MiB))
     if (mixed) large.push(wire.send('broadcast', 2, new Uint8Array(20 * MiB)))
     const outcomes = Promise.allSettled(large)
-    expect(wire.queued()).toBe(20 * MiB + 256)
+    expect(wire.disposed).toEqual(mixed ? ['broadcast'] : names.slice(1))
     wire.release()
     await Promise.all(first)
     expect(await outcomes).toEqual([
@@ -694,7 +713,6 @@ describe('the outgoing Cloudflare link queue', () => {
         reason: expect.objectContaining({ message: expect.stringContaining('queue budget') }),
       })),
     ])
-    expect(wire.queued()).toBe(0)
   })
 
   it('delivers a sole 32 MiB waiting binary frame with its escape byte', async () => {
@@ -725,7 +743,6 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(await deliveries).toEqual(Array(2 * count).fill({ status: 'fulfilled', value: 0 }))
     expect(wire.received).toEqual([...names.map((name) => [name, 1]), ...names.map((name) => [name, 2])])
     expect(wire.disposed).toEqual([])
-    expect(wire.queued()).toBe(0)
   })
 
   it('replaces a waiting lossy frame when its payload at the limit is shared', async () => {
@@ -760,7 +777,6 @@ describe('the outgoing Cloudflare link queue', () => {
     await first
     expect((await waiting).map(({ status }) => status)).toEqual(Array(2).fill(stalled ? 'rejected' : 'fulfilled'))
     expect(wire.received.map(([, seq]) => seq)).toEqual(stalled ? [1] : [1, 2, 3])
-    expect(wire.queued()).toBe(0)
   })
 
   it('sheds the backed-up sibling after its grace and delivers the new cursor frame', async () => {
@@ -867,7 +883,6 @@ describe('the outgoing Cloudflare link queue', () => {
         : [{ status: 'fulfilled', value: undefined }],
     )
     expect(wire.disposed).toEqual(slot === undefined ? ['slow'] : [])
-    expect(wire.queued()).toBe(0)
   })
 
   it('sheds unique binary frames ahead of a repeated reliable string', async () => {
@@ -986,15 +1001,17 @@ describe('the outgoing Cloudflare link queue', () => {
   ] as const)('drops a stalled lossy frame before shedding %s', async (_case, target, size, slot, lossySize) => {
     const wire = deliveryLinks()
     const held = [...new Set(['first', target])].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
-    const waiting = Promise.allSettled([
+    const frames = [
       wire.send(target, 2, new Uint8Array(size), slot),
       wire.send('first', 3, new Uint8Array(lossySize), 'cam'),
-    ])
+    ]
+    const waiting = Promise.allSettled(frames)
+    const dropped = slot === undefined ? frames[1] : frames[0]
     await vi.advanceTimersByTimeAsync(499)
     expect(wire.disposed).toEqual([])
-    expect(wire.queued()).toBeGreaterThan(16 * MiB)
+    expect(await Promise.race([dropped, 'waiting'])).toBe('waiting')
     await vi.advanceTimersByTimeAsync(1)
-    expect(wire.queued()).toBeLessThan(16 * MiB)
+    expect(await Promise.race([dropped, 'waiting'])).toBeUndefined()
     wire.release()
     await Promise.all(held)
     const kept = slot === undefined ? 2 : 3
@@ -1035,7 +1052,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const wire = deliveryLinks()
     await expect(wire.send('viewer', 2, new Uint8Array(33 * MiB), 'cursor')).resolves.toBeUndefined()
     expect(wire.received).toEqual([])
-    expect(wire.queued()).toBe(0)
+    expect(wire.opened).toEqual([])
   })
 
   it('drops a sole large lossy frame before shedding a heavier reliable sibling', async () => {

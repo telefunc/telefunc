@@ -195,18 +195,24 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     if (mode === 'after') return send(peer, 2, 1024)
     if (mode === 'ordinary-budget') {
       const answers = []
-      let queuedImmediately = 0
       for (let i = 0; i < 5; i++) {
         answers.push(send('slow-large-ordinary-' + i, 1, 16))
         answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
-        queuedImmediately = Math.max(queuedImmediately, this.links.queued)
       }
       const slow = Promise.allSettled(answers)
+      const immediate = (await Promise.all(answers.map(alreadyShed))).filter(Boolean).length
       await Promise.all([send('fast-ordinary', 1, 1024), send('fast-ordinary', 2, 1024)])
-      await delay(600)
-      const queuedAfterGrace = this.links.queued
       const shed = (await slow).filter(queueBudgetRejection).length
-      return { queuedImmediately, queuedAfterGrace, shed }
+      return { immediate, shed }
+
+      async function alreadyShed(answer) {
+        try {
+          await Promise.race([answer, undefined])
+          return false
+        } catch (reason) {
+          return queueBudgetRejection({ status: 'rejected', reason })
+        }
+      }
     }
     if (mode === 'room-call-budget' || mode === 'room-mixed-call-budget') {
       const mixed = mode === 'room-mixed-call-budget'
@@ -220,10 +226,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         if (mixed) first.push(send('peer-budget-mixed', 1, MiB))
         const large = rooms.map((roomId) => commit(roomId, 20 * MiB))
         if (mixed) large.push(send('peer-budget-mixed', 2, 20 * MiB))
-        const queued = this.links.queued
         const outcomes = Promise.allSettled(large)
         return {
-          queued,
           first: (await Promise.all(first)).map((receipt) => receipt.seq ?? receipt),
           kept: (await outcomes).filter(({ status }) => status === 'fulfilled').length,
           shed: (await outcomes).filter(queueBudgetRejection).length,

@@ -3,7 +3,7 @@ import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 import { RpcTarget } from 'cloudflare:workers'
-import type { DurableStorage, Frame } from 'telefunc/__internal'
+import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
 import { LAPSED_PRESENCE_REFUSED_FOR_MS, lapsedPresences } from './pages/lapsed-presence/presenceRecords'
 import { present, textAt } from '../checked'
@@ -109,6 +109,11 @@ export { TodoListDurableObject } from './database/todoItems'
 // The Durable Object's Broadcast RPCs and extension Durable Object RPCs, which its public type doesn't name.
 type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
+type Frame =
+  | { kind: 'forward'; request: DeliveryRequest & { members: string[] } }
+  | { kind: 'deliver'; delivery: DeliveryRequest }
+  | { kind: 'call' | 'publish' }
+
 class TestLink extends RpcTarget {
   private readonly receive: (frame: Frame) => unknown
 
