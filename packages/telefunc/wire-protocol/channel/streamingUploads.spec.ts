@@ -363,3 +363,68 @@ test("a frame its channel refuses while the page's last upload drains ends the p
   void writer.close()
   await read
 })
+
+test("a later upload whose page goes away while the page's uploads drain leaves the earlier upload to deliver", async () => {
+  const mux = new ChannelMux()
+  const socket = {}
+  const sent: ReturnType<typeof decode>[] = []
+  mux.onWireOpen(
+    socket,
+    {
+      getConnId: () => null,
+      type: CHANNEL_TRANSPORT.WS,
+      wholeMessages: true,
+      sendNow: (_socket, message) => {
+        for (const frame of isOneFrame(message) ? [message] : messageFrames(message)) sent.push(decode(frame))
+      },
+      bufferedAmount: () => 0,
+      close() {},
+    },
+    {},
+  )
+  const channel = new ServerChannel<string, never>({ id: 'A' })
+  const received: string[] = []
+  const ends: (Error | null)[] = []
+  channel.listen((message) => void received.push(message))
+  channel.onClose((err) => void ends.push(err))
+  mux.registerChannel(channel)
+  await mux.onWireMessage(
+    socket,
+    encode.reconcile({
+      sessionId: crypto.randomUUID(),
+      attempt: 1,
+      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
+    }),
+  )
+  const chainId = sent.find((frame) => frame.tag === TAG.RECONCILED)?.payload.uploadChain?.id
+  assert(chainId)
+  const chain = server.getUploadChain(mux, chainId)
+  assert(chain)
+  const first = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>()
+  const writer = first.writable.getWriter()
+  const readFirst = chain.read(0, new FrameReader(first.readable))
+  await mux.onWireMessage(socket, encode.fin())
+  const secondGone = new AbortController()
+  const second = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>().readable
+  const third = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>().readable
+  const readSecond = chain.read(1, new FrameReader(second), secondGone.signal)
+  const readThird = chain.read(2, new FrameReader(third))
+  mux.onWireClosed(socket, 'pageLeft', 'uplink=2')
+
+  secondGone.abort()
+  await settle()
+  expect(ends).toEqual([])
+  const message = encode.text(0, '"m0"', 1)
+  void writer.write(encodeU32(message.byteLength))
+  void writer.write(message)
+  void writer.close()
+  expect(await readFirst).toBe('ok')
+  expect(await readSecond).toBe('truncated')
+  expect(await readThird).toBe('no-wire')
+  expect(received).toEqual(['m0'])
+  expect(second.locked).toBe(false)
+  expect(third.locked).toBe(false)
+  await settle()
+  expect(ends).toHaveLength(1)
+  expect(ends[0]).toBeInstanceOf(ChannelPageLeftError)
+})

@@ -125,14 +125,8 @@ class UploadChain {
   }
 
   private async drain(draining: Draining, deadlineAt: number): Promise<void> {
-    const { maxIndex } = draining
     this.state = draining
-    for (const [index, parked] of draining.parked) {
-      if (index <= maxIndex) continue
-      draining.parked.delete(index)
-      parked.wake('no-wire')
-    }
-    if (draining.turn > maxIndex) draining.done.resolve()
+    this.capDrainAt(draining, draining.maxIndex)
     const timedOut = createDeferred()
     const timer = new DeadlineTimer({ unref: true })
     timer.arm(deadlineAt, () => timedOut.resolve())
@@ -202,9 +196,21 @@ class UploadChain {
     if (state.tag !== 'active' && state.tag !== 'draining') return
     if (state.parked.get(parked.index) !== parked) return
     state.parked.delete(parked.index)
-    // The uploads after it wait on its bytes: the chain ends, and its close wakes them.
+    // The uploads after it wait on its bytes: a drain stops before it, a live chain ends and its close wakes them.
     parked.wake('truncated')
-    this.uploadLost()
+    if (state.tag === 'draining') this.capDrainAt(state, parked.index - 1)
+    else this.uploadLost()
+  }
+
+  /** The drain reads no upload after `maxIndex`: the ones parked after it get no wire. */
+  private capDrainAt(draining: Draining, maxIndex: number): void {
+    draining.maxIndex = Math.min(draining.maxIndex, maxIndex)
+    for (const [index, parked] of draining.parked) {
+      if (index <= draining.maxIndex) continue
+      draining.parked.delete(index)
+      parked.wake('no-wire')
+    }
+    if (draining.turn > draining.maxIndex) draining.done.resolve()
   }
 
   private activate(state: Reading, upload: Upload): void {
