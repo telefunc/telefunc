@@ -62,6 +62,8 @@ Bind its Durable Object in Wrangler:
 }
 ```
 
+Cloudflare requires a fresh deployment to switch an existing KV-backed `TelefuncDurableObject` to SQLite with `new_sqlite_classes`.
+
 > Keep `nodejs_als` (or `nodejs_compat`) enabled to join rooms or subscribe to rooms or broadcasts from the server.
 
 {/* spellcheck-ignore:off */}
@@ -116,7 +118,7 @@ See: <Link href="/Telefunc" />.
 
 ## Session affinity
 
-Telefunc routes each client's channels to its [Durable Object](https://developers.cloudflare.com/durable-objects/) automatically.
+Telefunc routes each client's channels to its [Durable Object](https://developers.cloudflare.com/durable-objects/) automatically. Session Durable Objects stay active while channels are open, and Cloudflare bills for that time.
 
 <Warning>
 

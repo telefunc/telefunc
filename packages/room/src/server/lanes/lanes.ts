@@ -298,21 +298,13 @@ type SizedCommit = { lane: LaneId; payload: Uint8Array; kept: CommitKept }
 /** The commits a call would make to `members`, as their size goes. */
 type CommitsOf = { commits(members: readonly MemberSnapshot[]): readonly SizedCommit[] }
 
-/** A call's check that its commits fit, for a lookup to run on the members it read before it writes: each commit
- *  `call.commits()` gives for them must be committable, or `check()` throws the refusal the commit would meet. */
-class CommitFitsBeforeWriting {
-  constructor(
-    private readonly store: RoomStore,
-    private readonly call: CommitsOf,
-  ) {}
+type CommitFitsBeforeWriting = (members: readonly MemberSnapshot[]) => void
 
-  check(members: readonly MemberSnapshot[]): void {
-    for (const { lane, payload, kept } of this.call.commits(members)) this.store.assertCommittable(lane, payload, kept)
-  }
-}
-
+/** Checks that a call's commits fit before a lookup writes. */
 function commitFitsBeforeWriting(store: RoomStore, call: CommitsOf): CommitFitsBeforeWriting {
-  return new CommitFitsBeforeWriting(store, call)
+  return (members) => {
+    for (const { lane, payload, kept } of call.commits(members)) store.assertCommittable(lane, payload, kept)
+  }
 }
 
 /** The accepted commit; a member that left or an ended incarnation throws. */

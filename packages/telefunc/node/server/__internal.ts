@@ -47,7 +47,6 @@ export type {
   BroadcastPayload,
   BroadcastRoute,
   PlaneKey,
-  PlaneServer,
   PublishResult,
   SubscriptionDriver,
 } from '../../wire-protocol/backend/driver.js'
@@ -80,14 +79,12 @@ export {
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
   CloudflareExtensionKit,
-  CloudflareExtensionMethods,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
   TelefuncExtensionNamespace,
-  TelefuncExtensionStub,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
-export { OrderedStubs, CallNotSent, CallTimedOut } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
+export { OrderedStubs, CallNotSent } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
 export type { CallOptions, Invoke } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
@@ -110,7 +107,6 @@ export type {
   LeaseOrder,
   LeaseRegistered,
   LeaseRemoved,
-  LeaseWritten,
 } from '../../wire-protocol/adapter/cloudflare/leases.js'
 export {
   blobColumn,
@@ -121,9 +117,7 @@ export {
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'
 export type {
   DurableStorage,
-  SqlBinding,
   SqlCursor,
   SqlRow,
   SqlStore,
-  SqlValue,
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'

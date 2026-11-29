@@ -8,7 +8,6 @@ import {
   currentCloudflareMember,
   getOrCreate,
   hostLocal,
-  CallNotSent,
   HolderGrants,
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,

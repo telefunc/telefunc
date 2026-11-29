@@ -34,6 +34,7 @@ import {
   renewLease,
   sweepLeases,
   type CloudflareExtensionKit,
+  type CloudflareRegions,
   type DurableStorage,
   type SqlStore,
   type LeaseOrder,
@@ -53,15 +54,14 @@ import {
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
 import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
-import { ROOM_TOMBSTONE_TTL_MS } from '../server/constants.js'
+import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/config.js'
 import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
-import { Fanout } from './Fanout.js'
 import { ROOM_JOIN_DEADLINE_MS, openRegionDirectory, type RegionDirectoryStub } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   advanceOrder,
   compareExchangeCells,
@@ -188,7 +188,7 @@ const CONTROL_LANE: LaneId = { kind: 'control' }
 class RoomAuthority {
   private readonly ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void }
   private readonly getNamespace: () => TelefuncExtensionNamespace
-  private readonly fanout: Fanout
+  private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
   private readonly directoryCalls = new OrderedStubs<RegionDirectoryStub>()
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
@@ -206,7 +206,7 @@ class RoomAuthority {
   constructor(ctx: RoomAuthority['ctx'], { regions, getNamespace }: CloudflareExtensionKit) {
     this.ctx = ctx
     this.getNamespace = getNamespace
-    this.fanout = new Fanout({ regions })
+    this.regions = regions
   }
 
   async readHead(): Promise<RoomHead | null> {
@@ -389,7 +389,7 @@ class RoomAuthority {
     if (handing !== undefined) return handing
     const { inc, laneKey, seq, timestamp, payload } = handoff
     const routes = liveLeases(this.sql(), [routeScope(inc, laneKey)], Date.now(), routeHolder)
-    const delivery = this.fanout.send(inc, [laneKey], routes, payload, { seq, timestamp }, true)
+    const delivery = this.forward(inc, [laneKey], routes, payload, { seq, timestamp }, true)
     const handed = this.settleHandOn(handoff, delivery)
     this.handingOn.set(key, handed)
     return handed
@@ -420,7 +420,7 @@ class RoomAuthority {
   ): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const delivery = this.fanout.send(inc, laneKeys, routes, payload, mark, owed)
+    const delivery = this.forward(inc, laneKeys, routes, payload, mark, owed)
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // No committer awaits a data or binary frame's handoff, so a lost one is reported here.
@@ -433,6 +433,24 @@ class RoomAuthority {
         : await lostReason(delivery)
     if (lost !== null) receipt.lost = lost
     return receipt
+  }
+
+  /** Hands a frame committed on `laneKeys` to the session DO of every route, once per session DO however many of the
+   *  lanes it subscribes to; the returned delivery resolves once each took it, and rejects once one failed to take
+   *  it, or, where `owed`, had no receiver for it. The incarnation picks one coordinator per bucket, preserving
+   *  commit order at each session DO. */
+  private forward(
+    inc: string,
+    laneKeys: readonly string[],
+    routes: { holder: string; bucket: string }[],
+    payload: Uint8Array,
+    info: OrderingInfo,
+    owed: boolean,
+  ): Promise<void> {
+    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
+    const delivery = owed ? { routes: routed, payload, info, owed: true as const } : { routes: routed, payload, info }
+    return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, members.values())
   }
 
   async readLaneOrder(inc: string, lane: LaneId): Promise<OrderingInfo | null> {

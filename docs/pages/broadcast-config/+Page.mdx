@@ -13,9 +13,7 @@ Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on 
 
 import { config } from 'telefunc'
 
-config.broadcast = {
-  onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
-}
+config.broadcast.onDeliveryLost = ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`)
 ```
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Set the optional `transport` to a <Link href="#custom-transports">`BroadcastTransport`</Link> for your own broker.
