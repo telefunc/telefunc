@@ -24,6 +24,7 @@ export type {
   RetainedOf,
   CommitAccepted,
   CommitResult,
+  DroppedCommit,
   StaleCommit,
   StaleIncarnation,
   HeadExpectation,
@@ -243,7 +244,9 @@ type CommitAccepted = {
  *  hold (`RequiredCells`). */
 type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
-type CommitResult = CommitAccepted | StaleCommit
+// A lossy commit did not reach the authority, so it took no sequence number.
+type DroppedCommit = { kind: 'dropped' }
+type CommitResult = CommitAccepted | StaleCommit | DroppedCommit
 
 /** What an operation's plan reads, the room's state as the operation found it, and the writes it records. */
 type OperationTx = {

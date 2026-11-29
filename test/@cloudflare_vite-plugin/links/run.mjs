@@ -215,6 +215,30 @@ async function exerciseRoom() {
   })
 }
 
+async function exerciseStalledRoomUplink() {
+  await withWorker(root, 1, async (request) => {
+    const mode = 'room-uplink'
+    const id = 'uplink-receiver'
+    await request('room')
+    await request('receiver', { mode, id, bucket: 'weur' })
+    await request('pause-uplink')
+    const { first, newest, rejected, dropped } = await request('regression', { mode })
+    assert.equal(rejected, 0)
+    assert.equal(dropped, 34)
+    assert.equal(first.value?.seq, 1)
+    assert.equal(newest.value?.seq, 2)
+    const delivered = await waitFor(
+      () => request('receiver-stats', { mode, id }),
+      (frames) => frames.length === 2,
+    )
+    assert.deepEqual(delivered, [
+      [1, 1],
+      [2, 36],
+    ])
+    console.log(JSON.stringify({ mode, rejected, dropped, delivered }))
+  })
+}
+
 async function exerciseSharedRoomRelay() {
   await withWorker(root, { weur: 2 }, async (request) => {
     const mode = 'room-shared-relay'
@@ -611,6 +635,10 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
 }
 
 const [flag, baseline] = process.argv.slice(2)
+if (flag === '--stalled-room-uplink') {
+  await exerciseStalledRoomUplink()
+  process.exit(0)
+}
 if (flag === '--shared-room-relay') {
   await exerciseSharedRoomRelay()
   process.exit(0)
@@ -620,6 +648,7 @@ await measure(root, 'head')
 await exerciseLinks()
 await exerciseRoom()
 await exerciseSharedRoomRelay()
+await exerciseStalledRoomUplink()
 await exerciseRelay()
 await exerciseFanout()
 await exerciseStalledHops()

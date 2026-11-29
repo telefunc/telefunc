@@ -35,6 +35,7 @@ import { raceTimeout } from '../../utils/raceTimeout.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type {
   CommitAccepted,
+  DroppedCommit,
   CommitKept,
   CommitOptions,
   CommitTarget,
@@ -66,7 +67,7 @@ import type {
   RoomIncarnation,
   RoomMemberRecord,
 } from '../protocol.js'
-import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import { RoomError, participantGoneError, publishDroppedError, roomClosedError } from '../../shared/errors.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../constants.js'
 import { reportDeliveryLost } from '../config.js'
@@ -272,7 +273,7 @@ async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): P
 type LaneAccepted = CommitAccepted & { lost?: string }
 
 /** An accepted commit; a member whose cell the commit required and that left; or the incarnation ended. */
-type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation
+type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
 
 /** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for its handoff up to the horizon: a
  *  server applies its own joins and leaves as it commits them, so a join's frame must not reach it after the member's
@@ -287,7 +288,7 @@ async function commitLane(
   const result = await store.commitLane(target, payload, opts)
   // Required cells are member records, so a missing one names the member that left.
   if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
-  if (result.kind === 'stale-incarnation' || result.delivery === undefined) return result
+  if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
   return lost !== null && target.lane.kind === 'inbox' ? { ...result, lost } : result
 }
@@ -307,10 +308,11 @@ function commitFitsBeforeWriting(store: RoomStore, call: CommitsOf): CommitFitsB
   }
 }
 
-/** The accepted commit; a member that left or an ended incarnation throws. */
+/** The accepted commit; a refusal or a dropped publish throws its expected Room error. */
 function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
   if (commit.kind === 'gone') throw participantGoneError(commit.member)
   if (commit.kind === 'stale-incarnation') throw roomClosedError(roomId)
+  if (commit.kind === 'dropped') throw publishDroppedError()
   return commit
 }
 

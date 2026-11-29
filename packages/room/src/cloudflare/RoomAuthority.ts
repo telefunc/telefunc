@@ -62,7 +62,7 @@ import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneK
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { laneRoute, lossyLaneSlot, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   advanceOrder,
   writeOrder,
@@ -283,11 +283,7 @@ class RoomAuthority {
             return commitIn(sql, inc, lane, payload, opts ?? {}, now)
           })
     if (outcome.kind !== 'accepted') return outcome
-    const slot =
-      lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
-        ? laneRoute(inc, encodeLaneKey(lane)).key
-        : undefined
-    return await this.deliver(roomId, inc, lane, payload, outcome, slot)
+    return await this.deliver(roomId, inc, lane, payload, outcome, lossyLaneSlot(inc, lane, opts))
   }
 
   /** The commit is ordered from memory until its durable reservation runs out. */

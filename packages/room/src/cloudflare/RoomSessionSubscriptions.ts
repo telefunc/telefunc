@@ -17,11 +17,11 @@ import {
   type LeaseOrder,
   type TelefuncExtensionStub,
 } from 'telefunc/__internal'
-import type { LaneId, RoomSubscriptionSource } from '../backend/contract.js'
+import type { DroppedCommit, LaneId, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { assert } from '../utils/assert.js'
-import { laneRoute, routeScope, type RouteInstallation } from './routes.js'
-import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
+import { laneRoute, lossyLaneSlot, routeScope, type RouteInstallation } from './routes.js'
+import type { CommitWire, OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
 import { roomAuthorityStub, roomAuthorityTarget, type CloudflareRoomAuthorityStub } from './objects.js'
 
@@ -160,13 +160,17 @@ class RoomSessionSubscriptions {
     )
   }
 
-  commitLane(roomId: string, args: Parameters<CloudflareRoomAuthorityStub['commitLane']>) {
-    const [, , lane, payload] = args
-    // An owed commit may finish while an earlier join is still waiting at the authority.
-    return this.callAuthority(roomId, (authority) => authority.commitLane(...args), {
+  async commitLane(args: Parameters<CloudflareRoomAuthorityStub['commitLane']>): Promise<CommitWire | DroppedCommit> {
+    const [roomId, inc, lane, payload, opts] = args
+    const target = this.authorityTarget(roomId)
+    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(...args)
+    const options = {
       bytes: payload.byteLength,
       opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
-    })
+    }
+    const slot = lossyLaneSlot(inc, lane, opts)
+    if (slot === undefined) return this.member.links.call(target, invoke, options)
+    return (await this.member.links.call(target, invoke, { ...options, slot })) ?? { kind: 'dropped' }
   }
 
   private authorityTarget(roomId: string) {

@@ -171,14 +171,25 @@ class Links {
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
-    options?: CallOptions,
-  ): Promise<T> {
+    options?: CallOptions & { slot?: never },
+  ): Promise<T>
+  call<T>(
+    target: LinkTarget,
+    invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
+    options: CallOptions & { slot: string },
+  ): Promise<T | undefined>
+  call<T>(
+    target: LinkTarget,
+    invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
+    options?: CallOptions & { slot?: string },
+  ): Promise<T | undefined> {
     this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
       payloadBytes,
       opens: options?.opensLink === true,
+      slot: options?.slot,
       answer: createDeferred(),
       options,
     }
@@ -203,7 +214,7 @@ class Links {
     }
     const { deadline } = options ?? {}
     if (deadline === undefined) return entry.answer.promise as Promise<T>
-    return new Promise((resolve, reject) => {
+    return new Promise<T | undefined>((resolve, reject) => {
       const timer = setTimeout(
         () => {
           if (line.queue.get(place) === entry) {
@@ -217,7 +228,7 @@ class Links {
       void entry.answer.promise.then(
         (value) => {
           clearTimeout(timer)
-          resolve(value as T)
+          resolve(value as T | undefined)
         },
         (error: unknown) => {
           clearTimeout(timer)
