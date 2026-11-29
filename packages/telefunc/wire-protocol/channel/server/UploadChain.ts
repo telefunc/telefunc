@@ -4,7 +4,7 @@ export type { UploadChainOwner, UploadReadOutcome }
 import { getAdapterMaxFrameBytes } from '../../../node/server/serverConfig.js'
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { MAX_RETIRING_UPLOADS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { channelOf } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
@@ -40,7 +40,8 @@ type Reading = {
   turn: number
   nextAdmissible: number
   active: Upload | null
-  parked: ParkedUpload | null
+  /** The uploads admitted ahead of their turn, by index. */
+  parked: Map<number, ParkedUpload>
 }
 type Draining = Reading & { tag: 'draining'; maxIndex: number; done: Deferred<void> }
 type ChainState =
@@ -90,7 +91,7 @@ class UploadChain {
     const state = this.state
     return (
       state.tag === 'active' &&
-      (state.turn <= maxIndex || state.active !== null || state.parked !== null || this.trailingWork.size > 0)
+      (state.turn <= maxIndex || state.active !== null || state.parked.size > 0 || this.trailingWork.size > 0)
     )
   }
 
@@ -98,7 +99,7 @@ class UploadChain {
     const state = this.state
     assert(state.tag === 'pre-fin' && state.parked !== null)
     this.preFinTimer.disarm()
-    this.state = { tag: 'active', turn: 0, nextAdmissible: 1, active: null, parked: state.parked }
+    this.state = { tag: 'active', turn: 0, nextAdmissible: 1, active: null, parked: new Map([[0, state.parked]]) }
     this.wakeTurn(this.state)
   }
 
@@ -109,7 +110,8 @@ class UploadChain {
       if (state.tag === 'pre-fin' && index === 0 && state.parked === null)
         return await this.park(state, upload, clientGone)
       if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
-      if (index !== state.nextAdmissible || index > state.turn + 1) return 'no-wire'
+      // The page opens an upload once fewer than MAX_RETIRING_UPLOADS of its predecessors await their answer.
+      if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS) return 'no-wire'
       if (state.tag === 'draining' && index > state.maxIndex) return 'no-wire'
       state.nextAdmissible++
       if (index !== state.turn) return await this.park(state, upload, clientGone)
@@ -126,9 +128,10 @@ class UploadChain {
     if (state.tag !== 'active') return
     const draining: Draining = { ...state, tag: 'draining', maxIndex, done: createDeferred() }
     this.state = draining
-    if (draining.parked !== null && draining.parked.index > maxIndex) {
-      draining.parked.wake('no-wire')
-      draining.parked = null
+    for (const [index, parked] of draining.parked) {
+      if (index <= maxIndex) continue
+      draining.parked.delete(index)
+      parked.wake('no-wire')
     }
     if (draining.turn > maxIndex) draining.done.resolve()
     const timedOut = createDeferred()
@@ -146,8 +149,9 @@ class UploadChain {
     const state = this.state
     this.state = { tag: 'closed' }
     this.preFinTimer.disarm()
-    if (state.tag === 'pre-fin' || state.tag === 'active' || state.tag === 'draining') state.parked?.wake('no-wire')
+    if (state.tag === 'pre-fin') state.parked?.wake('no-wire')
     if (state.tag === 'active' || state.tag === 'draining') {
+      for (const parked of state.parked.values()) parked.wake('no-wire')
       if (state.active !== null) letGoAfter([state.active.reader], readOffMs)
       if (state.tag === 'draining') state.done.resolve()
     }
@@ -158,7 +162,6 @@ class UploadChain {
     upload: Upload,
     clientGone: AbortSignal | undefined,
   ): Promise<UploadReadOutcome> {
-    assert(state.parked === null)
     const ready = createDeferred<'active' | 'truncated' | 'no-wire'>()
     const parked: ParkedUpload = {
       ...upload,
@@ -169,7 +172,10 @@ class UploadChain {
       },
     }
     const cancel = () => this.cancelParked(parked)
-    state.parked = parked
+    if (state.tag === 'pre-fin') {
+      assert(state.parked === null)
+      state.parked = parked
+    } else state.parked.set(upload.index, parked)
     if (clientGone?.aborted) cancel()
     else {
       clientGone?.addEventListener('abort', cancel, { once: true })
@@ -187,16 +193,17 @@ class UploadChain {
 
   private cancelParked(parked: ParkedUpload): void {
     const state = this.state
-    if (state.tag !== 'pre-fin' && state.tag !== 'active' && state.tag !== 'draining') return
-    if (state.parked !== parked) return
-    state.parked = null
-    if (state.tag === 'pre-fin') {
+    if (state.tag === 'pre-fin' && state.parked === parked) {
       this.preFinTimer.disarm()
       this.state = { tag: 'retired-pre-fin' }
       this.owner.onPreFinRetired(this.wire, this)
       parked.wake('no-wire')
       return
     }
+    if (state.tag !== 'active' && state.tag !== 'draining') return
+    if (state.parked.get(parked.index) !== parked) return
+    state.parked.delete(parked.index)
+    // The uploads after it wait on its bytes: the chain ends, and its close wakes them.
     parked.wake('truncated')
     this.uploadLost()
   }
@@ -207,9 +214,9 @@ class UploadChain {
   }
 
   private wakeTurn(state: Reading): void {
-    const { parked } = state
-    if (parked === null || parked.index !== state.turn) return
-    state.parked = null
+    const parked = state.parked.get(state.turn)
+    if (parked === undefined) return
+    state.parked.delete(state.turn)
     this.activate(state, parked)
     parked.wake('active')
   }

@@ -2,11 +2,25 @@
 // modules through fake sockets and requests, so the order of its steps is chosen rather than raced.
 
 import { expect, test, vi } from 'vitest'
+import * as server from './server/UploadChain.js'
+import * as client from './client/UploadChain.js'
 import { WsTransport } from './client/WsTransport.js'
 import type { TransportOwner } from './client/WireLifecycle.js'
+import { FrameReader } from '../wire/FrameReader.js'
 import { encode } from '../wire/frame.js'
+import { parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
 import type { ReconciledPayload } from '../wire/payloads.js'
 import { WS_CLOSE_PAGE_LEFT } from '../constants.js'
+
+vi.mock('../constants.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../constants.js')>()),
+  UPLOAD_ROTATE_MESSAGES: 1,
+}))
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 1))
+}
+const textEncoder = new TextEncoder()
 
 class FakeWebSocket {
   static readonly OPEN = 1
@@ -71,4 +85,67 @@ test('a page that leaves while its next WebSocket opens says so, once, on the on
   transport.dispose()
   expect(carrying.closes).toEqual([WS_CLOSE_PAGE_LEFT])
   expect(next.closes).toEqual([WS_CLOSE_PAGE_LEFT])
+})
+
+test('while its oldest upload drains, the page opens uploads up to MAX_RETIRING_UPLOADS ahead, and the server reads each in order', async () => {
+  const delivered: string[] = []
+  const faults: unknown[] = []
+  const ends: unknown[] = []
+  const opened: number[] = []
+  const firstUploadEnd = Promise.withResolvers<void>()
+  const serverChain: server.UploadChain = new server.UploadChain({
+    wire: {},
+    preFinTimeoutMs: 60_000,
+    owner: {
+      onUploadMessage: (_wire, message) => {
+        delivered.push(textDecoder.decode(message))
+        return null
+      },
+      captureRecvTail: () => null,
+      canReply: () => true,
+      isWireClosed: () => false,
+      onWireBytes() {},
+      endFault: (_wire, fault) => faults.push(fault),
+      acknowledgeUpload: (_wire, index) => queueMicrotask(() => clientChain.acknowledged(index)),
+      onPreFinRetired() {},
+    },
+  })
+  let requests = 0
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    let body = init.body as ReadableStream<Uint8Array<ArrayBuffer>>
+    // Upload 0's end is still on its way when the next uploads arrive.
+    if (requests++ === 0) body = body.pipeThrough(new TransformStream({ flush: () => firstUploadEnd.promise }))
+    const reader = new FrameReader(body)
+    const metadata = parseSseRequestMetadata(JSON.parse(textDecoder.decode((await reader.readFrame(1024))!)))
+    if (metadata.kind !== 'uplink') throw new Error('Not an upload')
+    opened.push(metadata.index)
+    const outcome = await serverChain.read(metadata.index, reader)
+    return new Response(null, { status: outcome === 'ok' ? 200 : 400 })
+  }) as typeof fetch
+  const clientChain: client.UploadChain = new client.UploadChain({
+    id: 'chain',
+    requests: { url: () => 'http://localhost/_telefunc', fetchImpl, userHeaders: undefined },
+    openTimeoutMs: 60_000,
+    leaveSocket: () => {
+      queueMicrotask(() => serverChain.onSocketFin())
+      return true
+    },
+    onEnded: (end) => ends.push(end),
+  })
+  await settle()
+  for (let i = 0; i < 6; i++) {
+    clientChain.send(textEncoder.encode(`m${i}`))
+    await settle()
+  }
+  expect(opened).toEqual([0, 1, 2, 3, 4])
+  expect(delivered).toEqual(['m0'])
+
+  firstUploadEnd.resolve()
+  await settle()
+  expect(delivered).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5'])
+  expect(opened).toEqual([0, 1, 2, 3, 4, 5])
+  expect(faults).toEqual([])
+  expect(ends).toEqual([])
+  clientChain.abort()
+  serverChain.close(0)
 })

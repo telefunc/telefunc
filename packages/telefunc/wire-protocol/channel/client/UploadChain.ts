@@ -85,7 +85,7 @@ class UploadChain {
       this.state = { tag: 'carrying', current: upload, next: null, retiring: new Map(), pending: [], pendingBytes: 0 }
       return
     }
-    if (state.retiring.size >= MAX_RETIRING_UPLOADS) return this.fail({ kind: 'wire-lost', sticky: false })
+    assert(state.retiring.size < MAX_RETIRING_UPLOADS)
     clearTimeout(timer)
     const { current } = state
     state.retiring.set(current.index, current)
@@ -93,7 +93,7 @@ class UploadChain {
     state.current = upload
     state.next = null
     this.flushPending(state, upload)
-    this.rotateAtSoftLimit(state)
+    this.maybeOpenNext(state)
   }
 
   send(message: Uint8Array<ArrayBuffer>): void {
@@ -108,13 +108,13 @@ class UploadChain {
     ) {
       if (state.pendingBytes + bytes > UPLOAD_HANDOFF_MAX_BYTES || state.pending.length >= UPLOAD_MAX_MESSAGES)
         return this.fail({ kind: 'wire-lost', sticky: false })
-      state.next ??= this.open(current.index + 1)
       state.pending.push(message)
       state.pendingBytes += bytes
+      this.maybeOpenNext(state)
       return
     }
     this.append(current, message)
-    this.rotateAtSoftLimit(state)
+    this.maybeOpenNext(state)
   }
 
   async finish(timeoutMs: number): Promise<UploadFinishResult> {
@@ -180,6 +180,7 @@ class UploadChain {
     const retiring = !opening && state.retiring.get(upload.index) === upload
     if (retiring && answer?.tag === 'expected') {
       state.retiring.delete(upload.index)
+      this.maybeOpenNext(state)
       return
     }
     if (!retiring && state.next?.upload !== upload && (opening || state.current !== upload)) return
@@ -192,10 +193,16 @@ class UploadChain {
     this.options.onEnded(end)
   }
 
-  private rotateAtSoftLimit(state: Carrying): void {
+  /** One opens while fewer than MAX_RETIRING_UPLOADS await their answer: the server admits none further ahead. */
+  private maybeOpenNext(state: Carrying): void {
+    if (state.next !== null || state.retiring.size >= MAX_RETIRING_UPLOADS) return
     const { current } = state
-    if (current.bodyBytes >= UPLOAD_ROTATE_BYTES || current.messages >= UPLOAD_ROTATE_MESSAGES)
-      state.next ??= this.open(current.index + 1)
+    if (
+      state.pending.length > 0 ||
+      current.bodyBytes >= UPLOAD_ROTATE_BYTES ||
+      current.messages >= UPLOAD_ROTATE_MESSAGES
+    )
+      state.next = this.open(current.index + 1)
   }
 
   private append(upload: ChainUpload, message: Uint8Array<ArrayBuffer>): void {
