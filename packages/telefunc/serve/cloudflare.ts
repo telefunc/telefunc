@@ -8,12 +8,9 @@ import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { handleSseChannelRequest } from '../wire-protocol/channel/server/sse.js'
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serve } from '../node/server/telefunc.js'
-import { createHttpResponse } from '../node/server/runTelefunc.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
-import { handleTelefunctionBug } from '../node/server/runTelefunc/validateTelefunctionError.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
 import {
@@ -49,11 +46,7 @@ import type { TelefuncDurableObjectNamespace } from '../wire-protocol/adapter/cl
 import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
-import {
-  STATUS_BODY_INTERNAL_SERVER_ERROR,
-  STATUS_CODE_INTERNAL_SERVER_ERROR,
-  STATUS_CODE_MALFORMED_REQUEST,
-} from '../shared/constants.js'
+import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
@@ -208,21 +201,10 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const extraHeaders: [string, string][] | undefined = target
           ? [[SESSION_HOME_HEADER, target.locationBucket]]
           : undefined
-        if (getRequestKind(request, getTelefuncUrl()) === REQUEST_KIND.SSE) {
-          try {
-            const sse = await handleSseChannelRequest(request, undefined, request.signal)
-            return toResponse(createHttpResponse(sse), extraHeaders)
-          } catch (err) {
-            handleTelefunctionBug(err)
-            const headers = new Headers(extraHeaders)
-            headers.set('Content-Type', 'text/plain')
-            return new Response(STATUS_BODY_INTERNAL_SERVER_ERROR, {
-              status: STATUS_CODE_INTERNAL_SERVER_ERROR,
-              headers,
-            })
-          }
-        }
-        const context = getContext ? await getContext(request, this.env) : undefined
+        const context =
+          getContext && getRequestKind(request, getTelefuncUrl()) !== REQUEST_KIND.SSE
+            ? await getContext(request, this.env)
+            : undefined
         const response = await serve(context ? { request, context } : { request })
         return toResponse(response, extraHeaders)
       })

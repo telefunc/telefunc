@@ -524,17 +524,18 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const socket = this.socket
     this.socket = IDLE_SOCKET
     if (socket.tag === 'open') {
+      assert(mode === 'leave')
       const { ws, pieces } = socket
       const { uploads } = pieces
       pieces.sender.flush()
       pieces.headroom.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      if (mode === 'leave' && uploads instanceof UploadChain && uploads.carries) {
+      if (uploads instanceof UploadChain && uploads.carries) {
         void closeAfterUploads(ws, uploads, pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
       } else {
         if (uploads instanceof UploadChain) uploads.abort()
         try {
-          ws.close(mode === 'leave' ? WS_CLOSE_PAGE_LEFT : undefined)
+          ws.close(WS_CLOSE_PAGE_LEFT)
         } catch {}
       }
     }

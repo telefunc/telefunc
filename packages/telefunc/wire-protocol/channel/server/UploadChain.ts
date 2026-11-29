@@ -3,6 +3,7 @@ export { UploadChain, getUploadChain, registerUploadChain, removeUploadChain }
 import { getAdapterMaxFrameBytes } from '../../../node/server/serverConfig.js'
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { MAX_RETIRING_UPLOADS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { OversizeFrameError, StreamTruncatedError, letGoAfter, type FrameReader } from '../../wire/FrameReader.js'
 import { channelOf } from '../../wire/frame.js'
@@ -249,7 +250,12 @@ class UploadChain {
         await reader.discardRest('server')
         return 'no-wire'
       }
-      if (!(error instanceof StreamTruncatedError)) throw error
+      if (!(error instanceof StreamTruncatedError)) {
+        const state = this.state
+        if ((state.tag === 'active' || state.tag === 'draining') && state.active?.index === index) state.active = null
+        this.uploadLost()
+        throw error
+      }
       this.uploadLost()
       return 'truncated'
     } finally {
@@ -302,14 +308,15 @@ class UploadChain {
 }
 
 // Upload IDs are only usable in the mux that issued them.
-let uploadChains: WeakMap<ChannelMux, Map<string, UploadChain>> | undefined
+const { uploadChains } = getGlobalObject('wire-protocol/channel/server/UploadChain.ts', {
+  uploadChains: new WeakMap<ChannelMux, Map<string, UploadChain>>(),
+})
 
 function getUploadChain(mux: ChannelMux, id: string): UploadChain | undefined {
-  return uploadChains?.get(mux)?.get(id)
+  return uploadChains.get(mux)?.get(id)
 }
 
 function registerUploadChain(mux: ChannelMux, chain: UploadChain): void {
-  uploadChains ??= new WeakMap()
   let chains = uploadChains.get(mux)
   if (chains === undefined) {
     chains = new Map()
@@ -319,7 +326,7 @@ function registerUploadChain(mux: ChannelMux, chain: UploadChain): void {
 }
 
 function removeUploadChain(mux: ChannelMux, chain: UploadChain): void {
-  const chains = uploadChains?.get(mux)
+  const chains = uploadChains.get(mux)
   if (chains?.get(chain.id) === chain) chains.delete(chain.id)
 }
 

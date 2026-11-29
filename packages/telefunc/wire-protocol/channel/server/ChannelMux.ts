@@ -358,7 +358,16 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   private onUploadMessage(entry: WireEntryWithUploads, message: Uint8Array<ArrayBuffer>): Promise<unknown> | null {
     const immediate: Promise<unknown>[] = []
-    void this.dispatchMessage(entry, message, { immediate, sendReconciledInline: true }).catch(handleTelefunctionBug)
+    try {
+      void this.dispatchMessage(entry, message, { immediate, sendReconciledInline: true }).catch((err) => {
+        handleTelefunctionBug(err)
+        this.endFault(entry.wire, { scope: 'loss' })
+      })
+    } catch (err) {
+      handleTelefunctionBug(err)
+      this.endFault(entry.wire, { scope: 'loss' })
+      return null
+    }
     if (immediate.length === 0) return null
     return immediate.length === 1 ? (immediate[0] ?? null) : Promise.allSettled(immediate)
   }

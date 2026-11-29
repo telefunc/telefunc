@@ -82,7 +82,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
     return { isMalformedRequest: true, refusal: REQUEST_KIND_REFUSAL }
   }
   if (requestKind === REQUEST_KIND.SSE) {
-    const sseResponse = await handleSseChannelRequest(request, readable)
+    const sseResponse = await handleSseChannelRequest(request, readable, runContext.clientGone)
     return { isMalformedRequest: false, isSseRequest: true, sseResponse }
   }
 

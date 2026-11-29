@@ -13,7 +13,7 @@ import type { TransportOwner } from './client/WireLifecycle.js'
 import { ChannelPageLeftError } from './channelErrors.js'
 import { FrameReader } from '../wire/FrameReader.js'
 import { decode, encode, isOneFrame, messageFrames } from '../wire/frame.js'
-import { encodeU32, parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
+import { encodeSseRequestMetadata, encodeU32, parseSseRequestMetadata, textDecoder } from '../wire/envelope.js'
 import { TAG } from '../wire/tags.js'
 import type { ReconciledPayload } from '../wire/payloads.js'
 import { CHANNEL_TRANSPORT, WS_CLOSE_PAGE_LEFT } from '../constants.js'
@@ -22,6 +22,7 @@ vi.mock('../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../constants.js')>()),
   UPLOAD_ROTATE_MESSAGES: 2,
   UPLOAD_MAX_MESSAGES: 2,
+  WIRE_GATHER_BYTES: 1,
 }))
 
 afterEach(() => {
@@ -153,15 +154,18 @@ test('a failed ACK for the next active upload releases its reader and ends the u
   expect(discard).not.toHaveBeenCalled()
 })
 
-test('a failed RECONCILED send for an upload-carried RECONCILE ends the wire as a loss', async () => {
-  const error = new Error('socket closed while reconciling')
+test.each([
+  { name: 'RECONCILED', tag: TAG.RECONCILED },
+  { name: 'PONG', tag: TAG.PONG },
+])('a failed $name send during an upload closes the wire as a loss and releases both uploads', async ({ tag }) => {
+  const error = new Error('socket closed while sending')
   const mux = new ChannelMux()
   const endFault = vi.spyOn(ChannelMux.prototype, 'endFault')
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   const socket = {}
   const close = vi.fn()
   let chainId: string | undefined
-  let reconciled = 0
+  let failedSends = 0
   mux.onWireOpen(
     socket,
     {
@@ -171,9 +175,11 @@ test('a failed RECONCILED send for an upload-carried RECONCILE ends the wire as 
       sendNow: (_socket, message) => {
         for (const raw of isOneFrame(message) ? [message] : messageFrames(message)) {
           const frame = decode(raw)
-          if (frame.tag !== TAG.RECONCILED) continue
-          if (++reconciled === 2) throw error
-          chainId = frame.payload.uploadChain?.id
+          if (frame.tag === tag && chainId !== undefined) {
+            failedSends++
+            throw error
+          }
+          if (frame.tag === TAG.RECONCILED) chainId = frame.payload.uploadChain?.id
         }
       },
       bufferedAmount: () => 0,
@@ -187,23 +193,37 @@ test('a failed RECONCILED send for an upload-carried RECONCILE ends the wire as 
   const chain = server.getUploadChain(mux, chainId)
   assert(chain)
   const followUp = encode.reconcile({ sessionId, open: [] })
-  const read = chain.read(0, new FrameReader(uploadBody(followUp)))
-  await mux.onWireMessage(socket, encode.fin())
-  expect(await read).toBe('no-wire')
-  expect(reconciled).toBe(2)
-  expect(endFault).toHaveBeenCalledExactlyOnceWith(socket, { scope: 'loss' })
-  expect(close).toHaveBeenCalledOnce()
-  expect(report).toHaveBeenCalled()
-  expect(server.getUploadChain(mux, chainId)).toBeUndefined()
+  const metadata = encodeSseRequestMetadata({ connId: chainId, uplink: 0 })
+  const bytes = Uint8Array.of(...metadata, ...encodeU32(followUp.byteLength), ...followUp)
+  const body = new Blob([bytes]).stream()
+  const reader = new FrameReader(body)
+  // The adapter can read the metadata and leave the first frame buffered before handing off the reader.
+  await reader.readFrame(metadata.byteLength)
+  const parkedBody = uploadBody()
+  const read = chain.read(0, reader)
+  if (tag === TAG.PONG) vi.spyOn(performance, 'now').mockReturnValue(performance.now() + mux.pingInterval)
+  const fin = mux.onWireMessage(socket, encode.fin())
+  const parked = chain.read(1, new FrameReader(parkedBody))
+  try {
+    await fin
+    expect(parkedBody.locked).toBe(true)
+    await expect(read).resolves.toBe('no-wire')
+    await expect(parked).resolves.toBe('no-wire')
+    expect(body.locked).toBe(false)
+    expect(parkedBody.locked).toBe(false)
+    expect(failedSends).toBe(1)
+    expect(endFault).toHaveBeenCalledExactlyOnceWith(socket, { scope: 'loss' })
+    expect(close).toHaveBeenCalledWith(socket, { how: 'transient', refusal: null }, expect.anything())
+    expect(report).toHaveBeenCalled()
+    expect(server.getUploadChain(mux, chainId)).toBeUndefined()
+  } finally {
+    chain.close(0)
+  }
 })
 
-function uploadBody(frame?: Uint8Array<ArrayBuffer>): ReadableStream<Uint8Array<ArrayBuffer>> {
+function uploadBody(): ReadableStream<Uint8Array<ArrayBuffer>> {
   return new ReadableStream({
     start(controller) {
-      if (frame !== undefined) {
-        controller.enqueue(encodeU32(frame.byteLength))
-        controller.enqueue(frame)
-      }
       controller.close()
     },
   })

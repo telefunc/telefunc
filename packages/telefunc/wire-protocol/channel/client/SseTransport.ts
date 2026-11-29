@@ -1024,7 +1024,8 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
     if (abortController) {
-      if (mode === 'leave') this.postClose()
+      assert(mode === 'leave')
+      this.postClose()
       abortController.abort()
     }
     this.closeAbandonedTransport()
