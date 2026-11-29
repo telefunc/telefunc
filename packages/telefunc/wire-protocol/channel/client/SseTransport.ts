@@ -349,9 +349,10 @@ class SseTransport implements UpgradeSource {
         ? -1
         : this.outbox.findIndex(({ frame }) => frame[0] === TAG.WINDOW)
     const count = windowAt === -1 ? this.outbox.length : windowAt
+    if (count <= (folded?.count ?? 0)) return
     const first = this.outbox[0]
     const last = this.outbox[count - 1]
-    if (count <= (folded?.count ?? 0) || first === undefined || last === undefined) return
+    assert(first && last)
     const rest = this.outbox.slice(folded?.count ?? 0, count).map((entry) => entry.frame)
     this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), count, first, last }
   }

@@ -633,16 +633,13 @@ function parseMemorySize(value: unknown): number | null {
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
   for (const [key, value] of Object.entries(val)) {
-    if (key === 'transport') {
-      assertUsage(
-        isObject(value) && typeof (value as any).send === 'function' && typeof (value as any).listen === 'function',
-        'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
-      )
-      configState.broadcast.transport = value as BroadcastTransport
-      installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
-    } else {
-      assertUsage(false, `Unknown config.broadcast.${key}`)
-    }
+    assertUsage(key === 'transport', `Unknown config.broadcast.${key}`)
+    assertUsage(
+      isObject(value) && typeof (value as any).send === 'function' && typeof (value as any).listen === 'function',
+      'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
+    )
+    configState.broadcast.transport = value as BroadcastTransport
+    installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
   }
 }
 

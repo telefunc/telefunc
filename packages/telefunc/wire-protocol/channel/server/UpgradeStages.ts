@@ -2,6 +2,7 @@ export { UpgradeStages }
 export type { UpgradeStagesOwner }
 
 import { UPGRADE_MAX_STAGED_BYTES, UPGRADE_MAX_STAGED_RECORDS, UPGRADE_STAGE_TTL_MS } from '../../constants.js'
+import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import type { PreparePayload } from '../../wire/payloads.js'
@@ -56,7 +57,8 @@ class UpgradeStages {
     const staged = this.byPrevSession.get(payload.sessionId)
     const replaced = staged === undefined ? undefined : this.byProbe.get(staged)
     if (staged !== undefined) {
-      assertProtocol(replaced?.phase === 'staged', 'session already committing')
+      assert(replaced)
+      assertProtocol(replaced.phase === 'staged', 'session already committing')
       if (payload.attempt <= replaced.attempt) return false
     }
     // The budgets count the stage this one replaces as gone, and are checked before it goes: a PREPARE they refuse
@@ -83,7 +85,9 @@ class UpgradeStages {
 
   /** Marks the probe's stage committing: from now on a claim of its session is refused and `abandon` is a no-op. */
   commit(probe: Wire): void {
-    this.byProbe.get(probe)!.phase = 'committing'
+    const stage = this.byProbe.get(probe)
+    assert(stage)
+    stage.phase = 'committing'
   }
 
   /** A RECONCILE claims `sessionId`: the probe staged for it is abandoned. A committing barrier already owns the

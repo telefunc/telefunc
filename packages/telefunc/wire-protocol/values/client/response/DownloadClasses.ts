@@ -5,6 +5,7 @@ export { isBlobDownload }
 
 import { LazyBlob, LazyFile } from '../../LazyFile.js'
 import type { StreamSource, FileDownloadMetadata, BlobDownloadMetadata, DownloadProgress } from '../../types.js'
+import { assertUsage } from '../../../../utils/assert.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 
 const FILE_DOWNLOAD_BRAND = Symbol.for('telefunc.client.FileDownload')
@@ -163,9 +164,7 @@ class DownloadCore {
     const showPicker = getShowSaveFilePicker()
     const mode = opts.mode ?? (showPicker ? 'picker' : 'memory')
     if (mode === 'picker') {
-      if (!showPicker) {
-        throw new Error('saveToDisk({ mode: "picker" }) requires window.showSaveFilePicker')
-      }
+      assertUsage(showPicker, 'saveToDisk({ mode: "picker" }) requires window.showSaveFilePicker')
       const handle = await openPickerHandle(showPicker, this.name, this.type)
       return this.pipeAndGetFile(handle)
     }
@@ -231,7 +230,7 @@ async function openOpfsHandle(path: string): Promise<FileSystemFileHandle> {
   const root = await navigator.storage.getDirectory()
   const segments = path.split('/').filter(Boolean)
   const filename = segments.pop()
-  if (!filename) throw new Error(`saveToOpfs(path): path must end in a file name (got '${path}')`)
+  assertUsage(filename, `saveToOpfs(path): path must end in a file name (got '${path}')`)
   let dir: FileSystemDirectoryHandle = root
   for (const seg of segments) {
     dir = await dir.getDirectoryHandle(seg, { create: true })

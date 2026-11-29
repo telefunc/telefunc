@@ -187,21 +187,15 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
       httpRequest.request instanceof Request,
       '`serve({ request })`: argument `request` should be a Web Request object.',
     )
-  } else if (hasReadable) {
-    assertUsage(hasProp(httpRequest, 'url'), '`serve({ url })`: argument `url` is missing.')
-    assertUsage(hasProp(httpRequest, 'url', 'string'), '`serve({ url })`: argument `url` should be a string.')
-    assertUsage(hasProp(httpRequest, 'method'), '`serve({ method })`: argument `method` is missing.')
-    assertUsage(hasProp(httpRequest, 'method', 'string'), '`serve({ method })`: argument `method` should be a string.')
-    assertUsage(hasProp(httpRequest, 'headers'), '`serve({ headers })`: argument `headers` is missing.')
   } else {
     assertUsage(hasProp(httpRequest, 'url'), '`serve({ url })`: argument `url` is missing.')
     assertUsage(hasProp(httpRequest, 'url', 'string'), '`serve({ url })`: argument `url` should be a string.')
     assertUsage(hasProp(httpRequest, 'method'), '`serve({ method })`: argument `method` is missing.')
     assertUsage(hasProp(httpRequest, 'method', 'string'), '`serve({ method })`: argument `method` should be a string.')
-    assertUsage(hasProp(httpRequest, 'body'), '`serve({ body })`: argument `body` is missing.')
+    assertUsage(hasReadable || hasProp(httpRequest, 'body'), '`serve({ body })`: argument `body` is missing.')
     assertUsage(hasProp(httpRequest, 'headers'), '`serve({ headers })`: argument `headers` is missing.')
     assertUsage(
-      hasProp(httpRequest, 'body', 'string'),
+      hasReadable || hasProp(httpRequest, 'body', 'string'),
       '`serve({ body })`: argument `body` should be a string. Make sure `body` is the HTTP body string of the request. Note that with some server frameworks, such as Express.js, a server middleware is needed to parse the HTTP body of `Content-Type: text/plain` requests.',
     )
   }
