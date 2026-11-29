@@ -114,19 +114,6 @@ export async function onLoad() {
 }
 ```
 
-On Cloudflare Workers, set Wrangler's `compatibility_date` to `2026-11-17` or later so that `context.signal` aborts and `context.onClose()` runs if the client disconnects before the telefunction answers. To keep an earlier date, add `enable_request_signal` to your existing flags.
-
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["enable_request_signal"]
-}
-```
-
-If your flags include `disable_request_signal`, remove it. It disables disconnect notifications even on newer dates. See [Cloudflare's compatibility reference](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests).
-
-When disconnect notifications are disabled, Telefunc warns once, the first time a telefunction reads `context.signal` or calls `context.onClose()`.
-
 
 ## See also
 
