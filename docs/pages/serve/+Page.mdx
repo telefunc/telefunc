@@ -34,7 +34,7 @@ async function handler(request: Request): Promise<Response> {
 }
 ```
 
-> On Cloudflare Workers, also set the `enable_request_signal` compatibility flag: see <Link href="/onClose#context-signal" />.
+> On Cloudflare Workers, see the <Link href="/onClose#context-signal">Wrangler settings for `context.signal` and `context.onClose()`</Link> if your telefunction needs to detect early client disconnects.
 
 
 ## Node.js `req`
