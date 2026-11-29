@@ -10,7 +10,6 @@ const require = createRequire(import.meta.url)
 const requireWrangler = createRequire(require.resolve('wrangler'))
 const { Miniflare, convertV4MiniflareOptions } = requireWrangler('miniflare')
 const { build } = requireWrangler('esbuild')
-const MiB = 1024 * 1024
 
 async function withWorker(scale, run, { entry = './worker.mjs', alias, ignoreAnnotations } = {}) {
   const { outputFiles } = await build({
@@ -47,9 +46,9 @@ async function withWorker(scale, run, { entry = './worker.mjs', alias, ignoreAnn
   }
 }
 
-async function waitFor(get, matches) {
+async function waitFor(get, matches, attempts = 60) {
   let result
-  for (let attempts = 0; attempts < 60; attempts++) {
+  for (let i = 0; i < attempts; i++) {
     result = await get()
     if (matches(result)) return result
     await sleep(25)

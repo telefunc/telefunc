@@ -46,6 +46,7 @@ const burstSizes = {
   'large-order': [16, 17 * MiB, 16],
   'large-order-publish': [2 * MiB, 17 * MiB, 16],
   'relay-reliable': Array(70).fill(MiB / 2),
+  'relay-stalled': Array(70).fill(MiB / 2),
   'relay-cross-region': Array(35).fill(MiB / 2),
   'stalled-relay': Array(70).fill(MiB / 2),
   'stalled-authority': Array(55).fill(MiB / 2),
@@ -105,11 +106,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         name?.startsWith('telefunc:broadcast:weur:')
       ) {
         heldCalls.relay++
-        return stallDelivery(name, 2500, () => link.take(frame))
+        return stallDelivery(name, 4800, () => link.take(frame))
       }
       if (frame.kind === 'publish' && frame.request.key.startsWith('stalled-authority')) {
         heldCalls.authority++
-        return stallDelivery(name, 2500, () => link.take(frame))
+        return stallDelivery(name, 6800, () => link.take(frame))
       }
       if (
         frame.kind === 'forward' &&
@@ -169,8 +170,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     ) {
       throw new Error('Large delivery arrived corrupted')
     }
-    if (name === 'peer-budget' || name === 'peer-backlog' || name.startsWith('slow-large-')) await delay(750)
-    else if (name === 'peer-cursor' && info.seq === 1) await delay(575)
+    if (name === 'peer-budget' || name === 'peer-backlog' || name.startsWith('slow-large-')) await delay(2250)
+    else if (name === 'peer-cursor' && info.seq === 1) await delay(2075)
     else if ((info.seq === 1 && name.startsWith('slow-large')) || payload.byteLength >= MiB) await delay(350)
     return 0
   }
@@ -610,7 +611,7 @@ export default {
           mutations: [
             { key: publisherCell, bytes: Uint8Array.of(1) },
             { key: 'ml:publisher', bytes: new TextEncoder().encode(publisherLease) },
-            { key: 'session:' + publisherLease, bytes: Uint8Array.of(1), ttlMs: 120000 },
+            { key: 'session:' + publisherLease, bytes: Uint8Array.of(1), lapsesInMs: 120000 },
           ],
         })
         break

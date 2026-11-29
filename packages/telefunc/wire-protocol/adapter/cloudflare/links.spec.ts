@@ -263,8 +263,8 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   }
 
   it.each([
-    ['forward', 35, 1000],
-    ['publish', 37, 1500],
+    ['forward', 35, 4000],
+    ['publish', 37, 6000],
   ] as const)('sheds a stalled %s after its grace', async (kind, count, grace) => {
     const held = Promise.withResolvers<null>()
     const take = vi.fn(() => held.promise)
@@ -302,9 +302,9 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
   })
 
   it.each([
-    ['forward', 1, 68, 1000, 33],
-    ['publish', 1, 70, 1500, 33],
-    ['publish', 2, 55, 1500, 36],
+    ['forward', 1, 68, 4000, 33],
+    ['publish', 1, 70, 6000, 33],
+    ['publish', 2, 55, 6000, 36],
     ['publish', 1, 101, 0, 64],
   ] as const)(
     'sheds %s under pressure (%i peers, %i frames each) at %i ms',
@@ -460,9 +460,9 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
       ),
     )
     expect(vi.getTimerCount()).toBe(3)
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(2000)
     expect(vi.getTimerCount()).toBe(2)
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(2000)
     expect(vi.getTimerCount()).toBe(0)
     held.resolve(null)
     expect((await leaf).filter(({ status }) => status === 'rejected')).toHaveLength(33)
@@ -591,11 +591,12 @@ describe('the outgoing Cloudflare link queue', () => {
     )
     const fast = wire.send('healthy', 2, tiny)
     expect(wire.disposed).toHaveLength(immediate)
-    await vi.advanceTimersByTimeAsync(499)
-    expect(wire.disposed).toHaveLength(immediate)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(wire.disposed).toHaveLength(immediate + 1)
+    expect(wire.disposed).toContain('healthy')
     await vi.advanceTimersByTimeAsync(1)
-    expect(wire.disposed).toHaveLength(shed)
-    expect(vi.getTimerCount()).toBe(count - shed + 1)
+    expect(wire.disposed).toHaveLength(shed + 1)
+    expect(vi.getTimerCount()).toBe(count - shed)
     wire.release()
     await expect(fast).resolves.toBe(0)
     expect((await outcomes).filter(({ status }) => status === 'rejected')).toHaveLength(shed)
@@ -626,7 +627,7 @@ describe('the outgoing Cloudflare link queue', () => {
       wire.send('fresh', 2, new Uint8Array(16 * MiB - 513)),
       wire.send('fresh', 3, Uint8Array.of(1)),
     ])
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(2000)
     wire.release()
     expect(await next).toEqual(Array(3).fill({ status: 'fulfilled', value: 0 }))
   })
@@ -764,11 +765,11 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
-  it.each([false, true])('gives a small frame behind a large frame 500 ms of grace (stalled = %s)', async (stalled) => {
+  it.each([false, true])('gives a small frame behind a large frame 2 s of grace (stalled = %s)', async (stalled) => {
     const wire = deliveryLinks()
     const first = wire.send('peer', 1, tiny)
     const waiting = Promise.allSettled([wire.send('peer', 2, new Uint8Array(17 * MiB)), wire.send('peer', 3, tiny)])
-    await vi.advanceTimersByTimeAsync(499)
+    await vi.advanceTimersByTimeAsync(1999)
     expect(wire.disposed).toEqual([])
     if (!stalled) {
       wire.release()
@@ -794,7 +795,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const old = wire.send('fast', 2, new Uint8Array(10 * 1024), 'cursor')
     const latest = wire.send('fast', 3, new Uint8Array(200 * 1024), 'cursor')
     await expect(old).resolves.toBeUndefined()
-    await vi.advanceTimersByTimeAsync(498)
+    await vi.advanceTimersByTimeAsync(1998)
     expect(wire.disposed).toEqual([])
     expect(vi.getTimerCount()).toBe(3)
     await vi.advanceTimersByTimeAsync(1)
@@ -1010,7 +1011,7 @@ describe('the outgoing Cloudflare link queue', () => {
     ]
     const waiting = Promise.allSettled(frames)
     const dropped = slot === undefined ? frames[1] : frames[0]
-    await vi.advanceTimersByTimeAsync(499)
+    await vi.advanceTimersByTimeAsync(1999)
     expect(wire.disposed).toEqual([])
     expect(await Promise.race([dropped, 'waiting'])).toBe('waiting')
     await vi.advanceTimersByTimeAsync(1)

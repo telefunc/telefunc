@@ -148,68 +148,64 @@ async function exerciseRelay() {
 }
 
 async function exerciseFanout() {
-  for (const [scale, bucket, modes] of [
-    [1, 'wnam', ['direct-lossy', 'direct-reliable']],
-    [{ weur: 2 }, 'weur', ['room-reliable', 'relay-reliable']],
-    [{ weur: 2, wnam: 2 }, 'wnam', ['relay-cross-region']],
+  for (const [mode, scale, bucket, stall, count, duringPause] of [
+    ['direct-lossy', 1, 'wnam', 800, 12],
+    ['direct-reliable', 1, 'wnam', 1250, 12],
+    ['relay-reliable', { weur: 2 }, 'weur', 1250, 70, 35],
+    ['relay-stalled', { weur: 2 }, 'weur', 2750, 70, 69],
+    ['room-reliable', { weur: 2 }, 'weur', 2750, 38],
+    ['relay-cross-region', { weur: 2, wnam: 2 }, 'wnam', 2750, 70],
   ]) {
     await withWorker(scale, async (request) => {
-      const relayed = scale !== 1
-      for (const mode of modes) {
-        const room = mode === 'room-reliable'
-        const slow = mode + '-slow'
-        const fast = mode + '-fast'
-        const count = room ? 38 : relayed ? 70 : 12
-        if (room) await request('room')
-        const lossy = mode === 'direct-lossy'
-        const stall = lossy ? 800 : 1250
-        await request('receiver', { id: slow, mode, bucket: relayed ? bucket : 'weur', stall })
-        const healthy = relayed && !room ? [fast, fast + '-second'] : [fast]
-        for (const id of healthy) await request('receiver', { id, mode, bucket })
-        const received = (id) => request('receiver-stats', { id, mode })
-        const publishers = mode === 'relay-cross-region' ? ['publisher', 'publisher-second'] : ['publisher']
-        const broadcast = publish()
-        void broadcast.catch(() => {})
-
-        async function publish() {
-          const answers = await Promise.all(publishers.map((id) => request('regression', { id, mode })))
-          return answers.flat()
-        }
-        await waitFor(() => request('stalled', { id: slow }), Boolean)
-        for (const id of healthy) await checkDelivery(request, { id, mode }, count)
-        if (room || lossy) checkSequence(await broadcast, count)
-        if (mode !== 'relay-cross-region') {
-          assert(await request('stalled', { id: slow }), `${mode}: slow member finished before the healthy burst`)
-        }
-        const answers = await broadcast
-        const losses = answers.filter((answer) => typeof answer === 'object')
-        const expectedSlow = room ? 1 : count - losses.length
-        const slowReceived = await waitFor(
-          () => received(slow),
-          (seqs) => (lossy ? seqs.at(-1) === count : seqs.length >= expectedSlow),
-        )
-        for (const id of healthy) checkSequence(await received(id), count)
-        let shedAfter
-        if (relayed) {
-          assert.equal(slowReceived[0], 1)
-          assert(slowReceived.length < count, `${mode}: relay did not shed its slow member`)
-          if (!room) {
-            assert.equal(losses.length, count - slowReceived.length)
-            for (const { error, cause } of losses) {
-              assert.match(error, /lost to 1\/3 Durable Objects/)
-              assert.match(cause, /queue budget/)
-            }
-            shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
-            assert(shedAfter >= 500 && shedAfter < stall, `${mode}: leaf shed after ${shedAfter} ms`)
+      const room = mode === 'room-reliable'
+      const lossy = mode === 'direct-lossy'
+      const recovers = mode === 'relay-reliable' || mode === 'direct-reliable'
+      const crossRegion = mode === 'relay-cross-region'
+      const healthy = scale === 1 || room ? ['fast'] : ['fast', 'fast-second']
+      if (room) await request('room')
+      await request('receiver', { id: 'slow', mode, bucket: scale === 1 ? 'weur' : bucket, stall })
+      for (const id of healthy) await request('receiver', { id, mode, bucket })
+      const received = (id) => request('receiver-stats', { id, mode })
+      const publishers = crossRegion ? ['publisher', 'publisher-second'] : ['publisher']
+      const pending = Promise.all(publishers.map((id) => request('regression', { id, mode })))
+      void pending.catch(() => {})
+      await waitFor(() => request('stalled', { id: 'slow' }), Boolean)
+      const duringStall = await waitFor(
+        () => Promise.all(healthy.map(received)),
+        (results) => results.every((frames) => frames.length >= (duringPause ?? count)),
+        120,
+      )
+      if (room || lossy) checkSequence((await pending).flat(), count)
+      if (!crossRegion) assert(await request('stalled', { id: 'slow' }), mode + ': slow member finished early')
+      const answers = (await pending).flat()
+      const losses = answers.filter((answer) => typeof answer === 'object')
+      if (recovers) checkSequence(answers, count)
+      const expectedSlow = room ? 1 : count - losses.length
+      const slowReceived = await waitFor(
+        () => received('slow'),
+        (seqs) => (lossy ? seqs.at(-1) === count : seqs.length >= expectedSlow),
+        120,
+      )
+      for (const id of healthy) checkSequence(await received(id), count)
+      let shedAfter
+      if (lossy) {
+        assert.deepEqual(slowReceived, [1, 12])
+      } else if (recovers) {
+        checkSequence(slowReceived, count)
+      } else {
+        assert.equal(slowReceived[0], 1)
+        assert(slowReceived.length < count, mode + ': relay did not shed its slow member')
+        if (!room) {
+          assert.equal(losses.length, count - slowReceived.length)
+          for (const { error, cause } of losses) {
+            assert.match(error, /lost to 1\/3 Durable Objects/)
+            assert.match(cause, /queue budget/)
           }
-        } else if (mode === 'direct-lossy') {
-          assert.deepEqual(slowReceived, [1, 12])
-        } else {
-          checkSequence(answers, count)
-          checkSequence(slowReceived, count)
+          shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
+          assert(shedAfter >= 2000 && shedAfter < stall, `${mode}: leaf shed after ${shedAfter} ms`)
         }
-        console.log(JSON.stringify({ mode, healthy: healthy.map(() => count), slowReceived, shedAfter }))
       }
+      console.log(JSON.stringify({ mode, ready: duringStall.map((seqs) => seqs.length), slowReceived, shedAfter }))
     })
   }
 }
@@ -233,7 +229,7 @@ async function exerciseStalledHops() {
       assert.match(cause, /telefunc:broadcast:weur:0.*queue budget/)
     }
     const shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
-    assert(shedAfter >= 1000 && shedAfter < 2500, `${mode}: shed after ${shedAfter} ms`)
+    assert(shedAfter >= 4000 && shedAfter < 5500, `${mode}: shed after ${shedAfter} ms`)
     await checkDelivery(request, { id: 'wnam-member', mode }, 70)
     console.log(JSON.stringify({ mode, healthy: 70, callsAtFirstStall: relay, lost: losses.length, shedAfter }))
   })
@@ -257,7 +253,7 @@ async function exerciseStalledHops() {
     const losses = answers.filter((answer) => typeof answer === 'object')
     for (const { error, elapsed } of losses) {
       assert.match(error, /telefunc:broadcast:authority:stalled-authority(?:-second)?.*queue budget/)
-      assert(elapsed >= 1500 && elapsed < 2500, `${mode}: shed after ${elapsed} ms`)
+      assert(elapsed >= 6000 && elapsed < 7500, `${mode}: shed after ${elapsed} ms`)
     }
     const shedAfter = Math.min(...losses.map(({ elapsed }) => elapsed))
     console.log(
