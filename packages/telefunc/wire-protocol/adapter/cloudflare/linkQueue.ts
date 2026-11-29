@@ -477,10 +477,10 @@ class Links {
     let next = Infinity
     while (this.ordinaryQueued > QUEUE_BYTES) {
       const reliable = this.ordinaryQueued > HARD_QUEUE_BYTES ? new QueueBudget() : undefined
-      let heaviest: Line | undefined
       let heaviestReliable: Line | undefined
       let heaviestReliableBytes = 0
       let lossy: QueuedLossy | undefined
+      let lossyShare = 0
       let oldest = Infinity
       for (const line of this.lines.values()) {
         if (line.queued === 0 || hasLargeFrame(line)) continue
@@ -489,14 +489,15 @@ class Links {
         const deadline = Math.max(line.waitingSince, line.lastSentAt) + grace
         oldest = Math.min(oldest, deadline)
         if (reliable === undefined && deadline > now) continue
-        if (heaviest === undefined || line.queued > heaviest.queued) heaviest = line
         let lineReliable = 0
         for (const [key, entry] of line.queue) {
+          const share = this.ordinaryBudget.share(entry)
           if (entry.slot === undefined) {
             reliable?.count(entry, 1)
-            lineReliable += this.ordinaryBudget.share(entry)
-          } else if (lossy === undefined || entry.bytes > lossy.entry.bytes) {
+            lineReliable += share
+          } else if (lossy === undefined || share > lossyShare) {
             lossy = { line, key, entry }
+            lossyShare = share
           }
         }
         if (lineReliable > heaviestReliableBytes) {
@@ -504,12 +505,11 @@ class Links {
           heaviestReliableBytes = lineReliable
         }
       }
-      const shed = heaviestReliable ?? heaviest
       if (lossy !== undefined && (reliable === undefined || reliable.bytes <= HARD_QUEUE_BYTES)) {
         this.drop(lossy.line, lossy.key, lossy.entry)
         this.checkLargePressure()
-      } else if (shed !== undefined) {
-        this.shed(shed)
+      } else if (heaviestReliable !== undefined) {
+        this.shed(heaviestReliable)
       } else {
         next = Math.min(next, oldest)
         break
@@ -524,16 +524,23 @@ class Links {
   private checkLargePressure(): void {
     while (this.largeBudget.payload > MAX_PAYLOAD_BYTES) {
       let heaviest: Line | undefined
+      let heaviestShare = 0
       let lossy: QueuedLossy | undefined
+      let lossyShare = 0
       for (const line of this.largeLines) {
         const first = line.queue.entries().next().value
         if (first === undefined) continue
         const [key, entry] = first
+        const share = this.largeBudget.share(entry)
         // Choose the newer frame on a tie.
         if (entry.slot !== undefined) {
-          if (lossy === undefined || entry.bytes >= lossy.entry.bytes) lossy = { line, key, entry }
-        } else if (heaviest === undefined || line.queued >= heaviest.queued) {
+          if (share >= lossyShare) {
+            lossy = { line, key, entry }
+            lossyShare = share
+          }
+        } else if (share >= heaviestShare) {
           heaviest = line
+          heaviestShare = share
         }
       }
       if (lossy !== undefined) this.drop(lossy.line, lossy.key, lossy.entry)

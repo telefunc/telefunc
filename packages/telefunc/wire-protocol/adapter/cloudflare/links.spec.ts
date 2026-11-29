@@ -844,6 +844,32 @@ describe('the outgoing Cloudflare link queue', () => {
     expect((await slow).map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
   })
 
+  it.each([
+    ['large reliable', 20, 17, undefined, 0],
+    ['large lossy', 20, 17, 'video', 0],
+    ['ordinary lossy', 15, 10, 'video', 8],
+  ] as const)('preserves shared %s deliveries under pressure', async (_case, sharedMiB, slowMiB, slot, reliableMiB) => {
+    const wire = deliveryLinks()
+    const shared = new Uint8Array(sharedMiB * MiB)
+    const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
+    const reliable = [...healthy, 'slow'].map((name) => wire.send(name, 1, tiny))
+    const deliveries = Promise.allSettled(healthy.map((name) => wire.send(name, 2, shared, slot)))
+    if (reliableMiB > 0) {
+      reliable.push(wire.send('reliable', 1, tiny), wire.send('reliable', 2, new Uint8Array(reliableMiB * MiB)))
+    }
+    const slow = Promise.allSettled([wire.send('slow', 2, new Uint8Array(slowMiB * MiB), slot)])
+    wire.release()
+    await Promise.all(reliable)
+    expect(await deliveries).toEqual(Array(10).fill({ status: 'fulfilled', value: 0 }))
+    expect(await slow).toMatchObject(
+      slot === undefined
+        ? [{ status: 'rejected', reason: { message: expect.stringContaining('queue budget') } }]
+        : [{ status: 'fulfilled', value: undefined }],
+    )
+    expect(wire.disposed).toEqual(slot === undefined ? ['slow'] : [])
+    expect(wire.queued()).toBe(0)
+  })
+
   it('sheds unique binary frames ahead of a repeated reliable string', async () => {
     const wire = deliveryLinks()
     void wire.send('text', 1, tiny)
