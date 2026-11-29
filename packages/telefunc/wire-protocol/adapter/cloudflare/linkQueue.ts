@@ -94,7 +94,7 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES },
+    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
   ): Promise<Answers[F['kind']] | undefined> {
     this.sweepPauses()
     const source = frame.kind === 'deliver' ? frame.delivery : frame.request
@@ -102,7 +102,7 @@ class Links {
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
-      payload: typeof payload === 'string' ? source : payload,
+      payload: typeof payload === 'string' ? (options?.payloadKey ?? source) : payload,
       payloadBytes,
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
@@ -410,12 +410,12 @@ class Links {
     else line.carrier = { kind: 'draining' }
   }
 
-  private checkIdle(line: Line): void {
-    if (line.carrier.kind !== 'open') return
+  private checkIdle(line: Line, fromTimer = false): void {
+    if (line.carrier.kind !== 'open' || line.idle !== undefined) return
     const settled = line.inFlight === 0 && line.queue.size === 0
-    if (line.idle !== undefined && !(line.sparse && settled)) return
+    if (line.sparse && settled === false) return
     const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
-    if (settled && (line.sparse || remaining <= 0)) {
+    if (settled && (line.sparse ? fromTimer : remaining <= 0)) {
       const oldest = this.lastSends.keys().next().value
       if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
       this.lastSends.set(line.target.name, line.lastSentAt)
@@ -423,14 +423,16 @@ class Links {
       this.dispose(line, line.carrier.end)
       return
     }
+    // A sparse link stays open through the awaiting caller's continuation.
+    const delay = remaining > 0 ? remaining : IDLE_MS
     const done = createDeferred()
     const timer = setTimeout(
       () => {
         line.idle = undefined
         done.resolve()
-        this.checkIdle(line)
+        this.checkIdle(line, true)
       },
-      remaining > 0 ? remaining : IDLE_MS,
+      line.sparse ? 0 : delay,
     )
     line.idle = { timer, done }
     this.track(done.promise)

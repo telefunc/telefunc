@@ -6,7 +6,7 @@ import { integerColumn, type SqlStore } from './sqlStorage.js'
 const BLOCK_SIZE = 65_536
 type Block = { mark: OrderingInfo; end: number }
 
-/** Reserves sequence numbers in SQLite and spends them in memory. After a rollback, discard the RAM blocks. */
+/** Reserves sequence numbers in SQLite and spends them in memory. Transactions can undo their in-memory changes. */
 class SequenceBlocks {
   private readonly blocks = new Map<string, Block>()
 
@@ -16,8 +16,9 @@ class SequenceBlocks {
     )
   }
 
-  next(key: string, now: number): OrderingInfo {
-    let block = this.blocks.get(key)
+  next(key: string, now: number, undo?: (() => void)[]): OrderingInfo {
+    const block = this.blocks.get(key)
+    this.remember(key, block, undo)
     const previous = block?.mark ?? this.last(key)
     const mark = { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
     if (block === undefined || mark.seq > block.end) {
@@ -28,8 +29,7 @@ class SequenceBlocks {
         end,
         mark.timestamp,
       )
-      block = { mark, end }
-      this.blocks.set(key, block)
+      this.blocks.set(key, { mark, end })
     } else {
       block.mark = mark
     }
@@ -43,12 +43,21 @@ class SequenceBlocks {
     return row === undefined ? null : { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
   }
 
-  forget(prefix: string): void {
+  forget(prefix: string, undo?: (() => void)[]): void {
     this.sql.exec('DELETE FROM telefunc_sequence WHERE key GLOB ?', prefix.replace(/[?*\[]/g, '[$&]') + '*')
-    for (const key of this.blocks.keys()) if (key.startsWith(prefix)) this.blocks.delete(key)
+    for (const [key, block] of this.blocks) {
+      if (key.startsWith(prefix) === false) continue
+      this.remember(key, block, undo)
+      this.blocks.delete(key)
+    }
   }
 
-  reset(): void {
-    this.blocks.clear()
+  private remember(key: string, block: Block | undefined, undo?: (() => void)[]): void {
+    if (undo === undefined) return
+    const previous = block && { ...block }
+    undo.push(() => {
+      if (previous === undefined) this.blocks.delete(key)
+      else this.blocks.set(key, previous)
+    })
   }
 }

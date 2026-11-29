@@ -166,7 +166,7 @@ class CloudflareBroadcast {
           loss = await links.send(
             { name: this.relayName(key, bucket, count), hint: bucket },
             { kind: 'forward', request: { ...delivery, members, settled: mode === 'settled' ? true : undefined } },
-            { slot: delivery.slot, settled: mode === 'settled' ? 'forward' : undefined },
+            { slot: delivery.slot, settled: mode === 'settled' ? 'forward' : undefined, payloadKey: delivery },
           )
         }
         if (loss == null) return

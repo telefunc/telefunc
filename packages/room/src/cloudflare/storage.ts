@@ -583,7 +583,7 @@ function compareExchangeCells(
 ): CellsExchangeOutcome {
   const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-  const { lapses, sequences } = changes
+  const { lapses, sequences, undo } = changes
   for (const { key, version } of exchange.expect) {
     const row = cellRow(sql, lapses, inc, key)
     if ((row === undefined ? null : String(row.version)) !== version) return { kind: 'conflict' }
@@ -592,7 +592,7 @@ function compareExchangeCells(
   let version: number | undefined
   for (const mutation of exchange.mutations) {
     if (extendLapse(sql, changes, inc, mutation, now)) continue
-    version ??= sequences.next(versionKey, now).seq
+    version ??= sequences.next(versionKey, now, undo).seq
     writeCell(sql, changes, inc, mutation, version, now)
   }
   if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
@@ -602,7 +602,7 @@ function compareExchangeCells(
     const counted = countCell(current && new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
     if (counted.written) {
-      version ??= sequences.next(versionKey, now).seq
+      version ??= sequences.next(versionKey, now, undo).seq
       writeCell(sql, changes, inc, { key: count.key, bytes: encodeCellCounter(counted.counter) }, version, now)
     }
     counters.set(count.key, counted.counter)
