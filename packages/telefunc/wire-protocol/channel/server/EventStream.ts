@@ -49,8 +49,8 @@ class EventStream implements BufferedWireQueue, LossyPath {
   private waitingBytes = 0
   /** The bytes of the frames given to the stream, as its page counts them: neither its opening comment nor its END. */
   private pushedBytes = 0
-  /** The frame whose event is going to the stream, and how far it went. */
-  private current: { frame: Uint8Array<ArrayBuffer>; offset: number } | null = null
+  /** The frame whose event is going to the stream, how far it went, and whether it is the body of `headStarted`. */
+  private current: { frame: Uint8Array<ArrayBuffer>; offset: number; isBody: boolean } | null = null
   /** The newest event started in order where it is a publish's head, whose body comes next in order: a body at the
    *  front of `waiting` names no channel, only its head does. */
   private headStarted: Uint8Array<ArrayBuffer> | null = null
@@ -285,12 +285,13 @@ class EventStream implements BufferedWireQueue, LossyPath {
 
   /** Starts the event of `frame`, next in the order data keeps. A head names its channel until its body's event ended. */
   private startInOrder(frame: Uint8Array<ArrayBuffer>): void {
+    const isBody = this.headStarted !== null
     if (frame[0] === TAG.PUBLISH_TO) this.headStarted = frame
-    this.startEvent(frame)
+    this.startEvent(frame, isBody)
   }
 
-  private startEvent(frame: Uint8Array<ArrayBuffer>): void {
-    this.current = { frame, offset: 0 }
+  private startEvent(frame: Uint8Array<ArrayBuffer>, isBody = false): void {
+    this.current = { frame, offset: 0, isBody }
     this.pushChunks()
   }
 
@@ -307,7 +308,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
     } while (this.takes && current.offset < frame.byteLength)
     if (current.offset < frame.byteLength) return
     this.current = null
-    if (this.headStarted !== null && frame !== this.headStarted) this.headStarted = null
+    if (current.isBody) this.headStarted = null
     for (let passing = this.passing.shift(); passing !== undefined; passing = this.passing.shift()) {
       this.waitingBytes -= passing.byteLength
       this.pushEvent(passing, 0, passing.byteLength)
