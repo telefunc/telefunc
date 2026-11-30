@@ -183,7 +183,7 @@ function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
     rest = null
   }
   const seeding = stream(0)
-  // A probe of 1,000 B measures the round trip; the 10,000 B after it, the receiver's rate over 100 ms.
+  // The ask behind the first 1,000 B measures the round trip; the 10,000 B after it, the receiver's rate over 100 ms.
   seeding.lossy.send(1000)
   at(1)
   seeding.lossy.send(6000)

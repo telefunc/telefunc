@@ -2,6 +2,7 @@ export { LinkClock }
 
 import {
   LOSSY_CONFIRM_SLACK_MS,
+  LOSSY_DRAIN_GAIN,
   LOSSY_QUIET_BYTES,
   LOSSY_RTT_WINDOW_MS,
   LOSSY_STALL_UNMEASURED_MS,
@@ -19,8 +20,8 @@ import { assert } from '../../utils/assert.js'
 const RATE_VALID_MS = 1000
 const RATE_ROUNDS = 6
 
-/** An ask handed to the socket: what had been handed with it, when, and whether it measures the round trip alone. */
-type Ask = { end: number; handedAt: number; probe: boolean }
+/** An ask handed to the socket: what had been handed with it, and when. */
+type Ask = { end: number; handedAt: number }
 
 /** A value valid until `at` plus a window, kept in a deque ordered so that its front is the least or the highest. */
 type Dated = { value: number; at: number }
@@ -35,7 +36,7 @@ type Dated = { value: number; at: number }
 class LinkClock {
   private readonly ackGapMs: (baseRtt: number) => number
   private confirmed = 0
-  /** The least round trip of a probe within `LOSSY_RTT_WINDOW_MS`, 0 before one; when it was measured. */
+  /** The least round trip of an ask within `LOSSY_RTT_WINDOW_MS`, 0 before one; when it was measured. */
   private readonly rtts = new Fifo<Dated>()
   /** The least time from a receipt's writing to its arrival within `LOSSY_RTT_WINDOW_MS`. */
   private readonly backs = new Fifo<Dated>()
@@ -56,6 +57,8 @@ class LinkClock {
   /** How long, on the receiver's clock, its receipts have shown a queue since the last that showed none. */
   private queuedFor = 0
   private queuedSince: number | null = null
+  /** When a receipt last showed no queue. */
+  private quietAt = Number.NEGATIVE_INFINITY
 
   /** `ackGapMs` gives the longest from one receipt leaving its receiver to the next, given the least round trip. */
   constructor(ackGapMs: (baseRtt: number) => number) {
@@ -88,14 +91,9 @@ class LinkClock {
     return this.ackGapMs(this.baseRtt)
   }
 
-  /** The least round trip of a probe, 0 before one. */
+  /** The least round trip of an ask, 0 before one. */
   get baseRtt(): number {
     return this.rtts.peek()?.value ?? 0
-  }
-
-  /** When the current `baseRtt` was measured. */
-  get baseRttAt(): number {
-    return this.rtts.peek()?.at ?? Number.NEGATIVE_INFINITY
   }
 
   /** The rate the receiver takes bytes at, in bytes per ms: the highest measured within its window, 0 before one is
@@ -124,9 +122,9 @@ class LinkClock {
     return this.asks.length > 0
   }
 
-  /** Whether the outstanding ask is a probe: no other ask goes until it is answered. */
-  get probeOutstanding(): boolean {
-    return this.asks.peek()?.probe === true
+  /** The bytes the newest outstanding ask covers, or with none, the frontier. */
+  get askedTo(): number {
+    return this.asks.last?.end ?? this.confirmed
   }
 
   /** When the receiver counts as stalled, given the oldest outstanding ask: `Infinity` with none. */
@@ -145,7 +143,13 @@ class LinkClock {
     const rate = this.paceRate(now)
     const baseRtt = this.baseRtt
     if (rate === 0 || baseRtt === 0) return WIRE_SEND_AHEAD_MIN_BYTES
-    return rate * (LOSSY_WINDOW_GAIN * baseRtt + this.batchGain() * this.ackGap)
+    return rate * (this.windowGain(now) * baseRtt + this.batchGain() * this.ackGap)
+  }
+
+  /** The gain on the bandwidth-delay product: below 1 once no receipt showed the queue empty for half of
+   *  `LOSSY_RTT_WINDOW_MS`, so that it drains and a round trip measures the link before the least one expires. */
+  private windowGain(now: number): number {
+    return now - this.quietAt >= LOSSY_RTT_WINDOW_MS / 2 ? LOSSY_DRAIN_GAIN : LOSSY_WINDOW_GAIN
   }
 
   /** The gain on a receipt's batching: the most while the link idles between batches, some while it shows room. */
@@ -155,8 +159,8 @@ class LinkClock {
   }
 
   /** An ask went to the socket at `handedAt`, `end` bytes handed with it. */
-  asked(end: number, handedAt: number, probe: boolean): void {
-    this.asks.push({ end, handedAt, probe })
+  asked(end: number, handedAt: number): void {
+    this.asks.push({ end, handedAt })
   }
 
   /** What was handed past `transmitted` is taken back, to go again: the asks handed with it go unanswered. */
@@ -171,6 +175,7 @@ class LinkClock {
     this.batching = false
     this.epoch = this.spanFrom = this.queuedSince = null
     this.q = this.queuedFor = 0
+    this.quietAt = Number.NEGATIVE_INFINITY
     this.rtts.clear()
     this.backs.clear()
     this.rates.clear()
@@ -202,15 +207,16 @@ class LinkClock {
     return true
   }
 
-  /** A probe's round trip is its forward time plus the least return time: a return that waited on a queue drops out. */
+  /** An ask's round trip is its forward time plus the least return time: a return that waited on a queue drops out. */
   private measureRoundTrip(ask: Ask, askAt: number, tookAt: number, now: number): void {
     // This receipt's own return time is in it.
     const least = this.backs.peek()
     assert(least !== undefined)
     const rtt = askAt - ask.handedAt + least.value
-    if (ask.probe) pushLeast(this.rtts, { value: rtt, at: now }, now - LOSSY_RTT_WINDOW_MS)
+    pushLeast(this.rtts, { value: rtt, at: now }, now - LOSSY_RTT_WINDOW_MS)
     this.q = Math.max(0, rtt - this.baseRtt)
     if (this.q < this.leastQueue()) {
+      this.quietAt = now
       this.queuedSince = null
       this.queuedFor = 0
       return

@@ -223,6 +223,8 @@ export const WIRE_QUEUE_DELAY_MS = 300
 export const LOSSY_CONFIRM_SLACK_MS = 300
 /** How much a lossy carrier's window exceeds its measured bandwidth-delay product: the room that lets its rate grow. */
 export const LOSSY_WINDOW_GAIN = 1.25
+/** How much a lossy carrier's window falls short of its bandwidth-delay product while it drains a standing queue. */
+export const LOSSY_DRAIN_GAIN = 0.75
 /** How much a lossy carrier's window exceeds what a round delivered while its link idles between batches: its rate
  *  then measures the batching, not the link, so the window doubles by each. */
 export const LOSSY_STARTUP_GAIN = 2
