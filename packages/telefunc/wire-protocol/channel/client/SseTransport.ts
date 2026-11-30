@@ -96,6 +96,7 @@ class SseTransport implements UpgradeSource {
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
+  readonly carrier = null
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
   uplink = new Uplink()

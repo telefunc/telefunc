@@ -31,7 +31,7 @@ class LossyStream<U = unknown> {
   /** Its neighbors in its carrier's rotation, null at an end or out of it. */
   prev: LossyStream | null = null
   next: LossyStream | null = null
-  private readonly carrier: LossyCarrier
+  readonly carrier: LossyCarrier
   private readonly host: LossyStreamHost<U>
   /** Its values, oldest first, whether each is kept (held for its page, its bytes its own), and when each was sent. */
   private readonly mailbox = new Fifo<Mailed<U>>()

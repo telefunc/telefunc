@@ -24,6 +24,7 @@ import type { FrameAt, SendQueue } from './SendQueue.js'
 import type { ChannelAttach } from './ChannelAttach.js'
 import type { Uplink } from '../../flowControl/client/Uplink.js'
 import type { Downlink } from '../../flowControl/client/Downlink.js'
+import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
 type OutboundFrameKind = 'reconcile' | 'control' | Urgency | 'ack' | 'data' | 'heartbeat'
@@ -68,6 +69,10 @@ interface MuxConnection {
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
   /** Throws where `data`, encoded by `encodeFrame`, is larger than the server accepts, as its send would. */
   assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void
+  /** What paces `channel`'s lossy sends on its wire, null where none does. */
+  lossyCarrier(channel: MuxChannel): LossyCarrier | null
+  /** Whether a frame `channel` sends now would wait behind one of its own, or be held back. */
+  waitsAhead(channel: MuxChannel): boolean
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
   /** `inPlaceOf`: a lossy send's seq, which the ABORT takes the place of where that still waits and is the channel's
    *  last, so it never goes. */
@@ -131,6 +136,8 @@ type ClientChannelTransport = {
   sendFrame(frame: OutboundFrame): void
   /** How many bytes of data frames it accepts now, `Infinity` if nothing bounds them. Other frames go at once. */
   headroom(): number
+  /** What paces the lossy sends of its reconciled wire: null with none, or on a wire whose sends it doesn't pace. */
+  readonly carrier: LossyCarrier | null
   /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip,
    *  so `Infinity` before that is measured. */
   readonly behindAfter: number
@@ -246,6 +253,14 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void {
     this.sendQueue.assertFits(channel, ({ ix }, seq) => encodeFrame(ix, data, seq))
+  }
+
+  lossyCarrier(channel: MuxChannel): LossyCarrier | null {
+    return this.lifecycle.channels.of(channel) === undefined ? null : this.transport.carrier
+  }
+
+  waitsAhead(channel: MuxChannel): boolean {
+    return this.sendQueue.waitsAhead(channel)
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {

@@ -4,13 +4,15 @@ export type { ClientHeadroomOwner }
 import {
   CREDIT_WINDOW_MAX_BYTES,
   WIRE_PIECES_ACK_BYTES,
+  WIRE_PIECES_ACK_GAP_MS,
   WIRE_QUEUE_DELAY_MS,
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../../constants.js'
 import { PieceSender, type PieceReceiverOwner, type PieceSocket, type PieceSenderOwner } from '../pieces.js'
 import type { Uplink } from './Uplink.js'
 import type { Downlink } from './Downlink.js'
-import type { PiecesAck } from '../../wire/frame.js'
+import { encode, type PiecesAck } from '../../wire/frame.js'
+import { LossyCarrier, type LossyPath } from '../LossyCarrier.js'
 import { readTag } from '../../wire/header.js'
 import { isSequencedTag } from '../../wire/tags.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
@@ -30,9 +32,11 @@ type ClientHeadroomOptions = {
 }
 
 /** Caps the data a page lets its WebSocket's queues hold, so the page's window refreshes don't wait long behind it. */
-class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
+class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath {
   /** Sends every frame the WebSocket carries. */
   readonly sender: PieceSender
+  /** Paces the wire's lossy sends to what its server takes. */
+  readonly carrier: LossyCarrier = new LossyCarrier(this)
   private readonly uplink: Uplink
   private readonly downlink: Downlink
   private readonly owner: ClientHeadroomOwner
@@ -64,6 +68,36 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
     const wait = this.uplink.waitNow()
     this.sender.send(frame, 0)
     this.uplink.noteWait(wait)
+  }
+
+  /** `LossyPath`: the server acknowledges within the pieces' ack gap, as the socket carries both ways at once. */
+  ackGapMs(): number {
+    return WIRE_PIECES_ACK_GAP_MS
+  }
+
+  /** `LossyPath` */
+  get transmittedBytes(): number {
+    return this.sender.transmittedBytes
+  }
+
+  /** `LossyPath` */
+  get reservedBytes(): number {
+    return this.sender.ungivenBytes + this.sender.waitingBytes
+  }
+
+  /** `LossyPath` */
+  get confirmedBytes(): number {
+    return this.sender.confirmedBytes
+  }
+
+  /** `LossyPath` */
+  ask(lane: number | null): void {
+    this.sender.ask(encode.receiptReq(), lane)
+  }
+
+  /** `PieceSenderOwner` */
+  askHanded(): void {
+    this.carrier.askHanded(performance.now())
   }
 
   /** `PieceReceiverOwner`: the wire's receiver sends its acknowledgements through this sender, past the headroom. */
@@ -103,6 +137,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
     if (this.paceWait !== null) clearTimeout(this.paceWait.timer)
     this.paceWait = null
     this.sender.close()
+    this.carrier.close()
   }
 
   /** A message arrived. If the pacing timer is overdue, it looks now: a hidden tab throttles timers, not messages. */

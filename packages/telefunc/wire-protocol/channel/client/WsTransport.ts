@@ -17,6 +17,7 @@ import { ClientHeadroom, type ClientHeadroomOwner } from '../../flowControl/clie
 import { ClientPieceReceiver } from '../../flowControl/client/ClientPieceReceiver.js'
 import { Uplink } from '../../flowControl/client/Uplink.js'
 import { Downlink } from '../../flowControl/client/Downlink.js'
+import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import { decode, encode, isOneFrame, messageFrames, withTook, type DecodedFrame } from '../../wire/frame.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import { readU16 } from '../../wire/header.js'
@@ -240,6 +241,7 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const take = (frame: DecodedFrame, byteLength: number, at: number): boolean => {
       // The receiver answered either ask as it arrived.
       if (frame.tag === TAG.PIECES_ACK_REQ || frame.tag === TAG.RECEIPT_REQ) return true
+      if (frame.tag === TAG.RECEIPT) return headroom.carrier.receipt(frame, at)
       const confirmed = sender.confirmedBytes
       if (frame.tag === TAG.PIECES_ACK) {
         if (!headroom.acknowledged(frame)) return false
@@ -293,6 +295,11 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
   private headroomChanged(sender: PieceSender): void {
     if (sender.waitingBytes === 0) this.settleDrained()
     this.owner.onTransportHeadroom(this)
+  }
+
+  /** What paces the lossy sends of its open wire. */
+  get carrier(): LossyCarrier | null {
+    return this.socket.tag === 'open' ? this.socket.pieces.headroom.carrier : null
   }
 
   hasWire(): boolean {
@@ -528,6 +535,7 @@ class PendingProbe implements ProbeWire {
     const { headroom, sender } = this.pieces
     if (frame.tag === TAG.PIECES_ACK) return headroom.acknowledged(frame)
     if (frame.tag === TAG.PIECES_ACK_REQ || frame.tag === TAG.RECEIPT_REQ) return true
+    if (frame.tag === TAG.RECEIPT) return headroom.carrier.receipt(frame, at)
     if (frame.tag === TAG.PONG) {
       sender.heartbeat(frame.took, at)
       if (this.phase === 'reporting') this.owner.onProbePong()
