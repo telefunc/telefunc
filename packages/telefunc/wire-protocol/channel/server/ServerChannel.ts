@@ -273,9 +273,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
     const serialized = stringifyValue(data, 'send')
     const needsAck = opts?.ack ?? this.ack
-    // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
-    if (this.sendAdmission.tag === 'available' && this._memory.fits(channelMemory.heldSendBytes(serialized.length * 3)))
-      return this.sendText(serialized, needsAck)
+    if (this.sendAdmission.tag === 'available') {
+      // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
+      const heldAtMost = channelMemory.heldSendBytes(serialized.length * 3)
+      if (this._memory.fits(heldAtMost)) return this.sendText(serialized, needsAck)
+    }
     return this.admitted(channelMemory.heldSendBytes(utf8ByteLength(serialized)), () =>
       this.sendText(serialized, needsAck),
     )

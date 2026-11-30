@@ -358,8 +358,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Drops a superseded lossy publish on the same key and server object before admitting its successor. */
   private readonly replaceIn = (holder: unknown, body: PublishBody): void => {
-    if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes || holder.key !== this.key) return
-    if (holder.owner !== this.owner) return
+    if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes) return
+    if (holder.key !== this.key || holder.owner !== this.owner) return
     const subscribed = wantsBody(holder.pageWant, body)
     if (holder.takesPublish(subscribed)) holder.lossyPublishes.letWaitingGo()
     else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
@@ -405,7 +405,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   shed(toBytes: number, owner?: string): void {
     const replay = this._replayBuffer
     const state = this.publishes
-    if (!replay || state.status === 'ended' || (this.lossy && toBytes > 0)) return
+    if (!replay || state.status === 'ended') return
+    if (this.lossy && toBytes > 0) return
     if (toBytes === 0) this.lossyPublishes?.dispose()
     const queued = state.status === 'first-attach' || state.status === 'abort-owed' ? state.queued : undefined
     const canDropQueued = (queued?.length ?? 0) > (toBytes === 0 ? 0 : 1) && this._memory.heldBytes > toBytes
@@ -476,10 +477,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   private pageWantInEffect(): boolean {
     const { text, binary } = this.pageWant
-    return (
-      (!text || this.textSubscription.state.status === 'active') &&
-      (!binary || this.binarySubscription.state.status === 'active')
-    )
+    if (text && this.textSubscription.state.status !== 'active') return false
+    return !binary || this.binarySubscription.state.status === 'active'
   }
 
   /** Waits for the requested subscriptions. A cancelled or expired wait ends the broadcast. */

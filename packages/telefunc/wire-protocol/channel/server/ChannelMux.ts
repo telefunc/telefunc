@@ -541,10 +541,8 @@ class ChannelMux implements UpgradeStagesOwner {
     const backlogFrames = state.recvBacklog.frames
     if (backlogBytes <= WIRE_RECV_BACKLOG_BASE_BYTES && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES) return null
     const channels = entry.holds?.channels.size ?? 0
-    const over =
-      backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES ||
-      backlogFrames >= WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX
-    return over ? 'backlog' : null
+    if (backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES) return 'backlog'
+    return backlogFrames >= WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX ? 'backlog' : null
   }
 
   private async runInboundTurn(
@@ -839,7 +837,8 @@ class ChannelMux implements UpgradeStagesOwner {
     }
     // A barrier for no stage, a committing one or another upgrade's is refused SILENTLY (the page's attempt deadline is
     // its only watchdog): its wire still holds the session, and the stage waits for its own barrier.
-    if (probe === undefined || stage?.phase !== 'staged' || stage.upgradeId !== ctrl.upgradeId) return null
+    if (probe === undefined || stage?.phase !== 'staged') return null
+    if (stage.upgradeId !== ctrl.upgradeId) return null
 
     try {
       // Admission policy — `decodeClientFrame` has already established the frame's shape.

@@ -400,8 +400,9 @@ class ChannelLifecycle {
   private progress(): void {
     const { closing } = this
     if (this.ended || closing === null) return
-    // Start cleanup after the peer stops sending and answers all outstanding acknowledgements.
-    if (this.cleanup === 'idle' && closing.role !== 'initiator' && this.owed === 0) {
+    // Start cleanup after the peer stops sending (any role but initiator) and answers all outstanding acknowledgements.
+    const peerStoppedSending = closing.role !== 'initiator'
+    if (this.cleanup === 'idle' && peerStoppedSending && this.owed === 0) {
       this.cleanup = 'running'
       this.fireClose(undefined)
       if (this.ended) return
@@ -420,10 +421,11 @@ class ChannelLifecycle {
       if (this.ended) return
       return this.finish(END_CAUSE.closeTimedOut.error())
     }
-    if (closing.role === 'decider' && closing.peerDone && this.cleanup === 'settled') {
-      this.owner._sendEnding({ kind: 'closeDone' })
-      this.finish(undefined)
-    }
+    // The verdict waits for both ends: the peer's CLOSE_DONE and this end's settled close callbacks.
+    if (closing.role !== 'decider' || !closing.peerDone) return
+    if (this.cleanup !== 'settled') return
+    this.owner._sendEnding({ kind: 'closeDone' })
+    this.finish(undefined)
   }
 
   private finish(err: Error | undefined, sentOwnEnd = false): void {

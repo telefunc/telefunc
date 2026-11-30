@@ -385,7 +385,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   onTransportHeadroom(transport: ClientChannelTransport): void {
-    if (transport !== this.transport || (!this.sendsOpen && !this.liveWire)) return
+    if (transport !== this.transport) return
+    if (!this.sendsOpen && !this.liveWire) return
     this.sendQueue.sendRunnable()
     this.startTtlIfIdle()
   }
@@ -603,11 +604,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       case 'open-refused':
         this.handleTransportLoss(new NetworkError(end.reason, true), true, end.retryAfterMs)
         return
-      case 'payload-refused': {
-        const err = new NetworkError(`The server refused what the page sent with ${end.answer}`, true)
-        this.handleTransportLoss(err, false, end.retryAfterMs)
+      case 'payload-refused':
+        this.handleTransportLoss(
+          new NetworkError(`The server refused what the page sent with ${end.answer}`, true),
+          false,
+          end.retryAfterMs,
+        )
         return
-      }
     }
   }
 
@@ -672,7 +675,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       // Ignore refusals for data the server has since acknowledged.
       const before =
         record.refused !== null && record.replay.acknowledged < record.refused.throughSeq ? record.refused : null
-      if (before !== null && before.wire < this.wire && seq <= before.throughSeq) refusedAgain.add(record)
+      const refusedOnEarlierWire = before !== null && before.wire < this.wire
+      if (refusedOnEarlierWire && seq <= before.throughSeq) refusedAgain.add(record)
       else record.refused = { wire: this.wire, throughSeq: Math.max(seq, before?.throughSeq ?? 0) }
     }
     // The next RECONCILE tells the server to release these channels.
@@ -927,7 +931,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     let released = false
     for (const record of [...this.channels.values()]) {
       const { stall } = record.replay
-      if (stall === null || this.readAt <= stall.since || now - stall.since <= this.reconnectTimeoutMs) continue
+      // A server frame arrived after the stall began, so only the time since it began can end the channel.
+      if (stall === null || this.readAt <= stall.since) continue
+      if (now - stall.since <= this.reconnectTimeoutMs) continue
       this.sendQueue.release(record)
       record.channel._onEnded(
         new NetworkError(
@@ -976,9 +982,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private startTtlIfIdle(): void {
     // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
-    if (!this.connected || this.idle || !this.sendQueue.idle || !this.channels.idle) {
-      return
-    }
+    if (!this.connected || this.idle) return
+    if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
       timer: setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs),
       confirming: false,
