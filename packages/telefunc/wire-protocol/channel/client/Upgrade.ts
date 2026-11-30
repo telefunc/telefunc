@@ -119,7 +119,7 @@ type JoiningUpgrade = Handoff & {
 }
 
 type UpgradeState =
-  | { tag: 'none' }
+  | { tag: 'idle'; allowed: boolean }
   | { tag: 'probing'; attempt: AbortController }
   | (PreparedAttempt & { tag: 'preparing'; settleReady: (payload: ReadyPayload | null) => void })
   | ReadyUpgrade
@@ -160,9 +160,7 @@ type UpgradeOptions = {
 class Upgrade implements ProbeOwner {
   private readonly owner: UpgradeOwner
   /** Only while the connection is open: it goes with the open state it was in (see `forget`). */
-  private state: UpgradeState = { tag: 'none' }
-  /** Set by a permanent upgrade abort, and kept through every state change until dispose. */
-  private disabled = false
+  private state: UpgradeState = { tag: 'idle', allowed: true }
 
   constructor({ owner }: UpgradeOptions) {
     this.owner = owner
@@ -219,7 +217,7 @@ class Upgrade implements ProbeOwner {
 
   /** No attempt is in flight, and none gave the upgrade up for good. */
   get canStart(): boolean {
-    return !this.disabled && this.state.tag === 'none'
+    return this.state.tag === 'idle' && this.state.allowed
   }
 
   /** Reject a RECONCILED that answers a different upgrade. */
@@ -235,13 +233,13 @@ class Upgrade implements ProbeOwner {
 
   abortAttempt(): void {
     const u = this.state
-    if (u.tag !== 'none' && u.tag !== 'joining') u.attempt.abort()
+    if (u.tag !== 'idle' && u.tag !== 'joining') u.attempt.abort()
   }
 
   /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
   forget(): JoiningUpgrade | null {
     const u = this.state
-    if (u.tag === 'none') return null
+    if (u.tag === 'idle') return null
     if (u.tag === 'joining') {
       this.endJoin(u)
       return u
@@ -254,7 +252,7 @@ class Upgrade implements ProbeOwner {
   /** Disable future upgrades and return any undelivered frames from the old wire. */
   abandon(): Omit<JoinRelease, 'new'> | null {
     const abandoned = this.forget()
-    this.disabled = true
+    this.state = { tag: 'idle', allowed: false }
     if (abandoned === null) return null
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
   }
@@ -302,14 +300,14 @@ class Upgrade implements ProbeOwner {
 
   private endAttempt(attempt: AbortController): void {
     const u = this.state
-    if (u.tag === 'none' || u.tag === 'joining' || u.attempt !== attempt) return
+    if (u.tag === 'idle' || u.tag === 'joining' || u.attempt !== attempt) return
     if (u.tag !== 'probing') clearTimeout(u.deadline)
-    this.state = { tag: 'none' }
+    this.state = { tag: 'idle', allowed: true }
   }
 
   private endJoin(u: JoiningUpgrade): void {
     clearTimeout(u.joinTimer)
-    this.state = { tag: 'none' }
+    this.state = { tag: 'idle', allowed: true }
     retireOldWire(u.from)
   }
 
@@ -321,7 +319,7 @@ class Upgrade implements ProbeOwner {
     { sessionId, pingInterval, attempt: probeAttempt }: { sessionId: string; pingInterval: number; attempt: number },
     hooks: AttemptHooks,
   ): Promise<AttemptEnd> {
-    assert(this.state.tag === 'none')
+    assert(this.state.tag === 'idle')
     const attempt = new AbortController()
     this.state = { tag: 'probing', attempt }
     let adopted = false

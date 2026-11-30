@@ -125,11 +125,12 @@ class SseTransport implements UpgradeSource {
   private lastPostStartedAt = Number.NEGATIVE_INFINITY
   /** What a batch POST is sized to carry: what its bytes take `SSE_POST_TARGET_MS` to cross at the rate the last ones did. */
   private postBytes = SSE_POST_MIN_BYTES
-  /** The body of the batch POST out, 0 till it is encoded; null with none out. */
-  private postOutBytes: number | null = null
+  /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded, and the barrier waiting for it,
+   *  which goes next with the outbox. */
+  private batch: { bytes: number; resumeBarrier: (() => void) | null } | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
-    return this.postOutBytes !== null
+    return this.batch !== null
   }
   /** The frames in `outbox`. */
   private outboxBytes = 0
@@ -137,8 +138,6 @@ class SseTransport implements UpgradeSource {
   private postIdleFlushDelayMs = SSE_POST_IDLE_FLUSH_DELAY_MS
   private heartbeatFlushDelayMs = heartbeatHold(CHANNEL_PING_INTERVAL_MS, CHANNEL_TRANSPORT.SSE)
   private drainCallbacks: Array<() => void> = []
-  /** A barrier waiting for the POST out: it goes next, with the outbox. */
-  private barrierTurn: (() => void) | null = null
   /** Use batch POSTs until the upload is acknowledged and any outstanding batch finishes. */
   private streamRequest:
     | { tag: 'idle' }
@@ -211,14 +210,15 @@ class SseTransport implements UpgradeSource {
 
   /** Give the barrier the next POST if the current POST finishes within the drain deadline. */
   private async takeTurn(): Promise<boolean> {
-    if (this.flushing) {
+    const { batch } = this
+    if (batch !== null) {
       let timer: ReturnType<typeof setTimeout> | undefined
       await new Promise<void>((resolve) => {
-        this.barrierTurn = resolve
+        batch.resumeBarrier = resolve
         timer = setTimeout(resolve, UPGRADE_DRAIN_TIMEOUT_MS)
       })
       clearTimeout(timer)
-      this.barrierTurn = null
+      batch.resumeBarrier = null
     }
     return !this.flushing
   }
@@ -697,7 +697,8 @@ class SseTransport implements UpgradeSource {
     // Leave a browser connection free for the unanswered open request.
     if (wire === null || this.openState.tag === 'awaiting-headers' || this.flushing || this.outbox.length === 0) return
     this.flushScheduler.cancel()
-    this.postOutBytes = 0
+    this.batch = { bytes: 0, resumeBarrier: null }
+    const { batch } = this
     const now = performance.now()
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
@@ -706,14 +707,14 @@ class SseTransport implements UpgradeSource {
     this.folded = null
     try {
       const body = encodeSseRequest({ connId: this.connId }, queued.slice(head?.count ?? 0).map(atSend), head?.blob)
-      this.postOutBytes = body.size
+      batch.bytes = body.size
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
       this.settlePost(answer, { queued, bytes: body.size, startedAt: now, reconcile })
     } finally {
-      this.postOutBytes = null
-      if (this.barrierTurn) this.barrierTurn()
+      this.batch = null
+      if (batch.resumeBarrier) batch.resumeBarrier()
       else {
         this.moveToUpload()
         this.flushNextOrDrain()
@@ -856,7 +857,7 @@ class SseTransport implements UpgradeSource {
   }
 
   headroom(): number {
-    return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.postOutBytes ?? 0) - this.outboxBytes
+    return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
   }
 
   /** A batch POST out past its deadline is given up, as a wire that missed its pong: its wire reconnects, resending what
@@ -1119,7 +1120,10 @@ function isSequenced({ frame }: OutboxEntry): boolean {
 function atSend({
   frame,
   receivedAt,
-}: { frame: Uint8Array<ArrayBuffer>; receivedAt?: number }): Uint8Array<ArrayBuffer> {
+}: {
+  frame: Uint8Array<ArrayBuffer>
+  receivedAt?: number
+}): Uint8Array<ArrayBuffer> {
   return stampWindowHold(frame, receivedAt)
 }
 

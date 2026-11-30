@@ -93,17 +93,15 @@ class AttachExchange {
   /** A channel registered since the last RECONCILE, which owes the server one naming it. */
   private isReconcileOwed = false
   private registerReconcileTimer: ReturnType<typeof setTimeout> | null = null
-  private session: string | null = null
+  /** The session the last RECONCILED named, the wire it came on, and whether what it released is still on its way to
+   *  the transport (`batchHanded`). */
+  private attached: { sessionId: string; wire: number; committing: boolean } | null = null
   /** The id the page names its session by until a RECONCILED gives it the server's: the page makes it, so that the
    *  server keeps the session's end under it even when its first RECONCILED never reaches the page. */
   private readonly ownId = randomUuid()
   /** The wires the connection opened, probes included: each one's first RECONCILE or PREPARE carries its number, which
    *  orders the page's attempts at the server. */
   private attempts = 0
-  /** The wire the last RECONCILED came on. */
-  private reconciledWire = -1
-  /** From a RECONCILED until what it releases is handed to the transport (`batchHanded`). */
-  private committing = false
 
   constructor({ owner, channels, sendQueue }: AttachExchangeOptions) {
     this.owner = owner
@@ -121,13 +119,14 @@ class AttachExchange {
 
   /** The server's, from the last RECONCILED. */
   get sessionId(): string | null {
-    return this.session
+    return this.attached?.sessionId ?? null
   }
 
   /** While a RECONCILE is out, the wire takes new frames of the channels its session has: it has had a RECONCILED, and
    *  what that released went. */
   get liveWire(): boolean {
-    return this.reconciledWire === this.owner.wire && !this.committing
+    const { attached } = this
+    return attached?.wire === this.owner.wire && !attached.committing
   }
 
   /** Whether `liveWire` takes `record`'s new frames: the server has its channel, and no RECONCILE out names it. */
@@ -144,7 +143,7 @@ class AttachExchange {
 
   /** What the RECONCILED released went to the transport: new frames may go past what waits. */
   batchHanded(): void {
-    this.committing = false
+    if (this.attached !== null) this.attached.committing = false
   }
 
   /** The number of a wire the connection opens now. Every wire is an attempt the reconnect delay paces, so it can't
@@ -156,7 +155,7 @@ class AttachExchange {
 
   /** Till its first RECONCILED a wire's RECONCILE deadline bounds it: what precedes may outlast the pong deadline. */
   get boundsWire(): boolean {
-    return this.reconciledWait !== null && this.reconciledWire !== this.owner.wire
+    return this.reconciledWait !== null && this.attached?.wire !== this.owner.wire
   }
 
   /** Whether that deadline runs from the start, so the heartbeat leaves the wire to it. A RECONCILE with a receipt
@@ -202,7 +201,7 @@ class AttachExchange {
   stageInitialReconcileBatch(): ReconcileBatch {
     const reconcileFrame = this.stageReconcile()
     // After a wire that may have lost frames, the replay goes first: a newer frame ahead gets an older one dropped.
-    const replayFirst = this.session !== null || this.sentBefore()
+    const replayFirst = this.attached !== null || this.sentBefore()
     return { reconcileFrame, movedBufferedFrames: replayFirst ? [] : this.drainBufferedFramesForReconcile() }
   }
 
@@ -229,9 +228,7 @@ class AttachExchange {
     ctrl: ReconciledPayload,
     { deferOmitted, holdsReconcile }: { deferOmitted: boolean; holdsReconcile: boolean },
   ): ReconcileOutcome {
-    this.reconciledWire = this.owner.wire
-    this.committing = true
-    this.session = ctrl.sessionId
+    this.attached = { sessionId: ctrl.sessionId, wire: this.owner.wire, committing: true }
     // From here on no RECONCILE out names its channels: what `closeUnacknowledged` sends goes as the wire takes it.
     const inFlight = this.takeInFlight() ?? reconcileInFlight()
     const serverHas = this.settleAnswers(ctrl, inFlight)
@@ -468,14 +465,14 @@ class AttachExchange {
     const inFlight = this.enterReconciling(this.owner.transport.type === CHANNEL_TRANSPORT.WS)
     const { uplink } = this.owner.transport
     // The wire that has the session holds what the RECONCILEs before named: one there names what changed since.
-    const changes = this.session !== null && this.reconciledWire === this.owner.wire
+    const changes = this.attached?.wire === this.owner.wire
     const records = changes ? this.channels.changed() : this.channels.values()
     const open = this.declareOpenEntries(records, inFlight, {
       skipUndeclared: false,
       uplink,
     })
     const released = this.channels.takeReleased()
-    const reconcile: ReconcilePayload = { sessionId: this.session ?? this.ownId, open }
+    const reconcile: ReconcilePayload = { sessionId: this.attached?.sessionId ?? this.ownId, open }
     // What changed goes on the wire that holds the session; a wire's first RECONCILE numbers it.
     if (changes) reconcile.released = released
     else reconcile.attempt = this.nextAttempt()
