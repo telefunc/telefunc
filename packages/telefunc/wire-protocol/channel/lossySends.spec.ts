@@ -53,7 +53,11 @@ async function open(transport: 'sse' | 'ws', listener?: (value: number) => Promi
   })
   const channel = new ClientChannel({
     channelId: serverChannel.id,
-    connection: { telefuncUrl: `http://127.0.0.1:${port}/_telefunc`, transports: [transport] },
+    connection: {
+      telefuncUrl: `http://127.0.0.1:${port}/_telefunc`,
+      transports: [transport],
+      connectionKey: crypto.randomUUID(),
+    },
   })
   await channel.opened
   posts.sizes = []
@@ -192,6 +196,30 @@ function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
   asks.length = 0
   return { at, asks, carrier, path, receipt, restGoes, stream }
 }
+
+test('a stream that fell behind is granted its newest value only once the window and its path take it', () => {
+  const { at, path, receipt, stream } = measuredLink()
+  stream(0).lossy.send(5000)
+  path.room = 4000
+  const behind = stream(1)
+  behind.host.blocked = true
+  at(111)
+  behind.lossy.send(1000)
+  at(112)
+  behind.lossy.send(50_000)
+  // Past a round trip and the slack, the 51,000 B it holds take longer to drain than the link allows: it skips to the
+  // newest, which neither the window nor the path takes now.
+  at(430)
+  behind.host.blocked = false
+  behind.lossy.mayGo()
+  expect(behind.granted).toEqual([])
+  // Nothing went past the 5,000 B in flight.
+  expect(path.transmittedBytes).toBe(16_000)
+  path.room = Number.POSITIVE_INFINITY
+  at(440)
+  receipt(115)
+  expect(behind.granted).toEqual([50_000])
+})
 
 test('a refused value asks ahead of the rest of a frame in pieces, and the ask behind that rest still goes', () => {
   const { at, asks, carrier, receipt, restGoes, stream } = measuredLink({ pieceBytes: 8000 })
