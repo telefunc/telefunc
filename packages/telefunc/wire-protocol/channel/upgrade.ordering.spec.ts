@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
-import { LossyCarrier } from '../flowControl/LossyCarrier.js'
+import { idleCarrier } from '../flowControl/idleCarrier.fixture.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
@@ -26,16 +26,7 @@ function createHarness() {
         dropWaitingPublishes() {},
         dropWaitingFrom() {},
         copiedBytes: 0,
-        carrier: new LossyCarrier({
-          transmittedBytes: 0,
-          reservedBytes: 0,
-          confirmedBytes: 0,
-          ackGapMs: () => 0,
-          ask() {},
-          fitsNext: () => true,
-          roomWanted() {},
-          idlesBetweenBatches: () => false,
-        }),
+        carrier: idleCarrier(),
         waitsIn: () => false,
         whenTaken() {},
         whenLetGo: (onLetGo) => onLetGo(),

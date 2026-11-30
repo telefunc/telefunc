@@ -1,7 +1,7 @@
 export { SendQueue }
 export type { FrameAt, SendQueueOwner }
 
-import { assertUsage } from '../../../utils/assert.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import { Fifo } from '../../../utils/Fifo.js'
@@ -146,8 +146,12 @@ class SendQueue {
   /** Replace the most recent frame if it is still queued. */
   replaceHeld(channel: MuxChannel, seq: number, frameAt: FrameAt): boolean {
     const queued = this.queuedLast(channel, seq)
-    if (queued !== null) this.swap(queued, frameAt(queued.record, seq))
-    return queued !== null
+    if (queued === null) return false
+    const { record, entry, forHeadroom } = queued
+    const frame = frameAt(record, seq)
+    if (forHeadroom) this.waitingForHeadroomBytes += frame.byteLength - entry.frame.byteLength
+    entry.frame = frame
+    return true
   }
 
   /** `channel`'s frame `seq` while it is the channel's last and still waits, for headroom or held. */
@@ -158,14 +162,6 @@ class SendQueue {
     for (const entry of this.waitingForHeadroom) if (isTheFrame(entry)) return { record, entry, forHeadroom: true }
     const entry = this.sendBuffer.find(isTheFrame)
     return entry === undefined ? null : { record, entry, forHeadroom: false }
-  }
-
-  /** Puts `frame` in the place of the queued one, and returns the bytes it adds over that one. */
-  private swap({ entry, forHeadroom }: QueuedLast, frame: Uint8Array<ArrayBuffer>): number {
-    const added = frame.byteLength - entry.frame.byteLength
-    if (forHeadroom) this.waitingForHeadroomBytes += added
-    entry.frame = frame
-    return added
   }
 
   /** `frame`, where it is no larger than the server accepts from `channel`: the server ends any wire a larger frame
@@ -345,7 +341,8 @@ class SendQueue {
   }
 
   private unhold(ix: number): void {
-    const held = this.heldOf.get(ix) ?? 0
+    const held = this.heldOf.get(ix)
+    assert(held !== undefined)
     if (held > 1) this.heldOf.set(ix, held - 1)
     else this.heldOf.delete(ix)
   }

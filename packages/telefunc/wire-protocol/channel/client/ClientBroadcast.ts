@@ -19,7 +19,6 @@ import { ChannelClosedError } from '../channelErrors.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
 import { ClientChannel, type ClientChannelOptions } from './ClientChannel.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
 
 type ClientBroadcastOptions = ClientChannelOptions & { key: string; lossy?: boolean }
 
@@ -59,23 +58,9 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     return ret
   }
 
-  /** On a lossy broadcast, a publish that takes the place of one still waiting gets that one's receipt. */
   private sendPublish<D>(encodeFrame: SequencedEncoder<D>, data: D): Promise<ChannelPublishAck> {
     if (!this.lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
-    const frame = this.lossyFrame(encodeFrame, data)
-    const publishes = this.lossyStreamOnWire()
-    const waiting = publishes?.replaces() ? publishes.held : null
-    const shared = waiting?.ack ?? null
-    // Where it takes the place of one waiting in its wire's mailbox, it shares that one's acknowledgement.
-    if (publishes !== null && waiting !== null && shared !== null) {
-      waiting.ack = null
-      publishes.send({ frame, ack: shared })
-      return shared.promise
-    }
-    const ack = createDeferred<ChannelPublishAck>()
-    if (publishes === null) this.holdOffline({ frame, ack })
-    else publishes.send({ frame, ack })
-    return this.lifecycle.trackAck(ack.promise)
+    return this.sendLossyPublish<ChannelPublishAck>(this.lossyFrame(encodeFrame, data))
   }
 
   subscribeBinary(callback: BroadcastBinaryListener, options: { signal?: AbortSignal } = {}): Unsubscribe {

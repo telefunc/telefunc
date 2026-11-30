@@ -6,7 +6,7 @@ import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
-import { LossyCarrier } from '../flowControl/LossyCarrier.js'
+import { idleCarrier } from '../flowControl/idleCarrier.fixture.js'
 import { getBroadcastAdapter, _resetBroadcastAdapterForTesting, DefaultBroadcastAdapter } from './broadcastAdapter.js'
 import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 
@@ -1057,17 +1057,3 @@ describe("a server subscriber's `opened` around its broadcast's graceful close",
     })
   }
 })
-
-/** A carrier no receipt reaches. */
-function idleCarrier(): LossyCarrier {
-  return new LossyCarrier({
-    transmittedBytes: 0,
-    reservedBytes: 0,
-    confirmedBytes: 0,
-    ackGapMs: () => 0,
-    ask() {},
-    fitsNext: () => true,
-    roomWanted() {},
-    idlesBetweenBatches: () => false,
-  })
-}

@@ -20,7 +20,8 @@ async function openStream() {
   async function readEvents(count: number) {
     while (tags.length < count) {
       const { value } = await reader.read()
-      decoder.push(value!, (event) => tags.push(event[0]!))
+      assert(value !== undefined)
+      decoder.push(value, (event) => tags.push(event[0]!))
     }
     return tags
   }
@@ -44,7 +45,7 @@ test("a publish's body that waits keeps its channel's frames behind it, whatever
 test.each([
   ['TEXT', encode.text(7, `"${'x'.repeat(100_000)}"`, 1)],
   ['BINARY', encode.binary(7, new Uint8Array(100_000), 1)],
-])("a channel's %s body sent in many events ends its head", async (_, body) => {
+])("a channel's %s body sent in many chunks ends its head", async (_, body) => {
   const { es, readEvents } = await openStream()
   es.send(encode.publishTo(7, 1))
   es.send(body)

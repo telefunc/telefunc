@@ -1099,12 +1099,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     return [...Array.from({ length: 60 }, (_, i) => [String(i), ...plain(i)]).flat(), 'done']
   }
 
-  /** What `lossy` promises on a link that keeps up. A busy machine may still delay the confirmations past the slack a
-   *  sender waits for one (`LOSSY_CONFIRM_SLACK_MS` and the round trip, via `LossyStream.fallsBehind` on the server and
-   *  `LossyStream.fallsBehind` on the page), and then skips. So: every plain send arrives once and in order, the lossy
-   *  ones that arrive keep their order, the newest arrives, and so do 15: nothing is skipped before the stream's first
-   *  600 ms (18 sends at 30 a second), less 3 for a confirmation of what went before the stream that may still be on
-   *  its way. */
+  /** Checks reliable delivery and the order and newest value of lossy delivery. */
   function expectLossyStream(read: string[], sent: string[]) {
     const isLossy = (value: string) => /^\d+$/.test(value)
     expect(read.filter((value) => !isLossy(value))).deep.equal(sent.filter((value) => !isLossy(value)))

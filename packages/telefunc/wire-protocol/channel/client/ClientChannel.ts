@@ -551,9 +551,27 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     else sends.send(send)
   }
 
+  /** Sends a lossy publish of `frame`: where it takes the place of one waiting in its wire's mailbox, it shares that
+   *  one's acknowledgement. */
+  protected sendLossyPublish<T>(frame: Uint8Array<ArrayBuffer>): Promise<T> {
+    const sends = this.lossyStreamOnWire()
+    const waiting = sends?.replaces() ? sends.held : null
+    const shared = waiting?.ack ?? null
+    if (sends !== null && waiting !== null && shared !== null) {
+      // The one waiting goes without its acknowledgement, which the new one takes.
+      waiting.ack = null
+      sends.send({ frame, ack: shared })
+      return shared.promise
+    }
+    const ack = createDeferred<T>()
+    if (sends === null) this.holdOffline({ frame, ack })
+    else sends.send({ frame, ack })
+    return this.lifecycle.trackAck(ack.promise)
+  }
+
   /** `send` takes the place of the lossy send waiting for a wire: that one's acknowledgement settles as the next that
    *  goes does. */
-  protected holdOffline(send: LossySend): void {
+  private holdOffline(send: LossySend): void {
     const replaced = this.offlineLossy?.ack
     if (replaced) this.supersededAcks.push(replaced)
     this.offlineLossy = send
@@ -568,7 +586,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** Its lossy sends on its wire, null where no carrier paces them. */
-  protected lossyStreamOnWire(): LossyStream<LossySend> | null {
+  private lossyStreamOnWire(): LossyStream<LossySend> | null {
     const carrier = this.connection.lossyCarrier(this)
     this.leaveLossyCarrier(carrier)
     if (carrier === null) return null
@@ -624,7 +642,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     send.ack = null
     const sent = this.connection.sendSequenced(this, 'ack', lossyAt, frame, (seq) => this.pendingAcks.set(seq, ack))
     this.newestLossySeq = sent?.seq
-    for (const { resolve, reject } of this.supersededAcks) ack.promise.then(resolve, reject)
+    if (this.supersededAcks.length > 0) void settleAs(ack.promise, this.supersededAcks)
     this.supersededAcks = []
   }
 
@@ -684,4 +702,14 @@ function lossyAt(ix: number, frame: Uint8Array<ArrayBuffer>, seq: number): Uint8
 
 function reportChannelError(err: unknown): void {
   console.error('[telefunc:channel-error]', toError(err))
+}
+
+/** Settles each of `deferreds` as `promise` settles. */
+async function settleAs(promise: Promise<unknown>, deferreds: Deferred<any>[]): Promise<void> {
+  try {
+    const value = await promise
+    for (const { resolve } of deferreds) resolve(value)
+  } catch (err) {
+    for (const { reject } of deferreds) reject(err)
+  }
 }

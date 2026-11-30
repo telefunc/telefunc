@@ -6,7 +6,7 @@ import { ACK_STATUS, decode, encode, type AckResultStatus, type ChannelFrame } f
 import { WIRE_ERROR_CODE, TAG } from '../../wire-protocol/wire/tags.js'
 import { ProtocolViolationError } from '../../wire-protocol/wire/protocolViolation.js'
 import { IndexedPeer } from '../../wire-protocol/channel/server/IndexedPeer.js'
-import { LossyCarrier } from '../../wire-protocol/flowControl/LossyCarrier.js'
+import { idleCarrier } from '../../wire-protocol/flowControl/idleCarrier.fixture.js'
 import { ServerChannel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { Broadcast, ServerBroadcast } from '../../wire-protocol/channel/server/ServerBroadcast.js'
 import { createDeferred } from '../../utils/createDeferred.js'
@@ -838,17 +838,3 @@ describe('a send still waiting as its channel ends', () => {
     }
   })
 })
-
-/** A carrier no receipt reaches. */
-function idleCarrier(): LossyCarrier {
-  return new LossyCarrier({
-    transmittedBytes: 0,
-    reservedBytes: 0,
-    confirmedBytes: 0,
-    ackGapMs: () => 0,
-    ask() {},
-    fitsNext: () => true,
-    roomWanted() {},
-    idlesBetweenBatches: () => false,
-  })
-}

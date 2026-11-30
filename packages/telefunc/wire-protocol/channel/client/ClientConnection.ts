@@ -187,11 +187,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     telefuncUrl,
     options,
     cacheKey,
-  }: {
-    telefuncUrl: string
-    options: ClientConnectionOptions
-    cacheKey: string
-  }) {
+  }: { telefuncUrl: string; options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.telefuncUrl = telefuncUrl
     this.lifecycle = new WireLifecycle({ owner: this, telefuncUrl, options })
