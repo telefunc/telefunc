@@ -7,6 +7,8 @@ import { Telefunc } from '../../../serve/node.js'
 import { config as serverConfig } from '../../../node/server/serverConfig.js'
 import { ServerChannel } from './ServerChannel.js'
 import { ClientChannel } from '../client/ClientChannel.js'
+import { ServerBroadcast } from './ServerBroadcast.js'
+import { ClientBroadcast } from '../client/ClientBroadcast.js'
 import { getChannelMux } from './ChannelMux.js'
 import { ChannelOverflowError } from '../channelErrors.js'
 
@@ -62,4 +64,31 @@ test('a lossy send to a page out of credit, with nothing waiting, is refused one
   await expect(past).rejects.toThrow(ChannelOverflowError)
   await expect(within).resolves.toBeUndefined()
   channel.abort()
+})
+
+test("a lossy broadcast's burst to its page stays within the channel's cap, keeping the newest", async () => {
+  const key = crypto.randomUUID()
+  const serverBroadcast = new ServerBroadcast({ key, lossy: true })
+  getChannelMux().registerChannel(serverBroadcast)
+  const page = new ClientBroadcast({
+    channelId: serverBroadcast.id,
+    key,
+    connection: {
+      telefuncUrl: `http://127.0.0.1:${port}/_telefunc`,
+      transports: ['ws'],
+      connectionKey: crypto.randomUUID(),
+    },
+  })
+  const received: number[] = []
+  page.subscribeBinary((data) => void received.push(data.byteLength))
+  await page.opened
+  await vi.waitFor(() => expect(serverBroadcast['publishes'].status).toBe('attached'))
+  let held = 0
+  for (let i = 1; i <= 40; i++) {
+    void serverBroadcast.publishBinary(new Uint8Array(150 * 1024 + i)).catch(() => {})
+    held = Math.max(held, serverBroadcast._memory.heldBytes)
+  }
+  expect(held).toBeLessThanOrEqual(MAX_CHANNEL_MEMORY)
+  await vi.waitFor(() => expect(received.at(-1)).toBe(150 * 1024 + 40))
+  page.abort()
 })

@@ -7,9 +7,13 @@ import { Telefunc } from '../../serve/node.js'
 import { config as serverConfig } from '../../node/server/serverConfig.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { ClientChannel } from './client/ClientChannel.js'
+import { ServerBroadcast } from './server/ServerBroadcast.js'
+import { ClientBroadcast } from './client/ClientBroadcast.js'
 import { getChannelMux } from './server/ChannelMux.js'
 import { LossyStream } from './LossyStream.js'
 import { LossyCarrier } from '../flowControl/LossyCarrier.js'
+import { LinkClock } from '../flowControl/LinkClock.js'
+import { ms32 } from '../wire/frame.js'
 import { WIRE_PIECES_ACK_GAP_MS } from '../constants.js'
 
 serverConfig.channel = { transports: ['sse', 'ws'] }
@@ -93,6 +97,48 @@ test('a lossy send after a POST refused as too large and retried goes on', { tim
   } finally {
     posts.tooLargePast = Number.POSITIVE_INFINITY
   }
+})
+
+test('a page behind a 413 limit on its POSTs keeps only its newest lossy value', { timeout: 15_000 }, async () => {
+  posts.tooLargePast = 28 * 1024
+  try {
+    const { channel, received } = await open('sse')
+    for (let value = 0; value < 120; value++) {
+      void channel.sendBinary(valueOf(value, 8 * 1024), { lossy: true })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    // Past the 3 s the first refusal asks for, two values fit a POST, one of which goes every 300 ms.
+    await vi.waitFor(() => expect(received.at(-1)).toBe(119), { timeout: 6_000 })
+    expect(received.length).toBeLessThan(40)
+    channel.abort()
+  } finally {
+    posts.tooLargePast = Number.POSITIVE_INFINITY
+  }
+})
+
+test("a lossy page broadcast's publishes before its wire opens share one acknowledgement", async () => {
+  const key = crypto.randomUUID()
+  const serverBroadcast = new ServerBroadcast({ key })
+  getChannelMux().registerChannel(serverBroadcast)
+  const received: number[] = []
+  const subscriber = new ServerBroadcast({ key })
+  subscriber.subscribeBinary((data) => void received.push(new DataView(data.buffer, data.byteOffset).getUint32(0)))
+  const broadcast = new ClientBroadcast({
+    channelId: serverBroadcast.id,
+    key,
+    lossy: true,
+    connection: {
+      telefuncUrl: `http://127.0.0.1:${port}/_telefunc`,
+      transports: ['sse'],
+      connectionKey: crypto.randomUUID(),
+    },
+  })
+  const acks = Array.from({ length: 1000 }, (_, value) => broadcast.publishBinary(valueOf(value, 8)))
+  expect(broadcast['supersededAcks']).toEqual([])
+  const [first, last] = [await acks[0], await acks[999]]
+  expect(first).toEqual(last)
+  expect(received).toEqual([999])
+  broadcast.abort()
 })
 
 for (const transport of ['sse', 'ws'] as const) {
@@ -241,4 +287,28 @@ test('a refused value asks ahead of the rest of a frame in pieces, and the ask b
   expect(receipt(305)).toBe(true)
   at(430)
   expect(next.granted).toEqual([1000])
+})
+
+/** A clock that measured 100 asks, 10 ms apart, each handed at the next of `fractions` into its millisecond, crossing
+ *  in `crossMs` each way to a receiver that writes whole milliseconds. */
+function subMillisecondLink(crossMs: number, fractions: number[]) {
+  const clock = new LinkClock(() => WIRE_PIECES_ACK_GAP_MS)
+  for (let step = 0; step < 100; step++) {
+    const handedAt = 1000 + 10 * step + fractions[step % fractions.length]!
+    const took = 1000 * (step + 1)
+    clock.asked(took, handedAt)
+    const at = ms32(handedAt + crossMs)
+    clock.receipt({ took, tookAtMs: at, askAtMs: at, sentAtMs: at }, took, handedAt + 2 * crossMs)
+  }
+  return clock
+}
+
+test('a link under a millisecond, whose receiver writes whole milliseconds, measures a round trip and no queue', () => {
+  // Handed late in a millisecond, an ask reaches a receiver whose clock still reads its start: it seems to arrive early.
+  const early = subMillisecondLink(0.05, [0, 0.9])
+  expect(early.baseRtt).toBeGreaterThanOrEqual(1)
+  expect(early.cap(2000)).toBeGreaterThan(early.paceRate(2000) * WIRE_PIECES_ACK_GAP_MS)
+  // The receiver's rounding stretches the round trips after the least by a fraction of a millisecond.
+  const blurred = subMillisecondLink(0.6, [0.4, 0.9, ...Array<number>(98).fill(0.4)])
+  expect(blurred.overloaded).toBe(false)
 })
