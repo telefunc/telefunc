@@ -39,9 +39,9 @@ class EventStream implements BufferedWireQueue, LossyPath {
   readonly stream: PushSink
   /** Paces the wire's lossy sends to what its page takes. */
   readonly carrier: LossyCarrier = new LossyCarrier(this)
-  private waiting = new Fifo<Uint8Array<ArrayBuffer>>()
+  private waiting = new ChannelFrames()
   /** The frames that go at once, waiting for the event going to the stream to end. */
-  private passing = new Fifo<Uint8Array<ArrayBuffer>>()
+  private passing = new ChannelFrames()
   /** The bytes of the frames in `waiting` and `passing`. */
   private waitingBytes = 0
   /** The bytes of the frames given to the stream, as its page counts them: neither its opening comment nor its END. */
@@ -140,9 +140,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
   /** Whether a frame of channel `ix` is under way or waits: one of its lossy values sent now would pass it. */
   waitsIn(ix: number): boolean {
     const head = this.headStarted
-    return (
-      (head !== null && readU16(head, 1) === ix) || holdsFrameOf(this.passing, ix) || holdsFrameOf(this.waiting, ix)
-    )
+    return (head !== null && readU16(head, 1) === ix) || this.passing.holds(ix) || this.waiting.holds(ix)
   }
 
   /** The encoded bytes a frame that goes at once is behind. */
@@ -234,8 +232,8 @@ class EventStream implements BufferedWireQueue, LossyPath {
    *  unless its page left before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
     const { passing, waiting } = this
-    this.passing = new Fifo()
-    this.waiting = new Fifo()
+    this.passing = new ChannelFrames()
+    this.waiting = new ChannelFrames()
     this.waitingBytes = 0
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
@@ -312,23 +310,52 @@ function encodedBytes(bytes: number): number {
   return Math.ceil((bytes * 4) / 3)
 }
 
-/** Whether `frames` holds a frame of channel `ix`: a body's index names no channel; its head does. */
-function holdsFrameOf(frames: Iterable<Uint8Array>, ix: number): boolean {
-  for (const frame of frames) {
-    const tag = frame[0]
-    if (tag !== undefined && isSequencedTag(tag) && !isPublishBody(tag) && readU16(frame, 1) === ix) return true
+/** Frames in the order they go, counting each channel's: a body's index names no channel; its head does. */
+class ChannelFrames extends Fifo<Uint8Array<ArrayBuffer>> {
+  private framesOf = new Map<number, number>()
+
+  /** Whether it holds a frame of channel `ix`. */
+  holds(ix: number): boolean {
+    return this.framesOf.has(ix)
   }
-  return false
+
+  override push(frame: Uint8Array<ArrayBuffer>): void {
+    super.push(frame)
+    this.count(frame, 1)
+  }
+
+  override shift(): Uint8Array<ArrayBuffer> | undefined {
+    const frame = super.shift()
+    if (frame !== undefined) this.count(frame, -1)
+    return frame
+  }
+
+  override remove(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
+    super.remove((frame) => {
+      if (!drops(frame)) return false
+      this.count(frame, -1)
+      return true
+    })
+  }
+
+  private count(frame: Uint8Array, by: 1 | -1): void {
+    const tag = frame[0]
+    if (tag === undefined || !isSequencedTag(tag) || isPublishBody(tag)) return
+    const ix = readU16(frame, 1)
+    const count = (this.framesOf.get(ix) ?? 0) + by
+    if (count === 0) this.framesOf.delete(ix)
+    else this.framesOf.set(ix, count)
+  }
 }
 
 /** Whether data `frame` goes ahead of what its wire holds back, the publish head whose body is next and the frames that
  *  wait: a channel orders only its own frames, so a slow page's publishes don't hold up its other channels. Publishes
  *  keep their line, being what falls behind. Any other frame of the channel, one that ends or closes it too, waits behind
  *  all of it, so the page gets what was sent before. */
-function overtakes(frame: Uint8Array, headStarted: Uint8Array | null, waiting: Iterable<Uint8Array>): boolean {
+function overtakes(frame: Uint8Array, headStarted: Uint8Array | null, waiting: ChannelFrames): boolean {
   const tag = frame[0]
   if (tag === undefined || !isSequencedTag(tag) || tag === TAG.PUBLISH_TO || isPublishBody(tag)) return false
   const ix = readU16(frame, 1)
   if (headStarted !== null && readU16(headStarted, 1) === ix) return false
-  return !holdsFrameOf(waiting, ix)
+  return !waiting.holds(ix)
 }

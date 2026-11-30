@@ -39,7 +39,6 @@ import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
 import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
-import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
@@ -95,8 +94,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   readonly lossy: boolean
   /** Its lossy publishes, paced by the carrier of the wire its page is attached on. */
   private lossyPublishes: LossyStream<PublishBody> | null = null
-  /** The carrier `lossyPublishes` is paced by. */
-  private lossyCarrier: LossyCarrier | null = null
 
   constructor(opts: BroadcastChannelOptions) {
     super()
@@ -106,15 +103,16 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.lossy = lossy
   }
 
-  /** Its lossy publishes on the wire its page is attached on: what waited for another wire's carrier goes first. */
+  /** Its lossy publishes on the wire its page is attached on, paced by the wire's carrier. */
   private lossyPublishing(peer: IndexedPeer): LossyStream<PublishBody> {
-    const { carrier } = peer.sender
-    const sends = this.lossyPublishes
-    if (sends !== null && carrier === this.lossyCarrier) return sends
-    sends?.flush()
-    this.lossyCarrier = carrier
-    this.lossyPublishes = new LossyStream(this.publishStreamHost(), carrier)
+    this.lossyPublishes ??= new LossyStream(this.publishStreamHost(), peer.sender.carrier)
     return this.lossyPublishes
+  }
+
+  protected override flushLossy(): void {
+    super.flushLossy()
+    this.lossyPublishes?.flush()
+    this.lossyPublishes = null
   }
 
   private handPublish(body: PublishBody): void {

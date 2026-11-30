@@ -378,6 +378,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return sends !== null && sends.replaces() ? sends.waitingBytes : 0
   }
 
+  /** Hands what its lossy streams hold, before they wait for another wire's carrier. */
+  protected flushLossy(): void {
+    this.lossySends?.flush()
+    this.lossySends = null
+  }
+
   /** Its lossy sends on the wire its page is attached on, paced by the wire's carrier. */
   private lossyStream(peer: IndexedPeer): LossyStream<LossySend> {
     this.lossySends ??= new LossyStream(this.lossyStreamHost(), peer.sender.carrier)
@@ -622,7 +628,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const live = this._phase !== 'ended'
     if (live) {
       this.stopPageWait()
+      // An upgrade attaches its new wire while the old one is open, whose disconnect then finds the channel moved.
+      const moved = this.peer !== null && this.peer.sender !== peer.sender
       this.peer = peer
+      if (moved) this.flushLossy()
       this.receiveCredit.attach(peer.sender.sendWait())
       if (state?.want) this.onPeerWant(state.want)
     }
