@@ -14,6 +14,7 @@ import {
   cutWire,
   canCutWire,
   getCleanupState,
+  resetCleanupState,
 } from '../../e2e-utils'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
 import { withNetworkConditions } from '../../../utils'
@@ -208,6 +209,7 @@ function testSlowLink(isDev: boolean) {
       await withPacedLink(
         { downBytesPerSecond: 10_000_000, upBytesPerSecond: 50_000, queueBytes: 64 * 1024 },
         async () => {
+          await resetCleanupState()
           await page.click('#channel-test-uplink-order')
           await autoRetry(
             async () =>
