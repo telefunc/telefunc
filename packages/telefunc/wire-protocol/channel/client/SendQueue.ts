@@ -200,7 +200,10 @@ class SendQueue {
   private *heldOf(ix: number): Generator<BufferedFrame> {
     const { handing } = this
     if (handing !== null) {
-      for (const { held } of handing.frames.slice(handing.next)) if (held?.channelIx === ix) yield held
+      for (let i = handing.next; i < handing.frames.length; i++) {
+        const { held } = handing.frames[i]!
+        if (held?.channelIx === ix) yield held
+      }
     }
     for (const entry of this.sendBuffer) if (entry.channelIx === ix) yield entry
   }
@@ -220,7 +223,7 @@ class SendQueue {
    *  channel whose next frame the transport doesn't take, or that the server awaits, is passed over for the rest of the
    *  call, as what it leaves only shrinks; the next call starts with the channels that sent nothing in this one, in
    *  their order. It stops once a frame it handed ended the wire (`onWireDisconnected`). */
-  sendWaiting(): void {
+  private sendWaiting(): void {
     const { turns, wiresLost } = this
     const count = turns.length
     if (count === 0) return
@@ -259,6 +262,7 @@ class SendQueue {
    *  of them ended the wire, the rest is `onWireDisconnected`'s; once one threw, the rest waits in its channels'
    *  lines. */
   sendReplayed(frames: ReleasedFrame[]): void {
+    if (frames.length === 0) return
     const { transport } = this.owner
     const { wiresLost } = this
     const handing = { frames, next: 0 }
@@ -387,7 +391,7 @@ class SendQueue {
     // A released record is no longer in the table: its turn names it.
     const at = this.turns.findIndex((turn) => turn.ix === ix)
     if (at !== -1) {
-      this.dropLine(this.turns[at]!, [])
+      this.dropLine(this.turns[at]!)
       this.turns.splice(at, 1)
     }
     this.owner.transport.dropQueued(ix)
@@ -483,7 +487,9 @@ class SendQueue {
     const { handing } = this
     if (handing === null) return
     this.handing = null
-    for (const { held } of handing.frames.slice(handing.next)) {
+    const { frames, next } = handing
+    for (let i = next; i < frames.length; i++) {
+      const { held } = frames[i]!
       if (held === undefined) continue
       const record = this.channels.get(held.channelIx)
       if (record !== undefined) this.waitForHeadroom(record, held)
@@ -498,11 +504,11 @@ class SendQueue {
     this.awaitedPrefix = 0
   }
 
-  /** Empties `record`'s line into `kept`, but for the frames its replay holds. */
-  private dropLine(record: ChannelRecord, kept: HeldFrame[]): void {
+  /** Empties `record`'s line, into `kept` if given, but for the frames its replay holds. */
+  private dropLine(record: ChannelRecord, kept?: HeldFrame[]): void {
     for (const entry of record.waiting ?? []) {
       this.waitingForHeadroomBytes -= entry.frame.byteLength
-      if (entry.seq !== undefined) kept.push(entry)
+      if (entry.seq !== undefined) kept?.push(entry)
     }
     record.waiting = null
   }

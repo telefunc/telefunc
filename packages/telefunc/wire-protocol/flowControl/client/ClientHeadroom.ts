@@ -104,12 +104,12 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
   }
 
   /** The headroom past what the sender handed the socket. */
-  headroom(): number {
+  private headroom(): number {
     return this.headroomPast(this.sender.transmittedBytes)
   }
 
   /** The headroom past everything given to the sender, waiting frames included: none once used up or data waits. */
-  headroomPastSent(): number {
+  private headroomPastSent(): number {
     return this.headroomPast(this.sender.sentBytes)
   }
 
