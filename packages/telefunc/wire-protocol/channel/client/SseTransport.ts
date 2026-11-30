@@ -827,11 +827,19 @@ class SseTransport implements UpgradeSource, LossyPath {
     if (this.outbox.length === 0 && !this.lossy.hasReady()) return
     this.postOutBytes = 0
     const now = performance.now()
+    const lastPostStartedAt = this.lastPostStartedAt
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
     this.takeLossy()
-    this.flushScheduler.cancel()
     const queued = this.takeOutboxHead()
+    if (queued.length === 0) {
+      // We restore the previous value because no POST goes: the lossy value `hasReady()` saw was replaced by a newer
+      // one the window refuses.
+      this.postOutBytes = null
+      this.lastPostStartedAt = lastPostStartedAt
+      return
+    }
+    this.flushScheduler.cancel()
     const head = this.foldHeading(queued)
     this.folded = null
     try {

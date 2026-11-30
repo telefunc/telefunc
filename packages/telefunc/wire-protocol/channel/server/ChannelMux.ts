@@ -168,7 +168,7 @@ type WireEntry = {
   closed: WireClose | null
   /** On a wire that takes no pieces, what its requests delivered, as its page counts it, for its RECEIPTs: the bytes of
    *  its frames, each with its length, when the last of them arrived, and when the newest RECEIPT_REQ did. */
-  took: { bytes: number; at: number; askAt: number }
+  took: { bytes: number; at: number }
 }
 
 function getChannelMux(): ChannelMux {
@@ -303,7 +303,7 @@ class ChannelMux implements UpgradeStagesOwner {
       request,
       holds: null,
       closed: null,
-      took: { bytes: 0, at: 0, askAt: 0 },
+      took: { bytes: 0, at: 0 },
     }
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
@@ -466,6 +466,11 @@ class ChannelMux implements UpgradeStagesOwner {
     if (tag === TAG.ANNOUNCE) return this.receiveAnnounce(entry, rawFrame)
     const now = performance.now()
     const { pieces } = entry.sender
+    // A receipt's ask of another length fails its wire before anything counts or answers it.
+    if (tag === TAG.RECEIPT_REQ && byteLength !== HEADER) {
+      this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
+      return Promise.resolve(null)
+    }
     if (arrival !== 'pieced') {
       if (pieces !== null) pieces.receiver.arrived(tag as number, byteLength, now, arrival)
       else this.tookFrame(entry, byteLength, now)
@@ -473,8 +478,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
     // A receipt's ask is answered as it arrives; neither waits on the recv chain, nor is charged to it.
     if (tag === TAG.RECEIPT_REQ) {
-      if (byteLength !== HEADER) this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
-      else if (pieces === null) this.answerAsk(entry, now)
+      if (pieces === null) this.answerAsk(entry, now)
       return Promise.resolve(null)
     }
     if (tag === TAG.RECEIPT) return this.receiveReceipt(entry, rawFrame, now)
@@ -670,7 +674,6 @@ class ChannelMux implements UpgradeStagesOwner {
    *  written as the stream takes it. */
   private answerAsk(entry: WireEntry, at: number): void {
     const { took } = entry
-    took.askAt = at
     entry.sender.send(
       encode.receipt({ took: took.bytes >>> 0, tookAtMs: ms32(took.at), askAtMs: ms32(at), sentAtMs: 0 }),
     )

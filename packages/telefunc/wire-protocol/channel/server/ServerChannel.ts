@@ -441,8 +441,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this._replayBuffer?.dropNewestPublishes(Number.POSITIVE_INFINITY)
   }
 
-  /** Sends a lossy send's `data` to `peer`, where a newer one may take its place while it waits on the wire. It counts
-   *  against the page's credit, and nothing waits on that. */
+  /** Commits a lossy send's `data` to `peer` at its seq: a newer one takes its place only before this, in the mailbox.
+   *  It counts against the page's credit, and nothing waits on that. */
   private handLossy(peer: IndexedPeer, data: EntryData): void {
     this.sendCredit.count(
       typeof data === 'string' ? peer.sendOwn(encode.text, data) : peer.sendOwn(encode.binary, data),

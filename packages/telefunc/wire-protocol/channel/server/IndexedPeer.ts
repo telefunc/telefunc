@@ -65,8 +65,8 @@ class IndexedPeer {
     this.sendBehindHead(this.replay.nextSeq(), body)
   }
 
-  /** Sends `data` by `encodeFrame` at the next seq as a publish of this channel's own, which a newer one may replace while
-   *  it waits on the wire. Returns the bytes the frame counts against flow control. */
+  /** Sends `data` by `encodeFrame` at the next seq as a publish of this channel's own. Returns the bytes the frame counts
+   *  against flow control. */
   sendOwn<T>(encodeFrame: SequencedEncoder<T>, data: T): number {
     const seq = this.replay.nextSeq()
     const frame = encodeFrame(this.index, data, seq)

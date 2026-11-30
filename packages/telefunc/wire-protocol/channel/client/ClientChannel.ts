@@ -551,16 +551,18 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     else sends.send(send)
   }
 
-  /** Sends a lossy publish of `frame`: where it takes the place of one waiting in its wire's mailbox, it shares that
-   *  one's acknowledgement. */
+  /** Sends a lossy publish of `frame`: where it takes the place of one waiting for a wire or in its wire's mailbox, it
+   *  shares that one's acknowledgement. */
   protected sendLossyPublish<T>(frame: Uint8Array<ArrayBuffer>): Promise<T> {
     const sends = this.lossyStreamOnWire()
-    const waiting = sends?.replaces() ? sends.held : null
+    let waiting = this.offlineLossy
+    if (sends !== null) waiting = sends.replaces() ? sends.held : null
     const shared = waiting?.ack ?? null
-    if (sends !== null && waiting !== null && shared !== null) {
+    if (waiting !== null && shared !== null) {
       // The one waiting goes without its acknowledgement, which the new one takes.
       waiting.ack = null
-      sends.send({ frame, ack: shared })
+      if (sends === null) this.offlineLossy = { frame, ack: shared }
+      else sends.send({ frame, ack: shared })
       return shared.promise
     }
     const ack = createDeferred<T>()
