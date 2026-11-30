@@ -17,8 +17,8 @@ const HELD_PUBLISH_OVERHEAD_BYTES = 200
 const HELD_SEND_OVERHEAD_BYTES = 512
 
 /** What an account's holder does for the ledger. `shed` frees what no wire has, down to `toBytes`, and its own object
- *  ends it where its page would miss a message it may not, or at 0. A lossy subscriber's holder only waits on its newest,
- *  so above 0 it frees nothing. One without `shed` refuses instead. `newestUnhanded` is its newest publish where no wire
+ *  ends it where its page would miss a message it may not, or at 0. A lossy subscriber's holder, above 0, drops the
+ *  publishes waiting for its wire but the newest. One without `shed` refuses instead. `newestUnhanded` is its newest publish where no wire
  *  has it yet. */
 type MemoryHolder = {
   shed?(toBytes: number, owner?: string): void

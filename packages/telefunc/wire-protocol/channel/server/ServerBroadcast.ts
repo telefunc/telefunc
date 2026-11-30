@@ -315,10 +315,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     }
     const peer = state.status === 'disconnected' ? state.replayPeer : this.peer
     assert(peer)
-    if (this.lossy && state.status === 'attached') return this.lossyPublishing(peer).send(body)
-    // With no wire, a lossy publish goes as the replay's newest, in place of those no wire took.
-    if (this.lossy) this.dropUnhanded()
-    peer.sendPublish(body)
+    if (this.lossy && state.status === 'attached') this.lossyPublishing(peer).send(body)
+    else {
+      // With no wire, a lossy publish goes as the replay's newest, in place of those no wire took.
+      if (this.lossy) this.dropUnhanded()
+      peer.sendPublish(body)
+    }
     const most = channelMemory.maxChannelMemory()
     if (this._memory.heldBytes > most) this.shed(most, this.owner)
   }
@@ -389,6 +391,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Drops all but the newest publish waiting for the wire. */
   private keepOnlyNewest(): void {
+    this.lossyPublishes?.fellBehind()
     if (this.peer) this.peer.dropUnhandedButNewest()
     else this._replayBuffer?.dropBeforeNewestPublish(this.unhanded())
   }
@@ -427,7 +430,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   shed(toBytes: number, owner?: string): void {
     const replay = this._replayBuffer
     const state = this.publishes
-    if (!replay || state.status === 'ended' || (this.lossy && toBytes > 0)) return
+    if (!replay || state.status === 'ended') return
+    if (this.lossy && toBytes > 0) return this.lossyPublishes?.fellBehind()
     if (toBytes === 0) this.lossyPublishes?.dispose()
     const queued = state.status === 'first-attach' || state.status === 'abort-owed' ? state.queued : undefined
     const canDropQueued = (queued?.length ?? 0) > (toBytes === 0 ? 0 : 1) && this._memory.heldBytes > toBytes
