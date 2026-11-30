@@ -337,7 +337,10 @@ class FrameDemuxer {
     }
     // No consumer waiting — buffer it
     let pending = this.pending.get(index)
-    if (!pending) this.pending.set(index, (pending = { frames: new Fifo(), bytes: 0 }))
+    if (!pending) {
+      pending = { frames: new Fifo(), bytes: 0 }
+      this.pending.set(index, pending)
+    }
     pending.frames.push(payload)
     pending.bytes += payload.byteLength
     // Per-index backpressure: stop reading when this index's buffer exceeds 1 MB.
