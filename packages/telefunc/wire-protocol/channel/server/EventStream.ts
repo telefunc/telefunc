@@ -8,7 +8,7 @@ import { WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
 import { encode, ms32, stampReceiptSent } from '../../wire/frame.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
-import { HEADER, readTag, readU16, writeHeader } from '../../wire/header.js'
+import { HEADER, readU16, writeHeader } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../../wire/tags.js'
 import {
   countWaitingPublishes,
@@ -307,7 +307,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
     } while (this.takes && current.offset < frame.byteLength)
     if (current.offset < frame.byteLength) return
     this.current = null
-    if (isPublishBody(readTag(frame))) this.headStarted = null
+    if (this.headStarted !== null && frame !== this.headStarted) this.headStarted = null
     for (let passing = this.passing.shift(); passing !== undefined; passing = this.passing.shift()) {
       this.waitingBytes -= passing.byteLength
       this.pushEvent(passing, 0, passing.byteLength)
