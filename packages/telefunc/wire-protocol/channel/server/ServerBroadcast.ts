@@ -366,6 +366,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   /** Drops publishes the wire has yet to accept. An ended channel keeps its replay. */
   protected override dropUnhanded(): void {
     if (this._phase === 'ended') return
+    this.lossyPublishes?.letWaitingGo()
     this.dropBeforeAttach()
     if (this.peer) this.peer.dropUnhanded()
     else this._replayBuffer?.dropNewestPublishes(this.unhanded())
@@ -377,7 +378,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (holder.owner !== this.owner) return
     const subscribed = wantsBody(holder.pageWant, body)
     if (holder.takesPublish(subscribed)) {
-      holder.lossyPublishes?.letWaitingGo()
       holder.dropUnhanded()
     } else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
   }
