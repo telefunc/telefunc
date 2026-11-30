@@ -443,12 +443,17 @@ class SendQueue {
     return !record.awaited && (this.owner.sendsOpen || this.owner.takesLive(record))
   }
 
+  /** What may go now from the buffer: everything `isRunnable` when the wire accepts sends, else nothing. */
+  drainRunnable(): ReleasedFrame[] {
+    return this.owner.sendsOpen || this.owner.liveWire ? this.drain(this.isRunnable) : []
+  }
+
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once
    *  headroom returns. */
   sendRunnable(): void {
     if (!this.owner.sendsOpen && !this.owner.liveWire) return
     this.sendWaiting()
-    this.sendReplayed(this.drain(this.isRunnable))
+    this.sendReplayed(this.drainRunnable())
   }
 
   private waitForHeadroom(record: ChannelRecord, entry: HeldFrame): void {

@@ -298,6 +298,28 @@ test(
   },
 )
 
+// A and B open together. The first RECONCILE carries B/1 (large) and leaves B/2 waiting (the POST is full). The
+// RECONCILED attaches A, B awaited. The ATTACH_RESULT says lastSeq 0 (server lost B/1): the replay fills the first
+// batch POST, whose `fetch` the app sends B/3 from. B/2 must arrive before B/3.
+test(
+  "a buffered frame goes behind the replay and ahead of a send from inside the page's fetch on ATTACH_RESULT",
+  { timeout: 20_000 },
+  async () => {
+    const inFetch = wrapFetch()
+    open()
+    const b = open()
+    void b.send(message(70 * 1024))
+    void b.send(message(128))
+    await within(3000, 'open', () => stream !== null)
+    const before = seqsOf(1).length
+    inFetch.run = () => void b.send(message(64))
+    reconciled([0])
+    push(encode.attachResult(1, 0))
+    await within(5000, "B's three replayed frames", () => seqsOf(1).length - before >= 3)
+    expect(seqsOf(1).slice(before)).toEqual([1, 2, 3])
+  },
+)
+
 // B registers on A's live wire and aborts at once, so A's next frame waits behind B's ABORT for B's RECONCILE, whose
 // POST the page's `fetch` sends at once; the app sends on A from inside that `fetch`.
 test(

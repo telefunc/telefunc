@@ -350,10 +350,13 @@ class AttachExchange {
     const opened = record.state.tag === 'pending'
     if (opened) this.channels.open(record)
     else if (record.state.tag === 'closed') this.channels.serverHas(record, record.state, lastSeq)
-    // As `applyReconciled` does: its replay, then what it queued, in order with what other channels queued meanwhile.
+    // As `applyReconciled` does: its replay, then what it queued, handed together so a synchronous send from inside
+    // the page's `fetch` joins behind both.
     const { transport, wire } = this.owner
     this.sendQueue.beforeReplay([record])
-    this.sendQueue.sendReplayed(this.replayTo(record, lastSeq).map(({ frame }) => frame))
+    const replays = this.replayTo(record, lastSeq).map(({ frame }) => frame)
+    const queued = this.sendQueue.drainRunnable()
+    this.sendQueue.sendReplayed([...replays, ...queued])
     this.sendQueue.sendRunnable()
     // A wire lost while these go opens the channel on the next one.
     if (this.owner.wire !== wire) return true
