@@ -451,6 +451,9 @@ class ChannelMux implements UpgradeStagesOwner {
       entry.sender.pieces?.receiver.arrived(tag as number, byteLength, now, arrival)
       state.deliveries.note(now, byteLength)
     }
+    // A receipt's ask was answered as it arrived; neither waits on the recv chain, nor is charged to it.
+    if (tag === TAG.RECEIPT_REQ) return Promise.resolve(null)
+    if (tag === TAG.RECEIPT) return this.receiveReceipt(entry, rawFrame, now)
     state.recvBacklog.bytes += byteLength
     state.recvBacklog.frames++
     // Read now, as the frame arrives: it is handled only after the frames before it, when later ones may have arrived.
@@ -631,6 +634,16 @@ class ChannelMux implements UpgradeStagesOwner {
     if (!awaited) return false
     entry.state.awaited.refuse(awaited, cause)
     return true
+  }
+
+  /** Takes a RECEIPT for the wire's lossy sends; one for bytes never sent ends the session. */
+  private receiveReceipt(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, at: number): Promise<null> {
+    const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
+    const headroom = entry.sender.pieces?.headroom
+    if (frame.tag !== TAG.RECEIPT || headroom === undefined || !headroom.receipt(frame, at)) {
+      this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
+    }
+    return Promise.resolve(null)
   }
 
   /** Returns a RECONCILE's or barrier's `ReconcileOutcome` for the caller to send. Before a RECONCILE, a channel frame

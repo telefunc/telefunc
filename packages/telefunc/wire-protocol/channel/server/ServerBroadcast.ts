@@ -39,6 +39,8 @@ import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
 import { LossyDelivery } from './LossyDelivery.js'
+import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
+import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
@@ -92,7 +94,10 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
   readonly lossy: boolean
-  private readonly lossyPublishes: LossyDelivery<PublishBody> | null
+  /** Its lossy publishes, paced by the carrier of the wire its page is attached on where it has one. */
+  private lossyPublishes: LossyDelivery<PublishBody> | LossyStream<PublishBody> | null = null
+  /** The carrier `lossyPublishes` is paced by. */
+  private lossyCarrier: LossyCarrier | null = null
 
   constructor(opts: BroadcastChannelOptions) {
     super()
@@ -100,23 +105,53 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     assertUsage(typeof lossy === 'boolean', "`new BroadcastChannel()`'s `lossy` should be a boolean")
     this.key = key
     this.lossy = lossy
-    this.lossyPublishes = lossy
-      ? new LossyDelivery({
-          peer: () => this.peer,
-          replay: () => this._replayBuffer,
-          hand: (body) => {
-            const peer = this.publishes.status === 'disconnected' ? this.publishes.replayPeer : this.peer
-            assert(peer)
-            peer.sendPublish(body)
-          },
-          hold: (body) => this._memory.hold(body),
-          letGo: (body) => this._memory.letGo(body),
-          dropReplaceable: () => this.dropUnhanded(),
-          // A broadcast's publishes count against no credit.
-          outOfCredit: () => false,
-          bytes: (body) => body.frame.byteLength,
-        })
-      : null
+  }
+
+  /** Its lossy publishes on the wire they go on now: a wire with a carrier paces them, and what waited for the wire
+   *  before goes first. */
+  private lossyPublishing(): LossyDelivery<PublishBody> | LossyStream<PublishBody> {
+    const carrier = this.publishes.status === 'attached' ? (this.peer?.sender.carrier ?? null) : null
+    const sends = this.lossyPublishes
+    if (sends !== null && carrier === this.lossyCarrier) return sends
+    sends?.flush()
+    this.lossyCarrier = carrier
+    this.lossyPublishes = carrier ? new LossyStream(this.publishStreamHost(), carrier) : this.lossyHosted()
+    return this.lossyPublishes
+  }
+
+  private handPublish(body: PublishBody): void {
+    const peer = this.publishes.status === 'disconnected' ? this.publishes.replayPeer : this.peer
+    assert(peer)
+    peer.sendPublish(body)
+  }
+
+  private lossyHosted(): LossyDelivery<PublishBody> {
+    return new LossyDelivery({
+      peer: () => this.peer,
+      replay: () => this._replayBuffer,
+      hand: (body) => this.handPublish(body),
+      hold: (body) => this._memory.hold(body),
+      letGo: (body) => this._memory.letGo(body),
+      dropReplaceable: () => this.dropUnhanded(),
+      // A broadcast's publishes count against no credit.
+      outOfCredit: () => false,
+      bytes: (body) => body.frame.byteLength,
+    })
+  }
+
+  private publishStreamHost(): LossyStreamHost<PublishBody> {
+    const channel = this
+    return {
+      hand: (body) => this.handPublish(body),
+      hold: (body) => this._memory.hold(body),
+      letGo: (body) => this._memory.letGo(body),
+      bytes: (body) => body.frame.byteLength,
+      outOfCredit: () => false,
+      waitsOnWire: () => this.peer === null || this.peer.sender.channelWaits(this.peer.index),
+      get lane() {
+        return channel.peer?.index ?? 0
+      },
+    }
   }
 
   /** Calls waiting for the page's subscriptions or for the broadcast to end. */
@@ -293,7 +328,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     }
     const peer = state.status === 'disconnected' ? state.replayPeer : this.peer
     assert(peer)
-    if (this.lossyPublishes) return this.lossyPublishes.send(body)
+    if (this.lossy) return this.lossyPublishing().send(body)
     peer.sendPublish(body)
     const most = channelMemory.maxChannelMemory()
     if (this._memory.heldBytes > most) this.shed(most, this.owner)
@@ -354,10 +389,10 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Drops a superseded lossy publish on the same key and server object before admitting its successor. */
   private readonly replaceIn = (holder: unknown, body: PublishBody): void => {
-    if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossyPublishes || holder.key !== this.key) return
+    if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossy || holder.key !== this.key) return
     if (holder.owner !== this.owner) return
     const subscribed = wantsBody(holder.pageWant, body)
-    if (holder.takesPublish(subscribed)) holder.lossyPublishes.letWaitingGo()
+    if (holder.takesPublish(subscribed)) holder.lossyPublishes?.letWaitingGo()
     else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
   }
 

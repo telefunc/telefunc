@@ -10,7 +10,8 @@ import { channelMemory } from '../../channel/server/channelMemory.js'
 import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
 import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
-import { encode, type PiecesAck } from '../../wire/frame.js'
+import { encode, type PiecesAck, type Receipt } from '../../wire/frame.js'
+import { LossyCarrier, type LossyPath } from '../LossyCarrier.js'
 import {
   countWaitingPublishes,
   droppingFrom,
@@ -25,9 +26,11 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 const WIRE_ASK_AFTER_MS = WIRE_PIECES_ACK_GAP_MS / 5
 
 /** The path to the page holds what `headroom` allows; the rest waits in its sender. */
-class ServerHeadroom implements PieceSenderOwner, WireQueue {
+class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
   /** Sends every frame the WebSocket carries. */
   readonly sender: PieceSender
+  /** Paces the wire's lossy sends to what its page takes. */
+  readonly carrier: LossyCarrier = new LossyCarrier(this)
   private readonly socket: PieceSocket
   /** The rate the page takes data at, as acknowledgements measure it. */
   private readonly drain = new DrainRate()
@@ -68,6 +71,36 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
       lanes: true,
       owner: this,
     })
+  }
+
+  /** `LossyPath` */
+  get transmittedBytes(): number {
+    return this.sender.transmittedBytes
+  }
+
+  /** `LossyPath` */
+  get reservedBytes(): number {
+    return this.sender.ungivenBytes + this.sender.waitingBytes
+  }
+
+  /** `LossyPath` */
+  get confirmedBytes(): number {
+    return this.sender.confirmedBytes
+  }
+
+  /** `LossyPath` */
+  ask(lane: number | null): void {
+    this.sender.ask(encode.receiptReq(), lane)
+  }
+
+  /** `PieceSenderOwner` */
+  askHanded(): void {
+    this.carrier.askHanded(performance.now())
+  }
+
+  /** Takes a RECEIPT that arrived at `at`; false where it says the page took more than was sent. */
+  receipt(receipt: Receipt, at: number): boolean {
+    return this.carrier.receipt(receipt, at)
   }
 
   /** Sends `frame`, sent at `at`, through the sender. */
@@ -287,6 +320,7 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
     if (this.paceTimer !== null) clearTimeout(this.paceTimer)
     this.paceTimer = null
     this.sender.close()
+    this.carrier.close()
     this.releaseCopies(Number.POSITIVE_INFINITY)
     while (this.appLimited.length > 0) this.appLimited.shift()
     this.lastAppLimited = null
@@ -301,6 +335,8 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
       this.release = 'none'
     }
     this.pace()
+    // A lossy value can wait for its channel's frames to leave even with nothing else waiting.
+    this.carrier.turn()
   }
 
   /** While data waits, looks again for copy room, or once the rate drained what the path holds past its window. */

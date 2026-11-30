@@ -61,6 +61,7 @@ import {
 } from './ServerChannelBuffer.js'
 import { ServerReplay } from './ServerReplay.js'
 import { LossyDelivery, type LossyHost } from './LossyDelivery.js'
+import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
 import { getChannelConfig, reconnectWindow } from '../../../node/server/serverConfig.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
@@ -171,7 +172,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its page attaches lacking an end its replay had no room to keep. */
   private endLost = false
   /** Its lossy sends while its page is attached, from the first one on. */
-  private lossySends: LossyDelivery<LossySend> | null = null
+  private lossySends: LossyDelivery<LossySend> | LossyStream<LossySend> | null = null
   /** Its send that waits for room on the ledger, how its promise settles if the channel ends first, and the newest lossy
    *  send made since, which goes right after it. */
   private roomWait: WaitingSend | null = null
@@ -376,11 +377,40 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
     const sends = this.lossyDelivery()
     if (!sends.replaces()) return 0
+    // A stream's values leave its mailbox committed: only those still in it can be replaced.
+    if (sends instanceof LossyStream) return sends.waitingBytes
     return sends.waitingBytes + this.peer.replaceableHeld()
   }
 
-  private lossyDelivery(): LossyDelivery<LossySend> {
-    return (this.lossySends ??= new LossyDelivery(this.lossyHost()))
+  /** Its lossy sends on the wire its page is attached on: paced by the wire's carrier where it has one. */
+  private lossyDelivery(): LossyDelivery<LossySend> | LossyStream<LossySend> {
+    if (this.lossySends !== null) return this.lossySends
+    const carrier = this.peer?.sender.carrier
+    this.lossySends = carrier ? new LossyStream(this.lossyStreamHost(), carrier) : new LossyDelivery(this.lossyHost())
+    return this.lossySends
+  }
+
+  /** Commits its lossy sends as its wire's carrier grants them; until then they wait in the stream's mailbox. */
+  private lossyStreamHost(): LossyStreamHost<LossySend> {
+    const channel = this
+    return {
+      hand: ({ data }) => {
+        assert(this.peer)
+        this.handLossy(this.peer, data)
+      },
+      hold: (send) => {
+        // The caller may write into its bytes once `sendBinary` returned.
+        if (typeof send.data !== 'string') send.data = new Uint8Array(send.data)
+        this._holdOffline(send.held)
+      },
+      letGo: ({ held }) => this._letGoOffline(held),
+      bytes: ({ held }) => held,
+      outOfCredit: () => this.sendCredit.isOutOfCredit(),
+      waitsOnWire: () => this.peer === null || this.peer.sender.channelWaits(this.peer.index),
+      get lane() {
+        return channel.peer?.index ?? 0
+      },
+    }
   }
 
   /** Tracks lossy sends waiting for the current wire and flushes the newest before detaching. */
@@ -895,6 +925,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this._phase === 'ended' || this.peer?.sender !== peer.sender) return
     // Flush into the replay buffer before detaching so the next wire can send the value.
     this.lossySends?.flush()
+    // The next wire may pace them otherwise.
+    this.lossySends = null
     this.peer = null
     this.receiveCredit.detach()
     if (this.endUnconfirmed(reconnectTimeout)) return

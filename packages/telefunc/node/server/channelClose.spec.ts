@@ -33,6 +33,8 @@ function createPeer(frames: Uint8Array[]) {
       bufferedAmount: () => 0,
       behindAfter: () => 700,
       deliveredBefore: () => 0,
+      carrier: null,
+      channelWaits: () => false,
       sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
       waitingPublishes: () => 0,
       dropUngiven: () => 0,

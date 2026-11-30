@@ -27,6 +27,7 @@ import { SocketWait, type SocketWaitOwner } from '../../flowControl/server/Socke
 import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
 import { ServerPieceReceiver } from '../../flowControl/server/ServerPieceReceiver.js'
 import type { PieceReceiverOwner, PieceSocket } from '../../flowControl/pieces.js'
+import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import { MemoryAccount } from './channelMemory.js'
 
 type WireSenderOptions = {
@@ -115,6 +116,14 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
 
   get pieces(): WirePieces | null {
     return this.mode.kind === 'pieced' ? this.mode : null
+  }
+
+  get carrier(): LossyCarrier | null {
+    return this.pieces?.headroom.carrier ?? null
+  }
+
+  channelWaits(ix: number): boolean {
+    return this.owed || this.pieces?.headroom.sender.waitsIn(ix) === true
   }
 
   private get queue(): WireQueue {

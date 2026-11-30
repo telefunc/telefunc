@@ -89,7 +89,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 5
+export const WIRE_VERSION = 6
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -222,6 +222,12 @@ export const WIRE_SEND_AHEAD_ROUND_TRIPS = 4
 export const WIRE_QUEUE_DELAY_MS = 300
 /** What a lossy sender allows past its wire's own wait and its least round trip: their variation, a confirmation's wait. */
 export const LOSSY_CONFIRM_SLACK_MS = 300
+/** How much a lossy carrier's window exceeds its measured bandwidth-delay product: the room that lets its rate grow. */
+export const LOSSY_WINDOW_GAIN = 1.25
+/** How long a lossy carrier's least round trip and least return time stay valid. */
+export const LOSSY_RTT_WINDOW_MS = 10_000
+/** How long a lossy carrier waits for its first receipt before it counts its page as stalled. */
+export const LOSSY_STALL_UNMEASURED_MS = 2_000
 /** The most a broadcast's `messages()` loop holds behind, and a Cloudflare bucket for a Durable Object starting up:
  *  publishes can't be awaited. */
 export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024

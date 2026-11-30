@@ -8,6 +8,7 @@ import type { ServerReplay } from './ServerReplay.js'
 import type { SendWait } from '../../flowControl/SendWaits.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import type { WireQueue } from '../../flowControl/server/waitingPublishes.js'
+import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 
 interface PeerSender extends WireQueue {
   /** How long a lossy page on the wire may leave a publish unconfirmed before it counts as behind, where a confirmation
@@ -24,6 +25,10 @@ interface PeerSender extends WireQueue {
   sendWait(): SendWait
   /** The bytes the wire delivered in the `ms` before the frame it's handling arrived. */
   deliveredBefore(ms: number): number
+  /** What paces the wire's lossy sends, on a wire that takes pieces. */
+  readonly carrier: LossyCarrier | null
+  /** Whether a frame of channel `ix` waits on the wire: for its RECONCILED, or for headroom. */
+  channelWaits(ix: number): boolean
 }
 
 type IndexedPeerOptions = {

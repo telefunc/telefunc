@@ -78,6 +78,8 @@ interface PieceSenderOwner {
   /** The most copies the socket may hold once the receiver took all it was handed: a frame that copies past it goes in
    *  pieces, as one past the window does. */
   copyAllowance?(): number
+  /** A RECEIPT_REQ went to the socket, in the message just handed. */
+  askHanded?(): void
 }
 
 /** The socket a piece sender hands its messages to: a page's `WebSocket`, a server wire's `TransportSocket`. */
@@ -251,6 +253,18 @@ class PieceSender {
   dropUngiven(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
     this.messages.remove(drops)
     this.dropWaiting(drops)
+  }
+
+  /** Whether a frame waits in lane `lane`: the rest of one in pieces, or one queued for headroom. */
+  waitsIn(lane: number): boolean {
+    return this.lanes.has(lane)
+  }
+
+  /** Sends `ask`, a RECEIPT_REQ, behind every frame lane `lane` has waiting, so that it follows their last byte; with
+   *  none waiting there, or with `lane` null, as any control frame goes. */
+  ask(ask: Uint8Array<ArrayBuffer>, lane: number | null): void {
+    if (lane !== null && this.lanes.has(lane)) return this.enqueue(lane, ask)
+    this.send(ask, this.headroom)
   }
 
   /** Whether the rest of a data frame waits for headroom. */
@@ -618,6 +632,7 @@ class PieceSender {
   private readonly gave = (bytes: number, tag: number | undefined, length: number): void => {
     if (length > 0) this.countHanded(length, false)
     this.countHanded(bytes, tag !== undefined && isSequencedTag(tag), this.copiesOnSend)
+    if (tag === TAG.RECEIPT_REQ) this.owner.askHanded?.()
   }
 
   /** Before a message that gathers nothing: the frames sent before it go ahead, and those only carried ride on it,
@@ -778,7 +793,9 @@ class PieceSender {
     if (offset === 0 && bytes <= announcedNext(this.lastAnnounced, this.namedFloor)) {
       this.countHanded(bytes, data, this.copiesOnSend)
       if (acknowledges(bytes)) this.track(bytes, now, false)
-      return this.sendAnnouncedMessage(frame, bytes, this.transmittedBytes, now)
+      this.sendAnnouncedMessage(frame, bytes, this.transmittedBytes, now)
+      if (frame[0] === TAG.RECEIPT_REQ) this.owner.askHanded?.()
+      return
     }
     const sizes: number[] = []
     for (let left = bytes - offset, last = this.lastAnnounced; left > 0; left -= last) {
@@ -1188,6 +1205,14 @@ abstract class PieceReceiver implements AckScheduleOwner {
     const announced = arrival === 'alone' && this.paced(bytes, at)
     this.tookFrame({ bytes, data: isSequencedTag(tag), announced, at })
     if (tag === TAG.PIECES_ACK_REQ) this.acknowledge()
+    if (tag === TAG.RECEIPT_REQ) this.answerAsk(at)
+  }
+
+  /** Answers a RECEIPT_REQ that arrived at `at`, the last of what it took, at once and alone. */
+  private answerAsk(at: number): void {
+    const ms = Math.floor(at) >>> 0
+    const sentAtMs = Math.floor(performance.now()) >>> 0
+    this.owner.sendAck(encode.receipt({ took: this.took >>> 0, tookAtMs: ms, askAtMs: ms, sentAtMs }))
   }
 
   /** Takes an ANNOUNCE that arrived at `at`: one of 0 bytes opens an announcement; one naming its bytes closes it. */

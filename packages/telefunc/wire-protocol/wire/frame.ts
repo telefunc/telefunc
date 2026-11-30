@@ -27,6 +27,7 @@ export type {
   PingEntry,
   PongEntry,
   PiecesAck,
+  Receipt,
   BdpPingAck,
   SequencedEncoder,
 }
@@ -140,6 +141,10 @@ type SequencedFrame =
 
 type PiecesAck = { bytes: number; heldMs: number; spanUs: number }
 
+/** What a receiver took, `took` its low 32 bits, and its clock's low 32 bits in ms: when it took the last of it, when
+ *  the ask arrived, and when it wrote this. */
+type Receipt = { took: number; tookAtMs: number; askAtMs: number; sentAtMs: number }
+
 /** `backlog` in bytes, `Infinity` where credit didn't run out; `pathRtt` in ms, `Infinity` where none was measured. */
 type BdpPingAck = { probe: number; backlog: number; pathRtt: number }
 
@@ -154,6 +159,8 @@ type WireCtrlFrame =
   | { tag: typeof TAG.STREAM_REQUEST_OPEN_ACK }
   | { tag: typeof TAG.RECONCILE_TAKEN }
   | { tag: typeof TAG.PIECES_ACK_REQ }
+  | { tag: typeof TAG.RECEIPT_REQ }
+  | ({ tag: typeof TAG.RECEIPT } & Receipt)
   | { tag: typeof TAG.PREPARE; payload: PreparePayload }
   | { tag: typeof TAG.READY; payload: ReadyPayload }
   | { tag: typeof TAG.PIECE; total: number; piece: Uint8Array }
@@ -285,6 +292,16 @@ const encode = {
   streamRequestOpenAck: () => encodeBareFrame(TAG.STREAM_REQUEST_OPEN_ACK),
   reconcileTaken: () => encodeBareFrame(TAG.RECONCILE_TAKEN),
   piecesAckReq: () => encodeBareFrame(TAG.PIECES_ACK_REQ),
+  receiptReq: () => encodeBareFrame(TAG.RECEIPT_REQ),
+  receipt({ took, tookAtMs, askAtMs, sentAtMs }: Receipt): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + 16)
+    writeHeader(frame, TAG.RECEIPT, 0, 0)
+    writeU32(frame, HEADER, took)
+    writeU32(frame, HEADER + 4, tookAtMs)
+    writeU32(frame, HEADER + 8, askAtMs)
+    writeU32(frame, HEADER + 12, sentAtMs)
+    return frame
+  },
   prepare: (payload: PreparePayload) => encodeJsonFrame(TAG.PREPARE, payload),
   ready: (payload: ReadyPayload) => encodeJsonFrame(TAG.READY, payload),
   piece(total: number, piece: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -420,6 +437,8 @@ const FIXED_BYTES: Partial<Record<number, number>> = {
   [TAG.STREAM_REQUEST_OPEN_ACK]: HEADER,
   [TAG.RECONCILE_TAKEN]: HEADER,
   [TAG.PIECES_ACK_REQ]: HEADER,
+  [TAG.RECEIPT_REQ]: HEADER,
+  [TAG.RECEIPT]: HEADER + 16,
   [TAG.PIECES_ACK]: HEADER + 12,
   [TAG.ANNOUNCE]: HEADER + 4,
   [TAG.CLOSE]: HEADER + 4,
@@ -586,6 +605,17 @@ function decode(frame: Uint8Array): DecodedFrame {
       return { tag: TAG.RECONCILE_TAKEN }
     case TAG.PIECES_ACK_REQ:
       return { tag: TAG.PIECES_ACK_REQ }
+    case TAG.RECEIPT_REQ:
+      return { tag: TAG.RECEIPT_REQ }
+    case TAG.RECEIPT:
+      assertProtocol(payload.length >= 16, 'RECEIPT payload too short')
+      return {
+        tag: TAG.RECEIPT,
+        took: readU32(payload, 0),
+        tookAtMs: readU32(payload, 4),
+        askAtMs: readU32(payload, 8),
+        sentAtMs: readU32(payload, 12),
+      }
     case TAG.PREPARE:
       return { tag: TAG.PREPARE, payload: parsePreparePayload(parseJsonPayload(payload)) }
     case TAG.READY:
@@ -673,6 +703,8 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
   TAG.PING,
   TAG.PIECE,
   TAG.PIECES_ACK,
+  TAG.RECEIPT_REQ,
+  TAG.RECEIPT,
   TAG.ANNOUNCE,
   TAG.RECONCILE,
   TAG.BARRIER,

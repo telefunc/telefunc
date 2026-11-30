@@ -19,7 +19,7 @@ import { assert } from '../../utils/assert.js'
 //   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH and a WebSocket's PING, PONG and ANNOUNCE)
 //   0x10–0x2f  data plane (carries seq, payload varies)
 //   0x30–      per-channel control (carries ix; seq 0 except on the four closing frames), and past the full wire-level
-//              range, PIECES_ACK_REQ (no ix)
+//              range, PIECES_ACK_REQ, RECEIPT_REQ and RECEIPT (no ix)
 
 const DATA_TAG_MIN = 0x10
 
@@ -114,6 +114,11 @@ const TAG = {
   ATTACH_RESULT: 0x3b as const,
   /** Server → client: say at once, in a PIECES_ACK, what you took. No ix: wire-level, past its full range. */
   PIECES_ACK_REQ: 0x3c as const,
+  /** Asks the receiver to say at once, in a RECEIPT, what it took: sent behind a lossy unit's last byte. No ix. */
+  RECEIPT_REQ: 0x3d as const,
+  /** What a receiver took, and when, on its own clock: the answer to a RECEIPT_REQ, which paces lossy sends. Payload:
+   *  u32 took, u32 tookAtMs, u32 askAtMs, u32 sentAtMs. No ix. */
+  RECEIPT: 0x3e as const,
 }
 
 /** Why a channel ended, as its ERROR frame or a refusal carries it. */
@@ -133,12 +138,17 @@ const WIRE_ERROR_CODE = {
 
 type WireErrorCode = (typeof WIRE_ERROR_CODE)[keyof typeof WIRE_ERROR_CODE]
 
+/** The wire's control frames past the full wire-level range. */
+function isPastRangeWireTag(tag: number): boolean {
+  return tag === TAG.PIECES_ACK_REQ || tag === TAG.RECEIPT_REQ || tag === TAG.RECEIPT
+}
+
 function isWireCtrlTag(tag: number): boolean {
-  return (tag > 0 && tag < DATA_TAG_MIN) || tag === TAG.PIECES_ACK_REQ
+  return (tag > 0 && tag < DATA_TAG_MIN) || isPastRangeWireTag(tag)
 }
 
 function isChannelCtrlTag(tag: number): boolean {
-  return tag >= CHANNEL_CTRL_TAG_MIN && tag !== TAG.PIECES_ACK_REQ
+  return tag >= CHANNEL_CTRL_TAG_MIN && !isPastRangeWireTag(tag)
 }
 
 /** `tag` may be read straight off a frame: an empty one has none, and isn't sequenced. */

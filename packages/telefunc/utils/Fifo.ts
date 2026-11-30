@@ -34,6 +34,21 @@ class Fifo<T> {
     this.head = 0
   }
 
+  /** The newest item. */
+  get last(): T | undefined {
+    return this.length > 0 ? this.items[this.items.length - 1] : undefined
+  }
+
+  /** Removes the newest item. */
+  pop(): T | undefined {
+    return this.length > 0 ? this.items.pop() : undefined
+  }
+
+  clear(): void {
+    this.items = []
+    this.head = 0
+  }
+
   shift(): T | undefined {
     if (this.head === this.items.length) return undefined
     const item = this.items[this.head] as T

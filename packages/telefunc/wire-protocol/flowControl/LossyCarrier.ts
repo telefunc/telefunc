@@ -1,0 +1,290 @@
+export { LossyCarrier }
+export type { LossyPath }
+
+import { LOSSY_RTT_WINDOW_MS, LOSSY_WINDOW_GAIN, WIRE_PIECES_ACK_GAP_MS } from '../constants.js'
+import { HEADER } from '../wire/header.js'
+import type { Receipt } from '../wire/frame.js'
+import type { LossyStream } from '../channel/LossyStream.js'
+import { LinkClock } from './LinkClock.js'
+import { Fifo } from '../../utils/Fifo.js'
+import { unrefTimer } from '../../utils/unrefTimer.js'
+
+/** What a grant may add to its message past its own bytes: the LENGTH the frame before it gains, its own LENGTH once
+ *  its ask follows it, and the ask. */
+const GRANT_FRAMING_BYTES = 3 * HEADER
+
+/** The sender of one direction of a wire, as its lossy carrier reads and asks it. */
+interface LossyPath {
+  /** Every byte handed to the socket. */
+  readonly transmittedBytes: number
+  /** The bytes sent and not yet handed: gathered, waiting for headroom, or the rest of a frame in pieces. */
+  readonly reservedBytes: number
+  /** The bytes the receiver confirmed by the reliable sender's own acknowledgements. */
+  readonly confirmedBytes: number
+  /** Sends a RECEIPT_REQ behind every frame lane `lane` has waiting, or with `null`, ahead of what waits. */
+  ask(lane: number | null): void
+}
+
+/** Paces one direction of a wire's lossy sends to what its receiver takes, as `RECEIPT`s report it. The streams with a
+ *  value to send take turns, and a value goes only while what is handed past the receiver's frontier, and what is
+ *  committed but not yet handed, stays within the bandwidth-delay product with its gain (`LinkClock.cap`). The rest
+ *  waits in each stream's mailbox, where a newer value can take its place.
+ *
+ *  An ask follows each granted value's last byte, at most one every `WIRE_PIECES_ACK_GAP_MS`: one the throttle holds back
+ *  goes at its end. So while values go, receipts come at least that often, as the window's `ackGap` term counts on, and a
+ *  pause in the grants doesn't come back as a pause in the receipts a round trip later. While a probe's ask is
+ *  unanswered, no other goes. A value refused for the window, with no ask outstanding, makes one go alone, so a receipt
+ *  always comes to free the room. */
+class LossyCarrier {
+  readonly clock = new LinkClock()
+  private readonly path: LossyPath
+  /** The streams with a value ready to go, in turn: an intrusive list through each stream's `prev` and `next`. */
+  head: LossyStream | null = null
+  private tail: LossyStream | null = null
+  private linked = 0
+  /** The asks given to the sender and not yet handed to the socket, oldest first: whether each is a probe. */
+  private readonly reserved = new Fifo<boolean>()
+  private lastAskAt = Number.NEGATIVE_INFINITY
+  /** An ask was due when the throttle refused it, and the lane it follows: it goes at the throttle's end. */
+  private askOwed = false
+  private owedLane: number | null = null
+  /** When the pacer lets the next value go. */
+  private pacerNextAt = 0
+  /** Whether it ever granted: its frontier starts at the reliable sender's own then. */
+  private active = false
+  /** The newest turn found the window, pacer and path open, and no value ready. */
+  private appLimited = true
+  /** No value goes until all it sent is confirmed, and the next one is a probe: before its first round trip, and once
+   *  that expired while it kept sending. */
+  private refreshing = true
+  private turning = false
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private timerAt = Number.POSITIVE_INFINITY
+  private closed = false
+
+  constructor(path: LossyPath) {
+    this.path = path
+  }
+
+  /** The streams in its rotation. */
+  get streams(): number {
+    return this.linked
+  }
+
+  /** Whether its receiver showed a queue past what a page that keeps up waits, or stopped answering. */
+  behind(now: number): boolean {
+    return this.clock.overloaded || now >= this.clock.stallAt(WIRE_PIECES_ACK_GAP_MS)
+  }
+
+  /** `stream` has a value it may send: it joins the rotation, and takes its turn. */
+  ready(stream: LossyStream): void {
+    if (this.closed) return
+    if (!isLinked(this, stream)) this.link(stream)
+    this.turn()
+  }
+
+  /** `stream` leaves the rotation. */
+  leave(stream: LossyStream): void {
+    if (!isLinked(this, stream)) return
+    const { prev, next } = stream
+    if (prev === null) this.head = next
+    else prev.next = next
+    if (next === null) this.tail = prev
+    else next.prev = prev
+    stream.prev = stream.next = null
+    this.linked--
+  }
+
+  /** The streams take turns while the window allows: each grants its next value and goes to the back. */
+  turn(): void {
+    if (this.closed || this.turning || this.head === null) return
+    this.turning = true
+    try {
+      this.grantWhileAllowed(performance.now())
+    } finally {
+      this.turning = false
+    }
+    this.arm(performance.now())
+  }
+
+  /** Rounds of the rotation, each stream that may send granting its next value, until the window refuses one or none
+   *  is ready. A stream whose channel can't send now keeps its place. */
+  private grantWhileAllowed(now: number): void {
+    this.activate()
+    for (let granted = true; granted; ) {
+      granted = false
+      for (let stream = this.head; stream !== null; ) {
+        const next = stream.next
+        if (!stream.hasValue()) this.leave(stream)
+        else if (stream.canGo()) {
+          if (!this.grant(stream, now)) return this.askAlone(now)
+          granted = true
+        }
+        stream = next
+      }
+    }
+    this.appLimited = true
+  }
+
+  /** Grants `stream`'s next value if the window admits it, and sends it to the back. */
+  private grant(stream: LossyStream, now: number): boolean {
+    const bytes = stream.nextBytes()
+    const held = this.path.transmittedBytes + this.path.reservedBytes
+    if (!this.admits(bytes, now)) {
+      // Draining for a probe, it sends only asks: no rate spans that.
+      if (this.refreshing) this.clock.busyFrom = held
+      return false
+    }
+    // After a turn with nothing to send, or with nothing in flight, the link was idle: no rate spans that.
+    if (this.appLimited || held === this.clock.frontier) this.clock.busyFrom = held
+    this.appLimited = false
+    const probe = this.probes(now)
+    if (probe) this.refreshing = false
+    const lane = stream.grant()
+    this.leave(stream)
+    if (stream.hasValue()) this.link(stream)
+    const rate = this.clock.paceRate(now)
+    if (rate > 0) this.pacerNextAt = Math.max(this.pacerNextAt, now) + bytes / (LOSSY_WINDOW_GAIN * rate)
+    this.askBehind(lane, probe, now)
+    return true
+  }
+
+  /** Its frontier starts at what the reliable sender knows the receiver took, and what was in flight then is asked
+   *  about at once. */
+  private activate(): void {
+    if (this.active) return
+    this.active = true
+    const { confirmedBytes, transmittedBytes, reservedBytes } = this.path
+    this.clock.restart(confirmedBytes, transmittedBytes + reservedBytes)
+    if (transmittedBytes > confirmedBytes) this.askAlone(performance.now())
+  }
+
+  /** Whether a value of `bytes` may go now. Alone, past the window, it goes once nothing is in flight. */
+  private admits(bytes: number, now: number): boolean {
+    if (now < this.pacerNextAt || now >= this.clock.stallAt(WIRE_PIECES_ACK_GAP_MS)) return false
+    const held = this.flight() + this.path.reservedBytes
+    // Drained for a probe, the next value is it: it waits out the ask throttle, which a short round trip is within.
+    if (held === 0) return !this.refreshing || this.probes(now)
+    if (this.refreshing) return false
+    return held + bytes + GRANT_FRAMING_BYTES <= this.cap(now)
+  }
+
+  /** Whether the value granted now measures the round trip: nothing is in flight and its least round trip is unmeasured
+   *  or half its window old. */
+  private probes(now: number): boolean {
+    if (this.flight() + this.path.reservedBytes > 0 || this.reserved.length > 0 || this.clock.asking) return false
+    if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return false
+    return this.clock.baseRtt === 0 || now - this.clock.baseRttAt >= LOSSY_RTT_WINDOW_MS / 2
+  }
+
+  private flight(): number {
+    return this.path.transmittedBytes - this.clock.frontier
+  }
+
+  private cap(now: number): number {
+    return this.clock.cap(now, WIRE_PIECES_ACK_GAP_MS)
+  }
+
+  /** Asks behind the frames lane `lane` holds, unless an outstanding probe forbids it; within the throttle, owes it. */
+  private askBehind(lane: number | null, probe: boolean, now: number): void {
+    if (this.clock.probeOutstanding || this.reserved.peek() === true) return
+    if (!probe && now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(lane)
+    this.sendAsk(lane, probe, now)
+  }
+
+  /** A refused value, with no ask outstanding, asks alone, so that a receipt comes to free the room. */
+  private askAlone(now: number): void {
+    if (this.reserved.length > 0 || this.clock.asking || this.flight() === 0) return
+    if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(null)
+    this.sendAsk(null, false, now)
+  }
+
+  private owe(lane: number | null): void {
+    this.askOwed = true
+    if (lane !== null) this.owedLane = lane
+  }
+
+  /** The ask the throttle held back goes once it ends, unless nothing is left for it to cover. */
+  private payOwedAsk(now: number): void {
+    if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return
+    const lane = this.owedLane
+    this.askOwed = false
+    this.owedLane = null
+    if (this.flight() + this.path.reservedBytes > 0) this.askBehind(lane, false, now)
+  }
+
+  private sendAsk(lane: number | null, probe: boolean, now: number): void {
+    this.askOwed = false
+    this.owedLane = null
+    this.lastAskAt = now
+    this.reserved.push(probe)
+    this.path.ask(lane)
+  }
+
+  /** The socket was handed the message with the oldest reserved ask. */
+  askHanded(now: number): void {
+    const probe = this.reserved.shift()
+    if (probe === undefined) return
+    this.clock.asked(this.path.transmittedBytes, now, probe)
+  }
+
+  /** Takes a RECEIPT that arrived at `now`; false where it says more arrived than was sent. */
+  receipt(receipt: Receipt, now: number): boolean {
+    if (!this.active) return true
+    if (!this.clock.receipt(receipt, this.path.transmittedBytes, now)) return false
+    if (!this.refreshing && this.clock.baseRtt > 0 && now - this.clock.baseRttAt >= LOSSY_RTT_WINDOW_MS)
+      this.refreshing = true
+    this.turn()
+    return true
+  }
+
+  /** Arms its one timer for the soonest of the pacer, the ask throttle and the stall, of those that hold. */
+  private arm(now: number): void {
+    let at = Number.POSITIVE_INFINITY
+    if (this.head !== null && this.pacerNextAt > now) at = this.pacerNextAt
+    const throttleEnd = this.lastAskAt + WIRE_PIECES_ACK_GAP_MS
+    // A probe that drained waits for the throttle too.
+    if (this.askOwed || (this.refreshing && this.head !== null && throttleEnd > now)) at = Math.min(at, throttleEnd)
+    const stallAt = this.clock.stallAt(WIRE_PIECES_ACK_GAP_MS)
+    if (stallAt > now) at = Math.min(at, stallAt)
+    if (at === this.timerAt) return
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    this.timerAt = at
+    if (at === Number.POSITIVE_INFINITY) return
+    this.timer = unrefTimer(setTimeout(this.fire, Math.max(1, at - now)))
+  }
+
+  private readonly fire = (): void => {
+    this.timer = null
+    this.timerAt = Number.POSITIVE_INFINITY
+    const now = performance.now()
+    if (now >= this.clock.stallAt(WIRE_PIECES_ACK_GAP_MS))
+      for (let s = this.head; s !== null; s = s.next) s.fellBehind()
+    if (this.askOwed) this.payOwedAsk(now)
+    this.turn()
+    this.arm(now)
+  }
+
+  /** The wire is gone: its timer stops, and its streams wait for the next wire's carrier. */
+  close(): void {
+    this.closed = true
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    for (let stream = this.head; stream !== null; stream = this.head) this.leave(stream)
+    this.reserved.clear()
+  }
+
+  private link(stream: LossyStream): void {
+    stream.prev = this.tail
+    stream.next = null
+    if (this.tail === null) this.head = stream
+    else this.tail.next = stream
+    this.tail = stream
+    this.linked++
+  }
+}
+
+function isLinked(carrier: LossyCarrier, stream: LossyStream): boolean {
+  return stream.prev !== null || stream.next !== null || carrier.head === stream
+}
