@@ -793,6 +793,8 @@ class SseTransport implements UpgradeSource, LossyPath {
   private requeue(entries: OutboxEntry[]): void {
     const kept: OutboxEntry[] = []
     for (const entry of entries.reverse()) {
+      // An ask is its POST's own: the carrier asks anew behind what goes again.
+      if (entry.frame[0] === TAG.RECEIPT_REQ) continue
       // A receipt not taken is owed again, written anew as it goes, unless a newer one is.
       if (entry.frame[0] === TAG.RECEIPT) {
         if (this.receipt !== null && this.receipt !== entry) continue
@@ -860,8 +862,10 @@ class SseTransport implements UpgradeSource, LossyPath {
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
     }
+    const before = this.transmitted - bytesOf(queued) - U32_SIZE * queued.length
     // Any other answer came from what read none of it: its frames count again as they go again.
-    if (answer !== null) this.transmitted -= bytesOf(queued) + U32_SIZE * queued.length
+    if (answer !== null) this.transmitted = before
+    this.lossy.unsent(before)
     // Telefunc's own: the server no longer has the wire, ended a channel or the page's session, or isn't served so.
     // Nothing of it is counted as a refusal of the data.
     const refusedBy = telefuncEndOf(answer)

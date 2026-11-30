@@ -293,6 +293,12 @@ class LossyCarrier {
     this.clock.asked(this.path.transmittedBytes, now, probe)
   }
 
+  /** Its path took back what it handed past `transmitted`, to send it again: the asks handed with it go unanswered,
+   *  and the carrier asks anew behind what goes again. */
+  unsent(transmitted: number): void {
+    this.clock.unasked(transmitted)
+  }
+
   /** Takes a RECEIPT that arrived at `now`; false where it says more arrived than was sent. */
   receipt(receipt: Receipt, now: number): boolean {
     if (!this.active) return true

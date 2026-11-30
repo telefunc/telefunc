@@ -159,6 +159,11 @@ class LinkClock {
     this.asks.push({ end, handedAt, probe })
   }
 
+  /** What was handed past `transmitted` is taken back, to go again: the asks handed with it go unanswered. */
+  unasked(transmitted: number): void {
+    while (this.asks.length > 0 && this.asks.last!.end > transmitted) this.asks.pop()
+  }
+
   /** The bytes the receiver took restart from `frontier`, on a new path, so what the old path measured goes. */
   restart(frontier: number, committed: number): void {
     this.confirmed = frontier
