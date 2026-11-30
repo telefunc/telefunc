@@ -11,13 +11,6 @@ import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
 import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
 import { encode, type PiecesAck } from '../../wire/frame.js'
-import {
-  countWaitingPublishes,
-  droppingFrom,
-  droppingLossy,
-  droppingPublishes,
-  type WireQueue,
-} from './waitingPublishes.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 
@@ -25,7 +18,7 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 const WIRE_ASK_AFTER_MS = WIRE_PIECES_ACK_GAP_MS / 5
 
 /** The path to the page holds what `headroom` allows; the rest waits in its sender. */
-class ServerHeadroom implements PieceSenderOwner, WireQueue {
+class ServerHeadroom implements PieceSenderOwner {
   /** Sends every frame the WebSocket carries. */
   readonly sender: PieceSender
   private readonly socket: PieceSocket
@@ -65,7 +58,6 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
       pingInterval,
       pieceRate: new PieceRate(),
       cuts: 'whole',
-      lanes: true,
       owner: this,
     })
   }
@@ -74,24 +66,6 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue {
   send(frame: Uint8Array<ArrayBuffer>, at = performance.now()): void {
     this.sender.send(frame, this.headroom(at))
     this.pace()
-  }
-
-  waitingPublishes(ix: number): number {
-    return countWaitingPublishes(this.sender.waitingFrames, ix)
-  }
-
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    this.sender.dropWaiting(droppingPublishes(ix, keep, upTo))
-  }
-
-  dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
-    this.sender.dropWaiting(droppingFrom(ix, from))
-  }
-
-  dropUngiven(ix: number): number {
-    const cut = droppingLossy(ix)
-    this.sender.dropUngiven(cut.drops)
-    return cut.count()
   }
 
   /** What the path takes at `at` past what it holds. Unmeasured, the kernel's TCP paces what the app hands. */

@@ -15,14 +15,7 @@ import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import type { Deliveries } from '../../flowControl/Deliveries.js'
-import {
-  countWaitingPublishes,
-  droppingFrom,
-  droppingLossy,
-  droppingPublishes,
-  type BufferedWireQueue,
-  type WireQueue,
-} from '../../flowControl/server/waitingPublishes.js'
+import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
 import { SocketWait, type SocketWaitOwner } from '../../flowControl/server/SocketWait.js'
 import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
 import { ServerPieceReceiver } from '../../flowControl/server/ServerPieceReceiver.js'
@@ -76,11 +69,9 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private largestSent = 0
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
-  /** What was sent while a RECONCILED was owed, in order: channels' frames, which their replay also keeps, and the
-   *  wire's own control frames, which the next attach sends anew if the wire goes. */
-  private readonly held: Uint8Array<ArrayBuffer>[] = []
-  /** Their bytes, which the backlog counts as it does what the socket holds. */
-  private heldBytes = 0
+  /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
+   *  keeps, and the wire's own control frames, which the next attach sends anew if the wire goes. */
+  private readonly held = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame })
   /** WebSocket attach probe answers waiting to ride the RECONCILED. */
   private readonly probeAnswers: Uint8Array<ArrayBuffer>[] = []
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
@@ -119,7 +110,7 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
 
   private get queue(): WireQueue {
     const { mode } = this
-    return mode.kind === 'pieced' ? mode.headroom : mode.queue
+    return mode.kind === 'pieced' ? mode.headroom.sender : mode.queue
   }
 
   /** A WebSocket page's confirmation waits behind its wire's queues; an SSE page's waits for its POST's turn: the
@@ -134,7 +125,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     if (!this.admit(frame)) return
     if (!this.owed) return this.hand(frame, at)
     this.held.push(frame)
-    this.heldBytes += frame.byteLength
   }
 
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, at: number): void {
@@ -158,7 +148,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     if (!this.admit(answer)) return
     if (!this.pieces) return this.hand(answer)
     this.probeAnswers.push(answer)
-    this.heldBytes += answer.byteLength
   }
 
   /** The RECONCILED goes ahead of what was held, and that follows, in order. */
@@ -182,48 +171,38 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     }
     this.probeAnswers.length = 0
     // `hand` gives the frame to the transport only, which sends nothing back through here meanwhile.
-    for (const frame of this.held) this.hand(frame)
-    this.held.length = 0
-    this.heldBytes = 0
+    for (const frame of this.held.clear()) this.hand(frame)
+  }
+
+  /** What is held for a RECONCILED, which the backlog counts as it does what the socket holds. */
+  private get heldBytes(): number {
+    let bytes = this.held.bytes
+    for (const answer of this.probeAnswers) bytes += answer.byteLength
+    return bytes
   }
 
   waitingPublishes(ix: number): number {
-    const queued = this.queue.waitingPublishes(ix)
-    return this.held.length === 0 ? queued : queued + countWaitingPublishes(this.held, ix)
+    return this.queue.waitingPublishes(ix) + this.held.publishesOf(ix)
   }
 
   dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    if (this.held.length === 0) return this.queue.dropWaitingPublishes(ix, keep, upTo)
     const queued = this.queue.waitingPublishes(ix)
     this.queue.dropWaitingPublishes(ix, keep, upTo)
-    this.dropHeld(droppingPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued))
+    this.held.dropPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
-    if (this.held.length === 0) return this.queue.dropWaitingFrom(ix, from)
     // From a publish the transport holds on, all of the channel's frames held behind it go too.
     const fromStart = from === 'start' || this.queue.waitingPublishes(ix) > 0
     this.queue.dropWaitingFrom(ix, from)
-    this.dropHeld(droppingFrom(ix, fromStart ? 'start' : 'publish'))
+    this.held.dropFrom(ix, fromStart ? 'start' : 'publish')
   }
 
   /** The socket has no byte of what the transport holds, nor of what the wire holds for a RECONCILED, which is newer. */
   dropUngiven(ix: number): number {
-    const dropped = this.queue.dropUngiven(ix)
-    if (this.held.length === 0) return dropped
-    const cut = droppingLossy(ix)
-    this.dropHeld(cut.drops)
-    return dropped + cut.count()
-  }
-
-  /** `drops` is asked in the order the frames were held. */
-  private dropHeld(drops: (frame: Uint8Array) => boolean): void {
-    let kept = 0
-    for (const frame of this.held) {
-      if (!drops(frame)) this.held[kept++] = frame
-      else this.heldBytes -= frame.byteLength
-    }
-    this.held.length = kept
+    const lossy = lossyOf(ix)
+    this.held.remove(lossy.drops)
+    return this.queue.dropUngiven(ix) + lossy.count()
   }
 
   /** Counts `frame` against what the wire may hold, whether it is handed now or held for a RECONCILED; false once the
@@ -285,8 +264,7 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     this.state = 'closed'
     this.owed = false
     this.probeAnswers.length = 0
-    this.held.length = 0
-    this.heldBytes = 0
+    this.held.clear()
     this.pieces?.headroom.close()
     this.releaseMemory()
   }
@@ -315,7 +293,7 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
       ends.push(frame)
       return true
     }
-    this.pieces?.headroom.sender.dropUngiven(take)
+    this.pieces?.headroom.sender.dropUngivenWhere(take)
     for (const frame of this.held) take(frame)
     return ends
   }

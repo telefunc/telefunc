@@ -28,6 +28,7 @@ import { TAG, isPublishBody, isSequencedTag, passesData } from '../wire/tags.js'
 import { readTag, readU16 } from '../wire/header.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
 import { SocketMessages } from '../wire/SocketMessages.js'
+import { CONTROL_LANE, WireMux, lossyOf, type Front, type Turn, type WireQueue } from './WireMux.js'
 import { pingDeadline } from '../wire/pingDeadline.js'
 import { assert } from '../../utils/assert.js'
 import { Fifo } from '../../utils/Fifo.js'
@@ -44,10 +45,11 @@ function announcedNext(last: number, floor: number): number {
   return last === 0 && floor === 0 ? WIRE_PROBE_FIRST_BYTES : Math.max(2 * last, WIRE_ANNOUNCED_MIN_BYTES)
 }
 
-/** The lanes of what isn't a channel's: the frame that ends a wire's data, which goes once nothing else waits, and the
- *  other wire frames too large to pass what waits. */
-const FIN_LANE = -1
-const CONTROL_LANE = -2
+/** The least piece of a frame with `rest` bytes left to cut: a smaller piece than what the receiver acknowledges at once
+ *  would cost more than the wait for headroom. */
+function leastCut(rest: number): number {
+  return Math.min(rest, WIRE_PIECES_ACK_BYTES)
+}
 
 /** The bytes a PIECE and an ANNOUNCE add to what they carry. */
 const PIECE_HEADER_BYTES = encode.piece(0, new Uint8Array(0)).byteLength
@@ -94,14 +96,12 @@ type PieceSenderOptions = {
    *  whole while headroom is left, and waits whole if none, so that the socket holds the frame itself and not a copy per
    *  piece; any other goes in pieces. */
   cuts: 'cut' | 'whole'
-  /** Whether what waits for headroom waits in a lane per channel, the lanes taking turns, so that one channel's backlog
-   *  holds up no other's; without it, all of it waits in one line. */
-  lanes?: boolean
   owner: PieceSenderOwner
 }
 
 /** Sends one WebSocket's frames. The small frames one task sends go in one message, with at most one data frame on a
- *  page; a frame that could take longer than a ping interval to cross goes in pieces.
+ *  page; a frame that could take longer than a ping interval to cross goes in pieces. What waits for headroom waits in
+ *  its channel's lane (`WireMux`), so that one channel's backlog holds up no other's.
  *
  *  Its counters agree between calls:
  *  - `transmittedBytes` counts each byte once, as the socket is handed the message holding it (`countHanded`):
@@ -112,13 +112,12 @@ type PieceSenderOptions = {
  *  - `unacknowledged`, `announcedEnds` and `announcements` are in order of `end`, and each `end` is past
  *    `acknowledgedBytes`: an ack drops every entry it reaches (`acknowledged`), and `probe` once it reaches its
  *    `end`. */
-class PieceSender {
+class PieceSender implements WireQueue {
   private readonly socket: PieceSocket
   private pingInterval: number
   private readonly pieceRate: PieceRate
   private readonly cutsData: boolean
   private readonly copiesOnSend: boolean
-  private readonly laned: boolean
   private readonly owner: PieceSenderOwner
   /** The bytes of data the socket accepts now: the headroom the current call was given, less what it handed since. */
   private headroom = 0
@@ -144,15 +143,13 @@ class PieceSender {
   /** The probe in flight. `end` is the count of bytes handed to the socket when the probe ended; `second` is where
    *  its second piece starts, or null for a non-data frame, which the receiver does not date. */
   private probe: { end: number; second: number | null } | null = null
-  /** The rest of a data frame, waiting for headroom. */
+  /** The rest of a data frame, waiting for headroom. Its lane keeps its turn while it waits. */
   private activePiece: ActivePiece | null = null
-  /** Iterate lanes in turn order and keep the active piece's lane even when it has no queued frames. */
-  private readonly lanes = new Map<number, Fifo<Uint8Array<ArrayBuffer>>>()
-  private servingLane = 0
-  /** The lane of the newest publish head: its body, which names no channel, follows it there. */
-  private bodyLane = 0
-  /** The bytes waiting for headroom. */
-  waitingBytes = 0
+  /** What waits for headroom behind the active piece, a lane per channel. */
+  private readonly mux = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame })
+  /** On a page, the bytes of the frames that went whole between the pieces of the frame in pieces, less what it cut
+   *  since; a cut that couldn't go after they took room is owed one least cut (see `owedTo`). */
+  private passedBy = 0
   /** The least headroom that lets a frame waiting for headroom go, as the sender last looked at what waits: `Infinity`
    *  where none waits for it. The owner looks again once that much is free, not as soon as any is. */
   headroomNeeded = Number.POSITIVE_INFINITY
@@ -181,13 +178,12 @@ class PieceSender {
   /** Whether `endTask` is queued for this task. */
   private endQueued = false
 
-  constructor({ socket, pingInterval, pieceRate, cuts, lanes = false, owner }: PieceSenderOptions) {
+  constructor({ socket, pingInterval, pieceRate, cuts, owner }: PieceSenderOptions) {
     this.socket = socket
     this.pingInterval = pingInterval
     this.pieceRate = pieceRate
     this.cutsData = cuts === 'cut'
     this.copiesOnSend = socket.copiesOnSend === true
-    this.laned = lanes
     this.owner = owner
     this.messages = new SocketMessages(socket, this.gave)
     this.setWholeUpTo()
@@ -203,54 +199,88 @@ class PieceSender {
     return this.messages.ungivenBytes
   }
 
+  /** The bytes waiting for headroom. */
+  get waitingBytes(): number {
+    const rest = this.activePiece
+    return this.mux.bytes + (rest === null ? 0 : rest.frame.byteLength - rest.offset)
+  }
+
   /** The bytes of the frames sent that have not reached the socket yet. */
   get unhandedBytes(): number {
     return this.waitingBytes + this.messages.bytes
   }
 
-  /** The frames waiting for headroom, in order: in each lane, a rest none of which went, then those behind it. */
-  get waitingFrames(): Iterable<Uint8Array<ArrayBuffer>> {
-    return this.queued()
-  }
-
-  private *queued(): Generator<Uint8Array<ArrayBuffer>> {
-    for (const [key, lane] of this.lanes) {
-      const rest = this.ungivenRestOf(key)
-      if (rest !== null) yield rest
-      yield* lane
-    }
-  }
-
-  /** The rest waiting in lane `key`, where the socket has been given no byte of it. */
-  private ungivenRestOf(key: number): Uint8Array<ArrayBuffer> | null {
+  /** The rest waiting in lane `lane`, where the socket has been given no byte of it: it goes ahead of the lane. */
+  private ungivenFront(lane: number): Front<Uint8Array<ArrayBuffer>> | undefined {
     const active = this.activePiece
-    return active !== null && active.lane === key && active.offset === 0 ? active.frame : null
+    if (active === null || active.lane !== lane || active.offset > 0) return undefined
+    return { unit: active.frame, drop: () => this.dropActive() }
   }
 
-  /** Removes the frames waiting for headroom that `drops` says go, called on each in order as `waitingFrames` names them. */
-  dropWaiting(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
-    const goes = (frame: Uint8Array<ArrayBuffer>) => {
-      if (!drops(frame)) return false
-      this.waitingBytes -= frame.byteLength
-      return true
-    }
-    for (const [key, lane] of this.lanes) {
-      const rest = this.ungivenRestOf(key)
-      if (rest !== null && goes(rest)) this.activePiece = null
-      lane.remove(goes)
-      if (lane.length === 0 && this.activePiece?.lane !== key) this.lanes.delete(key)
-    }
+  private dropActive(): void {
+    this.activePiece = null
+    this.passedBy = 0
   }
 
-  /** Drop matching frames before handing any of their bytes to the socket. */
-  dropUngiven(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
+  /** How many of channel `ix`'s publishes wait, counted by their heads: its newest ones. */
+  waitingPublishes(ix: number): number {
+    return this.mux.publishesOf(ix, this.ungivenFront(ix))
+  }
+
+  /** Drops channel `ix`'s publishes that wait, but its oldest `keep`; with `upTo`, only those among its oldest `upTo`. */
+  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
+    this.mux.dropPublishes(ix, keep, upTo, this.ungivenFront(ix))
+  }
+
+  /** Drops what of channel `ix` waits, receipts too: from its oldest publish on, or from the start. */
+  dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
+    this.mux.dropFrom(ix, from, this.ungivenFront(ix))
+  }
+
+  /** Drops channel `ix`'s lossy sends and publishes of which the socket has been given no byte, frames gathered for it
+   *  included. A body whose head the socket has stays. Returns how many went. */
+  dropUngiven(ix: number): number {
+    const lossy = lossyOf(ix)
+    this.dropUngivenWhere(lossy.drops)
+    return lossy.count()
+  }
+
+  /** Drop matching frames before handing any of their bytes to the socket: those gathered, then those waiting, lane by
+   *  lane. */
+  dropUngivenWhere(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
     this.messages.remove(drops)
-    this.dropWaiting(drops)
+    this.mux.remove(drops, (lane) => this.ungivenFront(lane))
+  }
+
+  /** Whether a frame is in pieces: the rest of it waits for headroom. */
+  get inPieces(): boolean {
+    return this.activePiece !== null
+  }
+
+  /** Whether a page's frame of channel `ix` and `bytes` goes now, whole, between the pieces of the frame in pieces: it
+   *  may pass the rest (`passesBetween`), and it fits the `headroom` left once the frame in pieces has the room it is
+   *  owed. */
+  takesBetween(ix: number, bytes: number, headroom: number): boolean {
+    const rest = this.activePiece
+    assert(rest !== null)
+    return this.passesBetween(rest, ix, bytes) && bytes <= headroom - this.messages.ungivenBytes - this.owedTo(rest)
+  }
+
+  /** Whether channel `ix`'s frame of `bytes` may go whole ahead of the rest `rest`: nothing else waits behind the rest,
+   *  the rest is another channel's, the frame goes whole, and no announcement is open, as one names whole frames. */
+  private passesBetween(rest: ActivePiece, ix: number, bytes: number): boolean {
+    return this.mux.bytes === 0 && rest.lane !== ix && bytes <= this.wholeUpTo && this.open === null
+  }
+
+  /** The room the frames that went whole between the pieces of `rest` since its last cut leave it: all they took once
+   *  that is one least cut, so that it gets as much as they do; none before. */
+  private owedTo(rest: ActivePiece): number {
+    return this.passedBy >= leastCut(rest.frame.byteLength - rest.offset) ? this.passedBy : 0
   }
 
   /** Whether the rest of a data frame waits for headroom. */
   get dataWaits(): boolean {
-    return this.activePiece !== null || this.lanes.size > 0
+    return this.activePiece !== null || this.mux.size > 0
   }
 
   /** Whether what waits waits for the probe's rate, which comes after its first acknowledgement. */
@@ -268,8 +298,8 @@ class PieceSender {
     this.setWholeUpTo()
   }
 
-  /** Sends `frame`, whole or in pieces. `headroom` is how many bytes of data the socket accepts now; it counts only
-   *  for a data frame while no data waits (see `dataWaits`). */
+  /** Sends `frame`, whole or in pieces. `headroom` is how many bytes of data the socket accepts now; it counts for a
+   *  data frame while no data waits (see `dataWaits`), or that passes between the pieces of another (`takesBetween`). */
   send(frame: Uint8Array<ArrayBuffer>, headroom: number): void {
     this.headroom = headroom
     if (this.sentBytes === 0) {
@@ -280,65 +310,47 @@ class PieceSender {
     const tag = readTag(frame)
     // While no announcement is open, a PIECES_ACK goes ahead of what waits: the peer's probe may be waiting for it.
     if (tag === TAG.PIECES_ACK && this.open === null) return this.pass(frame)
-    const lane = this.laneOf(frame, tag)
+    const lane = this.laneOf(frame)
     // A publish's head goes only with its body, which follows it at once, so that both are admitted as one.
-    if (this.activePiece === null && this.lanes.size === 0 && !(this.laned && tag === TAG.PUBLISH_TO)) {
-      this.servingLane = lane
-      return this.start(frame)
-    }
+    const rest = this.activePiece
+    if (rest === null && this.mux.size === 0 && tag !== TAG.PUBLISH_TO) return this.start(frame)
     // A probe's answer waits in its channel's lane (see `laneOf`).
-    if (!(this.laned && tag === TAG.BDP_PING_ACK) && this.passesRest(frame)) return this.pass(frame)
-    this.enqueue(lane, frame)
+    if (tag !== TAG.BDP_PING_ACK && this.passesRest(frame)) return this.pass(frame)
+    // A page's channel frame its queue let go while another's is in pieces (`takesBetween`) goes whole, ahead of the rest.
+    if (this.cutsData && rest !== null && isSequencedTag(tag) && this.passesBetween(rest, lane, frame.byteLength)) {
+      this.passedBy += frame.byteLength
+      return this.sendWhole(frame)
+    }
+    this.mux.push(frame, lane)
     // A sender that cuts data lets go of what waits only as its owner frees headroom.
     if (!this.cutsData && tag !== TAG.PUBLISH_TO) this.release()
   }
 
-  /** The lane `frame` waits in: its channel's on a sender with lanes, a publish body its head's, anything else last. */
-  private laneOf(frame: Uint8Array<ArrayBuffer>, tag: number): number {
-    if (!this.laned) return 0
-    if (isPublishBody(tag)) return this.bodyLane
-    // A probe's answer goes behind what its channel has waiting, so the probe counts what its window let out.
-    if (tag === TAG.BDP_PING_ACK) return readU16(frame, 1)
-    if (!isSequencedTag(tag)) return tag === TAG.FIN ? FIN_LANE : CONTROL_LANE
-    const ix = readU16(frame, 1)
-    if (tag === TAG.PUBLISH_TO) this.bodyLane = ix
-    return ix
+  /** The lane `frame` waits in (`WireMux.laneOf`). A probe's answer goes behind what its channel has waiting, so the
+   *  probe counts what its window let out. */
+  private laneOf(frame: Uint8Array<ArrayBuffer>): number {
+    return frame[0] === TAG.BDP_PING_ACK ? readU16(frame, 1) : this.mux.laneOf(frame)
   }
 
-  private enqueue(key: number, frame: Uint8Array<ArrayBuffer>): void {
-    let lane = this.lanes.get(key)
-    if (lane === undefined) this.lanes.set(key, (lane = new Fifo()))
-    lane.push(frame)
-    this.waitingBytes += frame.byteLength
-  }
-
-  /** Rotate lanes under the same byte budget so a large frame cannot starve other lanes. */
+  /** The lanes take turns under the same byte budget, so a large frame cannot starve the others. A round where no lane
+   *  could go leaves what goes next to wait for headroom. */
   private release(): void {
     this.passControl()
-    let idle = 0
-    for (const key of this.lanes.keys()) {
-      const lane = this.lanes.get(key)
-      assert(lane !== undefined)
-      const served = this.serveTurn(key, lane)
-      if (served === 'held') return
-      this.lanes.delete(key)
-      const active = this.activePiece
-      if (active?.lane === key) {
-        if (served === 'went') active.handedSinceTurn = false
-        this.lanes.set(key, lane)
-      } else if (lane.length > 0) {
-        this.lanes.set(key, lane)
-      }
-      idle = served === 'went' ? 0 : idle + 1
-      // A round where no lane could go: what goes next waits for headroom.
-      if (idle >= this.lanes.size) return
-    }
+    this.mux.turns(
+      (key, lane) => {
+        const served = this.serveTurn(key, lane)
+        const active = this.activePiece
+        if (served === 'went' && active?.lane === key) active.handedSinceTurn = false
+        return served
+      },
+      (key) => this.activePiece?.lane === key,
+    )
   }
 
   /** The wire's control frames go ahead of the channels' turns as soon as they may pass the data frame in pieces: on its
    *  turn among the channels, one would wait behind every channel that waits for headroom. */
   private passControl(): void {
-    const lane = this.lanes.get(CONTROL_LANE)
+    const lane = this.mux.lane(CONTROL_LANE)
     if (lane === undefined) return
     for (let frame = lane.peek(); frame !== undefined; frame = lane.peek()) {
       const passes = this.passesRest(frame)
@@ -347,17 +359,16 @@ class PieceSender {
       // Past what may go whole, one that crosses within a ping interval at the fastest rate still goes whole ahead of a
       // frame in pieces with more left than it: behind it, it would wait out all of that.
       if (!passes && (frame.byteLength >= left || frame.byteLength > this.wholeUpTo * WIRE_PIECE_RATE_MARGIN)) break
-      lane.shift()
-      this.waitingBytes -= frame.byteLength
+      this.mux.shift(CONTROL_LANE)
       if (passes) this.pass(frame)
       else this.sendWhole(frame, false)
     }
-    if (lane.length === 0 && this.activePiece?.lane !== CONTROL_LANE) this.lanes.delete(CONTROL_LANE)
+    this.mux.settle(CONTROL_LANE, this.activePiece?.lane === CONTROL_LANE)
   }
 
   /** Lane `key`'s turn: units while what it handed is under one message of the least send-ahead. Finishing a frame in
    *  pieces ends it, so the next lane with a large frame starts that one, instead of this lane its next. */
-  private serveTurn(key: number, lane: Fifo<Uint8Array<ArrayBuffer>>): 'went' | 'passed' | 'held' {
+  private serveTurn(key: number, lane: Fifo<Uint8Array<ArrayBuffer>>): Turn {
     const before = this.transmittedBytes + this.messages.ungivenBytes
     let inPieces = this.activePiece?.lane === key
     const served = this.serve(key, lane)
@@ -371,44 +382,48 @@ class PieceSender {
   }
 
   /** Lane `key`'s unit: what it hands, or whether it passes the turn on or keeps it. */
-  private serve(key: number, lane: Fifo<Uint8Array<ArrayBuffer>>): 'went' | 'passed' | 'held' {
-    this.servingLane = key
+  private serve(key: number, lane: Fifo<Uint8Array<ArrayBuffer>>): Turn {
     const rest = this.activePiece
     if (rest?.lane === key) return this.serveRest(rest, lane)
     const frame = lane.peek()
     if (frame === undefined) return 'passed'
     const tag = frame[0]
-    // Send FIN after queued data and any partially sent frame.
-    if (key === FIN_LANE && (rest !== null || this.lanes.size > 1)) return 'passed'
-    if (rest !== null) {
-      if (this.cutsData) return 'held'
-      if (!isSequencedTag(tag)) return 'passed'
-    }
+    // A page's data waits behind its frame in pieces, but for what passes between its pieces (`takesBetween`).
+    if (rest !== null && (this.cutsData || !isSequencedTag(tag))) return 'passed'
     const body = tag === TAG.PUBLISH_TO ? lane.at(1) : undefined
     const waits = this.unitWaits(frame, body, rest)
     if (waits !== null) return waits
-    this.handUnit(lane, frame, body, rest)
+    this.handUnit(key, frame, body, rest)
     return 'went'
   }
 
   /** Resume the active piece and send its publish body when the header finishes. */
-  private serveRest(rest: ActivePiece, lane: Fifo<Uint8Array<ArrayBuffer>>): 'went' | 'passed' | 'held' {
+  private serveRest(rest: ActivePiece, lane: Fifo<Uint8Array<ArrayBuffer>>): Turn {
     // A wire's control frame keeps the turn while its probe's answer is awaited: the page reads it before any data.
     if (this.awaitsProbe) return rest.lane === CONTROL_LANE ? 'held' : 'passed'
     const before = this.transmittedBytes + this.messages.ungivenBytes
     this.activePiece = null
-    this.waitingBytes -= rest.frame.byteLength - rest.offset
     if (this.cutsData || rest.offset > 0) this.cut(rest.frame, rest.offset, rest.handedSinceTurn)
     else this.start(rest.frame)
+    if (this.cutsData) this.settlePassed(rest, this.transmittedBytes + this.messages.ungivenBytes - before)
     // A publish's head that went takes its body along, so that no other publish goes between them.
     const body = lane.peek()
     if (rest.frame[0] === TAG.PUBLISH_TO && this.activePiece === null && body !== undefined && isPublishBody(body[0])) {
-      this.dequeue(lane, body)
+      this.mux.shift(rest.lane)
       this.start(body)
     }
     if (this.transmittedBytes + this.messages.ungivenBytes > before) return 'went'
     // Blocked, it keeps the turn only if it handed nothing since its lane's last turn.
     return rest.handedSinceTurn ? 'passed' : 'held'
+  }
+
+  /** A page's frame in pieces `rest` cut `cut` bytes: they pay off what went whole between its pieces, all of it once
+   *  the frame ended. A cut that couldn't go after such frames took room is owed one least cut: the next ones leave it
+   *  that much, so it cuts on the next release with that much room. */
+  private settlePassed(rest: ActivePiece, cut: number): void {
+    if (this.activePiece === null) this.passedBy = 0
+    else if (cut > 0) this.passedBy = Math.max(0, this.passedBy - cut)
+    else if (this.passedBy > 0) this.passedBy = Math.max(this.passedBy, leastCut(rest.frame.byteLength - rest.offset))
   }
 
   /** Keep the turn for a frame that can fit later, and send a publish header and body together. */
@@ -439,25 +454,19 @@ class PieceSender {
 
   /** Send the next frame and its publish body, whole if another frame is already in pieces. */
   private handUnit(
-    lane: Fifo<Uint8Array<ArrayBuffer>>,
+    lane: number,
     frame: Uint8Array<ArrayBuffer>,
     body: Uint8Array<ArrayBuffer> | undefined,
     rest: ActivePiece | null,
   ): void {
-    this.dequeue(lane, frame)
+    this.mux.shift(lane)
     if (rest !== null) this.sendWhole(frame)
     else this.start(frame)
     // The head went, whole or in part, so its body follows it before any other lane's publish.
     if (body === undefined || this.activePiece?.frame === frame) return
-    this.dequeue(lane, body)
+    this.mux.shift(lane)
     if (rest !== null) this.sendWhole(body)
     else this.start(body)
-  }
-
-  /** Takes `frame` off the front of `lane`: it no longer waits. */
-  private dequeue(lane: Fifo<Uint8Array<ArrayBuffer>>, frame: Uint8Array<ArrayBuffer>): void {
-    lane.shift()
-    this.waitingBytes -= frame.byteLength
   }
 
   private window(): number {
@@ -617,8 +626,7 @@ class PieceSender {
     const headroom = Math.max(0, Math.floor(Math.min(cutRoom, copyRoom)))
     const end = data ? Math.min(bytes, offset + headroom) : bytes
     if (end < bytes && copyRoom <= cutRoom) this.owner.waitForCopyRoom?.()
-    // A piece smaller than what the receiver acknowledges at once would cost more than the wait for headroom.
-    const least = Math.min(bytes - offset, WIRE_PIECES_ACK_BYTES)
+    const least = leastCut(bytes - offset)
     if (end - offset < least) {
       this.needs(least)
       return this.wait(frame, offset, handedSinceTurn)
@@ -675,10 +683,9 @@ class PieceSender {
 
   /** `frame` from `offset` waits for headroom. */
   private wait(frame: Uint8Array<ArrayBuffer>, offset: number, handedSinceTurn = false): void {
-    const lane = this.servingLane
+    const lane = this.laneOf(frame)
     this.activePiece = { frame, offset, lane, handedSinceTurn }
-    this.waitingBytes += frame.byteLength - offset
-    if (!this.lanes.has(lane)) this.lanes.set(lane, new Fifo())
+    this.mux.hold(lane)
   }
 
   /** Sends `frame` at once behind this task's announcement, first opening one with an ANNOUNCE of 0 bytes if needed. */

@@ -13,6 +13,7 @@ import {
   SSE_POST_MIN_BYTES_PER_S,
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
+  WIRE_SEND_AHEAD_MIN_BYTES,
   UPGRADE_DRAIN_TIMEOUT_MS,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
@@ -447,7 +448,9 @@ class SseTransport implements UpgradeSource {
   private openUpload(abortController: AbortController): StreamUpload {
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
-    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>()
+    // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
+    // the middle of a send.
+    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () => queueMicrotask(this.onUploadRead))
     // Metadata header first — the server classifies the POST by it; `streamRequest: true`
     // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
     body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
@@ -457,6 +460,10 @@ class SseTransport implements UpgradeSource {
     this.streamRequest = { tag: 'probing', upload }
     void this.readUploadEnd(upload, abortController)
     return upload
+  }
+
+  private readonly onUploadRead = (): void => {
+    if (this.streamRequest.tag === 'active') this.owner.onTransportHeadroom(this)
   }
 
   /** The server acknowledged `upload`, the probe of the wire `abortController` aborts: what it reads from it reaches the
@@ -852,8 +859,16 @@ class SseTransport implements UpgradeSource {
     return LOSSY_CONFIRM_SLACK_MS + Math.max(this.flushThrottleMs, roundTrip) + roundTrip
   }
 
-  headroom(): number {
-    return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
+  takes(_ix: number, _bytes: number, ahead = 0): boolean {
+    return this.headroom() - ahead > 0
+  }
+
+  /** The data it takes now: on the streaming upload, as far as its request reads what it was handed; in batches, a
+   *  POST's worth past what is out and queued. */
+  private headroom(): number {
+    const { streamRequest } = this
+    if (streamRequest.tag === 'active') return WIRE_SEND_AHEAD_MIN_BYTES - streamRequest.upload.body.bufferedAmount
+    return this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
   }
 
   /** A batch POST out past its deadline is given up, as a wire that missed its pong: its wire reconnects, resending what

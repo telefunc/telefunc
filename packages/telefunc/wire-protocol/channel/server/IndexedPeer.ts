@@ -7,7 +7,7 @@ import { PublishBody } from './channelMemory.js'
 import type { ServerReplay } from './ServerReplay.js'
 import type { SendWait } from '../../flowControl/SendWaits.js'
 import type { Urgency } from '../../flowControl/credit.js'
-import type { WireQueue } from '../../flowControl/server/waitingPublishes.js'
+import type { WireQueue } from '../../flowControl/WireMux.js'
 
 interface PeerSender extends WireQueue {
   /** How long a lossy page on the wire may leave a publish unconfirmed before it counts as behind, where a confirmation

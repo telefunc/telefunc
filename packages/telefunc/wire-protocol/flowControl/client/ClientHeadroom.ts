@@ -17,7 +17,7 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 /** The WebSocket transport a page's headroom belongs to. */
 interface ClientHeadroomOwner {
-  /** The pacing timer found the uplink drained some of what it held. */
+  /** Headroom freed: the owner lets go what its channels queued that goes now (`takes`), before the sender spends it. */
   onHeadroom(headroom: ClientHeadroom): void
 }
 
@@ -57,7 +57,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
   /** Sends `frame` through the sender. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     if (isSequencedTag(readTag(frame))) {
-      this.sender.send(frame, this.sender.dataWaits ? 0 : this.headroom())
+      this.sender.send(frame, this.headroom())
       return this.pace()
     }
     // What the frame waits behind, read before it is handed: once handed, the uplink holds it too.
@@ -75,9 +75,25 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
     this.sender.carry(take)
   }
 
-  /** Sends what waits in the sender, as far as the headroom goes now. */
-  sendWaiting(): void {
-    if (this.sender.dataWaits) this.sender.sendWaiting(this.headroom())
+  /** Whether channel `ix`'s next data frame of `bytes` goes now, `ahead` bytes of data going before it: while a frame is
+   *  in pieces, whole beside it (`PieceSender.takesBetween`); otherwise while headroom is left past all that was sent. */
+  takes(ix: number, bytes: number, ahead: number): boolean {
+    const { sender } = this
+    if (sender.inPieces) return sender.takesBetween(ix, bytes, this.headroom() - ahead)
+    return this.headroomPastSent() - ahead > 0
+  }
+
+  /** Spends freed headroom: the owner first lets go what goes whole now, then the frame in pieces cuts from what is
+   *  left; where that frame ended, what is still left goes to what its end let go. */
+  private spend(): void {
+    this.owner.onHeadroom(this)
+    const { sender } = this
+    if (sender.dataWaits) {
+      const inPieces = sender.inPieces
+      sender.sendWaiting(this.headroom())
+      if (inPieces && !sender.inPieces) this.owner.onHeadroom(this)
+    }
+    this.pace()
   }
 
   /** The bytes the uplink drains in `WIRE_QUEUE_DELAY_MS`: at least `WIRE_SEND_AHEAD_MIN_BYTES`, at most a window. */
@@ -94,7 +110,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
   }
 
   /** The headroom past everything given to the sender, waiting frames included: none once used up or data waits. */
-  headroomPastSent(): number {
+  private headroomPastSent(): number {
     return this.headroomPast(this.sender.sentBytes)
   }
 
@@ -126,8 +142,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
     this.lateAt = now
     this.uplink.arrived(newly, spanMs)
     this.uplink.acknowledged(this.sender.transmittedBytes - acknowledged)
-    this.sendWaiting()
-    this.pace()
+    this.spend()
     return true
   }
 
@@ -156,8 +171,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
 
   private readonly lookAgain = (): void => {
     this.paceWait = null
-    this.owner.onHeadroom(this)
-    this.pace()
+    this.spend()
   }
 
   /** `PieceSenderOwner`: notes `bytes` the sender handed the socket. */

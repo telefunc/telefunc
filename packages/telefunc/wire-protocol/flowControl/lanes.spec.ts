@@ -189,7 +189,6 @@ function senderUnderWindow(window: number) {
     pingInterval: 5_000,
     pieceRate,
     cuts: 'whole',
-    lanes: true,
     owner: { window: () => window, handed() {} },
   })
   return { sender, received }
@@ -266,8 +265,9 @@ describe("the wire's control frames", () => {
       wire.binary(1, 1024 * 1024)
       const reconciled = reconciledOf(2_000)
       const at = performance.now()
+      const waiting = wire.headroom.sender.waitingBytes
       wire.send(() => reconciled)
-      expect([...wire.headroom.sender.waitingFrames]).toContain(reconciled)
+      expect(wire.headroom.sender.waitingBytes).toBe(waiting + reconciled.byteLength)
       await sleep(30_000)
       // Behind the 1 MB it would have waited out 20 s of the link.
       expect(wire.arrived(TAG.RECONCILED) - at).toBeLessThan(5_000)
@@ -282,8 +282,9 @@ describe("the wire's control frames", () => {
     try {
       wire.binary(1, 1024 * 1024)
       const reconciled = reconciledOf(800)
+      const waiting = wire.headroom.sender.waitingBytes
       wire.send(() => reconciled)
-      expect([...wire.headroom.sender.waitingFrames]).not.toContain(reconciled)
+      expect(wire.headroom.sender.waitingBytes).toBe(waiting)
       await sleep(30_000)
       expect(wire.arrived(TAG.RECONCILED)).toBeLessThan(wire.arrived(TAG.BINARY, 1))
     } finally {
