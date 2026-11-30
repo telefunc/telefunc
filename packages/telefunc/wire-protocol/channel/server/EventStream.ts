@@ -47,8 +47,8 @@ class EventStream implements BufferedWireQueue {
   private takes: boolean
   /** Runs once the stream took all that waited for it. */
   private onTaken: (() => void) | null = null
-  /** Till the stream let go of what it holds (`letGo`): what runs then, and the timer that lets go of what the closed
-   *  stream holds once its page had the time to take it. Null once it let go. */
+  /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
+   *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
 
   constructor({ useNodeStream, onCancel }: EventStreamOptions) {
@@ -63,13 +63,13 @@ class EventStream implements BufferedWireQueue {
     this.takes = this.stream.push(textEncoder.encode(': open\n\n'))
   }
 
-  /** The events the stream holds: copies of their frames, which nothing else holds. */
+  /** The bytes buffered in the stream: encoded copies of their frames, which nothing else accounts for. */
   get copiedBytes(): number {
     return this.stream.bufferedAmount
   }
 
-  /** `onLetGo` runs once the stream let go of what it holds, its page gone or past the time `close` gave it, at once
-   *  where it did. */
+  /** Runs `onLetGo` once the stream released what it holds (the page left, or the time `close` gave it ran out), or at
+   *  once if it already did. */
   whenLetGo(onLetGo: () => void): void {
     if (this.beforeLetGo === null) return onLetGo()
     this.beforeLetGo.onLetGo = onLetGo
@@ -80,7 +80,7 @@ class EventStream implements BufferedWireQueue {
     this.onTaken = onTaken
   }
 
-  /** What its page hasn't taken goes: the stream ends at once, and so does the body it is. */
+  /** Aborts the stream, dropping what the page hasn't read, which also ends the response body it backs. */
   private letGo(): void {
     const { beforeLetGo } = this
     if (beforeLetGo === null) return
@@ -95,7 +95,7 @@ class EventStream implements BufferedWireQueue {
     return this.streamBytes + this.waitingBytes
   }
 
-  /** The encoded bytes a frame that goes at once is behind. */
+  /** The encoded bytes queued ahead of a frame that goes at once. */
   get streamBytes(): number {
     const { current } = this
     return this.stream.bufferedAmount + (current === null ? 0 : encodedBytes(current.frame.byteLength - current.offset))
@@ -122,7 +122,8 @@ class EventStream implements BufferedWireQueue {
     this.takes = this.stream.push(encodeSseEvent(message))
   }
 
-  /** Data waits for the stream to ask for it, as the frame the replay also holds: it's encoded a slice at a time. */
+  /** Queues data until the stream asks for it. The frame stays shared with the replay, so it's encoded a slice at a
+   *  time. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     const tag = frame[0]
     const atOnce =
@@ -158,7 +159,8 @@ class EventStream implements BufferedWireQueue {
     this.dropWaiting(droppingFrom(ix, from))
   }
 
-  /** The stream is given an event as it starts: what passes and what waits, it has no byte of. */
+  /** Drops `ix`'s lossy frames that wait here. The stream has no byte of them yet: an event reaches it only once it
+   *  starts. */
   dropUngiven(ix: number): number {
     const cut = droppingLossy(ix)
     this.dropWaiting(cut.drops)

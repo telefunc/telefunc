@@ -694,8 +694,9 @@ class SseTransport implements UpgradeSource {
 
   private async flushOutbox(): Promise<void> {
     const wire = this.transportAbort
+    if (wire === null || this.flushing || this.outbox.length === 0) return
     // Leave a browser connection free for the unanswered open request.
-    if (wire === null || this.openState.tag === 'awaiting-headers' || this.flushing || this.outbox.length === 0) return
+    if (this.openState.tag === 'awaiting-headers') return
     this.flushScheduler.cancel()
     this.batch = { bytes: 0, resumeBarrier: null }
     const { batch } = this
@@ -762,14 +763,9 @@ class SseTransport implements UpgradeSource {
    *  channels it ended or stalled channels' data is lost, else to the next wire. */
   private settleRefused(answer: HttpAnswer | null, queued: OutboxEntry[]): void {
     const counted = countedAnswer(answer)
+    const frames = queued.map(({ frame }) => frame)
     // Every channel whose data it refused ended: the wire goes on without that data.
-    if (
-      counted !== null &&
-      !this.owner.onTransportRefused(
-        queued.map(({ frame }) => frame),
-        counted,
-      )
-    ) {
+    if (counted !== null && !this.owner.onTransportRefused(frames, counted)) {
       return this.requeue(queued.filter((entry) => !isSequenced(entry)))
     }
     const cause = stalledPostCause(answer)
@@ -1056,8 +1052,8 @@ class SseTransport implements UpgradeSource {
   }
 
   drained(): Promise<void> {
-    if (!this.hasWire() || (!this.flushing && this.outbox.length === 0 && this.held.length === 0))
-      return Promise.resolve()
+    if (!this.hasWire()) return Promise.resolve()
+    if (!this.flushing && this.outbox.length === 0 && this.held.length === 0) return Promise.resolve()
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
