@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { ClientChannel } from './ClientChannel.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
-import { decodeU32 } from '../../wire/envelope.js'
+import { decodeU32, parseSseRequestMetadata, U32_SIZE } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 
@@ -27,10 +27,10 @@ async function framesOf(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>[]
   for await (const chunk of req) chunks.push(chunk)
   const buf = new Uint8Array(Buffer.concat(chunks))
   const frames: Uint8Array<ArrayBuffer>[] = []
-  for (let off = 0; off + 4 <= buf.length; ) {
-    const len = decodeU32(buf.slice(off, off + 4))
-    frames.push(buf.slice(off + 4, off + 4 + len))
-    off += 4 + len
+  for (let off = 0; off + U32_SIZE <= buf.length; ) {
+    const len = decodeU32(buf.slice(off, off + U32_SIZE))
+    frames.push(buf.slice(off + U32_SIZE, off + U32_SIZE + len))
+    off += U32_SIZE + len
   }
   return frames
 }
@@ -40,6 +40,10 @@ let server: Server
 let url: string
 let key: string
 let stream: ServerResponse | null
+/** How many SSE streams the page opened. */
+let streams: number
+/** Whether the server refuses the next batch POST that carries data, so the page abandons its wire. */
+let refusesData: boolean
 let session: string
 let reconciles: Decoded[]
 /** The channel, seq and tag of each data and ABORT frame, in the order the server got them. */
@@ -77,13 +81,19 @@ function record(frames: Decoded[]) {
 async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.headers['transfer-encoding'] === 'chunked') return void res.end()
   const raw = await framesOf(req)
-  const metadata = JSON.parse(new TextDecoder().decode(raw[0]))
+  const { kind } = parseSseRequestMetadata(JSON.parse(new TextDecoder().decode(raw[0])))
   const frames = raw.slice(1).map((frame) => decode(frame))
+  if (kind === 'batch' && refusesData && frames.some(({ tag }) => tag === TAG.TEXT)) {
+    refusesData = false
+    res.writeHead(503)
+    return void res.end()
+  }
   record(frames)
-  if (metadata.streamResponse === true) {
+  if (kind === 'streamResponse') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.write(': open\n\n')
     stream = res
+    streams++
     return
   }
   res.end()
@@ -92,6 +102,8 @@ beforeEach(async () => {
   key = crypto.randomUUID()
   session = crypto.randomUUID()
   stream = null
+  streams = 0
+  refusesData = false
   reconciles = []
   arrived = []
   channels = []
@@ -228,5 +240,41 @@ test(
       b: [{ tag: TAG.ABORT, seq: 1 }],
       c: [{ tag: TAG.ABORT, seq: 1 }],
     })
+  },
+)
+
+// The page's batch POST is refused, so it abandons the wire, and A's sends meanwhile wait for the next one. Once its
+// RECONCILED comes, the page aborts the abandoned wire's requests, and the app sends on A from an 'abort' listener of
+// their signal, as a `fetch` wrapper may.
+test(
+  "a send made from an abort listener of the abandoned wire's request goes behind the frames its RECONCILED hands",
+  { timeout: 20_000 },
+  async () => {
+    const pageFetch = globalThis.fetch
+    let onAbort: (() => void) | null = null
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => {
+        const run = onAbort
+        onAbort = null
+        run?.()
+      })
+      return pageFetch(input, init)
+    }) as typeof fetch
+    onTestFinished(() => {
+      globalThis.fetch = pageFetch
+    })
+    const a = open()
+    await within(3000, 'open', () => stream !== null)
+    reconciled([0])
+    await delay(100)
+    refusesData = true
+    void a.send(message(64))
+    await within(5000, 'the second SSE stream', () => streams >= 2)
+    void a.send(message(64))
+    void a.send(message(64))
+    onAbort = () => void a.send(message(64))
+    reconciled([0])
+    await within(5000, "A's four frames", () => seqsOf(0).length >= 4)
+    expect(seqsOf(0)).toEqual([1, 2, 3, 4])
   },
 )

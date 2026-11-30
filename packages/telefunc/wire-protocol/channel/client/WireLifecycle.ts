@@ -713,13 +713,14 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (attempt !== null) this.handshakeMs = performance.now() - attempt.openStartedAt
     this.transport.applyReconciledSettings(ctrl)
     this.takeServerSettings(ctrl)
+    // Its aborts run the app's listeners, whose sends must queue behind what this RECONCILED releases.
+    this.transport.closeAbandonedTransport()
     const outcome = this.exchange.applyReconciled(ctrl, {
       deferOmitted: this.upgrade.handingOff,
       holdsReconcile: this.upgrade.holdsReconcile,
     })
     this.upgrade.deferOmitted(outcome.omitted)
     this.liveness.install(this.transport, ctrl.pingInterval)
-    this.transport.closeAbandonedTransport()
     const { wire } = this
     this.sendQueue.sendReplayed(outcome.frames)
     if (outcome.followsUp && this.wire === wire) this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
