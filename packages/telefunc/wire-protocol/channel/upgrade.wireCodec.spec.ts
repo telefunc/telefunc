@@ -172,3 +172,17 @@ describe('decodeClientFrame — direction', () => {
     expect(clientFrame(frame).tag).toBe(frame[0])
   })
 })
+
+test('a RECEIPT_REQ with a payload, or a RECEIPT whose payload is not 16 bytes, is a protocol violation', () => {
+  const receipt = encode.receipt({ took: 1, tookAtMs: 2, askAtMs: 3, sentAtMs: 4 })
+  expect(decode(receipt)).toEqual({ tag: TAG.RECEIPT, took: 1, tookAtMs: 2, askAtMs: 3, sentAtMs: 4 })
+  const longer = new Uint8Array(receipt.byteLength + 1)
+  longer.set(receipt)
+  expect(() => decode(longer)).toThrow(ProtocolViolationError)
+  expect(() => decode(receipt.slice(0, -1))).toThrow(ProtocolViolationError)
+  const ask = encode.receiptReq()
+  expect(decode(ask)).toEqual({ tag: TAG.RECEIPT_REQ })
+  const askWithPayload = new Uint8Array(ask.byteLength + 1)
+  askWithPayload.set(ask)
+  expect(() => decode(askWithPayload)).toThrow(ProtocolViolationError)
+})

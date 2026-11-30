@@ -27,7 +27,7 @@ import {
   tookOf,
   withTook,
 } from '../../wire/frame.js'
-import { readTag } from '../../wire/header.js'
+import { HEADER, readTag } from '../../wire/header.js'
 import { U32_SIZE } from '../../wire/envelope.js'
 import { TAG, isWireCtrlTag } from '../../wire/tags.js'
 import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
@@ -473,7 +473,8 @@ class ChannelMux implements UpgradeStagesOwner {
     }
     // A receipt's ask is answered as it arrives; neither waits on the recv chain, nor is charged to it.
     if (tag === TAG.RECEIPT_REQ) {
-      if (pieces === null) this.answerAsk(entry, now)
+      if (byteLength !== HEADER) this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
+      else if (pieces === null) this.answerAsk(entry, now)
       return Promise.resolve(null)
     }
     if (tag === TAG.RECEIPT) return this.receiveReceipt(entry, rawFrame, now)

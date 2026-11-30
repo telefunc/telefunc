@@ -606,9 +606,10 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.PIECES_ACK_REQ:
       return { tag: TAG.PIECES_ACK_REQ }
     case TAG.RECEIPT_REQ:
+      assertProtocol(payload.length === 0, 'RECEIPT_REQ carries a payload')
       return { tag: TAG.RECEIPT_REQ }
     case TAG.RECEIPT:
-      assertProtocol(payload.length >= 16, 'RECEIPT payload too short')
+      assertProtocol(payload.length === 16, 'RECEIPT payload is not 16 bytes')
       return {
         tag: TAG.RECEIPT,
         took: readU32(payload, 0),
