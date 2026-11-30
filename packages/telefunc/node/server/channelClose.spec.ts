@@ -18,6 +18,7 @@ import { NetworkError } from '../../shared/NetworkError.js'
 import { CREDIT_MSG_WINDOW_INITIAL, TIMER_DELAY_MAX_MS } from '../../wire-protocol/constants.js'
 import { reconnectWindow } from './serverConfig.js'
 import { onBug } from './runTelefunc/onBug.js'
+import { Ingress, PathEstimate } from '../../wire-protocol/flowControl/PathEstimate.js'
 
 function createPeer(frames: Uint8Array[]) {
   return new IndexedPeer({
@@ -31,9 +32,11 @@ function createPeer(frames: Uint8Array[]) {
       },
       carry() {},
       bufferedAmount: () => 0,
-      behindAfter: () => 700,
-      deliveredBefore: () => 0,
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+      ingress: new Ingress({ sendReceipt() {} }),
+      path: new PathEstimate(),
+      lossyTakes: () => true,
+      wakeOnRoom() {},
+      demand() {},
       waitingPublishes: () => 0,
       dropUngiven: () => 0,
       dropWaitingPublishes() {},

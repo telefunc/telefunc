@@ -12,6 +12,7 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 /** The adapter's subscription as the function that stops it. */
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
+import { Ingress, PathEstimate } from '../flowControl/PathEstimate.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()
 afterEach(() => _resetBroadcastAdapterForTesting(previousBroadcastAdapter))
@@ -168,9 +169,11 @@ describe('keyed in-process broadcast', () => {
           send() {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          path: new PathEstimate(),
+          lossyTakes: () => true,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},
@@ -758,9 +761,11 @@ describe('Broadcast shield validation', () => {
           },
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          path: new PathEstimate(),
+          lossyTakes: () => true,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},
@@ -800,9 +805,11 @@ describe('Broadcast shield validation', () => {
           send: () => {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          path: new PathEstimate(),
+          lossyTakes: () => true,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},

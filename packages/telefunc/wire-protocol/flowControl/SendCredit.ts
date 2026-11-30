@@ -27,8 +27,10 @@ class SendCredit {
   private sentMessages = 0
   private limitBytes: number = CREDIT_WINDOW_INITIAL_BYTES
   private limitMessages: number = CREDIT_MSG_WINDOW_INITIAL
-  /** A `WINDOW` raised the byte limit past the one this side assumed the peer starts with. */
+  /** A grant raised the byte limit past the one this side assumed the peer starts with. */
   private limitRaised = false
+  /** It told its peer its credit ran out, and no grant raised a limit since. */
+  private demanded = false
   /** Senders waiting on credit, oldest first, from the first that waited on. */
   private waiters: Fifo<{ resolve: () => void; reject: (err: Error) => void }> | null = null
   /** A waiter was handed the credit and no send was counted since. */
@@ -39,8 +41,6 @@ class SendCredit {
   private readonly yieldBytes: number
   /** Set once it shut down, with the error its waiters get, if any. */
   private shutDown: { error: Error | undefined } | null = null
-  /** Since it last answered a `BDP_PING`, the least its wire held as credit ran out; 0: unknown, `Infinity`: none. */
-  private leastBacklog = Infinity
 
   constructor({ owner, selfTime, yieldBytes }: SendCreditOptions) {
     this.owner = owner
@@ -76,6 +76,17 @@ class SendCredit {
   count(bytes: number): void {
     this.sentBytes += bytes
     this.sentMessages += 1
+    if (!this.demanded && this.isOutOfCredit()) {
+      this.demanded = true
+      this.owner.demand(this.starvedAxes())
+    }
+  }
+
+  /** The axes credit ran out on: bit 0 bytes, bit 1 messages. */
+  private starvedAxes(): number {
+    const bytes = this.limitBytes - this.sentBytes <= 0 ? 1 : 0
+    const messages = this.limitMessages - this.sentMessages <= 0 ? 2 : 0
+    return bytes | messages
   }
 
   /** Takes back `messages` frames of `bytes` that were counted and never reached the peer. */
@@ -90,40 +101,24 @@ class SendCredit {
     this.tryWakeCreditWaiters()
   }
 
-  /** A limit that doesn't raise the current one is stale, and ignored, as in QUIC. */
-  onPeerByteWindow(limit: number): void {
-    const raise = (limit - this.limitBytes) | 0
-    if (raise <= 0) return
-    this.noteBacklog()
-    this.limitBytes += raise
-    this.limitRaised = true
+  /** Takes its peer's grant row's limits (mod 2^32). A limit that doesn't raise the current one is stale, and ignored,
+   *  as in QUIC. */
+  onPeerGrant(byteLimit: number, msgLimit: number): void {
+    const bytes = (byteLimit - this.limitBytes) | 0
+    const messages = (msgLimit - this.limitMessages) | 0
+    if (bytes > 0) {
+      this.limitBytes += bytes
+      this.limitRaised = true
+    }
+    if (messages > 0) this.limitMessages += messages
+    if (bytes <= 0 && messages <= 0) return
+    this.demanded = false
     this.tryWakeCreditWaiters()
-  }
-
-  onPeerMessageWindow(limit: number): void {
-    const raise = (limit - this.limitMessages) | 0
-    if (raise <= 0) return
-    this.noteBacklog()
-    this.limitMessages += raise
-    this.tryWakeCreditWaiters()
-  }
-
-  /** Answers a `BDP_PING` with the least its wire held whenever its credit ran out since the last. */
-  onPing(): number {
-    this.noteBacklog()
-    const backlog = this.leastBacklog
-    this.leastBacklog = Infinity
-    return backlog
   }
 
   shutdown(err?: Error): void {
     this.shutDown = { error: err }
     this.tryWakeCreditWaiters()
-  }
-
-  private noteBacklog(): void {
-    if (this.leastBacklog === 0 || !this.isOutOfCredit()) return
-    this.leastBacklog = Math.min(this.leastBacklog, this.owner.backlogBytes() ?? 0)
   }
 
   /** Whether credit is left once a frame of `bytes` is counted. */

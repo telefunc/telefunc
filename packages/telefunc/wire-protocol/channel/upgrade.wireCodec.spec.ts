@@ -28,10 +28,6 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ...extra,
 })
 
-test('a WINDOW saturates the hold time at 16 bits', () => {
-  expect(decode(encode.window(0, 1_024, 0, 70_000))).toMatchObject({ heldMs: 0xffff })
-})
-
 test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {
   const open = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ({
     id: String(ix).padStart(UPGRADE_MAX_ID_BYTES, 'x'),
@@ -39,7 +35,6 @@ test('a BARRIER with every channel a connection may hold under the longest id is
     lastSeq: Number.MAX_SAFE_INTEGER,
     initial: true as const,
     want: { version: 0xffffffff, text: false, binary: false },
-    probe: 0xffffffff,
   }))
   // Its ids at the length Telefunc issues them (`crypto.randomUUID()`'s), the longest the server takes.
   const max: BarrierPayload = { sessionId: 'x'.repeat(36), upgradeId: 'y'.repeat(36), open }
@@ -166,10 +161,11 @@ describe('decodeClientFrame — direction', () => {
     ['CLOSE_ACK', encode.closeAck(0, 1, 1)],
     ['ABORT', encode.abort(0, JSON.stringify('nope'), 1)],
     ['ERROR', encode.error(0, WIRE_ERROR_CODE.LOST, 1)],
-    ['WINDOW', encode.window(0, 1_024, 7)],
-    ['MSG_WINDOW', encode.msgWindow(0, 8)],
-    ['BDP_PING', encode.bdpPing(0, 1)],
-    ['BDP_PING_ACK', encode.bdpPingAck(0, 1, 0, 50)],
+    [
+      'RECEIPT',
+      encode.receipt({ frontier: 7, timing: null, rows: [{ ix: 0, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }] }),
+    ],
+    ['RECEIPT_REQ', encode.receiptReq(1, { baseRttUs: 50_000, rows: [{ ix: 0, axes: 1 }] })],
     ['WANT', encode.want(0, { version: 1, text: true, binary: false })],
   ]
   test.each(clientLegal)('control: a client-sent %s passes', (_name, frame) => {

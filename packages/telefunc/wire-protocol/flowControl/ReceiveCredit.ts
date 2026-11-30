@@ -1,41 +1,37 @@
 export { ReceiveCredit }
-export type { AttachedDownlink }
 
-import { BdpEstimator } from './BdpEstimator.js'
 import type { CreditOwner, Urgency } from './credit.js'
-import type { RoundTrips } from './RoundTrips.js'
 import type { SelfTime } from './SelfTime.js'
-import type { SendWait } from './SendWaits.js'
 import {
+  CREDIT_MSG_WINDOW_INITIAL,
+  CREDIT_MSG_WINDOW_MAX,
   CREDIT_WINDOW_INITIAL_BYTES,
   CREDIT_WINDOW_INITIAL_BYTES_BATCH,
+  CREDIT_WINDOW_MAX_BYTES,
   FC_SELF_UTIL_THRESHOLD,
-  WIRE_PIECES_ACK_GAP_MS,
 } from '../constants.js'
-import { unrefTimer } from '../../utils/unrefTimer.js'
-import type { BdpPingAck } from '../wire/frame.js'
 
 type ReceiveCreditOptions = {
   owner: CreditOwner
   selfTime: SelfTime
 }
 
-/** The page's downlink, as a channel's credit tells it what it granted and what arrived. */
-type AttachedDownlink = {
-  granted(bytes: number): void
-  creditArrived(bytes: number): void
-}
+/** A demand's axes: the sender's bytes, and its messages. */
+const BYTES_AXIS = 1
+const MESSAGES_AXIS = 2
 
-/** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, sized by BDP probes. */
+/** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
+ *  of its wire's RECEIPTs. A window doubles when its sender says the window held it back, and this side read two
+ *  thirds of it within the sender's base round trip: the window is then what limits the channel, not the path. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
-  private bdp = new BdpEstimator()
-  /** What the frames that go at once wait behind on the wire of the last `attach`, which identifies that wire. */
-  private sendWait: SendWait | null = null
-  /** A page's uplink's: its round trip, which an answer to a `BDP_PING` says. */
-  private roundTrips: RoundTrips | null = null
-  private downlink: AttachedDownlink | null = null
+  private byteWindowNow: number = CREDIT_WINDOW_INITIAL_BYTES
+  private msgWindowNow: number = CREDIT_MSG_WINDOW_INITIAL
+  /** The largest the byte window gets (see `capWindow`). */
+  private byteWindowCap: number = CREDIT_WINDOW_MAX_BYTES
+  /** The byte window `useBatchTransportInitial` replaced, until it grows or the raise is undone; 0 otherwise. */
+  private byteWindowBeforeRaise = 0
   /** `capWindow` said what bounds the window. */
   private fitted = false
   // What arrived, what was consumed, and what had been consumed when each limit last went out.
@@ -43,20 +39,21 @@ class ReceiveCredit {
   private consumedMessages = 0
   private advertisedBytes = 0
   private advertisedMessages = 0
-  /** The byte limit this side granted, and the bytes that arrived against it. */
+  /** The limits this side granted, and what arrived against them. */
   private grantedBytes: number = CREDIT_WINDOW_INITIAL_BYTES
+  private grantedMessages: number = CREDIT_MSG_WINDOW_INITIAL
   private receivedBytes = 0
-  /** What had been consumed when the last urgent limit was emitted. */
+  private receivedMessages = 0
+  /** What had been consumed when the last urgent limit went out. */
   private urgentBytes = 0
   private urgentMessages = 0
-  /** Bytes of the frames credit doesn't count that arrived since the byte limit last went out. */
+  /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
-  private confirmTimer: ReturnType<typeof setTimeout> | null = null
-  /** When the newest seq arrived, if it is a lossy value: the byte limit reports how long this side held it. */
-  private receivedAt: number | undefined = undefined
-  /** A frame arrived since the byte limit last went out, which acknowledges what arrived. */
+  /** Where the arrivals and what was consumed stood at the last demand or attach, and when. */
+  private sample = { at: 0, bytes: 0, messages: 0, consumedBytes: 0, consumedMessages: 0 }
+  /** A frame arrived since the limits last went out, which acknowledges what arrived. */
   private arrived = false
-  /** The owner held enough when the byte limit last went out, so that limit granted nothing new. */
+  /** The owner held enough when the limits last went out, so they granted nothing new. */
   private withheld = false
   /** It grants the largest byte window its peer's replay allows (see `widenByteWindow`). */
   private widened = false
@@ -70,40 +67,25 @@ class ReceiveCredit {
 
   /** The byte window granted. */
   get byteWindow(): number {
-    return this.widened ? this.bdp.byteWindowMax : this.bdp.byteWindow
+    return this.widened ? this.byteWindowCap : this.byteWindowNow
   }
 
   get msgWindow(): number {
-    return this.bdp.msgWindow
-  }
-
-  /** The last `attach`'s wire's path round trip, `Infinity` where unmeasured: what an answer to a `BDP_PING` says. */
-  pathRtt(): number {
-    return this.roundTrips?.pathRtt ?? Infinity
+    return this.msgWindowNow
   }
 
   /** Keeps what it lets be in flight within what the server's `maxMemory` allows. */
   capWindow(window: number): void {
     this.fitted = true
-    this.bdp.capByteWindow(window)
+    this.byteWindowCap = Math.min(CREDIT_WINDOW_MAX_BYTES, window)
+    this.byteWindowNow = Math.min(this.byteWindowNow, this.byteWindowCap)
   }
 
-  /** Counts a frame that arrived, and sends a `BDP_PING` when the estimator opens a probe. */
+  /** Counts a frame that arrived. */
   onReceived(bytes: number): void {
     this.arrived = true
     this.receivedBytes += bytes
-    this.downlink?.creditArrived(bytes)
-    if (this.bdp.onReceive(bytes, this.sendWait)) this.owner.sendBdpPing(this.bdp.probe)
-  }
-
-  /** A probe number for an attach's RECONCILE entry on `roundTrips`' wire; `undefined` where it is measured. */
-  probeAttach(roundTrips: RoundTrips): number | undefined {
-    return this.bdp.probeAttach(roundTrips)
-  }
-
-  /** The RECONCILED answered the probe of an attach's RECONCILE entry (see `probeAttach`). */
-  onProbeAnswered(probe: number): void {
-    this.bdp.settleAttachProbe(probe)
+    this.receivedMessages++
   }
 
   /** Counts a frame of `bytes` as consumed: its listeners are done with it, or it was dropped. */
@@ -111,84 +93,61 @@ class ReceiveCredit {
     this.consume(bytes, 1)
   }
 
-  /** A frame credit doesn't count, an ack request or its answer, arrived; a `WINDOW` acknowledges it. */
+  /** A frame credit doesn't count, an ack request or its answer, arrived; a grant acknowledges it. */
   onReceivedUncounted(bytes: number): void {
     this.arrived = true
     this.uncountedBytes += bytes
-    if (this.uncountedBytes >= this.bdp.byteWindow >> 2) this.advertiseBytes('acknowledgement')
+    if (this.uncountedBytes >= this.byteWindow >> 2) this.advertise('acknowledgement')
   }
 
-  /** At each heartbeat: a `WINDOW` for what arrived since the last, which the sender's replay frees, and for a grant
+  /** At each heartbeat: a grant for what arrived since the last, which the sender's replay frees, and for a grant
    *  withheld, which looks again. */
   acknowledge(): void {
-    if (this.withheld) this.advertiseBytes('flow-control')
-    else if (this.arrived) this.advertiseBytes('acknowledgement')
+    if (this.withheld) this.advertise('flow-control')
+    else if (this.arrived) this.advertise('acknowledgement')
   }
 
-  /** This side answered the newest frame that arrived, so no `WINDOW` is owed for what arrived. */
+  /** This side answered the newest frame that arrived, so no grant is owed for what arrived. */
   answered(): void {
     this.uncountedBytes = 0
     this.arrived = false
   }
 
-  /** Settles a `BDP_PING_ACK`, reading what the wire delivered before it through `owner.deliveredBefore`. */
-  onPingAck(ack: BdpPingAck): void {
-    const suggest = this.bdp.onPingAck(ack, this.owner, this.sendWait)
-    const wantBytes = suggest.bytes === 'grow'
-    const wantMsgs = suggest.msgs === 'grow'
-    if (!wantBytes && !wantMsgs) return
-    if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD) return
-    if (wantBytes) {
-      const remaining = this.grantedBytes - Math.max(this.receivedBytes, this.consumedBytes)
-      const needsLimit = this.arrived || remaining < this.byteWindow
-      this.bdp.growBytes()
-      if (needsLimit) this.advertiseBytes('flow-control')
+  /** The sender's credit ran out on `axes` (see `BYTES_AXIS`), on a path of `baseRtt` ms (`Infinity`: unmeasured). A
+   *  window it read two thirds of within that round trip doubles; with no round trip, one it consumed two thirds of
+   *  since the last demand. */
+  onDemand(axes: number, baseRtt: number): void {
+    if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.()) return
+    const now = performance.now()
+    const { sample } = this
+    const measured = Number.isFinite(baseRtt) && now - sample.at <= 2 * baseRtt
+    const bytes = measured ? this.receivedBytes - sample.bytes : this.consumedBytes - sample.consumedBytes
+    const messages = measured
+      ? this.receivedMessages - sample.messages
+      : this.consumedMessages - sample.consumedMessages
+    let grew = false
+    if (axes & BYTES_AXIS && this.byteWindowNow < this.byteWindowCap && bytes * 3 >= this.byteWindowNow * 2) {
+      this.byteWindowNow = Math.min(this.byteWindowCap, this.byteWindowNow * 2)
+      this.byteWindowBeforeRaise = 0
+      grew = true
     }
-    if (wantMsgs) {
-      this.bdp.growMsgs()
-      this.advertiseMessages('flow-control')
+    if (axes & MESSAGES_AXIS && this.msgWindowNow < CREDIT_MSG_WINDOW_MAX && messages * 3 >= this.msgWindowNow * 2) {
+      this.msgWindowNow = Math.min(CREDIT_MSG_WINDOW_MAX, this.msgWindowNow * 2)
+      grew = true
     }
-  }
-
-  /** Attach on the wire whose frames that go at once wait behind `sendWait`; on a page, its uplink's `roundTrips` and
-   *  its `downlink`. The wire of the last attach lost nothing to repair, and still answers the probe in flight. */
-  attach(sendWait: SendWait, roundTrips: RoundTrips | null = null, downlink: AttachedDownlink | null = null): void {
-    if (sendWait !== this.sendWait) {
-      this.sendWait = sendWait
-      this.roundTrips = roundTrips
-      this.downlink = downlink
-      downlink?.granted(this.grantedBytes - this.receivedBytes)
-      this.advertiseOnNewWire()
-    }
-    if (roundTrips) this.bdp.attach(roundTrips)
-  }
-
-  /** The wire went, or the channel ended: it holds nothing of the wire, and the next attach repairs what it lost. */
-  detach(): void {
-    this.sendWait = null
-    this.roundTrips = null
-    this.downlink = null
-    if (this.confirmTimer !== null) clearTimeout(this.confirmTimer)
-    this.confirmTimer = null
-  }
-
-  /** Frames held back arrived at once: the round in flight doesn't count them as delivered within its round trip. */
-  restartRound(): void {
-    this.bdp.reset()
+    this.takeSample(now)
+    if (grew) this.advertise('urgent-flow-control')
   }
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
-  private advertiseOnNewWire(): void {
-    this.bdp.reset()
+  attach(): void {
+    this.takeSample(performance.now())
     if (!this.wired) {
       this.wired = true
-      if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) {
-        this.advertiseBytes('flow-control')
-      }
+      if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) this.advertise('flow-control')
       return
     }
-    this.advertiseMessages('flow-control')
-    this.advertiseBytes('flow-control')
+    this.advertise('flow-control')
   }
 
   /** The largest byte window its peer's replay allows, advertised with the next limit. */
@@ -196,26 +155,9 @@ class ReceiveCredit {
     this.widened = true
   }
 
-  /** A publish arrived, which starts no BDP probe. */
+  /** A publish arrived, which takes no message credit. */
   onPublishArrived(): void {
     this.arrived = true
-  }
-
-  /** A sequenced frame arrived, which is the newest seq till the next. */
-  onSequencedArrival(): void {
-    this.receivedAt = undefined
-  }
-
-  /** A lossy value arrived: a `WINDOW` confirms it soon, with how long this side held it, and a lossy sender tells by
-   *  that whether its page keeps up. */
-  confirmSoon(): void {
-    this.receivedAt = performance.now()
-    this.confirmTimer ??= unrefTimer(setTimeout(this.confirm, WIRE_PIECES_ACK_GAP_MS))
-  }
-
-  private readonly confirm = (): void => {
-    this.confirmTimer = null
-    if (this.arrived) this.advertiseBytes('flow-control')
   }
 
   /** A publish of `bytes` was consumed, which takes no message credit. */
@@ -225,62 +167,61 @@ class ReceiveCredit {
 
   /** Raises the window to the batch-POST initial window and advertises it; never lowers it. */
   useBatchTransportInitial(): void {
-    const prev = this.byteWindow
-    this.bdp.raiseByteWindow(CREDIT_WINDOW_INITIAL_BYTES_BATCH)
-    if (this.byteWindow > prev) this.advertiseBytes('flow-control')
+    const window = Math.min(this.byteWindowCap, CREDIT_WINDOW_INITIAL_BYTES_BATCH)
+    if (window <= this.byteWindowNow) return
+    if (this.byteWindowBeforeRaise === 0) this.byteWindowBeforeRaise = this.byteWindowNow
+    this.byteWindowNow = window
+    this.advertise('flow-control')
   }
 
-  /** Back to the window before `useBatchTransportInitial`, where the estimator never grew the batch-POST one. */
+  /** Back to the window before `useBatchTransportInitial`, where it didn't grow since. */
   undoBatchTransportInitial(): void {
-    this.bdp.undoByteWindowRaise()
+    if (this.byteWindowBeforeRaise === 0) return
+    this.byteWindowNow = Math.min(this.byteWindowCap, this.byteWindowBeforeRaise)
+    this.byteWindowBeforeRaise = 0
+  }
+
+  /** The limits to grant now, as a grant row carries them (mod 2^32), counting them as advertised. */
+  limits(): { byteLimit: number; msgLimit: number } {
+    this.withheld = this.owner.holdsEnough?.() ?? false
+    if (!this.withheld) {
+      this.advertisedBytes = this.consumedBytes
+      this.grantedBytes = Math.max(this.grantedBytes, this.consumedBytes + this.byteWindow)
+    }
+    this.advertisedMessages = this.consumedMessages
+    this.grantedMessages = Math.max(this.grantedMessages, this.consumedMessages + this.msgWindowNow)
+    this.uncountedBytes = 0
+    this.arrived = false
+    return { byteLimit: this.grantedBytes >>> 0, msgLimit: this.grantedMessages >>> 0 }
+  }
+
+  private takeSample(at: number): void {
+    const { receivedBytes, receivedMessages, consumedBytes, consumedMessages } = this
+    this.sample = { at, bytes: receivedBytes, messages: receivedMessages, consumedBytes, consumedMessages }
   }
 
   private consume(bytes: number, messages: number): void {
     this.consumedBytes += bytes
     this.consumedMessages += messages
-    this.refresh()
-  }
-
-  private refresh(): void {
     // Until growth is advertised, refresh within the window the sender has.
-    const byteWindow = Math.min(this.bdp.byteWindow, this.grantedBytes - this.advertisedBytes)
-    if (this.consumedBytes - this.advertisedBytes >= byteWindow >> 2) this.advertiseBytes('flow-control')
-    if (this.consumedMessages - this.advertisedMessages >= this.bdp.msgWindow >> 2) {
-      this.advertiseMessages('flow-control')
-    }
+    const byteWindow = Math.min(this.byteWindowNow, this.grantedBytes - this.advertisedBytes)
+    const refreshes =
+      this.consumedBytes - this.advertisedBytes >= byteWindow >> 2 ||
+      this.consumedMessages - this.advertisedMessages >= this.msgWindowNow >> 2
+    if (refreshes) this.advertise('flow-control')
   }
 
-  private advertiseBytes(urgency: 'acknowledgement' | 'flow-control'): void {
+  /** The channel owes its grant. One for consumption goes urgently once half a window was consumed since the last
+   *  urgent one, as the sender may have run out; an `acknowledgement` rides. */
+  private advertise(urgency: Urgency): void {
     if (!this.fitted) return
-    this.withheld = this.owner.holdsEnough?.() ?? false
-    if (!this.withheld) this.advertisedBytes = this.consumedBytes
-    const limit = this.withheld ? this.grantedBytes : this.consumedBytes + this.byteWindow
-    if (limit > this.grantedBytes) {
-      this.downlink?.granted(limit - this.grantedBytes)
-      this.grantedBytes = limit
-    }
-    this.uncountedBytes = 0
-    this.arrived = false
-    let sent: Urgency = urgency
-    if ((this.consumedBytes - this.urgentBytes) * 2 > this.byteWindow) {
+    const halfBytes = (this.consumedBytes - this.urgentBytes) * 2 > this.byteWindow
+    const halfMessages = (this.consumedMessages - this.urgentMessages) * 2 > this.msgWindowNow
+    if (urgency === 'flow-control' && (halfBytes || halfMessages)) {
       this.urgentBytes = this.consumedBytes
-      sent = 'urgent-flow-control'
-    }
-    // A message limit behind rides with a byte limit that doesn't ride itself.
-    if (sent !== 'acknowledgement' && this.consumedMessages > this.advertisedMessages) {
-      this.advertiseMessages('acknowledgement')
-    }
-    this.owner.sendByteLimit(limit >>> 0, sent, this.receivedAt)
-  }
-
-  /** An `acknowledgement` rides the next message, so it is never urgent. */
-  private advertiseMessages(urgency: 'acknowledgement' | 'flow-control'): void {
-    this.advertisedMessages = this.consumedMessages
-    let sent: Urgency = urgency
-    if (urgency === 'flow-control' && (this.consumedMessages - this.urgentMessages) * 2 > this.bdp.msgWindow) {
       this.urgentMessages = this.consumedMessages
-      sent = 'urgent-flow-control'
+      urgency = 'urgent-flow-control'
     }
-    this.owner.sendMessageLimit((this.consumedMessages + this.bdp.msgWindow) >>> 0, sent)
+    this.owner.grant(urgency)
   }
 }

@@ -4,9 +4,14 @@ import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
 import { textEncoder } from '../../wire/envelope.js'
+import { encode, type Receipt } from '../../wire/frame.js'
+import { pieceRoute } from '../../wire/fragments.js'
+import { readU16, readU32, SEQ_OFFSET } from '../../wire/header.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
+import { WIRE_PIECE_MAX_BYTES, WIRE_PIECE_MIN_BYTES, WIRE_TURN_MS } from '../../constants.js'
 import { CONTROL_LANE, WireMux, lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
+import { PathEstimate, countsFrontier, eventBytes as recordEventBytes } from '../../flowControl/PathEstimate.js'
 
 /** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
  *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
@@ -20,15 +25,21 @@ type EventStreamOptions = {
 
 type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setTimeout> | undefined }
 
-/** The event stream to the page: data waits for it to ask for more, each channel in its lane, the lanes taking turns an
- *  event at a time; the wire's own frames go at once, or as the event under way ends. An event goes in chunks, as the
- *  stream asks, and nothing passes it once it started. */
+/** The event stream to the page: data waits for it to ask for more and for the path's room, each channel in its lane,
+ *  the lanes taking turns an event at a time; a frame larger than a turn goes in PIECE events. The wire's own frames go
+ *  at once, or as the event under way ends. An event goes in chunks, as the stream asks, and nothing passes it once it
+ *  started. */
 class EventStream implements BufferedWireQueue {
   readonly stream: PushSink
+  readonly path = new PathEstimate()
+  /** Looks again while data waits for the path's room. */
+  private timer: ReturnType<typeof setTimeout> | null = null
   /** What waits, by its encoded bytes. */
   private readonly waiting = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame, sizeOf: eventBytes })
   /** The frame whose event is going to the stream, and how far it went. */
   private current: { frame: Uint8Array<ArrayBuffer>; offset: number } | null = null
+  /** A publish's body whose head's event is under way: it follows that event before any other. */
+  private pendingBody: Uint8Array<ArrayBuffer> | null = null
   /** Whether the stream asks for more. */
   private takes: boolean
   /** Runs once the stream took all that waited for it. */
@@ -46,6 +57,8 @@ class EventStream implements BufferedWireQueue {
       onCancel()
     }
     this.stream = createPushSink(useNodeStream, onGone, onTake)
+    // The page's receipts ride its batch POSTs till its streaming upload opens.
+    this.path.feedback = 'batched'
     this.takes = this.stream.push(textEncoder.encode(': open\n\n'))
   }
 
@@ -78,7 +91,19 @@ class EventStream implements BufferedWireQueue {
 
   /** The encoded bytes the stream holds, and those waiting for it to ask. */
   get heldBytes(): number {
-    return this.streamBytes + this.waiting.bytes
+    return this.streamBytes + this.waiting.waitingBytes
+  }
+
+  waitsForRoom(): void {
+    const { path } = this
+    const now = performance.now()
+    if (path.marksDue(now, true)) this.send(path.mark(now))
+  }
+
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
+  receipt(receipt: Receipt, at: number): void {
+    this.path.receipt(receipt, at)
+    if (this.takes) this.handWaiting()
   }
 
   /** The encoded bytes queued ahead of a frame that goes at once. */
@@ -91,9 +116,9 @@ class EventStream implements BufferedWireQueue {
    *  time. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     const lane = this.waiting.laneOf(frame)
-    const goes = lane === CONTROL_LANE || (this.takes && this.waiting.size === 0)
-    if (goes && this.current === null) this.startEvent(frame)
-    else this.waiting.push(frame, lane)
+    if (lane === CONTROL_LANE && this.current === null) return this.startEvent(frame)
+    this.waiting.push(frame, lane)
+    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO && this.takes && this.current === null) this.handWaiting()
   }
 
   waitingPublishes(ix: number): number {
@@ -123,6 +148,8 @@ class EventStream implements BufferedWireQueue {
    *  each channel's end as its server channel settled with it. What the stream then holds goes `letGoAfter` ms later,
    *  unless its page left before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
     const waiting = this.waiting.clear()
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
@@ -134,27 +161,54 @@ class EventStream implements BufferedWireQueue {
     if (this.beforeLetGo !== null) this.beforeLetGo.timer = unrefTimer(setTimeout(() => this.letGo(), letGoAfter))
   }
 
-  /** Hands the stream what waits, as far as it asks: an event of each channel's lane in turn. A publish's body follows
-   *  its head before any other event: the head keeps the turn till its event ended. */
+  /** Hands the stream what waits, as far as it and the path's room allow: an event of each channel's lane in turn. A
+   *  publish's body follows its head before any other event: the head keeps the turn till its event ended. */
   private handWaiting(): void {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
     this.takes = true
     if (this.current !== null) this.pushChunks()
+    const { path } = this
+    const turn = path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : Number.POSITIVE_INFINITY
+    const whole = Math.max(WIRE_PIECE_MAX_BYTES, path.measured ? path.rate * 1000 : 0)
+    let blocked = false
     this.waiting.turns((lane) => {
       if (!this.takes || this.current !== null) return 'held'
-      const frame = this.waiting.shift(lane)
-      assert(frame !== undefined)
-      this.startEvent(frame)
-      if (frame[0] !== TAG.PUBLISH_TO) return 'went'
-      if (this.current !== null) return 'held'
-      const body = this.waiting.shift(lane)
-      assert(body !== undefined)
+      const room = () => path.room()
+      const handing = this.waiting.take(lane, room, { turn, whole, pieces: true })
+      if (handing === null) {
+        blocked ||= this.waiting.lane(lane) !== undefined
+        return 'passed'
+      }
+      const { head, body } = handing
+      if (!handing.whole) {
+        const route = pieceRoute(
+          handing.unit,
+          body ? { index: readU16(head, 1), seq: readU32(head, SEQ_OFFSET) } : null,
+        )
+        const slice = handing.unit.subarray(handing.at, handing.at + handing.n)
+        this.startEvent(encode.piece(route.route, route.routeSeq, route.kind, handing.unit.byteLength, slice))
+        return 'went'
+      }
+      this.startEvent(head)
+      if (body === undefined) return 'went'
+      if (this.current !== null) {
+        this.pendingBody = body
+        return 'held'
+      }
       this.startEvent(body)
       return 'went'
     })
+    const now = performance.now()
+    if (path.marksDue(now, blocked)) this.send(path.mark(now))
+    path.backlogged = blocked
+    if (blocked && this.timer === null && path.measured)
+      this.timer = unrefTimer(setTimeout(() => this.handWaiting(), path.drainsIn(WIRE_PIECE_MIN_BYTES)))
     if (this.takes && this.waiting.size === 0) this.onTaken?.()
   }
 
   private startEvent(frame: Uint8Array<ArrayBuffer>): void {
+    if (countsFrontier(frame)) this.path.handed(recordEventBytes(frame.byteLength))
     this.current = { frame, offset: 0 }
     this.pushChunks()
   }
@@ -173,9 +227,17 @@ class EventStream implements BufferedWireQueue {
     } while (this.takes && current.offset < frame.byteLength)
     if (current.offset < frame.byteLength) return
     this.current = null
+    const body = this.pendingBody
+    if (body !== null) {
+      this.pendingBody = null
+      return this.startEvent(body)
+    }
     const control = this.waiting.lane(CONTROL_LANE)
     while (control !== undefined && control.length > 0) {
-      this.takes = this.stream.push(encodeSseEvent(this.waiting.shift(CONTROL_LANE)!))
+      const frame = this.waiting.shift(CONTROL_LANE)
+      assert(frame !== undefined)
+      if (countsFrontier(frame)) this.path.handed(recordEventBytes(frame.byteLength))
+      this.takes = this.stream.push(encodeSseEvent(frame))
     }
     this.waiting.settle(CONTROL_LANE)
   }
@@ -186,7 +248,7 @@ function encodedBytes(bytes: number): number {
   return Math.ceil((bytes * 4) / 3)
 }
 
-/** What `frame`'s event takes: its base64url and the 8 bytes around it. */
+/** What `frame`'s event takes. */
 function eventBytes(frame: Uint8Array<ArrayBuffer>): number {
-  return encodedBytes(frame.byteLength) + 8
+  return recordEventBytes(frame.byteLength)
 }

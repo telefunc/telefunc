@@ -12,7 +12,6 @@ export type {
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type { ClientChannelTransport, OutboundFrame } from './ClientConnection.js'
-import type { Uplink } from '../../flowControl/client/Uplink.js'
 import type { ReadyPayload, ReconciledPayload } from '../../wire/payloads.js'
 import {
   UPGRADE_ATTEMPT_TIMEOUT_MS,
@@ -38,8 +37,6 @@ type ProbeWire = {
   send: (frame: Uint8Array<ArrayBuffer>) => void
   /** Closes it; it tells its owner nothing more. */
   close: () => void
-  /** The uplink of the wire it opens. */
-  uplink: Uplink
 }
 
 /** What the open probe tells the upgrade until it closes or is adopted. */
@@ -53,7 +50,6 @@ type ProbeSession = {
   upgradeId: string
   sessionId: string
   probeHeartbeat: Heartbeat
-  uplink: Uplink
 }
 
 /** Kept apart, as recovery differs: `emitted` may have reached the server, `not-emitted` leaves the wire usable. */
@@ -374,7 +370,7 @@ class Upgrade implements ProbeOwner {
     assert(this.state.tag === 'probing' && this.state.attempt === attempt)
     const probeHeartbeat = this.keepProbeAlive(probe, attempt, pingInterval)
     const upgradeId = randomUuid()
-    const session = { upgradeId, sessionId, probeHeartbeat, uplink: probe.uplink }
+    const session = { upgradeId, sessionId, probeHeartbeat }
     const ready = createDeferred<ReadyPayload | null>()
     const onAbort = () => ready.resolve(null)
     attempt.signal.addEventListener('abort', onAbort, { once: true })

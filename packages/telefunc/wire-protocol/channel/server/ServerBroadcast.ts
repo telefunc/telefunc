@@ -38,7 +38,7 @@ import { ACK_STATUS, encode, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
-import { LossyDelivery } from './LossyDelivery.js'
+import { LossyStream } from '../LossyStream.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
@@ -95,7 +95,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
   readonly lossy: boolean
-  private readonly lossyPublishes: LossyDelivery<PublishBody> | null
+  private readonly lossyPublishes: LossyStream<PublishBody> | null
 
   constructor(opts: BroadcastChannelOptions) {
     super()
@@ -104,8 +104,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.key = key
     this.lossy = lossy
     this.lossyPublishes = lossy
-      ? new LossyDelivery({
-          attached: () => this.attached,
+      ? new LossyStream({
+          path: () => this.lossyPath(),
           hand: (body) => {
             const peer = this.publishes.status === 'disconnected' ? this.publishes.replayPeer : this.peer
             assert(peer)
@@ -327,8 +327,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     super.abort(abortValue, message)
   }
 
-  protected override onPageHas(lastSeq: number, heldMs?: number): void {
-    super.onPageHas(lastSeq, heldMs)
+  protected override onPageHas(lastSeq: number): void {
+    super.onPageHas(lastSeq)
     this.lossyPublishes?.mayGo()
   }
 

@@ -14,18 +14,12 @@ type BufferedFrame = {
   channelIx: number
   seq?: number
   waitingSince: number
-  receivedAt?: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
 /** A channel's last frame while it waits: `forHeadroom` for the transport to take it, else held. */
 type QueuedLast = { record: ChannelRecord; entry: BufferedFrame; forHeadroom: boolean }
 /** Encode a frame with its channel index and sequence number. */
 type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
-
-/** Key credit reports by channel and frame type so newer reports can replace older ones. */
-function limitKey({ frame, channelIx }: BufferedFrame): number | null {
-  return frame[0] === TAG.WINDOW || frame[0] === TAG.MSG_WINDOW ? channelIx * 256 + frame[0] : null
-}
 
 /** The connection and transport that own the send queue. */
 interface SendQueueOwner {
@@ -111,23 +105,21 @@ class SendQueue {
     return { seq, byteLength: frame.byteLength }
   }
 
-  /** Sends the frame `frameOf` makes for `channel` without a seq, or holds it as `send` does: a late WINDOW is still
-   *  right, its limit cumulative. A WINDOW goes with `receivedAt`, the arrival of the newest seq it names, if it is a
-   *  lossy value. False, sending nothing, once the channel sends nothing more. */
+  /** Sends the frame `frameOf` makes for `channel` without a seq, or holds it as `send` does. False, sending nothing,
+   *  once the channel sends nothing more. */
   sendUnsequenced(
     channel: MuxChannel,
     kind: OutboundFrameKind,
     frameOf: (record: ChannelRecord) => Uint8Array<ArrayBuffer>,
-    receivedAt?: number,
   ): boolean {
     const record = this.channels.of(channel)
     if (record === undefined) return false
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
-      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now(), receivedAt })
+      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
       return true
     }
-    this.owner.transport.sendFrame({ kind, frame, receivedAt })
+    this.owner.transport.sendFrame({ kind, frame })
     return true
   }
 
@@ -231,25 +223,17 @@ class SendQueue {
   drain(releasable: (ix: number) => boolean): OutboundFrame[] {
     const frames: OutboundFrame[] = []
     const sendBuffer = this.sendBuffer
-    // Send only the newest WINDOW and MSG_WINDOW for each channel.
-    const newestLimit = new Map<number, BufferedFrame>()
-    for (const entry of sendBuffer) {
-      const key = limitKey(entry)
-      if (key !== null) newestLimit.set(key, entry)
-    }
     const { transport } = this.owner
     let ahead = 0
     let writeIx = 0
     let behind = false
     for (const entry of sendBuffer) {
-      const { frame, kind, channelIx, seq, receivedAt } = entry
+      const { frame, kind, channelIx, seq } = entry
       if (behind || !releasable(channelIx)) {
         behind ||= this.channels.isUndeclared(channelIx) || this.holdsBack(channelIx)
         sendBuffer[writeIx++] = entry
         continue
       }
-      const key = limitKey(entry)
-      if (key !== null && newestLimit.get(key) !== entry) continue
       if (seq !== undefined) {
         if (this.waiting.lane(channelIx) !== undefined || !transport.takes(channelIx, frame.byteLength, ahead)) {
           this.waitForHeadroom({ ...entry, seq })
@@ -258,7 +242,7 @@ class SendQueue {
         ahead += frame.byteLength
         this.channels.get(channelIx)?.replay.push(seq, frame, kind, ++this.handed)
       }
-      frames.push({ kind, frame, released: true, receivedAt })
+      frames.push({ kind, frame, released: true })
     }
     sendBuffer.length = writeIx
     this.awaitedPrefix = 0

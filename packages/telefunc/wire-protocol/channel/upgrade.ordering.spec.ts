@@ -6,6 +6,7 @@ import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
 import { WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import { PathEstimate } from '../flowControl/PathEstimate.js'
 
 function createHarness() {
   const mux = new ChannelMux()
@@ -27,6 +28,9 @@ function createHarness() {
         copiedBytes: 0,
         whenTaken() {},
         whenLetGo: (onLetGo) => onLetGo(),
+        path: new PathEstimate(),
+        receipt() {},
+        waitsForRoom() {},
       }),
       close: () => (terminated = true),
     }

@@ -1,0 +1,459 @@
+export { PathEstimate, Ingress, Demands, countsFrontier, eventBytes, recordBytes }
+export type { IngressOwner }
+
+import {
+  LOSSY_CONFIRM_SLACK_MS,
+  LOSSY_RTT_WINDOW_MS,
+  SSE_FLUSH_THROTTLE_MS,
+  SSE_POST_IDLE_FLUSH_DELAY_MS,
+  WIRE_MARK_GAP_MS,
+  WIRE_MARK_MIN_BYTES,
+  WIRE_SEND_AHEAD_MIN_BYTES,
+  WIRE_SEND_AHEAD_ROUND_TRIPS,
+  WIRE_TURN_MS,
+} from '../constants.js'
+import { encode, type Demand, type GrantRow, type Receipt } from '../wire/frame.js'
+import { HEADER, SEQ_SPAN } from '../wire/header.js'
+import { TAG } from '../wire/tags.js'
+import { assertProtocol } from '../wire/protocolViolation.js'
+import type { Urgency } from './credit.js'
+
+// Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
+// says what arrived, which would otherwise count itself forever. A WebSocket record costs its message bytes, a LENGTH
+// ahead of it included; an SSE event `eventBytes`; an upload record `recordBytes`.
+
+/** Whether `frame` counts toward the bytes a receipt says were read: not a RECEIPT, a RECEIPT_REQ or a bare PING or
+ *  PONG. Such a frame still takes its time on the wire, but nothing waits for a receipt of it. */
+function countsFrontier(frame: Uint8Array): boolean {
+  const tag = frame[0]
+  if (tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return false
+  return !((tag === TAG.PING || tag === TAG.PONG) && frame.byteLength === HEADER)
+}
+
+/** An SSE event's bytes for a record of `bytes`, base64url unpadded. */
+function eventBytes(bytes: number): number {
+  return 8 + Math.ceil((4 * bytes) / 3)
+}
+
+/** An upload record's bytes for a frame of `bytes`, its u32 length ahead of it. */
+function recordBytes(bytes: number): number {
+  return 4 + bytes
+}
+
+/** A RECEIPT_REQ handed to the carrier: where it stands among the bytes sent, when it went, the busy interval it went
+ *  in, and whether data waited for room since the mark before it. */
+type Mark = { id: number; end: number; at: number; busy: number; held: boolean }
+
+/** How many marks a sender remembers: a receipt names the newest and an earlier one, never an older one than this. */
+const MARKS_KEPT = 16
+/** How many busy rounds the capacity keeps its fastest of, and how many slower ones in a row displace it. */
+const BUSY_ROUNDS = 3
+/** Spans shorter than this say nothing of a rate: the coarsest clock a browser gives a page. */
+const CLOCK_MS = 1
+/** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue. */
+const QUEUE_SLACK_MS = 5
+/** The gains on a lossy value's round trip of room, and on its pace: past it while the path shows no queue, under it to
+ *  drain one. */
+const LOSSY_GAIN = 1.25
+const LOSSY_DRAIN_GAIN = 0.75
+
+/** One direction of a wire as its sender knows it: what it handed, what the receiver said it read, the round trip of
+ *  its marks and the rate the path carried between two of them while data kept coming. Its receiver dates arrivals
+ *  and sends facts; it runs no estimate of its own for this direction. */
+class PathEstimate {
+  /** The bytes handed to the carrier that count (`countsFrontier`), and those the receiver said it read. */
+  sent = 0
+  took = 0
+  private readonly marks: Mark[] = []
+  private nextMark = 1
+  private lastMarkAt = Number.NEGATIVE_INFINITY
+  private markedUpTo = 0
+  /** How many marks went in the current busy interval. */
+  private busyMarks = 0
+  /** Bumps each time the sender hands data with nothing in flight and none waiting for room: two marks of one busy
+   *  interval bound a rate. */
+  private busy = 0
+  /** Data waits for room: the busy interval goes on, however empty the path got. */
+  backlogged = false
+  /** How the receiver's receipts come back: each as it goes, or in a page's batch POSTs, one out at a time, each a
+   *  flush throttle after the last. */
+  feedback: 'streamed' | 'batched' = 'streamed'
+  /** Data waited for room since the last mark: the rate up to the next is the path's, not only what the sender had. */
+  private held = false
+  /** In bytes per ms, the fastest clean rate of the last busy rounds; 0 until two marks of one interval measure it. A
+   *  quiet path keeps it: only slower busy rounds displace it. */
+  private capacity = 0
+  private readonly rounds: number[] = []
+  private slower = 0
+  /** The last busy round of less than a mark's worth measured past a gain over the capacity. */
+  private jumped = false
+  /** The round trips of the last `LOSSY_RTT_WINDOW_MS` that no later one undercuts, least first. */
+  private readonly rtts: { rtt: number; at: number }[] = []
+  /** When a round trip last came within a queue's slack of the least. */
+  private quietAt = Number.NEGATIVE_INFINITY
+  /** When the pace lets the next lossy value go. */
+  private lossyAt = 0
+  /** A lossy value went alone, or a feedback gap after the last mark: a mark follows it, so that its receipt frees room
+   *  for the next as soon as it is read, and the first times the path with nothing ahead of it. */
+  private marksLossy = false
+  /** In ms, how late the receipts came lately past the base round trip, but for a forward queue: its feedback's service
+   *  gap. */
+  private gap = 0
+  /** Each leg's least, offset by the clocks': the forward leg's excess over it is the queue ahead of this side's data,
+   *  the way back's what a receipt waited on its way, a page's POST outbox among it. */
+  private forwardLeast = Number.POSITIVE_INFINITY
+  private backLeast = Number.POSITIVE_INFINITY
+  private firstSent = 0
+  private firstArrived: number | null = null
+  /** How many receipts in a row saw a forward queue. */
+  private queued = 0
+
+  /** The bytes in flight: handed, and not yet said read. */
+  get flight(): number {
+    return this.sent - this.took
+  }
+
+  /** The bytes handed since the last mark. */
+  get unmarked(): number {
+    return this.sent - this.markedUpTo
+  }
+
+  /** In ms, the least round trip of the last `LOSSY_RTT_WINDOW_MS`, the receiver's hold and the way back's queue taken
+   *  out: a path that slowed shows its new one within the window. */
+  get baseRtt(): number {
+    return this.rtts[0]?.rtt ?? Number.POSITIVE_INFINITY
+  }
+
+  /** Whether a rate is measured. */
+  get measured(): boolean {
+    return this.capacity > 0
+  }
+
+  /** In bytes per ms, what the path carries now: its capacity, less a quarter while a forward queue stands. */
+  get rate(): number {
+    return this.queued >= 2 ? 0.75 * this.capacity : this.capacity
+  }
+
+  /** The base round trip in µs for a RECEIPT_REQ's demand, 0 where unmeasured. */
+  get baseRttUs(): number {
+    return Number.isFinite(this.baseRtt) ? Math.min(0xffffffff, Math.max(1, Math.round(this.baseRtt * 1000))) : 0
+  }
+
+  /** `units` that count were handed to the carrier at `at`. */
+  handed(units: number): void {
+    // With nothing in flight the path went idle: what comes now starts a new busy interval.
+    if (units > 0 && this.sent === this.took && !this.backlogged) {
+      this.busy++
+      this.busyMarks = 0
+    }
+    this.sent += units
+  }
+
+  /** Whether a mark is due after what was just handed, `blocked` where the room ran out: then at once unless one is in
+   *  flight, as only a receipt frees room. Otherwise once enough went unmarked, a feedback gap apart, but for the second
+   *  of a busy interval still under way, so that a train is timed at both its ends. */
+  marksDue(now: number, blocked: boolean): boolean {
+    const unmarked = this.sent - this.markedUpTo
+    if (unmarked === 0) return false
+    if (blocked) return (this.marks.at(-1)?.end ?? 0) <= this.took
+    if (this.marksLossy) return true
+    if (unmarked < WIRE_MARK_MIN_BYTES) return false
+    return (this.busyMarks === 1 && this.flight >= WIRE_MARK_MIN_BYTES) || now - this.lastMarkAt >= WIRE_MARK_GAP_MS
+  }
+
+  /** A RECEIPT_REQ to hand now, at `now`, behind what was handed, with the `demand` of credit run out if any. */
+  mark(now: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
+    const id = this.nextMark
+    this.nextMark = this.nextMark === 0xffffffff ? 1 : this.nextMark + 1
+    this.marks.push({ id, end: this.sent, at: now, busy: this.busy, held: this.held || this.backlogged })
+    this.held = false
+    if (this.marks.length > MARKS_KEPT) this.marks.shift()
+    this.lastMarkAt = now
+    this.markedUpTo = this.sent
+    this.busyMarks++
+    this.marksLossy = false
+    return encode.receiptReq(id, demand)
+  }
+
+  /** Takes a RECEIPT that arrived at `at`. Returns whether it said more was read. */
+  receipt({ frontier, timing }: Receipt, at: number): boolean {
+    const outstanding = this.sent - this.took
+    const newly = (frontier - this.took) >>> 0
+    // A receipt older than the newest says nothing new; one past what was sent is the peer's error.
+    if (newly >= SEQ_SPAN / 2) return false
+    assertProtocol(newly <= outstanding, 'RECEIPT of more than was sent')
+    this.took += newly
+    if (timing === null) return newly > 0
+    const mark = this.marks.find((each) => each.id === timing.mark)
+    if (mark === undefined) return newly > 0
+    assertProtocol(mark.end <= this.took, 'RECEIPT of a mark past what it read')
+    this.time(mark, timing.arrivedMs, timing.writtenMs, at)
+    const { span } = timing
+    if (span === null) return newly > 0
+    const prior = this.marks.find((each) => each.id === span.mark)
+    if (prior && prior.busy === mark.busy && mark.end > prior.end) {
+      const sentIn = mark.at - prior.at
+      const arrivedIn = span.us / 1000
+      const elapsed = Math.max(sentIn, arrivedIn)
+      const rate = (mark.end - prior.end) / elapsed
+      // A round where nothing waited for room, and that the path didn't spread out, measured the sender: only a train of
+      // its may raise the rate.
+      const pathBound = mark.held || arrivedIn >= 2 * sentIn
+      const train = mark.end - prior.end >= WIRE_MARK_MIN_BYTES && rate >= this.capacity
+      if (elapsed >= CLOCK_MS && (pathBound || train)) this.sampled(rate, mark.end - prior.end)
+    }
+    return newly > 0
+  }
+
+  /** A mark sent at `mark.at` arrived at `arrivedMs` and its receipt went at `writtenMs`, both of the peer's clock, and
+   *  came back at `at`: `(a − s) − (w − r)` is the round trip without the peer's hold. */
+  private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number): void {
+    const hold = (writtenMs - arrivedMs) >>> 0
+    if (hold >= SEQ_SPAN / 2) return
+    // Each leg on both clocks, from the first mark timed: its least is where nothing waited on it.
+    if (this.firstArrived === null) {
+      this.firstArrived = arrivedMs
+      this.firstSent = mark.at
+    }
+    const forward = ((arrivedMs - this.firstArrived) | 0) - (mark.at - this.firstSent)
+    const back = at - this.firstSent - ((writtenMs - this.firstArrived) | 0)
+    if (forward < this.forwardLeast) this.forwardLeast = forward
+    if (back < this.backLeast) this.backLeast = back
+    // The forward leg and the least way back: a receipt that waited on its way says nothing of the path's.
+    const rtt = Math.max(CLOCK_MS, forward + this.backLeast)
+    while ((this.rtts[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.rtts.shift()
+    while ((this.rtts.at(-1)?.rtt ?? 0) >= rtt) this.rtts.pop()
+    this.rtts.push({ rtt, at })
+    const late = hold + back - this.backLeast
+    this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
+    const excess = forward - this.forwardLeast
+    const slack = Math.max(QUEUE_SLACK_MS, Number.isFinite(this.baseRtt) ? this.baseRtt / 4 : 0)
+    this.queued = excess > slack ? this.queued + 1 : 0
+    if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
+  }
+
+  /** A busy round of `bytes` measured `rate`: the fastest of the last rounds stands, till as many slower ones in a row.
+   *  One of less than a mark's worth past a gain over it stands only behind another, so that a value read late doesn't. */
+  private sampled(rate: number, bytes: number): void {
+    const jumps = bytes < WIRE_MARK_MIN_BYTES && this.capacity > 0 && rate > LOSSY_GAIN * this.capacity
+    const stands = !jumps || this.jumped
+    this.jumped = jumps
+    if (!stands) return
+    this.rounds.push(rate)
+    if (this.rounds.length > BUSY_ROUNDS) this.rounds.shift()
+    if (rate >= this.capacity) {
+      this.capacity = rate
+      this.slower = 0
+    } else if (++this.slower >= BUSY_ROUNDS) {
+      this.capacity = Math.max(...this.rounds)
+      this.slower = 0
+    }
+  }
+
+  /** The bytes that may go now. With no rate, a send-ahead's worth that grows with what was read, so it doubles each
+   *  round trip: what the wire sends next, its control frames among them, waits behind no more than that on a slow
+   *  link. With a rate, what the path drains in `WIRE_SEND_AHEAD_ROUND_TRIPS` round trips, or in two turns where that
+   *  is more: the rate is measured from what the room let go, so a room of a few millisecond round trips would keep it
+   *  from rising to the path's. */
+  room(): number {
+    const flight = this.sent - this.took
+    if (!this.measured || !Number.isFinite(this.baseRtt)) return WIRE_SEND_AHEAD_MIN_BYTES + this.took - flight
+    const ahead = Math.max(WIRE_SEND_AHEAD_ROUND_TRIPS * (this.baseRtt + this.gap), 2 * WIRE_TURN_MS)
+    return Math.max(WIRE_SEND_AHEAD_MIN_BYTES, this.rate * ahead) - flight
+  }
+
+  /** In ms, how late a receipt comes past the base round trip: its service gap, and where the receipts ride batch
+   *  POSTs, at least a POST's throttle, less the idle flush the least way back already waited. */
+  private get ackGap(): number {
+    if (this.feedback === 'streamed') return this.gap
+    return Math.max(this.gap, SSE_FLUSH_THROTTLE_MS - SSE_POST_IDLE_FLUSH_DELAY_MS)
+  }
+
+  /** Whether a lossy value of `bytes` goes now: alone on the path, or within a round trip's worth of room once its pace
+   *  let the last go, so newer values wait here, where they can take its place, rather than behind it on the path. One
+   *  that goes holds the pace for its time at the capacity, past it while the path shows no queue, under it to drain
+   *  one. */
+  takesLossy(bytes: number, now: number): boolean {
+    const flight = this.sent - this.took
+    if (!this.measured || !Number.isFinite(this.baseRtt))
+      return flight === 0 || this.room() > 0 ? this.sendsLossy(now) : this.holdsLossy()
+    const rate = this.capacity * (now - this.quietAt < LOSSY_RTT_WINDOW_MS / 2 ? LOSSY_GAIN : LOSSY_DRAIN_GAIN)
+    const paced = now < this.lossyAt && flight >= this.capacity * this.baseRtt
+    if (flight > 0 && (paced || rate * this.baseRtt + this.capacity * this.ackGap <= flight)) return this.holdsLossy()
+    this.lossyAt = Math.max(this.lossyAt, now) + bytes / rate
+    return this.sendsLossy(now)
+  }
+
+  /** In ms, how long until the pace lets the next lossy value go, 0 if it does now. */
+  lossyWaitMs(now: number): number {
+    return Math.max(0, this.lossyAt - now)
+  }
+
+  /** A lossy value waits: the round's rate is the path's. */
+  private holdsLossy(): false {
+    this.held = true
+    return false
+  }
+
+  /** A lossy value goes: alone, a feedback gap after the last mark, or deep in a send-ahead with no rate, a mark follows
+   *  it, so that the receipts free that burst's room a value at a time. */
+  private sendsLossy(now: number): true {
+    const due = this.sent === this.took || now - this.lastMarkAt >= WIRE_MARK_GAP_MS
+    if (due || (!this.measured && 2 * this.flight >= WIRE_SEND_AHEAD_MIN_BYTES)) this.marksLossy = true
+    return true
+  }
+
+  /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path, so a newer one takes
+   *  their place: the oldest waited past a round trip, its feedback's gap and the slack, or the path carries them in no
+   *  less than the slack. */
+  fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
+    const round = Number.isFinite(this.baseRtt) ? this.baseRtt : 0
+    if (now - oldestAt > round + this.ackGap + LOSSY_CONFIRM_SLACK_MS) return true
+    return this.measured && bytes / this.capacity >= LOSSY_CONFIRM_SLACK_MS
+  }
+
+  /** How long until the path drained `bytes` more of the flight, at the rate; 0 with none. */
+  drainsIn(bytes: number): number {
+    const rate = this.rate
+    return rate > 0 ? Math.max(1, bytes / rate) : 0
+  }
+}
+
+/** The channels whose credit ran out on a wire, and on which axes: one RECEIPT_REQ says so for all of them as this
+ *  task ends, with the path's base round trip, which tells their receivers how fast a window of theirs was read. */
+class Demands {
+  private readonly path: PathEstimate
+  private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
+  private readonly axes = new Map<number, number>()
+
+  constructor(path: PathEstimate, send: (frame: Uint8Array<ArrayBuffer>) => void) {
+    this.path = path
+    this.send = send
+  }
+
+  /** Channel `ix`'s credit ran out on `axes`. */
+  add(ix: number, axes: number): void {
+    if (this.axes.size === 0) queueMicrotask(this.sendAll)
+    this.axes.set(ix, (this.axes.get(ix) ?? 0) | axes)
+  }
+
+  private readonly sendAll = (): void => {
+    const rows = [...this.axes].map(([ix, axes]) => ({ ix, axes }))
+    this.axes.clear()
+    if (rows.length > 0) this.send(this.path.mark(performance.now(), { baseRttUs: this.path.baseRttUs, rows }))
+  }
+}
+
+/** Sends the RECEIPTs of a wire's ingress, and reads its channels' grants. */
+interface IngressOwner {
+  /** Sends `frame` now, or with this side's next frame where `urgency` is an `acknowledgement`. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void
+}
+
+/** A read at its arrival: which one, and when. */
+type Read = { n: number; at: number }
+
+/** One direction of a wire as its receiver reads it: the bytes read, when its marks arrived, and the grants its
+ *  channels owe the sender. Its RECEIPTs carry all three. */
+class Ingress {
+  private readonly owner: IngressOwner
+  /** The bytes read that count (`countsFrontier`). */
+  private frontier = 0
+  private read: Read = { n: 0, at: 0 }
+  /** The newest mark that arrived since the last receipt, and an earlier one read apart from it. */
+  private latest: { mark: number; read: Read } | null = null
+  private prior: { mark: number; read: Read } | null = null
+  /** The channels whose grant the next receipt carries, by ix. */
+  private readonly rows = new Map<number, () => GrantRow>()
+  /** The most urgent receipt owed, null for none. */
+  private owed: Urgency | null = null
+  private sendQueued = false
+
+  constructor(owner: IngressOwner) {
+    this.owner = owner
+  }
+
+  /** A physical read at `at`: a WebSocket message, an SSE event or a POST's chunk; its records share its time. */
+  arrived(at: number): void {
+    this.read = { n: this.read.n + 1, at }
+  }
+
+  /** A record of `units` that counts was read. */
+  counted(units: number): void {
+    this.frontier += units
+  }
+
+  /** A RECEIPT_REQ of `mark` was read: a receipt goes as this task ends. */
+  marked(mark: number): void {
+    if (this.latest !== null && this.latest.read.n !== this.read.n) this.prior = this.latest
+    this.latest = { mark, read: this.read }
+    this.owe('flow-control')
+  }
+
+  /** Channel `ix` owes the sender its grant, which `row` reads as the receipt goes. */
+  grant(ix: number, row: () => GrantRow, urgency: Urgency): void {
+    this.rows.set(ix, row)
+    this.owe(urgency)
+  }
+
+  /** The channel `ix` left the wire: it owes nothing on it. */
+  forget(ix: number): void {
+    this.rows.delete(ix)
+  }
+
+  /** What is owed goes as this task ends, all in one receipt; an urgent grant goes at once. */
+  private owe(urgency: Urgency): void {
+    if (urgency === 'urgent-flow-control') {
+      this.owed = urgency
+      return this.send()
+    }
+    if (this.owed !== 'flow-control') this.owed = urgency
+    if (this.sendQueued) return
+    this.sendQueued = true
+    queueMicrotask(this.sendOwed)
+  }
+
+  private readonly sendOwed = (): void => {
+    this.sendQueued = false
+    this.send()
+  }
+
+  /** Sends what is owed now: an `acknowledgement` rides the next frame this side sends. */
+  private send(): void {
+    const urgency = this.owed
+    if (urgency === null) return
+    this.owner.sendReceipt(this.take(), urgency)
+  }
+
+  /** The receipt owed, as it goes now. */
+  take(): Uint8Array<ArrayBuffer> {
+    const now = performance.now()
+    const { latest, prior } = this
+    const timing =
+      latest === null
+        ? null
+        : {
+            mark: latest.mark,
+            arrivedMs: Math.floor(latest.read.at) >>> 0,
+            writtenMs: Math.floor(now) >>> 0,
+            span: prior === null || prior.read.n === latest.read.n ? null : spanOf(prior, latest),
+          }
+    if (latest !== null) this.prior = latest
+    this.latest = null
+    const rows: GrantRow[] = []
+    for (const row of this.rows.values()) rows.push(row())
+    this.rows.clear()
+    this.owed = null
+    return encode.receipt({ frontier: this.frontier >>> 0, timing, rows })
+  }
+
+  /** Whether a receipt is owed. */
+  get owes(): boolean {
+    return this.owed !== null
+  }
+}
+
+/** The µs between two marks' reads, as a receipt's span says it. */
+function spanOf(prior: { mark: number; read: Read }, latest: { read: Read }): { mark: number; us: number } {
+  return { mark: prior.mark, us: Math.min(0xffffffff, Math.round((latest.read.at - prior.read.at) * 1000)) }
+}

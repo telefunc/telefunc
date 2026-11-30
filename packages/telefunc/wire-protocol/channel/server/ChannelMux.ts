@@ -17,7 +17,15 @@ import {
   type ChannelTransport,
   type ChannelTransports,
 } from '../../constants.js'
-import { channelOf, decodeClientFrame, encode, isOneFrame, messageFrames, tookOf, withTook } from '../../wire/frame.js'
+import {
+  channelOf,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  messageFrames,
+  type Demand,
+  type GrantRow,
+} from '../../wire/frame.js'
 import { readTag } from '../../wire/header.js'
 import { TAG, isWireCtrlTag } from '../../wire/tags.js'
 import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
@@ -37,7 +45,8 @@ import type {
 } from '../../wire/payloads.js'
 import { IndexedPeer } from './IndexedPeer.js'
 import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { Deliveries } from '../../flowControl/Deliveries.js'
+import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { Fragments } from '../../wire/fragments.js'
 import { creditWindowOf } from '../../flowControl/credit.js'
 import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
@@ -67,7 +76,7 @@ type ServerTransport<TWire> = {
   close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
 } & (
   | {
-      /** True if the peer gets a message only once all of it has arrived, as on a WebSocket (see `pieces.ts`). */
+      /** True if the peer gets a message only once all of it has arrived, as on a WebSocket (see `fragments.ts`). */
       wholeMessages: true
     }
   | {
@@ -131,8 +140,8 @@ type WireState = {
   pingTimer: DeadlineTimer
   /** When the wire last delivered a frame, or the ping deadline was last set. */
   lastReceivedAt: number
-  /** Each frame, piece and announcement the wire delivered. */
-  deliveries: Deliveries
+  /** The frames the page sends in PIECEs, put back together. */
+  fragments: Fragments
   /** When the last PONG went out. */
   pongedAt: number
   recvChain: Promise<unknown> | null
@@ -257,14 +266,13 @@ class ChannelMux implements UpgradeStagesOwner {
 
   onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, request?: Request): void {
     const recvBacklog = { bytes: 0, frames: 0 }
-    const deliveries = new Deliveries()
     const attaching = new Set<ServerChannel>()
     const entry: WireEntry = {
       wire,
       state: {
         pingTimer: new DeadlineTimer({ unref: true }),
         lastReceivedAt: 0,
-        deliveries,
+        fragments: new Fragments(),
         pongedAt: performance.now(),
         recvChain: null,
         messageReconcile: null,
@@ -277,8 +285,6 @@ class ChannelMux implements UpgradeStagesOwner {
         wire,
         transport: transport as ServerTransport<unknown>,
         pingInterval: this.options.pingInterval,
-        sseFlushThrottle: this.options.sseFlushThrottle,
-        deliveries,
         heldChannels: () => entry.holds?.channels,
         attaching,
         onPastBacklog: () => this.endFault(wire, { scope: 'session', cause: 'sendBudget' }),
@@ -401,21 +407,21 @@ class ChannelMux implements UpgradeStagesOwner {
   // ── Inbound dispatch ────────────────────────────────────────────────
 
   /** As `onWireMessage`, but a RECONCILE's or BARRIER's outcome is returned for the caller to send: SSE sends the
-   *  RECONCILED once the stream it answers is open. */
-  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
+   *  RECONCILED once the stream it answers is open. `counted`: whether its frames count toward what the RECEIPTs say
+   *  was read; a batch POST's don't, as the page may send one again. */
+  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
     const entry = this.wires.get(wire)
     if (!entry) return Promise.resolve(null)
     entry.state.messageReconcile = null
+    // One read: every frame of the message arrived with it.
+    entry.sender.ingress.arrived(performance.now())
+    const arrival = counted ? 'read' : 'uncounted'
     try {
-      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, 'alone')
-      // Every frame but the last arrives riding.
-      assertProtocol(entry.sender.pieces, 'frames in one message on a wire that takes no pieces')
-      const frames = messageFrames(rawFrame)
-      let next = frames.next()
-      while (!next.done && entry.closed === null) {
-        const frame = next.value
-        next = frames.next()
-        void this.dispatchFrame(entry, frame, next.done ? 'alone' : 'riding')
+      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, arrival)
+      assertProtocol(entry.sender.wholeMessages, 'frames in one message on a wire whose messages are its frames')
+      for (const frame of messageFrames(rawFrame)) {
+        if (entry.closed !== null) break
+        void this.dispatchFrame(entry, frame, arrival)
       }
     } catch (err) {
       if (!(err instanceof ProtocolViolationError)) throw err
@@ -425,11 +431,13 @@ class ChannelMux implements UpgradeStagesOwner {
     return entry.state.messageReconcile ?? Promise.resolve(null)
   }
 
-  /** PING and PIECES_ACK skip the recv chain, which would tie liveness to its slowest handler. */
+  /** PING, RECEIPT and RECEIPT_REQ skip the recv chain, which would tie liveness and the path to its slowest handler.
+   *  A frame `read` off the wire counts toward what its RECEIPTs say was read; one put back together counted as its
+   *  PIECEs. */
   private dispatchFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    arrival: 'alone' | 'riding' | 'pieced',
+    arrival: 'read' | 'uncounted' | 'pieced',
   ): Promise<ReconcileOutcome | null> {
     const { state } = entry
     const byteLength = rawFrame.byteLength
@@ -444,20 +452,14 @@ class ChannelMux implements UpgradeStagesOwner {
       return Promise.resolve(null)
     }
     const tag = readTag(rawFrame)
+    if (arrival === 'read' && countsFrontier(rawFrame)) entry.sender.ingress.counted(entry.sender.units(byteLength))
     if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame)
-    if (tag === TAG.ANNOUNCE) return this.receiveAnnounce(entry, rawFrame)
     const now = performance.now()
-    if (arrival !== 'pieced') {
-      entry.sender.pieces?.receiver.arrived(tag as number, byteLength, now, arrival)
-      state.deliveries.note(now, byteLength)
-    }
     state.recvBacklog.bytes += byteLength
     state.recvBacklog.frames++
-    // Read now, as the frame arrives: it is handled only after the frames before it, when later ones may have arrived.
-    const delivery = state.deliveries.last
     state.lastReceivedAt = now
-    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, delivery)
-    if (tag === TAG.PING || tag === TAG.PIECES_ACK) return exec()
+    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength)
+    if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
       this.answerArrival(entry, now)
       return this.chainRecv(entry, exec)
@@ -470,7 +472,7 @@ class ChannelMux implements UpgradeStagesOwner {
       return state.messageReconcile
     }
     this.answerArrival(entry, now)
-    if (entry.sender.pieces) {
+    if (entry.sender.wholeMessages) {
       const receipt = encode.reconcileTaken()
       // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
       if (state.recvChain !== null) entry.sender.send(receipt)
@@ -485,35 +487,21 @@ class ChannelMux implements UpgradeStagesOwner {
     const { state } = entry
     const now = performance.now()
     state.lastReceivedAt = now
-    state.deliveries.note(now, rawFrame.byteLength)
     this.answerArrival(entry, now)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
-    assertProtocol(entry.sender.pieces, 'PIECE on a wire that takes no pieces')
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
     const cap = getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
     assertProtocol(piece.total <= cap, 'PIECE of a frame over the cap')
-    const { receiver } = entry.sender.pieces
-    const heldBefore = receiver.held
-    const frame = receiver.add(piece.total, piece.piece, now)
-    // The part of a frame the receiver holds counts in the recv backlog, as the whole frame will.
-    state.recvBacklog.bytes += receiver.held - heldBefore
-    const wasHeld = heldBefore > 0
-    const isHeld = receiver.held > 0
-    if (wasHeld !== isHeld) state.recvBacklog.frames += isHeld ? 1 : -1
-    if (frame === null) return Promise.resolve(null)
-    return this.dispatchFrame(entry, frame, 'pieced')
-  }
-
-  private receiveAnnounce(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
-    const now = performance.now()
-    entry.state.lastReceivedAt = now
-    entry.state.deliveries.note(now, rawFrame.byteLength)
-    const announce = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
-    assert(announce.tag === TAG.ANNOUNCE)
-    assertProtocol(entry.sender.pieces, 'ANNOUNCE on a wire that takes no pieces')
-    entry.sender.pieces.receiver.announce(announce.bytes, now, announce.floor)
-    return Promise.resolve(null)
+    const { fragments } = state
+    const heldBefore = fragments.held
+    const assembled = fragments.add(piece, piece.piece)
+    // The part of a frame it holds counts in the recv backlog, as the whole frame will.
+    state.recvBacklog.bytes += fragments.held - heldBefore
+    if (assembled === null) return Promise.resolve(null)
+    // A page routes no frame: the server's own PUBLISH_TOs go one way.
+    assertProtocol(assembled.head === null, 'routed PIECE from a page')
+    return this.dispatchFrame(entry, assembled.frame, 'pieced')
   }
 
   /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. */
@@ -549,10 +537,8 @@ class ChannelMux implements UpgradeStagesOwner {
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
     byteLength: number,
-    delivery: number,
   ): Promise<ReconcileOutcome | null> {
     try {
-      entry.state.deliveries.handle(delivery)
       // A turn queued on a wire that closed since takes nothing: the close dealt with what the wire held, and what the
       // frame names the page names again on its next wire. Once the wire ended its session, the page names its channels
       // on no other wire, and those a RECONCILE queued behind that end names end with its cause.
@@ -632,21 +618,24 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   /** Returns a RECONCILE's or barrier's `ReconcileOutcome` for the caller to send. Before a RECONCILE, a channel frame
-   *  is a violation; PING, PIECES_ACK, PREPARE and BARRIER go through their own checks. */
+   *  is a violation; PING, RECEIPT, RECEIPT_REQ, PREPARE and BARRIER go through their own checks. */
   private handleFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
   ): null | ReconcileOutcome | Promise<ReconcileOutcome | null> {
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
-    this.countTook(entry, rawFrame)
     if (frame.tag === TAG.PING) {
       this.handlePing(entry, frame.ended)
       return null
     }
-    if (frame.tag === TAG.PIECES_ACK) {
-      const known = entry.sender.pieces?.headroom.acknowledged(frame)
-      assertProtocol(known, 'PIECES_ACK for nothing sent')
-      entry.sender.rebalanceMemory()
+    if (frame.tag === TAG.RECEIPT) {
+      entry.sender.receipt(frame, performance.now())
+      this.applyGrants(entry, frame.rows)
+      return null
+    }
+    if (frame.tag === TAG.RECEIPT_REQ) {
+      entry.sender.ingress.marked(frame.mark)
+      if (frame.demand) this.applyDemand(entry, frame.demand)
       return null
     }
     assertProtocol(this.stages.get(entry.wire) === undefined, 'frame on a staged probe')
@@ -666,14 +655,18 @@ class ChannelMux implements UpgradeStagesOwner {
     return null
   }
 
-  /** Records bytes the page confirms receiving and checks the count against bytes sent. */
-  private countTook(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): void {
-    const took = tookOf(rawFrame)
-    const pieces = entry.sender.pieces
-    if (took === null || !pieces) return
-    const known = pieces.headroom.heartbeat(took, performance.now())
-    assertProtocol(known, 'the page says it took more bytes than this wire sent it')
-    entry.sender.rebalanceMemory()
+  /** The page's grants of the session's channels: a channel the wire doesn't carry, attached elsewhere or gone, has its
+   *  grants again on the wire it attaches on. */
+  private applyGrants(entry: WireEntry, rows: GrantRow[]): void {
+    const channels = entry.holds?.channels
+    for (const row of rows) channels?.get(row.ix)?.channel._onGrant(row)
+  }
+
+  /** The page's credit for some of the session's channels ran out: they may grow their windows. */
+  private applyDemand(entry: WireEntry, { baseRttUs, rows }: Demand): void {
+    const channels = entry.holds?.channels
+    const baseRtt = baseRttUs === 0 ? Number.POSITIVE_INFINITY : baseRttUs / 1000
+    for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, baseRtt)
   }
 
   /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
@@ -792,7 +785,7 @@ class ChannelMux implements UpgradeStagesOwner {
 
   private pong(entry: WireEntry, ended: PongEntry[]): void {
     entry.state.pongedAt = performance.now()
-    entry.sender.send(withTook(encode.pong(ended), entry.sender.pieces?.receiver.took ?? 0))
+    entry.sender.send(encode.pong(ended))
   }
 
   private dispatchChannelFrame(session: Session, frame: ChannelFrame): void {
@@ -818,7 +811,6 @@ class ChannelMux implements UpgradeStagesOwner {
       return null
     }
     // From the READY on, the page holds back what it would send on its old wire, its confirmations included.
-    for (const { channel } of session.channels.values()) channel._onPageMoving()
     entry.sender.send(encode.ready({ upgradeId: payload.upgradeId }))
     return null
   }
@@ -986,7 +978,6 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Attaches registered channels and defers initial channels still waiting for registration. */
   private attach(open: ReconcileOpenEntry, entry: WireEntry, replay: boolean): ChannelHandle | null {
-    if (open.probe !== undefined) entry.sender.answerProbe(open.ix, open.probe)
     const awaited = entry.state.awaited.get(open.ix)
     if (awaited) {
       awaited.open = open
@@ -1158,10 +1149,10 @@ class ChannelMux implements UpgradeStagesOwner {
   private armPingDeadline(entry: WireEntry, dueAt: number, recheck = false): void {
     const { wire, state } = entry
     state.pingTimer.arm(dueAt, () => {
-      // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes and after
-      // the data it announced.
+      // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes: a frame
+      // larger than what crosses in that time on the slowest link comes in PIECEs.
       const deadline = this.pingDeadlineOf(entry)
-      const deadAt = Math.max(state.lastReceivedAt + deadline, entry.sender.pieces?.receiver.expectedBy(deadline) ?? 0)
+      const deadAt = state.lastReceivedAt + deadline
       const now = performance.now()
       if (now < deadAt) return this.armPingDeadline(entry, deadAt)
       // Timers run before the sockets are read: after server code that held the event loop past the deadline, the

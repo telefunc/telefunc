@@ -495,6 +495,19 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         this.maybeUpgrade()
         return
       }
+      case TAG.RECEIPT:
+        for (const row of frame.rows) {
+          this.channels.serverHasThrough(row.ix, this.channels.sentThrough(row.ix, row.lastSeq))
+          this.openChannel(row.ix)?._onGrant(row)
+        }
+        return
+      case TAG.RECEIPT_REQ: {
+        if (frame.demand === null) return
+        const { baseRttUs, rows } = frame.demand
+        const baseRtt = baseRttUs === 0 ? Number.POSITIVE_INFINITY : baseRttUs / 1000
+        for (const { ix, axes } of rows) this.openChannel(ix)?._onDemand(axes, baseRtt)
+        return
+      }
       case TAG.ABORT:
         this.closeRemoteChannel(frame.index, makeAbortError(parse(frame.abortValue)))
         this.startTtlIfIdle()
@@ -504,13 +517,16 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         this.startTtlIfIdle()
         return
     }
-    // PING/PONG/PIECE/PIECES_ACK/ANNOUNCE/RECONCILE/STREAM_REQUEST_OPEN_ACK never reach `dispatchFrame` —
-    // transports peel them off in their own receive paths. Everything that lands
-    // here is per-channel and carries `index`.
+    // PING/PONG/PIECE/RECONCILE/STREAM_REQUEST_OPEN_ACK never reach `dispatchFrame`: transports peel them off in their
+    // own receive paths. Everything that lands here is per-channel and carries `index`.
     const channelFrame = frame as ReceivedFrame<ChannelFrame>
-    const record = this.channels.get(channelFrame.index)
-    // A closed channel stays listed only for what it still has to tell the server.
-    if (record && record.state.tag !== 'closed') record.channel._dispatchFrame(channelFrame)
+    this.openChannel(channelFrame.index)?._dispatchFrame(channelFrame)
+  }
+
+  /** Channel `ix`, unless closed: a closed channel stays listed only for what it still has to tell the server. */
+  private openChannel(ix: number): MuxChannel | null {
+    const record = this.channels.get(ix)
+    return record && record.state.tag !== 'closed' ? record.channel : null
   }
 
   onTransportReconcileSent(transport: ClientChannelTransport, bytes: number): void {
@@ -728,7 +744,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     for (const frame of outcome.frames) this.transport.sendFrame(frame)
     this.exchange.batchHanded()
     for (const channel of outcome.channelsToOpen) {
-      channel._onTransportOpen(this.transport.batched, this.transport.uplink, this.transport.downlink)
+      channel._onTransportOpen(this.transport.batched)
     }
     this.releaseJoin(this.upgrade.tryComplete())
     if (outcome.reconcileComplete) {

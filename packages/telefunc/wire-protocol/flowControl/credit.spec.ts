@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CreditOwner } from './credit.js'
+import type { CreditOwner, Urgency } from './credit.js'
 import { ReceiveCredit } from './ReceiveCredit.js'
 import { SelfTime } from './SelfTime.js'
 import { SendCredit } from './SendCredit.js'
-import { BDP_PING_MIN_INTERVAL_MS, CREDIT_WINDOW_INITIAL_BYTES, CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
+import { CREDIT_WINDOW_INITIAL_BYTES, CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 1_000_000 }))
 afterEach(() => vi.useRealTimers())
-
-/** What the wire delivered before an ack: right up to it, as a queue does. */
-const upToAck = () => Infinity
 
 // Lets the credit's pending microtasks settle before the next assertion: a released waiter reaches the
 // `decrement` promise through more than one hop, so one `Promise.resolve()` isn't enough.
@@ -18,40 +15,22 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 6; i++) await Promise.resolve()
 }
 
-// Spy emit — captures calls so tests can assert which wire frames the flow
-// would have produced. Each test starts with a fresh `Emit` so the spec
-// doesn't need cross-test reset hygiene.
-type Emit = CreditOwner & {
-  windowCalls: number[]
-  msgWindowCalls: number[]
-  bdpPingCalls: number
-  /** The number of the last probe sent. */
-  probe: number
-}
-function makeEmit(): Emit {
-  const e: Emit = {
-    windowCalls: [],
-    msgWindowCalls: [],
-    bdpPingCalls: 0,
-    probe: 0,
-    sendByteLimit(b) {
-      e.windowCalls.push(b)
-    },
-    sendMessageLimit(c) {
-      e.msgWindowCalls.push(c)
-    },
-    sendBdpPing(probe) {
-      e.bdpPingCalls++
-      e.probe = probe
-    },
-    backlogBytes: () => 0,
-    deliveredBefore: upToAck,
-  }
-  return e
-}
+/** The owner both credits share: the byte limit each grant would carry as its receipt goes, and the demands. */
+type Emit = CreditOwner & { windowCalls: number[]; urgencies: Urgency[]; demands: number[] }
 function makeFlow() {
-  const emit = makeEmit()
   const selfTime = new SelfTime()
+  const emit: Emit = {
+    windowCalls: [],
+    urgencies: [],
+    demands: [],
+    grant(urgency) {
+      emit.urgencies.push(urgency)
+      emit.windowCalls.push(flow.receive.limits().byteLimit)
+    },
+    demand(axes) {
+      emit.demands.push(axes)
+    },
+  }
   const flow: Flow = {
     send: new SendCredit({ owner: emit, selfTime }),
     receive: new ReceiveCredit({ owner: emit, selfTime }),
@@ -63,6 +42,9 @@ function makeFlow() {
 }
 /** A channel's credit, both ways. */
 type Flow = { send: SendCredit; receive: ReceiveCredit }
+
+/** The byte axis of a demand. */
+const BYTES = 1
 
 describe('SendCredit', () => {
   // The advertised value starts at INITIAL — pessimistic until the peer's BDP
@@ -80,7 +62,7 @@ describe('SendCredit', () => {
   })
 
   // Once a send uses up the credit, `decrement` returns a Promise, so the caller's next `await` waits for the peer's
-  // WINDOW. The gate is `isOutOfCredit`: using up exactly the last byte blocks too.
+  // grant. The gate is `isOutOfCredit`: using up exactly the last byte blocks too.
   it('decrement returns a Promise once credit is depleted', () => {
     const { flow } = makeFlow()
     expect(flow.send.decrement(CREDIT_WINDOW_INITIAL_BYTES - 1)).toBeUndefined()
@@ -90,17 +72,17 @@ describe('SendCredit', () => {
 })
 
 describe('ReceiveCredit — consumption (byte axis)', () => {
-  // Below the W/4 threshold: tick the counter but emit no WINDOW frame.
-  it('does not emit WINDOW below the W/4 threshold', () => {
+  // Below the W/4 threshold: tick the counter but grant nothing.
+  it('does not grant below the W/4 threshold', () => {
     const { flow, emit } = makeFlow()
     const sub = Math.floor(CREDIT_WINDOW_INITIAL_BYTES / 4) - 1
     flow.receive.onConsumed(sub)
     expect(emit.windowCalls).toHaveLength(0)
   })
 
-  // At the threshold, emit WINDOW(window). Counter resets so the next refresh
+  // At the threshold, grant the window. Counter resets so the next refresh
   // requires another W/4 of consumption.
-  it('emits WINDOW at the W/4 threshold and resets the counter', () => {
+  it('grants at the W/4 threshold and resets the counter', () => {
     const { flow, emit } = makeFlow()
     const quarter = Math.floor(CREDIT_WINDOW_INITIAL_BYTES / 4)
     flow.receive.onConsumed(quarter)
@@ -110,7 +92,7 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
   })
 
   // Counter accumulates across calls.
-  it('emits WINDOW once the cumulative quarter is reached across multiple calls', () => {
+  it('grants once the cumulative quarter is reached across multiple calls', () => {
     const { flow, emit } = makeFlow()
     const quarter = Math.floor(CREDIT_WINDOW_INITIAL_BYTES / 4)
     const chunk = Math.floor(quarter / 4)
@@ -124,81 +106,65 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
 
   it('byte-refresh threshold scales with the adaptive window', () => {
     const { flow, emit } = makeFlow()
-    flow.receive.onReceived(1)
     flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onPingAck({ probe: emit.probe, backlog: 0, pathRtt: Infinity })
+    flow.receive.onDemand(BYTES, Infinity)
+    flow.receive.onConsumed(CREDIT_WINDOW_INITIAL_BYTES)
+    flow.receive.onDemand(BYTES, Infinity)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
-    // BDP growth itself emits a WINDOW with the new value; reset the spy so the
-    // consumption assertions below are clean.
     emit.windowCalls.length = 0
 
-    const oldQuarter = Math.floor(CREDIT_WINDOW_INITIAL_BYTES / 4)
-    flow.receive.onConsumed(oldQuarter)
-    expect(emit.windowCalls).toHaveLength(0)
     const newQuarter = Math.floor((CREDIT_WINDOW_INITIAL_BYTES * 2) / 4)
-    flow.receive.onConsumed(newQuarter - oldQuarter)
-    expect(emit.windowCalls).toEqual([newQuarter + CREDIT_WINDOW_INITIAL_BYTES * 2])
+    flow.receive.onConsumed(newQuarter - 1)
+    expect(emit.windowCalls).toHaveLength(0)
+    flow.receive.onConsumed(1)
+    expect(emit.windowCalls).toEqual([CREDIT_WINDOW_INITIAL_BYTES + newQuarter + CREDIT_WINDOW_INITIAL_BYTES * 2])
   })
 })
 
-describe('ReceiveCredit — BDP integration', () => {
-  // The sample is bytes arriving *between* ping-send and ack-arrival. Cycle
-  // fires the probe (one onReceived), accumulates (a second), settles.
-  const cycle = ({ flow, emit }: { flow: Flow; emit: Emit }, sampleBytes: number) => {
-    flow.receive.onReceived(1)
-    flow.receive.onReceived(sampleBytes)
-    flow.receive.onPingAck({ probe: emit.probe, backlog: 0, pathRtt: Infinity })
-  }
-
-  it('emits BDP_PING on the first onReceived', () => {
+describe('ReceiveCredit — demand', () => {
+  // The sender's credit ran out and it read two thirds of the window within the sender's round trip: the window, not
+  // the path, holds the channel back.
+  it('doubles a window read two thirds of within the round trip, and grants it at once', () => {
     const { flow, emit } = makeFlow()
-    flow.receive.onReceived(1024)
-    expect(emit.bdpPingCalls).toBe(1)
-  })
-
-  it('does not emit a second BDP_PING while one is in flight', () => {
-    const { flow, emit } = makeFlow()
-    flow.receive.onReceived(1024)
-    flow.receive.onReceived(1024)
-    expect(emit.bdpPingCalls).toBe(1)
-  })
-
-  it('grows the byte window when sample saturates', () => {
-    const { flow, emit } = makeFlow()
-    cycle({ flow, emit }, CREDIT_WINDOW_INITIAL_BYTES)
+    flow.receive.attach()
+    vi.advanceTimersByTime(10)
+    flow.receive.onReceived(Math.ceil((CREDIT_WINDOW_INITIAL_BYTES * 2) / 3))
+    flow.receive.onDemand(BYTES, 10)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
-    expect(emit.windowCalls).toContain(CREDIT_WINDOW_INITIAL_BYTES * 2)
+    expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
   })
 
-  it('does not grow or emit WINDOW on quiet samples', () => {
+  it('keeps a window the round trip read little of', () => {
     const { flow, emit } = makeFlow()
-    cycle({ flow, emit }, 100)
+    flow.receive.attach()
+    emit.windowCalls.length = 0
+    vi.advanceTimersByTime(10)
+    flow.receive.onReceived(100)
+    flow.receive.onDemand(BYTES, 10)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
     expect(emit.windowCalls).toHaveLength(0)
   })
 
   // Eventually growth stops at the cap so per-channel memory is bounded.
   it('byte-window growth caps at CREDIT_WINDOW_MAX_BYTES', () => {
-    const { flow, emit } = makeFlow()
+    const { flow } = makeFlow()
     while (flow.receive.byteWindow < CREDIT_WINDOW_MAX_BYTES) {
-      cycle({ flow, emit }, flow.receive.byteWindow)
-      vi.advanceTimersByTime(BDP_PING_MIN_INTERVAL_MS)
+      flow.receive.onConsumed(flow.receive.byteWindow)
+      flow.receive.onDemand(BYTES, Infinity)
     }
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_MAX_BYTES)
   })
 })
 
-describe('ReceiveCredit — attach to another wire', () => {
-  // The BDP estimator's in-flight ping is dropped on an attach to another wire (its ack rode the
-  // prior wire and won't arrive). A fresh ping must be allowed to fire next.
-  it('drops the in-flight BDP ping so the next receive can fire a fresh one', () => {
+describe('SendCredit — demand', () => {
+  it('demands once per grant, as its credit runs out', () => {
     const { flow, emit } = makeFlow()
-    flow.receive.onReceived(1024) // first ping in flight
-    expect(emit.bdpPingCalls).toBe(1)
-    flow.receive.attach({ waitNow: () => 0, longestWaitSince: () => 0 })
-    vi.advanceTimersByTime(BDP_PING_MIN_INTERVAL_MS)
-    flow.receive.onReceived(1024)
-    expect(emit.bdpPingCalls).toBe(2)
+    flow.send.decrement(CREDIT_WINDOW_INITIAL_BYTES)
+    flow.send.decrement(1)
+    expect(emit.demands).toEqual([BYTES])
+    flow.send.onPeerGrant(CREDIT_WINDOW_INITIAL_BYTES + 1, 1_000)
+    flow.send.decrement(1)
+    expect(emit.demands).toEqual([BYTES, BYTES])
   })
 })
 

@@ -172,6 +172,7 @@ class SseServerTransport {
     // sticky batch. Dispatch safety is owned by `runStreamResponse` releasing `ready` only after
     // RECONCILED — the read loop below still waits on that gate, so early bytes sit unread until then.
     this.sendNow(wire, encode.streamRequestOpenAck())
+    wire.events.path.feedback = 'streamed'
     // No deadline: the client trusts this POST from the ack on; runStreamResponse's end or the close opens the gate.
     await wire.ready
     return this.answerAfterBody(wire, reader, this.readUpload(wire, reader))
@@ -183,6 +184,7 @@ class SseServerTransport {
     try {
       await this.drain(wire, reader, null)
     } finally {
+      wire.events.path.feedback = 'batched'
       await this.settlePendingDispatches(wire)
     }
   }
@@ -305,7 +307,8 @@ class SseServerTransport {
         this.dispatchAndReport(wire, raw)
         continue
       }
-      const outcome = await this.mux.dispatchWireMessage(wire, raw)
+      // A batch POST's frames, which the page may send again, count toward no receipt.
+      const outcome = await this.mux.dispatchWireMessage(wire, raw, false)
       if (outcome !== null) await onReconciled(outcome)
     }
   }

@@ -97,7 +97,7 @@ class Liveness {
     transport.sendPing(this.buildPing(), true)
   }
 
-  /** Each open channel acknowledges what arrived since its last WINDOW, then the PING goes. */
+  /** Each open channel acknowledges what arrived since its last grant, then the PING goes. */
   private beat(transport: ClientChannelTransport): void {
     for (const { channel, state } of this.channels.values())
       if (state.tag !== 'closed') channel._attach.receiveCredit.acknowledge()

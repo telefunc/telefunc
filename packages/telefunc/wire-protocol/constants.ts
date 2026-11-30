@@ -89,7 +89,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 5
+export const WIRE_VERSION = 7
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -181,47 +181,33 @@ export const CHANNEL_CLOSE_TIMEOUT_MS = 5_000
 /** The longest delay a timer takes: past it, setTimeout fires at once. Bounds every duration a channel waits out. */
 export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
-// ===== WebSocket frames in pieces (see `pieces.ts`) =====
+// ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
 
-/** A receiver acknowledges a frame over this size, or, where its peer holds data back, this many bytes of any frames. */
-export const WIRE_PIECES_ACK_BYTES = 16 * 1024
-/** The second of a frame's first two pieces with no rate measured: their arrivals' gap measures the rate. */
-export const WIRE_PROBE_PAIR_BYTES = 2 * 1024
-/** The most a WebSocket's first announced message carries: what a ping deadline carries on any link a PING crosses. */
-export const WIRE_PROBE_FIRST_BYTES = 64
-/** The least time a probe's measure takes: the coarsest clock a browser gives a page. */
-export const WIRE_PROBE_CLOCK_MS = 1
-/** A frame goes whole only if it would cross within a ping interval at the fastest measured rate divided by this. */
-export const WIRE_PIECE_RATE_MARGIN = 8
-/** The most bytes of the small frames one task sends that go in one message, which holds at most one data frame on a
- *  page. A frame this size or larger goes alone. */
+/** The most bytes of the small frames one task sends that go in one WebSocket message, which holds at most one data
+ *  frame on a page. A frame this size or larger goes alone. */
 export const WIRE_GATHER_BYTES = 16 * 1024
-/** An announced message may carry twice the one before it, or this many bytes whatever that carried. */
-export const WIRE_ANNOUNCED_MIN_BYTES = 8 * 1024
-/** A receiver waits this many times as long for the next announced message as it takes at the last one's rate. */
-export const WIRE_ANNOUNCED_WAIT_MARGIN = 2
-/** How long a measured rate stands after it last rose: past it, the next measure replaces it, lower or not. */
-export const WIRE_PIECE_RATE_WINDOW_MS = 60_000
-/** A receiver sends at most one PIECES_ACK this often, covering every frame it took since the last. */
-export const WIRE_PIECES_ACK_GAP_MS = 50
-/** The same where its peer holds data back by what it acknowledges (see `flowControl/client/ClientHeadroom.ts`). */
-export const WIRE_SEND_ACK_GAP_MS = 10
-/** Where its peer holds data back, a receiver acks data this soon once `WIRE_SEND_ACK_MIN_BYTES` wait, not 16 KiB. */
-export const WIRE_SEND_ACK_MS = 25
-/** What such an acknowledgement covers at least: its own bytes stay under 1% of it. */
-export const WIRE_SEND_ACK_MIN_BYTES = 2 * 1024
-/** The least data the sender on a WebSocket, page or server, hands its socket ahead of its peer's acknowledgements. */
+/** The most a PIECE carries: what crosses in half a WebSocket's ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`, so
+ *  that a large frame on the slowest link a wire is kept on still delivers before the deadline takes the wire for dead. */
+export const WIRE_PIECE_MAX_BYTES = 256 * 1024
+/** The least a PIECE carries but for a frame's last: a smaller one costs more in headers and turns than its wait. */
+export const WIRE_PIECE_MIN_BYTES = 1024
+/** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
+ *  longer behind it. */
+export const WIRE_TURN_MS = 20
+/** A sender marks its data for a receipt once this much went unmarked... */
+export const WIRE_MARK_MIN_BYTES = 16 * 1024
+/** ...at most this often, but for the second mark of a busy interval still under way. */
+export const WIRE_MARK_GAP_MS = 50
+/** The least data a sender with a measured path keeps in flight. */
 export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
-/** A server hands its socket data while its path holds less than the page takes in this many least round trips, and
- *  at least `WIRE_SEND_AHEAD_MIN_BYTES` (`ServerHeadroom.window()`). */
+/** A sender keeps in flight what the path drains in this many base round trips, or in two `WIRE_TURN_MS` turns where
+ *  that is more, and at least `WIRE_SEND_AHEAD_MIN_BYTES`: reliable data needs no room for newer values to replace it. */
 export const WIRE_SEND_AHEAD_ROUND_TRIPS = 4
-/** How many milliseconds of its uplink's measured rate a page hands its socket ahead of acknowledgements (the allowance
- *  in `ClientHeadroom`). It caps only that part: a page hands at least `WIRE_SEND_AHEAD_MIN_BYTES`, so on a link that
- *  drains less than that in 300 ms, a frame waits in the socket longer. A lossy send's confirmation is late past this,
- *  its slack and a round trip (`behindAfter()` in `WireSender` for a WebSocket page, and in `WsTransport`). */
-export const WIRE_QUEUE_DELAY_MS = 300
 /** What a lossy sender allows past its wire's own wait and its least round trip: their variation, a confirmation's wait. */
 export const LOSSY_CONFIRM_SLACK_MS = 300
+/** How long a path's least round trip stands: one that slowed, or a queue that formed before it was timed, shows within
+ *  it. */
+export const LOSSY_RTT_WINDOW_MS = 10_000
 /** The most a broadcast's `messages()` loop holds behind, and a Cloudflare bucket for a Durable Object starting up:
  *  publishes can't be awaited. */
 export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
@@ -241,15 +227,15 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 // Peak throughput across a credit-based wire is `W / RTT` — once a sender exhausts `W`
 // it must wait one round-trip for the receiver's credit refresh. Sizing `W` to the
 // link's BDP is the only way to avoid this stall (no algorithm beats W/RTT). Rather
-// than picking a single fixed `W`, the receiver maintains a gRPC-style BDP estimator
-// (see `flowControl/BdpEstimator.ts`) that probes the in-flight byte count once per RTT and
-// doubles `W` whenever the sample saturates ≥ 2/3 of the current window, unless a queue
-// the probe's ack waited behind accounts for it. Idle channels stay at the small initial
-// cost; fat-pipe channels climb to the cap within a handful of RTTs.
+// than picking a single fixed `W`, a sender whose credit ran out says so in its next
+// RECEIPT_REQ, with its path's base round trip, and the receiver doubles `W` once it read
+// ≥ 2/3 of the window within such a round trip (see `ReceiveCredit.onDemand`). Idle
+// channels stay at the small initial cost; fat-pipe channels climb to the cap within a
+// handful of RTTs.
 //
 // Scope — which frames credit governs:
 //
-//   TEXT, BINARY (no-ack)     credit-counted on send, BDP-tracked on receive
+//   TEXT, BINARY (no-ack)     credit-counted on send and on receive
 //   *_ACK_REQ variants        NOT credit-counted — kept out of scope to avoid
 //                             overloading `await send({ack:true})`. If credit gated
 //                             the ack Promise too, the caller's await would block on
@@ -266,15 +252,15 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 //                             to free credit).
 //   PUBLISH, PUBLISH_BINARY   broadcast fan-out: nothing waits on them, so the server
 //                             counts no credit for them. The page counts them in bytes
-//                             only, taking no message credit and starting no BDP probe,
-//                             against the largest byte window from the start.
+//                             only, taking no message credit, against the largest byte
+//                             window from the start.
 //
-// Window semantics: `WINDOW` and `MSG_WINDOW` advertise cumulative limits, as QUIC's MAX_DATA does.
+// Window semantics: a RECEIPT's grant row advertises cumulative limits, as QUIC's MAX_DATA does.
 //
-// Replay: each end keeps what it sent on a channel until a `WINDOW` acknowledges it, to replay after a reconnect.
+// Replay: each end keeps what it sent on a channel until a grant row acknowledges it, to replay after a reconnect.
 
 /** Initial credit window — sized so a typical ~MB-scale burst doesn't stall on
- *  the BDP ramp-up. Grows further via the estimator up to `CREDIT_WINDOW_MAX_BYTES`. */
+ *  the ramp-up. Grows on its sender's demand up to `CREDIT_WINDOW_MAX_BYTES`. */
 export const CREDIT_WINDOW_INITIAL_BYTES = 2 * 1024 * 1024
 
 /** Initial window when SSE upstream has fallen back to per-frame POSTs — each
@@ -293,26 +279,16 @@ export const CHANNEL_CLIENT_REPLAY_BUFFER_BYTES = 2 * CREDIT_WINDOW_MAX_BYTES
 
 /** Initial per-channel message-count credit. Independent of the byte budget:
  *  many tiny frames within a normal byte window can still bury the receive loop
- *  in dispatch work. Grows alongside the byte window from the same BDP probe —
- *  the receiver derives bytes-in-flight and msgs-in-flight samples per RTT,
- *  each saturating its own window independently. */
+ *  in dispatch work. Grows on the sender's demand as the byte window does, each
+ *  axis saturating its own window independently. */
 export const CREDIT_MSG_WINDOW_INITIAL = 100
 
 /** Hard cap on the adaptive message-count window. The self-utilisation gate in
- *  `ReceiveCredit.onPingAck` stops growth long before this on hosts that can't
+ *  `ReceiveCredit.onDemand` stops growth long before this on hosts that can't
  *  sustain the dispatch rate. */
 export const CREDIT_MSG_WINDOW_MAX = 50_000
 /** See `WIRE_RECV_BACKLOG_BASE_BYTES`: a peer may have a whole window's frames unprocessed on top. */
 export const WIRE_RECV_BACKLOG_BASE_FRAMES = CREDIT_MSG_WINDOW_MAX
-
-/** Floor on the gap between consecutive BDP probes. On a fat-pipe-long-latency link
- *  RTT alone paces the probes; on loopback (RTT ≈ 1 ms) this prevents thousands of
- *  ping round-trips per second of event-loop churn for no estimator benefit. */
-export const BDP_PING_MIN_INTERVAL_MS = 50
-
-/** Ceiling for the adaptive probe interval — keeps a converged link's BDP probes
- *  rare without ever freezing them, so a rate change is rediscovered within this. */
-export const BDP_PING_MAX_INTERVAL_MS = 10_000
 
 /** Rolling window over which `SelfTime` measures telefunc's own contribution to the
  *  event loop (telefunc-side self-time vs wall-clock). 1 s captures recent
@@ -323,7 +299,7 @@ export const FC_SELF_TIME_WINDOW_MS = 1000
 export const FC_PAGE_YIELD_BYTES = 64 * 1024
 
 /** Self-utilisation threshold above which the flow-control sender yields a
- *  macrotask before its next send, and above which the receiver-side BDP gate
+ *  macrotask before its next send, and above which the receiver
  *  refuses to grow either window. Half the loop reserved for everything else
  *  (UI, other channels, GC). Higher = throughput-first; lower = realtime-first.
  *

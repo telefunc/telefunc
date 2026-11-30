@@ -32,9 +32,10 @@ import {
   type ChannelCtrlFrame,
   type ChannelDataFrame,
   type ChannelFrame,
+  type GrantRow,
   type SequencedEncoder,
 } from '../../wire/frame.js'
-import { TAG, countsCredit, isChannelCtrlTag, isSequencedTag } from '../../wire/tags.js'
+import { TAG, countsCredit, isChannelCtrlTag } from '../../wire/tags.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
@@ -48,10 +49,8 @@ import { SelfTime } from '../../flowControl/SelfTime.js'
 import { SendCredit } from '../../flowControl/SendCredit.js'
 import { normalizeCloseTimeout } from '../normalizeCloseTimeout.js'
 import { ChannelLifecycle, type ChannelLifecycleOwner, type EndingFrame } from '../ChannelLifecycle.js'
-import type { Uplink } from '../../flowControl/client/Uplink.js'
 import { ChannelAttach } from './ChannelAttach.js'
 import type { CreditOwner } from '../../flowControl/credit.js'
-import type { Downlink } from '../../flowControl/client/Downlink.js'
 import type { MuxChannel, MuxConnection } from './ClientConnection.js'
 import { ChannelClosedError } from '../channelErrors.js'
 import { channelMessages } from '../channelMessages.js'
@@ -129,15 +128,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Registration uses the credit objects to fit the channel to its replay buffers.
     const owner: CreditOwner = {
       // Stop granting credit once the channel starts closing.
-      sendByteLimit: (limit, urgency, receivedAt) => {
-        if (!this.isClosed) this.connection.sendByteLimit(this, limit, urgency, receivedAt)
+      grant: (urgency) => {
+        if (!this.isClosed) this.connection.grant(this, () => this.receiveCredit.limits(), urgency)
       },
-      sendMessageLimit: (limit, urgency) => {
-        if (!this.isClosed) this.connection.sendMessageLimit(this, limit, urgency)
-      },
-      sendBdpPing: (probe) => this.connection.sendBdpPing(this, probe),
-      backlogBytes: () => this.connection.bufferedAmount(),
-      deliveredBefore: (ms) => this.connection.deliveredBefore(ms),
+      demand: (axes) => this.connection.demand(this, axes),
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
@@ -318,12 +312,23 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   // ── Called by transport connection ──
 
-  _onTransportOpen(batched: boolean, uplink: Uplink, downlink: Downlink): void {
+  _onTransportOpen(batched: boolean): void {
     if (this.stopped) return
     if (batched) this.receiveCredit.useBatchTransportInitial()
     else this.receiveCredit.undoBatchTransportInitial()
-    this.receiveCredit.attach(uplink, uplink.roundTrips, downlink)
+    this.receiveCredit.attach()
     this.lifecycle.fireOpen()
+  }
+
+  /** @internal */
+  _onGrant({ byteLimit, msgLimit }: GrantRow): void {
+    this.sendCredit.onPeerGrant(byteLimit, msgLimit)
+    this.lossyMayGo()
+  }
+
+  /** @internal */
+  _onDemand(axes: number, baseRtt: number): void {
+    if (!this.stopped) this.receiveCredit.onDemand(axes, baseRtt)
   }
 
   protected onPeerMessage(data: string, bytes: number): void {
@@ -380,7 +385,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal — Entry point for every per-channel wire frame. The connection routes
    *  here for any frame carrying an index; this method then splits ctrl vs data. */
   _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void {
-    if (isSequencedTag(frame.tag)) this.receiveCredit.onSequencedArrival()
     if (isChannelCtrlTag(frame.tag)) {
       this.dispatchCtrl(frame as ChannelCtrlFrame)
       return
@@ -391,19 +395,16 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal — Tag-keyed data-frame switch. `ClientBroadcast` overrides to add the
-   *  PUBLISH variants and falls back to `super` for the common cases. Receive-time
-   *  BDP accounting happens inside `onPeerMessage` and `onPeerBinaryMessage`. */
+   *  PUBLISH variants and falls back to `super` for the common cases. */
   protected dispatchDataFrame(frame: ReceivedFrame<ChannelDataFrame>): void {
     switch (frame.tag) {
       case TAG.TEXT:
-        if (frame.lossy) this.receiveCredit.confirmSoon()
         this.onPeerMessage(frame.text, frame.bytes)
         return
       case TAG.TEXT_ACK_REQ:
         void this.onPeerAckReqMessage(frame.text, frame.seq)
         return
       case TAG.BINARY:
-        if (frame.lossy) this.receiveCredit.confirmSoon()
         this.onPeerBinaryMessage(frame.data as Uint8Array<ArrayBuffer>, frame.bytes)
         return
       case TAG.BINARY_ACK_REQ:
@@ -436,24 +437,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         return
       case TAG.CLOSE_DONE:
         this.lifecycle.peerCloseDone()
-        return
-      case TAG.WINDOW:
-        this.sendCredit.onPeerByteWindow(frame.bytes)
-        this.lossyMayGo()
-        return
-      case TAG.MSG_WINDOW:
-        this.sendCredit.onPeerMessageWindow(frame.count)
-        this.lossyMayGo()
-        return
-      case TAG.BDP_PING:
-        this.connection.sendBdpPingAck(this, {
-          probe: frame.probe,
-          backlog: this.sendCredit.onPing(),
-          pathRtt: this.receiveCredit.pathRtt(),
-        })
-        return
-      case TAG.BDP_PING_ACK:
-        this.receiveCredit.onPingAck(frame)
         return
       // WANT is server-side only; ABORT/ERROR handled by connection.
     }
@@ -590,7 +573,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
-    this.receiveCredit.detach()
     const ackErr = err ?? new ChannelClosedError()
     for (const { reject } of this.pendingAcks.values()) reject(ackErr)
     this.pendingAcks.clear()

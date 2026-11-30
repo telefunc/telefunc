@@ -1,9 +1,12 @@
 export { WireMux, CONTROL_LANE, FIN_LANE, lossyOf }
-export type { BufferedWireQueue, Front, Turn, WireQueue }
+export type { BufferedWireQueue, Handing, Turn, WireQueue }
 
 import { Fifo } from '../../utils/Fifo.js'
+import type { Receipt } from '../wire/frame.js'
+import type { PathEstimate } from './PathEstimate.js'
 import { readU16 } from '../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag } from '../wire/tags.js'
+import { sliceBytes } from '../wire/fragments.js'
 
 /** The lanes of what isn't a channel's: the wire's control frames, and the frame that ends a wire's data, which goes
  *  once nothing else waits. */
@@ -26,17 +29,27 @@ interface WireQueue {
 
 /** A wire queue that tracks the bytes copied by the transport. */
 interface BufferedWireQueue extends WireQueue {
+  /** What its sender knows of the path its events take. */
+  readonly path: PathEstimate
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
+  receipt(receipt: Receipt, at: number): void
   readonly copiedBytes: number
   /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void
   whenLetGo(onLetGo: () => void): void
+  /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
+   *  room. */
+  waitsForRoom(): void
 }
-
-/** A lane's unit under way that the socket has no byte of yet, which waits ahead of the lane: `drop` lets go of it. */
-type Front<Unit> = { unit: Unit; drop: () => void }
 
 /** What a lane did with its turn: handed a unit, had none it may hand now, or keeps the turn till it may. */
 type Turn = 'went' | 'passed' | 'held'
+
+/** What a lane's head hands now: whole, with the body that follows a PUBLISH_TO, or a piece of `n` bytes from `at` of
+ *  its `unit`, the body where it has one. */
+type Handing<Unit> =
+  | { whole: true; head: Unit; body: Unit | undefined }
+  | { whole: false; head: Unit; body: Unit | undefined; unit: Uint8Array<ArrayBuffer>; at: number; n: number }
 
 type WireMuxOptions<Unit> = {
   frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
@@ -52,6 +65,8 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   private lanes = new Map<number, Fifo<Unit>>()
   /** The lane of the newest publish head, where its body follows it. */
   private bodyLane = 0
+  /** Each lane's head under way: how many of its unit's bytes went in pieces. */
+  private readonly cuts = new Map<number, number>()
   private readonly frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
   private readonly sizeOf: (frame: Uint8Array<ArrayBuffer>) => number
   /** What waits, as `sizeOf` counts it. */
@@ -60,6 +75,55 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   constructor({ frameOf, sizeOf = (frame) => frame.byteLength }: WireMuxOptions<Unit>) {
     this.frameOf = frameOf
     this.sizeOf = sizeOf
+  }
+
+  /** What waits, as `sizeOf` counts it, less what of the heads under way went. */
+  get waitingBytes(): number {
+    let cut = 0
+    for (const bytes of this.cuts.values()) cut += bytes
+    return this.bytes - cut
+  }
+
+  /** What lane `lane`'s head hands now: whole where it fits `room` (what it may have, its `unit` the body where it has
+   *  one), `turn` and `whole`; else, with `pieces`, a piece that fits. Null where it has none it may hand. A head that
+   *  went whole, or whose last piece went, is off the lane. */
+  take(
+    lane: number,
+    room: (unit: Uint8Array<ArrayBuffer>) => number,
+    { turn, whole, pieces }: { turn: number; whole: number; pieces: boolean },
+  ): Handing<Unit> | null {
+    const units = this.lanes.get(lane)
+    const head = units?.peek()
+    if (units === undefined || head === undefined) return null
+    const headFrame = this.frameOf(head)
+    const body = headFrame[0] === TAG.PUBLISH_TO ? units.at(1) : undefined
+    // A PUBLISH_TO waits for the body that follows it.
+    if (headFrame[0] === TAG.PUBLISH_TO && body === undefined) return null
+    const unit = this.frameOf(body ?? head)
+    const cut = this.cuts.get(lane) ?? 0
+    const allows = room(unit)
+    const bytes = unit.byteLength + (body === undefined ? 0 : headFrame.byteLength)
+    if (cut === 0 && bytes <= Math.min(allows, turn, whole)) {
+      this.shift(lane)
+      if (body !== undefined) this.shift(lane)
+      return { whole: true, head, body }
+    }
+    const n = pieces ? sliceBytes(unit.byteLength - cut, Math.min(allows, turn)) : 0
+    if (n === 0) return null
+    if (cut + n < unit.byteLength) this.cuts.set(lane, cut + n)
+    else {
+      this.cuts.delete(lane)
+      this.shift(lane)
+      if (body !== undefined) this.shift(lane)
+    }
+    return { whole: false, head, body, unit, at: cut, n }
+  }
+
+  /** How many units at lane `lane`'s head are under way: a head some pieces of went, and its body. */
+  underWay(lane: number): number {
+    if (!this.cuts.has(lane)) return 0
+    const head = this.lanes.get(lane)?.peek()
+    return head !== undefined && this.frameOf(head)[0] === TAG.PUBLISH_TO ? 2 : 1
   }
 
   /** How many lanes have units waiting, or keep their turn (`turns`). */
@@ -130,34 +194,35 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     for (const units of this.lanes.values()) yield* units
   }
 
-  /** Removes the units `drops` says go, asked on each lane by lane in turn order, a lane's `frontOf` first. */
-  remove(
-    drops: (frame: Uint8Array<ArrayBuffer>) => boolean,
-    frontOf: (lane: number) => Front<Unit> | undefined = () => undefined,
-  ): void {
-    for (const key of [...this.lanes.keys()]) this.removeIn(key, frontOf(key), drops)
+  /** Removes the units `drops` says go, asked on each lane by lane in turn order, but those under way (`underWay`). */
+  remove(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
+    for (const key of [...this.lanes.keys()]) this.removeIn(key, drops)
   }
 
   /** Empties the mux, and returns what waited, lane by lane in turn order. */
   clear(): Unit[] {
     const units = [...this]
     this.lanes = new Map()
+    this.cuts.clear()
     this.bytes = 0
     return units
   }
 
-  /** How many of channel `ix`'s publishes wait, counted by their heads: its newest ones. */
-  publishesOf(ix: number, front?: Front<Unit>): number {
-    let count = front !== undefined && this.frameOf(front.unit)[0] === TAG.PUBLISH_TO ? 1 : 0
-    for (const unit of this.lanes.get(ix) ?? []) if (this.frameOf(unit)[0] === TAG.PUBLISH_TO) count++
+  /** How many of channel `ix`'s publishes wait, counted by their heads: its newest ones, but one under way. */
+  publishesOf(ix: number): number {
+    const underWay = this.underWay(ix)
+    let count = 0
+    let at = 0
+    for (const unit of this.lanes.get(ix) ?? [])
+      if (at++ >= underWay && this.frameOf(unit)[0] === TAG.PUBLISH_TO) count++
     return count
   }
 
   /** Drops channel `ix`'s publishes that wait, but its oldest `keep`; with `upTo`, only those among its oldest `upTo`. */
-  dropPublishes(ix: number, keep: number, upTo = Number.POSITIVE_INFINITY, front?: Front<Unit>): void {
+  dropPublishes(ix: number, keep: number, upTo = Number.POSITIVE_INFINITY): void {
     let heads = 0
     let bodyNext = false
-    this.removeIn(ix, front, (frame) => {
+    this.removeIn(ix, (frame) => {
       if (bodyNext) {
         bodyNext = false
         return true
@@ -170,10 +235,10 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   }
 
   /** Drops what of channel `ix` waits, receipts too: from its oldest publish on, or from the start. */
-  dropFrom(ix: number, from: 'publish' | 'start', front?: Front<Unit>): void {
+  dropFrom(ix: number, from: 'publish' | 'start'): void {
     let dropping = from === 'start'
     let bodyNext = false
-    this.removeIn(ix, front, (frame) => {
+    this.removeIn(ix, (frame) => {
       if (bodyNext) {
         bodyNext = false
         return true
@@ -185,21 +250,18 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     })
   }
 
-  /** Asks `drops` of `front`, then of `lane`'s units in order. */
-  private removeIn(
-    lane: number,
-    front: Front<Unit> | undefined,
-    drops: (frame: Uint8Array<ArrayBuffer>) => boolean,
-  ): void {
-    if (front !== undefined && drops(this.frameOf(front.unit))) front.drop()
+  /** Asks `drops` of `lane`'s units in order, but those under way, which stay: the peer has some of their bytes. */
+  private removeIn(lane: number, drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
     const units = this.lanes.get(lane)
     if (units === undefined) return
+    const underWay = this.underWay(lane)
+    let at = 0
     units.remove((unit) => {
-      if (!drops(this.frameOf(unit))) return false
+      if (at++ < underWay || !drops(this.frameOf(unit))) return false
       this.bytes -= this.sizeOf(this.frameOf(unit))
       return true
     })
-    this.settle(lane, front !== undefined)
+    this.settle(lane)
   }
 }
 

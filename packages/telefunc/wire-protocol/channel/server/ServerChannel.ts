@@ -60,11 +60,18 @@ import {
   type EntryData,
 } from './ServerChannelBuffer.js'
 import { ServerReplay } from './ServerReplay.js'
-import { LossyDelivery, type LossyHost } from './LossyDelivery.js'
+import { LossyStream, type LossyHost, type LossyPath } from '../LossyStream.js'
 import { getChannelConfig, reconnectWindow } from '../../../node/server/serverConfig.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
-import { ACK_STATUS, encode, isCloseOutcomeFrame, isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
+import {
+  ACK_STATUS,
+  encode,
+  isCloseOutcomeFrame,
+  isSequencedFrame,
+  tellsLastRead,
+  type GrantRow,
+} from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, countsCredit, isChannelCtrlTag, type WireErrorCode } from '../../wire/tags.js'
 import { isChannelId } from '../../wire/payloads.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
@@ -191,7 +198,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** The page closed its end, so it takes nothing more from this channel. */
   private pageClosed = false
   /** Its lossy sends while its page is attached, from the first one on. */
-  private lossySends: LossyDelivery<LossySend> | null = null
+  private lossySends: LossyStream<LossySend> | null = null
   /** Decides every send: `send`, `sendBinary`, a lossy send and `_finalize` all read it first. */
   private sendAdmission: SendAdmission = SEND_AVAILABLE
 
@@ -230,14 +237,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     )
     this.ack = ack
     this.id = id ?? crypto.randomUUID()
-    // Its credits send to the page attached, nothing while none is, and read that page's wire.
+    // Its credits go to the page attached, nothing while none is.
     const owner: CreditOwner = {
-      // The limit carries the last seq the channel has, which acknowledges what arrived.
-      sendByteLimit: (limit, urgency) => this.peer?.sendByteLimit(limit, this._lastClientSeq, urgency),
-      sendMessageLimit: (limit, urgency) => this.peer?.sendMessageLimit(limit, urgency),
-      sendBdpPing: (probe) => this.peer?.sendBdpPing(probe),
-      backlogBytes: () => this.peer?.sender.bufferedAmount(),
-      deliveredBefore: (ms) => this.peer?.sender.deliveredBefore(ms) ?? 0,
+      // The grant carries the last seq the channel has, which acknowledges what arrived.
+      grant: (urgency) =>
+        this.peer?.grant(() => ({ ...this.receiveCredit.limits(), lastSeq: this._lastClientSeq >>> 0 }), urgency),
+      demand: (axes) => this.peer?.demand(axes),
       holdsEnough: channelMemory.holdsEnough,
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime })
@@ -413,14 +418,27 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return sends.waitingBytes + this.peer.replaceableHeld()
   }
 
-  private lossyDelivery(): LossyDelivery<LossySend> {
-    return (this.lossySends ??= new LossyDelivery(this.lossyHost()))
+  private lossyDelivery(): LossyStream<LossySend> {
+    return (this.lossySends ??= new LossyStream(this.lossyHost()))
+  }
+
+  /** The path its lossy sends take to the page attached, null while none is. */
+  protected lossyPath(): LossyPath | null {
+    const peer = this.attached?.peer
+    if (!peer) return null
+    const { sender, index } = peer
+    const { path } = sender
+    return {
+      takes: (bytes) => sender.lossyTakes(index, bytes),
+      fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
+      wakeOnRoom: sender.wakeOnRoom,
+    }
   }
 
   /** Tracks lossy sends waiting for the current wire and flushes the newest before detaching. */
   private lossyHost(): LossyHost<LossySend> {
     return {
-      attached: () => this.attached,
+      path: () => this.lossyPath(),
       hand: ({ data }) => {
         assert(this.peer)
         this.handLossy(this.peer, data)
@@ -667,8 +685,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       assert(attachment.tag === 'detached' || attachment.tag === 'attached')
       this.stopPageWait()
       this.attachment = { tag: 'attached', reg: attachment.reg, replay: attachment.replay, peer }
-      attachment.replay.moving()
-      this.receiveCredit.attach(peer.sender.sendWait())
+      this.receiveCredit.attach()
       if (state?.want) this.onPeerWant(state.want)
     }
     // What the page gets on attach, in this order: the held sends, the offline buffer, the answers, the end.
@@ -760,21 +777,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         )
         const cause = frame.reason === WIRE_ERROR_CODE.LOST ? END_CAUSE.lost : END_CAUSE.closeTimedOut
         this.shutdown(cause.error(), { pageGone: true })
-        return
-      case TAG.WINDOW:
-        this.sendCredit.onPeerByteWindow(frame.bytes)
-        this.onPageHasThrough(frame.lastSeq, frame.heldMs)
-        return
-      case TAG.MSG_WINDOW:
-        this.sendCredit.onPeerMessageWindow(frame.count)
-        this.lossySends?.mayGo()
-        return
-      case TAG.BDP_PING:
-        // A channel measures no path RTT of its own, so `pathRtt` is `Infinity`.
-        this.peer?.sendBdpPingAck(frame.probe, this.sendCredit.onPing(), Infinity)
-        return
-      case TAG.BDP_PING_ACK:
-        this.receiveCredit.onPingAck(frame)
         return
       case TAG.WANT:
         this.onPeerWant(frame.want)
@@ -923,11 +925,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     else pending.resolve(parsed)
   }
 
-  /** @internal The page began moving to another wire: an upgrade's PREPARE. */
-  _onPageMoving(): void {
-    this._replayBuffer?.moving()
-  }
-
   /** @internal Handles disconnection from the current wire. A later RECONCILE may have moved the channel already. */
   _onPeerDisconnect(peer: IndexedPeer, reconnectTimeout: number): void {
     if (this._phase === 'ended' || this.peer?.sender !== peer.sender) return
@@ -935,7 +932,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lossySends?.flush()
     const detached = this.detach()
     assert(detached)
-    this.receiveCredit.detach()
+    peer.forget()
     if (this.endUnconfirmed(detached.replay, reconnectTimeout)) return
     detached.replay.dateStall(performance.now())
     detached.pageWait = unrefTimer(
@@ -1007,6 +1004,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.receiveCredit.acknowledge()
   }
 
+  /** @internal The page's RECEIPT granted this channel limits, and says it has its frames through `lastSeq` (all
+   *  mod 2^32). */
+  _onGrant({ lastSeq, byteLimit, msgLimit }: GrantRow): void {
+    if (this._phase !== 'ended') this.sendCredit.onPeerGrant(byteLimit, msgLimit)
+    this.onPageHasThrough(lastSeq)
+  }
+
+  /** @internal The page's credit for this channel ran out on `axes`, on a path of `baseRtt` ms. */
+  _onDemand(axes: number, baseRtt: number): void {
+    if (this._phase !== 'ended') this.receiveCredit.onDemand(axes, baseRtt)
+  }
+
   /** @internal The page attaches, having received this channel's frames through `lastSeq` from `replay`. Returns
    *  whether the page lacks an end its replay had no room to keep. */
   _onPageAttach(replay: ServerReplay, lastSeq: number): boolean {
@@ -1028,13 +1037,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** As `onPageHas`, from the low 32 bits of `lastSeq` the wire carries. */
-  private onPageHasThrough(lastSeq: number, heldMs?: number): void {
-    this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0), heldMs)
+  private onPageHasThrough(lastSeq: number): void {
+    this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0))
   }
 
   /** The page received this channel's frames through `lastSeq`, so the replay buffer lets them go. */
-  protected onPageHas(lastSeq: number, heldMs?: number): void {
-    this._replayBuffer?.acknowledge(lastSeq, heldMs)
+  protected onPageHas(lastSeq: number): void {
+    this._replayBuffer?.acknowledge(lastSeq)
     this.lossySends?.mayGo()
   }
 
@@ -1229,7 +1238,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // What of it still waits for the wire of a page that is gone, its sends too, would reach no one.
     if (pageGone && peer) peer.sender.dropWaitingFrom(peer.index, 'start')
     this.lossySends?.dispose()
-    this.receiveCredit.detach()
+    peer?.forget()
     this.stopPageWait()
     const { registered } = this
     // Kept for a page that may still attach and lacks something, or for a response that has yet to carry it.
