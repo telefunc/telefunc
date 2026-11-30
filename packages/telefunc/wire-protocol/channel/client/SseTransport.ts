@@ -106,6 +106,8 @@ class SseTransport implements UpgradeSource, LossyPath {
   private transmitted = 0
   /** The POST being built, which lossy values granted now go in, as far as it took the outbox's first `walked`. */
   private building: { cut: PostCut; walked: number } | null = null
+  /** A lossy value missed the last POST built for the most a POST may carry: its link takes less than is sent. */
+  private postFull = false
   /** How long its last answered batch POST took. */
   private lastPostMs = Infinity
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
@@ -312,9 +314,9 @@ class SseTransport implements UpgradeSource, LossyPath {
   /** `LossyPath`: its frames go in order. */
   readonly asksAhead = false
 
-  /** `LossyPath`: in batches, its last POST came back within the throttle. */
+  /** `LossyPath`: in batches, its last POST came back within the throttle and had room for every value. */
   idlesBetweenBatches(): boolean {
-    return this.streamRequest.tag !== 'active' && this.lastPostMs < this.flushThrottleMs
+    return this.streamRequest.tag !== 'active' && !this.postFull && this.lastPostMs < this.flushThrottleMs
   }
 
   /** `LossyPath`: a value goes in the POST being built where `takeOutboxHead` takes it behind all the outbox holds. */
@@ -325,7 +327,10 @@ class SseTransport implements UpgradeSource, LossyPath {
     for (; building.walked < this.outbox.length; building.walked++) {
       if (!this.joins(building.cut, this.outbox[building.walked]!.frame)) return false
     }
-    return this.fits(building.cut, U32_SIZE + bytes) && (building.cut.carries ?? 'others') === 'others'
+    const size = U32_SIZE + bytes
+    if (this.fits(building.cut, size)) return (building.cut.carries ?? 'others') === 'others'
+    if (building.cut.body + size > Math.min(this.owner.ssePostLimit, SSE_POST_MAX_BYTES)) this.postFull = true
+    return false
   }
 
   /** `LossyPath`: the values wait for the next POST, which goes by the data deadline. */
@@ -342,6 +347,7 @@ class SseTransport implements UpgradeSource, LossyPath {
   /** The POST being built takes the lossy values that may go now. */
   private takeLossy(): void {
     this.building = { cut: this.newPostCut(), walked: 0 }
+    this.postFull = false
     try {
       this.lossy.fill()
     } finally {

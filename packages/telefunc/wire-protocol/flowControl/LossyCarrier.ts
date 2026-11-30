@@ -86,9 +86,9 @@ class LossyCarrier {
   private pacerNextAt = 0
   /** Whether it ever granted: its frontier starts at the reliable sender's own then. */
   private active = false
-  /** A value waited for the window, the pacer or its path's batch since the last grant: the link idling meanwhile was
-   *  the carrier's, not the producer's. */
-  private heldBack = false
+  /** What a value waited for since the last grant, its path's batch or the window and the pacer: the link idling
+   *  meanwhile was the carrier's, not the producer's. */
+  private heldBack: 'batch' | 'window' | null = null
   private turning = false
   /** Its path builds a batch that goes at once: an ask due meanwhile goes behind the batch's last value. */
   private filling = false
@@ -182,12 +182,12 @@ class LossyCarrier {
           const bytes = stream.choose(now)
           // Refused for the window, it asks alone, so that a receipt comes to free the room.
           if (!this.admits(bytes, now)) {
-            this.holdBack()
+            this.heldBack ??= 'window'
             this.askAlone(now)
             return
           }
           if (!this.path.fitsNext(bytes)) {
-            this.holdBack()
+            this.heldBack = 'batch'
             this.path.roomWanted()
             return
           }
@@ -199,19 +199,14 @@ class LossyCarrier {
     }
   }
 
-  /** A value waits: the link idling meanwhile is the carrier's. */
-  private holdBack(): void {
-    this.heldBack = true
-  }
-
   /** Grants the value `stream` chose, of `bytes`, and sends it to the back. */
   private grant(stream: LossyStream, bytes: number, now: number): void {
     const committed = this.path.transmittedBytes + this.path.reservedBytes
-    // With at most control frames in flight, the link was idle: no rate spans that, unless values were held back for a
-    // link that idles between batches, whose rate measures the batching.
-    const batched = this.heldBack && this.clock.idling
+    // With at most control frames in flight, the link was idle: no rate spans that, unless values were held back for
+    // its path's batch or for a link that idles between batches, whose rate measures the batching.
+    const batched = this.heldBack === 'batch' || (this.heldBack !== null && this.clock.idling)
     if (!batched && committed - this.clock.frontier <= LOSSY_QUIET_BYTES) this.clock.idleUntil(committed)
-    this.heldBack = false
+    this.heldBack = null
     stream.grant()
     this.leave(stream)
     if (stream.hasValue()) this.link(stream)
@@ -325,7 +320,7 @@ class LossyCarrier {
     const quiet = this.flight() <= LOSSY_QUIET_BYTES
     // With nothing ready and at most control frames in flight, the link is idle until the next grant: no rate spans that.
     if (this.head === null && quiet) this.clock.idleUntil(this.path.transmittedBytes)
-    this.clock.batches(this.path.idlesBetweenBatches(this.heldBack && quiet))
+    this.clock.batches(this.path.idlesBetweenBatches(this.heldBack !== null && quiet))
     this.turn()
     return true
   }

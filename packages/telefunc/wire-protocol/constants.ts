@@ -226,8 +226,8 @@ export const LOSSY_WINDOW_GAIN = 1.25
 /** How much a lossy carrier's window falls short of its bandwidth-delay product while it drains a standing queue. */
 export const LOSSY_DRAIN_GAIN = 0.75
 /** How much a lossy carrier's window exceeds what a round delivered while its link idles between batches: its rate
- *  then measures the batching, not the link, so the window doubles by each. */
-export const LOSSY_STARTUP_GAIN = 2
+ *  then measures the batching, not the link, so the window doubles by each, though its timer fires late. */
+export const LOSSY_STARTUP_GAIN = 2.5
 /** How long a lossy carrier's least round trip and least return time stay valid. */
 export const LOSSY_RTT_WINDOW_MS = 10_000
 /** What may be in flight while a lossy link counts as quiet: control frames, well under a TCP segment and 10 ms at
