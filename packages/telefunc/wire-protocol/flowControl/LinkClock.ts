@@ -2,6 +2,7 @@ export { LinkClock }
 
 import {
   LOSSY_CONFIRM_SLACK_MS,
+  LOSSY_QUIET_BYTES,
   LOSSY_RTT_WINDOW_MS,
   LOSSY_STALL_UNMEASURED_MS,
   LOSSY_WINDOW_GAIN,
@@ -13,14 +14,15 @@ import { Fifo } from '../../utils/Fifo.js'
 
 /** How many values a u32 on the wire tells apart: receipts carry the low 32 bits of bytes and of ms. */
 const SPAN = 2 ** 32
-/** The least time a rate stays valid; it also lasts `RATE_ROUNDS` round trips. */
+/** The least time a rate stays valid; it also lasts `RATE_ROUNDS` round trips, so a link that slowed takes effect
+ *  within them. */
 const RATE_VALID_MS = 1000
-const RATE_ROUNDS = 10
+const RATE_ROUNDS = 6
 
 /** An ask handed to the socket: what had been handed with it, when, and whether it measures the round trip alone. */
 type Ask = { end: number; handedAt: number; probe: boolean }
 
-/** A value valid until `at` plus a window, kept in a deque whose values rise from front to back: its front is the least. */
+/** A value valid until `at` plus a window, kept in a deque ordered so that its front is the least or the highest. */
 type Dated = { value: number; at: number }
 
 /** One direction of a wire, as its receipts measure it: where the receiver is, how fast it takes, and how long a byte
@@ -37,7 +39,7 @@ class LinkClock {
   private readonly rtts = new Fifo<Dated>()
   /** The least time from a receipt's writing to its arrival within `LOSSY_RTT_WINDOW_MS`. */
   private readonly backs = new Fifo<Dated>()
-  /** The rates measured since the newest rate below the ones before it. */
+  /** The rates measured within their window; the highest is at the front, as `pushMost` keeps it. */
   private readonly rates = new Fifo<Dated>()
   /** The asks handed and not yet covered by a receipt, oldest first. */
   private readonly asks = new Fifo<Ask>()
@@ -64,11 +66,15 @@ class LinkClock {
     return this.rtts.peek()?.at ?? Number.NEGATIVE_INFINITY
   }
 
-  /** The rate the receiver takes bytes at, in bytes per ms: 0 before one is measured, or once all expired. */
+  /** The rate the receiver takes bytes at, in bytes per ms: the highest measured within its window, 0 before one is
+   *  measured or once all expired. A span that waited on the sender reads low, so only the highest counts. */
   paceRate(now: number): number {
-    const valid = Math.max(RATE_VALID_MS, RATE_ROUNDS * this.baseRtt)
-    expire(this.rates, now - valid)
-    return this.rates.last?.value ?? 0
+    expire(this.rates, now - this.rateValidMs())
+    return this.rates.peek()?.value ?? 0
+  }
+
+  private rateValidMs(): number {
+    return Math.max(RATE_VALID_MS, RATE_ROUNDS * this.baseRtt)
   }
 
   /** Whether the window leaves the link room: the newest round trip shows almost no queue. */
@@ -141,7 +147,10 @@ class LinkClock {
     let covered: Ask | undefined
     for (let ask = this.asks.peek(); ask !== undefined && ask.end <= took; ask = this.asks.peek())
       covered = this.asks.shift()
-    if (covered !== undefined) this.measureRoundTrip(covered, this.unwrap(receipt.askAtMs, now), tookAt, now)
+    if (covered === undefined) return true
+    const askAt = this.unwrap(receipt.askAtMs, now)
+    this.measureFirstRate(covered, askAt, took, tookAt, now)
+    this.measureRoundTrip(covered, askAt, tookAt, now)
     return true
   }
 
@@ -166,8 +175,8 @@ class LinkClock {
     return ((LOSSY_WINDOW_GAIN - 1) / 2) * this.baseRtt
   }
 
-  /** A rate over at least `DRAIN_SPAN_MS` of the receiver's clock, from a span that starts after the newest idle. A rate
-   *  below the ones before it replaces them: a link that slowed takes effect at once. */
+  /** A rate over at least `DRAIN_SPAN_MS` of the receiver's clock, from a span that starts after the newest idle and
+   *  took more than control frames. */
   private measureRate(took: number, tookAt: number, now: number): void {
     const from = this.spanFrom
     if (from === null || from.took <= this.busyFrom) {
@@ -176,11 +185,18 @@ class LinkClock {
     }
     const ms = tookAt - from.tookAt
     if (ms < DRAIN_SPAN_MS) return
-    const rate = (took - from.took) / ms
     this.spanFrom = { took, tookAt }
-    const newest = this.rates.last
-    if (newest !== undefined && rate < newest.value) this.rates.clear()
-    this.rates.push({ value: rate, at: now })
+    if (took - from.took <= LOSSY_QUIET_BYTES) return
+    pushMost(this.rates, { value: (took - from.took) / ms, at: now }, now - this.rateValidMs())
+  }
+
+  /** Before any rate, the bytes the receiver took from a covered ask's arrival to the receipt's writing, both on its
+   *  clock: a receiver that holds its receipts for a batch gives a rate at its first receipt. */
+  private measureFirstRate(ask: Ask, askAt: number, took: number, tookAt: number, now: number): void {
+    if (this.rates.length > 0 || ask.end <= this.busyFrom || tookAt - askAt < DRAIN_SPAN_MS) return
+    if (took - ask.end <= LOSSY_QUIET_BYTES) return
+    pushMost(this.rates, { value: (took - ask.end) / (tookAt - askAt), at: now }, now - this.rateValidMs())
+    this.spanFrom = { took, tookAt }
   }
 
   /** The receiver's time `ms`, a u32, as the value nearest to where its clock should be at `now`. */
@@ -200,6 +216,13 @@ function mod(n: number): number {
 function pushLeast(deque: Fifo<Dated>, dated: Dated, since: number): void {
   expire(deque, since)
   while (deque.length > 0 && deque.last!.value >= dated.value) deque.pop()
+  deque.push(dated)
+}
+
+/** Pushes `dated` onto a deque that keeps the highest value of those dated after `since` at its front. */
+function pushMost(deque: Fifo<Dated>, dated: Dated, since: number): void {
+  expire(deque, since)
+  while (deque.length > 0 && deque.last!.value <= dated.value) deque.pop()
   deque.push(dated)
 }
 

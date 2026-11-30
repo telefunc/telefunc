@@ -226,6 +226,9 @@ export const LOSSY_CONFIRM_SLACK_MS = 300
 export const LOSSY_WINDOW_GAIN = 1.25
 /** How long a lossy carrier's least round trip and least return time stay valid. */
 export const LOSSY_RTT_WINDOW_MS = 10_000
+/** What may be in flight while a lossy link counts as quiet: control frames, well under a TCP segment and 10 ms at
+ *  400 kbit/s. */
+export const LOSSY_QUIET_BYTES = 512
 /** How long a lossy carrier waits for its first receipt before it counts its page as stalled. */
 export const LOSSY_STALL_UNMEASURED_MS = 2_000
 /** The most a broadcast's `messages()` loop holds behind, and a Cloudflare bucket for a Durable Object starting up:

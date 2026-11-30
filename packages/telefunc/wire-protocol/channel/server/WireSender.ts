@@ -118,12 +118,14 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     return this.mode.kind === 'pieced' ? this.mode : null
   }
 
-  get carrier(): LossyCarrier | null {
-    return this.pieces?.headroom.carrier ?? null
+  get carrier(): LossyCarrier {
+    const { mode } = this
+    return mode.kind === 'pieced' ? mode.headroom.carrier : mode.queue.carrier
   }
 
   channelWaits(ix: number): boolean {
-    return this.owed || this.pieces?.headroom.sender.waitsIn(ix) === true
+    const { mode } = this
+    return this.owed || (mode.kind === 'pieced' ? mode.headroom.sender.waitsIn(ix) : mode.queue.waitsIn(ix))
   }
 
   private get queue(): WireQueue {

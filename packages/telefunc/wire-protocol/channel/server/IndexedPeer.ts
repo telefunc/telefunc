@@ -25,9 +25,9 @@ interface PeerSender extends WireQueue {
   sendWait(): SendWait
   /** The bytes the wire delivered in the `ms` before the frame it's handling arrived. */
   deliveredBefore(ms: number): number
-  /** What paces the wire's lossy sends, on a wire that takes pieces. */
+  /** What paces the wire's lossy sends. */
   readonly carrier: LossyCarrier | null
-  /** Whether a frame of channel `ix` waits on the wire: for its RECONCILED, or for headroom. */
+  /** Whether a frame of channel `ix` waits on the wire: for its RECONCILED, for headroom, or for its stream. */
   channelWaits(ix: number): boolean
 }
 

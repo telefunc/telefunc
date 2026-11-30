@@ -3,6 +3,7 @@ export type { BufferedWireQueue, WireQueue }
 
 import { readTag, readU16 } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
+import type { LossyCarrier } from '../LossyCarrier.js'
 
 /** What a server wire holds back for its page, which a broadcast falling behind, or a channel its page left, can let go of. */
 interface WireQueue {
@@ -21,6 +22,10 @@ interface WireQueue {
 /** A wire queue that can hand off a publish in one write and track the bytes copied by the transport. */
 interface BufferedWireQueue extends WireQueue {
   readonly copiedBytes: number
+  /** Paces the wire's lossy sends to what its page takes. */
+  readonly carrier: LossyCarrier
+  /** Whether a frame of channel `ix` is under way or waits. */
+  waitsIn(ix: number): boolean
   /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void
   whenLetGo(onLetGo: () => void): void

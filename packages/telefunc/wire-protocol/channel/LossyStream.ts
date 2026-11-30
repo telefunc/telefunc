@@ -22,6 +22,8 @@ interface LossyStreamHost<U> {
   readonly lane: number
 }
 
+type Mailed<U> = { unit: U; kept: boolean; at: number }
+
 /** A channel's lossy sends on one wire, kept in a mailbox until its carrier grants them. A stream that keeps up sends
  *  every value in order. One whose page fell behind skips: its mailbox keeps only the newest value, which goes at the next
  *  grant. A value is committed only when it goes, so until then a newer one can take its place. */
@@ -31,8 +33,8 @@ class LossyStream<U = unknown> {
   next: LossyStream | null = null
   private carrier: LossyCarrier | null
   private readonly host: LossyStreamHost<U>
-  /** Its values, oldest first, and whether each is kept: held for its page, its bytes its own. */
-  private readonly mailbox = new Fifo<{ unit: U; kept: boolean }>()
+  /** Its values, oldest first, whether each is kept (held for its page, its bytes its own), and when each was sent. */
+  private readonly mailbox = new Fifo<Mailed<U>>()
   private mailboxBytes = 0
   private skipping = false
   /** When a newer value last took the place of one in the mailbox. */
@@ -84,7 +86,7 @@ class LossyStream<U = unknown> {
       this.skipping = true
       this.replaceWaiting()
     }
-    const value = { unit, kept: false }
+    const value = { unit, kept: false, at: performance.now() }
     this.mailbox.push(value)
     this.mailboxBytes += this.host.bytes(unit)
     this.carrier?.ready(this)
@@ -97,6 +99,7 @@ class LossyStream<U = unknown> {
 
   /** Grants its next value: it is committed. Returns the lane an ask follows. */
   grant(): number {
+    if (!this.skipping && this.mailbox.length > 1 && this.fallsBehind()) this.fellBehind()
     const value = this.mailbox.shift()
     if (value !== undefined) this.commit(value)
     if (this.mailbox.length === 0 && this.skipping && this.keepsUp()) this.skipping = false
@@ -138,7 +141,7 @@ class LossyStream<U = unknown> {
     this.carrier = null
   }
 
-  private commit({ unit, kept }: { unit: U; kept: boolean }): void {
+  private commit({ unit, kept }: Mailed<U>): void {
     this.mailboxBytes -= this.host.bytes(unit)
     this.host.hand(unit)
     if (kept) this.host.letGo(unit)
@@ -152,14 +155,24 @@ class LossyStream<U = unknown> {
     this.mailboxBytes = 0
   }
 
-  /** Its page fell behind, and its mailbox holds more than the streams sharing the wire drain within the slack. */
+  /** Its mailbox holds more than the streams sharing the wire drain within the slack, while its page fell behind; or
+   *  more than they drain within a round trip, a receipt's batching and the slack, while its oldest value waited a round
+   *  trip and the slack. */
   private fallsBehind(): boolean {
     const carrier = this.carrier
     if (carrier === null) return false
     const now = performance.now()
     const rate = carrier.clock.paceRate(now)
-    if (!carrier.behind(now) || rate === 0) return false
-    return (this.mailboxBytes * Math.max(1, carrier.streams)) / rate > LOSSY_CONFIRM_SLACK_MS
+    if (rate === 0) return false
+    const drainMs = (this.mailboxBytes * Math.max(1, carrier.streams)) / rate
+    if (carrier.behind(now)) return drainMs > LOSSY_CONFIRM_SLACK_MS
+    const { baseRtt } = carrier.clock
+    const oldest = this.mailbox.peek()
+    return (
+      oldest !== undefined &&
+      drainMs > baseRtt + carrier.ackGapMs + LOSSY_CONFIRM_SLACK_MS &&
+      now - oldest.at > baseRtt + LOSSY_CONFIRM_SLACK_MS
+    )
   }
 
   /** Nothing took the place of another value for a round trip and the slack: its page keeps up again. */

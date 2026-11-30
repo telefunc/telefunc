@@ -4,10 +4,11 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
-import { WIRE_GATHER_BYTES } from '../../constants.js'
+import { SSE_FLUSH_THROTTLE_MS, WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
+import { encode } from '../../wire/frame.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
-import { HEADER, readU16, writeHeader } from '../../wire/header.js'
+import { HEADER, readTag, readU16, writeHeader } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../../wire/tags.js'
 import {
   countWaitingPublishes,
@@ -16,11 +17,14 @@ import {
   droppingPublishes,
   type BufferedWireQueue,
 } from '../../flowControl/server/waitingPublishes.js'
+import { LossyCarrier, type LossyPath } from '../../flowControl/LossyCarrier.js'
 
 /** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
  *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
  *  one's. */
 const SSE_EVENT_SLICE_BYTES = 48 * 1024
+/** What an event adds around its frame's base64url. */
+const EVENT_FRAMING_BYTES = 8
 
 type EventStreamOptions = {
   useNodeStream: boolean
@@ -31,13 +35,17 @@ type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setT
 
 /** The event stream to the page: data waits for it to ask for more, and the frames that go at once pass that data. An
  *  event goes in chunks, as the stream asks, and nothing passes it once it started. */
-class EventStream implements BufferedWireQueue {
+class EventStream implements BufferedWireQueue, LossyPath {
   readonly stream: PushSink
+  /** Paces the wire's lossy sends to what its page takes. */
+  readonly carrier: LossyCarrier = new LossyCarrier(this)
   private waiting = new Fifo<Uint8Array<ArrayBuffer>>()
   /** The frames that go at once, waiting for the event going to the stream to end. */
   private passing = new Fifo<Uint8Array<ArrayBuffer>>()
-  /** The encoded bytes of `waiting` and `passing`. */
+  /** The bytes of the frames in `waiting` and `passing`. */
   private waitingBytes = 0
+  /** The bytes of the frames given to the stream, as its page counts them: neither its opening comment nor its END. */
+  private pushedBytes = 0
   /** The frame whose event is going to the stream, and how far it went. */
   private current: { frame: Uint8Array<ArrayBuffer>; offset: number } | null = null
   /** The newest event started in order where it is a publish's head, whose body comes next in order: a body at the
@@ -92,7 +100,49 @@ class EventStream implements BufferedWireQueue {
 
   /** The encoded bytes the stream holds, and those waiting for it to ask. */
   get heldBytes(): number {
-    return this.streamBytes + this.waitingBytes
+    return (
+      this.streamBytes +
+      encodedBytes(this.waitingBytes) +
+      EVENT_FRAMING_BYTES * (this.waiting.length + this.passing.length)
+    )
+  }
+
+  /** `LossyPath`: the page batches its receipts into POSTs, one in flight at a time, so the next leaves once the
+   *  batch throttle ends and the POST before it came back. */
+  ackGapMs(baseRtt: number): number {
+    return Math.max(SSE_FLUSH_THROTTLE_MS, baseRtt)
+  }
+
+  /** `LossyPath` */
+  get transmittedBytes(): number {
+    return this.pushedBytes
+  }
+
+  /** `LossyPath` */
+  get reservedBytes(): number {
+    const { current } = this
+    return this.waitingBytes + (current === null ? 0 : current.frame.byteLength - current.offset)
+  }
+
+  /** `LossyPath`: the page acknowledges no byte of the stream but by its receipts. */
+  get confirmedBytes(): number {
+    return 0
+  }
+
+  /** `LossyPath`: the stream is in order, so an ask goes behind all that waits, as any data does. */
+  ask(): void {
+    const ask = encode.receiptReq()
+    if (this.current === null && this.waiting.length === 0) return this.startEvent(ask)
+    this.waiting.push(ask)
+    this.waitingBytes += ask.byteLength
+  }
+
+  /** Whether a frame of channel `ix` is under way or waits: one of its lossy values sent now would pass it. */
+  waitsIn(ix: number): boolean {
+    const head = this.headStarted
+    return (
+      (head !== null && readU16(head, 1) === ix) || holdsFrameOf(this.passing, ix) || holdsFrameOf(this.waiting, ix)
+    )
   }
 
   /** The encoded bytes a frame that goes at once is behind. */
@@ -119,7 +169,7 @@ class EventStream implements BufferedWireQueue {
     const message = new Uint8Array(HEADER + body.byteLength)
     writeHeader(message, TAG.PUBLISH_TO, index, seq)
     message.set(body, HEADER)
-    this.takes = this.stream.push(encodeSseEvent(message))
+    this.pushEvent(message, 0, message.byteLength)
   }
 
   /** Data waits for the stream to ask for it, as the frame the replay also holds: it's encoded a slice at a time. */
@@ -131,7 +181,7 @@ class EventStream implements BufferedWireQueue {
       (frame.byteLength <= WIRE_GATHER_BYTES && overtakes(frame, this.headStarted, this.waiting))
     if (atOnce && this.current !== null) {
       this.passing.push(frame)
-      this.waitingBytes += eventBytes(frame)
+      this.waitingBytes += frame.byteLength
       return
     }
     if (atOnce) {
@@ -143,7 +193,7 @@ class EventStream implements BufferedWireQueue {
       return
     }
     this.waiting.push(frame)
-    this.waitingBytes += eventBytes(frame)
+    this.waitingBytes += frame.byteLength
   }
 
   waitingPublishes(ix: number): number {
@@ -169,7 +219,7 @@ class EventStream implements BufferedWireQueue {
   private dropWaiting(drops: (frame: Uint8Array) => boolean): void {
     const goes = (frame: Uint8Array<ArrayBuffer>) => {
       if (!drops(frame)) return false
-      this.waitingBytes -= eventBytes(frame)
+      this.waitingBytes -= frame.byteLength
       return true
     }
     this.passing.remove(goes)
@@ -191,12 +241,13 @@ class EventStream implements BufferedWireQueue {
       while (this.current !== null) this.pushChunks()
       for (const queue of [passing, waiting]) {
         for (const frame of queue) {
-          if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
+          if (frame[0] === TAG.ERROR) this.pushEvent(frame, 0, frame.byteLength)
         }
       }
       this.stream.push(encodeSseEvent(last))
     }
     this.current = null
+    this.carrier.close()
     this.stream.close()
     if (this.beforeLetGo !== null) this.beforeLetGo.timer = unrefTimer(setTimeout(() => this.letGo(), letGoAfter))
   }
@@ -207,16 +258,19 @@ class EventStream implements BufferedWireQueue {
     if (this.current !== null) this.pushChunks()
     while (this.takes) {
       const frame = this.waiting.shift()
-      if (frame === undefined) return this.onTaken?.()
-      this.waitingBytes -= eventBytes(frame)
+      if (frame === undefined) {
+        this.onTaken?.()
+        // A lossy value can wait for its channel's frames to leave.
+        return this.carrier.turn()
+      }
+      this.waitingBytes -= frame.byteLength
       this.startInOrder(frame)
     }
   }
 
-  /** Starts the event of `frame`, next in the order data keeps. A head names its channel only until its body's event
-   *  starts: nothing passes an event once it started. */
+  /** Starts the event of `frame`, next in the order data keeps. A head names its channel until its body's event ended. */
   private startInOrder(frame: Uint8Array<ArrayBuffer>): void {
-    this.headStarted = frame[0] === TAG.PUBLISH_TO ? frame : null
+    if (frame[0] === TAG.PUBLISH_TO) this.headStarted = frame
     this.startEvent(frame)
   }
 
@@ -233,16 +287,23 @@ class EventStream implements BufferedWireQueue {
     const { frame } = current
     do {
       const start = current.offset
-      const end = Math.min(frame.byteLength, start + SSE_EVENT_SLICE_BYTES)
-      this.takes = this.stream.push(encodeSseEvent(frame, start, end))
-      current.offset = end
+      current.offset = Math.min(frame.byteLength, start + SSE_EVENT_SLICE_BYTES)
+      this.pushEvent(frame, start, current.offset)
     } while (this.takes && current.offset < frame.byteLength)
     if (current.offset < frame.byteLength) return
     this.current = null
+    if (isPublishBody(readTag(frame))) this.headStarted = null
     for (let passing = this.passing.shift(); passing !== undefined; passing = this.passing.shift()) {
-      this.waitingBytes -= eventBytes(passing)
-      this.takes = this.stream.push(encodeSseEvent(passing))
+      this.waitingBytes -= passing.byteLength
+      this.pushEvent(passing, 0, passing.byteLength)
     }
+  }
+
+  /** Gives the stream bytes `start` to `end` of `frame` as an event: every frame's bytes go to the stream here. */
+  private pushEvent(frame: Uint8Array<ArrayBuffer>, start: number, end: number): void {
+    this.takes = this.stream.push(encodeSseEvent(frame, start, end))
+    this.pushedBytes += end - start
+    if (frame[0] === TAG.RECEIPT_REQ) this.carrier.askHanded(performance.now())
   }
 }
 
@@ -251,9 +312,13 @@ function encodedBytes(bytes: number): number {
   return Math.ceil((bytes * 4) / 3)
 }
 
-/** What `frame`'s event takes: its base64url and the 8 bytes around it. */
-function eventBytes(frame: Uint8Array<ArrayBuffer>): number {
-  return encodedBytes(frame.byteLength) + 8
+/** Whether `frames` holds a frame of channel `ix`: a body's index names no channel; its head does. */
+function holdsFrameOf(frames: Iterable<Uint8Array>, ix: number): boolean {
+  for (const frame of frames) {
+    const tag = frame[0]
+    if (tag !== undefined && isSequencedTag(tag) && !isPublishBody(tag) && readU16(frame, 1) === ix) return true
+  }
+  return false
 }
 
 /** Whether data `frame` goes ahead of what its wire holds back, the publish head whose body is next and the frames that
@@ -265,11 +330,5 @@ function overtakes(frame: Uint8Array, headStarted: Uint8Array | null, waiting: I
   if (tag === undefined || !isSequencedTag(tag) || tag === TAG.PUBLISH_TO || isPublishBody(tag)) return false
   const ix = readU16(frame, 1)
   if (headStarted !== null && readU16(headStarted, 1) === ix) return false
-  for (const other of waiting) {
-    const otherTag = other[0]
-    // A body's index names no channel; its head does.
-    if (otherTag !== undefined && isSequencedTag(otherTag) && !isPublishBody(otherTag) && readU16(other, 1) === ix)
-      return false
-  }
-  return true
+  return !holdsFrameOf(waiting, ix)
 }

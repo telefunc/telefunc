@@ -10,7 +10,7 @@ import { channelMemory } from '../../channel/server/channelMemory.js'
 import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
 import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
-import { encode, type PiecesAck, type Receipt } from '../../wire/frame.js'
+import { encode, type PiecesAck } from '../../wire/frame.js'
 import { LossyCarrier, type LossyPath } from '../LossyCarrier.js'
 import {
   countWaitingPublishes,
@@ -73,6 +73,11 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
     })
   }
 
+  /** `LossyPath`: the page acknowledges within the pieces' ack gap, as the socket carries both ways at once. */
+  ackGapMs(): number {
+    return WIRE_PIECES_ACK_GAP_MS
+  }
+
   /** `LossyPath` */
   get transmittedBytes(): number {
     return this.sender.transmittedBytes
@@ -96,11 +101,6 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
   /** `PieceSenderOwner` */
   askHanded(): void {
     this.carrier.askHanded(performance.now())
-  }
-
-  /** Takes a RECEIPT that arrived at `at`; false where it says the page took more than was sent. */
-  receipt(receipt: Receipt, at: number): boolean {
-    return this.carrier.receipt(receipt, at)
   }
 
   /** Sends `frame`, sent at `at`, through the sender. */

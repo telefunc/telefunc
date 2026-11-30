@@ -639,8 +639,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Takes a RECEIPT for the wire's lossy sends; one for bytes never sent ends the session. */
   private receiveReceipt(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, at: number): Promise<null> {
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
-    const headroom = entry.sender.pieces?.headroom
-    if (frame.tag !== TAG.RECEIPT || headroom === undefined || !headroom.receipt(frame, at)) {
+    if (frame.tag !== TAG.RECEIPT || !entry.sender.carrier.receipt(frame, at)) {
       this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
     }
     return Promise.resolve(null)

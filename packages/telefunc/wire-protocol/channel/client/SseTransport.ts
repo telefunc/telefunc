@@ -28,7 +28,7 @@ import { Uplink } from '../../flowControl/client/Uplink.js'
 import { Downlink } from '../../flowControl/client/Downlink.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { getWireUrl } from './getSessionUrl.js'
-import { decode, isOneFrame, messageFrames, stampWindowHold } from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, stampWindowHold } from '../../wire/frame.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import { HEADER, readTag, readU16, readU32 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
@@ -45,6 +45,10 @@ import type { Heartbeat } from './Heartbeat.js'
 import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number; queuedAt: number; receivedAt?: number }
+
+/** What the wire's event stream delivered, as its RECEIPTs tell the server: its bytes, when the last of them arrived,
+ *  and when the newest RECEIPT_REQ did. */
+type Took = { bytes: number; at: number; askAt: number }
 
 /** A POST body built ahead from the outbox's first `count` entries, `first` through `last`. */
 type OutboxFold = { blob: Blob; count: number; first: OutboxEntry; last: OutboxEntry }
@@ -108,6 +112,9 @@ class SseTransport implements UpgradeSource {
   private partwayAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
+  private took: Took = { bytes: 0, at: 0, askAt: 0 }
+  /** The RECEIPT the outbox holds for the server, written as it goes, with what the event stream took by then. */
+  private receipt: OutboxEntry | null = null
   private readonly creditWindows = new Map<number, OutboxEntry>()
   private readonly timedWindows = new Map<number, Map<number, OutboxEntry>>()
   private readonly lastWindowByChannel = new Map<number, OutboxEntry>()
@@ -201,7 +208,7 @@ class SseTransport implements UpgradeSource {
       return 'not-emitted'
     }
     this.flushScheduler.cancel()
-    const queued = this.takeOutbox().map(atSend)
+    const queued = this.takeOutbox().map(this.serialize)
     this.dropHeld()
     queued.push(buildFrame().frame)
     // The barrier may reach the server even if the POST fails, so it must never be replayed.
@@ -281,20 +288,52 @@ class SseTransport implements UpgradeSource {
         return
       }
     }
+    this.enqueue(entry, frame.kind, now)
+  }
+
+  /** Queues `entry` in the outbox, to go by its deadline. */
+  private enqueue(entry: OutboxEntry, kind: OutboundFrameKind, now: number): void {
+    const bytes = entry.frame.byteLength
     if (!this.coalesceWindow(entry)) {
       this.outbox.push(entry)
-      this.outboxBytes += frame.frame.byteLength
-      this.unfolded = (this.outbox.length === 1 ? 0 : this.unfolded) + frame.frame.byteLength
+      this.outboxBytes += bytes
+      this.unfolded = (this.outbox.length === 1 ? 0 : this.unfolded) + bytes
     }
     if (this.flushing) {
       this.foldOutbox()
-      if (frame.kind === 'heartbeat') this.unholdPing(entry)
+      if (kind === 'heartbeat') this.unholdPing(entry)
     }
     // A timer pending is for the earliest deadline queued before this frame: only this frame's can come earlier.
-    if (this.flushScheduler.pending && this.hasWire()) this.flushScheduler.schedule(deadline)
+    if (this.flushScheduler.pending && this.hasWire()) this.flushScheduler.schedule(entry.deadline)
     else this.scheduleFlush()
     // A whole POST is held: it goes without waiting out the throttle, which would cap an upload at a POST per throttle.
-    if (deadline <= now || this.headroom() <= 0) void this.flushOutbox()
+    if (entry.deadline <= now || this.headroom() <= 0) void this.flushOutbox()
+  }
+
+  /** The server asked what the event stream took: one RECEIPT is owed, and goes as acknowledgements do. */
+  private oweReceipt(now: number): void {
+    this.took.askAt = now
+    if (this.streamRequest.tag === 'active')
+      return this.sendFrame({ kind: 'acknowledgement', frame: this.receiptFrame() })
+    if (this.receipt !== null) return
+    const deadline = this.getFrameDeadline('acknowledgement', now)
+    // Its own before the outbox can take it: a flush may take it at once.
+    this.receipt = { frame: this.receiptFrame(), deadline, queuedAt: now }
+    this.enqueue(this.receipt, 'acknowledgement', now)
+  }
+
+  private receiptFrame(): Uint8Array<ArrayBuffer> {
+    const { bytes, at, askAt } = this.took
+    const sentAt = performance.now()
+    return encode.receipt({ took: bytes >>> 0, tookAtMs: ms32(at), askAtMs: ms32(askAt), sentAtMs: ms32(sentAt) })
+  }
+
+  /** `entry`'s bytes as it goes: an owed RECEIPT is written now. */
+  private readonly serialize = (entry: OutboxEntry): Uint8Array<ArrayBuffer> => {
+    if (entry !== this.receipt) return atSend(entry)
+    this.receipt = null
+    entry.frame = this.receiptFrame()
+    return entry.frame
   }
 
   /** Merge timed reports for the same sequence and credit refreshes with no intervening report. */
@@ -338,11 +377,11 @@ class SseTransport implements UpgradeSource {
     if (this.unfolded < SSE_FOLD_BYTES) return
     this.unfolded = 0
     const folded = this.foldHeading(this.outbox)
-    // A queued WINDOW can change until the POST takes it.
+    // A queued WINDOW or RECEIPT can change until the POST takes it.
     const windowAt =
-      this.creditWindows.size === 0 && this.timedWindows.size === 0
+      this.creditWindows.size === 0 && this.timedWindows.size === 0 && this.receipt === null
         ? -1
-        : this.outbox.findIndex(({ frame }) => frame[0] === TAG.WINDOW)
+        : this.outbox.findIndex((entry) => entry.frame[0] === TAG.WINDOW || entry === this.receipt)
     const count = windowAt === -1 ? this.outbox.length : windowAt
     if (count <= (folded?.count ?? 0)) return
     const first = this.outbox[0]
@@ -361,6 +400,7 @@ class SseTransport implements UpgradeSource {
   private async openStream(): Promise<void> {
     const startedAt = performance.now()
     this.connId = randomUuid()
+    this.took = { bytes: 0, at: 0, askAt: 0 }
     this.uplink = new Uplink()
     this.downlink = new Downlink(this.uplink)
     const abortController = new AbortController()
@@ -480,8 +520,9 @@ class SseTransport implements UpgradeSource {
     const { body } = upload
     this.streamRequest = { tag: 'active', upload }
     for (const entry of waiting) {
-      body.push(encodeU32(entry.frame.byteLength))
-      body.push(atSend(entry))
+      const frame = this.serialize(entry)
+      body.push(encodeU32(frame.byteLength))
+      body.push(frame)
     }
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
@@ -532,6 +573,11 @@ class SseTransport implements UpgradeSource {
       while (true) {
         const raw = await reader.readNextEntry()
         if (!raw) break
+        // Once the page left this wire, its stream takes nothing of the wire in use.
+        if (this.transportAbort === abortController) {
+          this.took.bytes += raw.byteLength
+          this.took.at = performance.now()
+        }
         const ended = this.dispatchEvent(raw, pair, abortController, onOpenAck)
         if (ended === null) continue
         end = ended.end
@@ -578,6 +624,8 @@ class SseTransport implements UpgradeSource {
     if (frame.tag === TAG.END) return { end: endOfWire(frame.refusal) }
     if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
       onOpenAck()
+    } else if (frame.tag === TAG.RECEIPT_REQ) {
+      if (this.transportAbort === abortController) this.oweReceipt(performance.now())
     } else if (frame.tag === TAG.PONG) {
       if (this.transportAbort !== abortController) return null
       this.heartbeat?.resetPong()
@@ -598,6 +646,8 @@ class SseTransport implements UpgradeSource {
     const movedBufferedFrames = reconcileBatch.movedBufferedFrames
     // Sequenced frames replay after RECONCILED: sent now, they'd pass a POST in flight, making its frames duplicates.
     const movedOutbox = this.takeOutbox().filter(isWindowRefresh)
+    // A receipt tells of the wire before: the next one asks anew.
+    this.receipt = null
     // So does what waited behind a failed try on a wire before, however that wire ended.
     this.dropHeld()
     for (const { frame, receivedAt } of movedOutbox) initialFrames.push({ kind: 'data', frame, receivedAt })
@@ -674,6 +724,11 @@ class SseTransport implements UpgradeSource {
   private requeue(entries: OutboxEntry[]): void {
     const kept: OutboxEntry[] = []
     for (const entry of entries.reverse()) {
+      // A receipt not taken is owed again, written anew as it goes, unless a newer one is.
+      if (entry.frame[0] === TAG.RECEIPT) {
+        if (this.receipt !== null && this.receipt !== entry) continue
+        this.receipt = entry
+      }
       if (entry.frame[0] === TAG.WINDOW) {
         const ix = readU16(entry.frame, 1)
         const index = this.windowIndex(ix, entry.receivedAt)
@@ -705,7 +760,11 @@ class SseTransport implements UpgradeSource {
     const head = this.foldHeading(queued)
     this.folded = null
     try {
-      const body = encodeSseRequest({ connId: this.connId }, queued.slice(head?.count ?? 0).map(atSend), head?.blob)
+      const body = encodeSseRequest(
+        { connId: this.connId },
+        queued.slice(head?.count ?? 0).map(this.serialize),
+        head?.blob,
+      )
       this.postOutBytes = body.size
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
@@ -1070,6 +1129,7 @@ class SseTransport implements UpgradeSource {
     this.resetOpenState()
     this.flushScheduler.cancel()
     this.takeOutbox()
+    this.receipt = null
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
@@ -1121,6 +1181,11 @@ function atSend({
   receivedAt,
 }: { frame: Uint8Array<ArrayBuffer>; receivedAt?: number }): Uint8Array<ArrayBuffer> {
   return stampWindowHold(frame, receivedAt)
+}
+
+/** The low 32 bits of `ms`, a time on this page's clock, as a RECEIPT carries it. */
+function ms32(ms: number): number {
+  return Math.floor(ms) >>> 0
 }
 
 function isWindowRefresh({ frame }: OutboxEntry): boolean {
