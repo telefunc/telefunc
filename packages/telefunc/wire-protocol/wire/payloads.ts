@@ -158,7 +158,7 @@ function jsonBytes(value: string): number {
   return utf8ByteLength(JSON.stringify(value)) - 2
 }
 
-/** A channel's id the cap counts: at most `UPGRADE_MAX_ID_BYTES` as JSON writes it. */
+/** A channel id of at most `UPGRADE_MAX_ID_BYTES` bytes. */
 function isChannelId(value: unknown): value is string {
   return typeof value === 'string' && jsonBytes(value) <= UPGRADE_MAX_ID_BYTES
 }

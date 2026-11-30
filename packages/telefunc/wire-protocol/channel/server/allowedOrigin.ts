@@ -33,10 +33,10 @@ function originOf(url: URL): string | null {
 }
 
 /** The entry as an origin (`'https://app.example.com'`, `'capacitor://localhost'`), where a leading `*.` label stands
- *  for any one subdomain label on `http` and `https` (`'https://*.example.com'`), in the form a browser sends: a host
- *  written as a person writes it (`'https://bücher.example'`) is compared as the URL parser gives it
- *  (`https://xn--bcher-kva.example`). Otherwise why it can't be one. The `x.` stand-in asks the URL parser whether a
- *  host with one label in the `*`'s place is valid, which is the wildcard's own question. */
+ *  for any one subdomain label on `http` and `https` (`'https://*.example.com'`), in the form a browser sends: a
+ *  Unicode host (`'https://bücher.example'`) is compared in its ASCII form (`https://xn--bcher-kva.example`).
+ *  Otherwise why it can't be one. The `x.` stand-in asks the URL parser whether a host with one label in the `*`'s
+ *  place is valid, which is the wildcard's own question. */
 function parseAllowedOrigin(entry: string): AllowedOrigin | string {
   if (entry === 'null')
     return "a page that has no origin sends `null`, and any site can make its page send it, as a sandboxed frame does, so it can't be allowed"

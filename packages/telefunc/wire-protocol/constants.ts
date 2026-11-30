@@ -119,7 +119,7 @@ export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
 /** How long a staged, uncommitted upgrade may hold its session before the probe is dropped. */
 export const UPGRADE_STAGE_TTL_MS = 10_000
 
-/** Longest channel id the wire will carry, as JSON writes it (`isChannelId`, wire/payloads.ts). */
+/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
 export const UPGRADE_MAX_ID_BYTES = 256
 
 /** Bounds what unauthenticated PREPARE frames can pin in memory before any of them commits. */

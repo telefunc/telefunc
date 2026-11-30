@@ -199,7 +199,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // The control-frame cap counts each channel's id at this length (`WIRE_MAX_CTRL_FRAME_BYTES`).
     assertUsage(
       id === undefined || isChannelId(id),
-      `A channel's id is at most ${UPGRADE_MAX_ID_BYTES} bytes, as JSON writes it`,
+      `\`new Channel()\`'s \`id\` should be a string of at most ${UPGRADE_MAX_ID_BYTES} bytes`,
     )
     this.ack = ack
     this.id = id ?? crypto.randomUUID()
