@@ -34,7 +34,6 @@ type OutboundFrame = {
   kind: OutboundFrameKind
   frame: Uint8Array<ArrayBuffer>
   released?: boolean
-  receivedAt?: number
 }
 
 interface MuxChannel {
@@ -79,7 +78,7 @@ interface MuxConnection {
   sendCloseAck(channel: MuxChannel): void
   sendCloseDone(channel: MuxChannel): void
   sendCloseTimedOut(channel: MuxChannel): void
-  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency, receivedAt?: number): void
+  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency): void
   sendMessageLimit(channel: MuxChannel, limit: number, urgency: Urgency): void
   sendBdpPing(channel: MuxChannel, probe: number): void
   sendBdpPingAck(channel: MuxChannel, ack: BdpPingAck): void
@@ -295,8 +294,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     )
   }
 
-  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency, receivedAt?: number): void {
-    this.sendQueue.sendUnsequenced(channel, urgency, ({ ix, lastSeq }) => encode.window(ix, limit, lastSeq), receivedAt)
+  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency): void {
+    this.sendQueue.sendUnsequenced(channel, urgency, ({ ix, lastSeq }) => encode.window(ix, limit, lastSeq))
   }
 
   sendMessageLimit(channel: MuxChannel, limit: number, urgency: Urgency): void {

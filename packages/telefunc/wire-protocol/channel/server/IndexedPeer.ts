@@ -11,11 +11,8 @@ import type { WireQueue } from '../../flowControl/server/waitingPublishes.js'
 import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 
 interface PeerSender extends WireQueue {
-  /** How long a lossy page on the wire may leave a publish unconfirmed before it counts as behind, where a confirmation
-   *  takes at least `roundTrip` ms: `Infinity` before one was measured. */
-  behindAfter(roundTrip: number): number
   send(frame: Uint8Array): void
-  /** `at`: when the publish goes, read once for the replay and the wire. */
+  /** `at`: when the publish goes. */
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, at: number): void
   /** Sends `frame` in the next message the wire sends, where it can carry one (see `PieceSender.carry`). */
   carry(frame: Uint8Array): void
@@ -26,7 +23,7 @@ interface PeerSender extends WireQueue {
   /** The bytes the wire delivered in the `ms` before the frame it's handling arrived. */
   deliveredBefore(ms: number): number
   /** What paces the wire's lossy sends. */
-  readonly carrier: LossyCarrier | null
+  readonly carrier: LossyCarrier
   /** Whether a frame of channel `ix` waits on the wire: for its RECONCILED, for headroom, or for its stream. */
   channelWaits(ix: number): boolean
 }
@@ -134,17 +131,13 @@ class IndexedPeer {
     this.replay.dropNewestPublishes(this.sender.dropUngiven(this.index))
   }
 
-  /** What those of them hold that a newer send of the channel's own takes the place of: the ones sent after the
-   *  channel's last frame. */
-  replaceableHeld(): number {
-    return this.replay.heldByNewestPublishes(this.replay.sinceFrame(this.unhanded()))
-  }
-
   /** Takes the publishes no wire has taken back from the replay and the wire's queue. Returns how many went, and their
    *  bodies' bytes. */
   dropUnhanded(): { units: number; bytes: number } {
     const waiting = this.unhanded()
-    return this.drop(waiting, waiting)
+    const dropped = this.replay.dropNewestPublishes(waiting)
+    if (dropped.units > 0) this.sender.dropWaitingPublishes(this.index, waiting - dropped.units)
+    return dropped
   }
 
   /** As `dropUnhanded`, but the newest. */
@@ -154,27 +147,14 @@ class IndexedPeer {
     this.sender.dropWaitingPublishes(this.index, 0, waiting - 1)
   }
 
-  /** As `dropUnhanded`, of those only the ones sent after the channel's last frame. */
-  dropReplaceable(): { units: number; bytes: number } {
-    const waiting = this.unhanded()
-    return this.drop(waiting, this.replay.sinceFrame(waiting))
-  }
-
-  private drop(waiting: number, count: number): { units: number; bytes: number } {
-    const dropped = this.replay.dropNewestPublishes(count)
-    if (dropped.units > 0) this.sender.dropWaitingPublishes(this.index, waiting - dropped.units)
-    return dropped
-  }
-
   private sendLimit(frame: Uint8Array, urgency: Urgency): void {
     if (urgency === 'acknowledgement') this.sender.carry(frame)
     else this.sender.send(frame)
   }
 
   private sendBehindHead(seq: number, body: PublishBody): void {
-    const now = performance.now()
-    this.replay.pushPublish(seq, this.index, body, now)
-    this.sender.sendPublish(this.index, seq, body.frame, now)
+    this.replay.pushPublish(seq, this.index, body)
+    this.sender.sendPublish(this.index, seq, body.frame, performance.now())
   }
 
   /** Sends `frame` of `seq`, kept to replay, so a frame a dead wire lost goes again. */

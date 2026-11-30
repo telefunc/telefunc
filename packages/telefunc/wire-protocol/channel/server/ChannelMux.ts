@@ -277,7 +277,6 @@ class ChannelMux implements UpgradeStagesOwner {
         wire,
         transport: transport as ServerTransport<unknown>,
         pingInterval: this.options.pingInterval,
-        sseFlushThrottle: this.options.sseFlushThrottle,
         deliveries,
         heldChannels: () => entry.holds?.channels,
         attaching,
@@ -831,8 +830,6 @@ class ChannelMux implements UpgradeStagesOwner {
       this.endFault(wire, { scope: 'loss' })
       return null
     }
-    // From the READY on, the page holds back what it would send on its old wire, its confirmations included.
-    for (const { channel } of session.channels.values()) channel._onPageMoving()
     entry.sender.send(encode.ready({ upgradeId: payload.upgradeId }))
     return null
   }

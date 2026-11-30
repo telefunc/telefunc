@@ -28,9 +28,9 @@ import { Uplink } from '../../flowControl/client/Uplink.js'
 import { Downlink } from '../../flowControl/client/Downlink.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { getWireUrl } from './getSessionUrl.js'
-import { decode, encode, isOneFrame, messageFrames, stampWindowHold } from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
-import { HEADER, readTag, readU16, readU32 } from '../../wire/header.js'
+import { readTag, readU16 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 import { DeadlineScheduler } from './DeadlineScheduler.js'
@@ -44,7 +44,7 @@ import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
 
-type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number; queuedAt: number; receivedAt?: number }
+type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number; queuedAt: number }
 
 /** What the wire's event stream delivered, as its RECEIPTs tell the server: its bytes, when the last of them arrived,
  *  and when the newest RECEIPT_REQ did. */
@@ -115,9 +115,8 @@ class SseTransport implements UpgradeSource {
   private took: Took = { bytes: 0, at: 0, askAt: 0 }
   /** The RECEIPT the outbox holds for the server, written as it goes, with what the event stream took by then. */
   private receipt: OutboxEntry | null = null
+  /** The WINDOW the outbox holds for each channel, by its index. */
   private readonly creditWindows = new Map<number, OutboxEntry>()
-  private readonly timedWindows = new Map<number, Map<number, OutboxEntry>>()
-  private readonly lastWindowByChannel = new Map<number, OutboxEntry>()
   /** Data whose POST failed or was refused, waiting out `heldWait` (`hold`). */
   private held: OutboxEntry[] = []
   /** The one wait of the held data, for the whole wire: its timer releases it at `until`. */
@@ -274,13 +273,13 @@ class SseTransport implements UpgradeSource {
   sendFrame(frame: OutboundFrame): void {
     if (this.streamRequest.tag === 'active') {
       this.streamRequest.upload.body.push(encodeU32(frame.frame.byteLength))
-      this.streamRequest.upload.body.push(atSend(frame))
+      this.streamRequest.upload.body.push(frame.frame)
       return
     }
     const now = performance.now()
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
-    const entry = { frame: frame.frame, deadline, queuedAt: now, receivedAt: frame.receivedAt }
+    const entry = { frame: frame.frame, deadline, queuedAt: now }
     if (this.held.length > 0 && isSequenced(entry)) {
       const ix = readU16(entry.frame, 1)
       if (this.held.some((held) => isDataOf(held, ix))) {
@@ -330,46 +329,24 @@ class SseTransport implements UpgradeSource {
 
   /** `entry`'s bytes as it goes: an owed RECEIPT is written now. */
   private readonly serialize = (entry: OutboxEntry): Uint8Array<ArrayBuffer> => {
-    if (entry !== this.receipt) return atSend(entry)
+    if (entry !== this.receipt) return entry.frame
     this.receipt = null
     entry.frame = this.receiptFrame()
     return entry.frame
   }
 
-  /** Merge timed reports for the same sequence and credit refreshes with no intervening report. */
+  /** Merges a WINDOW into the one its channel's outbox holds, whose limit and last seq it carries further. */
   private coalesceWindow(entry: OutboxEntry): boolean {
     if (entry.frame[0] !== TAG.WINDOW) return false
     const ix = readU16(entry.frame, 1)
-    const index = this.windowIndex(ix, entry.receivedAt)
-    const key = entry.receivedAt === undefined ? ix : readU32(entry.frame, HEADER + 4)
-    const previous = index.get(key)
-    if (previous && (entry.receivedAt !== undefined || this.lastWindowByChannel.get(ix) === previous)) {
-      previous.frame = entry.frame
-      previous.deadline = Math.min(previous.deadline, entry.deadline)
-      return true
+    const previous = this.creditWindows.get(ix)
+    if (previous === undefined) {
+      this.creditWindows.set(ix, entry)
+      return false
     }
-    if (previous) {
-      // A refreshed credit limit still follows reports queued before it.
-      const at = this.outbox.indexOf(previous)
-      assert(at >= 0)
-      this.outbox.splice(at, 1)
-      this.outboxBytes -= previous.frame.byteLength
-      entry.deadline = Math.min(previous.deadline, entry.deadline)
-    }
-    index.set(key, entry)
-    this.lastWindowByChannel.set(ix, entry)
-    return false
-  }
-
-  /** Credit refreshes use channel indexes. Timed reports use lastSeq within each channel. */
-  private windowIndex(ix: number, receivedAt: number | undefined): Map<number, OutboxEntry> {
-    if (receivedAt === undefined) return this.creditWindows
-    let reports = this.timedWindows.get(ix)
-    if (reports === undefined) {
-      reports = new Map()
-      this.timedWindows.set(ix, reports)
-    }
-    return reports
+    previous.frame = entry.frame
+    previous.deadline = Math.min(previous.deadline, entry.deadline)
+    return true
   }
 
   /** While a POST is out, folds the outbox into the next body a MiB at a time: the flush after copies only the rest. */
@@ -379,7 +356,7 @@ class SseTransport implements UpgradeSource {
     const folded = this.foldHeading(this.outbox)
     // A queued WINDOW or RECEIPT can change until the POST takes it.
     const windowAt =
-      this.creditWindows.size === 0 && this.timedWindows.size === 0 && this.receipt === null
+      this.creditWindows.size === 0 && this.receipt === null
         ? -1
         : this.outbox.findIndex((entry) => entry.frame[0] === TAG.WINDOW || entry === this.receipt)
     const count = windowAt === -1 ? this.outbox.length : windowAt
@@ -408,7 +385,10 @@ class SseTransport implements UpgradeSource {
     const stage = this.stageInitialBatch()
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
-    const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(atSend))
+    const openBody = encodeSseRequest(
+      { connId: this.connId, streamResponse: true },
+      stage.initialFrames.map((entry) => entry.frame),
+    )
     const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
@@ -650,7 +630,7 @@ class SseTransport implements UpgradeSource {
     this.receipt = null
     // So does what waited behind a failed try on a wire before, however that wire ended.
     this.dropHeld()
-    for (const { frame, receivedAt } of movedOutbox) initialFrames.push({ kind: 'data', frame, receivedAt })
+    for (const { frame } of movedOutbox) initialFrames.push({ kind: 'data', frame })
     for (const frame of movedBufferedFrames) initialFrames.push(frame)
     return { initialFrames, movedOutbox, movedBufferedFrames }
   }
@@ -662,7 +642,6 @@ class SseTransport implements UpgradeSource {
       frame: entry.frame,
       deadline: this.getFrameDeadline(entry.kind, now),
       queuedAt: now,
-      receivedAt: entry.receivedAt,
     }))
     this.requeue(stage.movedOutbox.concat(movedBuffered))
   }
@@ -673,8 +652,6 @@ class SseTransport implements UpgradeSource {
     this.outbox = []
     this.outboxBytes = 0
     this.creditWindows.clear()
-    this.timedWindows.clear()
-    this.lastWindowByChannel.clear()
     return entries
   }
 
@@ -699,18 +676,7 @@ class SseTransport implements UpgradeSource {
         if (carries !== null && carries !== of) break
         carries = of
       }
-      if (tag === TAG.WINDOW) {
-        const ix = readU16(frame, 1)
-        if (entry.receivedAt === undefined) {
-          this.creditWindows.delete(ix)
-        } else {
-          const reports = this.timedWindows.get(ix)
-          assert(reports !== undefined)
-          reports.delete(readU32(frame, HEADER + 4))
-          if (reports.size === 0) this.timedWindows.delete(ix)
-        }
-        if (this.lastWindowByChannel.get(ix) === entry) this.lastWindowByChannel.delete(ix)
-      }
+      if (tag === TAG.WINDOW) this.creditWindows.delete(readU16(frame, 1))
       body += size
       bytes += frame.byteLength
       count++
@@ -729,17 +695,11 @@ class SseTransport implements UpgradeSource {
         if (this.receipt !== null && this.receipt !== entry) continue
         this.receipt = entry
       }
+      // A WINDOW queued since carries its limit and last seq further.
       if (entry.frame[0] === TAG.WINDOW) {
         const ix = readU16(entry.frame, 1)
-        const index = this.windowIndex(ix, entry.receivedAt)
-        const key = entry.receivedAt === undefined ? ix : readU32(entry.frame, HEADER + 4)
-        const later = index.get(key)
-        if (later) {
-          later.receivedAt = entry.receivedAt
-          continue
-        }
-        index.set(key, entry)
-        if (!this.lastWindowByChannel.has(ix)) this.lastWindowByChannel.set(ix, entry)
+        if (this.creditWindows.has(ix)) continue
+        this.creditWindows.set(ix, entry)
       }
       kept.push(entry)
     }
@@ -1174,13 +1134,6 @@ function isDataOf(entry: OutboxEntry, ix: number): boolean {
 
 function isSequenced({ frame }: OutboxEntry): boolean {
   return isSequencedTag(frame[0])
-}
-
-function atSend({
-  frame,
-  receivedAt,
-}: { frame: Uint8Array<ArrayBuffer>; receivedAt?: number }): Uint8Array<ArrayBuffer> {
-  return stampWindowHold(frame, receivedAt)
 }
 
 /** The low 32 bits of `ms`, a time on this page's clock, as a RECEIPT carries it. */

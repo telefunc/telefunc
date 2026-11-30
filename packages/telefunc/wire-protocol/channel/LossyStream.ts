@@ -31,7 +31,7 @@ class LossyStream<U = unknown> {
   /** Its neighbors in its carrier's rotation, null at an end or out of it. */
   prev: LossyStream | null = null
   next: LossyStream | null = null
-  private carrier: LossyCarrier | null
+  private readonly carrier: LossyCarrier
   private readonly host: LossyStreamHost<U>
   /** Its values, oldest first, whether each is kept (held for its page, its bytes its own), and when each was sent. */
   private readonly mailbox = new Fifo<Mailed<U>>()
@@ -89,7 +89,7 @@ class LossyStream<U = unknown> {
     const value = { unit, kept: false, at: performance.now() }
     this.mailbox.push(value)
     this.mailboxBytes += this.host.bytes(unit)
-    this.carrier?.ready(this)
+    this.carrier.ready(this)
     // One its carrier didn't grant at once waits: it keeps it.
     if (this.mailbox.last === value) {
       this.host.hold(unit)
@@ -120,25 +120,19 @@ class LossyStream<U = unknown> {
 
   /** Its page granted more credit, or its channel's older frames left the wire: its next value may go. */
   mayGo(): void {
-    if (this.mailbox.length > 0) this.carrier?.ready(this)
+    if (this.mailbox.length > 0) this.carrier.ready(this)
   }
 
   /** Commits every value it holds, oldest first: a reliable send of the channel follows them. */
   flush(): void {
     for (let value = this.mailbox.shift(); value !== undefined; value = this.mailbox.shift()) this.commit(value)
-    this.carrier?.leave(this)
+    this.carrier.leave(this)
   }
 
   /** Its values go, uncommitted. */
   dispose(): void {
     this.replaceWaiting()
-    this.carrier?.leave(this)
-  }
-
-  /** The wire it went on is gone: its values wait for the next one's carrier. */
-  detach(): void {
-    this.carrier?.leave(this)
-    this.carrier = null
+    this.carrier.leave(this)
   }
 
   private commit({ unit, kept }: Mailed<U>): void {
@@ -160,7 +154,6 @@ class LossyStream<U = unknown> {
    *  trip and the slack. */
   private fallsBehind(): boolean {
     const carrier = this.carrier
-    if (carrier === null) return false
     const now = performance.now()
     const rate = carrier.clock.paceRate(now)
     if (rate === 0) return false
@@ -177,7 +170,7 @@ class LossyStream<U = unknown> {
 
   /** Nothing took the place of another value for a round trip and the slack: its page keeps up again. */
   private keepsUp(): boolean {
-    const baseRtt = this.carrier?.clock.baseRtt ?? 0
+    const { baseRtt } = this.carrier.clock
     return performance.now() - this.replacedAt > baseRtt + LOSSY_CONFIRM_SLACK_MS
   }
 }

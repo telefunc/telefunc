@@ -60,7 +60,6 @@ import {
   type EntryData,
 } from './ServerChannelBuffer.js'
 import { ServerReplay } from './ServerReplay.js'
-import { LossyDelivery, type LossyHost } from './LossyDelivery.js'
 import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
 import { getChannelConfig, reconnectWindow } from '../../../node/server/serverConfig.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
@@ -172,7 +171,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its page attaches lacking an end its replay had no room to keep. */
   private endLost = false
   /** Its lossy sends while its page is attached, from the first one on. */
-  private lossySends: LossyDelivery<LossySend> | LossyStream<LossySend> | null = null
+  private lossySends: LossyStream<LossySend> | null = null
   /** Its send that waits for room on the ledger, how its promise settles if the channel ends first, and the newest lossy
    *  send made since, which goes right after it. */
   private roomWait: WaitingSend | null = null
@@ -357,7 +356,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private makeLossy({ tag, data, bytes, held }: LossyBehind): void | Promise<void> {
     if (!this.peer) return this.offlineBuffer.pushLossy(tag, data, bytes)
     if (typeof data !== 'string') assertNotDetached(data)
-    this.lossyDelivery().send({ data, held })
+    this.lossyStream(this.peer).send({ data, held })
   }
 
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
@@ -374,19 +373,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Counts the queued bytes a new lossy send can replace. */
   private replaceableHeld(): number {
     if (!this.peer) return this.offlineBuffer.replaceableHeld
-    // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
-    const sends = this.lossyDelivery()
-    if (!sends.replaces()) return 0
     // A stream's values leave its mailbox committed: only those still in it can be replaced.
-    if (sends instanceof LossyStream) return sends.waitingBytes
-    return sends.waitingBytes + this.peer.replaceableHeld()
+    const sends = this.lossySends
+    return sends !== null && sends.replaces() ? sends.waitingBytes : 0
   }
 
-  /** Its lossy sends on the wire its page is attached on: paced by the wire's carrier where it has one. */
-  private lossyDelivery(): LossyDelivery<LossySend> | LossyStream<LossySend> {
-    if (this.lossySends !== null) return this.lossySends
-    const carrier = this.peer?.sender.carrier
-    this.lossySends = carrier ? new LossyStream(this.lossyStreamHost(), carrier) : new LossyDelivery(this.lossyHost())
+  /** Its lossy sends on the wire its page is attached on, paced by the wire's carrier. */
+  private lossyStream(peer: IndexedPeer): LossyStream<LossySend> {
+    this.lossySends ??= new LossyStream(this.lossyStreamHost(), peer.sender.carrier)
     return this.lossySends
   }
 
@@ -413,27 +407,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
   }
 
-  /** Tracks lossy sends waiting for the current wire and flushes the newest before detaching. */
-  private lossyHost(): LossyHost<LossySend> {
-    return {
-      peer: () => this.peer,
-      replay: () => this._replayBuffer,
-      hand: ({ data }) => {
-        assert(this.peer)
-        this.handLossy(this.peer, data)
-      },
-      hold: (send) => {
-        // The caller may write into its bytes once `sendBinary` returned.
-        if (typeof send.data !== 'string') send.data = new Uint8Array(send.data)
-        this._holdOffline(send.held)
-      },
-      letGo: ({ held }) => this._letGoOffline(held),
-      dropReplaceable: () => this.dropReplaceable(),
-      outOfCredit: () => this.sendCredit.isOutOfCredit(),
-      bytes: ({ held }) => held,
-    }
-  }
-
   /** Drops its lossy sends that no wire has taken: they never left the server. While its page is attached, those are
    *  the newest that waits and the ones still in the wire's queue, whose credit comes back; while it is away, those the
    *  offline buffer holds. The page's own close and an end for lack of memory drop them, where a graceful `close()`
@@ -456,14 +429,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
     this.offlineBuffer.dropLossy()
     this._replayBuffer?.dropNewestPublishes(Number.POSITIVE_INFINITY)
-  }
-
-  /** A newer lossy send takes the place of its lossy sends still in the wire's queue, back to its last frame: a plain send
-   *  keeps the lossy sends before it. The credit they counted comes back. */
-  private dropReplaceable(): void {
-    assert(this.peer)
-    const { units, bytes } = this.peer.dropReplaceable()
-    this.sendCredit.refund(bytes, units)
   }
 
   /** Sends a lossy send's `data` to `peer`, where a newer one may take its place while it waits on the wire. It counts
@@ -658,7 +623,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (live) {
       this.stopPageWait()
       this.peer = peer
-      this._replayBuffer?.moving()
       this.receiveCredit.attach(peer.sender.sendWait())
       if (state?.want) this.onPeerWant(state.want)
     }
@@ -755,7 +719,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         return
       case TAG.WINDOW:
         this.sendCredit.onPeerByteWindow(frame.bytes)
-        this.onPageHasThrough(frame.lastSeq, frame.heldMs)
+        this.onPageHasThrough(frame.lastSeq)
         return
       case TAG.MSG_WINDOW:
         this.sendCredit.onPeerMessageWindow(frame.count)
@@ -915,11 +879,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     else pending.resolve(parsed)
   }
 
-  /** @internal The page began moving to another wire: an upgrade's PREPARE. */
-  _onPageMoving(): void {
-    this._replayBuffer?.moving()
-  }
-
   /** @internal Handles disconnection from the current wire. A later RECONCILE may have moved the channel already. */
   _onPeerDisconnect(peer: IndexedPeer, reconnectTimeout: number): void {
     if (this._phase === 'ended' || this.peer?.sender !== peer.sender) return
@@ -1008,13 +967,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** As `onPageHas`, from the low 32 bits of `lastSeq` the wire carries. */
-  private onPageHasThrough(lastSeq: number, heldMs?: number): void {
-    this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0), heldMs)
+  private onPageHasThrough(lastSeq: number): void {
+    this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0))
   }
 
   /** The page received this channel's frames through `lastSeq`, so the replay buffer lets them go. */
-  protected onPageHas(lastSeq: number, heldMs?: number): void {
-    this._replayBuffer?.acknowledge(lastSeq, heldMs)
+  protected onPageHas(lastSeq: number): void {
+    this._replayBuffer?.acknowledge(lastSeq)
     this.lossySends?.mayGo()
   }
 

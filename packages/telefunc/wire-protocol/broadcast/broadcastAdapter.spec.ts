@@ -6,6 +6,7 @@ import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
+import { LossyCarrier } from '../flowControl/LossyCarrier.js'
 import { getBroadcastAdapter, _resetBroadcastAdapterForTesting, DefaultBroadcastAdapter } from './broadcastAdapter.js'
 import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 
@@ -168,9 +169,8 @@ describe('keyed in-process broadcast', () => {
           send() {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
           deliveredBefore: () => 0,
-          carrier: null,
+          carrier: idleCarrier(),
           channelWaits: () => false,
           sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
           waitingPublishes: () => 0,
@@ -760,9 +760,8 @@ describe('Broadcast shield validation', () => {
           },
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
           deliveredBefore: () => 0,
-          carrier: null,
+          carrier: idleCarrier(),
           channelWaits: () => false,
           sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
           waitingPublishes: () => 0,
@@ -804,9 +803,8 @@ describe('Broadcast shield validation', () => {
           send: () => {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
           deliveredBefore: () => 0,
-          carrier: null,
+          carrier: idleCarrier(),
           channelWaits: () => false,
           sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
           waitingPublishes: () => 0,
@@ -1059,3 +1057,8 @@ describe("a server subscriber's `opened` around its broadcast's graceful close",
     })
   }
 })
+
+/** A carrier no receipt reaches. */
+function idleCarrier(): LossyCarrier {
+  return new LossyCarrier({ transmittedBytes: 0, reservedBytes: 0, confirmedBytes: 0, ackGapMs: () => 0, ask() {} })
+}

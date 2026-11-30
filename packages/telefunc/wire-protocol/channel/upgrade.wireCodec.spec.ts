@@ -28,10 +28,6 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ...extra,
 })
 
-test('a WINDOW saturates the hold time at 16 bits', () => {
-  expect(decode(encode.window(0, 1_024, 0, 70_000))).toMatchObject({ heldMs: 0xffff })
-})
-
 test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {
   const open = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ({
     id: String(ix).padStart(UPGRADE_MAX_ID_BYTES, 'x'),

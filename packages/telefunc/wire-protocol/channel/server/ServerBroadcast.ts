@@ -38,7 +38,6 @@ import { ACK_STATUS, encode, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
-import { LossyDelivery } from './LossyDelivery.js'
 import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
 import type { LossyCarrier } from '../../flowControl/LossyCarrier.js'
 import type { IndexedPeer } from './IndexedPeer.js'
@@ -94,8 +93,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
   readonly lossy: boolean
-  /** Its lossy publishes, paced by the carrier of the wire its page is attached on where it has one. */
-  private lossyPublishes: LossyDelivery<PublishBody> | LossyStream<PublishBody> | null = null
+  /** Its lossy publishes, paced by the carrier of the wire its page is attached on. */
+  private lossyPublishes: LossyStream<PublishBody> | null = null
   /** The carrier `lossyPublishes` is paced by. */
   private lossyCarrier: LossyCarrier | null = null
 
@@ -107,15 +106,14 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.lossy = lossy
   }
 
-  /** Its lossy publishes on the wire they go on now: a wire with a carrier paces them, and what waited for the wire
-   *  before goes first. */
-  private lossyPublishing(): LossyDelivery<PublishBody> | LossyStream<PublishBody> {
-    const carrier = this.publishes.status === 'attached' ? (this.peer?.sender.carrier ?? null) : null
+  /** Its lossy publishes on the wire its page is attached on: what waited for another wire's carrier goes first. */
+  private lossyPublishing(peer: IndexedPeer): LossyStream<PublishBody> {
+    const { carrier } = peer.sender
     const sends = this.lossyPublishes
     if (sends !== null && carrier === this.lossyCarrier) return sends
     sends?.flush()
     this.lossyCarrier = carrier
-    this.lossyPublishes = carrier ? new LossyStream(this.publishStreamHost(), carrier) : this.lossyHosted()
+    this.lossyPublishes = new LossyStream(this.publishStreamHost(), carrier)
     return this.lossyPublishes
   }
 
@@ -123,20 +121,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     const peer = this.publishes.status === 'disconnected' ? this.publishes.replayPeer : this.peer
     assert(peer)
     peer.sendPublish(body)
-  }
-
-  private lossyHosted(): LossyDelivery<PublishBody> {
-    return new LossyDelivery({
-      peer: () => this.peer,
-      replay: () => this._replayBuffer,
-      hand: (body) => this.handPublish(body),
-      hold: (body) => this._memory.hold(body),
-      letGo: (body) => this._memory.letGo(body),
-      dropReplaceable: () => this.dropUnhanded(),
-      // A broadcast's publishes count against no credit.
-      outOfCredit: () => false,
-      bytes: (body) => body.frame.byteLength,
-    })
   }
 
   private publishStreamHost(): LossyStreamHost<PublishBody> {
@@ -328,7 +312,9 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     }
     const peer = state.status === 'disconnected' ? state.replayPeer : this.peer
     assert(peer)
-    if (this.lossy) return this.lossyPublishing().send(body)
+    if (this.lossy && state.status === 'attached') return this.lossyPublishing(peer).send(body)
+    // With no wire, a lossy publish goes as the replay's newest, in place of those no wire took.
+    if (this.lossy) this.dropUnhanded()
     peer.sendPublish(body)
     const most = channelMemory.maxChannelMemory()
     if (this._memory.heldBytes > most) this.shed(most, this.owner)
@@ -360,8 +346,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     super.abort(abortValue, message)
   }
 
-  protected override onPageHas(lastSeq: number, heldMs?: number): void {
-    super.onPageHas(lastSeq, heldMs)
+  protected override onPageHas(lastSeq: number): void {
+    super.onPageHas(lastSeq)
     this.lossyPublishes?.mayGo()
   }
 
@@ -591,6 +577,9 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     const attached = this.peer
     if (state.status === 'attached' && attached?.sender === peer.sender) {
       this.publishes = { status: 'disconnected', replayPeer: attached }
+      // Into the replay before the wire goes, so the next wire can send them.
+      this.lossyPublishes?.flush()
+      this.lossyPublishes = null
     }
     super._onPeerDisconnect(peer, reconnectTimeout)
   }

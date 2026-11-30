@@ -2,7 +2,6 @@ export {
   ACK_STATUS,
   encode,
   withTook,
-  stampWindowHold,
   tookOf,
   TOOK_TAGS,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
@@ -120,7 +119,7 @@ type ChannelCtrlFrame =
   | { tag: typeof TAG.CLOSE_DONE; index: number; seq: number; lastSeq: number }
   | { tag: typeof TAG.ABORT; index: number; seq: number; abortValue: string }
   | { tag: typeof TAG.ERROR; index: number; seq: number; reason: number }
-  | { tag: typeof TAG.WINDOW; index: number; bytes: number; lastSeq: number; heldMs: number }
+  | { tag: typeof TAG.WINDOW; index: number; bytes: number; lastSeq: number }
   | { tag: typeof TAG.MSG_WINDOW; index: number; count: number }
   | { tag: typeof TAG.WANT; index: number; want: Want }
   | { tag: typeof TAG.WANTED; index: number; version: number }
@@ -343,13 +342,12 @@ const encode = {
     frame[HEADER] = reason
     return frame
   },
-  /** Wire: [header][u32 limit][u32 lastSeq][u16 heldMs] */
-  window(index: number, bytes: number, lastSeq: number, heldMs = 0): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 10)
+  /** Wire: [header][u32 limit][u32 lastSeq] */
+  window(index: number, bytes: number, lastSeq: number): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + 8)
     writeHeader(frame, TAG.WINDOW, index, 0)
     writeU32(frame, HEADER, bytes)
     writeU32(frame, HEADER + 4, lastSeq)
-    if (heldMs !== 0) writeWindowHold(frame, heldMs)
     return frame
   },
   msgWindow(index: number, count: number): Uint8Array<ArrayBuffer> {
@@ -399,16 +397,6 @@ const encode = {
   },
 }
 
-/** Stamps a WINDOW reporting a lossy arrival as it leaves this side. */
-function stampWindowHold(frame: Uint8Array<ArrayBuffer>, receivedAt?: number): Uint8Array<ArrayBuffer> {
-  if (receivedAt !== undefined) writeWindowHold(frame, performance.now() - receivedAt)
-  return frame
-}
-
-function writeWindowHold(frame: Uint8Array<ArrayBuffer>, heldMs: number): void {
-  writeU16(frame, HEADER + 8, Math.max(0, Math.min(0xffff, heldMs)))
-}
-
 /** Writes into `frame`, a PONG or a frame `tookOf` reads, that its sender took `bytes` of what its WebSocket carried
  *  (mod 2^32): it bounds the link's rate, and frees the peer's copies of what was taken. */
 function withTook(frame: Uint8Array<ArrayBuffer>, bytes: number): Uint8Array<ArrayBuffer> {
@@ -445,7 +433,7 @@ const FIXED_BYTES: Partial<Record<number, number>> = {
   [TAG.CLOSE_ACK]: HEADER + 4,
   [TAG.CLOSE_DONE]: HEADER + 4,
   [TAG.ERROR]: HEADER + 1,
-  [TAG.WINDOW]: HEADER + 10,
+  [TAG.WINDOW]: HEADER + 8,
   [TAG.WANT]: HEADER + 5,
   [TAG.WANTED]: HEADER + 4,
   [TAG.BDP_PING]: HEADER + 4,
@@ -650,14 +638,8 @@ function decode(frame: Uint8Array): DecodedFrame {
       assertProtocol(payload.length >= 1, 'ERROR payload too short')
       return { tag: TAG.ERROR, index, seq, reason: payload[0] as number }
     case TAG.WINDOW:
-      assertProtocol(payload.length >= 10, 'WINDOW payload too short')
-      return {
-        tag: TAG.WINDOW,
-        index,
-        bytes: readU32(payload, 0),
-        lastSeq: readU32(payload, 4),
-        heldMs: readU16(payload, 8),
-      }
+      assertProtocol(payload.length >= 8, 'WINDOW payload too short')
+      return { tag: TAG.WINDOW, index, bytes: readU32(payload, 0), lastSeq: readU32(payload, 4) }
     case TAG.MSG_WINDOW:
       assertProtocol(payload.length >= 4, 'MSG_WINDOW payload too short')
       return { tag: TAG.MSG_WINDOW, index, count: readU32(payload, 0) }

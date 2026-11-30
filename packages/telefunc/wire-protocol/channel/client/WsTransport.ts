@@ -17,15 +17,7 @@ import { ClientHeadroom, type ClientHeadroomOwner } from '../../flowControl/clie
 import { ClientPieceReceiver } from '../../flowControl/client/ClientPieceReceiver.js'
 import { Uplink } from '../../flowControl/client/Uplink.js'
 import { Downlink } from '../../flowControl/client/Downlink.js'
-import {
-  decode,
-  encode,
-  isOneFrame,
-  messageFrames,
-  stampWindowHold,
-  withTook,
-  type DecodedFrame,
-} from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, withTook, type DecodedFrame } from '../../wire/frame.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import { readU16 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
@@ -311,15 +303,12 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     return this.socket.tag === 'connecting'
   }
 
-  sendFrame({ kind, frame, receivedAt }: OutboundFrame): void {
+  sendFrame({ kind, frame }: OutboundFrame): void {
     const socket = this.socket
     assert(socket.tag === 'open')
     const { receiver, sender, headroom } = socket.pieces
-    if (kind === 'acknowledgement') {
-      sender.carry(() => receiver.report(stampWindowHold(frame, receivedAt)))
-    } else {
-      headroom.send(receiver.report(stampWindowHold(frame, receivedAt)))
-    }
+    if (kind === 'acknowledgement') sender.carry(() => receiver.report(frame))
+    else headroom.send(receiver.report(frame))
     if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
   }
 

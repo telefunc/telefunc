@@ -1,11 +1,6 @@
 export { WireSender }
 
-import {
-  LOSSY_CONFIRM_SLACK_MS,
-  WIRE_PROBE_FIRST_BYTES,
-  WIRE_PROBE_PAIR_BYTES,
-  WIRE_QUEUE_DELAY_MS,
-} from '../../constants.js'
+import { WIRE_PROBE_FIRST_BYTES, WIRE_PROBE_PAIR_BYTES } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { HEADER, readTag } from '../../wire/header.js'
 import { TAG, passesData } from '../../wire/tags.js'
@@ -35,8 +30,6 @@ type WireSenderOptions = {
   transport: ServerTransport<unknown>
   /** The wire's ping interval, which sizes the frames its headroom sends whole. */
   pingInterval: number
-  /** The POST turn of the page's confirmations on SSE. */
-  sseFlushThrottle: number
   /** What the wire delivered. */
   deliveries: Deliveries
   /** The channels of the session the wire carries, which its backlog counts; undefined before its RECONCILED. */
@@ -58,7 +51,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly mode: ({ kind: 'pieced' } & WirePieces) | { kind: 'buffered'; queue: BufferedWireQueue }
-  private readonly sseFlushThrottle: number
   /** How long the frames that go at once wait behind what the socket holds. */
   private readonly wait = new SocketWait({ owner: this })
   private readonly deliveries: Deliveries
@@ -91,7 +83,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     wire,
     transport,
     pingInterval,
-    sseFlushThrottle,
     deliveries,
     heldChannels,
     attaching,
@@ -107,7 +98,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
       this.mode = { kind: 'buffered', queue }
       queue.whenTaken(this.rebalanceMemory)
     }
-    this.sseFlushThrottle = sseFlushThrottle
     this.deliveries = deliveries
     this.heldChannels = heldChannels
     this.attaching = attaching
@@ -131,13 +121,6 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
   private get queue(): WireQueue {
     const { mode } = this
     return mode.kind === 'pieced' ? mode.headroom : mode.queue
-  }
-
-  /** A WebSocket page's confirmation waits behind its wire's queues; an SSE page's waits for its POST's turn: the
-   *  throttle, or the POST ahead of it, which takes a round trip. */
-  behindAfter(roundTrip: number): number {
-    const wait = this.pieces ? WIRE_QUEUE_DELAY_MS : Math.max(this.sseFlushThrottle, roundTrip)
-    return LOSSY_CONFIRM_SLACK_MS + wait + roundTrip
   }
 
   /** `at`: when the frame goes, where the caller read it. */

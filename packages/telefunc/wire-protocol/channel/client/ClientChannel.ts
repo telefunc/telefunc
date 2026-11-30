@@ -129,8 +129,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Registration uses the credit objects to fit the channel to its replay buffers.
     const owner: CreditOwner = {
       // Stop granting credit once the channel starts closing.
-      sendByteLimit: (limit, urgency, receivedAt) => {
-        if (!this.isClosed) this.connection.sendByteLimit(this, limit, urgency, receivedAt)
+      sendByteLimit: (limit, urgency) => {
+        if (!this.isClosed) this.connection.sendByteLimit(this, limit, urgency)
       },
       sendMessageLimit: (limit, urgency) => {
         if (!this.isClosed) this.connection.sendMessageLimit(this, limit, urgency)
@@ -380,7 +380,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal — Entry point for every per-channel wire frame. The connection routes
    *  here for any frame carrying an index; this method then splits ctrl vs data. */
   _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void {
-    if (isSequencedTag(frame.tag)) this.receiveCredit.onSequencedArrival()
     if (isChannelCtrlTag(frame.tag)) {
       this.dispatchCtrl(frame as ChannelCtrlFrame)
       return

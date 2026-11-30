@@ -14,7 +14,6 @@ type BufferedFrame = {
   channelIx: number
   seq?: number
   waitingSince: number
-  receivedAt?: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
 /** A channel's last frame while it waits: `forHeadroom` for the transport's headroom, else held. */
@@ -113,22 +112,20 @@ class SendQueue {
   }
 
   /** Sends the frame `frameOf` makes for `channel` without a seq, or holds it as `send` does: a late WINDOW is still
-   *  right, its limit cumulative. A WINDOW goes with `receivedAt`, the arrival of the newest seq it names, if it is a
-   *  lossy value. False, sending nothing, once the channel sends nothing more. */
+   *  right, its limit cumulative. False, sending nothing, once the channel sends nothing more. */
   sendUnsequenced(
     channel: MuxChannel,
     kind: OutboundFrameKind,
     frameOf: (record: ChannelRecord) => Uint8Array<ArrayBuffer>,
-    receivedAt?: number,
   ): boolean {
     const record = this.channels.of(channel)
     if (record === undefined) return false
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
-      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now(), receivedAt })
+      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
       return true
     }
-    this.owner.transport.sendFrame({ kind, frame, receivedAt })
+    this.owner.transport.sendFrame({ kind, frame })
     return true
   }
 
@@ -238,7 +235,7 @@ class SendQueue {
     let writeIx = 0
     let behind = false
     for (const entry of sendBuffer) {
-      const { frame, kind, channelIx, seq, receivedAt } = entry
+      const { frame, kind, channelIx, seq } = entry
       if (behind || !releasable(channelIx)) {
         behind ||= this.channels.isUndeclared(channelIx) || this.holdsBack(channelIx)
         sendBuffer[writeIx++] = entry
@@ -254,7 +251,7 @@ class SendQueue {
         headroom -= frame.byteLength
         this.channels.get(channelIx)?.replay.push(seq, frame, kind, ++this.handed)
       }
-      frames.push({ kind, frame, released: true, receivedAt })
+      frames.push({ kind, frame, released: true })
     }
     sendBuffer.length = writeIx
     this.awaitedPrefix = 0
