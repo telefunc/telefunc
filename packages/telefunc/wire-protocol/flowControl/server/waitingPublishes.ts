@@ -18,14 +18,12 @@ interface WireQueue {
   dropUngiven(ix: number): number
 }
 
-/** A wire queue that can hand off a publish in one write and track the bytes copied by the transport. */
+/** A wire queue that tracks the bytes copied by the transport. */
 interface BufferedWireQueue extends WireQueue {
   readonly copiedBytes: number
   /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void
   whenLetGo(onLetGo: () => void): void
-  canGatherPublish(bytes: number): boolean
-  gatherPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
 }
 
 function isHeadOf(frame: Uint8Array, ix: number): boolean {

@@ -7,7 +7,7 @@ import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
 import { WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
-import { HEADER, readU16, writeHeader } from '../../wire/header.js'
+import { readU16 } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../../wire/tags.js'
 import {
   countWaitingPublishes,
@@ -99,27 +99,6 @@ class EventStream implements BufferedWireQueue {
   get streamBytes(): number {
     const { current } = this
     return this.stream.bufferedAmount + (current === null ? 0 : encodedBytes(current.frame.byteLength - current.offset))
-  }
-
-  /** A pair fits as one event when nothing on the stream or in either queue is ahead of it. */
-  canGatherPublish(bytes: number): boolean {
-    return (
-      bytes <= WIRE_GATHER_BYTES &&
-      this.takes &&
-      this.current === null &&
-      this.headStarted === null &&
-      this.waiting.length === 0 &&
-      this.passing.length === 0 &&
-      this.stream.bufferedAmount === 0
-    )
-  }
-
-  /** Gives an idle stream both frames of a publish in one event. */
-  gatherPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void {
-    const message = new Uint8Array(HEADER + body.byteLength)
-    writeHeader(message, TAG.PUBLISH_TO, index, seq)
-    message.set(body, HEADER)
-    this.takes = this.stream.push(encodeSseEvent(message))
   }
 
   /** Queues data until the stream asks for it. The frame stays shared with the replay, so it's encoded a slice at a

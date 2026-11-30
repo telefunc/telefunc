@@ -27,10 +27,6 @@ function createHarness() {
         copiedBytes: 0,
         whenTaken() {},
         whenLetGo: (onLetGo) => onLetGo(),
-        canGatherPublish: () => false,
-        gatherPublish() {
-          throw new Error('The test wire cannot gather publishes')
-        },
       }),
       close: () => (terminated = true),
     }

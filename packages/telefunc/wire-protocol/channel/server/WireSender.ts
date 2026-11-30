@@ -7,7 +7,7 @@ import {
   WIRE_QUEUE_DELAY_MS,
 } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
-import { HEADER, readTag } from '../../wire/header.js'
+import { readTag } from '../../wire/header.js'
 import { TAG, passesData } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import type { ServerChannel } from './ServerChannel.js'
@@ -139,27 +139,8 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
 
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, at: number): void {
     if (this.state !== 'open') return
-    const bytes = HEADER + body.byteLength
-    const room = !this.owed && bytes <= this.backlogRoom ? this.gatherRoomFor(bytes, at) : undefined
-    if (room === undefined) {
-      this.send(encode.publishTo(index, seq), at)
-      this.send(body, at)
-      return
-    }
-    this.backlogRoom -= bytes
-    this.largestSent = Math.max(this.largestSent, HEADER, body.byteLength)
-    this.wait.handed(bytes, false, at)
-    const { mode } = this
-    if (mode.kind === 'pieced') mode.headroom.sender.gatherPublish(index, seq, body, room)
-    else mode.queue.gatherPublish(index, seq, body)
-  }
-
-  /** The headroom a publish of `bytes` gathered in one message has where its wire can take it so: 0 on a buffered
-   *  wire, whose stream has no headroom to tell. */
-  private gatherRoomFor(bytes: number, at: number): number | undefined {
-    const { mode } = this
-    if (mode.kind === 'pieced') return mode.headroom.gatherRoom(bytes, at)
-    return mode.queue.canGatherPublish(bytes) ? 0 : undefined
+    this.send(encode.publishTo(index, seq), at)
+    this.send(body, at)
   }
 
   /** A RECONCILE is answered: what is sent from now, its replay first, goes behind its RECONCILED (`sendReconciled`),

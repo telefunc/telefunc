@@ -23,16 +23,11 @@ import {
   CHANNEL_TRANSPORT,
 } from '../constants.js'
 import type { PieceRate } from './PieceRate.js'
-import {
-  MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
-  encode,
-  lengthBytes,
-  writeMessageFrame,
-  type PiecesAck,
-} from '../wire/frame.js'
+import { MESSAGE_FRAME_OVERHEAD_MAX_BYTES, encode, lengthBytes, type PiecesAck } from '../wire/frame.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../wire/tags.js'
-import { HEADER, readTag, readU16, writeHeader } from '../wire/header.js'
+import { readTag, readU16 } from '../wire/header.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
+import { SocketMessages } from '../wire/SocketMessages.js'
 import { pingDeadline } from '../wire/pingDeadline.js'
 import { assert } from '../../utils/assert.js'
 import { Fifo } from '../../utils/Fifo.js'
@@ -296,32 +291,6 @@ class PieceSender {
     this.enqueue(lane, frame)
     // A sender that cuts data lets go of what waits only as its owner frees headroom.
     if (!this.cutsData && tag !== TAG.PUBLISH_TO) this.release()
-  }
-
-  /** Whether both frames of a publish fit the next message and the wire has room for them. */
-  canGatherPublish(bytes: number, headroom: number): boolean {
-    const messages = this.messages
-    return (
-      !this.dataWaits &&
-      this.open === null &&
-      this.probe === null &&
-      this.carried.length === 0 &&
-      messages.gathered !== 'atOnce' &&
-      messages.bytes + messages.lengthAhead + bytes <= this.gatherUpTo &&
-      messages.ungivenBytes + messages.lengthAhead + bytes <= headroom &&
-      (!this.copiesOnSend || bytes + messages.lengthAhead <= this.availableCopyRoom())
-    )
-  }
-
-  /** Gathers a publish that fits (`canGatherPublish`), in one message with its head. */
-  gatherPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>, headroom: number): void {
-    this.headroom = headroom
-    if (this.sentBytes === 0) {
-      this.firstBytes = HEADER
-      this.firstAt = performance.now()
-    }
-    this.messages.gatherPublish(index, seq, body)
-    this.queueFlush()
   }
 
   /** The lane `frame` waits in: its channel's on a sender with lanes, a publish body its head's, anything else last. */
@@ -957,169 +926,6 @@ class PieceSender {
       const frame = take()
       if (frame !== null) this.messages.add(frame)
     }
-  }
-}
-
-/** The frames a task gathered and the frames carried, handed to the socket in one message (the receiver splits it:
- *  `messageFrames`). */
-class SocketMessages {
-  private readonly socket: PieceSocket
-  /** The bytes of the frames it holds, with the LENGTH ahead of each that needs one. */
-  bytes = 0
-  /** A gathered control frame makes the message ready to send before the next data frame. */
-  gathered: 'none' | 'data' | 'atOnce' = 'none'
-  /** The bytes of the LENGTH its last frame needs once another follows it. */
-  lengthAhead = 0
-  /** The largest message handed: a browser may count a message in full while sending it. */
-  largest = 0
-  /** Its first `frameCount` frames, in order: a null is a publish's head, whose channel index and seq are the next pair
-   *  in `routes`. A null past them is a slot `clear` emptied, which nothing reads before it holds a frame again. */
-  private readonly frames: (Uint8Array<ArrayBuffer> | null)[] = []
-  private frameCount = 0
-  /** For each publish head slot, its channel index followed by its seq. */
-  private readonly routes: number[] = []
-  private routeLength = 0
-  /** How many of its first frames are counted as handed: carried frames a message handed at once takes along. */
-  private given = 0
-  /** The bytes of those. */
-  private givenBytes = 0
-  /** Counts a frame it holds as handed, after the LENGTH the frame before it needs: as the socket takes it. */
-  private readonly give: (bytes: number, tag: number | undefined, length: number) => void
-  private closed = false
-
-  constructor(socket: PieceSocket, give: (bytes: number, tag: number | undefined, length: number) => void) {
-    this.socket = socket
-    this.give = give
-  }
-
-  /** Counts the frames it holds as handed, in order: they go to the socket now, or ride on a message that does. */
-  commit(): void {
-    if (this.given === this.frameCount) return
-    // A blocked cut can carry frames into a later message, so resume counting where the last commit stopped.
-    let length = 0
-    for (let i = 0; i < this.frameCount; i++) {
-      const frame = this.frames[i]
-      assert(frame !== undefined)
-      const tag = frame === null ? TAG.PUBLISH_TO : frame[0]
-      if (i >= this.given) this.give(frame === null ? HEADER : frame.byteLength, tag, length)
-      length = tag === undefined ? 0 : lengthBytes(tag)
-    }
-    this.given = this.frameCount
-    this.givenBytes = this.bytes
-  }
-
-  /** The bytes of the frames it holds that aren't counted as handed yet. */
-  get ungivenBytes(): number {
-    return this.bytes - this.givenBytes
-  }
-
-  /** Drop matching frames that have not yet been counted as handed to the socket. */
-  remove(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
-    const kept: Uint8Array<ArrayBuffer>[] = []
-    let route = 0
-    for (let i = 0; i < this.frameCount; i++) {
-      let frame = this.frames[i]
-      if (frame === null) {
-        const index = this.routes[route++]
-        const seq = this.routes[route++]
-        assert(index !== undefined && seq !== undefined)
-        frame = encode.publishTo(index, seq)
-      }
-      if (frame !== undefined && (i < this.given || !drops(frame))) kept.push(frame)
-    }
-    if (kept.length === this.frameCount) return
-    this.frames.length = 0
-    this.frameCount = 0
-    this.routeLength = 0
-    this.bytes = 0
-    this.lengthAhead = 0
-    for (const frame of kept) this.add(frame)
-  }
-
-  private clear(): void {
-    // Keep the slots of an ordinary gathered message, but not its frames: the ledger let go of them once handed. A bigger
-    // write releases even the slots.
-    if (this.bytes > WIRE_GATHER_BYTES) this.frames.length = 0
-    else for (let i = 0; i < this.frameCount; i++) this.frames[i] = null
-    this.frameCount = 0
-    this.routeLength = 0
-    this.given = 0
-    this.givenBytes = 0
-    this.bytes = 0
-    this.lengthAhead = 0
-    this.gathered = 'none'
-  }
-
-  /** Adds `frame`, which the task sent. */
-  gather(frame: Uint8Array<ArrayBuffer>): void {
-    if (!isSequencedTag(readTag(frame))) this.gathered = 'atOnce'
-    else if (this.gathered === 'none') this.gathered = 'data'
-    this.add(frame)
-  }
-
-  gatherPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void {
-    this.frames[this.frameCount++] = null
-    this.routes[this.routeLength++] = index
-    this.routes[this.routeLength++] = seq
-    this.bytes += this.lengthAhead + HEADER
-    this.lengthAhead = 0
-    this.gather(body)
-  }
-
-  /** Adds a gathered or carried `frame`, after the LENGTH the frame before it now needs. */
-  add(frame: Uint8Array<ArrayBuffer>): void {
-    this.frames[this.frameCount++] = frame
-    this.bytes += this.lengthAhead + frame.byteLength
-    this.lengthAhead = lengthBytes(readTag(frame))
-  }
-
-  /** Hands the socket `message`, with the carried frames riding ahead of it in the same message. */
-  hand(message: Uint8Array<ArrayBuffer>): void {
-    // Once the socket closed, what it holds stays unhanded, as it does on `flush`.
-    if (this.closed) return
-    // Only carried frames ride a handed message, and their tags fix their bytes, so it needs no LENGTH ahead of it.
-    assert(this.lengthAhead === 0 && this.given === this.frameCount)
-    this.frames[this.frameCount++] = message
-    this.given++
-    this.bytes += message.byteLength
-    this.givenBytes = this.bytes
-    this.flush()
-  }
-
-  /** Hands the socket what it holds, in one message. */
-  flush(): void {
-    const n = this.frameCount
-    if (n === 0 || this.closed) return
-    this.commit()
-    const first = this.frames[0]
-    const message = n === 1 && first ? first : this.encodeMessage()
-    this.clear()
-    if (message.byteLength > this.largest) this.largest = message.byteLength
-    this.socket.send(message)
-  }
-
-  private encodeMessage(): Uint8Array<ArrayBuffer> {
-    const message = new Uint8Array(this.bytes)
-    let at = 0
-    let route = 0
-    for (let i = 0; i < this.frameCount; i++) {
-      const frame = this.frames[i]
-      assert(frame !== undefined)
-      if (frame !== null) {
-        at = writeMessageFrame(message, at, frame, i + 1 < this.frameCount)
-        continue
-      }
-      const index = this.routes[route++]
-      const seq = this.routes[route++]
-      assert(index !== undefined && seq !== undefined)
-      writeHeader(message, TAG.PUBLISH_TO, index, seq, at)
-      at += HEADER
-    }
-    return message
-  }
-
-  close(): void {
-    this.closed = true
   }
 }
 
