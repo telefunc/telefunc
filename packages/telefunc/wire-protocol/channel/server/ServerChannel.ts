@@ -261,10 +261,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     opts?: { ack?: boolean; lossy?: boolean },
   ): void | Promise<unknown> {
     if (this._phase !== 'open') throw this.lifecycle.sendRefusal()
-    if (opts?.lossy) assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-    const needsAck = opts?.ack ?? this.ack
+    if (opts?.lossy) {
+      assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
+      const serialized = stringifyValue(data, 'send')
+      return this.sendLossy(TAG.TEXT, serialized, utf8ByteLength(serialized))
+    }
     const serialized = stringifyValue(data, 'send')
-    if (opts?.lossy) return this.sendLossy(TAG.TEXT, serialized, utf8ByteLength(serialized))
+    const needsAck = opts?.ack ?? this.ack
     // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
     if (this.roomWait === null && this._memory.fits(channelMemory.heldSendBytes(serialized.length * 3)))
       return this.sendText(serialized, needsAck)
@@ -312,15 +315,16 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   _sendBinary(data: Uint8Array, opts?: { ack?: boolean; lossy?: boolean }): void | Promise<unknown> | Promise<void> {
     if (this._phase !== 'open') throw this.lifecycle.sendRefusal()
-    if (opts?.lossy) assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
+    if (opts?.lossy) {
+      assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
+      return this.sendLossy(TAG.BINARY, data, data.byteLength)
+    }
     const needsAck = opts?.ack === true
-    if (opts?.lossy) return this.sendLossy(TAG.BINARY, data, data.byteLength)
     const held = channelMemory.heldSendBytes(data.byteLength)
     if (this.roomWait === null && this._memory.fits(held)) return this.sendBytes(data, needsAck)
-    let bytes = data
     // The caller may write into its bytes once `sendBinary` returned, so a send that waits keeps a copy.
-    const keep = () => void (bytes = new Uint8Array(data))
-    return this.admitted(held, () => this.sendBytes(bytes, needsAck), keep)
+    const keepCopy = () => (data = new Uint8Array(data))
+    return this.admitted(held, () => this.sendBytes(data, needsAck), keepCopy)
   }
 
   private sendBytes(data: Uint8Array, needsAck: boolean): void | Promise<unknown> | Promise<void> {
@@ -918,7 +922,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private endUnconfirmed(reconnectTimeout: number): boolean {
     const replay = this._replayBuffer
     const stall = replay?.stall
-    if (!replay || !stall || !replay.unconfirmed || performance.now() - stall.since <= reconnectTimeout) return false
+    if (!replay?.unconfirmed || !stall) return false
+    if (performance.now() - stall.since <= reconnectTimeout) return false
     replay.dispose()
     this.endWithError(WIRE_ERROR_CODE.UNCONFIRMED, END_CAUSE.unconfirmed.error(reconnectTimeout))
     return true
@@ -1232,16 +1237,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   _release(): void {
     this._replayBuffer?.dispose()
     this._replayBuffer = null
-    this.dropPending(
+    // Building an error captures a stack trace, so one is built only for buffered sends to reject.
+    this.offlineBuffer.clear(
       this.offlineBuffer.size === 0 ? undefined : (this.lifecycle.closeError ?? new ChannelClosedError()),
     )
-    this._memory.release()
-  }
-
-  /** Drops all buffered while no page was attached; buffered sends reject with `err` when it is given. */
-  private dropPending(err?: Error): void {
-    this.offlineBuffer.clear(err)
     this.dropPendingFrames()
+    this._memory.release()
   }
 
   /** Drops the answers and the frames that end it, held for a page not attached: the sends answered settle as the

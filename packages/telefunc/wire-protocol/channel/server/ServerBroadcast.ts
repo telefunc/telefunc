@@ -213,7 +213,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   _onPeerPublishBinaryAckReqMessage(data: Uint8Array, seq: number): Promise<void> {
-    return this.answerHeld(seq, 0, () => this.dispatchPublishBinaryAckReq(data, seq))
+    return this.answerHeld(seq, 0, () => this.dispatchPublishAckReq(data, seq))
   }
 
   /** Immediate delivery uses live listeners. Queued delivery uses the listeners captured at publish time. */
@@ -698,23 +698,20 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     return receiptOf(this.key, this.broadcastAdapter().publishBinary(this.key, data))
   }
 
-  private async dispatchPublishAckReq(serialized: string, seq: number): Promise<void> {
+  /** The shield checks text publishes only, as it does text messages. */
+  private async dispatchPublishAckReq(data: string | Uint8Array, seq: number): Promise<void> {
     try {
-      const validateData = this._validators.get('data')
-      const verdict = validateData ? validateData(parse(serialized)) : true
-      // The client uses this status to reject with `ShieldValidationError`.
-      if (verdict !== true) return this.sendAckRes(seq, verdict, ACK_STATUS.SHIELD_ERROR)
-      const receipt = await this.publishBroadcast(serialized)
+      let receipt: ChannelPublishAck
+      if (typeof data === 'string') {
+        const validateData = this._validators.get('data')
+        const verdict = validateData ? validateData(parse(data)) : true
+        // The client uses this status to reject with `ShieldValidationError`.
+        if (verdict !== true) return this.sendAckRes(seq, verdict, ACK_STATUS.SHIELD_ERROR)
+        receipt = await this.publishBroadcast(data)
+      } else {
+        receipt = await this.publishBinaryBroadcast(data)
+      }
       this.sendAckRes(seq, stringify(receipt))
-    } catch (err) {
-      this.answerFailed(seq, err)
-    }
-  }
-
-  private async dispatchPublishBinaryAckReq(data: Uint8Array, seq: number): Promise<void> {
-    try {
-      const result = await this.publishBinaryBroadcast(data)
-      this.sendAckRes(seq, stringify(result))
     } catch (err) {
       this.answerFailed(seq, err)
     }
