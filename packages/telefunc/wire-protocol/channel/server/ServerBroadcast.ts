@@ -85,7 +85,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private readonly broadcastListeners = new Listeners<BroadcastListener<T>>()
   private readonly broadcastBinaryListeners = new Listeners<BroadcastBinaryListener>()
   private adapter: BroadcastAdapter | null = null
-  private originRequest: Request | undefined
   private readonly textSubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private readonly binarySubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private publishes: PublishState = { status: 'first-attach', queued: [] }
@@ -106,8 +105,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.lossy = lossy
     this.lossyPublishes = lossy
       ? new LossyDelivery({
-          peer: () => this.peer,
-          replay: () => this._replayBuffer,
+          attached: () => this.attached,
           hand: (body) => {
             const peer = this.publishes.status === 'disconnected' ? this.publishes.replayPeer : this.peer
             assert(peer)
@@ -387,14 +385,11 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     )
   }
 
-  override _registerChannel(mux?: ChannelMux, request?: Request): void {
-    this.originRequest = request
-    super._registerChannel(mux)
-  }
-
   /** Identifies the server object from the wire or the original telefunction request. */
   private get ownerRequest(): Request | undefined {
-    return this.peer?.request ?? this.originRequest
+    const { attachment } = this
+    if (attachment.tag === 'local' || attachment.tag === 'released') return undefined
+    return this.peer?.request ?? attachment.reg.request
   }
 
   private get owner(): string | undefined {
@@ -547,7 +542,6 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** @internal Releases resources once the page needs nothing more from this channel. */
   override _release(): void {
-    this.originRequest = undefined
     super._release()
     this.publishes = { status: 'ended' }
     this.pendingOverflowReason = null
@@ -727,7 +721,9 @@ type BroadcastChannel<T = unknown> = {
   readonly isClosed: boolean
   readonly opened: Promise<void>
   readonly closed: Promise<ChannelCloseResult>
-  messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<
+  messages(options?: {
+    signal?: AbortSignal
+  }): AsyncIterableIterator<
     ({ type: 'text'; data: ChannelData<T> } | { type: 'binary'; data: Uint8Array }) & { info: ChannelPublishInfo }
   >
   readonly [TELEFUNC_SHIELDS]: {

@@ -108,6 +108,21 @@ type SendAdmission =
   | { tag: 'available' }
   | { tag: 'waiting-for-memory'; wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
 const SEND_AVAILABLE = { tag: 'available' } as const
+/** The request that registered a channel, and the mux a page attaches it through. */
+type Registration = { mux: ChannelMux | null; request: Request | undefined }
+/** Where a channel stands on the wire; `_phase` is where its application stands.
+ *  - `local`: no request registered it, so no page can attach.
+ *  - `detached`: registered, its page away; `pageWait` ends it where the page doesn't come in time.
+ *  - `attached`: its page's wire is attached.
+ *  - `retained`: its application ended, and the server keeps its replay for a page that lacks its end, until the page
+ *    confirms it or the mux lets it go.
+ *  - `released`: it keeps nothing, and no page can attach to it again. */
+type Attachment =
+  | { tag: 'local' }
+  | { tag: 'detached'; reg: Registration; replay: ServerReplay; pageWait: ReturnType<typeof setTimeout> | null }
+  | { tag: 'attached'; reg: Registration; replay: ServerReplay; peer: IndexedPeer }
+  | { tag: 'retained'; reg: Registration; replay: ServerReplay }
+  | { tag: 'released' }
 
 type ChannelOptions = { ack?: boolean; id?: string }
 
@@ -139,8 +154,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this.lifecycle.ended) return 'ended'
     return this.lifecycle.stopped ? 'closing' : 'open'
   }
-  private didRegister = false
-  protected peer: IndexedPeer | null = null
+  protected attachment: Attachment = { tag: 'local' }
+  protected get peer(): IndexedPeer | null {
+    return this.attachment.tag === 'attached' ? this.attachment.peer : null
+  }
+  /** Its page's wire and replay while its page is attached. */
+  protected get attached(): Extract<Attachment, { tag: 'attached' }> | null {
+    return this.attachment.tag === 'attached' ? this.attachment : null
+  }
   private readonly listeners = new Listeners<ChannelListener<ClientToServer>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected offlineBuffer = new ServerChannelBuffer<ChannelAck<ServerToClient>>(this)
@@ -155,9 +176,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   })
   /** It ends because its page left or never attached: nothing it holds for the page can reach it. */
   protected endsPageGone = false
-  /** Ends it where its page doesn't come: the connect window, from its registration to the first attach, then the grace
-   *  period after each loss of its page's wire. */
-  private pageWait: ReturnType<typeof setTimeout> | null = null
   protected selfTime = new SelfTime()
   /** Paces fire-and-forget TEXT and BINARY sends, lossy ones too, to what the page grants; see `constants.ts`. */
   protected sendCredit: SendCredit
@@ -168,23 +186,27 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private pendingAckRes: Array<{ ackedSeq: number; result: string; status: AckResultStatus }> = []
   /** What each ack request being answered holds, by its seq: its answer takes that place. */
   private readonly answering = new Map<number, number>()
-  /** The mux that registered this channel; when the channel ends, the mux keeps it or forgets it. */
-  private mux: ChannelMux | null = null
   /** The frames that end it, made while no page was attached, in order: the next attach sends them. */
   private pendingEnd: Array<(peer: IndexedPeer) => void> = []
   /** The page closed its end, so it takes nothing more from this channel. */
   private pageClosed = false
-  /** Its page attaches lacking an end its replay had no room to keep. */
-  private endLost = false
   /** Its lossy sends while its page is attached, from the first one on. */
   private lossySends: LossyDelivery<LossySend> | null = null
   /** Decides every send: `send`, `sendBinary`, a lossy send and `_finalize` all read it first. */
   private sendAdmission: SendAdmission = SEND_AVAILABLE
 
   // ── Wire state — channel-owned, kept across the page's attaches ────
-  /** @internal Buffer of outgoing wire frames, used to replay missed frames on reconnect. Allocated in
-   *  `_registerChannel` and disposed in `_release`: null before registration, when no peer can attach, and after. */
-  _replayBuffer: ServerReplay | null = null
+  /** @internal Buffer of outgoing wire frames, used to replay missed frames on reconnect: from `_registerChannel`
+   *  until `_release`. */
+  get _replayBuffer(): ServerReplay | null {
+    return this.registered?.replay ?? null
+  }
+
+  /** Its wire state from its registration until its release. */
+  private get registered(): Exclude<Attachment, { tag: 'local' | 'released' }> | null {
+    const { attachment } = this
+    return attachment.tag === 'local' || attachment.tag === 'released' ? null : attachment
+  }
   /** @internal Highest client→server seq the channel has received and dispatched. Used for frame deduplication and
    *  reported back to the client in `ReconciledPayload.open[].lastSeq`. */
   _lastClientSeq = 0
@@ -243,7 +265,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal Whether a request registered it, now or earlier: its page may hold it. */
   get _wasRegistered(): boolean {
-    return this.didRegister
+    return this.attachment.tag !== 'local'
   }
 
   send(data: ChannelData<ServerToClient>): Promise<void>
@@ -398,8 +420,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Tracks lossy sends waiting for the current wire and flushes the newest before detaching. */
   private lossyHost(): LossyHost<LossySend> {
     return {
-      peer: () => this.peer,
-      replay: () => this._replayBuffer,
+      attached: () => this.attached,
       hand: ({ data }) => {
         assert(this.peer)
         this.handLossy(this.peer, data)
@@ -474,7 +495,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         const lossy = wait.takeBehind()
         if (lossy !== null) void this.makeLossy(lossy)
       }
-      const wait = this._memory.waitForRoom<LossyBehind>(held, made, this.didRegister)
+      const wait = this._memory.waitForRoom<LossyBehind>(held, made, this._wasRegistered)
       this.sendAdmission = { tag: 'waiting-for-memory', wait, reject }
     })
   }
@@ -574,7 +595,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     const timeout = normalizeCloseTimeout(opts?.timeout)
     // A channel no telefunction returned has no page to wait for.
-    return this.lifecycle.close(timeout, { peerAbsent: !this.didRegister })
+    return this.lifecycle.close(timeout, { peerAbsent: !this._wasRegistered })
   }
 
   /** @internal */
@@ -599,15 +620,19 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal Registers the channel with its mux and starts its connect timeout. */
-  _registerChannel(mux?: ChannelMux, _request?: Request): void {
-    this.mux = mux ?? null
-    if (this.peer || this.didRegister) return
+  _registerChannel(mux?: ChannelMux, request?: Request): void {
+    const { attachment } = this
+    if (attachment.tag !== 'local') {
+      if (attachment.tag !== 'released') attachment.reg = { mux: mux ?? null, request }
+      return
+    }
     // Off the ledger until now: a channel whose telefunction threw never gets here, and just goes.
-    this.didRegister = true
-    // Allocate the replay buffer up-front: registration is the moment the channel
-    // becomes addressable on the wire, so a peer can attach immediately after this
-    // returns.
-    this._replayBuffer = new ServerReplay(this._memory)
+    // Registration makes it addressable on the wire, so its replay exists before a page can attach.
+    const reg = { mux: mux ?? null, request }
+    const replay = new ServerReplay(this._memory)
+    const registered: Attachment =
+      this._phase === 'ended' ? { tag: 'retained', reg, replay } : { tag: 'detached', reg, replay, pageWait: null }
+    this.attachment = registered
     this._memory.list()
     // Its sends counted on it alone until now; from here they count with all this server's channels.
     this.offlineBuffer.admitAgain(
@@ -620,11 +645,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.sendAdmission = SEND_AVAILABLE
       waiting.reject(this.refuseSend(waiting.wait.bytes))
     }
-    if (this._phase === 'ended') return // the mux lets an ended channel go
+    if (registered.tag !== 'detached' || this._phase === 'ended') return // the mux lets an ended channel go
     const { connectTtl } = getChannelConfig()
-    this.pageWait = unrefTimer(
+    registered.pageWait = unrefTimer(
       setTimeout(() => {
-        this.pageWait = null
+        registered.pageWait = null
         this.shutdown(
           new NetworkError('Channel timed out: no client connected within TTL after response was sent', true),
           { pageGone: true },
@@ -635,12 +660,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal Attaches the page's wire. An ended channel only sends what it produced while no page was attached;
    *  an open one applies the RECONCILE's broadcast want before `onOpen` fires. */
-  _attachPeer(peer: IndexedPeer, state?: AttachState): void {
+  _attachPeer(peer: IndexedPeer, state?: AttachState, endMissing = false): void {
     const live = this._phase !== 'ended'
     if (live) {
+      const { attachment } = this
+      assert(attachment.tag === 'detached' || attachment.tag === 'attached')
       this.stopPageWait()
-      this.peer = peer
-      this._replayBuffer?.moving()
+      this.attachment = { tag: 'attached', reg: attachment.reg, replay: attachment.replay, peer }
+      attachment.replay.moving()
       this.receiveCredit.attach(peer.sender.sendWait())
       if (state?.want) this.onPeerWant(state.want)
     }
@@ -648,9 +675,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendHeldForAttach(peer)
     this.offlineBuffer.flush(peer)
     this.sendPendingAckRes(peer)
-    if (this.endLost) {
+    if (endMissing) {
       // Lost to the page, which both ends say.
-      this.endLost = false
       this.replaceEnd(WIRE_ERROR_CODE.END_NOT_KEPT, peer)
       this.shutdown(END_CAUSE.endNotKept.error())
     }
@@ -907,30 +933,41 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this._phase === 'ended' || this.peer?.sender !== peer.sender) return
     // Flush into the replay buffer before detaching so the next wire can send the value.
     this.lossySends?.flush()
-    this.peer = null
+    const detached = this.detach()
+    assert(detached)
     this.receiveCredit.detach()
-    if (this.endUnconfirmed(reconnectTimeout)) return
-    this._replayBuffer?.dateStall(performance.now())
-    this.pageWait = unrefTimer(
+    if (this.endUnconfirmed(detached.replay, reconnectTimeout)) return
+    detached.replay.dateStall(performance.now())
+    detached.pageWait = unrefTimer(
       setTimeout(() => {
-        this.pageWait = null
+        detached.pageWait = null
         this.loseConnection(new NetworkError('Channel timed out: client did not reconnect within grace period', true))
       }, reconnectTimeout),
     )
   }
 
   private stopPageWait(): void {
-    if (this.pageWait) clearTimeout(this.pageWait)
-    this.pageWait = null
+    const { attachment } = this
+    if (attachment.tag !== 'detached' || attachment.pageWait === null) return
+    clearTimeout(attachment.pageWait)
+    attachment.pageWait = null
+  }
+
+  /** Its page's wire is gone: it waits for the page detached. */
+  private detach(): Extract<Attachment, { tag: 'detached' }> | null {
+    const { attachment } = this
+    if (attachment.tag !== 'attached') return null
+    const detached = { tag: 'detached' as const, reg: attachment.reg, replay: attachment.replay, pageWait: null }
+    this.attachment = detached
+    return detached
   }
 
   /** Ends the channel, at a loss of its page's wire, if what it sent hasn't been confirmed for over `reconnectTimeout`
    *  of its page's reconnects: dated at a loss, and the page attached since, as a loss needs a page attached. What it
    *  held goes, and the page reads the end alone at its next attach. A page that stays away is the grace period's. */
-  private endUnconfirmed(reconnectTimeout: number): boolean {
-    const replay = this._replayBuffer
-    const stall = replay?.stall
-    if (!replay?.unconfirmed || !stall) return false
+  private endUnconfirmed(replay: ServerReplay, reconnectTimeout: number): boolean {
+    const { stall } = replay
+    if (!replay.unconfirmed || !stall) return false
     if (performance.now() - stall.since <= reconnectTimeout) return false
     replay.dispose()
     this.endWithError(WIRE_ERROR_CODE.UNCONFIRMED, END_CAUSE.unconfirmed.error(reconnectTimeout))
@@ -939,7 +976,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal The page reattached but never acknowledged this channel: its connection is lost for good. */
   _onPeerRecoveryFailure(): void {
-    this.peer = null
+    this.detach()
     this.loseConnection(new NetworkError('Channel not acknowledged by client after reconnect', true))
   }
 
@@ -954,7 +991,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  a session cause's error where the server ended the page's session, which the wire's own end tells the page. */
   _onPeerGone(err: Error): void {
     if (this._phase === 'ended') return
-    this.peer = null
+    this.detach()
     this.shutdown(err, { pageGone: true })
   }
 
@@ -970,10 +1007,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.receiveCredit.acknowledge()
   }
 
-  /** @internal The page attaches, having received this channel's frames through `lastSeq`. */
-  _onPageAttach(lastSeq: number): void {
-    this.endLost = this._replayBuffer?.lacksEndAfter(lastSeq) ?? false
+  /** @internal The page attaches, having received this channel's frames through `lastSeq` from `replay`. Returns
+   *  whether the page lacks an end its replay had no room to keep. */
+  _onPageAttach(replay: ServerReplay, lastSeq: number): boolean {
+    const endMissing = replay.lacksEndAfter(lastSeq)
     this.onPageHas(lastSeq)
+    return endMissing
   }
 
   /** @internal */
@@ -1001,10 +1040,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** True once the page needs nothing more: it closed its end, or its replay holds nothing for it and nothing is
    *  pending. */
-  private pageNeedsNothing(): boolean {
-    if (this._replayBuffer === null) return false
+  private pageNeedsNothing(replay: ServerReplay | null): boolean {
+    if (replay === null) return false
     if (this.pageClosed) return true
-    return this._replayBuffer.isEmpty && this.nothingPending()
+    return replay.isEmpty && this.nothingPending()
   }
 
   /** Whether the offline send, answer, and end queues are empty. */
@@ -1186,17 +1225,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal The application ended. The channel is released now, or retained for a page that lacks its end. */
   _finalize(err: Error | undefined): void {
     const pageGone = this.endsPageGone
+    const { peer } = this
     // What of it still waits for the wire of a page that is gone, its sends too, would reach no one.
-    if (pageGone && this.peer) this.peer.sender.dropWaitingFrom(this.peer.index, 'start')
+    if (pageGone && peer) peer.sender.dropWaitingFrom(peer.index, 'start')
     this.lossySends?.dispose()
-    const pageAttached = this.peer !== null
-    this.peer = null
     this.receiveCredit.detach()
     this.stopPageWait()
+    const { registered } = this
     // Kept for a page that may still attach and lacks something, or for a response that has yet to carry it.
-    const keep = !pageGone && !this.pageNeedsNothing()
+    const keep = !pageGone && !this.pageNeedsNothing(registered?.replay ?? null)
+    if (registered) this.attachment = { tag: 'retained', reg: registered.reg, replay: registered.replay }
     if (!keep) this._release()
-    this.mux?.onChannelEnded(this, { keep, pageAttached })
+    registered?.reg.mux?.onChannelEnded(this, { keep, pageAttached: peer !== null })
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
@@ -1228,24 +1268,24 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  the close's outcome, where the network lost them. A page that never read the CLOSE learns from them alone that the
    *  channel ended. */
   letGoKept(): void {
-    if (this._phase !== 'ended' || !this.keepsOnlyTheClose()) return
-    assert(this.mux)
-    this.mux.letGoEnded(this.id)
+    const { attachment } = this
+    if (attachment.tag !== 'retained' || !this.keepsOnlyTheClose(attachment.replay)) return
+    assert(attachment.reg.mux)
+    attachment.reg.mux.letGoEnded(this.id)
   }
 
   /** Its page lacks nothing of it but the outcome of a close it is in: a CLOSE still kept is one its page never
    *  confirmed. So a page that sent a CLOSE of its own, crossing the server's, keeps its channel kept until it confirms
    *  the server's too: stricter than its own CLOSE alone, and it loses nothing. */
-  private keepsOnlyTheClose(): boolean {
-    assert(this._replayBuffer)
-    return this.nothingPending() && this._replayBuffer.holdsOnly(isCloseOutcomeFrame)
+  private keepsOnlyTheClose(replay: ServerReplay): boolean {
+    return this.nothingPending() && replay.holdsOnly(isCloseOutcomeFrame)
   }
 
   /** @internal Releases the channel: drops what it holds for its page, the replay buffer and all it buffered while
    *  detached. No page can attach to it after this. */
   _release(): void {
     this._replayBuffer?.dispose()
-    this._replayBuffer = null
+    if (this.attachment.tag !== 'local') this.attachment = { tag: 'released' }
     // Building an error captures a stack trace, so one is built only for buffered sends to reject.
     this.offlineBuffer.clear(
       this.offlineBuffer.size === 0 ? undefined : (this.lifecycle.closeError ?? new ChannelClosedError()),

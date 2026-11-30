@@ -8,9 +8,8 @@ import type { ServerReplay } from './ServerReplay.js'
 /** What a channel gives the delivery of its lossy sends. `U` is one send: a broadcast's publish body, or a channel's
  *  own send. */
 interface LossyHost<U> {
-  /** The page's channel on the wire the page is attached on; null while it is away. */
-  peer(): IndexedPeer | null
-  replay(): ServerReplay | null
+  /** The page's channel on the wire the page is attached on, and its replay; null while it is away. */
+  attached(): { peer: IndexedPeer; replay: ServerReplay } | null
   /** Sends `unit` to its page. */
   hand(unit: U): void
   /** `unit` waits: what it holds for its page, until `letGo`. */
@@ -51,7 +50,7 @@ class LossyDelivery<U> {
    *  credit, it waits as the newest, and takes the place of the sends its host lets it replace. Before its page
    *  confirmed a rate, past what any sender sends ahead, it waits behind those waiting. Otherwise it goes. */
   send(unit: U): void {
-    if (!this.host.peer() || this.replaces()) this.letWaitingGo()
+    if (!this.host.attached() || this.replaces()) this.letWaitingGo()
     // Those that went gave their credit back, and may have been all its page left unconfirmed: this one may go at once.
     if (this.waits()) {
       this.host.hold(unit)
@@ -114,9 +113,9 @@ class LossyDelivery<U> {
 
   /** Whether its page, sent `waiting` bytes more, confirms later or holds more than one that keeps up. */
   private isBehind(waiting = 0): boolean {
-    const peer = this.host.peer()
-    const replay = this.host.replay()
-    if (peer === null || !replay) return false
+    const attached = this.host.attached()
+    if (attached === null) return false
+    const { peer, replay } = attached
     const behindAfter = peer.sender.behindAfter(replay.leastConfirmMs)
     const since = replay.unconfirmedSince
     if (since !== undefined && performance.now() - since > behindAfter) return true
@@ -127,8 +126,8 @@ class LossyDelivery<U> {
 
   /** Before its first rate, whether it holds more than any sender sends ahead of the publish it takes now. */
   private isUnmeasuredFull(): boolean {
-    const replay = this.host.replay()
-    if (this.host.peer() === null || !replay) return false
+    const replay = this.host.attached()?.replay
+    if (!replay) return false
     return replay.confirmRate === 0 && replay.publishBytesBehindOldest > WIRE_SEND_AHEAD_MIN_BYTES
   }
 }
