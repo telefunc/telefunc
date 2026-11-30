@@ -376,7 +376,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (!this.peer) return this.offlineBuffer.replaceableHeld
     // A stream's values leave its mailbox committed: only those still in it can be replaced, and hold at least this.
     const sends = this.lossySends
-    return sends !== null && sends.replaces() ? channelMemory.heldFrameBytes(sends.waitingBytes) : 0
+    return sends !== null && sends.hasValue() && sends.replaces() ? channelMemory.heldFrameBytes(sends.waitingBytes) : 0
   }
 
   /** Hands what its lossy streams hold, before they wait for another wire's carrier. */
