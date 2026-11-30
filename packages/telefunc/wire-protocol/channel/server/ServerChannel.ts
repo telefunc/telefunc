@@ -65,6 +65,7 @@ import { getChannelConfig, reconnectWindow } from '../../../node/server/serverCo
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import { ACK_STATUS, encode, isCloseOutcomeFrame, isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
+import { HEADER } from '../../wire/header.js'
 import { TAG, WIRE_ERROR_CODE, countsCredit, isChannelCtrlTag, type WireErrorCode } from '../../wire/tags.js'
 import { isChannelId } from '../../wire/payloads.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
@@ -96,9 +97,9 @@ const UNHELD_MESSAGE_TEXT =
 
 /** A `sendAck` awaiting the peer's ACK_RES. */
 type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
-/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `held` is what it holds
- *  while it waits. */
-type LossySend = { data: EntryData; held: number }
+/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `bytes` is its frame's
+ *  size, `held` what it holds while it waits. */
+type LossySend = { data: EntryData; bytes: number; held: number }
 /** A lossy send, and what it holds. */
 type LossyBehind = { tag: typeof TAG.TEXT | typeof TAG.BINARY; data: EntryData; bytes: number; held: number }
 /** A send that waits for room, with the lossy send behind it, and how its promise settles if the channel ends first. */
@@ -356,7 +357,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private makeLossy({ tag, data, bytes, held }: LossyBehind): void | Promise<void> {
     if (!this.peer) return this.offlineBuffer.pushLossy(tag, data, bytes)
     if (typeof data !== 'string') assertNotDetached(data)
-    this.lossyStream(this.peer).send({ data, held })
+    this.lossyStream(this.peer).send({ data, bytes: HEADER + bytes, held })
   }
 
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
@@ -373,9 +374,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Counts the queued bytes a new lossy send can replace. */
   private replaceableHeld(): number {
     if (!this.peer) return this.offlineBuffer.replaceableHeld
-    // A stream's values leave its mailbox committed: only those still in it can be replaced.
+    // A stream's values leave its mailbox committed: only those still in it can be replaced, and hold at least this.
     const sends = this.lossySends
-    return sends !== null && sends.replaces() ? sends.waitingBytes : 0
+    return sends !== null && sends.replaces() ? channelMemory.heldFrameBytes(sends.waitingBytes) : 0
   }
 
   /** Hands what its lossy streams hold, before they wait for another wire's carrier. */
@@ -386,13 +387,16 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** Its lossy sends on the wire its page is attached on, paced by the wire's carrier. */
   private lossyStream(peer: IndexedPeer): LossyStream<LossySend> {
-    this.lossySends ??= new LossyStream(this.lossyStreamHost(), peer.sender.carrier)
+    this.lossySends ??= new LossyStream({
+      host: this.lossyStreamHost(),
+      carrier: peer.sender.carrier,
+      lane: peer.index,
+    })
     return this.lossySends
   }
 
   /** Commits its lossy sends as its wire's carrier grants them; until then they wait in the stream's mailbox. */
   private lossyStreamHost(): LossyStreamHost<LossySend> {
-    const channel = this
     return {
       hand: ({ data }) => {
         assert(this.peer)
@@ -404,11 +408,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this._holdOffline(send.held)
       },
       letGo: ({ held }) => this._letGoOffline(held),
-      bytes: ({ held }) => held,
+      bytes: ({ bytes }) => bytes,
       outOfCredit: () => this.sendCredit.isOutOfCredit(),
-      waitsOnWire: () => this.peer === null || this.peer.sender.channelWaits(this.peer.index),
-      get lane() {
-        return channel.peer?.index ?? 0
+      waitsOnWire: () => {
+        assert(this.peer)
+        return this.peer.sender.channelWaits(this.peer.index)
       },
     }
   }

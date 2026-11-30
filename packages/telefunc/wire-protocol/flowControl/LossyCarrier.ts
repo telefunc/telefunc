@@ -1,7 +1,13 @@
 export { LossyCarrier }
 export type { LossyPath }
 
-import { LOSSY_QUIET_BYTES, LOSSY_RTT_WINDOW_MS, LOSSY_WINDOW_GAIN, WIRE_PIECES_ACK_GAP_MS } from '../constants.js'
+import {
+  LOSSY_CONFIRM_SLACK_MS,
+  LOSSY_QUIET_BYTES,
+  LOSSY_RTT_WINDOW_MS,
+  LOSSY_WINDOW_GAIN,
+  WIRE_PIECES_ACK_GAP_MS,
+} from '../constants.js'
 import { HEADER } from '../wire/header.js'
 import type { Receipt } from '../wire/frame.js'
 import type { LossyStream } from '../channel/LossyStream.js'
@@ -25,9 +31,9 @@ interface LossyPath {
   ackGapMs(baseRtt: number): number
   /** Sends a RECEIPT_REQ behind every frame lane `lane` has waiting, or with `null`, ahead of what waits. */
   ask(lane: number | null): void
-  /** The most bytes a value granted now may have: a path that batches its frames takes them only into the batch it
-   *  builds, as far as that has room. */
-  grantRoom(): number
+  /** Whether a value of `bytes` granted now goes in what the path sends next: a path that batches its frames takes
+   *  them only into the batch it builds, where its selector would place them. */
+  fitsNext(bytes: number): boolean
   /** A value waits for room: a path that batches its frames builds its next batch by its deadline. */
   roomWanted(): void
   /** Whether its link idles between batches, of the frames it builds or of what its window lets go before a receipt,
@@ -46,18 +52,17 @@ interface LossyPath {
  *  unanswered, no other goes. A value refused for the window, with no ask outstanding, makes one go alone, so a receipt
  *  always comes to free the room. */
 class LossyCarrier {
-  readonly clock: LinkClock
+  private readonly clock: LinkClock
   private readonly path: LossyPath
   /** The streams with a value ready to go, in turn: an intrusive list through each stream's `prev` and `next`. */
-  head: LossyStream | null = null
+  private head: LossyStream | null = null
   private tail: LossyStream | null = null
   private linked = 0
   /** The asks given to the sender and not yet handed to the socket, oldest first: whether each is a probe. */
   private readonly reserved = new Fifo<boolean>()
   private lastAskAt = Number.NEGATIVE_INFINITY
-  /** An ask was due when the throttle refused it, and the lane it follows: it goes at the throttle's end. */
-  private askOwed = false
-  private owedLane: number | null = null
+  /** An ask that was due when the throttle refused it, and the lane it follows, if any: it goes at the throttle's end. */
+  private owed: { lane: number | null } | null = null
   /** When the pacer lets the next value go. */
   private pacerNextAt = 0
   /** Whether it ever granted: its frontier starts at the reliable sender's own then. */
@@ -78,36 +83,40 @@ class LossyCarrier {
     this.clock = new LinkClock((baseRtt) => path.ackGapMs(baseRtt))
   }
 
-  /** The streams in its rotation. */
-  get streams(): number {
-    return this.linked
+  /** Whether a mailbox of `bytes`, its oldest value sent at `oldestAt`, holds more than the streams sharing the wire
+   *  drain within the slack while its receiver is behind; or, unless its link idles between batches, more than they
+   *  drain within a round trip, a receipt's batching and the slack, while its oldest value waited a round trip and the
+   *  slack. */
+  fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
+    const rate = this.clock.paceRate(now)
+    if (rate === 0) return false
+    const drainMs = (bytes * Math.max(1, this.linked)) / rate
+    // Its receiver showed a queue past what a page that keeps up waits, or stopped answering.
+    if (this.clock.overloaded || now >= this.clock.stallAt()) return drainMs > LOSSY_CONFIRM_SLACK_MS
+    // Its link idles between the batches: the rate measures the batching, not the link, and the window grows by each.
+    if (this.clock.idling) return false
+    const { baseRtt } = this.clock
+    return (
+      drainMs > baseRtt + this.clock.ackGap + LOSSY_CONFIRM_SLACK_MS &&
+      now - oldestAt > baseRtt + LOSSY_CONFIRM_SLACK_MS
+    )
   }
 
-  /** The longest from one receipt leaving its receiver to the next. */
-  get ackGapMs(): number {
-    return this.clock.ackGap
-  }
-
-  /** Whether what waits, waits for its path's next batch, not for its link. */
-  get waitsForBatch(): boolean {
-    return this.clock.idling
-  }
-
-  /** Whether its receiver showed a queue past what a page that keeps up waits, or stopped answering. */
-  behind(now: number): boolean {
-    return this.clock.overloaded || now >= this.clock.stallAt()
+  /** Whether nothing took the place of another value since `replacedAt` for a round trip and the slack. */
+  keepsUpSince(replacedAt: number, now: number): boolean {
+    return now - replacedAt > this.clock.baseRtt + LOSSY_CONFIRM_SLACK_MS
   }
 
   /** `stream` has a value it may send: it joins the rotation, and takes its turn. */
   ready(stream: LossyStream): void {
     if (this.closed) return
-    if (!isLinked(this, stream)) this.link(stream)
+    if (!this.isLinked(stream)) this.link(stream)
     this.turn()
   }
 
   /** `stream` leaves the rotation. */
   leave(stream: LossyStream): void {
-    if (!isLinked(this, stream)) return
+    if (!this.isLinked(stream)) return
     const { prev, next } = stream
     if (prev === null) this.head = next
     else prev.next = next
@@ -139,9 +148,18 @@ class LossyCarrier {
         const next = stream.next
         if (!stream.hasValue()) this.leave(stream)
         else if (stream.canGo()) {
-          const bytes = stream.nextBytes()
-          if (!this.admits(bytes, now)) return this.refused(now)
-          if (bytes > this.path.grantRoom()) return this.waitForBatch()
+          const bytes = stream.choose(now)
+          // Refused for the window, it asks alone, so that a receipt comes to free the room.
+          if (!this.admits(bytes, now)) {
+            this.holdBack()
+            this.askAlone(now)
+            return
+          }
+          if (!this.path.fitsNext(bytes)) {
+            this.holdBack()
+            this.path.roomWanted()
+            return
+          }
           this.grant(stream, bytes, now)
           granted = true
         }
@@ -150,46 +168,34 @@ class LossyCarrier {
     }
   }
 
-  /** The window refused a value: it asks alone, so that a receipt comes to free the room. */
-  private refused(now: number): void {
-    this.holdBack()
-    this.askAlone(now)
-  }
-
-  /** A value waits for its path's next batch. */
-  private waitForBatch(): void {
-    this.holdBack()
-    this.path.roomWanted()
-  }
-
   /** A value waits: the link idling meanwhile is the carrier's. */
   private holdBack(): void {
     // Draining for a probe, it sends only asks: no rate spans that.
-    if (this.refreshing) this.clock.busyFrom = this.path.transmittedBytes + this.path.reservedBytes
+    if (this.refreshing) this.clock.idleUntil(this.path.transmittedBytes + this.path.reservedBytes)
     else this.heldBack = true
   }
 
-  /** Grants `stream`'s next value, of `bytes`, and sends it to the back. */
+  /** Grants the value `stream` chose, of `bytes`, and sends it to the back. */
   private grant(stream: LossyStream, bytes: number, now: number): void {
     const committed = this.path.transmittedBytes + this.path.reservedBytes
     // With at most control frames in flight, the link was idle: no rate spans that, unless values were held back for a
     // link that idles between batches, whose rate measures the batching.
     const batched = this.heldBack && this.clock.idling
-    if (!batched && committed - this.clock.frontier <= LOSSY_QUIET_BYTES) this.clock.busyFrom = committed
+    if (!batched && committed - this.clock.frontier <= LOSSY_QUIET_BYTES) this.clock.idleUntil(committed)
     this.heldBack = false
     const probe = this.probes(now)
     if (probe) this.refreshing = false
-    const lane = stream.grant()
+    stream.grant()
     this.leave(stream)
     if (stream.hasValue()) this.link(stream)
     const rate = this.clock.paceRate(now)
     // A link that idles between batches takes each batch at once: the pacer has nothing to spread.
     if (rate > 0 && !this.clock.idling)
       this.pacerNextAt = Math.max(this.pacerNextAt, now) + bytes / (LOSSY_WINDOW_GAIN * rate)
-    this.askBehind(lane, probe, now)
+    this.askBehind(stream.lane, probe, now)
   }
 
-  /** Whether a stream has a value the window admits now. */
+  /** Whether a stream has a value the window admits now, as its mailbox holds it. */
   hasReady(): boolean {
     const now = performance.now()
     for (let stream = this.head; stream !== null; stream = stream.next) {
@@ -204,8 +210,7 @@ class LossyCarrier {
     this.clock.restart(this.clock.frontier, this.path.transmittedBytes + this.path.reservedBytes)
     this.refreshing = true
     this.lastAskAt = Number.NEGATIVE_INFINITY
-    this.askOwed = false
-    this.owedLane = null
+    this.owed = null
   }
 
   /** Its frontier starts at what the reliable sender knows the receiver took, and what was in flight then is asked
@@ -252,7 +257,7 @@ class LossyCarrier {
    *  asks again, since its receiver answers only the asks it holds when its batch goes, until the receiver stalls. */
   private askAlone(now: number): void {
     if (this.reserved.length > 0 || this.flight() === 0) return
-    if (this.clock.asking && (this.ackGapMs <= WIRE_PIECES_ACK_GAP_MS || !this.mayAskAgain(now))) return
+    if (this.clock.asking && (this.clock.ackGap <= WIRE_PIECES_ACK_GAP_MS || !this.mayAskAgain(now))) return
     if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(null)
     this.sendAsk(null, false, now)
   }
@@ -262,22 +267,20 @@ class LossyCarrier {
   }
 
   private owe(lane: number | null): void {
-    this.askOwed = true
-    if (lane !== null) this.owedLane = lane
+    if (this.owed === null) this.owed = { lane }
+    else if (lane !== null) this.owed.lane = lane
   }
 
   /** The ask the throttle held back goes once it ends, unless nothing is left to cover or the receiver stalled. */
-  private payOwedAsk(now: number): void {
+  private payOwedAsk(owed: { lane: number | null }, now: number): void {
     if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return
-    const lane = this.owedLane
-    this.askOwed = false
-    this.owedLane = null
+    const { lane } = owed
+    this.owed = null
     if (this.flight() + this.path.reservedBytes > 0 && this.mayAskAgain(now)) this.askBehind(lane, false, now)
   }
 
   private sendAsk(lane: number | null, probe: boolean, now: number): void {
-    this.askOwed = false
-    this.owedLane = null
+    this.owed = null
     this.lastAskAt = now
     this.reserved.push(probe)
     this.path.ask(lane)
@@ -296,8 +299,8 @@ class LossyCarrier {
     if (!this.clock.receipt(receipt, this.path.transmittedBytes, now)) return false
     const quiet = this.flight() <= LOSSY_QUIET_BYTES
     // With nothing ready and at most control frames in flight, the link is idle until the next grant: no rate spans that.
-    if (this.head === null && quiet) this.clock.busyFrom = this.path.transmittedBytes
-    this.clock.idling = this.path.idlesBetweenBatches(this.heldBack && quiet)
+    if (this.head === null && quiet) this.clock.idleUntil(this.path.transmittedBytes)
+    this.clock.batches(this.path.idlesBetweenBatches(this.heldBack && quiet))
     if (!this.refreshing && this.clock.baseRtt > 0 && now - this.clock.baseRttAt >= LOSSY_RTT_WINDOW_MS)
       this.refreshing = true
     this.turn()
@@ -310,7 +313,8 @@ class LossyCarrier {
     if (this.head !== null && this.pacerNextAt > now) at = this.pacerNextAt
     const throttleEnd = this.lastAskAt + WIRE_PIECES_ACK_GAP_MS
     // A probe that drained waits for the throttle too.
-    if (this.askOwed || (this.refreshing && this.head !== null && throttleEnd > now)) at = Math.min(at, throttleEnd)
+    if (this.owed !== null || (this.refreshing && this.head !== null && throttleEnd > now))
+      at = Math.min(at, throttleEnd)
     const stallAt = this.clock.stallAt()
     if (stallAt > now) at = Math.min(at, stallAt)
     if (at === this.timerAt) return
@@ -325,8 +329,10 @@ class LossyCarrier {
     this.timer = null
     this.timerAt = Number.POSITIVE_INFINITY
     const now = performance.now()
-    if (now >= this.clock.stallAt()) for (let s = this.head; s !== null; s = s.next) s.fellBehind()
-    if (this.askOwed) this.payOwedAsk(now)
+    if (now >= this.clock.stallAt()) {
+      for (let stream = this.head; stream !== null; stream = stream.next) stream.fellBehind()
+    }
+    if (this.owed !== null) this.payOwedAsk(this.owed, now)
     this.turn()
     this.arm(now)
   }
@@ -348,8 +354,8 @@ class LossyCarrier {
     this.tail = stream
     this.linked++
   }
-}
 
-function isLinked(carrier: LossyCarrier, stream: LossyStream): boolean {
-  return stream.prev !== null || stream.next !== null || carrier.head === stream
+  private isLinked(stream: LossyStream): boolean {
+    return stream.prev !== null || stream.next !== null || this.head === stream
+  }
 }

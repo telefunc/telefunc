@@ -32,7 +32,7 @@ function createHarness() {
           confirmedBytes: 0,
           ackGapMs: () => 0,
           ask() {},
-          grantRoom: () => Infinity,
+          fitsNext: () => true,
           roomWanted() {},
           idlesBetweenBatches: () => false,
         }),

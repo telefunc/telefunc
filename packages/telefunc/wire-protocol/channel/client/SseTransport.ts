@@ -78,6 +78,9 @@ const IDLE: OpenState = { tag: 'idle' }
 
 /** A batch POST: the outbox entries it carried, its body's size, when it started, and whether it carried a RECONCILE. */
 type BatchPost = { queued: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
+/** A batch POST as `takeOutboxHead` builds it from the head of the outbox: how many entries it takes, its body's size
+ *  as it goes on the wire, and the data it carries, a stalled channel's alone or the other channels' together. */
+type PostCut = { count: number; body: number; carries: number | 'others' | null }
 
 /** What `SseTransport.foldOutbox` adds to the next POST's body at a time. */
 const SSE_FOLD_BYTES = 1024 * 1024
@@ -101,8 +104,8 @@ class SseTransport implements UpgradeSource, LossyPath {
   private lossy = new LossyCarrier(this)
   /** The frames its wire's requests carried, each with its length, as the server counts them for its receipts. */
   private transmitted = 0
-  /** The POST being built, which lossy values granted now go in: the bytes of its metadata. */
-  private building: { metadataBytes: number } | null = null
+  /** The POST being built, which lossy values granted now go in, as far as it took the outbox's first `walked`. */
+  private building: { cut: PostCut; walked: number } | null = null
   /** How long its last answered batch POST took. */
   private lastPostMs = Infinity
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
@@ -311,13 +314,15 @@ class SseTransport implements UpgradeSource, LossyPath {
     return this.streamRequest.tag !== 'active' && this.lastPostMs < this.flushThrottleMs
   }
 
-  /** `LossyPath`: values go in a POST as it is built, as far as its size goes, one alone whatever its size. */
-  grantRoom(): number {
-    if (this.streamRequest.tag === 'active') return Infinity
-    if (this.building === null) return 0
-    if (this.outbox.length === 0) return Infinity
-    const body = this.building.metadataBytes + this.outboxBytes + U32_SIZE * (this.outbox.length + 1)
-    return Math.min(this.postBytes, this.owner.ssePostLimit) - body
+  /** `LossyPath`: a value goes in the POST being built where `takeOutboxHead` takes it behind all the outbox holds. */
+  fitsNext(bytes: number): boolean {
+    if (this.streamRequest.tag === 'active') return true
+    const { building } = this
+    if (building === null) return false
+    for (; building.walked < this.outbox.length; building.walked++) {
+      if (!this.joins(building.cut, this.outbox[building.walked]!.frame)) return false
+    }
+    return this.fits(building.cut, U32_SIZE + bytes) && (building.cut.carries ?? 'others') === 'others'
   }
 
   /** `LossyPath`: the values wait for the next POST, which goes by the data deadline. */
@@ -333,7 +338,7 @@ class SseTransport implements UpgradeSource, LossyPath {
 
   /** The POST being built takes the lossy values that may go now. */
   private takeLossy(): void {
-    this.building = { metadataBytes: encodeSseRequestMetadata({ connId: this.connId }).byteLength }
+    this.building = { cut: this.newPostCut(), walked: 0 }
     try {
       this.lossy.turn()
     } finally {
@@ -747,29 +752,41 @@ class SseTransport implements UpgradeSource, LossyPath {
    *  that refills the outbox goes so too. The data of a channel the server hasn't confirmed since a loss goes in POSTs
    *  of its own, so that a refusal or a cut of it takes no other channel's data with it. */
   private takeOutboxHead(): OutboxEntry[] {
-    let count = 0
+    const cut = this.newPostCut()
     let bytes = 0
-    let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
-    let carries: number | 'others' | null = null
-    for (const entry of this.outbox) {
-      const { frame } = entry
-      const size = U32_SIZE + frame.byteLength
-      if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
-      const tag = frame[0]
-      if (isSequencedTag(tag)) {
-        const ix = readU16(frame, 1)
-        const of = this.owner.isStalled(ix) ? ix : 'others'
-        if (carries !== null && carries !== of) break
-        carries = of
-      }
-      if (tag === TAG.WINDOW) this.creditWindows.delete(readU16(frame, 1))
-      body += size
+    for (const { frame } of this.outbox) {
+      if (!this.joins(cut, frame)) break
+      if (frame[0] === TAG.WINDOW) this.creditWindows.delete(readU16(frame, 1))
       bytes += frame.byteLength
-      count++
     }
-    if (count === this.outbox.length) return this.takeOutbox()
+    if (cut.count === this.outbox.length) return this.takeOutbox()
     this.outboxBytes -= bytes
-    return this.outbox.splice(0, count)
+    return this.outbox.splice(0, cut.count)
+  }
+
+  private newPostCut(): PostCut {
+    return { count: 0, body: encodeSseRequestMetadata({ connId: this.connId }).byteLength, carries: null }
+  }
+
+  /** Whether `frame` joins the POST `cut` builds, which then carries it. */
+  private joins(cut: PostCut, frame: Uint8Array): boolean {
+    const size = U32_SIZE + frame.byteLength
+    if (!this.fits(cut, size)) return false
+    if (isSequencedTag(frame[0]!)) {
+      const ix = readU16(frame, 1)
+      const of = this.owner.isStalled(ix) ? ix : 'others'
+      if (cut.carries !== null && cut.carries !== of) return false
+      cut.carries = of
+    }
+    cut.body += size
+    cut.count++
+    return true
+  }
+
+  /** Whether `size` more bytes go in the POST `cut` builds: while it is short of `postBytes`, which the last may pass,
+   *  never past the connection's `ssePostLimit`, except as its first entry, which goes alone whatever its size. */
+  private fits(cut: PostCut, size: number): boolean {
+    return cut.count === 0 || (cut.body < this.postBytes && cut.body + size <= this.owner.ssePostLimit)
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */

@@ -37,6 +37,7 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { ACK_STATUS, encode, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
+import { HEADER } from '../../wire/header.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
 import { LossyStream, type LossyStreamHost } from '../LossyStream.js'
 import type { IndexedPeer } from './IndexedPeer.js'
@@ -105,7 +106,11 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Its lossy publishes on the wire its page is attached on, paced by the wire's carrier. */
   private lossyPublishing(peer: IndexedPeer): LossyStream<PublishBody> {
-    this.lossyPublishes ??= new LossyStream(this.publishStreamHost(), peer.sender.carrier)
+    this.lossyPublishes ??= new LossyStream({
+      host: this.publishStreamHost(),
+      carrier: peer.sender.carrier,
+      lane: peer.index,
+    })
     return this.lossyPublishes
   }
 
@@ -122,16 +127,16 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   private publishStreamHost(): LossyStreamHost<PublishBody> {
-    const channel = this
     return {
       hand: (body) => this.handPublish(body),
       hold: (body) => this._memory.hold(body),
       letGo: (body) => this._memory.letGo(body),
-      bytes: (body) => body.frame.byteLength,
+      // Its PUBLISH_TO goes ahead of it.
+      bytes: (body) => HEADER + body.frame.byteLength,
       outOfCredit: () => false,
-      waitsOnWire: () => this.peer === null || this.peer.sender.channelWaits(this.peer.index),
-      get lane() {
-        return channel.peer?.index ?? 0
+      waitsOnWire: () => {
+        assert(this.peer)
+        return this.peer.sender.channelWaits(this.peer.index)
       },
     }
   }

@@ -101,8 +101,8 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath 
   }
 
   /** `LossyPath`: a value goes to the socket as it is granted. */
-  grantRoom(): number {
-    return Infinity
+  fitsNext(): boolean {
+    return true
   }
 
   /** `LossyPath` */

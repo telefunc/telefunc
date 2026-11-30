@@ -147,8 +147,8 @@ class EventStream implements BufferedWireQueue, LossyPath {
   }
 
   /** `LossyPath`: a value joins the stream as it is granted. */
-  grantRoom(): number {
-    return Infinity
+  fitsNext(): boolean {
+    return true
   }
 
   /** `LossyPath` */

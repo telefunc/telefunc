@@ -10,11 +10,10 @@ import {
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../constants.js'
 import type { Receipt } from '../wire/frame.js'
+import { SEQ_SPAN } from '../wire/header.js'
 import { DRAIN_SPAN_MS } from './DrainRate.js'
 import { Fifo } from '../../utils/Fifo.js'
-
-/** How many values a u32 on the wire tells apart: receipts carry the low 32 bits of bytes and of ms. */
-const SPAN = 2 ** 32
+import { assert } from '../../utils/assert.js'
 /** The least time a rate stays valid; it also lasts `RATE_ROUNDS` rounds of a round trip and a receipt's batching, so a
  *  link that slowed takes effect within them. */
 const RATE_VALID_MS = 1000
@@ -35,8 +34,7 @@ type Dated = { value: number; at: number }
  *  receipt. Only differences of times on one clock, or a forward and a return time whose offsets cancel, are used. */
 class LinkClock {
   private readonly ackGapMs: (baseRtt: number) => number
-  /** Every byte the receiver confirmed taking. */
-  frontier = 0
+  private confirmed = 0
   /** The least round trip of a probe within `LOSSY_RTT_WINDOW_MS`, 0 before one; when it was measured. */
   private readonly rtts = new Fifo<Dated>()
   /** The least time from a receipt's writing to its arrival within `LOSSY_RTT_WINDOW_MS`. */
@@ -51,10 +49,8 @@ class LinkClock {
   private spanFrom: { took: number; tookAt: number } | null = null
   /** Bytes up to here were committed while the sender had nothing to send: a span that starts at or before it measures
    *  the producer, not the link. */
-  busyFrom = 0
-  /** Its link idles between batches, of its path's frames or of what the window lets go before a receipt: the rate
-   *  measures the batching, not the link. */
-  idling = false
+  private busyFrom = 0
+  private batching = false
   /** The newest queueing delay: a covered ask's round trip past `baseRtt`. */
   private q = 0
   /** How long, on the receiver's clock, its receipts have shown a queue since the last that showed none. */
@@ -64,6 +60,27 @@ class LinkClock {
   /** `ackGapMs` gives the longest from one receipt leaving its receiver to the next, given the least round trip. */
   constructor(ackGapMs: (baseRtt: number) => number) {
     this.ackGapMs = ackGapMs
+  }
+
+  /** Every byte the receiver confirmed taking. */
+  get frontier(): number {
+    return this.confirmed
+  }
+
+  /** Its link idles between batches, of its path's frames or of what the window lets go before a receipt: the rate
+   *  measures the batching, not the link. */
+  get idling(): boolean {
+    return this.batching
+  }
+
+  /** The bytes up to `committed` were committed while the link idled: no rate spans them. */
+  idleUntil(committed: number): void {
+    this.busyFrom = committed
+  }
+
+  /** Whether its link idles between batches, as its path tells at a receipt. */
+  batches(idling: boolean): void {
+    this.batching = idling
   }
 
   /** The longest from one receipt leaving its receiver to the next. */
@@ -144,9 +161,9 @@ class LinkClock {
 
   /** The bytes the receiver took restart from `frontier`, on a new path, so what the old path measured goes. */
   restart(frontier: number, committed: number): void {
-    this.frontier = frontier
+    this.confirmed = frontier
     this.busyFrom = committed
-    this.idling = false
+    this.batching = false
     this.epoch = this.spanFrom = this.queuedSince = null
     this.q = this.queuedFor = 0
     this.rtts.clear()
@@ -156,23 +173,25 @@ class LinkClock {
   }
 
   /** Takes a receipt that arrived at `now`, `transmitted` bytes handed so far. False where it can't be one: it says
-   *  more arrived than was sent. A receipt older than the frontier changes nothing. */
+   *  more arrived than was sent. A receipt older than the frontier changes nothing, and one that covers no ask, or whose
+   *  receiver wrote it before the times it reports, moves only the frontier. */
   receipt(receipt: Receipt, transmitted: number, now: number): boolean {
     // The largest count of bytes up to `transmitted` whose low 32 bits are `took`.
     const took = transmitted - mod(transmitted - receipt.took)
-    if (took < transmitted - SPAN / 2) return false
-    if (took < this.frontier) return true
-    this.epoch ??= { receiver: receipt.sentAtMs, sender: now }
-    const tookAt = this.unwrap(receipt.tookAtMs, now)
-    const back = now - this.unwrap(receipt.sentAtMs, now)
-    pushLeast(this.backs, { value: back, at: now }, now - LOSSY_RTT_WINDOW_MS)
-    this.frontier = took
-    this.measureRate(took, tookAt, now)
+    if (took < transmitted - SEQ_SPAN / 2) return false
+    if (took < this.confirmed) return true
+    this.confirmed = took
     let covered: Ask | undefined
     for (let ask = this.asks.peek(); ask !== undefined && ask.end <= took; ask = this.asks.peek())
       covered = this.asks.shift()
     if (covered === undefined) return true
+    this.epoch ??= { receiver: receipt.sentAtMs, sender: now }
+    const sentAt = this.unwrap(receipt.sentAtMs, now)
+    const tookAt = this.unwrap(receipt.tookAtMs, now)
     const askAt = this.unwrap(receipt.askAtMs, now)
+    if (tookAt > sentAt || askAt > sentAt) return true
+    pushLeast(this.backs, { value: now - sentAt, at: now }, now - LOSSY_RTT_WINDOW_MS)
+    this.measureRate(took, tookAt, now)
     this.measureFirstRate(covered, askAt, took, tookAt, now)
     this.measureRoundTrip(covered, askAt, tookAt, now)
     return true
@@ -180,8 +199,9 @@ class LinkClock {
 
   /** A probe's round trip is its forward time plus the least return time: a return that waited on a queue drops out. */
   private measureRoundTrip(ask: Ask, askAt: number, tookAt: number, now: number): void {
+    // This receipt's own return time is in it.
     const least = this.backs.peek()
-    if (least === undefined) return
+    assert(least !== undefined)
     const rtt = askAt - ask.handedAt + least.value
     if (ask.probe) pushLeast(this.rtts, { value: rtt, at: now }, now - LOSSY_RTT_WINDOW_MS)
     this.q = Math.max(0, rtt - this.baseRtt)
@@ -226,14 +246,14 @@ class LinkClock {
   /** The receiver's time `ms`, a u32, as the value nearest to where its clock should be at `now`. */
   private unwrap(ms: number, now: number): number {
     const { epoch } = this
-    if (epoch === null) return ms
+    assert(epoch !== null)
     const expected = epoch.receiver + (now - epoch.sender)
-    return ms + SPAN * Math.round((expected - ms) / SPAN)
+    return ms + SEQ_SPAN * Math.round((expected - ms) / SEQ_SPAN)
   }
 }
 
 function mod(n: number): number {
-  return ((n % SPAN) + SPAN) % SPAN
+  return ((n % SEQ_SPAN) + SEQ_SPAN) % SEQ_SPAN
 }
 
 /** Pushes `dated` onto a deque that keeps the least value of those dated after `since` at its front. */

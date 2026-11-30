@@ -572,7 +572,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     const carrier = this.connection.lossyCarrier(this)
     this.leaveLossyCarrier(carrier)
     if (carrier === null) return null
-    this.lossySends ??= new LossyStream(this.lossyStreamHost(), carrier)
+    // The page's sender keeps one lane, which an ask follows.
+    this.lossySends ??= new LossyStream({ host: this.lossyStreamHost(), carrier, lane: 0 })
     return this.lossySends
   }
 
@@ -607,8 +608,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       bytes: ({ frame }) => frame.byteLength,
       outOfCredit: () => this.sendCredit.isOutOfCredit(),
       waitsOnWire: () => this.connection.waitsAhead(this),
-      // The page's sender keeps one lane, which an ask follows.
-      lane: 0,
     }
   }
 
