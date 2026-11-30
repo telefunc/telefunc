@@ -258,6 +258,7 @@ class LossyCarrier {
 
   /** Asks behind the frames lane `lane` holds; within the throttle, owes it. */
   private askBehind(lane: number | null, now: number): void {
+    if (this.awaitingFirstRtt()) return
     if (this.filling || now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(lane)
     this.sendAsk(lane, now)
   }
@@ -267,7 +268,7 @@ class LossyCarrier {
    *  the receiver stalls. Past the one ask that waits behind the rest of a frame in pieces, with none outstanding, it
    *  goes ahead of that rest. */
   private askAlone(now: number): void {
-    if (this.flight() === 0) return
+    if (this.flight() === 0 || this.awaitingFirstRtt()) return
     if (this.reservedAsks > 0) {
       if (!this.path.asksAhead || this.reservedAsks > 1 || this.clock.asking) return
     } else if (this.clock.asking) {
@@ -291,6 +292,13 @@ class LossyCarrier {
   private payOwedAsk({ lane }: { lane: number | null }, now: number): void {
     this.owed = null
     if (this.flight() + this.path.reservedBytes > 0 && this.mayAskAgain(now)) this.sendAsk(lane, now)
+  }
+
+  /** Before the first round trip is measured, a receiver that batches its receipts keeps its single ask in flight, so
+   *  later asks don't overwrite it before its batched receipt measures both round trip and rate. */
+  private awaitingFirstRtt(): boolean {
+    if (this.clock.baseRtt > 0 || this.clock.ackGap <= WIRE_PIECES_ACK_GAP_MS) return false
+    return this.reservedAsks > 0 || this.clock.asking
   }
 
   private sendAsk(lane: number | null, now: number): void {

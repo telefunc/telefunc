@@ -133,7 +133,9 @@ class LinkClock {
     const oldest = this.asks.peek()
     if (oldest === undefined) return Number.POSITIVE_INFINITY
     const baseRtt = this.baseRtt
-    return oldest.handedAt + (baseRtt <= 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + this.ackGap + LOSSY_CONFIRM_SLACK_MS)
+    return (
+      oldest.handedAt + (baseRtt === 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + this.ackGap + LOSSY_CONFIRM_SLACK_MS)
+    )
   }
 
   /** The most bytes past the frontier the sender may hold handed or reserved: the bandwidth-delay product with its
@@ -141,7 +143,7 @@ class LinkClock {
   cap(now: number): number {
     const rate = this.paceRate(now)
     const baseRtt = this.baseRtt
-    if (rate === 0 || baseRtt <= 0) return WIRE_SEND_AHEAD_MIN_BYTES
+    if (rate === 0 || baseRtt === 0) return WIRE_SEND_AHEAD_MIN_BYTES
     return rate * (this.windowGain(now) * baseRtt + this.batchGain() * this.ackGap)
   }
 
