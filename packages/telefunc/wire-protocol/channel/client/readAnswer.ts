@@ -4,6 +4,15 @@ export type { HttpAnswer }
 import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
 import type { TransportEnd } from './WireLifecycle.js'
 
+/** A MIME type's `type/subtype`, each an HTTP token, with the whitespace around it, up to its parameters. */
+const MIME_ESSENCE = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/
+
+/** The spaces and tabs at either end of a header value, which Fetch strips (unlike `trim()`, no other whitespace). */
+const OUTER_SPACES_AND_TABS = /^[\t ]+|[\t ]+$/g
+
+/** A `Retry-After` in seconds rather than a date. */
+const DELAY_SECONDS = /^\d+$/
+
 /** What the answer to a request of the page's SSE transport means. */
 type HttpAnswer =
   | { tag: 'expected' }
@@ -81,9 +90,7 @@ function readRefusal(status: number, contentType: string): HttpAnswer {
 function mimeTypeOf(response: Response): { essence: string; value: string } | null {
   let type: { essence: string; value: string } | null = null
   for (const value of splitHeaderValue(response.headers.get('content-type') ?? '')) {
-    const essence = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/.exec(
-      value,
-    )?.[1]
+    const essence = MIME_ESSENCE.exec(value)?.[1]
     if (essence !== undefined && essence !== '*/*') type = { essence: essence.toLowerCase(), value }
   }
   return type
@@ -98,7 +105,7 @@ function splitHeaderValue(value: string): string[] {
   for (let i = 0; i < value.length; i++) {
     const char = value.charAt(i)
     if (!quoted && char === ',') {
-      values.push(current.replace(/^[\t ]+|[\t ]+$/g, ''))
+      values.push(current.replace(OUTER_SPACES_AND_TABS, ''))
       current = ''
       continue
     }
@@ -107,7 +114,7 @@ function splitHeaderValue(value: string): string[] {
     // Inside a quoted string, a backslash takes the character after it as it is.
     else if (quoted && char === '\\' && i + 1 < value.length) current += value.charAt(++i)
   }
-  values.push(current.replace(/^[\t ]+|[\t ]+$/g, ''))
+  values.push(current.replace(OUTER_SPACES_AND_TABS, ''))
   return values
 }
 
@@ -123,6 +130,6 @@ function describeAnswer(response: Response, status: number): string {
 function retryAfterMsOf(response: Response): number {
   const value = response.headers.get('retry-after')?.trim()
   if (!value) return 0
-  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  const ms = DELAY_SECONDS.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
   return Number.isFinite(ms) ? Math.max(0, ms) : 0
 }

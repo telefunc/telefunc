@@ -11,6 +11,19 @@ import { END_CAUSE, refusalCauseOf, type RefusalCause } from './channel/endCause
  *  states UTF-8 text, the parameter `kind` and its four values, `channel`, `cause` and `reason`. */
 const REFUSAL_MEDIA_TYPE = 'text/vnd.telefunc.refusal'
 
+/** A character a quoted string escapes with a backslash (RFC 9110 section 5.6.4). */
+const QUOTE_OR_BACKSLASH = /["\\]/g
+
+/** A backslash and the character it escapes in a quoted string, a `quoted-pair` (RFC 9110 section 5.6.4). */
+const QUOTED_PAIR = /\\([\s\S])/g
+
+/** One `; name=value` parameter, as MIME Sniffing reads it: the name, then either a quoted value (group 2), its closing
+ *  quote optional and anything after it up to the next `;` ignored, or a token value (group 3) without trailing spaces. */
+const MIME_PARAMETER = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]?|[^"\\])*)"?[^;]*|([^;]*?)\s*(?=;|$))/g
+
+/** What follows `kind=frames` in an end `wireEnd` wrote: a channel's index, where it names one, then the cause's code. */
+const WIRE_END_PARAMETERS = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/
+
 /** What the page does about a refusal:
  *  - `retry`: the server no longer has the request's wire, a loss; the frames go again on the next wire.
  *  - `frames`: the server ended a channel, named by `channel`, or the page's session, named by none. Only a wire's own
@@ -46,7 +59,7 @@ function frameRefusal(cause: RefusalCause, channel: number | undefined): Refusal
 /** `text/vnd.telefunc.refusal; kind=retry; reason="…"`: a request's answer, its kind, then the reason as a quoted
  *  string (RFC 9110 section 5.6.4). */
 function refusalContentType(refusal: Refusal): RefusalContentType {
-  return `${wireEnd(refusal)}; reason="${refusal.reason.replace(/["\\]/g, '\\$&')}"`
+  return `${wireEnd(refusal)}; reason="${refusal.reason.replace(QUOTE_OR_BACKSLASH, '\\$&')}"`
 }
 
 /** `text/vnd.telefunc.refusal; kind=frames; channel=3; cause=6`: the refusal without its reason, as the end the server
@@ -64,11 +77,10 @@ function wireEnd({ kind, channel, cause }: Pick<Refusal, 'kind' | 'channel' | 'c
  *  intermediary gave them: the first of each name, in any case, its value quoted or a token. */
 function parseRefusal(value: string): { kind: string | undefined; reason: string | undefined } {
   const parameters = new Map<string, string>()
-  const parameter = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]?|[^"\\])*)"?[^;]*|([^;]*?)\s*(?=;|$))/g
-  for (const [, name = '', quoted, token = ''] of value.matchAll(parameter)) {
+  for (const [, name = '', quoted, token = ''] of value.matchAll(MIME_PARAMETER)) {
     const key = name.toLowerCase()
     if (parameters.has(key)) continue
-    parameters.set(key, quoted === undefined ? token : quoted.replace(/\\([\s\S])/g, '$1'))
+    parameters.set(key, quoted === undefined ? token : quoted.replace(QUOTED_PAIR, '$1'))
   }
   return { kind: parameters.get('kind'), reason: parameters.get('reason') }
 }
@@ -79,12 +91,15 @@ function parseRefusal(value: string): { kind: string | undefined; reason: string
 function parseWireEnd(value: string): { channel: number | undefined; cause: number } | null {
   const prefix = `${REFUSAL_MEDIA_TYPE}; kind=frames`
   if (!value.startsWith(prefix)) return null
-  const match = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/.exec(value.slice(prefix.length))
+  const match = WIRE_END_PARAMETERS.exec(value.slice(prefix.length))
   if (match === null) return null
-  const [, named, code] = match
-  const cause = refusalCauseOf(Number(code))
+  const [, channelDigits, causeDigits] = match
+  const cause = refusalCauseOf(Number(causeDigits))
   if (cause === undefined) return null
-  const channel = named === undefined ? undefined : Number(named)
-  if (cause.scope === 'session' ? channel !== undefined : channel === undefined || channel > 0xffff) return null
-  return wireEnd({ kind: 'frames', channel, cause: cause.code }) === value ? { channel, cause: cause.code } : null
+  const channel = channelDigits === undefined ? undefined : Number(channelDigits)
+  if (cause.scope === 'session' && channel !== undefined) return null
+  if (cause.scope === 'channel' && (channel === undefined || channel > 0xffff)) return null
+  // Only the exact form `wireEnd` writes, such as a channel index without leading zeros.
+  if (wireEnd({ kind: 'frames', channel, cause: cause.code }) !== value) return null
+  return { channel, cause: cause.code }
 }

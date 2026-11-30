@@ -57,6 +57,10 @@ import { PING_INTERVAL_MAX_MS, reconnectWindowOf } from '../../wire-protocol/wir
 /** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
 const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
 
+/** A memory size such as `'512m'` or `'1.5g'`: an amount, then its unit in either case. */
+const MEMORY_SIZE = /^(\d+(?:\.\d+)?)([kmg])$/i
+const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
+
 type StreamConfigUser = {
   /**
    * Default transport for streamed telefunction results.
@@ -603,15 +607,14 @@ function applyChannelConfig(val: unknown): void {
   globalObject.allowedOrigins = allowedOrigins
 }
 
-const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
-
 /** Parses whole bytes or a size such as `'4g'`. */
 function parseMemorySize(value: unknown): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
   if (typeof value !== 'string') return null
-  const [, amount, unit] = /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) ?? []
+  const [, amount, unit] = MEMORY_SIZE.exec(value) ?? []
   if (amount === undefined || unit === undefined) return null
-  return Math.floor(Number(amount) * UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER])
+  const multiplier = UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER]
+  return Math.floor(Number(amount) * multiplier)
 }
 
 function applyBroadcastConfig(val: unknown): void {
