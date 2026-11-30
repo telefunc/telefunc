@@ -202,6 +202,22 @@ function testSlowLink(isDev: boolean) {
     )
   })
 
+  // 300 kB takes 6 s to go up: B's message goes beside it, and A's next one behind it.
+  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws')
+    test("channel: on a 400 kbit/s uplink, a channel's small message passes another channel's 300 kB upload, and that channel's next message waits behind it", async () => {
+      await withPacedLink(
+        { downBytesPerSecond: 10_000_000, upBytesPerSecond: 50_000, queueBytes: 64 * 1024 },
+        async () => {
+          await page.click('#channel-test-uplink-order')
+          await autoRetry(
+            async () =>
+              expect(JSON.parse((await getCleanupState()).uplinkOrder ?? 'null')).deep.equal(['small', 'bulk', 'tail']),
+            { timeout: 30_000 },
+          )
+        },
+      )
+    })
+
   // The server ticks every 100 ms while the page uploads for about 17 s: a gap in the ticks is a stall of a process on
   // the path, never the download waiting for the upload.
   test('channel: on a 125 kB/s uplink, a 2 MiB upload arrives and keeps the download coming on the connection it started on, and a channel opened meanwhile opens on it', async () => {

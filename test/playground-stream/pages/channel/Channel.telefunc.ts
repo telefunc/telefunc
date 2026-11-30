@@ -44,6 +44,7 @@ export {
   onChannelManyListeners,
   onChannelLinkShare,
   onChannelSlowUplink,
+  onChannelUplinkOrder,
   onChannelPublishesBehind,
   onChannelLossyTicker,
   onChannelLossySends,
@@ -1116,6 +1117,22 @@ async function onChannelSlowUplink() {
     void ticks.send(tick++).catch(() => {})
   }, 100)
   return { upload: upload.client, ticks: ticks.client }
+}
+
+/** Two channels the page sends on. cleanupState: uplinkOrder = what arrived past the first channel's first 64 KiB. */
+async function onChannelUplinkOrder() {
+  const [bulk, small] = [new Channel<(msg: string) => void, never>(), new Channel<(msg: string) => void, never>()]
+  const arrived: string[] = []
+  const take = (what: string) => {
+    arrived.push(what)
+    cleanupState.uplinkOrder = JSON.stringify(arrived)
+  }
+  bulk.listenBinary((data) => {
+    if (data.byteLength === 300_000) take('bulk')
+  })
+  bulk.listen(take)
+  small.listen(take)
+  return { bulk: bulk.client, small: small.client }
 }
 
 /** A channel that answers. */

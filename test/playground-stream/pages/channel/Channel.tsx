@@ -65,6 +65,7 @@ import {
   onChannelManyListeners,
   onChannelLinkShare,
   onChannelSlowUplink,
+  onChannelUplinkOrder,
   onChannelAcrossFlip,
   onPublishAcrossFlip,
   onChannelOpenAnswer,
@@ -1568,6 +1569,15 @@ function ChannelDemo() {
     ticks.close()
   }, [])
 
+  const testUplinkOrder = useCallback(async () => {
+    const { bulk, small } = await openChannel(onChannelUplinkOrder)
+    // The page measures the link's rate from what it sends on it first.
+    await bulk.sendBinary(new Uint8Array(64 * 1024), { ack: true })
+    void bulk.sendBinary(new Uint8Array(300_000), { ack: false })
+    void bulk.send('tail')
+    void small.send('small')
+  }, [])
+
   // ── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -2102,6 +2112,14 @@ function ChannelDemo() {
             className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
           >
             Upload 2 MiB Beside Ticks
+          </button>
+          <button
+            id="channel-test-uplink-order"
+            type="button"
+            onClick={testUplinkOrder}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Send Small Beside a 300 kB Upload
           </button>
           <button
             id="channel-test-many-listeners"
