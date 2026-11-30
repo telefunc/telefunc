@@ -49,8 +49,7 @@ type ReconcileInFlight = {
   ixes: Map<number, boolean>
   /** The BDP probes it carries, by channel; its RECONCILED answers each one no BDP_PING_ACK answered. */
   probes: Map<number, number>
-  /** Per channel, the first seq its batch staged behind it, in its request or left waiting in the channel's line
-   *  (`SendQueue.drainCarried`): the RECONCILED replays only the frames before it. */
+  /** The first staged seq per channel, where replay stops and queued sends take over. */
   stagedFrom: Map<number, number>
   /** Its channels' ATTACH_RESULT frames from before its RECONCILED, applied with it: the server may build it first. */
   attachResults: Map<number, number | null>
@@ -208,8 +207,7 @@ class AttachExchange {
     }
   }
 
-  /** Sends a RECONCILE on an open wire, and behind it, on SSE, what its request carries (`SendQueue.drainCarried`), in
-   *  one handoff (`SendQueue.sendReplayed`). */
+  /** Sends a RECONCILE on an open wire; on SSE, hands it and the frames staged behind it to the queue in order. */
   sendReconcileBatch(): void {
     const reconcileFrame = this.stageReconcile()
     if (!this.owner.transport.carriesReconcileInOpen) return this.owner.transport.sendFrame(reconcileFrame)
@@ -324,7 +322,7 @@ class AttachExchange {
     const replays: Replayed[] = []
     const channelsToOpen: MuxChannel[] = []
     for (const [record, lastSeq] of attached) {
-      // The replay stops before the first seq staged behind the RECONCILE, though the wire may not carry it yet.
+      // The replay stops before the first staged seq, which the queue sends.
       const stagedSeq = stagedFrom.get(record.ix) ?? Infinity
       for (const replayed of this.attachRecord(record, lastSeq, stagedSeq - 1)) replays.push(replayed)
       if (record.state.tag !== 'closed') channelsToOpen.push(record.channel)

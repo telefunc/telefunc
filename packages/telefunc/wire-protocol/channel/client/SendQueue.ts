@@ -221,8 +221,8 @@ class SendQueue {
 
   /** Sends waiting frames while the transport takes them, a frame of each channel in turn, each channel's in order. A
    *  channel whose next frame the transport doesn't take, or that can't send yet (`canSendQueued`), is passed over for
-   *  the rest of the call, as what it leaves only shrinks; the next call starts with the channels passed over, in the
-   *  order they were. It stops once a frame it handed ended the wire (`onWireDisconnected`). */
+   *  the rest of the call; the next call starts with the channels passed over, in the order they were. It stops once a
+   *  frame it handed ended the wire (`onWireDisconnected`). */
   private sendWaiting(): void {
     const { turns, wiresLost } = this
     const { transport } = this.owner
@@ -299,11 +299,8 @@ class SendQueue {
     this.sendReplayed(this.drain(this.isSendable))
   }
 
-  /** Takes out, for the request that carries a RECONCILE, what channels not waiting for ATTACH_RESULT hold (see
-   *  `drain`), a channel the server awaits left out, as its replay waits for its ATTACH_RESULT. Records in `stagedFrom`
-   *  the first seq of each channel's frames, before the transport takes any: from it on, a channel's frames go from
-   *  this queue, carried in the request or left waiting in the channel's line, and its RECONCILED's replay stops
-   *  before it. */
+  /** Drains what channels not waiting for ATTACH_RESULT hold (`drain`), recording each channel's first staged seq in
+   *  `stagedFrom` before the transport admits any. */
   drainCarried(stagedFrom: Map<number, number>): ReleasedFrame[] {
     const frames = this.drain(this.isSendable)
     for (const entry of frames) {

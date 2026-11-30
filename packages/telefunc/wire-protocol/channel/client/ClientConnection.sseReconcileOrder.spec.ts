@@ -3,36 +3,22 @@
 // test says.
 import { afterEach, beforeEach, expect, onTestFinished, test } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { setTimeout } from 'node:timers/promises'
 import { ClientChannel } from './ClientChannel.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
-import { decodeU32, parseSseRequestMetadata, U32_SIZE } from '../../wire/envelope.js'
+import { parseSseRequestMetadata } from '../../wire/envelope.js'
+import { FrameReader } from '../../wire/FrameReader.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Waits until `done`, failing after `ms` with what didn't come. */
 async function within(ms: number, what: string, done: () => boolean) {
   const until = performance.now() + ms
   while (!done()) {
     if (performance.now() > until) throw new Error(`No ${what} within ${ms} ms`)
-    await delay(20)
+    await setTimeout(20)
   }
-}
-
-/** The request's body as its frames: the metadata first. */
-async function framesOf(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>[]> {
-  const chunks: Uint8Array[] = []
-  for await (const chunk of req) chunks.push(chunk)
-  const buf = new Uint8Array(Buffer.concat(chunks))
-  const frames: Uint8Array<ArrayBuffer>[] = []
-  for (let off = 0; off + U32_SIZE <= buf.length; ) {
-    const len = decodeU32(buf.slice(off, off + U32_SIZE))
-    frames.push(buf.slice(off + U32_SIZE, off + U32_SIZE + len))
-    off += U32_SIZE + len
-  }
-  return frames
 }
 
 type Decoded = ReturnType<typeof decode>
@@ -80,9 +66,11 @@ function record(frames: Decoded[]) {
 }
 async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.headers['transfer-encoding'] === 'chunked') return void res.end()
-  const raw = await framesOf(req)
-  const { kind } = parseSseRequestMetadata(JSON.parse(new TextDecoder().decode(raw[0])))
-  const frames = raw.slice(1).map((frame) => decode(frame))
+  const reader = new FrameReader(req)
+  const metadata = await reader.readFrame(WIRE_MAX_RAW_FRAME_BYTES)
+  const { kind } = parseSseRequestMetadata(JSON.parse(new TextDecoder().decode(metadata!)))
+  const frames: Decoded[] = []
+  for (let frame; (frame = await reader.readFrame(WIRE_MAX_RAW_FRAME_BYTES)) !== null; ) frames.push(decode(frame))
   if (kind === 'batch' && refusesData && frames.some(({ tag }) => tag === TAG.TEXT)) {
     refusesData = false
     res.writeHead(503)
@@ -183,14 +171,15 @@ test(
     void b.send(message(128))
     await within(3000, 'open', () => stream !== null)
     reconciled([0])
-    await delay(200)
+    await setTimeout(200)
     void a.send(message(128))
     await within(5000, "A's second frame", () => seqsOf(0).length >= 2)
-    await delay(500)
+    await setTimeout(500)
     const beforeAttach = seqsOf(1)
     push(encode.attachResult(1, 0))
     await within(5000, "B's frame after its ATTACH_RESULT", () => seqsOf(1).length >= 1)
     expect({ beforeAttach, after: seqsOf(1) }).toEqual({ beforeAttach: [], after: [1] })
+    expect(seqsOf(0)).toEqual([1, 2])
   },
 )
 
@@ -234,7 +223,7 @@ test(
     reconciled([0, 1, 2])
     const abortsOf = () => arrived.filter(({ tag }) => tag === TAG.ABORT).length
     await within(5000, "B's and C's ABORT", () => abortsOf() >= 2)
-    await delay(200)
+    await setTimeout(200)
     const atServer = (ix: number) => arrived.filter(({ index }) => index === ix).map(({ tag, seq }) => ({ tag, seq }))
     expect({ b: atServer(1), c: atServer(2) }).toEqual({
       b: [{ tag: TAG.ABORT, seq: 1 }],
@@ -266,7 +255,7 @@ test(
     const a = open()
     await within(3000, 'open', () => stream !== null)
     reconciled([0])
-    await delay(100)
+    await setTimeout(100)
     refusesData = true
     void a.send(message(64))
     await within(5000, 'the second SSE stream', () => streams >= 2)
@@ -288,15 +277,15 @@ test(
     open()
     await within(3000, 'open', () => stream !== null)
     reconciled([0])
-    await delay(100)
+    await setTimeout(100)
     const b = open()
     void b.send(message(70 * 1024))
     void b.send(message(128))
     await within(5000, "B's RECONCILE", () => reconciles.length >= 2)
-    await delay(500)
+    await setTimeout(500)
     const beforeReconciled = seqsOf(1)
     reconciled([0])
-    await delay(500)
+    await setTimeout(500)
     const beforeAttach = seqsOf(1)
     // The server has B's first frame, carried with its RECONCILE.
     push(encode.attachResult(1, 1))
