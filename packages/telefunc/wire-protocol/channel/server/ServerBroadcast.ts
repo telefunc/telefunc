@@ -376,8 +376,10 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (!ServerBroadcast.isServerBroadcast(holder) || !holder.lossy || holder.key !== this.key) return
     if (holder.owner !== this.owner) return
     const subscribed = wantsBody(holder.pageWant, body)
-    if (holder.takesPublish(subscribed)) holder.lossyPublishes?.letWaitingGo()
-    else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
+    if (holder.takesPublish(subscribed)) {
+      holder.lossyPublishes?.letWaitingGo()
+      holder.dropUnhanded()
+    } else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
   }
 
   /** Drops all but the newest publish waiting for the wire. */
