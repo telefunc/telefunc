@@ -135,7 +135,11 @@ class SseServerTransport {
     if (existing) this.mux.endFault(existing, { scope: 'loss' })
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
-    const events = new EventStream({ useNodeStream, onCancel: () => this.onWireGone(wire, 'transient') })
+    const events = new EventStream({
+      useNodeStream,
+      flushThrottleMs: this.mux.sseFlushThrottle,
+      onCancel: () => this.onWireGone(wire, 'transient'),
+    })
 
     const { promise: ready, resolve: resolveReady } = createDeferred()
     const wire: SseWire = {

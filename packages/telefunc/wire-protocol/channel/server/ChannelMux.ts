@@ -216,6 +216,11 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.options.pingInterval
   }
 
+  /** How long an SSE page gathers frames into one POST. */
+  get sseFlushThrottle(): number {
+    return this.options.sseFlushThrottle
+  }
+
   // ── Channel registry ──────────────────────────────────────────
 
   /** Makes a channel available for the client to attach. */

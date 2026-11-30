@@ -4,7 +4,7 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
-import { SSE_FLUSH_THROTTLE_MS, WIRE_GATHER_BYTES } from '../../constants.js'
+import { WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
 import { encode, ms32, stampReceiptSent } from '../../wire/frame.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
@@ -28,6 +28,8 @@ const EVENT_FRAMING_BYTES = 8
 
 type EventStreamOptions = {
   useNodeStream: boolean
+  /** How long its page gathers frames into one POST (`sseFlushThrottle`). */
+  flushThrottleMs: number
   onCancel: () => void
 }
 
@@ -39,6 +41,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
   readonly stream: PushSink
   /** Paces the wire's lossy sends to what its page takes. */
   readonly carrier: LossyCarrier = new LossyCarrier(this)
+  private readonly flushThrottleMs: number
   private waiting = new ChannelFrames()
   /** The frames that go at once, waiting for the event going to the stream to end. */
   private passing = new ChannelFrames()
@@ -59,7 +62,8 @@ class EventStream implements BufferedWireQueue, LossyPath {
    *  stream holds once its page had the time to take it. Null once it let go. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
 
-  constructor({ useNodeStream, onCancel }: EventStreamOptions) {
+  constructor({ useNodeStream, flushThrottleMs, onCancel }: EventStreamOptions) {
+    this.flushThrottleMs = flushThrottleMs
     // Node yields to the other sockets before encoding queued events. A Web stream may ask from inside `enqueue`.
     const schedule = useNodeStream ? setImmediate : queueMicrotask
     const onTake = () => schedule(() => this.handWaiting())
@@ -110,7 +114,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
   /** `LossyPath`: the page batches its receipts into POSTs, one in flight at a time, so the next leaves once the
    *  batch throttle ends and the POST before it came back. */
   ackGapMs(baseRtt: number): number {
-    return Math.max(SSE_FLUSH_THROTTLE_MS, baseRtt)
+    return Math.max(this.flushThrottleMs, baseRtt)
   }
 
   /** `LossyPath` */
