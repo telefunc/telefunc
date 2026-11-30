@@ -305,19 +305,28 @@ class SendQueue {
   }
 
   /** Takes out, for the request that carries a RECONCILE, what channels not waiting for ATTACH_RESULT hold (see
-   *  `drain`): of the sequenced frames, those the transport takes in that request, unless frames of their channel wait
-   *  already; the others wait in their channel's line, to go behind it on the same wire. Records in `carriedFrom` the
-   *  first seq each channel's frames carry or leave waiting. */
+   *  `drain`), a channel the server awaits left out, as its replay waits for its ATTACH_RESULT. Records in `carriedFrom`
+   *  the first seq of each channel's frames: what goes before it, the RECONCILED's replay leaves to them. */
+  drainCarried(carriedFrom: Map<number, number>): ReleasedFrame[] {
+    const frames = this.drain(this.isSendable)
+    for (const { held } of frames) {
+      if (held?.seq !== undefined && !carriedFrom.has(held.channelIx)) carriedFrom.set(held.channelIx, held.seq)
+    }
+    return frames
+  }
+
+  /** What an SSE wire's opening request carries behind its RECONCILE, which isn't handed one by one (`drainCarried`): of
+   *  the sequenced frames, those the transport takes in that request, unless frames of their channel wait already; the
+   *  others wait in their channel's line, to go behind it on the same wire. */
   drainForReconcile(carriedFrom: Map<number, number>): OutboundFrame[] {
     const { transport } = this.owner
     const carried: OutboundFrame[] = []
     let ahead = 0
-    for (const { kind, frame, receivedAt, held } of this.drain(this.isSendable)) {
+    for (const { kind, frame, receivedAt, held } of this.drainCarried(carriedFrom)) {
       // `drain` gives every sequenced frame a `held` with its seq.
       if (held?.seq !== undefined) {
         const record = this.channels.get(held.channelIx)
         assert(record !== undefined)
-        if (!carriedFrom.has(record.ix)) carriedFrom.set(record.ix, held.seq)
         if (isWaiting(record) || !transport.takes(record.ix, frame.byteLength, ahead)) {
           this.waitForHeadroom(record, held)
           continue

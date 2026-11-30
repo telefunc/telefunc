@@ -349,7 +349,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  join's end. */
   onReconcileDue(): void {
     if (!this.exchange.reconcileOwed || this.reconcileHeld || this.exchange.reconciling) return
-    this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
+    this.exchange.sendReconcileBatch()
   }
 
   /** Wire indexes are u16 and never reused, so once they run out a new channel needs a fresh connection. */
@@ -417,7 +417,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.underWay !== null) this.underWay.openStartedAt = startedAt
     this.enterOpen()
     if (!this.transport.carriesReconcileInOpen) {
-      this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
+      this.exchange.sendReconcileBatch()
       this.liveness.beatFromReconcile(transport, this.exchange.sessionId)
       return
     }
@@ -723,7 +723,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.liveness.install(this.transport, ctrl.pingInterval)
     const { wire } = this
     this.sendQueue.sendReplayed(outcome.frames)
-    if (outcome.followsUp && this.wire === wire) this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
+    if (outcome.followsUp && this.wire === wire) this.exchange.sendReconcileBatch()
     // A wire lost while these go leaves the rest to the next wire's RECONCILED.
     if (this.wire !== wire) return
     this.exchange.batchHanded()

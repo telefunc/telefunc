@@ -19,7 +19,7 @@ import { randomUuid } from '../../../utils/randomUuid.js'
 
 type ReconcileOutcome = {
   frames: ReleasedFrame[]
-  /** A RECONCILE for the channels registered after the one answered goes once `frames` did (`stageReconcileBatch`), so
+  /** A RECONCILE for the channels registered after the one answered goes once `frames` did (`sendReconcileBatch`), so
    *  that what it carries goes behind what they leave waiting. */
   followsUp: boolean
   channelsToOpen: MuxChannel[]
@@ -196,23 +196,23 @@ class AttachExchange {
     this.exitReconciling()
   }
 
-  stageReconcileBatch(): ReconcileBatch {
-    const reconcileFrame = this.stageReconcile()
-    return { reconcileFrame, movedBufferedFrames: this.drainBufferedFramesForReconcile() }
-  }
-
-  /** The batch an SSE wire's opening request carries. */
+  /** The batch an SSE wire's opening request carries (`SendQueue.drainForReconcile`). */
   stageInitialReconcileBatch(): ReconcileBatch {
     const reconcileFrame = this.stageReconcile()
     // After a wire that may have lost frames, the replay goes first: a newer frame ahead gets an older one dropped.
     const replayFirst = this.session !== null || this.sentBefore()
-    return { reconcileFrame, movedBufferedFrames: replayFirst ? [] : this.drainBufferedFramesForReconcile() }
+    return {
+      reconcileFrame,
+      movedBufferedFrames: replayFirst ? [] : this.sendQueue.drainForReconcile(this.carriedFrom),
+    }
   }
 
-  sendReconcileBatch(reconcileBatch: ReconcileBatch): void {
-    const { transport } = this.owner
-    transport.sendFrame(reconcileBatch.reconcileFrame)
-    for (const frame of reconcileBatch.movedBufferedFrames) transport.sendFrame(frame)
+  /** Sends a RECONCILE on an open wire, and behind it, on SSE, what its request carries (`SendQueue.drainCarried`), in
+   *  one handoff (`SendQueue.sendReplayed`). */
+  sendReconcileBatch(): void {
+    const reconcileFrame = this.stageReconcile()
+    if (!this.owner.transport.carriesReconcileInOpen) return this.owner.transport.sendFrame(reconcileFrame)
+    this.sendQueue.sendReplayed([reconcileFrame, ...this.sendQueue.drainCarried(this.carriedFrom)])
   }
 
   /** The old wire's last frame; a channel no RECONCILE named yet is left out, to reconcile after the handoff. */
@@ -542,12 +542,11 @@ class AttachExchange {
     return this.buildReconcileFrame()
   }
 
-  private drainBufferedFramesForReconcile(): OutboundFrame[] {
-    if (!this.owner.transport.carriesReconcileInOpen) return []
-    // A channel the server awaits is left out: its replay waits for its ATTACH_RESULT.
+  /** Where the RECONCILE out records the first seq of each channel's frames its request carries. */
+  private get carriedFrom(): Map<number, number> {
     const inFlight = this.reconciledWait?.inFlight
     assert(inFlight)
-    return this.sendQueue.drainForReconcile(inFlight.carriedFrom)
+    return inFlight.carriedFrom
   }
 
   /** Whether a replay holds a frame the page sent. */

@@ -308,3 +308,24 @@ test(
     })
   },
 )
+
+// B registers on A's live wire and aborts at once, so A's next frame waits behind B's ABORT for B's RECONCILE, whose
+// POST the page's `fetch` sends at once; the app sends on A from inside that `fetch`.
+test(
+  "a send made from inside the page's fetch goes behind the frames a registration's RECONCILE carries",
+  { timeout: 20_000 },
+  async () => {
+    const inFetch = wrapFetch()
+    const a = open()
+    await within(3000, 'open', () => stream !== null)
+    reconciled([0])
+    void a.send(message(64))
+    await within(5000, "A's first frame", () => seqsOf(0).length >= 1)
+    const b = open()
+    b.abort('ended')
+    void a.send(message(64))
+    inFetch.run = () => void a.send(message(64))
+    await within(5000, "A's three frames", () => seqsOf(0).length >= 3)
+    expect(seqsOf(0)).toEqual([1, 2, 3])
+  },
+)
