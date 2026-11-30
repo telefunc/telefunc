@@ -849,6 +849,6 @@ function idleCarrier(): LossyCarrier {
     ask() {},
     grantRoom: () => Infinity,
     roomWanted() {},
-    idlesBetweenBatches: false,
+    idlesBetweenBatches: () => false,
   })
 }

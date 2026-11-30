@@ -141,8 +141,10 @@ class EventStream implements BufferedWireQueue, LossyPath {
     this.waitingBytes += ask.byteLength
   }
 
-  /** `LossyPath` */
-  readonly idlesBetweenBatches = false
+  /** `LossyPath`: a window that drained before the page's batched receipt leaves the stream idle until it comes. */
+  idlesBetweenBatches(drained: boolean): boolean {
+    return drained
+  }
 
   /** `LossyPath`: a value joins the stream as it is granted. */
   grantRoom(): number {

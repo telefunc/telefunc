@@ -96,7 +96,9 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath 
   }
 
   /** `LossyPath` */
-  readonly idlesBetweenBatches = false
+  idlesBetweenBatches(): boolean {
+    return false
+  }
 
   /** `LossyPath`: a value goes to the socket as it is granted. */
   grantRoom(): number {

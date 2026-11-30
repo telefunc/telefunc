@@ -307,7 +307,7 @@ class SseTransport implements UpgradeSource, LossyPath {
   }
 
   /** `LossyPath`: in batches, its last POST came back within the throttle. */
-  get idlesBetweenBatches(): boolean {
+  idlesBetweenBatches(): boolean {
     return this.streamRequest.tag !== 'active' && this.lastPostMs < this.flushThrottleMs
   }
 

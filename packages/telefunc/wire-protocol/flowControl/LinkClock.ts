@@ -5,6 +5,7 @@ import {
   LOSSY_QUIET_BYTES,
   LOSSY_RTT_WINDOW_MS,
   LOSSY_STALL_UNMEASURED_MS,
+  LOSSY_STARTUP_GAIN,
   LOSSY_WINDOW_GAIN,
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../constants.js'
@@ -14,8 +15,8 @@ import { Fifo } from '../../utils/Fifo.js'
 
 /** How many values a u32 on the wire tells apart: receipts carry the low 32 bits of bytes and of ms. */
 const SPAN = 2 ** 32
-/** The least time a rate stays valid; it also lasts `RATE_ROUNDS` round trips, so a link that slowed takes effect
- *  within them. */
+/** The least time a rate stays valid; it also lasts `RATE_ROUNDS` rounds of a round trip and a receipt's batching, so a
+ *  link that slowed takes effect within them. */
 const RATE_VALID_MS = 1000
 const RATE_ROUNDS = 6
 
@@ -33,6 +34,7 @@ type Dated = { value: number; at: number }
  *  and each is taken as the value nearest to where the receiver's clock should be now, on an epoch set by the first
  *  receipt. Only differences of times on one clock, or a forward and a return time whose offsets cancel, are used. */
 class LinkClock {
+  private readonly ackGapMs: (baseRtt: number) => number
   /** Every byte the receiver confirmed taking. */
   frontier = 0
   /** The least round trip of a probe within `LOSSY_RTT_WINDOW_MS`, 0 before one; when it was measured. */
@@ -50,11 +52,24 @@ class LinkClock {
   /** Bytes up to here were committed while the sender had nothing to send: a span that starts at or before it measures
    *  the producer, not the link. */
   busyFrom = 0
+  /** Its link idles between batches, of its path's frames or of what the window lets go before a receipt: the rate
+   *  measures the batching, not the link. */
+  idling = false
   /** The newest queueing delay: a covered ask's round trip past `baseRtt`. */
   private q = 0
   /** How long, on the receiver's clock, its receipts have shown a queue since the last that showed none. */
   private queuedFor = 0
   private queuedSince: number | null = null
+
+  /** `ackGapMs` gives the longest from one receipt leaving its receiver to the next, given the least round trip. */
+  constructor(ackGapMs: (baseRtt: number) => number) {
+    this.ackGapMs = ackGapMs
+  }
+
+  /** The longest from one receipt leaving its receiver to the next. */
+  get ackGap(): number {
+    return this.ackGapMs(this.baseRtt)
+  }
 
   /** The least round trip of a probe, 0 before one. */
   get baseRtt(): number {
@@ -74,7 +89,7 @@ class LinkClock {
   }
 
   private rateValidMs(): number {
-    return Math.max(RATE_VALID_MS, RATE_ROUNDS * this.baseRtt)
+    return Math.max(RATE_VALID_MS, RATE_ROUNDS * (this.baseRtt + this.ackGap))
   }
 
   /** Whether the window leaves the link room: the newest round trip shows almost no queue. */
@@ -82,9 +97,9 @@ class LinkClock {
     return this.q < this.leastQueue()
   }
 
-  /** Whether receipts showed a queue for longer than a page that keeps up waits. */
+  /** Whether receipts showed a queue for longer than a page that keeps up waits, on a link that doesn't idle. */
   get overloaded(): boolean {
-    return this.queuedFor >= this.baseRtt + LOSSY_CONFIRM_SLACK_MS
+    return !this.idling && this.queuedFor >= this.baseRtt + LOSSY_CONFIRM_SLACK_MS
   }
 
   /** Whether an ask is outstanding. */
@@ -98,20 +113,28 @@ class LinkClock {
   }
 
   /** When the receiver counts as stalled, given the oldest outstanding ask: `Infinity` with none. */
-  stallAt(ackGap: number): number {
+  stallAt(): number {
     const oldest = this.asks.peek()
     if (oldest === undefined) return Number.POSITIVE_INFINITY
     const baseRtt = this.baseRtt
-    return oldest.handedAt + (baseRtt === 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + ackGap + LOSSY_CONFIRM_SLACK_MS)
+    return (
+      oldest.handedAt + (baseRtt === 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + this.ackGap + LOSSY_CONFIRM_SLACK_MS)
+    )
   }
 
   /** The most bytes past the frontier the sender may hold handed or reserved: the bandwidth-delay product with its
    *  gain, or before a rate and a round trip, the least any sender sends ahead. */
-  cap(now: number, ackGap: number): number {
+  cap(now: number): number {
     const rate = this.paceRate(now)
     const baseRtt = this.baseRtt
     if (rate === 0 || baseRtt === 0) return WIRE_SEND_AHEAD_MIN_BYTES
-    return rate * (LOSSY_WINDOW_GAIN * baseRtt + (this.probing ? LOSSY_WINDOW_GAIN : 1) * ackGap)
+    return rate * (LOSSY_WINDOW_GAIN * baseRtt + this.batchGain() * this.ackGap)
+  }
+
+  /** The gain on a receipt's batching: the most while the link idles between batches, some while it shows room. */
+  private batchGain(): number {
+    if (this.idling) return LOSSY_STARTUP_GAIN
+    return this.probing ? LOSSY_WINDOW_GAIN : 1
   }
 
   /** An ask went to the socket at `handedAt`, `end` bytes handed with it. */
@@ -123,6 +146,7 @@ class LinkClock {
   restart(frontier: number, committed: number): void {
     this.frontier = frontier
     this.busyFrom = committed
+    this.idling = false
     this.epoch = this.spanFrom = this.queuedSince = null
     this.q = this.queuedFor = 0
     this.rtts.clear()

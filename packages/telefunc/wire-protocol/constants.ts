@@ -223,6 +223,9 @@ export const WIRE_QUEUE_DELAY_MS = 300
 export const LOSSY_CONFIRM_SLACK_MS = 300
 /** How much a lossy carrier's window exceeds its measured bandwidth-delay product: the room that lets its rate grow. */
 export const LOSSY_WINDOW_GAIN = 1.25
+/** How much a lossy carrier's window exceeds what a round delivered while its link idles between batches: its rate
+ *  then measures the batching, not the link, so the window doubles by each. */
+export const LOSSY_STARTUP_GAIN = 2
 /** How long a lossy carrier's least round trip and least return time stay valid. */
 export const LOSSY_RTT_WINDOW_MS = 10_000
 /** What may be in flight while a lossy link counts as quiet: control frames, well under a TCP segment and 10 ms at

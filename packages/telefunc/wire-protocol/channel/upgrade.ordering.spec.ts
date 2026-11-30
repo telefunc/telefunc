@@ -34,7 +34,7 @@ function createHarness() {
           ask() {},
           grantRoom: () => Infinity,
           roomWanted() {},
-          idlesBetweenBatches: false,
+          idlesBetweenBatches: () => false,
         }),
         waitsIn: () => false,
         whenTaken() {},
