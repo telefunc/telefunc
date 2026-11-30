@@ -8,6 +8,7 @@ import {
   LOSSY_STALL_UNMEASURED_MS,
   LOSSY_STARTUP_GAIN,
   LOSSY_WINDOW_GAIN,
+  WIRE_PROBE_CLOCK_MS,
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../constants.js'
 import type { Receipt } from '../wire/frame.js'
@@ -132,9 +133,7 @@ class LinkClock {
     const oldest = this.asks.peek()
     if (oldest === undefined) return Number.POSITIVE_INFINITY
     const baseRtt = this.baseRtt
-    return (
-      oldest.handedAt + (baseRtt === 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + this.ackGap + LOSSY_CONFIRM_SLACK_MS)
-    )
+    return oldest.handedAt + (baseRtt <= 0 ? LOSSY_STALL_UNMEASURED_MS : baseRtt + this.ackGap + LOSSY_CONFIRM_SLACK_MS)
   }
 
   /** The most bytes past the frontier the sender may hold handed or reserved: the bandwidth-delay product with its
@@ -142,7 +141,7 @@ class LinkClock {
   cap(now: number): number {
     const rate = this.paceRate(now)
     const baseRtt = this.baseRtt
-    if (rate === 0 || baseRtt === 0) return WIRE_SEND_AHEAD_MIN_BYTES
+    if (rate === 0 || baseRtt <= 0) return WIRE_SEND_AHEAD_MIN_BYTES
     return rate * (this.windowGain(now) * baseRtt + this.batchGain() * this.ackGap)
   }
 
@@ -188,7 +187,7 @@ class LinkClock {
   receipt(receipt: Receipt, transmitted: number, now: number): boolean {
     // The largest count of bytes up to `transmitted` whose low 32 bits are `took`.
     const took = transmitted - mod(transmitted - receipt.took)
-    if (took < transmitted - SEQ_SPAN / 2) return false
+    if (took < 0 || took < transmitted - SEQ_SPAN / 2) return false
     if (took < this.confirmed) return true
     this.confirmed = took
     let covered: Ask | undefined
@@ -212,7 +211,8 @@ class LinkClock {
     // This receipt's own return time is in it.
     const least = this.backs.peek()
     assert(least !== undefined)
-    const rtt = askAt - ask.handedAt + least.value
+    // The receiver's times are whole milliseconds: a round trip shorter than one may read as none or less.
+    const rtt = Math.max(WIRE_PROBE_CLOCK_MS, askAt - ask.handedAt + least.value)
     pushLeast(this.rtts, { value: rtt, at: now }, now - LOSSY_RTT_WINDOW_MS)
     this.q = Math.max(0, rtt - this.baseRtt)
     if (this.q < this.leastQueue()) {
@@ -225,9 +225,10 @@ class LinkClock {
     this.queuedSince = tookAt
   }
 
-  /** Half the queue the window's gain leaves standing: a round trip with less shows room. */
+  /** Half the queue the window's gain leaves standing, and at least what the receiver's whole milliseconds blur: a
+   *  round trip with less shows room. */
   private leastQueue(): number {
-    return ((LOSSY_WINDOW_GAIN - 1) / 2) * this.baseRtt
+    return Math.max(2 * WIRE_PROBE_CLOCK_MS, ((LOSSY_WINDOW_GAIN - 1) / 2) * this.baseRtt)
   }
 
   /** A rate over at least `DRAIN_SPAN_MS` of the receiver's clock, from a span that starts after the newest idle and
