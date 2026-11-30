@@ -101,8 +101,13 @@ type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: E
 type LossySend = { data: EntryData; held: number }
 /** A lossy send, and what it holds. */
 type LossyBehind = { tag: typeof TAG.TEXT | typeof TAG.BINARY; data: EntryData; bytes: number; held: number }
-/** A send that waits for room, with the lossy send behind it, and how its promise settles if the channel ends first. */
-type WaitingSend = { wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
+/** Whether a reliable send is admitted now. At most one reliable send waits for memory: while it waits, later reliable
+ *  sends are refused and the newest lossy send waits behind it in its `wait`. `reject` settles its promise if the
+ *  channel ends first. */
+type SendAdmission =
+  | { tag: 'available' }
+  | { tag: 'waiting-for-memory'; wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
+const SEND_AVAILABLE = { tag: 'available' } as const
 
 type ChannelOptions = { ack?: boolean; id?: string }
 
@@ -127,8 +132,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return hasProp(value, SERVER_CHANNEL_BRAND)
   }
 
-  /** @internal Open; closing once it takes no more sends (`close`, `abort` or the page's CLOSE began it); ended.
-   *  `ChannelLifecycle` owns it. */
+  /** @internal The application's phase: open; closing once it takes no more sends (`close`, `abort` or the page's CLOSE
+   *  began it); ended once its outcome is settled. `ChannelLifecycle` owns it. An ended channel can still be retained
+   *  on the wire, its replay kept for a page that lacks its end, until `_release` releases it. */
   get _phase(): 'open' | 'closing' | 'ended' {
     if (this.lifecycle.ended) return 'ended'
     return this.lifecycle.stopped ? 'closing' : 'open'
@@ -172,9 +178,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private endLost = false
   /** Its lossy sends while its page is attached, from the first one on. */
   private lossySends: LossyDelivery<LossySend> | null = null
-  /** Its send that waits for room on the ledger, how its promise settles if the channel ends first, and the newest lossy
-   *  send made since, which goes right after it. */
-  private roomWait: WaitingSend | null = null
+  /** Decides every send: `send`, `sendBinary`, a lossy send and `_finalize` all read it first. */
+  private sendAdmission: SendAdmission = SEND_AVAILABLE
 
   // ── Wire state — channel-owned, kept across the page's attaches ────
   /** @internal Buffer of outgoing wire frames, used to replay missed frames on reconnect. Allocated in
@@ -269,7 +274,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const serialized = stringifyValue(data, 'send')
     const needsAck = opts?.ack ?? this.ack
     // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
-    if (this.roomWait === null && this._memory.fits(channelMemory.heldSendBytes(serialized.length * 3)))
+    if (this.sendAdmission.tag === 'available' && this._memory.fits(channelMemory.heldSendBytes(serialized.length * 3)))
       return this.sendText(serialized, needsAck)
     return this.admitted(channelMemory.heldSendBytes(utf8ByteLength(serialized)), () =>
       this.sendText(serialized, needsAck),
@@ -321,7 +326,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
     const needsAck = opts?.ack === true
     const held = channelMemory.heldSendBytes(data.byteLength)
-    if (this.roomWait === null && this._memory.fits(held)) return this.sendBytes(data, needsAck)
+    if (this.sendAdmission.tag === 'available' && this._memory.fits(held)) return this.sendBytes(data, needsAck)
     // The caller may write into its bytes once `sendBinary` returned, so a send that waits keeps a copy.
     const keepCopy = () => (data = new Uint8Array(data))
     return this.admitted(held, () => this.sendBytes(data, needsAck), keepCopy)
@@ -350,7 +355,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** A lossy send replaces queued sends only after the ledger admits its additional bytes. */
   private sendLossy(tag: typeof TAG.TEXT | typeof TAG.BINARY, data: EntryData, bytes: number): void | Promise<void> {
     const held = channelMemory.heldSendBytes(bytes)
-    if (this.roomWait !== null) return this.sendLossyBehind(this.roomWait, { tag, data, bytes, held })
+    const admission = this.sendAdmission
+    if (admission.tag === 'waiting-for-memory') return this.sendLossyBehind(admission, { tag, data, bytes, held })
     const added = held - this.replaceableHeld()
     if (added > 0 && !this._memory.admit(added)) return Promise.reject<void>(this.refuseSend(added))
     return this.makeLossy({ tag, data, bytes, held })
@@ -364,7 +370,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
-  private sendLossyBehind({ wait }: WaitingSend, lossy: LossyBehind): void | Promise<void> {
+  private sendLossyBehind({ wait }: { wait: RoomWait<LossyBehind> }, lossy: LossyBehind): void | Promise<void> {
     // The two go together, so a lossy one they can't both fit in its channel is refused, leaving the other its turn.
     if (wait.bytes + lossy.held > channelMemory.holdsAtMost())
       return Promise.reject<void>(this.refuseSend(lossy.held, false))
@@ -454,33 +460,33 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  go through. Before its telefunction returns it, a send waits out of line, which it joins then. The returned promise
    *  settles once, with `go`'s outcome, or with the channel's end. */
   private admitted(held: number, go: () => void | Promise<unknown>, keep?: () => void): void | Promise<unknown> {
-    if (this.roomWait !== null) return Promise.reject<void>(this.refuseSend(held))
+    if (this.sendAdmission.tag !== 'available') return Promise.reject<void>(this.refuseSend(held))
     const verdict = this._memory.admitSend(held)
     if (verdict === 'now') return go()
     if (verdict === 'refused') return Promise.reject<void>(this.refuseSend(held))
     keep?.()
     return new Promise<unknown>((resolve, reject) => {
       const made = () => {
-        this.roomWait = null
+        this.sendAdmission = SEND_AVAILABLE
         void settleMade(go(), resolve, reject)
         const lossy = wait.takeBehind()
         if (lossy !== null) void this.makeLossy(lossy)
       }
       const wait = this._memory.waitForRoom<LossyBehind>(held, made, this.didRegister)
-      this.roomWait = { wait, reject }
+      this.sendAdmission = { tag: 'waiting-for-memory', wait, reject }
     })
   }
 
   /** Sends any reserved data before the channel's final frame. An abort may drop the lossy send behind it. */
   private sendWaitingNow({ dropLossy }: { dropLossy: boolean }): void {
-    const wait = this.roomWait?.wait
-    if (wait === undefined) return
-    if (dropLossy) wait.takeBehind()
-    wait.goNow()
+    const admission = this.sendAdmission
+    if (admission.tag !== 'waiting-for-memory') return
+    if (dropLossy) admission.wait.takeBehind()
+    admission.wait.goNow()
   }
 
   /** A send that would hold `bytes` wasn't admitted. */
-  private refuseSend(bytes: number, othersWait = this.roomWait !== null): ChannelOverflowError {
+  private refuseSend(bytes: number, othersWait = this.sendAdmission.tag !== 'available'): ChannelOverflowError {
     if (!this.refusalWarned) {
       this.refusalWarned = true
       let limit: string
@@ -607,9 +613,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       (held) => this.refuseSend(held),
     )
     // Its send waiting for room joins the line behind them, or is refused where `maxMemory` has no room for it.
-    const waiting = this.roomWait
-    if (waiting !== null && !waiting.wait.joinLine()) {
-      this.roomWait = null
+    const waiting = this.sendAdmission
+    if (waiting.tag === 'waiting-for-memory' && !waiting.wait.joinLine()) {
+      this.sendAdmission = SEND_AVAILABLE
       waiting.reject(this.refuseSend(waiting.wait.bytes))
     }
     if (this._phase === 'ended') return // the mux lets an ended channel go
@@ -1175,7 +1181,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lifecycle.endWith(err)
   }
 
-  /** @internal */
+  /** @internal The application ended. The channel is released now, or retained for a page that lacks its end. */
   _finalize(err: Error | undefined): void {
     const pageGone = this.endsPageGone
     // What of it still waits for the wire of a page that is gone, its sends too, would reach no one.
@@ -1192,7 +1198,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
-    this.endRoomWait(err)
+    this.endSendWait(err)
     // Building an error captures a stack trace, so one is built only while an ack is awaited or a frame is buffered.
     if (this.pendingAcks.size > 0 || this.offlineBuffer.size > 0) {
       const ackErr = err ?? new ChannelClosedError()
@@ -1207,10 +1213,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** Rejects a send still waiting for memory when the channel ends. */
-  private endRoomWait(err: Error | undefined): void {
-    const waiting = this.roomWait
-    if (waiting === null) return
-    this.roomWait = null
+  private endSendWait(err: Error | undefined): void {
+    const waiting = this.sendAdmission
+    if (waiting.tag !== 'waiting-for-memory') return
+    this.sendAdmission = SEND_AVAILABLE
     waiting.wait.cancel()
     waiting.reject(this.lifecycle.waitingSendOutcome ?? err ?? this.endError())
   }
@@ -1233,7 +1239,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.nothingPending() && this._replayBuffer.holdsOnly(isCloseOutcomeFrame)
   }
 
-  /** @internal Drops what the channel holds for its page: the replay buffer and all it buffered while detached. */
+  /** @internal Releases the channel: drops what it holds for its page, the replay buffer and all it buffered while
+   *  detached. No page can attach to it after this. */
   _release(): void {
     this._replayBuffer?.dispose()
     this._replayBuffer = null

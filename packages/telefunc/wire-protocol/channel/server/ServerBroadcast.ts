@@ -55,9 +55,12 @@ const NOT_IN_EFFECT =
 const NOT_IN_EFFECT_IN_TIME =
   'Broadcast closed: its subscription did not take effect within `connectTtl` of a telefunction call its client made after subscribing'
 
+/** `calling-backend`: inside the backend's subscribe call, which can deliver a publish before it returns.
+ *  `waiting-for-backend`: the call returned and its `opened` is pending. */
 type SubscriptionState =
   | { status: 'none' }
-  | { status: 'opening'; unsubscribe?: () => void }
+  | { status: 'calling-backend' }
+  | { status: 'waiting-for-backend'; unsubscribe: () => void }
   | { status: 'active'; unsubscribe: () => void }
 
 const NO_SUBSCRIPTION = { status: 'none' } as const
@@ -86,8 +89,9 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private readonly textSubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private readonly binarySubscription: Subscription = { state: NO_SUBSCRIPTION, waiting: new Set() }
   private publishes: PublishState = { status: 'first-attach', queued: [] }
-  /** Why the broadcast overflowed, which ends it once its owner can (`endIfOverflowed`); null once its publishes ended. */
-  private overflowed: string | null = null
+  /** Why the broadcast overflowed: a decided end that waits for its owner to send it (`endIfOverflowed`); null once
+   *  its publishes ended. */
+  private pendingOverflowReason: string | null = null
   /** The latest subscription request from the page. */
   private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
 
@@ -279,7 +283,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private forwardPublish(body: PublishBody): void {
     const state = this.publishes
     if (state.status === 'ended') return
-    if (this.overflowed !== null) return this.endIfOverflowed()
+    if (this.pendingOverflowReason !== null) return this.endIfOverflowed()
     if (!body.fits()) return this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
     if (state.status === 'first-attach') {
       if (this.lossy) this.dropBeforeAttach()
@@ -423,7 +427,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Flushes pending publishes before sending their acknowledgement. */
   protected override sendAckRes(ackedSeq: number, result: string, status?: AckResultStatus): void {
-    if (this.overflowed !== null) return this.endIfOverflowed()
+    if (this.pendingOverflowReason !== null) return this.endIfOverflowed()
     this.lossyPublishes?.flush()
     super.sendAckRes(ackedSeq, result, status)
   }
@@ -431,18 +435,19 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   /** Defers close callbacks until memory reclamation returns. Only the channel's owner can send its end. */
   private overflow(why: string, owner: string | undefined): void {
     if (this.publishes.status === 'ended') return
-    this.overflowed ??= why
+    this.pendingOverflowReason ??= why
     if (owner === this.owner) queueMicrotask(() => this.endIfOverflowed())
   }
 
   private endIfOverflowed(): void {
     const state = this.publishes
-    if (this.overflowed === null) return
+    const reason = this.pendingOverflowReason
+    if (reason === null) return
     if (this._phase !== 'ended') {
-      this.endWithError(WIRE_ERROR_CODE.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${this.overflowed}`))
+      this.endWithError(WIRE_ERROR_CODE.OVERFLOW, new ChannelOverflowError(`Broadcast closed: ${reason}`))
     } else if (state.status === 'abort-owed') {
       this.publishes = { status: 'ended', queued: state.queued }
-      this.overflowed = null
+      this.pendingOverflowReason = null
       this.replaceEnd(WIRE_ERROR_CODE.OVERFLOW, state.peer)
     }
   }
@@ -513,7 +518,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   private stopSubscription(subscription: Subscription): void {
     const { state } = subscription
     subscription.state = NO_SUBSCRIPTION
-    if (state.status !== 'none') state.unsubscribe?.()
+    if (state.status === 'waiting-for-backend' || state.status === 'active') state.unsubscribe()
   }
 
   // Send queued publishes for the kinds the page still wants before sending its other buffered frames.
@@ -546,7 +551,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     this.originRequest = undefined
     super._release()
     this.publishes = { status: 'ended' }
-    this.overflowed = null
+    this.pendingOverflowReason = null
   }
 
   /** Drops the disconnected wire's reference to an outstanding abort. */
@@ -568,7 +573,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Reports an overflow if it occurs before the close times out. */
   override _sendEnding(frame: EndingFrame): void {
-    if (frame.kind === 'timedOut' && this.overflowed !== null) return this.endIfOverflowed()
+    if (frame.kind === 'timedOut' && this.pendingOverflowReason !== null) return this.endIfOverflowed()
     super._sendEnding(frame)
   }
 
@@ -578,7 +583,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     const state = this.publishes
     if (state.status !== 'abort-owed') {
       this.publishes = { status: 'ended', queued: state.status === 'first-attach' ? state.queued : undefined }
-      this.overflowed = null
+      this.pendingOverflowReason = null
     }
     this.stopSubscription(this.textSubscription)
     this.stopSubscription(this.binarySubscription)
@@ -644,48 +649,46 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     subscribe: () => Listening,
   ): void {
     if (subscription.state.status !== 'none') return
-    // A backend can deliver a publish synchronously, so mark the subscription as opening before calling it.
-    const opening: SubscriptionState = { status: 'opening' }
-    subscription.state = opening
+    // A backend can deliver a publish synchronously, so mark the subscription before calling it.
+    const calling: SubscriptionState = { status: 'calling-backend' }
+    subscription.state = calling
     let started: Listening
     try {
       started = subscribe()
     } catch (err) {
       const error = toError(err)
       if (forPage) {
-        void this.whenListening(subscription, opening, Outcome.failed(error))
+        void this.whenListening(subscription, calling, Outcome.failed(error))
         return
       }
-      if (subscription.state === opening) subscription.state = NO_SUBSCRIPTION
+      if (subscription.state === calling) subscription.state = NO_SUBSCRIPTION
       settleAll(subscription.waiting, error)
       listeners.clear()
       throw err
     }
-    if (subscription.state !== opening) return started.unsubscribe()
-    opening.unsubscribe = started.unsubscribe
+    if (subscription.state !== calling) return started.unsubscribe()
     if (started.opened) {
-      void this.whenListening(subscription, opening, started.opened)
+      const waiting: SubscriptionState = { status: 'waiting-for-backend', unsubscribe: started.unsubscribe }
+      subscription.state = waiting
+      void this.whenListening(subscription, waiting, started.opened)
       return
     }
     subscription.state = { status: 'active', unsubscribe: started.unsubscribe }
     settleAll(subscription.waiting, true)
   }
 
-  private async whenListening(
-    subscription: Subscription,
-    opening: SubscriptionState & { status: 'opening' },
-    opened: Outcome,
-  ): Promise<void> {
+  private async whenListening(subscription: Subscription, pending: SubscriptionState, opened: Outcome): Promise<void> {
     try {
       await opened.promise
     } catch (err) {
-      if (subscription.state !== opening) return
+      if (subscription.state !== pending) return
       handleCallbackBug(err)
       return this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, toError(err))
     }
-    if (subscription.state !== opening) return
-    assert(opening.unsubscribe)
-    subscription.state = { status: 'active', unsubscribe: opening.unsubscribe }
+    if (subscription.state !== pending) return
+    // Only a start that returned has an `opened` that can succeed.
+    assert(pending.status === 'waiting-for-backend')
+    subscription.state = { status: 'active', unsubscribe: pending.unsubscribe }
     settleAll(subscription.waiting, true)
     this._confirmWant()
   }
