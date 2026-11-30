@@ -3,7 +3,7 @@ export type { AttachExchangeOwner, ReconcileBatch }
 
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame } from './ClientConnection.js'
-import type { SendQueue } from './SendQueue.js'
+import type { ReleasedFrame, SendQueue } from './SendQueue.js'
 import type { ProbeSession } from './Upgrade.js'
 import type { Uplink } from '../../flowControl/client/Uplink.js'
 import { MAX_U32, type ReconcileOpenEntry, type ReconcilePayload, type ReconciledPayload } from '../../wire/payloads.js'
@@ -18,7 +18,10 @@ import { assert } from '../../../utils/assert.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 
 type ReconcileOutcome = {
-  frames: OutboundFrame[]
+  frames: ReleasedFrame[]
+  /** A RECONCILE for the channels registered after the one answered goes once `frames` did (`stageReconcileBatch`), so
+   *  that what it carries goes behind what they leave waiting. */
+  followsUp: boolean
   channelsToOpen: MuxChannel[]
   /** With `deferOmitted`, the channels the RECONCILED left out, for the caller to close unacknowledged; else none. */
   omitted: number[]
@@ -256,17 +259,20 @@ class AttachExchange {
       .sort((a, b) => latestFirst(a.datedAt, b.datedAt))
       .map(({ frame }) => frame)
 
-    if (hasNewChannels && !holdsReconcile) {
-      const { reconcileFrame, movedBufferedFrames } = this.stageReconcileBatch()
-      frames.push(reconcileFrame)
-      for (const frame of movedBufferedFrames) frames.push(frame)
-    } else {
+    const followsUp = hasNewChannels && !holdsReconcile
+    if (!followsUp) {
       this.exitReconciling()
       // The barrier leaves out what the follow-up would name.
       if (hasNewChannels) this.scheduleRegisterReconcile()
     }
 
-    return { frames, channelsToOpen, omitted: deferOmitted ? omitted : [], reconcileComplete: !hasNewChannels }
+    return {
+      frames,
+      followsUp,
+      channelsToOpen,
+      omitted: deferOmitted ? omitted : [],
+      reconcileComplete: !hasNewChannels,
+    }
   }
 
   /** Since when the server hasn't confirmed the data of `frame`'s channel, `Infinity` where it has it all or `frame` is
@@ -302,21 +308,23 @@ class AttachExchange {
     { ixes, carriedFrom }: ReconcileInFlight,
     serverHas: Map<number, number>,
   ): { frames: OutboundFrame[]; channelsToOpen: MuxChannel[]; omitted: number[] } {
-    const replays: Replayed[] = []
-    const channelsToOpen: MuxChannel[] = []
+    const attached = new Map<ChannelRecord, number>()
     const omitted: number[] = []
     for (const ix of ixes.keys()) {
       const record = this.channels.get(ix)
       if (record === undefined || record.awaited) continue
       const lastSeq = serverHas.get(ix)
-      if (lastSeq === undefined) {
-        // One the server no longer has needs nothing more from the page, if closed; else it closes unacknowledged.
-        if (record.state.tag === 'closed') this.sendQueue.release(record)
-        else omitted.push(ix)
-        continue
-      }
+      if (lastSeq !== undefined) attached.set(record, lastSeq)
+      // One the server no longer has needs nothing more from the page, if closed; else it closes unacknowledged.
+      else if (record.state.tag === 'closed') this.sendQueue.release(record)
+      else omitted.push(ix)
+    }
+    this.sendQueue.beforeReplay(attached.keys())
+    const replays: Replayed[] = []
+    const channelsToOpen: MuxChannel[] = []
+    for (const [record, lastSeq] of attached) {
       // The replay stops before the first seq the wire carries behind the RECONCILE.
-      const carriedSeq = carriedFrom.get(ix) ?? Infinity
+      const carriedSeq = carriedFrom.get(record.ix) ?? Infinity
       for (const replayed of this.attachRecord(record, lastSeq, carriedSeq - 1)) replays.push(replayed)
       if (record.state.tag !== 'closed') channelsToOpen.push(record.channel)
     }
@@ -344,9 +352,12 @@ class AttachExchange {
     if (opened) this.channels.open(record)
     else if (record.state.tag === 'closed') this.channels.serverHas(record, record.state, lastSeq)
     // As `applyReconciled` does: its replay, then what it queued, in order with what other channels queued meanwhile.
-    const { transport } = this.owner
-    for (const { frame } of this.replayTo(record, lastSeq)) transport.sendFrame(frame)
+    const { transport, wire } = this.owner
+    this.sendQueue.beforeReplay([record])
+    this.sendQueue.sendReplayed(this.replayTo(record, lastSeq).map(({ frame }) => frame))
     this.sendQueue.sendRunnable()
+    // A wire lost while these go opens the channel on the next one.
+    if (this.owner.wire !== wire) return true
     if (opened && record.state.tag === 'open') {
       record.channel._onTransportOpen(transport.batched, transport.uplink, transport.downlink)
     }
@@ -555,7 +566,7 @@ class AttachExchange {
   }
 
   /** What the server lacks through `throughSeq`: the replay, or an ERROR ending the channel if the replay lost some,
-   *  which goes ahead of any replay. */
+   *  which goes ahead of any replay. What waits for the transport made way for it (`SendQueue.beforeReplay`). */
   private replayTo(record: ChannelRecord, lastSeq: number, throughSeq = Infinity): Replayed[] {
     record.replay.acknowledge(lastSeq)
     const missed = record.replay.getAfter(lastSeq, throughSeq)

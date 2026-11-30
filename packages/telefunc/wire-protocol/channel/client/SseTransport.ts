@@ -855,7 +855,11 @@ class SseTransport implements UpgradeSource {
     return LOSSY_CONFIRM_SLACK_MS + Math.max(this.flushThrottleMs, roundTrip) + roundTrip
   }
 
-  headroom(): number {
+  takes(_ix: number, _bytes: number, ahead = 0): boolean {
+    return this.headroom() - ahead > 0
+  }
+
+  private headroom(): number {
     return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.postOutBytes ?? 0) - this.outboxBytes
   }
 

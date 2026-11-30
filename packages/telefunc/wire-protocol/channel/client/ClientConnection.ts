@@ -130,8 +130,9 @@ type ClientChannelTransport = {
    *  hold. */
   sendPing(frame: Uint8Array<ArrayBuffer>, now?: boolean): void
   sendFrame(frame: OutboundFrame): void
-  /** How many bytes of data frames it accepts now, `Infinity` if nothing bounds them. Other frames go at once. */
-  headroom(): number
+  /** Whether it takes channel `ix`'s next data frame, of `bytes`, now: `ahead` bytes of data frames go before it in the
+   *  batch an SSE wire's opening request carries, which it isn't handed one by one. Other frames go at once. */
+  takes(ix: number, bytes: number, ahead?: number): boolean
   /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip,
    *  so `Infinity` before that is measured. */
   readonly behindAfter: number

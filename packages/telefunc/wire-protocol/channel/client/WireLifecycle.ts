@@ -713,7 +713,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (attempt !== null) this.handshakeMs = performance.now() - attempt.openStartedAt
     this.transport.applyReconciledSettings(ctrl)
     this.takeServerSettings(ctrl)
-    this.sendQueue.onWireDisconnected()
     const outcome = this.exchange.applyReconciled(ctrl, {
       deferOmitted: this.upgrade.handingOff,
       holdsReconcile: this.upgrade.holdsReconcile,
@@ -721,7 +720,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.upgrade.deferOmitted(outcome.omitted)
     this.liveness.install(this.transport, ctrl.pingInterval)
     this.transport.closeAbandonedTransport()
-    for (const frame of outcome.frames) this.transport.sendFrame(frame)
+    const { wire } = this
+    this.sendQueue.sendReplayed(outcome.frames)
+    if (outcome.followsUp && this.wire === wire) this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
+    // A wire lost while these go leaves the rest to the next wire's RECONCILED.
+    if (this.wire !== wire) return
     this.exchange.batchHanded()
     for (const channel of outcome.channelsToOpen) {
       channel._onTransportOpen(this.transport.batched, this.transport.uplink, this.transport.downlink)
@@ -838,7 +841,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   private drainBufferedFramesToWire(): void {
-    for (const frame of this.sendQueue.drainSendable()) this.transport.sendFrame(frame)
+    this.sendQueue.sendSendable()
     this.startTtlIfIdle()
   }
 

@@ -43,6 +43,12 @@ function acknowledges(bytes: number): boolean {
   return bytes > WIRE_PIECES_ACK_BYTES
 }
 
+/** The least piece of a frame with `rest` bytes left to cut: a smaller piece than what the receiver acknowledges at
+ *  once would cost more than the wait for headroom. */
+function leastCut(rest: number): number {
+  return Math.min(rest, WIRE_PIECES_ACK_BYTES)
+}
+
 /** The most bytes the announced message after one of `last` bytes may carry. With no `last` and no `floor`, it is
  *  the size of a probe's first piece. */
 function announcedNext(last: number, floor: number): number {
@@ -156,6 +162,9 @@ class PieceSender {
   private servingLane = 0
   /** The lane of the newest publish head: its body, which names no channel, follows it there. */
   private bodyLane = 0
+  /** On a page, the bytes of the frames that went whole between the pieces of the frame in pieces, less what it cut
+   *  since; a cut that couldn't go after they took room is owed one least cut (see `owedTo`). */
+  private passedBy = 0
   /** The bytes waiting for headroom. */
   waitingBytes = 0
   /** The least headroom that lets a frame waiting for headroom go, as the sender last looked at what waits: `Infinity`
@@ -241,7 +250,10 @@ class PieceSender {
     }
     for (const [key, lane] of this.lanes) {
       const rest = this.ungivenRestOf(key)
-      if (rest !== null && goes(rest)) this.activePiece = null
+      if (rest !== null && goes(rest)) {
+        this.activePiece = null
+        this.passedBy = 0
+      }
       lane.remove(goes)
       if (lane.length === 0 && this.activePiece?.lane !== key) this.lanes.delete(key)
     }
@@ -251,6 +263,37 @@ class PieceSender {
   dropUngiven(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
     this.messages.remove(drops)
     this.dropWaiting(drops)
+  }
+
+  /** Whether a frame is in pieces: the rest of it waits for headroom. */
+  get inPieces(): boolean {
+    return this.activePiece !== null
+  }
+
+  /** Whether a page's frame of channel `ix` and `bytes` goes now, whole, between the pieces of the frame in pieces: it
+   *  may pass the rest (`passesBetween`), and it fits the `headroom` left once the frame in pieces has the room it is
+   *  owed. */
+  takesBetween(ix: number, bytes: number, headroom: number): boolean {
+    const rest = this.activePiece
+    assert(rest !== null)
+    return this.passesBetween(rest, ix, bytes) && bytes <= headroom - this.messages.ungivenBytes - this.owedTo(rest)
+  }
+
+  /** Whether channel `ix`'s frame of `bytes` may go whole ahead of the rest `rest`: nothing else waits behind the rest,
+   *  the rest is another channel's, the frame goes whole, and no announcement is open, as one names whole frames. */
+  private passesBetween(rest: ActivePiece, ix: number, bytes: number): boolean {
+    return (
+      this.waitingBytes === rest.frame.byteLength - rest.offset &&
+      !(isSequencedTag(rest.frame[0]) && readU16(rest.frame, 1) === ix) &&
+      bytes <= this.wholeUpTo &&
+      this.open === null
+    )
+  }
+
+  /** The room the frames that went whole between the pieces of `rest` since its last cut leave it: all they took once
+   *  that is one least cut, so that it gets as much as they do; none before. */
+  private owedTo(rest: ActivePiece): number {
+    return this.passedBy >= leastCut(rest.frame.byteLength - rest.offset) ? this.passedBy : 0
   }
 
   /** Whether the rest of a data frame waits for headroom. */
@@ -273,8 +316,8 @@ class PieceSender {
     this.setWholeUpTo()
   }
 
-  /** Sends `frame`, whole or in pieces. `headroom` is how many bytes of data the socket accepts now; it counts only
-   *  for a data frame while no data waits (see `dataWaits`). */
+  /** Sends `frame`, whole or in pieces. `headroom` is how many bytes of data the socket accepts now; it counts for a
+   *  data frame while no data waits (see `dataWaits`), or that passes between the pieces of another (`takesBetween`). */
   send(frame: Uint8Array<ArrayBuffer>, headroom: number): void {
     this.headroom = headroom
     if (this.sentBytes === 0) {
@@ -293,6 +336,17 @@ class PieceSender {
     }
     // A probe's answer waits in its channel's lane (see `laneOf`).
     if (!(this.laned && tag === TAG.BDP_PING_ACK) && this.passesRest(frame)) return this.pass(frame)
+    // A page's channel frame its queue let go while another's is in pieces (`takesBetween`) goes whole, ahead of the rest.
+    const rest = this.activePiece
+    if (
+      this.cutsData &&
+      rest !== null &&
+      isSequencedTag(tag) &&
+      this.passesBetween(rest, readU16(frame, 1), frame.byteLength)
+    ) {
+      this.passedBy += frame.byteLength
+      return this.sendWhole(frame)
+    }
     this.enqueue(lane, frame)
     // A sender that cuts data lets go of what waits only as its owner frees headroom.
     if (!this.cutsData && tag !== TAG.PUBLISH_TO) this.release()
@@ -431,6 +485,7 @@ class PieceSender {
     this.waitingBytes -= rest.frame.byteLength - rest.offset
     if (this.cutsData || rest.offset > 0) this.cut(rest.frame, rest.offset, rest.handedSinceTurn)
     else this.start(rest.frame)
+    if (this.cutsData) this.settlePassed(rest, this.transmittedBytes + this.messages.ungivenBytes - before)
     // A publish's head that went takes its body along, so that no other publish goes between them.
     const body = lane.peek()
     if (rest.frame[0] === TAG.PUBLISH_TO && this.activePiece === null && body !== undefined && isPublishBody(body[0])) {
@@ -440,6 +495,15 @@ class PieceSender {
     if (this.transmittedBytes + this.messages.ungivenBytes > before) return 'went'
     // Blocked, it keeps the turn only if it handed nothing since its lane's last turn.
     return rest.handedSinceTurn ? 'passed' : 'held'
+  }
+
+  /** A page's frame in pieces `rest` cut `cut` bytes: they pay off what went whole between its pieces, all of it once
+   *  the frame ended. A cut that couldn't go after such frames took room is owed one least cut: the next ones leave it
+   *  that much, so it cuts on the next release with that much room. */
+  private settlePassed(rest: ActivePiece, cut: number): void {
+    if (this.activePiece === null) this.passedBy = 0
+    else if (cut > 0) this.passedBy = Math.max(0, this.passedBy - cut)
+    else if (this.passedBy > 0) this.passedBy = Math.max(this.passedBy, leastCut(rest.frame.byteLength - rest.offset))
   }
 
   /** Keep the turn for a frame that can fit later, and send a publish header and body together. */
@@ -648,8 +712,7 @@ class PieceSender {
     const headroom = Math.max(0, Math.floor(Math.min(cutRoom, copyRoom)))
     const end = data ? Math.min(bytes, offset + headroom) : bytes
     if (end < bytes && copyRoom <= cutRoom) this.owner.waitForCopyRoom?.()
-    // A piece smaller than what the receiver acknowledges at once would cost more than the wait for headroom.
-    const least = Math.min(bytes - offset, WIRE_PIECES_ACK_BYTES)
+    const least = leastCut(bytes - offset)
     if (end - offset < least) {
       this.needs(least)
       return this.wait(frame, offset, handedSinceTurn)

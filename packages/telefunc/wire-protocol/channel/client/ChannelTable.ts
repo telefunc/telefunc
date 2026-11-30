@@ -3,6 +3,8 @@ export type { ChannelRecord, ClosedState }
 
 import type { ReplayBuffer } from './ReplayBuffer.js'
 import type { MuxChannel } from './ClientConnection.js'
+import type { HeldFrame } from './SendQueue.js'
+import type { Fifo } from '../../../utils/Fifo.js'
 import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import type { SequencedFrame } from '../../wire/frame.js'
@@ -36,6 +38,8 @@ type ChannelRecord = {
   awaited: boolean
   /** The last time a request carrying what it sent was refused: on `wire`, through `throughSeq`. */
   refused: { wire: number; throughSeq: number } | null
+  /** Its sequenced frames waiting for the transport to take them, in order (`SendQueue`): made as the first one waits. */
+  waiting: Fifo<HeldFrame> | null
 }
 
 /** The channels a page's connection carries, one record per wire index. */
@@ -150,6 +154,7 @@ class ChannelTable {
       lastSeq: 0,
       awaited: false,
       refused: null,
+      waiting: null,
     }
     this.records.set(ix, record)
     this.byChannel.set(channel, record)

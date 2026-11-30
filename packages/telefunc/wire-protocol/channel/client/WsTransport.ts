@@ -12,7 +12,7 @@ import {
   WS_CLOSE_WIRE_VERSION,
   WS_PROBE_TIMEOUT_MS,
 } from '../../constants.js'
-import { PieceSender } from '../../flowControl/pieces.js'
+import type { PieceSender } from '../../flowControl/pieces.js'
 import { ClientHeadroom, type ClientHeadroomOwner } from '../../flowControl/client/ClientHeadroom.js'
 import { ClientPieceReceiver } from '../../flowControl/client/ClientPieceReceiver.js'
 import { Uplink } from '../../flowControl/client/Uplink.js'
@@ -250,7 +250,6 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
       const confirmed = sender.confirmedBytes
       if (frame.tag === TAG.PIECES_ACK) {
         if (!headroom.acknowledged(frame)) return false
-        this.headroomChanged(sender)
       } else if (frame.tag === TAG.PONG) {
         sender.heartbeat(frame.took, at)
         this.heartbeatOf(ws)?.resetPong()
@@ -289,16 +288,10 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     return this.socket.tag === 'open' && this.socket.ws === ws ? this.heartbeat : null
   }
 
-  /** `ClientHeadroomOwner`: the live wire's sender sends what waited. */
+  /** `ClientHeadroomOwner`: headroom freed on the live wire, for what its channels queued. */
   onHeadroom(headroom: ClientHeadroom): void {
     if (this.socket.tag !== 'open' || this.socket.pieces.headroom !== headroom) return
-    headroom.sendWaiting()
-    this.headroomChanged(headroom.sender)
-  }
-
-  /** What waited in its sender may have gone. */
-  private headroomChanged(sender: PieceSender): void {
-    if (sender.waitingBytes === 0) this.settleDrained()
+    if (headroom.sender.waitingBytes === 0) this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
 
@@ -327,9 +320,9 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     return LOSSY_CONFIRM_SLACK_MS + WIRE_QUEUE_DELAY_MS + (this.pieces?.uplink.roundTrips.pathRtt ?? 0)
   }
 
-  headroom(): number {
+  takes(ix: number, bytes: number): boolean {
     assert(this.pieces)
-    return this.pieces.headroom.headroomPastSent()
+    return this.pieces.headroom.takes(ix, bytes)
   }
 
   private get pieces(): WirePieces | null {
