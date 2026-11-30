@@ -4,15 +4,14 @@ export type { ClientHeadroomOwner }
 import {
   CREDIT_WINDOW_MAX_BYTES,
   WIRE_PIECES_ACK_BYTES,
-  WIRE_PIECES_ACK_GAP_MS,
   WIRE_QUEUE_DELAY_MS,
   WIRE_SEND_AHEAD_MIN_BYTES,
 } from '../../constants.js'
 import { PieceSender, type PieceReceiverOwner, type PieceSocket, type PieceSenderOwner } from '../pieces.js'
 import type { Uplink } from './Uplink.js'
 import type { Downlink } from './Downlink.js'
-import { encode, type PiecesAck } from '../../wire/frame.js'
-import { LossyCarrier, type LossyPath } from '../LossyCarrier.js'
+import type { PiecesAck } from '../../wire/frame.js'
+import { LossyCarrier, piecePath } from '../LossyCarrier.js'
 import { readTag } from '../../wire/header.js'
 import { isSequencedTag } from '../../wire/tags.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
@@ -32,11 +31,11 @@ type ClientHeadroomOptions = {
 }
 
 /** Caps the data a page lets its WebSocket's queues hold, so the page's window refreshes don't wait long behind it. */
-class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath {
+class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner {
   /** Sends every frame the WebSocket carries. */
   readonly sender: PieceSender
   /** Paces the wire's lossy sends to what its server takes. */
-  readonly carrier: LossyCarrier = new LossyCarrier(this)
+  readonly carrier: LossyCarrier
   private readonly uplink: Uplink
   private readonly downlink: Downlink
   private readonly owner: ClientHeadroomOwner
@@ -56,6 +55,7 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath 
       cuts: 'cut',
       owner: this,
     })
+    this.carrier = new LossyCarrier(piecePath(this.sender))
   }
 
   /** Sends `frame` through the sender. */
@@ -69,44 +69,6 @@ class ClientHeadroom implements PieceSenderOwner, PieceReceiverOwner, LossyPath 
     this.sender.send(frame, 0)
     this.uplink.noteWait(wait)
   }
-
-  /** `LossyPath`: the server acknowledges within the pieces' ack gap, as the socket carries both ways at once. */
-  ackGapMs(): number {
-    return WIRE_PIECES_ACK_GAP_MS
-  }
-
-  /** `LossyPath` */
-  get transmittedBytes(): number {
-    return this.sender.transmittedBytes
-  }
-
-  /** `LossyPath` */
-  get reservedBytes(): number {
-    return this.sender.ungivenBytes + this.sender.waitingBytes
-  }
-
-  /** `LossyPath` */
-  get confirmedBytes(): number {
-    return this.sender.confirmedBytes
-  }
-
-  /** `LossyPath` */
-  ask(lane: number | null): void {
-    this.sender.ask(encode.receiptReq(), lane)
-  }
-
-  /** `LossyPath` */
-  idlesBetweenBatches(): boolean {
-    return false
-  }
-
-  /** `LossyPath`: a value goes to the socket as it is granted. */
-  fitsNext(): boolean {
-    return true
-  }
-
-  /** `LossyPath` */
-  roomWanted(): void {}
 
   /** `PieceSenderOwner` */
   askHanded(): void {

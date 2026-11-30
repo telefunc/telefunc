@@ -340,7 +340,7 @@ class SseTransport implements UpgradeSource, LossyPath {
   private takeLossy(): void {
     this.building = { cut: this.newPostCut(), walked: 0 }
     try {
-      this.lossy.turn()
+      this.lossy.fill()
     } finally {
       this.building = null
     }
@@ -360,12 +360,9 @@ class SseTransport implements UpgradeSource, LossyPath {
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
     const entry = { frame: frame.frame, deadline, queuedAt: now }
-    if (this.held.length > 0 && isSequenced(entry)) {
-      const ix = readU16(entry.frame, 1)
-      if (this.held.some((held) => isDataOf(held, ix))) {
-        this.held.push(entry)
-        return
-      }
+    if (isSequenced(entry) && this.holds(readU16(entry.frame, 1))) {
+      this.held.push(entry)
+      return
     }
     this.enqueue(entry, frame.kind, now)
   }
@@ -771,7 +768,9 @@ class SseTransport implements UpgradeSource, LossyPath {
   /** Whether `frame` joins the POST `cut` builds, which then carries it. */
   private joins(cut: PostCut, frame: Uint8Array): boolean {
     const size = U32_SIZE + frame.byteLength
-    if (!this.fits(cut, size)) return false
+    // An ask goes with the values it follows, past the target: it asks about them.
+    const fits = frame[0] === TAG.RECEIPT_REQ ? cut.body + size <= this.owner.ssePostLimit : this.fits(cut, size)
+    if (!fits) return false
     if (isSequencedTag(frame[0]!)) {
       const ix = readU16(frame, 1)
       const of = this.owner.isStalled(ix) ? ix : 'others'
@@ -1100,6 +1099,11 @@ class SseTransport implements UpgradeSource, LossyPath {
     if (!refusedBy) return
     this.abandonActiveTransport()
     this.owner.onTransportClosed(this, refusedBy)
+  }
+
+  /** Its data held behind a refused POST's retry: what its channel sends meanwhile waits behind it. */
+  holds(ix: number): boolean {
+    return this.held.length > 0 && this.held.some((entry) => isDataOf(entry, ix))
   }
 
   /** Not the control frames waiting for the next POST: a channel out of credit with only those waiting was starved. */

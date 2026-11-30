@@ -68,7 +68,8 @@ interface MuxConnection {
   assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void
   /** What paces `channel`'s lossy sends on its wire, null where none does. */
   lossyCarrier(channel: MuxChannel): LossyCarrier | null
-  /** Whether a frame `channel` sends now would wait behind one of its own, or be held back. */
+  /** Whether a frame `channel` sends now would wait: held back, behind one of its own in the send queue or the
+   *  transport, or for the transport's headroom. */
   waitsAhead(channel: MuxChannel): boolean
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
   /** `inPlaceOf`: a lossy send's seq, which the ABORT takes the place of where that still waits and is the channel's
@@ -135,6 +136,8 @@ type ClientChannelTransport = {
   headroom(): number
   /** What paces the lossy sends of its reconciled wire: null with none, or on a wire whose sends it doesn't pace. */
   readonly carrier: LossyCarrier | null
+  /** Whether a data frame of channel `ix` waits in it, which one sent now would wait behind. */
+  holds(ix: number): boolean
   /** Bytes of the frames it was handed that haven't gone out to the network. */
   bufferedAmount(): number
   abandonActiveTransport(): void
@@ -250,7 +253,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   waitsAhead(channel: MuxChannel): boolean {
-    return this.sendQueue.waitsAhead(channel)
+    const record = this.lifecycle.channels.of(channel)
+    return record === undefined || this.sendQueue.waitsAhead(record) || this.transport.holds(record.ix)
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {

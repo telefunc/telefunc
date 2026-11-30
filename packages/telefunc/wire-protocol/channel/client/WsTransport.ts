@@ -317,6 +317,11 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
   }
 
+  /** Its sender keeps the page's frames in one lane: whatever data waits there goes ahead. */
+  holds(): boolean {
+    return this.pieces?.headroom.sender.dataWaits ?? false
+  }
+
   headroom(): number {
     assert(this.pieces)
     return this.pieces.headroom.headroomPastSent()

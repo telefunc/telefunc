@@ -11,7 +11,7 @@ import { DrainRate } from '../DrainRate.js'
 import { PieceRate } from '../PieceRate.js'
 import { PieceSender, acknowledges, type PieceSenderOwner, type PieceSocket } from '../pieces.js'
 import { encode, type PiecesAck } from '../../wire/frame.js'
-import { LossyCarrier, type LossyPath } from '../LossyCarrier.js'
+import { LossyCarrier, piecePath } from '../LossyCarrier.js'
 import {
   countWaitingPublishes,
   droppingFrom,
@@ -26,11 +26,11 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 const WIRE_ASK_AFTER_MS = WIRE_PIECES_ACK_GAP_MS / 5
 
 /** The path to the page holds what `headroom` allows; the rest waits in its sender. */
-class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
+class ServerHeadroom implements PieceSenderOwner, WireQueue {
   /** Sends every frame the WebSocket carries. */
   readonly sender: PieceSender
   /** Paces the wire's lossy sends to what its page takes. */
-  readonly carrier: LossyCarrier = new LossyCarrier(this)
+  readonly carrier: LossyCarrier
   private readonly socket: PieceSocket
   /** The rate the page takes data at, as acknowledgements measure it. */
   private readonly drain = new DrainRate()
@@ -71,45 +71,8 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
       lanes: true,
       owner: this,
     })
+    this.carrier = new LossyCarrier(piecePath(this.sender))
   }
-
-  /** `LossyPath`: the page acknowledges within the pieces' ack gap, as the socket carries both ways at once. */
-  ackGapMs(): number {
-    return WIRE_PIECES_ACK_GAP_MS
-  }
-
-  /** `LossyPath` */
-  get transmittedBytes(): number {
-    return this.sender.transmittedBytes
-  }
-
-  /** `LossyPath` */
-  get reservedBytes(): number {
-    return this.sender.ungivenBytes + this.sender.waitingBytes
-  }
-
-  /** `LossyPath` */
-  get confirmedBytes(): number {
-    return this.sender.confirmedBytes
-  }
-
-  /** `LossyPath` */
-  ask(lane: number | null): void {
-    this.sender.ask(encode.receiptReq(), lane)
-  }
-
-  /** `LossyPath` */
-  idlesBetweenBatches(): boolean {
-    return false
-  }
-
-  /** `LossyPath`: a value goes to the socket as it is granted. */
-  fitsNext(): boolean {
-    return true
-  }
-
-  /** `LossyPath` */
-  roomWanted(): void {}
 
   /** `PieceSenderOwner` */
   askHanded(): void {

@@ -1,4 +1,4 @@
-export { LossyCarrier }
+export { LossyCarrier, piecePath }
 export type { LossyPath }
 
 import {
@@ -9,7 +9,8 @@ import {
   WIRE_PIECES_ACK_GAP_MS,
 } from '../constants.js'
 import { HEADER } from '../wire/header.js'
-import type { Receipt } from '../wire/frame.js'
+import { encode, type Receipt } from '../wire/frame.js'
+import type { PieceSender } from './pieces.js'
 import type { LossyStream } from '../channel/LossyStream.js'
 import { LinkClock } from './LinkClock.js'
 import { Fifo } from '../../utils/Fifo.js'
@@ -39,6 +40,27 @@ interface LossyPath {
   /** Whether its link idles between batches, of the frames it builds or of what its window lets go before a receipt,
    *  given whether the window drained before the last receipt came. */
   idlesBetweenBatches(drained: boolean): boolean
+}
+
+/** The path of a WebSocket's sender: a value goes to the socket as it is granted, and the other end acknowledges within
+ *  the pieces' ack gap, as the socket carries both ways at once. */
+function piecePath(sender: PieceSender): LossyPath {
+  return {
+    get transmittedBytes() {
+      return sender.transmittedBytes
+    },
+    get reservedBytes() {
+      return sender.ungivenBytes + sender.waitingBytes
+    },
+    get confirmedBytes() {
+      return sender.confirmedBytes
+    },
+    ackGapMs: () => WIRE_PIECES_ACK_GAP_MS,
+    ask: (lane) => sender.ask(encode.receiptReq(), lane),
+    fitsNext: () => true,
+    roomWanted: () => {},
+    idlesBetweenBatches: () => false,
+  }
 }
 
 /** Paces one direction of a wire's lossy sends to what its receiver takes, as `RECEIPT`s report it. The streams with a
@@ -74,6 +96,8 @@ class LossyCarrier {
    *  the carrier's, not the producer's. */
   private heldBack = false
   private turning = false
+  /** Its path builds a batch that goes at once: an ask due meanwhile goes behind the batch's last value. */
+  private filling = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private timerAt = Number.POSITIVE_INFINITY
   private closed = false
@@ -136,6 +160,19 @@ class LossyCarrier {
       this.turning = false
     }
     this.arm(performance.now())
+  }
+
+  /** Its path builds a batch that goes at once: the values the window admits go in it, and one ask goes behind the last,
+   *  whatever the throttle, since the batch after it goes a throttle later at the earliest. An ask behind its first
+   *  value would leave the rest unconfirmed until the next batch's, which the window would then have to make room for. */
+  fill(): void {
+    this.filling = true
+    try {
+      this.turn()
+    } finally {
+      this.filling = false
+    }
+    if (this.owed !== null) this.payOwedAsk(this.owed, performance.now())
   }
 
   /** Rounds of the rotation, each stream that may send granting its next value, until the window refuses one or none
@@ -249,7 +286,7 @@ class LossyCarrier {
   /** Asks behind the frames lane `lane` holds, unless an outstanding probe forbids it; within the throttle, owes it. */
   private askBehind(lane: number | null, probe: boolean, now: number): void {
     if (this.clock.probeOutstanding || this.reserved.peek() === true) return
-    if (!probe && now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(lane)
+    if (!probe && (this.filling || now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS)) return this.owe(lane)
     this.sendAsk(lane, probe, now)
   }
 
@@ -258,7 +295,7 @@ class LossyCarrier {
   private askAlone(now: number): void {
     if (this.reserved.length > 0 || this.flight() === 0) return
     if (this.clock.asking && (this.clock.ackGap <= WIRE_PIECES_ACK_GAP_MS || !this.mayAskAgain(now))) return
-    if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(null)
+    if (this.filling || now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(null)
     this.sendAsk(null, false, now)
   }
 
@@ -271,12 +308,11 @@ class LossyCarrier {
     else if (lane !== null) this.owed.lane = lane
   }
 
-  /** The ask the throttle held back goes once it ends, unless nothing is left to cover or the receiver stalled. */
-  private payOwedAsk(owed: { lane: number | null }, now: number): void {
-    if (now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return
-    const { lane } = owed
+  /** The ask held back goes, unless nothing is left to cover, a probe's ask is out or the receiver stalled. */
+  private payOwedAsk({ lane }: { lane: number | null }, now: number): void {
     this.owed = null
-    if (this.flight() + this.path.reservedBytes > 0 && this.mayAskAgain(now)) this.askBehind(lane, false, now)
+    if (this.flight() + this.path.reservedBytes > 0 && this.mayAskAgain(now) && this.reserved.peek() !== true)
+      this.sendAsk(lane, false, now)
   }
 
   private sendAsk(lane: number | null, probe: boolean, now: number): void {
@@ -338,7 +374,7 @@ class LossyCarrier {
     if (now >= this.clock.stallAt()) {
       for (let stream = this.head; stream !== null; stream = stream.next) stream.fellBehind()
     }
-    if (this.owed !== null) this.payOwedAsk(this.owed, now)
+    if (this.owed !== null && now - this.lastAskAt >= WIRE_PIECES_ACK_GAP_MS) this.payOwedAsk(this.owed, now)
     this.turn()
     this.arm(now)
   }

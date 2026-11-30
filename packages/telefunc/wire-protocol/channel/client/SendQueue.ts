@@ -135,11 +135,10 @@ class SendQueue {
     if (record !== undefined) this.fitting(channel, frameAt(record, record.replay.seq + 1))
   }
 
-  /** Whether a frame `channel` sends now would wait instead of going to the wire: held back, behind one of its own, or
-   *  for the transport's headroom. */
-  waitsAhead(channel: MuxChannel): boolean {
-    const record = this.channels.of(channel)
-    if (record === undefined || !this.canSendImmediately(record) || this.heldOf.has(record.ix)) return true
+  /** Whether a frame of `record`'s channel sent now would wait here: held back, behind one of its own, or for the
+   *  transport's headroom. */
+  waitsAhead(record: ChannelRecord): boolean {
+    if (!this.canSendImmediately(record) || this.heldOf.has(record.ix)) return true
     return this.waitingForHeadroom.length > 0 || this.owner.transport.headroom() <= 0
   }
 
