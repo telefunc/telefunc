@@ -98,6 +98,17 @@ class ServerHeadroom implements PieceSenderOwner, WireQueue, LossyPath {
     this.sender.ask(encode.receiptReq(), lane)
   }
 
+  /** `LossyPath` */
+  readonly idlesBetweenBatches = false
+
+  /** `LossyPath`: a value goes to the socket as it is granted. */
+  grantRoom(): number {
+    return Infinity
+  }
+
+  /** `LossyPath` */
+  roomWanted(): void {}
+
   /** `PieceSenderOwner` */
   askHanded(): void {
     this.carrier.askHanded(performance.now())

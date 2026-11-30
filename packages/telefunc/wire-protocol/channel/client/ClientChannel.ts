@@ -117,13 +117,13 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected receiveCredit: ReceiveCredit
   /** @internal The credit and subscription state declared on attach. */
   readonly _attach: ChannelAttach
-  /** The newest lossy send can be replaced if it is still queued. */
+  /** The seq of its newest lossy send, which an ABORT takes the place of while it still waits to go. */
   protected newestLossySeq: number | undefined
-  /** The latest lossy send held until the server grants more credit. */
-  private heldLossy: (() => void) | null = null
   /** Its lossy sends on a wire whose carrier paces them, from the first one on: each an encoded frame its seq is
    *  written into once it goes. */
   private lossySends: LossyStream<LossySend> | null = null
+  /** Its newest lossy send while it has no wire: the only one that goes once one opens. */
+  private offlineLossy: LossySend | null = null
   /** The acknowledgements of publishes a newer one took the place of: each settles as the next that goes does. */
   private supersededAcks: Deferred<any>[] = []
 
@@ -216,7 +216,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     const serialized = stringifyValue(data, 'send')
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-      return this.sendNewest(encode.text, serialized, (text) => text)
+      return this.sendLossy({ frame: this.lossyFrame(encode.text, serialized), ack: null })
     }
     this.flushLossy()
     const needsAck = opts?.ack ?? this.ack
@@ -249,8 +249,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this.stopped) throw this.lifecycle.sendRefusal()
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-      // A held send keeps a copy: the caller may write into its bytes once `sendBinary` returned.
-      return this.sendNewest(encode.binary, data, (bytes) => new Uint8Array(bytes))
+      // Its frame is a copy: the caller may write into its bytes once `sendBinary` returned.
+      return this.sendLossy({ frame: this.lossyFrame(encode.binary, data), ack: null })
     }
     this.flushLossy()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
@@ -337,6 +337,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this.stopped) return
     this.leaveLossyCarrier(this.connection.lossyCarrier(this))
     this.lossySends?.mayGo()
+    // What it sent last with no wire goes on this one.
+    const offline = this.offlineLossy
+    this.offlineLossy = null
+    if (offline !== null) this.sendLossy(offline)
     if (batched) this.receiveCredit.useBatchTransportInitial()
     else this.receiveCredit.undoBatchTransportInitial()
     this.receiveCredit.attach(uplink, uplink.roundTrips, downlink)
@@ -455,11 +459,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         return
       case TAG.WINDOW:
         this.sendCredit.onPeerByteWindow(frame.bytes)
-        this.lossyMayGo()
+        this.lossySends?.mayGo()
         return
       case TAG.MSG_WINDOW:
         this.sendCredit.onPeerMessageWindow(frame.count)
-        this.lossyMayGo()
+        this.lossySends?.mayGo()
         return
       case TAG.BDP_PING:
         this.connection.sendBdpPingAck(this, {
@@ -540,36 +544,19 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.connection.sendAckRes(this, seq, answer)
   }
 
-  /** Replace the newest lossy frame if it is still queued on a slow uplink, and return the change in byte count. */
-  protected replaceNewestLossy<D>(encodeFrame: SequencedEncoder<D>, data: D): number | null {
-    const seq = this.newestLossySeq
-    return seq === undefined ? null : this.connection.replaceWaiting(this, seq, encodeFrame, data)
-  }
-
-  /** Replaces a queued lossy send, or keeps only the newest value while waiting for credit. */
-  private sendNewest<D>(encodeFrame: SequencedEncoder<D>, data: D, keep: (data: D) => D): void {
+  /** Puts `send` in the mailbox of its lossy stream on its wire; with no wire, it waits as the newest alone. */
+  private sendLossy(send: LossySend): void {
     const sends = this.lossyStreamOnWire()
-    if (sends !== null) return sends.send({ frame: this.lossyFrame(encodeFrame, data), ack: null })
-    if (this.sendCredit.isOutOfCredit()) {
-      // Validate the new value before replacing the one already held.
-      this.connection.assertFits(this, encodeFrame, data)
-      const kept = keep(data)
-      this.heldLossy = () => this.handLossy(encodeFrame, kept)
-      return
-    }
-    this.heldLossy = null
-    this.handLossy(encodeFrame, data)
+    if (sends === null) this.holdOffline(send)
+    else sends.send(send)
   }
 
-  private handLossy<D>(encodeFrame: SequencedEncoder<D>, data: D): void {
-    const added = this.replaceNewestLossy(encodeFrame, data)
-    if (added !== null) {
-      this.sendCredit.adjustBytes(added)
-      return
-    }
-    const sent = this.connection.sendSequenced(this, 'data', encodeFrame, data)
-    this.sendCredit.count(sent?.byteLength ?? 0)
-    this.newestLossySeq = sent?.seq
+  /** `send` takes the place of the lossy send waiting for a wire: that one's acknowledgement settles as the next that
+   *  goes does. */
+  protected holdOffline(send: LossySend): void {
+    const replaced = this.offlineLossy?.ack
+    if (replaced) this.supersededAcks.push(replaced)
+    this.offlineLossy = send
   }
 
   /** `data` encoded as its lossy frame, its header's index and seq written once it goes. Throws where the server
@@ -600,6 +587,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   private dropLossySends(err: Error): void {
     this.lossySends?.dispose()
     this.lossySends = null
+    const offline = this.offlineLossy?.ack
+    if (offline) this.supersededAcks.push(offline)
+    this.offlineLossy = null
     for (const { reject } of this.supersededAcks) reject(err)
     this.supersededAcks = []
   }
@@ -639,19 +629,13 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.supersededAcks = []
   }
 
-  /** Send the lossy value held for credit before the next reliable frame. */
+  /** Commits its lossy sends, oldest first, ahead of the reliable frame that follows them. */
   private flushLossy(): void {
     this.lossySends?.flush()
-    const send = this.heldLossy
-    if (send === null) return
-    this.heldLossy = null
-    send()
-  }
-
-  /** Send the held lossy value when the server grants enough credit. */
-  private lossyMayGo(): void {
-    this.lossySends?.mayGo()
-    if (this.heldLossy !== null && !this.sendCredit.isOutOfCredit()) this.flushLossy()
+    const offline = this.offlineLossy
+    if (offline === null) return
+    this.offlineLossy = null
+    this.handLossySend(offline)
   }
 
   /** Registers the acknowledgement before handing the frame to the transport. */
@@ -673,7 +657,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _finalize(err: Error | undefined): void {
-    this.heldLossy = null
     const ackErr = err ?? new ChannelClosedError()
     this.dropLossySends(ackErr)
     this.listeners.clear()

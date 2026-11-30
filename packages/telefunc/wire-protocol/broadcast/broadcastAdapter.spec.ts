@@ -1060,5 +1060,14 @@ describe("a server subscriber's `opened` around its broadcast's graceful close",
 
 /** A carrier no receipt reaches. */
 function idleCarrier(): LossyCarrier {
-  return new LossyCarrier({ transmittedBytes: 0, reservedBytes: 0, confirmedBytes: 0, ackGapMs: () => 0, ask() {} })
+  return new LossyCarrier({
+    transmittedBytes: 0,
+    reservedBytes: 0,
+    confirmedBytes: 0,
+    ackGapMs: () => 0,
+    ask() {},
+    grantRoom: () => Infinity,
+    roomWanted() {},
+    idlesBetweenBatches: false,
+  })
 }

@@ -217,8 +217,7 @@ export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
 export const WIRE_SEND_AHEAD_ROUND_TRIPS = 4
 /** How many milliseconds of its uplink's measured rate a page hands its socket ahead of acknowledgements (the allowance
  *  in `ClientHeadroom`). It caps only that part: a page hands at least `WIRE_SEND_AHEAD_MIN_BYTES`, so on a link that
- *  drains less than that in 300 ms, a frame waits in the socket longer. A lossy send's confirmation is late past this,
- *  its slack and a round trip (`behindAfter` in `WsTransport`). */
+ *  drains less than that in 300 ms, a frame waits in the socket longer. */
 export const WIRE_QUEUE_DELAY_MS = 300
 /** What a lossy sender allows past its wire's own wait and its least round trip: their variation, a confirmation's wait. */
 export const LOSSY_CONFIRM_SLACK_MS = 300

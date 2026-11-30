@@ -13,7 +13,6 @@ type BufferedFrame = {
   kind: OutboundFrameKind
   channelIx: number
   seq?: number
-  waitingSince: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
 /** A channel's last frame while it waits: `forHeadroom` for the transport's headroom, else held. */
@@ -34,8 +33,6 @@ interface SendQueueOwner {
   readonly liveWire: boolean
   /** Whether the wire can accept this channel's frames during RECONCILE. */
   takesLive(record: ChannelRecord): boolean
-  /** The connection is between reconnect attempts. */
-  readonly reconnecting: boolean
   readonly transport: ClientChannelTransport
   /** The largest frame the server accepts from `channel`. */
   maxFrameBytesOf(channel: MuxChannel): number
@@ -81,7 +78,7 @@ class SendQueue {
   /** Sends after the frames waiting for headroom; holds it while sends are held back or its channel isn't attached. */
   send(record: ChannelRecord, seq: number, frame: Uint8Array<ArrayBuffer>, kind: OutboundFrameKind): void {
     if (!this.canSendImmediately(record)) {
-      this.hold({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
+      this.hold({ frame, kind, channelIx: record.ix, seq })
       return
     }
     // Send older frames first.
@@ -92,7 +89,7 @@ class SendQueue {
       transport.sendFrame({ kind, frame })
       return
     }
-    this.waitForHeadroom({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
+    this.waitForHeadroom({ frame, kind, channelIx: record.ix, seq })
   }
 
   /** Validate the frame before taking a sequence number, then report its sequence and size after handing it off. */
@@ -124,7 +121,7 @@ class SendQueue {
     if (record === undefined) return false
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
-      this.hold({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
+      this.hold({ frame, kind, channelIx: record.ix })
       return true
     }
     this.owner.transport.sendFrame({ kind, frame })
@@ -151,22 +148,6 @@ class SendQueue {
     const queued = this.queuedLast(channel, seq)
     if (queued !== null) this.swap(queued, frameAt(queued.record, seq))
     return queued !== null
-  }
-
-  /** Puts the frame `frameAt` makes in the place of `channel`'s frame `seq` while that waits, is the channel's last, and
-   *  the page is behind, and returns the bytes it adds over that one: null once it went, as the wire then has it, once
-   *  the channel sent a frame after it, which must not arrive ahead of what takes its place, or while the link keeps
-   *  up. A page with no wire, and a channel no wire has opened yet, have no link to keep up with. */
-  replaceWaiting(channel: MuxChannel, seq: number, frameAt: FrameAt): number | null {
-    const queued = this.queuedLast(channel, seq)
-    if (queued === null) return null
-    const { record, entry, forHeadroom } = queued
-    const away = !forHeadroom && (this.owner.reconnecting || record.state.tag === 'pending')
-    const oldest = forHeadroom
-      ? this.waitingForHeadroom.peek()
-      : this.sendBuffer.find((held) => held.channelIx === record.ix)
-    if (!away && !this.isBehind(oldest ?? entry)) return null
-    return this.swap(queued, this.fitting(channel, frameAt(record, seq)))
   }
 
   /** `channel`'s frame `seq` while it is the channel's last and still waits, for headroom or held. */
@@ -317,10 +298,6 @@ class SendQueue {
     this.awaitedPrefix = 0
     this.waitingForHeadroom = new Fifo()
     this.waitingForHeadroomBytes = 0
-  }
-
-  private isBehind({ waitingSince }: BufferedFrame): boolean {
-    return performance.now() - waitingSince > this.owner.transport.behindAfter
   }
 
   private canSendImmediately(record: ChannelRecord): boolean {

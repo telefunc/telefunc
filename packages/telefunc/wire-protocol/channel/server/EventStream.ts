@@ -6,7 +6,7 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
 import { SSE_FLUSH_THROTTLE_MS, WIRE_GATHER_BYTES } from '../../constants.js'
 import { textEncoder } from '../../wire/envelope.js'
-import { encode } from '../../wire/frame.js'
+import { encode, ms32, stampReceiptSent } from '../../wire/frame.js'
 import { encodeSseEvent } from '../../wire/SseEvents.js'
 import { HEADER, readTag, readU16, writeHeader } from '../../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag, passesData } from '../../wire/tags.js'
@@ -136,6 +136,17 @@ class EventStream implements BufferedWireQueue, LossyPath {
     this.waiting.push(ask)
     this.waitingBytes += ask.byteLength
   }
+
+  /** `LossyPath` */
+  readonly idlesBetweenBatches = false
+
+  /** `LossyPath`: a value joins the stream as it is granted. */
+  grantRoom(): number {
+    return Infinity
+  }
+
+  /** `LossyPath` */
+  roomWanted(): void {}
 
   /** Whether a frame of channel `ix` is under way or waits: one of its lossy values sent now would pass it. */
   waitsIn(ix: number): boolean {
@@ -299,6 +310,7 @@ class EventStream implements BufferedWireQueue, LossyPath {
 
   /** Gives the stream bytes `start` to `end` of `frame` as an event: every frame's bytes go to the stream here. */
   private pushEvent(frame: Uint8Array<ArrayBuffer>, start: number, end: number): void {
+    if (frame[0] === TAG.RECEIPT) stampReceiptSent(frame, ms32(performance.now()))
     this.takes = this.stream.push(encodeSseEvent(frame, start, end))
     this.pushedBytes += end - start
     if (frame[0] === TAG.RECEIPT_REQ) this.carrier.askHanded(performance.now())

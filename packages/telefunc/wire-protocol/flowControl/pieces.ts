@@ -27,6 +27,7 @@ import {
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   encode,
   lengthBytes,
+  ms32,
   writeMessageFrame,
   type PiecesAck,
 } from '../wire/frame.js'
@@ -1210,9 +1211,10 @@ abstract class PieceReceiver implements AckScheduleOwner {
 
   /** Answers a RECEIPT_REQ that arrived at `at`, the last of what it took, at once and alone. */
   private answerAsk(at: number): void {
-    const ms = Math.floor(at) >>> 0
-    const sentAtMs = Math.floor(performance.now()) >>> 0
-    this.owner.sendAck(encode.receipt({ took: this.took >>> 0, tookAtMs: ms, askAtMs: ms, sentAtMs }))
+    const ms = ms32(at)
+    this.owner.sendAck(
+      encode.receipt({ took: this.took >>> 0, tookAtMs: ms, askAtMs: ms, sentAtMs: ms32(performance.now()) }),
+    )
   }
 
   /** Takes an ANNOUNCE that arrived at `at`: one of 0 bytes opens an announcement; one naming its bytes closes it. */

@@ -55,11 +55,6 @@ class LossyStream<U = unknown> {
     return this.mailbox.last?.unit ?? null
   }
 
-  /** The values waiting go, as a newer one takes their place. */
-  letWaitingGo(): void {
-    this.replaceWaiting()
-  }
-
   /** Whether a send made now takes the place of the value waiting. */
   replaces(): boolean {
     return this.skipping
@@ -81,10 +76,10 @@ class LossyStream<U = unknown> {
 
   /** Puts `unit` in the mailbox, in place of the one waiting if it skips, and lets its carrier grant it. */
   send(unit: U): void {
-    if (this.skipping) this.replaceWaiting()
+    if (this.skipping) this.letWaitingGo()
     else if (this.mailbox.length > 0 && this.fallsBehind()) {
       this.skipping = true
-      this.replaceWaiting()
+      this.letWaitingGo()
     }
     const value = { unit, kept: false, at: performance.now() }
     this.mailbox.push(value)
@@ -111,7 +106,7 @@ class LossyStream<U = unknown> {
     if (this.skipping || this.mailbox.length <= 1) return
     this.skipping = true
     const newest = this.mailbox.pop()
-    this.replaceWaiting()
+    this.letWaitingGo()
     if (newest !== undefined) {
       this.mailbox.push(newest)
       this.mailboxBytes += this.host.bytes(newest.unit)
@@ -131,7 +126,7 @@ class LossyStream<U = unknown> {
 
   /** Its values go, uncommitted. */
   dispose(): void {
-    this.replaceWaiting()
+    this.letWaitingGo()
     this.carrier.leave(this)
   }
 
@@ -141,7 +136,8 @@ class LossyStream<U = unknown> {
     if (kept) this.host.letGo(unit)
   }
 
-  private replaceWaiting(): void {
+  /** The values waiting go, as a newer one takes their place. */
+  letWaitingGo(): void {
     if (this.mailbox.length > 0) this.replacedAt = performance.now()
     for (let value = this.mailbox.shift(); value !== undefined; value = this.mailbox.shift()) {
       if (value.kept) this.host.letGo(value.unit)
@@ -149,9 +145,9 @@ class LossyStream<U = unknown> {
     this.mailboxBytes = 0
   }
 
-  /** Its mailbox holds more than the streams sharing the wire drain within the slack, while its page fell behind; or
-   *  more than they drain within a round trip, a receipt's batching and the slack, while its oldest value waited a round
-   *  trip and the slack. */
+  /** Its mailbox holds more than the streams sharing the wire drain within the slack, while its page fell behind; or,
+   *  unless it waits only for its path's next batch, more than they drain within a round trip, a receipt's batching and
+   *  the slack, while its oldest value waited a round trip and the slack. */
   private fallsBehind(): boolean {
     const carrier = this.carrier
     const now = performance.now()
@@ -159,6 +155,8 @@ class LossyStream<U = unknown> {
     if (rate === 0) return false
     const drainMs = (this.mailboxBytes * Math.max(1, carrier.streams)) / rate
     if (carrier.behind(now)) return drainMs > LOSSY_CONFIRM_SLACK_MS
+    // Its link idles between the batches: the rate measures the batching, not the link, and the window grows by each.
+    if (carrier.waitsForBatch) return false
     const { baseRtt } = carrier.clock
     const oldest = this.mailbox.peek()
     return (

@@ -17,8 +17,18 @@ import {
   type ChannelTransport,
   type ChannelTransports,
 } from '../../constants.js'
-import { channelOf, decodeClientFrame, encode, isOneFrame, messageFrames, tookOf, withTook } from '../../wire/frame.js'
+import {
+  channelOf,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  messageFrames,
+  ms32,
+  tookOf,
+  withTook,
+} from '../../wire/frame.js'
 import { readTag } from '../../wire/header.js'
+import { U32_SIZE } from '../../wire/envelope.js'
 import { TAG, isWireCtrlTag } from '../../wire/tags.js'
 import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
 import { getSessionToken } from '../../wire/requestKind.js'
@@ -156,6 +166,9 @@ type WireEntry = {
   holds: Session | null
   /** Close reason, or null while open. Queued receives check it before dispatch. */
   closed: WireClose | null
+  /** On a wire that takes no pieces, what its requests delivered, as its page counts it, for its RECEIPTs: the bytes of
+   *  its frames, each with its length, when the last of them arrived, and when the newest RECEIPT_REQ did. */
+  took: { bytes: number; at: number; askAt: number }
 }
 
 function getChannelMux(): ChannelMux {
@@ -285,6 +298,7 @@ class ChannelMux implements UpgradeStagesOwner {
       request,
       holds: null,
       closed: null,
+      took: { bytes: 0, at: 0, askAt: 0 },
     }
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
@@ -446,12 +460,17 @@ class ChannelMux implements UpgradeStagesOwner {
     if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame)
     if (tag === TAG.ANNOUNCE) return this.receiveAnnounce(entry, rawFrame)
     const now = performance.now()
+    const { pieces } = entry.sender
     if (arrival !== 'pieced') {
-      entry.sender.pieces?.receiver.arrived(tag as number, byteLength, now, arrival)
+      if (pieces !== null) pieces.receiver.arrived(tag as number, byteLength, now, arrival)
+      else this.tookFrame(entry, byteLength, now)
       state.deliveries.note(now, byteLength)
     }
-    // A receipt's ask was answered as it arrived; neither waits on the recv chain, nor is charged to it.
-    if (tag === TAG.RECEIPT_REQ) return Promise.resolve(null)
+    // A receipt's ask is answered as it arrives; neither waits on the recv chain, nor is charged to it.
+    if (tag === TAG.RECEIPT_REQ) {
+      if (pieces === null) this.answerAsk(entry, now)
+      return Promise.resolve(null)
+    }
     if (tag === TAG.RECEIPT) return this.receiveReceipt(entry, rawFrame, now)
     state.recvBacklog.bytes += byteLength
     state.recvBacklog.frames++
@@ -633,6 +652,22 @@ class ChannelMux implements UpgradeStagesOwner {
     if (!awaited) return false
     entry.state.awaited.refuse(awaited, cause)
     return true
+  }
+
+  /** A frame of `bytes` arrived at `at` on a wire that takes no pieces: its page counts it with its length. */
+  private tookFrame(entry: WireEntry, bytes: number, at: number): void {
+    entry.took.bytes += U32_SIZE + bytes
+    entry.took.at = at
+  }
+
+  /** Answers a RECEIPT_REQ that arrived at `at` on a wire that takes no pieces, on its event stream: its sent time is
+   *  written as the stream takes it. */
+  private answerAsk(entry: WireEntry, at: number): void {
+    const { took } = entry
+    took.askAt = at
+    entry.sender.send(
+      encode.receipt({ took: took.bytes >>> 0, tookAtMs: ms32(took.at), askAtMs: ms32(at), sentAtMs: 0 }),
+    )
   }
 
   /** Takes a RECEIPT for the wire's lossy sends; one for bytes never sent ends the session. */

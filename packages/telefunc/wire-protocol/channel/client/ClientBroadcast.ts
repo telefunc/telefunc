@@ -18,8 +18,7 @@ import { broadcastMessages } from '../channelMessages.js'
 import { ChannelClosedError } from '../channelErrors.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
-import { ClientChannel, type ClientChannelOptions, type LossySend } from './ClientChannel.js'
-import type { LossyStream } from '../LossyStream.js'
+import { ClientChannel, type ClientChannelOptions } from './ClientChannel.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 
 type ClientBroadcastOptions = ClientChannelOptions & { key: string; lossy?: boolean }
@@ -28,10 +27,8 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   declare readonly key: string
   private readonly broadcastListeners = new Listeners<BroadcastListener<T>>()
   private readonly broadcastBinaryListeners = new Listeners<BroadcastBinaryListener>()
-  /** A newer publish replaces this page's own that no wire has taken yet: see `replaceNewestLossy`. */
+  /** A newer publish takes the place of this page's own that no wire has taken yet. */
   private readonly lossy: boolean
-  /** The receipt of this page's newest lossy publish, which one that takes its place gets too. */
-  private newestReceipt: Promise<ChannelPublishAck> | null = null
 
   constructor(options: ClientBroadcastOptions) {
     super(options)
@@ -65,28 +62,19 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   /** On a lossy broadcast, a publish that takes the place of one still waiting gets that one's receipt. */
   private sendPublish<D>(encodeFrame: SequencedEncoder<D>, data: D): Promise<ChannelPublishAck> {
     if (!this.lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
+    const frame = this.lossyFrame(encodeFrame, data)
     const publishes = this.lossyStreamOnWire()
-    if (publishes !== null) return this.publishLossy(publishes, this.lossyFrame(encodeFrame, data))
-    const newest = this.newestReceipt
-    if (newest !== null && this.replaceNewestLossy(encodeFrame, data) !== null) return newest
-    const { seq, receipt } = this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data)
-    this.newestLossySeq = seq
-    this.newestReceipt = receipt
-    return receipt
-  }
-
-  /** Puts the publish in the mailbox of `publishes`, its wire's: where it takes the place of the one waiting, it shares
-   *  that one's acknowledgement. */
-  private publishLossy(publishes: LossyStream<LossySend>, frame: Uint8Array<ArrayBuffer>): Promise<ChannelPublishAck> {
-    const waiting = publishes.replaces() ? publishes.held : null
+    const waiting = publishes?.replaces() ? publishes.held : null
     const shared = waiting?.ack ?? null
-    if (waiting !== null && shared !== null) {
+    // Where it takes the place of one waiting in its wire's mailbox, it shares that one's acknowledgement.
+    if (publishes !== null && waiting !== null && shared !== null) {
       waiting.ack = null
       publishes.send({ frame, ack: shared })
       return shared.promise
     }
     const ack = createDeferred<ChannelPublishAck>()
-    publishes.send({ frame, ack })
+    if (publishes === null) this.holdOffline({ frame, ack })
+    else publishes.send({ frame, ack })
     return this.lifecycle.trackAck(ack.promise)
   }
 

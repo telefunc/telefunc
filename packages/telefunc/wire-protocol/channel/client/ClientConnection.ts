@@ -64,9 +64,6 @@ interface MuxConnection {
     data: T,
     onQueued?: (seq: number) => void,
   ): { seq: number; byteLength: number } | null
-  /** Puts a newer frame in the place of the channel's frame `seq` while that still waits to go and is the channel's last,
-   *  and returns the bytes it adds over that one: null once it went, or once the channel sent a frame after it. */
-  replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
   /** Throws where `data`, encoded by `encodeFrame`, is larger than the server accepts, as its send would. */
   assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void
   /** What paces `channel`'s lossy sends on its wire, null where none does. */
@@ -138,9 +135,6 @@ type ClientChannelTransport = {
   headroom(): number
   /** What paces the lossy sends of its reconciled wire: null with none, or on a wire whose sends it doesn't pace. */
   readonly carrier: LossyCarrier | null
-  /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip,
-   *  so `Infinity` before that is measured. */
-  readonly behindAfter: number
   /** Bytes of the frames it was handed that haven't gone out to the network. */
   bufferedAmount(): number
   abandonActiveTransport(): void
@@ -193,7 +187,11 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     telefuncUrl,
     options,
     cacheKey,
-  }: { telefuncUrl: string; options: ClientConnectionOptions; cacheKey: string }) {
+  }: {
+    telefuncUrl: string
+    options: ClientConnectionOptions
+    cacheKey: string
+  }) {
     this.cacheKey = cacheKey
     this.telefuncUrl = telefuncUrl
     this.lifecycle = new WireLifecycle({ owner: this, telefuncUrl, options })
@@ -245,10 +243,6 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     onQueued?: (seq: number) => void,
   ): { seq: number; byteLength: number } | null {
     return this.sendQueue.sendSequenced(channel, kind, ({ ix }, seq) => encodeFrame(ix, data, seq), onQueued)
-  }
-
-  replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null {
-    return this.sendQueue.replaceWaiting(channel, seq, ({ ix }, at) => encodeFrame(ix, data, at))
   }
 
   assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void {

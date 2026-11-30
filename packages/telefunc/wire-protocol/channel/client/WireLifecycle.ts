@@ -321,10 +321,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.upgrade.forget()
   }
 
-  get reconnecting(): boolean {
-    return this.state.tag === 'reconnecting'
-  }
-
   get sendsOpen(): boolean {
     return this.connected && !this.exchange.reconciling && !this.upgrade.gatesSends && !this.exchange.reconcileOwed
   }
@@ -378,7 +374,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (!this.transport.hasWire() && !this.transport.isConnecting()) {
       // While a reconnect waits, its attempt's RECONCILE lists this channel: it starts none sooner, nor one past the
       // recovery's deadline.
-      if (!this.reconnecting) this.startWire()
+      if (this.state.tag !== 'reconnecting') this.startWire()
       return
     }
     this.exchange.scheduleRegisterReconcile()

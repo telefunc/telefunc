@@ -25,6 +25,13 @@ interface LossyPath {
   ackGapMs(baseRtt: number): number
   /** Sends a RECEIPT_REQ behind every frame lane `lane` has waiting, or with `null`, ahead of what waits. */
   ask(lane: number | null): void
+  /** The most bytes a value granted now may have: a path that batches its frames takes them only into the batch it
+   *  builds, as far as that has room. */
+  grantRoom(): number
+  /** A value waits for room: a path that batches its frames builds its next batch by its deadline. */
+  roomWanted(): void
+  /** Its link idles between the batches it builds: its last came back before the next could go. */
+  readonly idlesBetweenBatches: boolean
 }
 
 /** Paces one direction of a wire's lossy sends to what its receiver takes, as `RECEIPT`s report it. The streams with a
@@ -76,6 +83,11 @@ class LossyCarrier {
     return this.path.ackGapMs(this.clock.baseRtt)
   }
 
+  /** Whether what waits, waits for its path's next batch, not for its link. */
+  get waitsForBatch(): boolean {
+    return this.path.idlesBetweenBatches
+  }
+
   /** Whether its receiver showed a queue past what a page that keeps up waits, or stopped answering. */
   behind(now: number): boolean {
     return this.clock.overloaded || now >= this.stallAt()
@@ -122,7 +134,10 @@ class LossyCarrier {
         const next = stream.next
         if (!stream.hasValue()) this.leave(stream)
         else if (stream.canGo()) {
-          if (!this.grant(stream, now)) return this.askAlone(now)
+          const bytes = stream.nextBytes()
+          if (!this.admits(bytes, now)) return this.refused(now)
+          if (bytes > this.path.grantRoom()) return this.path.roomWanted()
+          this.grant(stream, bytes, now)
           granted = true
         }
         stream = next
@@ -130,15 +145,16 @@ class LossyCarrier {
     }
   }
 
-  /** Grants `stream`'s next value if the window admits it, and sends it to the back. */
-  private grant(stream: LossyStream, now: number): boolean {
-    const bytes = stream.nextBytes()
+  /** The window refused a value: it asks alone, so that a receipt comes to free the room. */
+  private refused(now: number): void {
+    // Draining for a probe, it sends only asks: no rate spans that.
+    if (this.refreshing) this.clock.busyFrom = this.path.transmittedBytes + this.path.reservedBytes
+    this.askAlone(now)
+  }
+
+  /** Grants `stream`'s next value, of `bytes`, and sends it to the back. */
+  private grant(stream: LossyStream, bytes: number, now: number): void {
     const held = this.path.transmittedBytes + this.path.reservedBytes
-    if (!this.admits(bytes, now)) {
-      // Draining for a probe, it sends only asks: no rate spans that.
-      if (this.refreshing) this.clock.busyFrom = held
-      return false
-    }
     // With at most control frames in flight, the link was idle: no rate spans that.
     if (held - this.clock.frontier <= LOSSY_QUIET_BYTES) this.clock.busyFrom = held
     const probe = this.probes(now)
@@ -149,7 +165,25 @@ class LossyCarrier {
     const rate = this.clock.paceRate(now)
     if (rate > 0) this.pacerNextAt = Math.max(this.pacerNextAt, now) + bytes / (LOSSY_WINDOW_GAIN * rate)
     this.askBehind(lane, probe, now)
-    return true
+  }
+
+  /** Whether a stream has a value the window admits now. */
+  hasReady(): boolean {
+    const now = performance.now()
+    for (let stream = this.head; stream !== null; stream = stream.next) {
+      if (stream.hasValue() && stream.canGo() && this.admits(stream.nextBytes(), now)) return true
+    }
+    return false
+  }
+
+  /** Its path changed under the same count of bytes: the frontier and what was sent stay, what the old path measured
+   *  goes, the next value probes the new one, and the ask throttle starts over. */
+  repath(): void {
+    this.clock.restart(this.clock.frontier, this.path.transmittedBytes + this.path.reservedBytes)
+    this.refreshing = true
+    this.lastAskAt = Number.NEGATIVE_INFINITY
+    this.askOwed = false
+    this.owedLane = null
   }
 
   /** Its frontier starts at what the reliable sender knows the receiver took, and what was in flight then is asked

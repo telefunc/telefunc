@@ -5,8 +5,6 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_TRANSPORT,
-  LOSSY_CONFIRM_SLACK_MS,
-  WIRE_QUEUE_DELAY_MS,
   WS_CLOSE_PAGE_LEFT,
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
@@ -317,11 +315,6 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     if (kind === 'acknowledgement') sender.carry(() => receiver.report(frame))
     else headroom.send(receiver.report(frame))
     if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
-  }
-
-  /** Its frames wait behind the wire's queues, and for headroom that acknowledgements free. */
-  get behindAfter(): number {
-    return LOSSY_CONFIRM_SLACK_MS + WIRE_QUEUE_DELAY_MS + (this.pieces?.uplink.roundTrips.pathRtt ?? 0)
   }
 
   headroom(): number {

@@ -4,7 +4,6 @@ import { assert } from '../../../utils/assert.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
   CHANNEL_TRANSPORT,
-  LOSSY_CONFIRM_SLACK_MS,
   SSE_FLUSH_THROTTLE_MS,
   SSE_POST_FLOOR_MS,
   SSE_POST_IDLE_FLUSH_DELAY_MS,
@@ -14,6 +13,7 @@ import {
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
   UPGRADE_DRAIN_TIMEOUT_MS,
+  WIRE_PIECES_ACK_GAP_MS,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
 import {
@@ -26,9 +26,10 @@ import {
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { Uplink } from '../../flowControl/client/Uplink.js'
 import { Downlink } from '../../flowControl/client/Downlink.js'
+import { LossyCarrier, type LossyPath } from '../../flowControl/LossyCarrier.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { getWireUrl } from './getSessionUrl.js'
-import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, ms32 } from '../../wire/frame.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import { readTag, readU16 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
@@ -89,14 +90,21 @@ type SseTransportOptions = {
 }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
-class SseTransport implements UpgradeSource {
+class SseTransport implements UpgradeSource, LossyPath {
   private readonly telefuncUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly userHeaders: Record<string, string> | undefined
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
-  readonly carrier = null
+  /** Paces the lossy sends of the wire it opened last. */
+  private lossy = new LossyCarrier(this)
+  /** The frames its wire's requests carried, each with its length, as the server counts them for its receipts. */
+  private transmitted = 0
+  /** The POST being built, which lossy values granted now go in: the bytes of its metadata. */
+  private building: { metadataBytes: number } | null = null
+  /** How long its last answered batch POST took. */
+  private lastPostMs = Infinity
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
   uplink = new Uplink()
@@ -267,6 +275,72 @@ class SseTransport implements UpgradeSource {
     return this.transportAbort !== null
   }
 
+  /** What paces its lossy sends while its wire is open. */
+  get carrier(): LossyCarrier | null {
+    return this.openState.tag === 'open' ? this.lossy : null
+  }
+
+  /** `LossyPath` */
+  get transmittedBytes(): number {
+    return this.transmitted
+  }
+
+  /** `LossyPath`: what the outbox holds, as its POST carries it; the upload takes a frame as it is sent. */
+  get reservedBytes(): number {
+    return this.streamRequest.tag === 'active' ? 0 : this.outboxBytes + U32_SIZE * this.outbox.length
+  }
+
+  /** `LossyPath`: the server confirms no byte of the wire but by its receipts. */
+  get confirmedBytes(): number {
+    return 0
+  }
+
+  /** `LossyPath`: the server answers an ask as it arrives, and asks go in POSTs, one out at a time, so the next leaves
+   *  once the throttle ends and the POST before it came back. On the upload, they go as they are sent. */
+  ackGapMs(baseRtt: number): number {
+    return this.streamRequest.tag === 'active' ? WIRE_PIECES_ACK_GAP_MS : Math.max(this.flushThrottleMs, baseRtt)
+  }
+
+  /** `LossyPath`: an ask goes as data does, behind what waits. */
+  ask(): void {
+    this.sendFrame({ kind: 'data', frame: encode.receiptReq() })
+  }
+
+  /** `LossyPath`: in batches, its last POST came back within the throttle. */
+  get idlesBetweenBatches(): boolean {
+    return this.streamRequest.tag !== 'active' && this.lastPostMs < this.flushThrottleMs
+  }
+
+  /** `LossyPath`: values go in a POST as it is built, as far as its size goes, one alone whatever its size. */
+  grantRoom(): number {
+    if (this.streamRequest.tag === 'active') return Infinity
+    if (this.building === null) return 0
+    if (this.outbox.length === 0) return Infinity
+    const body = this.building.metadataBytes + this.outboxBytes + U32_SIZE * (this.outbox.length + 1)
+    return Math.min(this.postBytes, this.owner.ssePostLimit) - body
+  }
+
+  /** `LossyPath`: the values wait for the next POST, which goes by the data deadline. */
+  roomWanted(): void {
+    if (!this.flushing && this.hasWire()) this.flushScheduler.schedule(this.getFrameDeadline('data', performance.now()))
+  }
+
+  /** `frame` leaves in a request of its wire: it counts, with its length, and an ask is handed. */
+  private handed(frame: Uint8Array<ArrayBuffer>): void {
+    this.transmitted += U32_SIZE + frame.byteLength
+    if (frame[0] === TAG.RECEIPT_REQ) this.lossy.askHanded(performance.now())
+  }
+
+  /** The POST being built takes the lossy values that may go now. */
+  private takeLossy(): void {
+    this.building = { metadataBytes: encodeSseRequestMetadata({ connId: this.connId }).byteLength }
+    try {
+      this.lossy.turn()
+    } finally {
+      this.building = null
+    }
+  }
+
   isConnecting(): boolean {
     return this.openState.tag !== 'idle' && this.openState.tag !== 'open'
   }
@@ -275,7 +349,7 @@ class SseTransport implements UpgradeSource {
     if (this.streamRequest.tag === 'active') {
       this.streamRequest.upload.body.push(encodeU32(frame.frame.byteLength))
       this.streamRequest.upload.body.push(frame.frame)
-      return
+      return this.handed(frame.frame)
     }
     const now = performance.now()
     const own = this.getFrameDeadline(frame.kind, now)
@@ -379,6 +453,10 @@ class SseTransport implements UpgradeSource {
     const startedAt = performance.now()
     this.connId = randomUuid()
     this.took = { bytes: 0, at: 0, askAt: 0 }
+    this.transmitted = 0
+    this.lastPostMs = Infinity
+    this.lossy.close()
+    this.lossy = new LossyCarrier(this)
     this.uplink = new Uplink()
     this.downlink = new Downlink(this.uplink)
     const abortController = new AbortController()
@@ -390,6 +468,7 @@ class SseTransport implements UpgradeSource {
       { connId: this.connId, streamResponse: true },
       stage.initialFrames.map((entry) => entry.frame),
     )
+    for (const { frame } of stage.initialFrames) this.handed(frame)
     const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
@@ -504,7 +583,9 @@ class SseTransport implements UpgradeSource {
       const frame = this.serialize(entry)
       body.push(encodeU32(frame.byteLength))
       body.push(frame)
+      this.handed(frame)
     }
+    this.lossy.repath()
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
@@ -607,6 +688,10 @@ class SseTransport implements UpgradeSource {
       onOpenAck()
     } else if (frame.tag === TAG.RECEIPT_REQ) {
       if (this.transportAbort === abortController) this.oweReceipt(performance.now())
+    } else if (frame.tag === TAG.RECEIPT) {
+      // One for more than the wire sent ends it, as an unreadable frame does.
+      if (this.transportAbort === abortController && !this.lossy.receipt(frame, performance.now()))
+        return { end: undefined }
     } else if (frame.tag === TAG.PONG) {
       if (this.transportAbort !== abortController) return null
       this.heartbeat?.resetPong()
@@ -711,12 +796,14 @@ class SseTransport implements UpgradeSource {
   private async flushOutbox(): Promise<void> {
     const wire = this.transportAbort
     // Leave a browser connection free for the unanswered open request.
-    if (wire === null || this.openState.tag === 'awaiting-headers' || this.flushing || this.outbox.length === 0) return
-    this.flushScheduler.cancel()
+    if (wire === null || this.openState.tag === 'awaiting-headers' || this.flushing) return
+    if (this.outbox.length === 0 && !this.lossy.hasReady()) return
     this.postOutBytes = 0
     const now = performance.now()
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
+    this.takeLossy()
+    this.flushScheduler.cancel()
     const queued = this.takeOutboxHead()
     const head = this.foldHeading(queued)
     this.folded = null
@@ -727,6 +814,7 @@ class SseTransport implements UpgradeSource {
         head?.blob,
       )
       this.postOutBytes = body.size
+      for (const { frame } of queued) this.handed(frame)
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
@@ -749,11 +837,14 @@ class SseTransport implements UpgradeSource {
     // refresh goes again whatever it was answered: its limit is cumulative.
     if (answer === 'left') return this.requeue(queued.filter(isWindowRefresh))
     if (answer?.tag === 'expected') {
-      this.sizePosts(post.bytes, performance.now() - post.startedAt)
+      this.lastPostMs = performance.now() - post.startedAt
+      this.sizePosts(post.bytes, this.lastPostMs)
       this.uplink.roundTrips.postAnswered(performance.now() - oldestQueuedAt(queued))
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
     }
+    // Any other answer came from what read none of it: its frames count again as they go again.
+    if (answer !== null) this.transmitted -= bytesOf(queued) + U32_SIZE * queued.length
     // Telefunc's own: the server no longer has the wire, ended a channel or the page's session, or isn't served so.
     // Nothing of it is counted as a refusal of the data.
     const refusedBy = telefuncEndOf(answer)
@@ -869,12 +960,6 @@ class SseTransport implements UpgradeSource {
     )
   }
 
-  /** Its frames wait for their POST's turn: the throttle, or the POST ahead of them, which takes a round trip. */
-  get behindAfter(): number {
-    const roundTrip = this.uplink.roundTrips.pathRtt
-    return LOSSY_CONFIRM_SLACK_MS + Math.max(this.flushThrottleMs, roundTrip) + roundTrip
-  }
-
   headroom(): number {
     return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.postOutBytes ?? 0) - this.outboxBytes
   }
@@ -903,6 +988,7 @@ class SseTransport implements UpgradeSource {
       else this.scheduleFlush()
       return
     }
+    if (this.lossy.hasReady()) return this.roomWanted()
     if (this.held.length === 0) this.settleDrained()
   }
 
@@ -965,6 +1051,7 @@ class SseTransport implements UpgradeSource {
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
     const wire = this.transportAbort
     if (wire === null) return
+    this.handed(frame)
     const answer = await this.answerOn(
       this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
@@ -983,6 +1070,7 @@ class SseTransport implements UpgradeSource {
     if (!this.hasWire()) return
     const wire = this.transportAbort
     assert(wire)
+    for (const frame of frames) this.handed(frame)
     const answer = await this.answerOn(
       this.postAndRead(encodeSseRequest({ connId: this.connId }, frames), wire.signal),
       wire,
@@ -1094,6 +1182,7 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
+    this.lossy.close()
     // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
     if (abortController) {
       this.postClose()
@@ -1135,11 +1224,6 @@ function isDataOf(entry: OutboxEntry, ix: number): boolean {
 
 function isSequenced({ frame }: OutboxEntry): boolean {
   return isSequencedTag(frame[0])
-}
-
-/** The low 32 bits of `ms`, a time on this page's clock, as a RECEIPT carries it. */
-function ms32(ms: number): number {
-  return Math.floor(ms) >>> 0
 }
 
 function isWindowRefresh({ frame }: OutboxEntry): boolean {

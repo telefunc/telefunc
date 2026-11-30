@@ -15,6 +15,8 @@ export {
   isCloseOutcomeFrame,
   tellsLastRead,
   channelOf,
+  stampReceiptSent,
+  ms32,
 }
 export type {
   AckResultStatus,
@@ -298,7 +300,7 @@ const encode = {
     writeU32(frame, HEADER, took)
     writeU32(frame, HEADER + 4, tookAtMs)
     writeU32(frame, HEADER + 8, askAtMs)
-    writeU32(frame, HEADER + 12, sentAtMs)
+    stampReceiptSent(frame, sentAtMs)
     return frame
   },
   prepare: (payload: PreparePayload) => encodeJsonFrame(TAG.PREPARE, payload),
@@ -506,6 +508,16 @@ function tellsLastRead<F extends DecodedFrame>(
 function channelOf(raw: Uint8Array): number | undefined {
   const tag = readTag(raw)
   return tag !== 0 && !isWireCtrlTag(tag) && raw.byteLength >= HEADER ? readU16(raw, 1) : undefined
+}
+
+/** Writes into RECEIPT `frame` when it leaves its sender, on the sender's clock: what it waited there is the receiver's. */
+function stampReceiptSent(frame: Uint8Array<ArrayBuffer>, sentAtMs: number): void {
+  writeU32(frame, HEADER + 12, sentAtMs)
+}
+
+/** The low 32 bits of `ms`, a time on its sender's clock, as a RECEIPT carries it. */
+function ms32(ms: number): number {
+  return Math.floor(ms) >>> 0
 }
 
 function decode(frame: Uint8Array): DecodedFrame {

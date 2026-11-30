@@ -34,8 +34,7 @@ class ChannelAttach {
   }
 
   /** The channel's entry in the RECONCILE sent each time it attaches to `uplink`'s wire: a probe of a path it hasn't
-   *  measured, and a broadcast's want. A page of broadcasts alone measures its round trip so: how long a frame may wait
-   *  before the page counts as behind (`behindAfter`) needs it. */
+   *  measured, and a broadcast's want. */
   state(uplink: Uplink): AttachState {
     const probe = this.receiveCredit.probeAttach(uplink.roundTrips)
     return {

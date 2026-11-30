@@ -81,12 +81,7 @@ class SendCredit {
   /** Takes back `messages` frames of `bytes` that were counted and never reached the peer. */
   refund(bytes: number, messages: number): void {
     this.sentMessages -= messages
-    this.adjustBytes(-bytes)
-  }
-
-  /** Adjusts byte credit without changing the message count. */
-  adjustBytes(delta: number): void {
-    this.sentBytes += delta
+    this.sentBytes -= bytes
     this.tryWakeCreditWaiters()
   }
 
