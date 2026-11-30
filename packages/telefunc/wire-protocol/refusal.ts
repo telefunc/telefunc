@@ -17,8 +17,8 @@ const QUOTE_OR_BACKSLASH = /["\\]/g
 /** A backslash and the character it escapes in a quoted string, a `quoted-pair` (RFC 9110 section 5.6.4). */
 const QUOTED_PAIR = /\\([\s\S])/g
 
-/** One `; name=value` parameter, as MIME Sniffing reads it: the name, then either a quoted value (group 2), its closing
- *  quote optional and anything after it up to the next `;` ignored, or a token value (group 3) without trailing spaces. */
+/** A refusal `; name=value` parameter with optional whitespace around `=` and either a quoted value (group 2, closing
+ *  quote optional and trailing characters before `;` ignored) or an unquoted value (group 3, trailing spaces trimmed). */
 const MIME_PARAMETER = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]?|[^"\\])*)"?[^;]*|([^;]*?)\s*(?=;|$))/g
 
 /** What follows `kind=frames` in an end `wireEnd` wrote: a channel's index, where it names one, then the cause's code. */
@@ -72,9 +72,8 @@ function wireEnd({ kind, channel, cause }: Pick<Refusal, 'kind' | 'channel' | 'c
   return `${REFUSAL_MEDIA_TYPE}; kind=${kind}${named}${caused}`
 }
 
-/** The kind and the reason of a `Content-Type` value `refusalContentType` wrote, with its parameters read as MIME
- *  Sniffing reads them (https://mimesniff.spec.whatwg.org/#parse-a-mime-type), whatever spacing and case an
- *  intermediary gave them: the first of each name, in any case, its value quoted or a token. */
+/** The kind and reason of a `Content-Type` value `refusalContentType` wrote: the first value per parameter name
+ *  (case-insensitive), tolerating optional whitespace around `=` and quoted or unquoted values. */
 function parseRefusal(value: string): { kind: string | undefined; reason: string | undefined } {
   const parameters = new Map<string, string>()
   for (const [, name = '', quoted, token = ''] of value.matchAll(MIME_PARAMETER)) {
