@@ -220,8 +220,8 @@ class SendQueue {
   }
 
   /** Sends waiting frames while the transport takes them, a frame of each channel in turn, each channel's in order. A
-   *  channel whose next frame the transport doesn't take, or that the server awaits, is passed over for the rest of the
-   *  call, as what it leaves only shrinks; the next call starts with the channels that sent nothing in this one, in
+   *  channel whose next frame the transport doesn't take, or that can't send yet (`canSendQueued`), is passed over for
+   *  the rest of the call, as what it leaves only shrinks; the next call starts with the channels that sent nothing in this one, in
    *  their order. It stops once a frame it handed ended the wire (`onWireDisconnected`). */
   private sendWaiting(): void {
     const { turns, wiresLost } = this
@@ -241,7 +241,7 @@ class SendQueue {
       // Of `sendFrame`'s callbacks, only a wire loss empties a line or takes a turn out, and it ends the loop.
       assert(line && held !== undefined)
       const { frame, kind, seq } = held
-      if (record.awaited || !transport.takes(record.ix, frame.byteLength)) {
+      if (!this.canSendQueued(record) || !transport.takes(record.ix, frame.byteLength)) {
         if (i < count) unsent.push(record)
         else sent.push(record)
         continue
@@ -429,8 +429,13 @@ class SendQueue {
   /** Whether channel `ix` can send a queued frame. */
   private readonly isRunnable = (ix: number): boolean => {
     const record = this.channels.get(ix)
-    if (record === undefined || record.awaited) return false
-    return this.owner.sendsOpen || this.owner.takesLive(record)
+    return record !== undefined && this.canSendQueued(record)
+  }
+
+  /** Whether `record` can send a queued frame: the server has its channel, and no RECONCILE out names it unless sends
+   *  are open. */
+  private canSendQueued(record: ChannelRecord): boolean {
+    return !record.awaited && (this.owner.sendsOpen || this.owner.takesLive(record))
   }
 
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once

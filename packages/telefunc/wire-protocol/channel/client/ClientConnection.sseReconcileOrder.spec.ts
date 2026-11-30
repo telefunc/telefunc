@@ -278,3 +278,33 @@ test(
     expect(seqsOf(0)).toEqual([1, 2, 3, 4])
   },
 )
+
+// B registers on A's live wire: its RECONCILE's POST carries B's first frame and leaves the second waiting for room.
+// The POST's answer frees room before the RECONCILED, which leaves B out, so the server awaits B.
+test(
+  'a frame a registration left waiting goes once the server attaches its channel, not when room frees',
+  { timeout: 20_000 },
+  async () => {
+    open()
+    await within(3000, 'open', () => stream !== null)
+    reconciled([0])
+    await delay(100)
+    const b = open()
+    void b.send(message(70 * 1024))
+    void b.send(message(128))
+    await within(5000, "B's RECONCILE", () => reconciles.length >= 2)
+    await delay(500)
+    const beforeReconciled = seqsOf(1)
+    reconciled([0])
+    await delay(500)
+    const beforeAttach = seqsOf(1)
+    // The server has B's first frame, carried with its RECONCILE.
+    push(encode.attachResult(1, 1))
+    await within(5000, "B's frame after its ATTACH_RESULT", () => seqsOf(1).length >= 2)
+    expect({ beforeReconciled, beforeAttach, after: seqsOf(1) }).toEqual({
+      beforeReconciled: [1],
+      beforeAttach: [1],
+      after: [1, 2],
+    })
+  },
+)
