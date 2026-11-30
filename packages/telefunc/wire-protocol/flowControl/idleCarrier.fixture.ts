@@ -10,6 +10,7 @@ function idleCarrier(): LossyCarrier {
     confirmedBytes: 0,
     ackGapMs: () => 0,
     ask() {},
+    asksAhead: false,
     fitsNext: () => true,
     roomWanted() {},
     idlesBetweenBatches: () => false,

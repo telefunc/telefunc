@@ -141,6 +141,9 @@ class EventStream implements BufferedWireQueue, LossyPath {
     this.waitingBytes += ask.byteLength
   }
 
+  /** `LossyPath`: the stream is in order. */
+  readonly asksAhead = false
+
   /** `LossyPath`: a window that drained before the page's batched receipt leaves the stream idle until it comes. */
   idlesBetweenBatches(drained: boolean): boolean {
     return drained

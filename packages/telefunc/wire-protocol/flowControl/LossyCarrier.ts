@@ -30,8 +30,11 @@ interface LossyPath {
   readonly confirmedBytes: number
   /** The longest from one receipt leaving its receiver to the next, given the least round trip `baseRtt`. */
   ackGapMs(baseRtt: number): number
-  /** Sends a RECEIPT_REQ behind every frame lane `lane` has waiting, or with `null`, ahead of what waits. */
+  /** Sends a RECEIPT_REQ behind every frame lane `lane` has waiting, or with `null`, ahead of what waits where
+   *  `asksAhead`. */
   ask(lane: number | null): void
+  /** Whether an ask with no lane goes ahead of the frames waiting: on a path in order, every ask goes behind them. */
+  readonly asksAhead: boolean
   /** Whether a value of `bytes` granted now goes in what the path sends next: a path that batches its frames takes
    *  them only into the batch it builds, where its selector would place them. */
   fitsNext(bytes: number): boolean
@@ -57,6 +60,7 @@ function piecePath(sender: PieceSender): LossyPath {
     },
     ackGapMs: () => WIRE_PIECES_ACK_GAP_MS,
     ask: (lane) => sender.ask(encode.receiptReq(), lane),
+    asksAhead: true,
     fitsNext: () => true,
     roomWanted: () => {},
     idlesBetweenBatches: () => false,
@@ -291,10 +295,13 @@ class LossyCarrier {
   }
 
   /** A refused value asks alone, so that a receipt comes to free the room. Past a batched path's outstanding ask it
-   *  asks again, since its receiver answers only the asks it holds when its batch goes, until the receiver stalls. */
+   *  asks again, since its receiver answers only the asks it holds when its batch goes, until the receiver stalls. Past
+   *  the one ask that waits behind the rest of a frame in pieces, with none outstanding, it goes ahead of that rest. */
   private askAlone(now: number): void {
-    if (this.reserved.length > 0 || this.flight() === 0) return
-    if (this.clock.asking && (this.clock.ackGap <= WIRE_PIECES_ACK_GAP_MS || !this.mayAskAgain(now))) return
+    if (this.flight() === 0) return
+    if (this.reserved.length > 0) {
+      if (!this.path.asksAhead || this.reserved.length > 1 || this.reserved.peek() === true || this.clock.asking) return
+    } else if (this.clock.asking && (this.clock.ackGap <= WIRE_PIECES_ACK_GAP_MS || !this.mayAskAgain(now))) return
     if (this.filling || now - this.lastAskAt < WIRE_PIECES_ACK_GAP_MS) return this.owe(null)
     this.sendAsk(null, false, now)
   }

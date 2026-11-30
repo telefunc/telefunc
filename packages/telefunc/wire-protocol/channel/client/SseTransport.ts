@@ -309,6 +309,9 @@ class SseTransport implements UpgradeSource, LossyPath {
     this.sendFrame({ kind: 'data', frame: encode.receiptReq() })
   }
 
+  /** `LossyPath`: its frames go in order. */
+  readonly asksAhead = false
+
   /** `LossyPath`: in batches, its last POST came back within the throttle. */
   idlesBetweenBatches(): boolean {
     return this.streamRequest.tag !== 'active' && this.lastPostMs < this.flushThrottleMs

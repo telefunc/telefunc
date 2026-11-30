@@ -1,12 +1,16 @@
-// A page's lossy sends over a real server: the values its server takes, and the batch POSTs that carry them.
+// A page's lossy sends over a real server: the values its server takes, and the batch POSTs that carry them. Then a
+// carrier's grants and asks on a link it measured, on a controlled clock.
 
-import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Telefunc } from '../../serve/node.js'
 import { config as serverConfig } from '../../node/server/serverConfig.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { ClientChannel } from './client/ClientChannel.js'
 import { getChannelMux } from './server/ChannelMux.js'
+import { LossyStream } from './LossyStream.js'
+import { LossyCarrier } from '../flowControl/LossyCarrier.js'
+import { WIRE_PIECES_ACK_GAP_MS } from '../constants.js'
 
 serverConfig.channel = { transports: ['sse', 'ws'] }
 
@@ -103,3 +107,110 @@ for (const transport of ['sse', 'ws'] as const) {
     channel.abort()
   })
 }
+
+afterEach(() => vi.useRealTimers())
+
+/** A carrier on a WebSocket's path, at 100 B/ms with a round trip of 10 ms, as two receipts measured them. A value goes
+ *  to the socket as it is granted, or past `pieceBytes`, its first piece does and its rest waits in its lane. An ask
+ *  goes as `PieceSender.ask` sends it: behind a rest its lane holds, otherwise at once. `asks` records each handed. */
+function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const start = performance.now()
+  const at = (ms: number) => vi.advanceTimersByTime(start + ms - performance.now())
+  const asks: ('ahead' | 'behind')[] = []
+  let rest: { lane: number; bytes: number; asked: boolean } | null = null
+  const handAsk = (kind: 'ahead' | 'behind') => {
+    asks.push(kind)
+    carrier.askHanded(performance.now())
+  }
+  const path = {
+    transmittedBytes: 0,
+    reservedBytes: 0,
+    confirmedBytes: 0,
+    /** The largest value the path's next send takes. */
+    room: Number.POSITIVE_INFINITY,
+    ackGapMs: () => WIRE_PIECES_ACK_GAP_MS,
+    ask(lane: number | null) {
+      if (lane !== null && rest?.lane === lane) rest.asked = true
+      else handAsk('ahead')
+    },
+    asksAhead: true,
+    fitsNext: (bytes: number) => bytes <= path.room,
+    roomWanted() {},
+    idlesBetweenBatches: () => false,
+  }
+  const carrier = new LossyCarrier(path)
+  /** A receipt arrives: its receiver, 5 ms away on the sender's clock, took `took` bytes, all handed unless given, the
+   *  newest ask it answers having reached it at `askedAt`. */
+  const receipt = (askedAt: number, took = path.transmittedBytes) => {
+    const sentAt = performance.now() - 5
+    return carrier.receipt({ took, tookAtMs: sentAt, askAtMs: start + askedAt, sentAtMs: sentAt }, performance.now())
+  }
+  const stream = (lane: number) => {
+    const granted: number[] = []
+    const host = { blocked: false }
+    const lossy = new LossyStream<number>({
+      carrier,
+      lane,
+      host: {
+        hand(bytes) {
+          granted.push(bytes)
+          const first = Math.min(bytes, pieceBytes)
+          path.transmittedBytes += first
+          if (first === bytes) return
+          rest = { lane, bytes: bytes - first, asked: false }
+          path.reservedBytes += rest.bytes
+        },
+        hold() {},
+        letGo() {},
+        bytes: (bytes) => bytes,
+        outOfCredit: () => false,
+        waitsOnWire: () => host.blocked,
+      },
+    })
+    return { lossy, granted, host }
+  }
+  /** The rest of the frame in pieces goes, and the ask behind it. */
+  const restGoes = () => {
+    if (rest === null) return
+    path.transmittedBytes += rest.bytes
+    path.reservedBytes -= rest.bytes
+    if (rest.asked) handAsk('behind')
+    rest = null
+  }
+  const seeding = stream(0)
+  // A probe of 1,000 B measures the round trip; the 10,000 B after it, the receiver's rate over 100 ms.
+  seeding.lossy.send(1000)
+  at(1)
+  seeding.lossy.send(6000)
+  at(10)
+  receipt(5, 1000)
+  at(11)
+  seeding.lossy.send(4000)
+  at(110)
+  receipt(55)
+  asks.length = 0
+  return { at, asks, carrier, path, receipt, restGoes, stream }
+}
+
+test('a refused value asks ahead of the rest of a frame in pieces, and the ask behind that rest still goes', () => {
+  const { at, asks, carrier, receipt, restGoes, stream } = measuredLink({ pieceBytes: 8000 })
+  stream(0).lossy.send(40_000)
+  expect(asks).toEqual([])
+  // The pacer holds the next value until the 40,000 B went at the link's rate.
+  const next = stream(1)
+  at(200)
+  next.lossy.send(1000)
+  expect(asks).toEqual(['ahead'])
+  // One ask ahead at a time: the next refusal waits for its receipt.
+  at(260)
+  carrier.turn()
+  expect(asks).toEqual(['ahead'])
+  at(300)
+  restGoes()
+  expect(asks).toEqual(['ahead', 'behind'])
+  at(320)
+  expect(receipt(305)).toBe(true)
+  at(430)
+  expect(next.granted).toEqual([1000])
+})
