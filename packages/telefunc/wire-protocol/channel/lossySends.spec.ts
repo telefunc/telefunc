@@ -13,6 +13,7 @@ import { getChannelMux } from './server/ChannelMux.js'
 import { LossyStream } from './LossyStream.js'
 import { LossyCarrier } from '../flowControl/LossyCarrier.js'
 import { LinkClock } from '../flowControl/LinkClock.js'
+import { RoundTrips } from '../flowControl/RoundTrips.js'
 import { ms32 } from '../wire/frame.js'
 import { WIRE_PIECES_ACK_GAP_MS } from '../constants.js'
 
@@ -85,6 +86,18 @@ test('a healthy batched page sends 400 lossy values of 4 KiB in order, in POSTs 
   channel.abort()
 })
 
+test('a batched page sends lossy values past 64 KiB in POSTs that grow past one value', async () => {
+  const { channel, received } = await open('sse')
+  for (let value = 0; value < 80; value++) {
+    void channel.sendBinary(valueOf(value, 80 * 1024), { lossy: true })
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  await vi.waitFor(() => expect(received.at(-1)).toBe(79), { timeout: 10_000 })
+  expect(received).toEqual(Array.from({ length: 80 }, (_, value) => value))
+  expect(posts.sizes.length).toBeLessThanOrEqual(10)
+  channel.abort()
+})
+
 test('a lossy send after a POST refused as too large and retried goes on', { timeout: 15_000 }, async () => {
   posts.tooLargePast = 28 * 1024
   try {
@@ -114,6 +127,19 @@ test('a page behind a 413 limit on its POSTs keeps only its newest lossy value',
   } finally {
     posts.tooLargePast = Number.POSITIVE_INFINITY
   }
+})
+
+test('a batched page sends no empty POST when the lossy value it saw ready gave its place to one the window refuses', async () => {
+  const { channel, received } = await open('sse')
+  const answered = vi.spyOn(RoundTrips.prototype, 'postAnswered')
+  // Each time the outbox empties, a value seems ready, though none the window admits is in the mailbox.
+  vi.spyOn(LossyCarrier.prototype, 'hasReady').mockReturnValue(true)
+  void channel.sendBinary(valueOf(1, 64))
+  await vi.waitFor(() => expect(received).toEqual([1]))
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  // An empty POST would have no oldest frame to time.
+  expect(answered.mock.calls.filter(([wait]) => !Number.isFinite(wait))).toEqual([])
+  channel.abort()
 })
 
 test("a lossy page broadcast's publishes before its wire opens share one acknowledgement", async () => {
@@ -158,12 +184,15 @@ for (const transport of ['sse', 'ws'] as const) {
   })
 }
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
-/** A carrier on a WebSocket's path, at 100 B/ms with a round trip of 10 ms, as two receipts measured them. A value goes
- *  to the socket as it is granted, or past `pieceBytes`, its first piece does and its rest waits in its lane. An ask
- *  goes as `PieceSender.ask` sends it: behind a rest its lane holds, otherwise at once. `asks` records each handed. */
-function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
+/** A carrier on a WebSocket's path, or with `asksAhead` false, on a path in order. A value goes to the socket as it is
+ *  granted, or past `pieceBytes`, its first piece does and its rest waits in its lane. An ask goes as `PieceSender.ask`
+ *  sends it: behind a rest its lane holds, otherwise at once. `asks` records each handed. */
+function link({ pieceBytes = Number.POSITIVE_INFINITY, ackGapMs = WIRE_PIECES_ACK_GAP_MS, asksAhead = true } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const start = performance.now()
   const at = (ms: number) => vi.advanceTimersByTime(start + ms - performance.now())
@@ -179,12 +208,12 @@ function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
     confirmedBytes: 0,
     /** The largest value the path's next send takes. */
     room: Number.POSITIVE_INFINITY,
-    ackGapMs: () => WIRE_PIECES_ACK_GAP_MS,
+    ackGapMs: () => ackGapMs,
     ask(lane: number | null) {
       if (lane !== null && rest?.lane === lane) rest.asked = true
-      else handAsk('ahead')
+      else handAsk(asksAhead ? 'ahead' : 'behind')
     },
-    asksAhead: true,
+    asksAhead,
     fitsNext: (bytes: number) => bytes <= path.room,
     roomWanted() {},
     idlesBetweenBatches: () => false,
@@ -228,6 +257,13 @@ function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
     if (rest.asked) handAsk('behind')
     rest = null
   }
+  return { at, asks, carrier, path, receipt, restGoes, stream }
+}
+
+/** `link`, at 100 B/ms with a round trip of 10 ms, as two receipts measured them. */
+function measuredLink(options: { pieceBytes?: number } = {}) {
+  const measured = link(options)
+  const { at, asks, receipt, stream } = measured
   const seeding = stream(0)
   // The ask behind the first 1,000 B measures the round trip; the 10,000 B after it, the receiver's rate over 100 ms.
   seeding.lossy.send(1000)
@@ -240,7 +276,7 @@ function measuredLink({ pieceBytes = Number.POSITIVE_INFINITY } = {}) {
   at(110)
   receipt(55)
   asks.length = 0
-  return { at, asks, carrier, path, receipt, restGoes, stream }
+  return measured
 }
 
 test('a stream that fell behind is granted its newest value only once the window and its path take it', () => {
@@ -287,6 +323,94 @@ test('a refused value asks ahead of the rest of a frame in pieces, and the ask b
   expect(receipt(305)).toBe(true)
   at(430)
   expect(next.granted).toEqual([1000])
+})
+
+test('before its first round trip, values to a receiver that batches its receipts go at once under one ask, whose receipt measures the round trip and the rate', () => {
+  const { at, asks, receipt, stream } = link({ ackGapMs: 200, asksAhead: false })
+  const values = stream(0)
+  // 1,000 B every 60 ms, past the ask throttle: the first value's ask stays the only one.
+  for (const ms of [0, 60, 120, 180]) {
+    at(ms)
+    values.lossy.send(1000)
+  }
+  expect(values.granted).toEqual([1000, 1000, 1000, 1000])
+  // A value past the 64 KiB window waits, and asks no more.
+  at(190)
+  values.lossy.send(62_000)
+  expect(asks).toEqual(['behind'])
+  // Its receipt, written once the receiver took all 4,000 B: a round trip of 10 ms, and 3,000 B in the 190 ms after the
+  // ask arrived. The 62,000 B go alone, at that rate, so the next value waits for them.
+  at(200)
+  receipt(5)
+  at(300)
+  values.lossy.send(1000)
+  expect(values.granted).toEqual([1000, 1000, 1000, 1000, 62_000])
+})
+
+test('on a path in order, a lossy value goes at once beside a busy sibling channel, and asks no more than covers what was handed', () => {
+  const { at, asks, path, receipt, stream } = link({ ackGapMs: 200, asksAhead: false })
+  // A sibling channel's 20,000 B are in flight as the first value comes: one ask goes behind them, the value beside them.
+  path.transmittedBytes = 20_000
+  const values = stream(0)
+  values.lossy.send(1000)
+  expect(asks).toEqual(['behind'])
+  expect(values.granted).toEqual([1000])
+  // The receipt for the sibling's bytes measures the round trip; the next value asks behind all that was handed.
+  at(60)
+  receipt(55, 20_000)
+  values.lossy.send(1000)
+  expect(asks).toEqual(['behind', 'behind'])
+  // A value the window refuses asks no more: the outstanding ask covers every byte handed.
+  values.lossy.send(70_000)
+  at(200)
+  expect(asks).toEqual(['behind', 'behind'])
+  expect(values.granted).toEqual([1000, 1000])
+})
+
+test('values at 60 a second over a 900 ms round trip go on without a pause past the round trip window', () => {
+  const { at, carrier, path, stream } = link()
+  // The receiver, 450 ms away each way, takes all it is sent and answers each ask as it arrives.
+  const arriving: { end: number; at: number }[] = []
+  const ask = path.ask
+  path.ask = (lane) => {
+    arriving.push({ end: path.transmittedBytes, at: performance.now() + 450 })
+    ask(lane)
+  }
+  const values = stream(0)
+  const grantedAt: number[] = []
+  for (let ms = 0; ms <= 19_000; ms++) {
+    at(ms)
+    for (let next = arriving[0]; next !== undefined && next.at + 450 <= ms; next = arriving[0]) {
+      arriving.shift()
+      const writtenAt = ms32(next.at)
+      carrier.receipt({ took: next.end, tookAtMs: writtenAt, askAtMs: writtenAt, sentAtMs: writtenAt }, ms)
+    }
+    if (ms % 50 === 0 || ms % 50 === 17 || ms % 50 === 33) values.lossy.send(1024)
+    while (grantedAt.length < values.granted.length) grantedAt.push(ms)
+  }
+  // Each value goes as it is sent, 16 or 17 ms after the last.
+  const gaps = grantedAt.filter((ms) => ms >= 2000).map((ms, ix, from) => (ix === 0 ? 0 : ms - from[ix - 1]!))
+  expect(Math.max(...gaps)).toBe(17)
+})
+
+test('a link whose receipts show a standing queue for half the round trip window drains it under a gain below 1', () => {
+  const clock = new LinkClock(() => WIRE_PIECES_ACK_GAP_MS)
+  // An ask every 500 ms, 5,000 B after the last: 10 B/ms. It crosses in 200 ms each way, the first and the last with
+  // no queue, the rest behind 100 ms of one.
+  const caps: number[] = []
+  for (let step = 0; step <= 12; step++) {
+    const handedAt = 500 * step
+    const took = 5000 * (step + 1)
+    const askAt = handedAt + 200 + (step === 0 || step === 12 ? 0 : 100)
+    clock.asked(took, handedAt)
+    clock.receipt({ took, tookAtMs: handedAt + 300, askAtMs: askAt, sentAtMs: handedAt + 300 }, took, handedAt + 500)
+    caps.push(clock.cap(handedAt + 500))
+  }
+  // 10 B/ms times 1.25 of the 400 ms round trip and the 50 ms ack gap, until 5 s pass with a queue; then 0.75 of it.
+  expect(caps[9]).toBe(5500)
+  expect(caps[11]).toBe(3500)
+  // A receipt with no queue: the gain is back, and the link shows room for the gain on the ack gap too.
+  expect(caps[12]).toBe(5625)
 })
 
 /** A clock that measured 100 asks, 10 ms apart, each handed at the next of `fractions` into its millisecond, crossing
