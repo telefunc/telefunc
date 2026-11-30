@@ -20,9 +20,9 @@ type BufferedFrame = {
 /** A sequenced frame waiting for the transport to take it; `order` is its place among all that waited. Its `seq` is the
  *  one its channel's replay takes it at as it goes: none where the replay holds it already. */
 type HeldFrame = BufferedFrame & { order: number }
-/** A frame `sendReplayed` hands: `held` where it is a sequenced frame that never went, which its channel's replay takes
- *  as it goes, and in which a newer frame may take its place till then. */
-type ReleasedFrame = OutboundFrame & { held?: HeldFrame }
+/** A frame `sendReplayed` hands: with a `seq`, a sequenced frame that never went, which its channel's replay takes at
+ *  that seq as it goes, and in which a newer frame may take its place till then; else one that goes as it is. */
+type ReleasedFrame = (HeldFrame & { seq: number }) | (OutboundFrame & { seq?: undefined })
 /** A channel's last frame while it waits: `forHeadroom` for the transport to take it, else held. */
 type QueuedLast = { record: ChannelRecord; entry: BufferedFrame; forHeadroom: boolean }
 /** Encode a frame with its channel index and sequence number. */
@@ -108,7 +108,7 @@ class SendQueue {
     const held = { frame, kind, channelIx: record.ix, seq, waitingSince: performance.now(), order: this.waited++ }
     // A send from inside a handoff (a custom `fetch`) must not pass the channel's frames still to hand.
     if (handing === null) this.waitForHeadroom(record, held)
-    else handing.frames.push({ kind, frame, released: true, held })
+    else handing.frames.push(held)
   }
 
   /** Validate the frame before taking a sequence number, then report its sequence and size after handing it off. */
@@ -201,8 +201,8 @@ class SendQueue {
     const { handing } = this
     if (handing !== null) {
       for (let i = handing.next; i < handing.frames.length; i++) {
-        const { held } = handing.frames[i]!
-        if (held?.channelIx === ix) yield held
+        const released = handing.frames[i]!
+        if (released.seq !== undefined && released.channelIx === ix) yield released
       }
     }
     for (const entry of this.sendBuffer) if (entry.channelIx === ix) yield entry
@@ -221,45 +221,39 @@ class SendQueue {
 
   /** Sends waiting frames while the transport takes them, a frame of each channel in turn, each channel's in order. A
    *  channel whose next frame the transport doesn't take, or that can't send yet (`canSendQueued`), is passed over for
-   *  the rest of the call, as what it leaves only shrinks; the next call starts with the channels that sent nothing in this one, in
-   *  their order. It stops once a frame it handed ended the wire (`onWireDisconnected`). */
+   *  the rest of the call, as what it leaves only shrinks; the next call starts with the channels passed over, in the
+   *  order they were. It stops once a frame it handed ended the wire (`onWireDisconnected`). */
   private sendWaiting(): void {
     const { turns, wiresLost } = this
-    const count = turns.length
-    if (count === 0) return
     const { transport } = this.owner
-    // `turns` keeps every channel while frames go, for `onWireDisconnected` to find; one that starts waiting
-    // meanwhile joins its end.
-    const queue = turns.slice()
-    const unsent: ChannelRecord[] = []
-    const sent: ChannelRecord[] = []
-    for (let i = 0; i < queue.length; i++) {
-      const record = queue[i]
-      assert(record !== undefined)
+    // One pass over `turns` in place, which keeps every waiting channel while frames go, for `onWireDisconnected` to
+    // find: the channels passed over move up to its front, and a turn after one of each channel ahead goes to its end,
+    // as does a channel that starts waiting meanwhile.
+    let passedOver = 0
+    for (let i = 0; i < turns.length; i++) {
+      const record = turns[i]!
       const line = record.waiting
       const held = line?.peek()
       // Of `sendFrame`'s callbacks, only a wire loss empties a line or takes a turn out, and it ends the loop.
       assert(line && held !== undefined)
       const { frame, kind, seq } = held
       if (!this.canSendQueued(record) || !transport.takes(record.ix, frame.byteLength)) {
-        if (i < count) unsent.push(record)
-        else sent.push(record)
+        turns[passedOver++] = record
         continue
       }
       line.shift()
       this.waitingForHeadroomBytes -= frame.byteLength
-      // Its next frame goes after one of each channel ahead of it.
-      if (line.length > 0) queue.push(record)
+      if (line.length > 0) turns.push(record)
       if (seq !== undefined) record.replay.push(seq, frame, kind, ++this.handed)
       transport.sendFrame({ kind, frame, released: true })
       if (this.wiresLost !== wiresLost) return
     }
-    this.turns = [...unsent, ...sent, ...turns.slice(count)]
+    turns.length = passedOver
   }
 
-  /** Sends `frames` in order as the transport takes each, its channel's replay taking one that never went (`held`) as
-   *  it goes: one it doesn't take now waits for it in its channel's line, as do the channel's frames after it. Once one
-   *  of them ended the wire, the rest is `onWireDisconnected`'s; once one threw, the rest waits in its channels'
+  /** Sends `frames` in order as the transport takes each, its channel's replay taking one that never went (with a `seq`)
+   *  as it goes: one it doesn't take now waits for it in its channel's line, as do the channel's frames after it. Once
+   *  one of them ended the wire, the rest is `onWireDisconnected`'s; once one threw, the rest waits in its channels'
    *  lines. */
   sendReplayed(frames: ReleasedFrame[]): void {
     if (frames.length === 0) return
@@ -269,28 +263,29 @@ class SendQueue {
     this.handing = handing
     try {
       while (handing.next < frames.length && this.wiresLost === wiresLost) {
-        const outbound = frames[handing.next++]
-        assert(outbound !== undefined)
-        const { held } = outbound
-        const { kind, frame, receivedAt } = held ?? outbound
+        const released = frames[handing.next++]
+        assert(released !== undefined)
+        const { kind, frame, receivedAt } = released
         const record = isSequencedTag(readTag(frame)) ? this.channels.get(readU16(frame, 1)) : undefined
         if (record === undefined) {
-          transport.sendFrame(outbound)
+          transport.sendFrame(released.seq === undefined ? released : { kind, frame, released: true, receivedAt })
         } else if (isWaiting(record) || !transport.takes(record.ix, frame.byteLength)) {
           this.waitForHeadroom(
             record,
-            held ?? {
-              frame,
-              kind,
-              channelIx: record.ix,
-              waitingSince: performance.now(),
-              receivedAt,
-              order: this.waited++,
-            },
+            released.seq !== undefined
+              ? released
+              : {
+                  frame,
+                  kind,
+                  channelIx: record.ix,
+                  waitingSince: performance.now(),
+                  receivedAt,
+                  order: this.waited++,
+                },
           )
         } else {
-          // A frame of the replay has no `held`: the replay holds it already.
-          if (held?.seq !== undefined) record.replay.push(held.seq, frame, kind, ++this.handed)
+          // A frame of the replay has no `seq`: the replay holds it already.
+          if (released.seq !== undefined) record.replay.push(released.seq, frame, kind, ++this.handed)
           transport.sendFrame({ kind, frame, released: true, receivedAt })
         }
       }
@@ -305,12 +300,14 @@ class SendQueue {
   }
 
   /** Takes out, for the request that carries a RECONCILE, what channels not waiting for ATTACH_RESULT hold (see
-   *  `drain`), a channel the server awaits left out, as its replay waits for its ATTACH_RESULT. Records in `carriedFrom`
-   *  the first seq of each channel's frames: what goes before it, the RECONCILED's replay leaves to them. */
-  drainCarried(carriedFrom: Map<number, number>): ReleasedFrame[] {
+   *  `drain`), a channel the server awaits left out, as its replay waits for its ATTACH_RESULT. Records in `stagedFrom`
+   *  the first seq of each channel's frames, before the transport takes any: from it on, a channel's frames go from
+   *  this queue, carried in the request or left waiting in the channel's line, and its RECONCILED's replay stops
+   *  before it. */
+  drainCarried(stagedFrom: Map<number, number>): ReleasedFrame[] {
     const frames = this.drain(this.isSendable)
-    for (const { held } of frames) {
-      if (held?.seq !== undefined && !carriedFrom.has(held.channelIx)) carriedFrom.set(held.channelIx, held.seq)
+    for (const entry of frames) {
+      if (entry.seq !== undefined && !stagedFrom.has(entry.channelIx)) stagedFrom.set(entry.channelIx, entry.seq)
     }
     return frames
   }
@@ -318,21 +315,22 @@ class SendQueue {
   /** What an SSE wire's opening request carries behind its RECONCILE, which isn't handed one by one (`drainCarried`): of
    *  the sequenced frames, those the transport takes in that request, unless frames of their channel wait already; the
    *  others wait in their channel's line, to go behind it on the same wire. */
-  drainForReconcile(carriedFrom: Map<number, number>): OutboundFrame[] {
+  drainForReconcile(stagedFrom: Map<number, number>): OutboundFrame[] {
     const { transport } = this.owner
     const carried: OutboundFrame[] = []
     let ahead = 0
-    for (const { kind, frame, receivedAt, held } of this.drainCarried(carriedFrom)) {
-      // `drain` gives every sequenced frame a `held` with its seq.
-      if (held?.seq !== undefined) {
-        const record = this.channels.get(held.channelIx)
+    for (const released of this.drainCarried(stagedFrom)) {
+      const { kind, frame, receivedAt } = released
+      // `drain` keeps every sequenced frame's seq.
+      if (released.seq !== undefined) {
+        const record = this.channels.get(released.channelIx)
         assert(record !== undefined)
         if (isWaiting(record) || !transport.takes(record.ix, frame.byteLength, ahead)) {
-          this.waitForHeadroom(record, held)
+          this.waitForHeadroom(record, released)
           continue
         }
         ahead += frame.byteLength
-        record.replay.push(held.seq, frame, kind, ++this.handed)
+        record.replay.push(released.seq, frame, kind, ++this.handed)
       }
       carried.push({ kind, frame, released: true, receivedAt })
     }
@@ -340,8 +338,8 @@ class SendQueue {
   }
 
   /** Takes out what `releasable` channels held, in order: from a held frame of a channel no RECONCILE named yet, or one
-   *  a live wire doesn't take yet (`holdsBack`), every frame stays. Each sequenced frame keeps its seq (`held`) for its
-   *  replay to take as it goes. */
+   *  a live wire doesn't take yet (`holdsBack`), every frame stays. Each sequenced frame keeps its seq for its replay
+   *  to take as it goes. */
   drain(releasable: (ix: number) => boolean): ReleasedFrame[] {
     const frames: ReleasedFrame[] = []
     const sendBuffer = this.sendBuffer
@@ -362,8 +360,9 @@ class SendQueue {
       }
       const key = limitKey(entry)
       if (key !== null && newestLimit.get(key) !== entry) continue
-      const held = seq === undefined ? undefined : { ...entry, order: this.waited++ }
-      frames.push({ kind, frame, released: true, receivedAt, held })
+      frames.push(
+        seq === undefined ? { kind, frame, released: true, receivedAt } : { ...entry, seq, order: this.waited++ },
+      )
     }
     sendBuffer.length = writeIx
     this.awaitedPrefix = 0
@@ -503,10 +502,10 @@ class SendQueue {
     this.handing = null
     const { frames, next } = handing
     for (let i = next; i < frames.length; i++) {
-      const { held } = frames[i]!
-      if (held === undefined) continue
-      const record = this.channels.get(held.channelIx)
-      if (record !== undefined) this.waitForHeadroom(record, held)
+      const released = frames[i]!
+      if (released.seq === undefined) continue
+      const record = this.channels.get(released.channelIx)
+      if (record !== undefined) this.waitForHeadroom(record, released)
     }
   }
 

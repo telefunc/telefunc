@@ -49,14 +49,15 @@ type ReconcileInFlight = {
   ixes: Map<number, boolean>
   /** The BDP probes it carries, by channel; its RECONCILED answers each one no BDP_PING_ACK answered. */
   probes: Map<number, number>
-  /** Per channel, the first seq its wire carries behind it: the RECONCILED replays only the frames before it. */
-  carriedFrom: Map<number, number>
+  /** Per channel, the first seq its batch staged behind it, in its request or left waiting in the channel's line
+   *  (`SendQueue.drainCarried`): the RECONCILED replays only the frames before it. */
+  stagedFrom: Map<number, number>
   /** Its channels' ATTACH_RESULT frames from before its RECONCILED, applied with it: the server may build it first. */
   attachResults: Map<number, number | null>
 }
 
 function reconcileInFlight(): ReconcileInFlight {
-  return { ixes: new Map(), probes: new Map(), carriedFrom: new Map(), attachResults: new Map() }
+  return { ixes: new Map(), probes: new Map(), stagedFrom: new Map(), attachResults: new Map() }
 }
 
 type ReconcileBatch = {
@@ -203,7 +204,7 @@ class AttachExchange {
     const replayFirst = this.session !== null || this.sentBefore()
     return {
       reconcileFrame,
-      movedBufferedFrames: replayFirst ? [] : this.sendQueue.drainForReconcile(this.carriedFrom),
+      movedBufferedFrames: replayFirst ? [] : this.sendQueue.drainForReconcile(this.stagedFrom),
     }
   }
 
@@ -212,7 +213,7 @@ class AttachExchange {
   sendReconcileBatch(): void {
     const reconcileFrame = this.stageReconcile()
     if (!this.owner.transport.carriesReconcileInOpen) return this.owner.transport.sendFrame(reconcileFrame)
-    this.sendQueue.sendReplayed([reconcileFrame, ...this.sendQueue.drainCarried(this.carriedFrom)])
+    this.sendQueue.sendReplayed([reconcileFrame, ...this.sendQueue.drainCarried(this.stagedFrom)])
   }
 
   /** The old wire's last frame; a channel no RECONCILE named yet is left out, to reconcile after the handoff. */
@@ -305,7 +306,7 @@ class AttachExchange {
   /** Brings each channel `inFlight` named and the server attached to the server's state: the frames that replays, the
    *  channels that open on the wire, and those the server no longer has. */
   private attachNamed(
-    { ixes, carriedFrom }: ReconcileInFlight,
+    { ixes, stagedFrom }: ReconcileInFlight,
     serverHas: Map<number, number>,
   ): { frames: OutboundFrame[]; channelsToOpen: MuxChannel[]; omitted: number[] } {
     const attached = new Map<ChannelRecord, number>()
@@ -323,9 +324,9 @@ class AttachExchange {
     const replays: Replayed[] = []
     const channelsToOpen: MuxChannel[] = []
     for (const [record, lastSeq] of attached) {
-      // The replay stops before the first seq the wire carries behind the RECONCILE.
-      const carriedSeq = carriedFrom.get(record.ix) ?? Infinity
-      for (const replayed of this.attachRecord(record, lastSeq, carriedSeq - 1)) replays.push(replayed)
+      // The replay stops before the first seq staged behind the RECONCILE, though the wire may not carry it yet.
+      const stagedSeq = stagedFrom.get(record.ix) ?? Infinity
+      for (const replayed of this.attachRecord(record, lastSeq, stagedSeq - 1)) replays.push(replayed)
       if (record.state.tag !== 'closed') channelsToOpen.push(record.channel)
     }
     // Across its channels, what the page sent goes again in the order it was sent.
@@ -542,11 +543,11 @@ class AttachExchange {
     return this.buildReconcileFrame()
   }
 
-  /** Where the RECONCILE out records the first seq of each channel's frames its request carries. */
-  private get carriedFrom(): Map<number, number> {
+  /** Where the RECONCILE out records the first seq of each channel's frames staged behind it. */
+  private get stagedFrom(): Map<number, number> {
     const inFlight = this.reconciledWait?.inFlight
     assert(inFlight)
-    return inFlight.carriedFrom
+    return inFlight.stagedFrom
   }
 
   /** Whether a replay holds a frame the page sent. */
