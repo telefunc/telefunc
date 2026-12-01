@@ -42,7 +42,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
   private readonly copies = new Fifo<{ end: number; bytes: number }>()
   /** What waits for the path to take more: lossy values (`LossyStream`). */
-  private readonly roomWakes: (() => void)[] = []
+  private readonly roomWakes = new Set<() => void>()
   /** Wakes them once the path's lossy pace lets the next go. */
   private paceTimer: ReturnType<typeof setTimeout> | null = null
   private readonly demands: Demands
@@ -123,11 +123,15 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** `SocketSenderOwner`: the path took more. */
   onRoom(): void {
-    for (const wake of this.roomWakes.splice(0)) wake()
+    if (this.roomWakes.size === 0) return
+    const wakes = [...this.roomWakes]
+    this.roomWakes.clear()
+    for (const wake of wakes) wake()
   }
 
-  readonly wakeOnRoom = (wake: () => void): void => {
-    this.roomWakes.push(wake)
+  wakeOnRoom(wake: () => void): void {
+    if (this.state === 'closed' || this.roomWakes.has(wake)) return
+    this.roomWakes.add(wake)
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.waitsForRoom()
     else mode.queue.waitsForRoom()
@@ -281,7 +285,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.state = 'closed'
     this.owed = false
     this.held.clear()
-    this.roomWakes.length = 0
+    this.roomWakes.clear()
     if (this.paceTimer !== null) clearTimeout(this.paceTimer)
     this.paceTimer = null
     if (this.mode.kind === 'socket') this.mode.sender.close()

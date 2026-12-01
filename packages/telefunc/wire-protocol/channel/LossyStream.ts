@@ -10,7 +10,8 @@ interface LossyPath {
   takes(bytes: number): boolean
   /** Whether values of `bytes` waiting since `oldestAt` fall behind the path (`PathEstimate.fallsBehind`). */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean
-  /** Asks for `wake` once the path may take more: one function per wire, which a closed wire never calls. */
+  /** Asks for `wake` once the path may take more: the wire calls it once however often it was asked, and a closed wire
+   *  never does. */
   wakeOnRoom(wake: () => void): void
 }
 
@@ -40,8 +41,6 @@ class LossyStream<U> {
   private readonly host: LossyHost<U>
   /** Its values, oldest first, and when each was sent. */
   private readonly mailbox = new Fifo<{ unit: U; at: number }>()
-  /** The wire that wakes it, by its `wakeOnRoom`: one that closes never does, so the next wire is asked anew. */
-  private wakingOn: LossyPath['wakeOnRoom'] | null = null
 
   constructor(host: LossyHost<U>) {
     this.host = host
@@ -85,15 +84,10 @@ class LossyStream<U> {
       if (this.host.outOfCredit() || !path.takes(this.host.bytes(oldest.unit))) break
       this.commitOldest()
     }
-    if (this.mailbox.length === 0 || path === null || this.wakingOn === path.wakeOnRoom) return
-    this.wakingOn = path.wakeOnRoom
-    path.wakeOnRoom(this.wake)
+    if (this.mailbox.length > 0 && path !== null) path.wakeOnRoom(this.wake)
   }
 
-  private readonly wake = (): void => {
-    this.wakingOn = null
-    this.mayGo()
-  }
+  private readonly wake = (): void => this.mayGo()
 
   /** Commits every value it holds, oldest first: a reliable send of the channel follows them, or its wire goes. */
   flush(): void {

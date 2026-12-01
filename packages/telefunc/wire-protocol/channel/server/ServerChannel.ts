@@ -442,7 +442,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return {
       takes: (bytes) => sender.lossyTakes(index, bytes),
       fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
-      wakeOnRoom: sender.wakeOnRoom,
+      wakeOnRoom: (wake) => sender.wakeOnRoom(wake),
     }
   }
 
