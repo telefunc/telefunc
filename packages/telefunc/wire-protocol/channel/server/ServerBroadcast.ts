@@ -155,7 +155,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Subscribes to text publishes. See https://telefunc.com/channel#broadcastchannel-methods. */
   subscribe(callback: BroadcastListener<T>, options: { signal?: AbortSignal } = {}): Unsubscribe {
-    return this.addSubscriber(this.broadcastListeners, false, callback, options)
+    return this.addSubscriber(this.broadcastListeners, 'text', callback, options)
   }
 
   publishBinary(data: Uint8Array): Promise<ChannelPublishAck> {
@@ -165,24 +165,25 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   subscribeBinary(callback: BroadcastBinaryListener, options: { signal?: AbortSignal } = {}): Unsubscribe {
-    return this.addSubscriber(this.broadcastBinaryListeners, true, callback, options)
+    return this.addSubscriber(this.broadcastBinaryListeners, 'binary', callback, options)
   }
 
   /** Registers the listener before starting the backend, which can deliver synchronously. */
   private addSubscriber<L>(
     listeners: Listeners<L>,
-    binary: boolean,
+    kind: 'text' | 'binary',
     callback: L,
     options: { signal?: AbortSignal },
   ): Unsubscribe {
-    if (options.signal?.aborted) return unsubscribeOf(() => {})
+    const { signal } = options
+    if (signal?.aborted) return unsubscribeOf(() => {})
     if (this._phase === 'ended') return neverOpened(this.endError())
-    const { state, waiting } = binary ? this.binarySubscription : this.textSubscription
+    const { state, waiting } = kind === 'binary' ? this.binarySubscription : this.textSubscription
     const outcome = new Outcome()
     if (state.status === 'active') outcome.settle(true)
     else waiting.add(outcome)
     const remove = listeners.add(callback, {
-      ...options,
+      signal,
       onRemove: () => {
         // Once close callbacks have run, removal reports the channel's end.
         waiting.delete(outcome)
@@ -190,8 +191,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
         this.unsubscribeUnusedBroadcasts()
       },
     })
-    if (binary) this.subscribeBinaryBroadcast()
-    else this.subscribeBroadcast()
+    if (kind === 'binary') this.subscribeBinaryBroadcast('local')
+    else this.subscribeBroadcast('local')
     return unsubscribeOf(remove, outcome)
   }
 
@@ -468,8 +469,8 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   private applyPageWant(want: Want): void {
     this.pageWant = want
-    if (want.text) this.subscribeBroadcast(true)
-    if (want.binary) this.subscribeBinaryBroadcast(true)
+    if (want.text) this.subscribeBroadcast('page')
+    if (want.binary) this.subscribeBinaryBroadcast('page')
     // A page that unsubscribed from both kinds can drop its queued publishes.
     if (!want.text && !want.binary) this.dropUnhanded()
     this.unsubscribeUnusedBroadcasts()
@@ -612,46 +613,46 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     return this.adapter
   }
 
-  private subscribeBroadcast(forPage = false): void {
+  private subscribeBroadcast(origin: 'page' | 'local'): void {
     const listeners = this.broadcastListeners
-    const deliver = Object.assign(
-      (serialized: string, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
-        this.deliverBroadcastMessage(serialized, info, delivery, listeners.live()),
-      {
-        taken: () => {
-          const snapshot = listeners.list()
-          return (serialized: string, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
-            this.deliverBroadcastMessage(serialized, info, delivery, snapshot)
+    this.startListening(this.textSubscription, listeners, origin, () => {
+      const deliver = Object.assign(
+        (serialized: string, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
+          this.deliverBroadcastMessage(serialized, info, delivery, listeners.live()),
+        {
+          taken: () => {
+            const snapshot = listeners.list()
+            return (serialized: string, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
+              this.deliverBroadcastMessage(serialized, info, delivery, snapshot)
+          },
         },
-      },
-    )
-    this.startListening(this.textSubscription, listeners, forPage, () =>
-      this.broadcastAdapter().subscribe(this.key, deliver, this.ownerRequest),
-    )
+      )
+      return this.broadcastAdapter().subscribe(this.key, deliver, this.ownerRequest)
+    })
   }
 
-  private subscribeBinaryBroadcast(forPage = false): void {
+  private subscribeBinaryBroadcast(origin: 'page' | 'local'): void {
     const listeners = this.broadcastBinaryListeners
-    const deliver = Object.assign(
-      (data: Uint8Array, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
-        this.deliverBroadcastBinaryMessage(data, info, delivery, listeners.live()),
-      {
-        taken: () => {
-          const snapshot = listeners.list()
-          return (data: Uint8Array, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
-            this.deliverBroadcastBinaryMessage(data, info, delivery, snapshot)
+    this.startListening(this.binarySubscription, listeners, origin, () => {
+      const deliver = Object.assign(
+        (data: Uint8Array, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
+          this.deliverBroadcastBinaryMessage(data, info, delivery, listeners.live()),
+        {
+          taken: () => {
+            const snapshot = listeners.list()
+            return (data: Uint8Array, info: WirePublishInfo, delivery?: BroadcastDelivery) =>
+              this.deliverBroadcastBinaryMessage(data, info, delivery, snapshot)
+          },
         },
-      },
-    )
-    this.startListening(this.binarySubscription, listeners, forPage, () =>
-      this.broadcastAdapter().subscribeBinary(this.key, deliver, this.ownerRequest),
-    )
+      )
+      return this.broadcastAdapter().subscribeBinary(this.key, deliver, this.ownerRequest)
+    })
   }
 
   private startListening<L>(
     subscription: Subscription,
     listeners: Listeners<L>,
-    forPage: boolean,
+    origin: 'page' | 'local',
     subscribe: () => Listening,
   ): void {
     if (subscription.state.status !== 'none') return
@@ -663,7 +664,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
       started = subscribe()
     } catch (err) {
       const error = toError(err)
-      if (forPage) {
+      if (origin === 'page') {
         void this.whenListening(subscription, calling, Outcome.failed(error))
         return
       }
@@ -823,12 +824,13 @@ const Broadcast = {
    */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: { signal?: AbortSignal }): Unsubscribe {
     const adapter = getBroadcastAdapter()
-    if (options?.signal?.aborted) return unsubscribeOf(() => {})
+    const signal = options?.signal
+    if (signal?.aborted) return unsubscribeOf(() => {})
     const listening = adapter.subscribe(key, (serialized, info) => {
       const data = decodePublish<U>(serialized)
       callStaticListener(callback, data, makePublishInfo(key, info.seq, info.timestamp))
     })
-    return removedOnAbort(listening, options?.signal)
+    return removedOnAbort(listening, signal)
   },
   publishBinary(key: string, data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     const adapter = getBroadcastAdapter()
@@ -837,12 +839,13 @@ const Broadcast = {
   /** As `subscribe()`, for binary publishes. */
   subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
     const adapter = getBroadcastAdapter()
-    if (options?.signal?.aborted) return unsubscribeOf(() => {})
+    const signal = options?.signal
+    if (signal?.aborted) return unsubscribeOf(() => {})
     const listening = adapter.subscribeBinary(key, (data, info) => {
       // Give the listener its own bytes so it can mutate or transfer them.
       callStaticListener(callback, new Uint8Array(data), makePublishInfo(key, info.seq, info.timestamp))
     })
-    return removedOnAbort(listening, options?.signal)
+    return removedOnAbort(listening, signal)
   },
 }
 

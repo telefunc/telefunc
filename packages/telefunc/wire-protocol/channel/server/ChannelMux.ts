@@ -7,12 +7,8 @@ import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '.
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
-  CREDIT_MSG_WINDOW_MAX,
-  CREDIT_WINDOW_MAX_BYTES,
   MAX_CHANNELS_PER_CONNECTION,
   WIRE_MAX_RAW_FRAME_BYTES,
-  WIRE_RECV_BACKLOG_BASE_BYTES,
-  WIRE_RECV_BACKLOG_BASE_FRAMES,
   CHANNEL_TRANSPORT,
   type ChannelTransport,
   type ChannelTransports,
@@ -52,7 +48,8 @@ import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
 import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
-import { AwaitedChannels, RecvBacklog, RegistrationWaits, type AwaitedChannel } from './AwaitedChannels.js'
+import { AwaitedChannels, RegistrationWaits, type AwaitedChannel } from './AwaitedChannels.js'
+import { RecvBacklog } from './RecvBacklog.js'
 import type { ServerChannel } from './ServerChannel.js'
 
 /** Opaque handle supplied by the transport. */
@@ -530,36 +527,11 @@ class ChannelMux implements UpgradeStagesOwner {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
     }
     const { state } = entry
-    const backlogBytes = state.recvBacklog.bytes + byteLength
-    const backlogFrames = state.recvBacklog.frames
-    if (backlogBytes <= WIRE_RECV_BACKLOG_BASE_BYTES && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES) return null
-    const channels = entry.holds?.channels.size ?? 0
-    const bytesOver = backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES
-    if (!bytesOver && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX) return null
-    const ix = this.floodingChannel(entry, channelOf(rawFrame), bytesOver ? byteLength : 1, bytesOver)
-    if (ix === undefined) return { scope: 'session', cause: 'receiveBudget' }
+    if (state.recvBacklog.withinBase(byteLength)) return null
+    const ix = state.recvBacklog.overflowing(rawFrame, entry.holds?.channels, state.awaited)
+    if (ix === null) return null
+    if (ix === 'session') return { scope: 'session', cause: 'receiveBudget' }
     return { scope: 'channel', ix, cause: 'overflow', wire: 'loss' }
-  }
-
-  /** The channel of the wire's session, held or awaited, with the most unhandled past one channel's window, in bytes
-   *  where `bytesOver`, else in frames, counting `incoming`'s `more`; undefined where no channel is past it. */
-  private floodingChannel(
-    entry: WireEntry,
-    incoming: number | undefined,
-    more: number,
-    bytesOver: boolean,
-  ): number | undefined {
-    const { state, holds } = entry
-    let most = bytesOver ? CREDIT_WINDOW_MAX_BYTES : CREDIT_MSG_WINDOW_MAX
-    let flooding: number | undefined
-    for (const [ix, backlog] of state.recvBacklog.byIx) {
-      const held = (bytesOver ? backlog.bytes : backlog.frames) + (ix === incoming ? more : 0)
-      if (held > most && (holds?.channels.has(ix) || state.awaited.get(ix) !== undefined)) {
-        most = held
-        flooding = ix
-      }
-    }
-    return flooding
   }
 
   private async runInboundTurn(
@@ -607,16 +579,13 @@ class ChannelMux implements UpgradeStagesOwner {
     }
     // The instant a session's end, where this is one, is kept until: counted from the decision, before its teardown.
     const keptUntil = performance.now() + keptEndWindowOf(this.options.pingInterval, this.options.reconnectTimeout)
+    const scoped = fault.scope === 'channel'
+    if (scoped && fault.wire === 'kept' && this.endChannelAt(entry, session, fault.ix, fault.cause)) return
     // A wire the end closes says it as its last word: what its channels send on it from here goes no more, kept in
     // their replay for their next attach.
-    if (fault.scope !== 'channel') entry.sender.close('first')
-    else if (fault.wire === 'kept') {
-      if (this.endChannelAt(entry, session, fault.ix, fault.cause)) return
-    } else {
-      entry.sender.close('first')
-      if (this.endChannelAt(entry, session, fault.ix, fault.cause)) {
-        return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
-      }
+    entry.sender.close('first')
+    if (scoped && fault.wire === 'loss' && this.endChannelAt(entry, session, fault.ix, fault.cause)) {
+      return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
     }
     // A frame that names no channel ends the session. The page reads the end at its reopen if it misses the wire's last
     // word.
@@ -625,9 +594,9 @@ class ChannelMux implements UpgradeStagesOwner {
     this.endSessionOn(entry, cause)
   }
 
-  /** Refuses unregistered channels before closing the wire and ending the session's registered channels. */
+  /** Refuses unregistered channels before closing the wire, whose sender closed with its ends first, and ending the
+   *  session's registered channels. */
   private endSessionOn(entry: WireEntry, cause: SessionCause): void {
-    entry.sender.close('first')
     entry.state.awaited.refuseAll(cause)
     this.closeWire(entry, { how: cause, refusal: frameRefusal(cause, undefined) })
   }
@@ -731,6 +700,7 @@ class ChannelMux implements UpgradeStagesOwner {
       if (kept.end !== 'retired') {
         kept.high = ctrl.attempt
         this.refuseNamed(ctrl.open, entry, kept.end)
+        entry.sender.close('first')
         this.endSessionOn(entry, kept.end)
         return null
       }

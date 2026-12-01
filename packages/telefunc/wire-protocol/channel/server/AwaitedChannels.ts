@@ -1,36 +1,12 @@
-export { AwaitedChannels, RecvBacklog, RegistrationWaits }
+export { AwaitedChannels, RegistrationWaits }
 export type { AwaitedChannel }
 
 import { encode, type ChannelFrame } from '../../wire/frame.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
 import type { RefusalCause } from '../endCause.js'
 import type { WireEntry } from './ChannelMux.js'
+import type { RecvBacklog } from './RecvBacklog.js'
 import { assert } from '../../../utils/assert.js'
-
-/** Bytes and frames a wire has received and has yet to handle, in all and of each channel, by its index. */
-class RecvBacklog {
-  bytes = 0
-  frames = 0
-  readonly byIx = new Map<number, { bytes: number; frames: number }>()
-
-  /** Counts `bytes` and `frames` more of channel `ix`, or of none; negative ones are handled. A channel is kept while
-   *  it has frames unhandled, and none goes below none. */
-  add(ix: number | undefined, bytes: number, frames: number): void {
-    this.bytes += bytes
-    this.frames += frames
-    if (ix === undefined) return
-    const channel = this.byIx.get(ix)
-    if (channel === undefined) {
-      assert(frames > 0)
-      this.byIx.set(ix, { bytes, frames })
-      return
-    }
-    channel.bytes += bytes
-    channel.frames += frames
-    assert(channel.frames >= 0)
-    if (channel.frames === 0) this.byIx.delete(ix)
-  }
-}
 
 type HeldFrame = { frame: ChannelFrame; bytes: number }
 

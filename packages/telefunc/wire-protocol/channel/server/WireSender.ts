@@ -194,8 +194,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.send(body)
   }
 
-  /** A RECONCILE is answered: what is sent from now, its replay first, goes behind its RECONCILED (`sendReconciled`),
-   *  so the page reads that first on every host and transport. A page has one RECONCILE out at a time. */
+  /** A RECONCILE is answered: the page reads its RECONCILED before what is sent from now, its replay first. */
   owesReconciled(): void {
     assertProtocol(!this.owed, 'RECONCILE while its wire owes a RECONCILED')
     this.owed = true
@@ -207,7 +206,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
     this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)
-    // `hand` gives the frame to the transport only, which sends nothing back through here meanwhile.
     for (const frame of this.held.clear()) this.hand(frame)
   }
 
@@ -262,8 +260,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
-    if (mode.kind === 'socket' && this.admit(frame)) mode.sender.carry(() => frame)
-    else this.send(frame)
+    if (mode.kind !== 'socket') return this.send(frame)
+    if (this.admit(frame)) mode.sender.carry(() => frame)
   }
 
   /** Whether channel `ix`'s next lossy value, of `bytes`, goes on the wire now: nothing of the channel waits ahead of
