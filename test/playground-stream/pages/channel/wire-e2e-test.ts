@@ -28,6 +28,7 @@ import {
 } from '../../e2e-utils'
 import { cardOf } from './upload-refusal-e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
+import { testPostCount } from './post-count-e2e-test'
 import { newCDPSession, sendRefusedWarning, sessionEndedByUnreadable, withNetworkConditions } from '../../../utils'
 import { parseChannelTransports } from '../../channelTransports'
 
@@ -472,6 +473,7 @@ function testWire(isDev: boolean) {
 
   if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
     testWireProxyAnswers()
+    testPostCount()
     test("channel: a message sent with an SSE wire's first batch, which the server held until the connection dropped, arrives once and before the next", async () => {
       await navigate(`${getServerUrl()}/channel`)
       await holdNextSseWire()
