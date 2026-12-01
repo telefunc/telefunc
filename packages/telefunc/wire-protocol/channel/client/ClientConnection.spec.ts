@@ -70,11 +70,12 @@ describe('SSE reconcile watchdog', () => {
 
 /** A batch SSE transport behind a proxy that refuses a POST body past `limit` with a 413, which the connection learns
  *  from as its own does, starting from `learned`. Records each POST's size, answer, frames and tags as it arrives;
- *  `holdNext` holds the answer to the next one till its release. */
+ *  `holdNext` holds the answer to the next one till its release, and `refuseNext` answers it with `refusal`. */
 function cappedTransport(limit: number, { learned = limit, isStalled = (_ix: number): boolean => false } = {}) {
   const posts: { bytes: number; status: number; frames: Uint8Array[]; tags: number[] }[] = []
   const opened = Promise.withResolvers<void>()
   let held: Promise<void> | null = null
+  let refusal: ResponseInit | null = null
   const fetchImpl: typeof fetch = async (_input, init) => {
     if (new Headers(init?.headers).get('Accept') === 'text/event-stream')
       return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
@@ -91,12 +92,14 @@ function cappedTransport(limit: number, { learned = limit, isStalled = (_ix: num
       frames.push(frame)
       tags.push(tag)
     }
-    const status = body.length <= limit ? 200 : 413
+    const answerInit = refusal ?? { status: body.length <= limit ? 200 : 413 }
+    refusal = null
+    const status = answerInit.status ?? 200
     if (!init.keepalive) posts.push({ bytes: body.length, status, frames, tags })
     const answer = held
     held = null
     await answer
-    return new Response('ok', { status })
+    return new Response('ok', answerInit)
   }
   const connId = crypto.randomUUID()
   const owner: SseTransportOwner = {
@@ -137,7 +140,10 @@ function cappedTransport(limit: number, { learned = limit, isStalled = (_ix: num
     held = release.promise
     return () => release.resolve()
   }
-  return { transport, opened: opened.promise, posts, postBytes, learned: () => learned, holdNext }
+  const refuseNext = (answerInit: ResponseInit) => {
+    refusal = answerInit
+  }
+  return { transport, opened: opened.promise, posts, postBytes, learned: () => learned, holdNext, refuseNext }
 }
 
 /** What a POST's frame is, by its tag and channel, as the tests below name them. */
@@ -221,6 +227,28 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 2) })
       await vi.waitFor(() => expect(posts).toHaveLength(3))
       expect(posts[2]?.frames.map(nameOf)).toEqual(['binary 2', 'grant'])
+    } finally {
+      transport.dispose()
+    }
+  })
+
+  test('a grant that rode a POST of stalled data refused for later rides its retry, and causes none', async () => {
+    const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { isStalled: (ix) => ix === 2 })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(posts).toHaveLength(1))
+      // Past the throttle and the idle delay, within the second the answer asked to wait.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(posts).toHaveLength(1)
+      await vi.waitFor(() => expect(posts).toHaveLength(2), { timeout: 2000 })
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [503, ['binary 2', 'grant']],
+        [200, ['binary 2', 'grant']],
+      ])
     } finally {
       transport.dispose()
     }

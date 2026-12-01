@@ -655,11 +655,11 @@ class SseTransport implements UpgradeSource {
   /** Takes what the next POST carries from the outbox, in its order, in bytes as its body goes on the wire (its
    *  metadata, and four bytes of length before each frame): data from the head while the body comes to less than
    *  `postBytes`, which one frame may pass, and every control frame wherever it waits, as a WebSocket sends one ahead of
-   *  the data waiting, so that none waits a POST behind data; never past the connection's `ssePostLimit`, except a
-   *  first entry larger alone, which goes alone. A replay that refills the outbox goes so too. The data of a channel the
-   *  server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
-   *  channel's data with it. The frames that ride go after the rest, where the limit allows; one that doesn't fit
-   *  rides the next POST. */
+   *  the data waiting, so that none waits a POST behind data, unless data ahead of it fills the POST to the
+   *  connection's `ssePostLimit`; never past that limit, except a first entry larger alone, which goes alone. A replay
+   *  that refills the outbox goes so too. The data of a channel the server hasn't confirmed since a loss goes in POSTs
+   *  of its own, so that a refusal or a cut of it takes no other channel's data with it. The frames that ride go after
+   *  the rest, where the limit allows; one that doesn't fit rides the next POST. */
   private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
     const taken: OutboxEntry[] = []
     const left: OutboxEntry[] = []
@@ -767,22 +767,22 @@ class SseTransport implements UpgradeSource {
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)
-      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, once the
-      // wait the answer asked for is out; the ones that rode ride again.
+      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, its data once
+      // the wait the answer asked for is out; the ones that rode ride again.
       if (queued.length > 1) {
-        const rest = queued.filter((entry) => !post.rode.includes(entry))
-        this.carried = post.rode.concat(this.carried)
+        const rest = this.parkRiders(post)
         if (answer.retryAfterMs > 0) this.hold(rest, answer.retryAfterMs)
         else this.requeue(rest)
         return
       }
     }
-    this.settleRefused(answer, queued)
+    this.settleRefused(answer, post)
   }
 
   /** Where the frames of a POST go that the server refused, or never answered: on this wire where only the data of
    *  channels it ended or stalled channels' data is lost, else to the next wire. */
-  private settleRefused(answer: HttpAnswer | null, queued: OutboxEntry[]): void {
+  private settleRefused(answer: HttpAnswer | null, post: BatchPost): void {
+    const { queued } = post
     const counted = countedAnswer(answer)
     const frames = queued.map(({ frame }) => frame)
     // Every channel whose data it refused ended: the wire goes on without that data.
@@ -792,13 +792,19 @@ class SseTransport implements UpgradeSource {
     const cause = stalledPostCause(answer)
     if (cause !== null && this.carriesStalledOnly(queued)) {
       return this.hold(
-        queued,
+        this.parkRiders(post),
         Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? (answer.retryAfterMs ?? 0) : 0),
       )
     }
     this.requeue(queued)
     this.abandonActiveTransport()
     this.owner.onTransportClosed(this, endOf(answer))
+  }
+
+  /** Puts the frames that rode `post` back to ride the next one, and returns the rest of what it carried. */
+  private parkRiders(post: BatchPost): OutboxEntry[] {
+    this.carried = post.rode.concat(this.carried)
+    return post.queued.filter((entry) => !post.rode.includes(entry))
   }
 
   /** Whether `queued` carries sequenced data, all of channels whose data the server hasn't confirmed since a loss. */
