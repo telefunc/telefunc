@@ -220,8 +220,9 @@ class FrameReader {
           length += chunk.length
         }
         // One part is the one chunk read, with nothing buffered before it.
-        const only = this.collected[0]
-        this.buffer = this.collected.length === 1 && only !== undefined ? only : concatAll(this.collected)
+        const [only] = this.collected
+        assert(only !== undefined)
+        this.buffer = this.collected.length === 1 ? only : concatAll(this.collected)
       } finally {
         this.collected = []
       }

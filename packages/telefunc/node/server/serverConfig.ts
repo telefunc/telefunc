@@ -12,7 +12,7 @@ export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigUser, ConfigResolved }
 
-import { assertUsage } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -611,8 +611,10 @@ function applyChannelConfig(val: unknown): void {
 function parseMemorySize(value: unknown): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
   if (typeof value !== 'string') return null
-  const [, amount, unit] = MEMORY_SIZE.exec(value) ?? []
-  if (amount === undefined || unit === undefined) return null
+  const match = MEMORY_SIZE.exec(value)
+  if (match === null) return null
+  const [, amount, unit] = match
+  assert(amount !== undefined && unit !== undefined)
   const multiplier = UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER]
   return Math.floor(Number(amount) * multiplier)
 }

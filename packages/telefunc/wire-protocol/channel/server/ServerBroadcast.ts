@@ -278,9 +278,10 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     return subscribed && this._phase === 'open'
   }
 
+  /** Its callers checked `takesPublish`: the channel is open. */
   private forwardPublish(body: PublishBody): void {
     const state = this.publishes
-    if (state.status === 'ended') return
+    assert(state.status !== 'ended')
     if (this.pendingOverflowReason !== null) return this.endIfOverflowed()
     if (!body.fits()) return this.overflow(this.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND, this.owner)
     if (state.status === 'first-attach') {
@@ -346,12 +347,17 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     super.onAbortOwed()
   }
 
-  /** Drops publishes the wire has yet to accept. An ended channel keeps its replay. */
+  /** Drops publishes the wire has yet to accept, of a channel its mux registered. An ended channel keeps its replay. */
   protected override dropUnhanded(): void {
     if (this._phase === 'ended') return
     this.dropBeforeAttach()
-    if (this.peer) this.peer.dropUnhanded()
-    else this._replayBuffer?.dropNewestPublishes(this.unhanded())
+    if (this.peer) {
+      this.peer.dropUnhanded()
+      return
+    }
+    const replay = this._replayBuffer
+    assert(replay !== null)
+    replay.dropNewestPublishes(this.unhanded())
   }
 
   /** Drops a superseded lossy publish on the same key and server object before admitting its successor. */
@@ -363,10 +369,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     else if (subscribed && holder._phase === 'closing') holder.keepOnlyNewest()
   }
 
-  /** Drops all but the newest publish waiting for the wire. */
+  /** Drops all but the newest publish waiting for the wire, of a channel on the memory ledger. */
   private keepOnlyNewest(): void {
-    if (this.peer) this.peer.dropUnhandedButNewest()
-    else this._replayBuffer?.dropBeforeNewestPublish(this.unhanded())
+    if (this.peer) return this.peer.dropUnhandedButNewest()
+    const replay = this._replayBuffer
+    assert(replay !== null)
+    replay.dropBeforeNewestPublish(this.unhanded())
   }
 
   /** Counts publishes the current wire has yet to accept, or all publishes while the page is disconnected. */
@@ -377,11 +385,14 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** The newest publish the wire has yet to accept. */
   get newestUnhanded(): PublishBody | undefined {
-    if (this._phase === 'ended' || !this._replayBuffer) return undefined
+    if (this._phase === 'ended') return undefined
+    // Read on the memory ledger, which a channel joins as its mux registers it.
+    const replay = this._replayBuffer
+    assert(replay !== null)
     return (
       this.lossyPublishes?.held ??
       (this.publishes.status === 'first-attach' ? this.publishes.queued.at(-1) : undefined) ??
-      (this.unhanded() === 0 ? undefined : this._replayBuffer.newestPublish())
+      (this.unhanded() === 0 ? undefined : replay.newestPublish())
     )
   }
 
@@ -400,7 +411,9 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   shed(toBytes: number, owner?: string): void {
     const replay = this._replayBuffer
     const state = this.publishes
-    if (!replay || state.status === 'ended') return
+    if (state.status === 'ended') return
+    // Only the memory ledger, which a channel joins as its mux registers it, and an open channel's own publish shed.
+    assert(replay !== null)
     if (this.lossy && toBytes > 0) return
     if (toBytes === 0) this.lossyPublishes?.dispose()
     const queued = state.status === 'first-attach' || state.status === 'abort-owed' ? state.queued : undefined
@@ -430,7 +443,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   /** Defers close callbacks until memory reclamation returns. Only the channel's owner can send its end. */
   private overflow(why: string, owner: string | undefined): void {
-    if (this.publishes.status === 'ended') return
+    assert(this.publishes.status !== 'ended')
     this.pendingOverflowReason ??= why
     if (owner === this.owner) queueMicrotask(() => this.endIfOverflowed())
   }
@@ -526,7 +539,7 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (held) for (const body of held) if (wantsBody(this.pageWant, body)) peer.sendPublish(body)
   }
 
-  override _attachPeer(peer: IndexedPeer, state?: AttachState): void {
+  override _attachPeer(peer: IndexedPeer, state: AttachState): void {
     const publishes = this.publishes
     if (publishes.status === 'abort-owed' && this._phase === 'ended') publishes.peer = peer
     // A reconnect's want can send new publishes directly to its new peer.
@@ -870,7 +883,10 @@ function removedOnAbort({ unsubscribe, opened, removed }: Listening, signal: Abo
     current = undefined
     signal?.removeEventListener('abort', remove)
     // Settle removal before the transport can reject the pending subscription.
-    outcome?.settle(opened?.failure ?? true)
+    if (opened) {
+      assert(outcome)
+      outcome.settle(opened.failure ?? true)
+    }
     pending?.()
   }
   // Remove the abort handler if the adapter rolls back the subscription.

@@ -79,7 +79,8 @@ class UploadBodyReader {
   }
 
   private readonly pullFile = async (file: FileRead): Promise<void> => {
-    if (file.over) return
+    // A stream pulls only while open: closing, failing or cancelling it ends its pulls.
+    assert(!file.over)
     if (this.holder === null && this.next === file.index) this.holder = file
     else {
       try {
@@ -227,7 +228,8 @@ class FileRead {
   }
 
   enqueue(chunk: Uint8Array<ArrayBuffer>): void {
-    this.controller?.enqueue(chunk)
+    assert(this.controller !== null)
+    this.controller.enqueue(chunk)
   }
 
   cancel(): void {

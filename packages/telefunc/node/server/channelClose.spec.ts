@@ -19,6 +19,7 @@ import { CREDIT_MSG_WINDOW_INITIAL, TIMER_DELAY_MAX_MS } from '../../wire-protoc
 import { reconnectWindow } from './serverConfig.js'
 import { onBug } from './runTelefunc/onBug.js'
 import { Ingress, PathEstimate } from '../../wire-protocol/flowControl/PathEstimate.js'
+import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 
 function createPeer(frames: Uint8Array[]) {
   return new IndexedPeer({
@@ -122,8 +123,8 @@ describe('self-initiated close', () => {
   test.each([ACK_STATUS.OK, ACK_STATUS.ABORT])('malformed ack status %s rejects its waiter', async (status) => {
     const channel = new ServerChannel<string, string>({ ack: true })
     const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const pending = channel.send('hello', { ack: true })
     const frame = decode(frames[0]!)
@@ -138,8 +139,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const closePromise = channel.close({ timeout: 10 })
 
     expect(channel.isClosed).toBe(true)
@@ -155,8 +156,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const work = createDeferred<string>()
     channel.listen(() => work.promise)
@@ -185,8 +186,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<never, (v: string) => string>({ ack: true, id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const sendPromise = channel.send('hello', { ack: true })
@@ -215,8 +216,8 @@ describe('self-initiated close', () => {
     const frames: Uint8Array[] = []
     let didFinishOnClose = false
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30))
@@ -246,8 +247,8 @@ describe('self-initiated close', () => {
     // No response carried it yet: it closes with no page to wait for.
     await expect(channel.close()).resolves.toBeNull()
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     await Promise.resolve()
 
     // The page that attaches later reads what was sent, then the close and its verdict.
@@ -263,8 +264,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<never, (v: string) => string>({ ack: true, id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const sendPromise = channel.send('hello', { ack: true })
@@ -297,8 +298,8 @@ describe('peer-initiated close', () => {
     let didFireClose = false
     let closeErr: Error | undefined | null = null
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose((err) => {
       didFireClose = true
@@ -323,8 +324,8 @@ describe('peer-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const work = createDeferred<string>()
     channel.listen(() => work.promise)
@@ -351,8 +352,8 @@ describe('peer-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.listen(
       () =>
@@ -380,8 +381,8 @@ describe('peer-initiated close', () => {
     let didFinishOnClose = false
 
     const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose(async () => {
       await new Promise((resolve) => setTimeout(resolve, 25))
@@ -409,8 +410,8 @@ describe('a close whose verdict never crosses', () => {
       const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
       const closes: (Error | null)[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(createPeer(frames), {})
       channel.onClose((err) => void closes.push(err))
       fromPage(channel, frames).closeRequest(100)
       expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK, TAG.CLOSE_DONE])
@@ -434,8 +435,8 @@ describe('a close whose verdict never crosses', () => {
     try {
       const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(createPeer(frames), {})
       fromPage(channel, frames).closeRequest(TIMER_DELAY_MAX_MS)
       const longest = () => Math.max(...timers.mock.calls.map(([, delay]) => delay ?? 0))
       expect(longest()).toBeLessThanOrEqual(TIMER_DELAY_MAX_MS)
@@ -456,8 +457,8 @@ describe("an onClose callback that waits for its own channel's outcome", () => {
     test(`awaiting \`${reads}\` doesn't hold the close: it ends gracefully, and the callback gets null`, async () => {
       const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(createPeer(frames), {})
       const page = fromPage(channel, frames)
       const seen = createDeferred<Error | null>()
       channel.onClose(async () => {
@@ -479,8 +480,8 @@ describe('cross-close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     // Server calls close
@@ -504,8 +505,8 @@ describe('cross-close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const closePromise = channel.close({ timeout: 10 })
@@ -520,8 +521,8 @@ describe('cross-close', () => {
   test("the server's cleanup starts at the page's CLOSE_ACK, while the page's runs, and a cleanup past the timeout ends both with it", async () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     let cleanupStarted = false
     channel.onClose(() => {
@@ -558,8 +559,8 @@ describe('stopping an onOpen or onClose callback', () => {
     stopFirstClose()
     stopFirstClose()
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     stopOpen()
     stopOpen()
     fromPage(channel, frames).closeRequest(100)
@@ -578,8 +579,8 @@ describe('a listen() callback that an earlier one stopped during the same messag
     const frames: Uint8Array[] = []
     const got: string[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     channel.listen(() => stopSecond())
     const stopSecond = channel.listen((value) => {
       got.push(value)
@@ -594,8 +595,8 @@ describe('a listen() callback that an earlier one stopped during the same messag
     const frames: Uint8Array[] = []
     const asked: string[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     channel.listen(() => stopSecond())
     const stopSecond = channel.listen((value) => {
       asked.push(value)
@@ -626,8 +627,8 @@ describe("a server BroadcastChannel's publish from its onClose()", () => {
           const key = crypto.randomUUID()
           const channel = new ServerBroadcast<string>({ key })
           const frames: Uint8Array[] = []
-          channel._registerChannel()
-          channel._attachPeer(createPeer(frames))
+          channel._registerChannel(getChannelMux())
+          channel._attachPeer(createPeer(frames), {})
           const sibling = new ServerBroadcast<string>({ key })
           const got: { by: string; data: unknown }[] = []
           const unsubscribes = binary
@@ -766,8 +767,8 @@ describe('a send still waiting as its channel ends', () => {
       const channel = new ServerChannel<string, string>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
       const peer = createPeer(frames)
-      channel._registerChannel()
-      channel._attachPeer(peer)
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(peer, {})
       const page = fromPage(channel, frames)
       const settled: { waiting?: unknown; answer?: unknown } = {}
       const listened = createDeferred<{ listening: Promise<unknown>; settling: Promise<unknown> }>()
@@ -823,8 +824,8 @@ describe('a send still waiting as its channel ends', () => {
     try {
       const channel = new ServerChannel<string, string>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(createPeer(frames), {})
       const mine = new NetworkError('an error of its own', true)
       channel.listen(async () => {
         await new Promise((resolve) => setTimeout(resolve, 1))

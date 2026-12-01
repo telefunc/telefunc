@@ -26,7 +26,6 @@ import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
-import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
@@ -173,8 +172,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      const url = readRequestUrl(request.url)
-      if (url?.pathname !== getTelefuncUrl()) return undefined
+      // A Fetch `Request` has an absolute URL without credentials.
+      const url = new URL(request.url)
+      if (url.pathname !== getTelefuncUrl()) return undefined
       const config = getServerConfig()
 
       const binding = getBinding(env)

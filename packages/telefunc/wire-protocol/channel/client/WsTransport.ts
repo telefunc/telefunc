@@ -58,7 +58,7 @@ class PageSocket {
 
   /** Reads a message that arrived at `at`, handing `take` the frames it completes; false where the wire closes. The
    *  RECEIPTs and RECEIPT_REQs of the path go to the link here; `take` gets them for their channels' rows. */
-  read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame, bytes: number) => boolean): boolean {
+  read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame, bytes: number) => void): boolean {
     const { ingress } = this.link
     ingress.arrived(at)
     const read: { frame: ReceivedFrame; bytes: number }[] = []
@@ -85,7 +85,7 @@ class PageSocket {
     } catch {
       return false
     }
-    for (const { frame, bytes } of read) if (!take(frame, bytes)) return false
+    for (const { frame, bytes } of read) take(frame, bytes)
     return true
   }
 
@@ -200,7 +200,7 @@ class WsTransport implements UpgradeTarget {
   }
 
   start(): void {
-    if (this.socket.tag !== 'idle') return
+    assert(this.socket.tag === 'idle')
     let ws: WebSocket
     try {
       ws = new WebSocket(this.wsUrl())
@@ -284,14 +284,13 @@ class WsTransport implements UpgradeTarget {
 
   private setupHandlers(ws: WebSocket, socket: PageSocket): void {
     this.socket = { tag: 'open', ws, socket }
-    const take = (frame: ReceivedFrame, byteLength: number): boolean => {
+    const take = (frame: ReceivedFrame, byteLength: number): void => {
       if (frame.tag === TAG.PONG) {
         this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
       } else {
         this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
       }
-      return true
     }
     ws.onmessage = ({ data }: MessageEvent) => {
       const now = performance.now()
@@ -530,11 +529,10 @@ class PendingProbe implements ProbeWire {
     this.end()
   }
 
-  private readonly take = (frame: ReceivedFrame, byteLength: number): boolean => {
-    if (this.phase !== 'reporting') return true
+  private readonly take = (frame: ReceivedFrame, byteLength: number): void => {
+    if (this.phase !== 'reporting') return
     if (frame.tag === TAG.PONG) this.owner.onProbePong()
     else this.owner.onProbeFrame(frame, byteLength)
-    return true
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */

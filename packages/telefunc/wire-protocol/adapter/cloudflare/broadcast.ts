@@ -156,7 +156,8 @@ class CloudflareBucketPublishBuffer {
   private evict(): void {
     while (this.totalBytes > this.maxBytes) {
       const entry = this.entries.shift()
-      if (entry === undefined) return
+      // `totalBytes` counts the entries that wait.
+      assert(entry !== undefined)
       entry.pending.reject(
         new Error('Keyed publish was evicted from the Cloudflare bucket buffer before bucket setup completed'),
       )
@@ -460,6 +461,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       subsByKey.set(key, subs)
     }
     // A function subscribed again keeps its one entry and its one presence count, and either unsubscribe removes it.
+    const entryOwner = subs.get(onMessage) ?? owner
     if (!subs.has(onMessage)) {
       subs.set(onMessage, owner)
       this.ensurePresence(key, owner)
@@ -472,7 +474,12 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       if (current.size === 0) subsByKey.delete(key)
       this.releasePresence(key, entryOwner)
     }
-    return { unsubscribe, opened: this.memberStates.get(key)?.owners.get(owner)?.unwritten }
+    // Its entry holds a presence count of its owner's, which `ensurePresence` set up.
+    const member = this.memberStates.get(key)
+    assert(member)
+    const presence = member.owners.get(entryOwner)
+    assert(presence)
+    return { unsubscribe, opened: presence.unwritten }
   }
 
   // --- BroadcastAdapter interface ---
@@ -594,7 +601,8 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     const memberState = this.memberStates.get(key)
     // Its subscriber was still there, so the key's state is too.
     assert(memberState)
-    const presence = memberState.owners.get(owner)!
+    const presence = memberState.owners.get(owner)
+    assert(presence)
     if (--presence.subscribers === 0) {
       clearInterval(presence.refreshTimer)
       memberState.owners.delete(owner)

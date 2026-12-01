@@ -4,6 +4,7 @@ export type { BufferedSender, Entry, EntryCallback, EntryData }
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { TAG } from '../../wire/tags.js'
 import { channelMemory } from './channelMemory.js'
+import { assert } from '../../../utils/assert.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 
 /** Callback pair for buffered entries: resolve on flush, reject where the channel ends first. */
@@ -107,7 +108,9 @@ class ServerChannelBuffer<TAck = never> {
   rejectAcks(err: Error): void {
     for (const entry of this.entries) {
       if (entry.tag !== TAG.TEXT_ACK_REQ && entry.tag !== TAG.BINARY_ACK_REQ) continue
-      entry.callback?.reject(err)
+      // Its channel ends once: the callback its push gave it is still there.
+      assert(entry.callback !== null)
+      entry.callback.reject(err)
       entry.callback = null
     }
   }

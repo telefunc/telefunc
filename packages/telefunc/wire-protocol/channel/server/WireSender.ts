@@ -4,6 +4,7 @@ import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
+import { assert } from '../../../utils/assert.js'
 import { SocketSender, type SocketSenderOwner } from '../../wire/SocketMessages.js'
 import type { ServerChannel } from './ServerChannel.js'
 import type { PeerSender } from './IndexedPeer.js'
@@ -111,7 +112,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
    *  copies. */
   receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
-    if (this.state === 'closed') return
+    // Its wire's turns stop as it closes (`runInboundTurn`).
+    assert(this.state !== 'closed')
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {

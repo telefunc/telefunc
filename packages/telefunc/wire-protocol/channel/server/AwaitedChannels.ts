@@ -14,18 +14,20 @@ class RecvBacklog {
   readonly byIx = new Map<number, { bytes: number; frames: number }>()
 
   /** Counts `bytes` and `frames` more of channel `ix`, or of none; negative ones are handled. A channel is kept while
-   *  it has frames unhandled. */
+   *  it has frames unhandled, and none goes below none. */
   add(ix: number | undefined, bytes: number, frames: number): void {
     this.bytes += bytes
     this.frames += frames
     if (ix === undefined) return
     const channel = this.byIx.get(ix)
     if (channel === undefined) {
-      if (frames !== 0) this.byIx.set(ix, { bytes, frames })
+      assert(frames > 0)
+      this.byIx.set(ix, { bytes, frames })
       return
     }
     channel.bytes += bytes
     channel.frames += frames
+    assert(channel.frames >= 0)
     if (channel.frames === 0) this.byIx.delete(ix)
   }
 }
@@ -136,6 +138,7 @@ class AwaitedChannels {
     } else {
       return NOTHING_HELD
     }
+    if (frames.length === 0) return NOTHING_HELD
     let bytes = 0
     for (const frame of frames) bytes += frame.bytes
     this.backlog.add(open.ix, -bytes, -frames.length)
@@ -194,7 +197,10 @@ class RegistrationWaits {
     if (waiting === undefined) this.byId.set(awaited.channelId, (waiting = new Set()))
     waiting.add(awaited)
     status.timer = setTimeout(() => {
-      if (!this.stop(awaited) || status.result.tag === 'refused') return
+      const stopped = this.stop(awaited)
+      // Each way out of the wait stops this timer first.
+      assert(stopped)
+      if (status.result.tag === 'refused') return
       awaited.entry.state.awaited.expire(awaited)
     }, ttlMs)
   }

@@ -265,9 +265,9 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Lets go of the ended channel `id`, kept for its page, where the memory ledger needs the room. */
   letGoEnded(id: string): void {
-    const channel = this.channels.get(id)?.channel
-    assert(channel)
-    this.ended.release(channel)
+    const registered = this.channels.get(id)
+    assert(registered)
+    this.ended.release(registered.channel)
   }
 
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
@@ -577,7 +577,7 @@ class ChannelMux implements UpgradeStagesOwner {
           this.refuseReconciled(entry, rawFrame, entry.closed)
         return null
       }
-      return (await this.handleFrame(entry, rawFrame, arrival)) ?? null
+      return await this.handleFrame(entry, rawFrame, arrival)
     } catch (err) {
       // A bug is reported here, as no WebSocket host awaits a message's handling. The wire goes on, unless its page
       // waits for the RECONCILED that won't come: then it ends as a lost one, and the page resumes on the next.
@@ -611,10 +611,10 @@ class ChannelMux implements UpgradeStagesOwner {
     // their replay for their next attach.
     if (fault.scope !== 'channel') entry.sender.close('first')
     else if (fault.wire === 'kept') {
-      if (this.endChannelAt(entry, fault.ix, fault.cause)) return
+      if (this.endChannelAt(entry, session, fault.ix, fault.cause)) return
     } else {
       entry.sender.close('first')
-      if (this.endChannelAt(entry, fault.ix, fault.cause)) {
+      if (this.endChannelAt(entry, session, fault.ix, fault.cause)) {
         return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
       }
     }
@@ -633,9 +633,9 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   /** Refuses a channel now or when it registers. Returns false if the wire does not know this index. */
-  private endChannelAt(entry: WireEntry, ix: number | undefined, cause: FrameRefusalCause): boolean {
+  private endChannelAt(entry: WireEntry, session: Session, ix: number | undefined, cause: FrameRefusalCause): boolean {
     if (ix === undefined) return false
-    const handle = entry.holds?.channels.get(ix)
+    const handle = session.channels.get(ix)
     if (handle) {
       handle.channel._onServerEnd(cause)
       return true
@@ -789,7 +789,9 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Whether a RECONCILE on a wire that doesn't hold the session comes from an older attempt of the page's than the one
    *  that took the session: read after it, it takes nothing, claims no stage, and its wire goes as a loss. */
   private isStale(entry: WireEntry, ctrl: ReconcilePayload): boolean {
-    if (entry.holds !== null || ctrl.attempt === undefined) return false
+    if (entry.holds !== null) return false
+    // `admitReconcile` let in no RECONCILE without its attempt on a wire that holds no session.
+    assert(ctrl.attempt !== undefined)
     const named = this.sessions.get(ctrl.sessionId)
     return named !== undefined && ctrl.attempt <= named.high
   }
@@ -850,16 +852,23 @@ class ChannelMux implements UpgradeStagesOwner {
     const probe = this.stages.probeFor(ctrl.sessionId)
     const stage = probe === undefined ? undefined : this.stages.get(probe)
     const session = entry.holds
+    // A page names its one session on every wire, as on its RECONCILEs (`admitReconcile`).
+    assertProtocol(session === null || session.id === ctrl.sessionId, 'BARRIER names another session than its wire')
     // A newer reopen took the session from the barrier's wire: the barrier is stale. Its own stage goes, and so does
     // its wire, which holds nothing; a stage under another `upgradeId` is another attempt's.
-    if (session === null || session.id !== ctrl.sessionId) {
-      if (probe !== undefined && stage?.upgradeId === ctrl.upgradeId) this.stages.abandon(probe)
+    if (session === null) {
+      if (probe !== undefined) {
+        assert(stage)
+        if (stage.upgradeId === ctrl.upgradeId) this.stages.abandon(probe)
+      }
       this.endFault(entry.wire, { scope: 'loss' })
       return null
     }
     // A barrier for no stage, a committing one or another upgrade's is refused SILENTLY (the page's attempt deadline is
     // its only watchdog): its wire still holds the session, and the stage waits for its own barrier.
-    if (probe === undefined || stage?.phase !== 'staged') return null
+    if (probe === undefined) return null
+    assert(stage)
+    if (stage.phase !== 'staged') return null
     if (stage.upgradeId !== ctrl.upgradeId) return null
 
     try {

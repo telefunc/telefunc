@@ -13,6 +13,7 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
 import { Ingress, PathEstimate } from '../flowControl/PathEstimate.js'
+import { getChannelMux } from '../channel/server/ChannelMux.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()
 afterEach(() => _resetBroadcastAdapterForTesting(previousBroadcastAdapter))
@@ -27,8 +28,8 @@ describe('keyed in-process broadcast', () => {
   it('delivers a published message to a sibling broadcast on the same key', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:basic' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:basic' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((msg) => received.push(msg))
@@ -41,7 +42,7 @@ describe('keyed in-process broadcast', () => {
   // Catches a "skip-self" bug that excludes the source from delivery.
   it('delivers a published message to the source broadcast (self-echo)', () => {
     const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:self' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     broadcast.subscribe((msg) => received.push(msg))
@@ -55,8 +56,8 @@ describe('keyed in-process broadcast', () => {
   it('isolates messages by key — publishing on key A does not reach key B subscribers', () => {
     const a = new ServerBroadcast<{ from: string }>({ key: 'room:A' })
     const b = new ServerBroadcast<{ from: string }>({ key: 'room:B' })
-    a._registerChannel()
-    b._registerChannel()
+    a._registerChannel(getChannelMux())
+    b._registerChannel(getChannelMux())
 
     const receivedA: Array<{ from: string }> = []
     const receivedB: Array<{ from: string }> = []
@@ -78,10 +79,10 @@ describe('keyed in-process broadcast', () => {
     const subA = new ServerBroadcast<{ n: number }>({ key: k })
     const subB = new ServerBroadcast<{ n: number }>({ key: k })
     const subC = new ServerBroadcast<{ n: number }>({ key: k })
-    pub._registerChannel()
-    subA._registerChannel()
-    subB._registerChannel()
-    subC._registerChannel()
+    pub._registerChannel(getChannelMux())
+    subA._registerChannel(getChannelMux())
+    subB._registerChannel(getChannelMux())
+    subC._registerChannel(getChannelMux())
 
     const log: Array<[string, number]> = []
     subA.subscribe((m) => log.push(['A', m.n]))
@@ -102,8 +103,8 @@ describe('keyed in-process broadcast', () => {
   it('preserves publish order across multiple in-flight messages', () => {
     const sender = new ServerBroadcast<{ n: number }>({ key: 'room:order' })
     const receiver = new ServerBroadcast<{ n: number }>({ key: 'room:order' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const seen: number[] = []
     receiver.subscribe((m) => seen.push(m.n))
@@ -117,7 +118,7 @@ describe('keyed in-process broadcast', () => {
   // starve the rest.
   it('isolates subscriber errors — a throwing subscriber does not break others', () => {
     const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:err' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const goodReceived: string[] = []
     broadcast.subscribe(() => {
@@ -138,7 +139,7 @@ describe('keyed in-process broadcast', () => {
   // like duplicate deliveries.
   it('subscribe() returns an unsubscribe that actually stops further delivery', () => {
     const broadcast = new ServerBroadcast<{ n: number }>({ key: 'room:unsub' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const seen: number[] = []
     const unsubscribe = broadcast.subscribe((m) => seen.push(m.n))
@@ -153,8 +154,8 @@ describe('keyed in-process broadcast', () => {
   it('buffers wire frames until a peer attaches, then flushes them on attach', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:late-attach' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:late-attach' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
     receiver._dispatchFrame(decode(encode.want(7, { version: 1, text: true, binary: false })) as ChannelFrame)
 
     sender.publish({ text: 'hello' })
@@ -182,6 +183,7 @@ describe('keyed in-process broadcast', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
 
     expect(frames).toHaveLength(1)
@@ -205,8 +207,8 @@ describe('keyed in-process broadcast', () => {
     const k2 = 'room:receipts:B'
     const a = new ServerBroadcast<{ text: string }>({ key: k1 })
     const b = new ServerBroadcast<{ text: string }>({ key: k2 })
-    a._registerChannel()
-    b._registerChannel()
+    a._registerChannel(getChannelMux())
+    b._registerChannel(getChannelMux())
 
     const a1 = await a.publish({ text: 'a-one' })
     const a2 = await a.publish({ text: 'a-two' })
@@ -230,8 +232,8 @@ describe('binary in-process broadcast', () => {
   it('round-trips binary publishes preserving high-bit bytes', () => {
     const sender = new ServerBroadcast({ key: 'room:bin' })
     const receiver = new ServerBroadcast({ key: 'room:bin' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Uint8Array[] = []
     receiver.subscribeBinary((data) => received.push(data))
@@ -244,8 +246,8 @@ describe('binary in-process broadcast', () => {
   it('binary subscribers do NOT receive text publishes (and vice versa)', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:mixed' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:mixed' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const text: Array<{ text: string }> = []
     const bin: Uint8Array[] = []
@@ -746,7 +748,7 @@ describe('Broadcast shield validation', () => {
       const v = value as { text?: unknown }
       return typeof v?.text === 'string' ? true : 'expected { text: string }'
     })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const frames: Uint8Array[] = []
     broadcast._attachPeer(
@@ -774,6 +776,7 @@ describe('Broadcast shield validation', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
 
     void broadcast._onPeerPublishAckReqMessage(JSON.stringify({ text: 42 }), 1)
@@ -790,8 +793,8 @@ describe('Broadcast shield validation', () => {
   it('a shield-rejected publish is not delivered to subscribers', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:shield-drop' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:shield-drop' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     sender._validators.set('data', () => 'always reject')
 
@@ -818,6 +821,7 @@ describe('Broadcast shield validation', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
     void sender._onPeerPublishAckReqMessage(JSON.stringify({ text: 'malicious' }), 1)
 
@@ -872,8 +876,8 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
     _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(transport))
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:tx:basic' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:tx:basic' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((m) => received.push(m))
@@ -890,8 +894,8 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
     _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(transport))
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:tx:echo' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:tx:echo' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((m) => received.push(m))

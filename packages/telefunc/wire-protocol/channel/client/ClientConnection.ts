@@ -10,6 +10,7 @@ export type {
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
@@ -300,7 +301,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   /** A wire's RECEIPTs carry its channels' grants; with none, the next wire's attach grants anew. */
   grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
     const record = this.lifecycle.channels.of(channel)
-    if (record === undefined || !this.transport.hasWire()) return
+    assert(record !== undefined)
+    if (!this.transport.hasWire()) return
     const row = () => ({ ix: record.ix, lastSeq: record.lastSeq >>> 0, ...limits() })
     this.transport.link.ingress.grant(record.ix, row, urgency)
   }
@@ -319,7 +321,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   sendWant(channel: MuxChannel, want: Want): void {
-    if (!this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))) return
+    this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))
     let wanting = globalObject.wanting.get(this.telefuncUrl)
     if (wanting === undefined) globalObject.wanting.set(this.telefuncUrl, (wanting = new Set()))
     wanting.add(channel)

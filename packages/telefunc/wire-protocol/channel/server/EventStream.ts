@@ -9,6 +9,7 @@ import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
 import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { PathEstimate, eventBytes } from '../../flowControl/PathEstimate.js'
+import { assert } from '../../../utils/assert.js'
 
 /** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
  *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
@@ -63,7 +64,11 @@ class EventStream implements BufferedWireQueue {
       unitBytes: eventBytes,
       pingInterval: () => pingInterval,
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
-      onTaken: () => this.onTaken?.(),
+      onTaken: () => {
+        // The mux's wire sender registers it as the stream opens, before the stream can take anything.
+        assert(this.onTaken !== null)
+        this.onTaken()
+      },
     })
   }
 

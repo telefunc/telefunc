@@ -103,22 +103,21 @@ class SendQueue {
     return { seq, byteLength: frame.byteLength }
   }
 
-  /** Sends the frame `frameOf` makes for `channel` without a seq, or holds it as `send` does. False, sending nothing,
-   *  once the channel sends nothing more. */
+  /** Sends the frame `frameOf` makes for `channel`, which is still registered, without a seq, or holds it as `send`
+   *  does. */
   sendUnsequenced(
     channel: MuxChannel,
     kind: OutboundFrameKind,
     frameOf: (record: ChannelRecord) => Uint8Array<ArrayBuffer>,
-  ): boolean {
+  ): void {
     const record = this.channels.of(channel)
-    if (record === undefined) return false
+    assert(record !== undefined)
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
       this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
-      return true
+      return
     }
     this.owner.transport.sendFrame({ kind, frame })
-    return true
   }
 
   /** Throws where the frame `frameAt` makes at `channel`'s next seq is larger than the server accepts, as its send
@@ -148,7 +147,9 @@ class SendQueue {
     const oldest = forHeadroom
       ? this.waiting.lane(record.ix)?.peek()
       : this.sendBuffer.find((held) => held.channelIx === record.ix)
-    if (!away && !this.isBehind(oldest ?? entry)) return null
+    // `queuedLast` found `entry` there, so the channel has a frame there.
+    assert(oldest !== undefined)
+    if (!away && !this.isBehind(oldest)) return null
     return this.swap(queued, this.fitting(channel, frameAt(record, seq)))
   }
 
@@ -238,7 +239,7 @@ class SendQueue {
           continue
         }
         ahead += frame.byteLength
-        this.channels.get(channelIx)?.replay.push(seq, frame, kind, ++this.handed)
+        this.recordOf(channelIx).replay.push(seq, frame, kind, ++this.handed)
       }
       frames.push({ kind, frame, released: true })
     }
@@ -301,18 +302,26 @@ class SendQueue {
     const sendBuffer = this.sendBuffer
     for (; this.awaitedPrefix < sendBuffer.length; this.awaitedPrefix++) {
       const entry = sendBuffer[this.awaitedPrefix]
-      if (entry === undefined || this.channels.get(entry.channelIx)?.awaited !== true) return true
+      assert(entry !== undefined)
+      if (!this.recordOf(entry.channelIx).awaited) return true
     }
     return false
   }
 
-  private readonly isSendable = (ix: number): boolean => this.channels.get(ix)?.awaited !== true
+  private readonly isSendable = (ix: number): boolean => !this.recordOf(ix).awaited
 
   /** Whether channel `ix` can send a queued frame. */
   private readonly isRunnable = (ix: number): boolean => {
-    const record = this.channels.get(ix)
-    if (record === undefined || record.awaited) return false
+    const record = this.recordOf(ix)
+    if (record.awaited) return false
     return this.owner.sendsOpen || this.owner.takesLive(record)
+  }
+
+  /** The record of channel `ix`, which has frames queued: releasing a channel drops what it queued. */
+  private recordOf(ix: number): ChannelRecord {
+    const record = this.channels.get(ix)
+    assert(record !== undefined)
+    return record
   }
 
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once

@@ -1,6 +1,7 @@
 export { SseTransport }
 
 import { assert } from '../../../utils/assert.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
   CHANNEL_TRANSPORT,
@@ -239,7 +240,7 @@ class SseTransport implements UpgradeSource {
   }
 
   start(): void {
-    if (this.openState.tag !== 'idle') return
+    assert(this.openState.tag === 'idle')
     // Give startup code a reconcile window to register channels for the initial batch.
     const timer = setTimeout(() => void this.openStream(), SSE_RECONCILE_DEADLINE_MS)
     this.openState = { tag: 'deferred', timer }
@@ -330,7 +331,8 @@ class SseTransport implements UpgradeSource {
     this.unfolded = 0
     const folded = this.foldHeading(this.outbox)
     const done = folded?.entries.length ?? 0
-    if (this.outbox.length <= done) return
+    // The entry `sendFrame` just pushed is in no fold.
+    assert(this.outbox.length > done)
     const rest = this.outbox.slice(done).map(frameOf)
     this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), entries: this.outbox.slice() }
   }
@@ -470,7 +472,9 @@ class SseTransport implements UpgradeSource {
    *  server as it is sent. An acknowledgement on a wire the page left, or of a probe dropped, moves nothing. */
   private acknowledgeUpload(upload: StreamUpload, abortController: AbortController): void {
     const probing = this.streamRequest
-    if (this.transportAbort !== abortController || probing.tag !== 'probing' || probing.upload !== upload) return
+    if (this.transportAbort !== abortController || probing.tag !== 'probing') return
+    // A wire opens one probe.
+    assert(probing.upload === upload)
     this.streamRequest = { tag: 'acknowledged', upload }
     this.moveToUpload()
   }
@@ -496,7 +500,7 @@ class SseTransport implements UpgradeSource {
     const answer = await upload.ended
     const state = this.streamRequest
     if (this.transportAbort !== abortController || state.tag === 'idle' || state.tag === 'failed') return
-    if (state.upload !== upload) return
+    assert(state.upload === upload)
     const probeOnly = state.tag !== 'active'
     // An unanswered probe leaves the next wire free to try streaming again.
     if (answer === null && probeOnly) {
@@ -544,8 +548,13 @@ class SseTransport implements UpgradeSource {
         end = ended.end
         break
       }
-    } catch {
-      // A failed read ends the wire as its end does.
+    } catch (err) {
+      // A failed read ends the wire as its end does; a malformed frame of the server's is also reported as uncaught.
+      if (err instanceof ProtocolViolationError) {
+        queueMicrotask(() => {
+          throw err
+        })
+      }
     } finally {
       reader.cancel()
       // Only the active reader can clear the transport's state.
@@ -592,7 +601,11 @@ class SseTransport implements UpgradeSource {
       frame = decode(bytes)
       assert(routed !== null || !isPublishBody(frame.tag))
     }
-    if (frame.tag === TAG.END) return { end: endOfWire(frame.refusal) }
+    if (frame.tag === TAG.END) {
+      const end = endOfWire(frame.refusal)
+      assertProtocol(end !== undefined, 'END with a refusal its server never writes')
+      return { end }
+    }
     if (frame.tag === TAG.RECEIPT) {
       link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
       if (link === this.link && this.streamRequest.tag === 'active') {
@@ -793,7 +806,7 @@ class SseTransport implements UpgradeSource {
     if (cause !== null && this.carriesStalledOnly(queued)) {
       return this.hold(
         this.parkRiders(post),
-        Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? (answer.retryAfterMs ?? 0) : 0),
+        Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? answer.retryAfterMs : 0),
       )
     }
     this.requeue(queued)

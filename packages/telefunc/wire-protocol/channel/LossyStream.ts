@@ -2,6 +2,7 @@ export { LossyStream }
 export type { LossyHost, LossyPath }
 
 import { Fifo } from '../../utils/Fifo.js'
+import { assert } from '../../utils/assert.js'
 
 /** The wire a channel's lossy values go on, as its sender sees the path. */
 interface LossyPath {
@@ -108,7 +109,7 @@ class LossyStream<U> {
 
   private commitOldest(): void {
     const unit = this.shift()
-    if (unit === undefined) return
+    assert(unit !== undefined)
     this.host.hand(unit)
     this.host.letGo(unit)
   }

@@ -118,10 +118,11 @@ class ReplayQueue {
     return this.frames.length
   }
 
-  /** Stores an encoded frame and evicts the oldest while over the budget; none larger than the budget. */
+  /** Stores an encoded frame, none larger than the budget as no frame passes the server's limit, and evicts the oldest
+   *  while over the budget. */
   push(entry: ReplayEntry): void {
     const bytes = entry.frame.byteLength
-    if (bytes > this.maxBytes) return
+    assert(bytes <= this.maxBytes)
     this.frames.push(entry.seq, entry)
     this.totalBytes += bytes
     let evicted = 0

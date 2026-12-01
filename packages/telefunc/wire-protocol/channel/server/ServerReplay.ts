@@ -41,7 +41,8 @@ class ServerReplay {
     const bytes = channelMemory.heldFrameBytes(frame.byteLength)
     // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
     const tag = frame[0]
-    if (tag !== undefined && isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
+    assert(tag !== undefined)
+    if (isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
       this.unkeptEnd = seq
       return
     }

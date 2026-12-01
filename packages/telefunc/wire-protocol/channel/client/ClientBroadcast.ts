@@ -19,6 +19,7 @@ import { ChannelClosedError } from '../channelErrors.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
 import { ClientChannel, type ClientChannelOptions } from './ClientChannel.js'
+import { assert } from '../../../utils/assert.js'
 
 type ClientBroadcastOptions = ClientChannelOptions & { key: string; lossy?: boolean }
 
@@ -83,12 +84,14 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     callback: L,
     options: { signal?: AbortSignal },
   ): Unsubscribe {
-    if (options.signal?.aborted) return unsubscribeOf(() => {})
+    // Read once: a getter returning another signal the second time can't leave the listener unregistered.
+    const { signal } = options
+    if (signal?.aborted) return unsubscribeOf(() => {})
     // A closing one sends no want any more.
     if (this.stopped) return neverOpened(this.endError())
     const opened = new Outcome()
     const remove = listeners.add(callback, {
-      ...options,
+      signal,
       onRemove: () => {
         // Removed, it can no longer take effect: once its close callbacks were called, that is the end as known now.
         this._attach.stopWaiting(opened, this.lifecycle.closeFired ? this.endError() : true)
@@ -96,7 +99,9 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
       },
     })
     if (listeners.size === 1) this.setSubscribed(kind, true)
-    this._attach.waitFor(opened, this._attach.wants?.version ?? 0)
+    const { wants } = this._attach
+    assert(wants !== null)
+    this._attach.waitFor(opened, wants.version)
     return unsubscribeOf(remove, opened)
   }
 
@@ -119,7 +124,8 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   }
 
   private setSubscribed(kind: 'text' | 'binary', on: boolean): void {
-    if (on === (this._attach.wants?.[kind] ?? false) || this.stopped) return
+    if (this.stopped) return
+    assert(on !== (this._attach.wants?.[kind] ?? false))
     this.connection.sendWant(this, this._attach.changeWant(kind, on))
   }
 

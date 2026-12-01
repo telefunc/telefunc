@@ -19,6 +19,7 @@ import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
+import { ProtocolViolationError } from '../../wire/protocolViolation.js'
 
 // This spec pins the upgrade's order, not its deadlines: a loaded runner must not reach one between steps.
 vi.mock('../../constants.js', async (importOriginal) => ({
@@ -235,6 +236,22 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
 }
 
+/** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
+function captureReported(): unknown[] {
+  const reported: unknown[] = []
+  const queue = globalThis.queueMicrotask
+  vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) =>
+    queue(() => {
+      try {
+        callback()
+      } catch (err) {
+        reported.push(err)
+      }
+    }),
+  )
+  return reported
+}
+
 const realWebSocket = globalThis.WebSocket
 
 beforeEach(() => {
@@ -243,6 +260,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket
+  vi.restoreAllMocks()
 })
 
 describe('SSE→WS handoff join', () => {
@@ -286,14 +304,45 @@ describe('SSE→WS handoff join', () => {
     expect(uploaded.slice(-2).map((frame) => frame.tag)).toEqual([TAG.RECEIPT, TAG.BARRIER])
   })
 
-  test("a RECONCILED for another upgrade's id does not settle this one", async () => {
+  test("a RECONCILED for another upgrade's id is reported as the server's protocol violation, and settles nothing", async () => {
     const h = await upgradeToBarrier()
     await h.barrierSent
+    const reported = captureReported()
 
     h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId: 'someone-elses' }))
     h.pushOld(encode.fin())
     h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
     await settle()
+    expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
+  })
+
+  test("a RECONCILE_TAKEN on the barrier's wire, which no RECONCILE awaits, is reported, and the join goes on", async () => {
+    const h = await upgradeToBarrier()
+    const { upgradeId } = await h.barrierSent
+    const reported = captureReported()
+
+    h.probe.deliver(encode.reconcileTaken())
+    h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
+    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
+    h.pushOld(encode.fin())
+    await settle()
+    expect(reported).toEqual([new ProtocolViolationError('RECONCILE_TAKEN without a RECONCILE that awaits it')])
+    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"new-1"'])
+  })
+
+  test("a second RECONCILED of the upgrade is reported as the server's protocol violation, and the join settles once", async () => {
+    const h = await upgradeToBarrier()
+    const { upgradeId } = await h.barrierSent
+    const reported = captureReported()
+    const sessionId = crypto.randomUUID()
+
+    h.probe.deliver(reconciled({ ix: h.ix, sessionId, upgradeId }))
+    h.probe.deliver(reconciled({ ix: h.ix, sessionId, upgradeId }))
+    h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
+    h.pushOld(encode.fin())
+    await settle()
+    expect(reported).toEqual([new ProtocolViolationError('a second RECONCILED of the upgrade')])
+    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"new-1"'])
   })
 })

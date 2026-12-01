@@ -1,5 +1,6 @@
 export { Upgrade }
 export type {
+  AttemptEnd,
   BarrierEmission,
   JoinRelease,
   ProbeOwner,
@@ -24,6 +25,7 @@ import { encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
+import { assertProtocol } from '../../wire/protocolViolation.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { Heartbeat } from './Heartbeat.js'
@@ -216,13 +218,15 @@ class Upgrade implements ProbeOwner {
     return this.state.tag === 'idle' && this.state.allowed
   }
 
-  /** Reject a RECONCILED that answers a different upgrade. */
+  /** Whether a RECONCILED applies: in a handoff, only the one of its upgrade. */
   onReconciled(ctrl: ReconciledPayload): boolean {
     const u = this.state
     if (!inHandoff(u)) return true
-    if (u.committed) return true
+    // The old wire's, to a RECONCILE settled before the barrier that a batch POST carried again (`SseTransport.hold`).
+    if (ctrl.upgradeId === undefined) return false
     const upgradeId = u.tag === 'pre-flip' ? u.session.upgradeId : u.upgradeId
-    if (ctrl.upgradeId !== upgradeId) return false
+    assertProtocol(ctrl.upgradeId === upgradeId, 'RECONCILED of another upgrade')
+    assertProtocol(!u.committed, 'a second RECONCILED of the upgrade')
     u.committed = true
     return true
   }
@@ -379,10 +383,11 @@ class Upgrade implements ProbeOwner {
     try {
       probe.send(encode.prepare({ upgradeId, sessionId, attempt: probeAttempt }))
       const answer = await ready.promise
-      if (!answer || answer.upgradeId !== upgradeId || attempt.signal.aborted) {
+      if (!answer || attempt.signal.aborted) {
         attempt.abort()
         return 'not-ready'
       }
+      assertProtocol(answer.upgradeId === upgradeId, 'READY of another upgrade')
     } finally {
       attempt.signal.removeEventListener('abort', onAbort)
     }
@@ -440,7 +445,7 @@ class Upgrade implements ProbeOwner {
 
   private onJoinTimeout(): void {
     const u = this.state
-    if (u.tag !== 'joining') return
+    assert(u.tag === 'joining')
     // Wait for a full quiet interval on the old wire, excluding PONGs, before giving up on its FIN.
     const quiet = u.finReceived ? Infinity : performance.now() - Math.max(u.oldDeliveredAt, u.from.frameCrossingAt)
     if (quiet < UPGRADE_HANDOFF_JOIN_TIMEOUT_MS) {

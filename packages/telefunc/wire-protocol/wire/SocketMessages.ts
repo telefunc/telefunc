@@ -24,12 +24,12 @@ interface SocketSenderOwner {
   /** The socket holds `bytes` of copies, till a receipt says the peer read past `end`. */
   copied?(bytes: number, end: number): void
   /** A receipt freed room: what waits elsewhere for it may go (`takes`). */
-  onRoom?(): void
+  onRoom(): void
 }
 
 type SocketSenderOptions = {
   socket: MessageSocket
-  owner?: SocketSenderOwner
+  owner: SocketSenderOwner
   pingInterval: number
   gathersData: boolean
 }
@@ -62,7 +62,7 @@ class SocketSender implements WireQueue {
   private pingInterval: number
   private closed = false
 
-  constructor({ socket, owner = {}, pingInterval, gathersData }: SocketSenderOptions) {
+  constructor({ socket, owner, pingInterval, gathersData }: SocketSenderOptions) {
     this.socket = socket
     this.owner = owner
     this.copiesOnSend = socket.copiesOnSend === true
@@ -127,7 +127,7 @@ class SocketSender implements WireQueue {
   receipt(receipt: Receipt, at: number): void {
     this.path.receipt(receipt, at)
     this.release()
-    this.owner.onRoom?.()
+    this.owner.onRoom()
   }
 
   /** Sends what waits, as far as the room goes, the lanes taking turns. */
@@ -152,7 +152,7 @@ class SocketSender implements WireQueue {
   private readonly lookAgain = (): void => {
     this.timer = null
     this.release()
-    this.owner.onRoom?.()
+    this.owner.onRoom()
   }
 
   private stopTimer(): void {

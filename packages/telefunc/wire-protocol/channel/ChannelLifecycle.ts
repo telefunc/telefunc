@@ -5,6 +5,7 @@ import type { ChannelCloseCallback, ChannelCloseResult } from './channel.js'
 import { ChannelClosedError, ChannelCloseUnknownError } from './channelErrors.js'
 import { END_CAUSE } from './endCause.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
+import { assert } from '../../utils/assert.js'
 import { Abort, type AbortError } from '../../shared/Abort.js'
 import { Listeners } from '../../utils/Listeners.js'
 import { isPromise } from '../../utils/isPromise.js'
@@ -233,14 +234,15 @@ class ChannelLifecycle {
         ? { role: 'decider', timerAt: Number.POSITIVE_INFINITY, peerDone: true }
         : { role: 'initiator', timerAt: Number.POSITIVE_INFINITY }
       this.closing = begun
+      // Armed before the send, which can end the channel at once: its end disarms the timer.
+      this.setTimer(begun, at)
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'close', timeoutMs })
-      this.setTimer(begun, at)
     } else if (closing.role === 'follower') {
       // Only the decider enforces the shared deadline, so a follower requests a shorter one.
       if (at + this.reconnectWindowMs() >= closing.timerAt) return
-      this.owner._sendEnding({ kind: 'close', timeoutMs })
       this.setTimer(closing, at + this.reconnectWindowMs())
+      this.owner._sendEnding({ kind: 'close', timeoutMs })
       return
     } else if (at < closing.timerAt) this.setTimer(closing, at)
     this.progress()
@@ -253,9 +255,9 @@ class ChannelLifecycle {
     if (closing === null) {
       const follower: Closing = { role: 'follower', timerAt: Number.POSITIVE_INFINITY, sentDone: false }
       this.closing = follower
+      this.setTimer(follower, at + this.reconnectWindowMs())
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'closeAck' })
-      this.setTimer(follower, at + this.reconnectWindowMs())
       return this.progress()
     }
     switch (closing.role) {
@@ -283,7 +285,7 @@ class ChannelLifecycle {
 
   peerCloseAck(): void {
     const { closing } = this
-    assertProtocol(closing?.role === 'initiator', 'CLOSE_ACK without a CLOSE')
+    assertProtocol(closing !== null && closing.role === 'initiator', 'CLOSE_ACK without a CLOSE')
     this.closing = { role: 'decider', timerAt: closing.timerAt, peerDone: false }
     this.progress()
   }
@@ -328,7 +330,9 @@ class ChannelLifecycle {
    *  that frame is ahead of an end the other side reads, a graceful close or this end's own terminal word (`abort()`),
    *  and rejects with the channel's outcome otherwise, a page that left included. */
   get waitingSendOutcome(): Error | undefined {
-    return this.ending?.tag === 'ended' && this.ending.sentOwnEnd ? undefined : this.closeError
+    const { ending } = this
+    assert(ending !== null && ending.tag === 'ended')
+    return ending.sentOwnEnd ? undefined : ending.error
   }
 
   /** The close waits for `promise`, an ack request's answer. */
@@ -387,8 +391,9 @@ class ChannelLifecycle {
   }
 
   private timerFired(): void {
-    if (this.ended) return
-    if (this.closing?.role === 'follower') return this.finish(new ChannelCloseUnknownError())
+    const { closing } = this
+    assert(closing !== null)
+    if (closing.role === 'follower') return this.finish(new ChannelCloseUnknownError())
     this.progress()
   }
 

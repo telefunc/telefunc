@@ -250,7 +250,8 @@ class FrameDemuxer {
 
     const pending = this.pending.get(index)
     const buffered = pending?.frames.shift()
-    if (pending && buffered) {
+    if (buffered !== undefined) {
+      assert(pending)
       pending.bytes -= buffered.byteLength
       this.resumeIfUnblocked(index)
       this.ensureReading()

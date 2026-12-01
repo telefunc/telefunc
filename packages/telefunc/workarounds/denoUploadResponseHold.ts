@@ -60,7 +60,10 @@ async function runWithUploadHold(
     const request = new Request(input.request, init)
     const response = await run({ ...input, request, clientGone: gone.signal })
     // A refused upload can be left unread or released after its metadata length.
-    if (!request.body?.locked) upload.release()
+    const { body: requestBody } = request
+    // Made with a stream body, which its getter returns from then on, read or not.
+    assert(requestBody !== null)
+    if (!requestBody.locked) upload.release()
     if (response.body instanceof ReadableStream) {
       // Closing the response before the upload ends can stall further reads on Deno.
       const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
@@ -78,7 +81,10 @@ async function runWithUploadHold(
 
 function watchUntilTextBodyAccess(response: HttpResponse, unwatch: () => void): HttpResponse {
   // Deno can report a successful text response as an abort once the adapter sends it.
-  const readBody = Object.getOwnPropertyDescriptor(response, 'body')?.get
+  // `createHttpResponse` defines its `body` as a getter.
+  const descriptor = Object.getOwnPropertyDescriptor(response, 'body')
+  assert(descriptor)
+  const readBody = descriptor.get
   assert(readBody)
   Object.defineProperty(response, 'body', {
     get() {

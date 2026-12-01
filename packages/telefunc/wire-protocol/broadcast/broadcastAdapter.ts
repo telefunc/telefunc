@@ -176,7 +176,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     if (!transport) return { unsubscribe, opened: undefined }
     const listening =
       listenings.get(key) ??
-      startListening(listenings, subscriptions, key, () =>
+      startListening(listenings, subscriptions, key, subs, () =>
         listen(transport, (payload, info) => {
           this.deliver(subscriptions, key, payload, info)
         }),
@@ -301,12 +301,13 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
 /** The transport's one listener of `key`, in the one form of either `BroadcastUnsubscribe`: its `opened` is observed here
  *  once, for every subscriber of the key, so its first outcome is known to each, read or not. It holds the key's place in
  *  `listenings` while `listen()` runs, as a message delivered inside it may subscribe to the key, which joins this
- *  listener. Where `listen()` throws, the place is given back, and every subscriber of the key in `subscribers` came for
- *  this start: they are removed with it, and the ones that joined get its error. */
+ *  listener. Where `listen()` throws, the place is given back, and every subscriber of the key in `subs`, its set in
+ *  `subscribers`, came for this start: they are removed with it, and the ones that joined get its error. */
 function startListening(
   listenings: Map<string, Listening>,
   subscribers: Map<string, Set<unknown>>,
   key: string,
+  subs: Set<unknown>,
   listen: () => BroadcastUnsubscribe,
 ): Listening {
   const opened = new Outcome()
@@ -318,7 +319,7 @@ function startListening(
     started = listen()
   } catch (err) {
     listenings.delete(key)
-    subscribers.get(key)?.clear()
+    subs.clear()
     subscribers.delete(key)
     removed.abort()
     opened.settle(toError(err))

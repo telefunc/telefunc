@@ -3,8 +3,9 @@ export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwne
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
-import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
+import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
+import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import {
@@ -29,7 +30,14 @@ import type { ReconciledPayload } from '../../wire/payloads.js'
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
 import { SendQueue, type SendQueueOwner } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
-import { Upgrade, type JoinRelease, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
+import {
+  Upgrade,
+  type AttemptEnd,
+  type JoinRelease,
+  type UpgradeOwner,
+  type UpgradeSource,
+  type UpgradeTarget,
+} from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
 
 import { reconnectWindowOf } from '../../wire/pingDeadline.js'
@@ -270,7 +278,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** The attempt under way wasn't answered in time: it goes, and counts as failed. A page that left let it go. */
   private cutAttempt(attempt: Attempt): void {
     attempt.cutTimer = null
-    if (this.closed || !this.transport.isConnecting()) return
+    assert(!this.closed)
+    if (!this.transport.isConnecting()) return
     this.allowance *= ATTEMPT_ALLOWANCE_GROWTH
     this.transport.cancelAttempt()
     this.onTransportClosed(this.transport, { kind: 'lost', unopened: this.transport.type === CHANNEL_TRANSPORT.WS })
@@ -280,7 +289,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  floor, as its RECONCILE's deadline counts them, within the room the next attempt needs, as every cut is. */
   private allowForBody(bytes: number): void {
     const underWay = this.underWay
-    if (underWay === null || underWay.cutAt === null) return
+    assert(underWay !== null)
+    if (underWay.cutAt === null) return
     // `fetch` shows no upload's progress: behind a proxy that holds the body, a silent server looks the same till then.
     const cutAt = Math.min(underWay.startedAt + (2 * bytes) / RECONCILE_FLOOR_BYTES_PER_MS, underWay.latestCut)
     if (cutAt <= underWay.cutAt) return
@@ -292,7 +302,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** The server answered the attempt under way; from here its RECONCILE's deadline bounds it. */
   private attemptAnswered(): void {
     const underWay = this.underWay
-    if (underWay === null) return
+    assert(underWay !== null)
     underWay.cutAt = null
     this.stopCut()
     this.allowance = attemptAllowance(performance.now() - underWay.startedAt)
@@ -452,9 +462,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     try {
       this.handleFrame(frame)
     } catch (err) {
-      queueMicrotask(() => {
-        throw err
-      })
+      reportUncaught(err)
     }
   }
 
@@ -771,17 +779,25 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
     const to = new WsTransport({ telefuncUrl: this.telefuncUrl, owner: this })
-    const end = await this.upgrade.run(
-      from,
-      to,
-      { sessionId, pingInterval: this.liveness.pingInterval, attempt: this.exchange.nextAttempt() },
-      {
-        reconcileSettled: (signal) => this.exchange.reconcileSettled(signal),
-        beforeBarrier: () => this.sendQueue.onWireDisconnected(),
-        barrier: (session) => this.exchange.buildBarrierFrame(session),
-        adopt: (target) => this.adoptTransport(target),
-      },
-    )
+    let end: AttemptEnd
+    try {
+      end = await this.upgrade.run(
+        from,
+        to,
+        { sessionId, pingInterval: this.liveness.pingInterval, attempt: this.exchange.nextAttempt() },
+        {
+          reconcileSettled: (signal) => this.exchange.reconcileSettled(signal),
+          beforeBarrier: () => this.sendQueue.onWireDisconnected(),
+          barrier: (session) => this.exchange.buildBarrierFrame(session),
+          adopt: (target) => this.adoptTransport(target),
+        },
+      )
+    } catch (err) {
+      // A bug or a malformed READY of the server's, reported as `dispatchFrame` reports a frame's: the attempt ended,
+      // its probe closed, and the wire goes on as after one not ready.
+      reportUncaught(err)
+      end = { tag: 'not-ready' }
+    }
     switch (end.tag) {
       case 'not-ready':
         if (!this.exchange.reconcileOwed) this.drainBufferedFramesToWire()
@@ -814,8 +830,12 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** A completion frame of the join, applied once the connection flipped: FIN from the old wire, RECONCILED from the
    *  new. */
   private applyCompletionFrame(frame: ReceivedFrame): void {
-    if (frame.tag === TAG.FIN) this.releaseJoin(this.upgrade.handleFin())
-    else if (frame.tag === TAG.RECONCILED) this.handleReconciled(frame.payload)
+    try {
+      if (frame.tag === TAG.FIN) this.releaseJoin(this.upgrade.handleFin())
+      else if (frame.tag === TAG.RECONCILED) this.handleReconciled(frame.payload)
+    } catch (err) {
+      reportUncaught(err)
+    }
   }
 
   /** Deliver the old wire's frames, close omitted channels, then deliver the new wire's frames and finish the handoff. */
@@ -963,13 +983,15 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** No wire reconciled in time: the channels end, and the attempt under way closes with them. */
   private onRecoveryDeadline(): void {
-    if (this.closed || !this.recovery) return
+    assert(!this.closed && this.recovery !== null)
     this.giveUp()
   }
 
   /** End each channel with the last recovery error, or an error based on whether it ever attached. */
   private giveUp(): void {
-    const lost = this.recovery?.lost ?? null
+    const { recovery } = this
+    assert(recovery !== null)
+    const { lost } = recovery
     for (const record of this.channels.values()) {
       const words = this.channels.isInitial(record) ? 'Connection not established' : 'Connection dropped'
       record.channel._onConnectionLost(lost ?? new NetworkError(words, true))
@@ -1106,7 +1128,16 @@ const TRANSPORT_REGISTRY: Record<
     new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
 }
 
+/** The page reports `err` as uncaught, on its own, and goes on. */
+function reportUncaught(err: unknown): void {
+  queueMicrotask(() => {
+    throw err
+  })
+}
+
 /** Convert a wire error code into the channel close error. */
 function channelErrorFor(reason: number, reconnectTimeoutMs: number): Error {
-  return endCauseOf(reason)?.error(reconnectTimeoutMs) ?? makeBugError()
+  const cause = endCauseOf(reason)
+  assertProtocol(cause !== undefined, `ERROR of an unknown reason ${reason}`)
+  return cause.error(reconnectTimeoutMs)
 }

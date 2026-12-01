@@ -5,6 +5,7 @@ import { PUMP_TAG } from './sendChunks.js'
 import { NetworkError } from '../../shared/NetworkError.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { assert } from '../../utils/assert.js'
+import { assertProtocol } from '../wire/protocolViolation.js'
 import { createReadableChunkStream } from './createReadableChunkStream.js'
 import { readChunksToBytes } from './readChunksToBytes.js'
 import { Fifo } from '../../utils/Fifo.js'
@@ -61,7 +62,7 @@ class ChannelStreamSource implements StreamSource {
     })
 
     channel.onClose((err) => {
-      if (this.end.tag === 'open') this.end = { tag: 'closed', error: err ?? null }
+      if (this.end.tag === 'open') this.end = { tag: 'closed', error: err }
       this.wakeReader()
     })
   }
@@ -137,6 +138,7 @@ class ChannelStreamSource implements StreamSource {
       this.throwError?.(entry.frame.subarray(1))
       throw new Error(UPLOAD_FAILED_TEXT)
     }
+    assertProtocol(tag === PUMP_TAG.DATA || tag === PUMP_TAG.PART, `stream chunk of an unknown tag ${tag}`)
     return entry.frame
   }
 

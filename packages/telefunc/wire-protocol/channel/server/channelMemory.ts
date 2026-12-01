@@ -272,7 +272,8 @@ class RoomWait<Behind = unknown> {
 
   /** It goes now, out of turn, holding what it reserved: its channel ends, and its page reads what was sent first. */
   goNow(): void {
-    if (this.state === 'gone') return
+    // Its channel's admission still names it: it goes, or is cancelled, only after that admission moved on.
+    assert(this.state !== 'gone')
     if (this.inLine) unreserve(this.bytes)
     this.run()
   }
@@ -285,7 +286,7 @@ class RoomWait<Behind = unknown> {
 
   /** It is never made: its reservation goes, and the line moves on without it. */
   cancel(): void {
-    if (this.state === 'gone') return
+    assert(this.state !== 'gone')
     if (this.inLine) unreserve(this.reserved)
     this.state = 'gone'
     this.behind = null
@@ -444,7 +445,8 @@ function holdsEnough(): boolean {
  *  goes only with its last account, so the level drops until the total does. An account that can't reach it, its bytes on
  *  the wire, leaves this pass; 1, not 0, as its newest stays. */
 function reclaim(need: number, target: number): void {
-  if (memory.total + need <= target) return
+  // Each caller asks only once over the target.
+  assert(memory.total + need > target)
   // An account let go leaves the set as the walk reaches it, which the walk over the rest allows.
   for (const account of memory.accounts) {
     account.holder.letGoKept?.()

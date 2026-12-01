@@ -630,7 +630,7 @@ function decode(frame: Uint8Array): DecodedFrame {
       return { tag: TAG.ERROR, index, seq, reason: payload[0] as number }
     case TAG.WANT: {
       assertProtocol(payload.length >= 5, 'WANT payload too short')
-      const kinds = payload[4] ?? 0
+      const kinds = payload[4] as number
       return {
         tag: TAG.WANT,
         index,

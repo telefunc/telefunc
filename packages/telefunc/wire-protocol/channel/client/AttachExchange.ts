@@ -14,6 +14,7 @@ import { END_CAUSE } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import { assert } from '../../../utils/assert.js'
+import { assertProtocol } from '../../wire/protocolViolation.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 
 type ReconcileOutcome = {
@@ -158,7 +159,10 @@ class AttachExchange {
   /** Whether that deadline runs from the start, so the heartbeat leaves the wire to it. A RECONCILE with a receipt
    *  waits on the heartbeat until the receipt: its server answers the page's PINGs while the page's bytes arrive. */
   get timesWire(): boolean {
-    return this.boundsWire && this.reconciledWait?.receipt === 'none'
+    if (!this.boundsWire) return false
+    const wait = this.reconciledWait
+    assert(wait !== null)
+    return wait.receipt === 'none'
   }
 
   /** Coalesces sync-burst registrations into one RECONCILE round-trip. */
@@ -267,7 +271,8 @@ class AttachExchange {
    *  no channel's sequenced data. */
   private datedAt({ frame }: OutboundFrame): number {
     const tag = frame[0]
-    if (tag === undefined || !isSequencedTag(tag)) return Number.POSITIVE_INFINITY
+    assert(tag !== undefined)
+    if (!isSequencedTag(tag)) return Number.POSITIVE_INFINITY
     return this.channels.get(readU16(frame, 1))?.replay.stall?.since ?? Number.POSITIVE_INFINITY
   }
 
@@ -397,7 +402,7 @@ class AttachExchange {
   /** The server took the RECONCILE whole: its RECONCILED comes within the deadline. */
   takeReceipt(): void {
     const wait = this.reconciledWait
-    if (wait === null || wait.receipt !== 'awaited') return
+    assertProtocol(wait !== null && wait.receipt === 'awaited', 'RECONCILE_TAKEN without a RECONCILE that awaits it')
     wait.receipt = 'taken'
     this.armReconcileDeadline(wait, RECONCILE_TIMEOUT_MS)
   }
@@ -428,7 +433,7 @@ class AttachExchange {
    *  page's ahead of it, so what else the wire says (an SSE comment, a PONG) doesn't answer it. */
   private onReconcileTimeout(): void {
     const wait = this.reconciledWait
-    if (wait === null) return
+    assert(wait !== null)
     const quiet = this.quietFor(wait)
     if (quiet < RECONCILE_TIMEOUT_MS) return this.armReconcileDeadline(wait, RECONCILE_TIMEOUT_MS - quiet)
     this.owner.onReconcileLate(this.owner.transport)
@@ -511,7 +516,9 @@ class AttachExchange {
   private drainBufferedFramesForReconcile(): OutboundFrame[] {
     if (!this.owner.transport.carriesReconcileInOpen) return []
     // A channel the server awaits is left out: its replay waits for its ATTACH_RESULT.
-    const inFlight = this.reconciledWait?.inFlight
+    const wait = this.reconciledWait
+    assert(wait !== null)
+    const { inFlight } = wait
     assert(inFlight)
     return this.sendQueue.drainForReconcile(inFlight.carriedFrom)
   }

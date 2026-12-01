@@ -2,6 +2,7 @@ export { WireMux, CONTROL_LANE, FIN_LANE, lossyOf }
 export type { BufferedWireQueue, Handing, Turn, WireQueue }
 
 import { Fifo } from '../../utils/Fifo.js'
+import { assert } from '../../utils/assert.js'
 import type { Receipt } from '../wire/frame.js'
 import type { PathEstimate } from './PathEstimate.js'
 import { readU16 } from '../wire/header.js'
@@ -122,8 +123,10 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   /** How many units at lane `lane`'s head are under way: a head some pieces of went, and its body. */
   underWay(lane: number): number {
     if (!this.cuts.has(lane)) return 0
+    // A cut lives while its lane's head is partway out: `take` deletes it before shifting that head.
     const head = this.lanes.get(lane)?.peek()
-    return head !== undefined && this.frameOf(head)[0] === TAG.PUBLISH_TO ? 2 : 1
+    assert(head !== undefined)
+    return this.frameOf(head)[0] === TAG.PUBLISH_TO ? 2 : 1
   }
 
   /** How many lanes have units waiting. */

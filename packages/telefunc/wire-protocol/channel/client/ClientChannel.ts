@@ -558,6 +558,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     const sent = this.connection.sendSequenced(this, 'ack', encodeFrame, data, (seq) => {
       this.pendingAcks.set(seq, ack)
     })
+    // Serializing the value ended the channel (a getter or `toJSON()` of it aborted it): nothing went, so nothing answers.
+    if (sent === null) ack.reject(this.lifecycle.sendRefusal())
     return { receipt: this.lifecycle.trackAck(ack.promise), seq: sent?.seq }
   }
 

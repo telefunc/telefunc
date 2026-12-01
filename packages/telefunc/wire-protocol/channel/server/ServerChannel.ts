@@ -116,7 +116,7 @@ type SendAdmission =
   | { tag: 'waiting-for-memory'; wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
 const SEND_AVAILABLE = { tag: 'available' } as const
 /** The request that registered a channel, and the mux a page attaches it through. */
-type Registration = { mux: ChannelMux | null; request: Request | undefined }
+type Registration = { mux: ChannelMux; request: Request | undefined }
 /** Where a channel stands on the wire; `_phase` is where its application stands.
  *
  *        _registerChannel             _attachPeer
@@ -649,15 +649,15 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal Registers the channel with its mux and starts its connect timeout. */
-  _registerChannel(mux?: ChannelMux, request?: Request): void {
+  _registerChannel(mux: ChannelMux, request?: Request): void {
     const { attachment } = this
     if (attachment.tag !== 'local') {
-      if (attachment.tag !== 'released') attachment.reg = { mux: mux ?? null, request }
+      if (attachment.tag !== 'released') attachment.reg = { mux, request }
       return
     }
     // Off the ledger until now: a channel whose telefunction threw never gets here, and just goes.
     // Registration makes it addressable on the wire, so its replay exists before a page can attach.
-    const reg = { mux: mux ?? null, request }
+    const reg = { mux, request }
     const replay = new ServerReplay(this._memory)
     const registered: Attachment =
       this._phase === 'ended' ? { tag: 'retained', reg, replay } : { tag: 'detached', reg, replay, pageWait: null }
@@ -689,7 +689,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal Attaches the page's wire. An ended channel only sends what it produced while no page was attached;
    *  an open one applies the RECONCILE's broadcast want before `onOpen` fires. */
-  _attachPeer(peer: IndexedPeer, state?: AttachState, endMissing = false): void {
+  _attachPeer(peer: IndexedPeer, state: AttachState, endMissing = false): void {
     const live = this._phase !== 'ended'
     if (live) {
       const { attachment } = this
@@ -697,7 +697,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.stopPageWait()
       this.attachment = { tag: 'attached', reg: attachment.reg, replay: attachment.replay, peer }
       this.receiveCredit.attach()
-      if (state?.want) this.onPeerWant(state.want)
+      if (state.want) this.onPeerWant(state.want)
     }
     // What the page gets on attach, in this order: the held sends, the offline buffer, the answers, the end.
     this.sendHeldForAttach(peer)
@@ -1256,7 +1256,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const keep = !pageGone && !this.pageNeedsNothing(registered?.replay ?? null)
     if (registered) this.attachment = { tag: 'retained', reg: registered.reg, replay: registered.replay }
     if (!keep) this._release()
-    registered?.reg.mux?.onChannelEnded(this, { keep, pageAttached: peer !== null })
+    registered?.reg.mux.onChannelEnded(this, { keep, pageAttached: peer !== null })
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
@@ -1280,7 +1280,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (waiting.tag !== 'waiting-for-memory') return
     this.sendAdmission = SEND_AVAILABLE
     waiting.wait.cancel()
-    waiting.reject(this.lifecycle.waitingSendOutcome ?? err ?? this.endError())
+    waiting.reject(err ?? this.endError())
   }
 
   /** @internal For its `MemoryAccount`: ended with its page in the close, which confirmed reading what the server sent of it up to
@@ -1290,7 +1290,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   letGoKept(): void {
     const { attachment } = this
     if (attachment.tag !== 'retained' || !this.keepsOnlyTheClose(attachment.replay)) return
-    assert(attachment.reg.mux)
     attachment.reg.mux.letGoEnded(this.id)
   }
 

@@ -10,6 +10,8 @@ import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
 import type { SseTransportOwner } from './WireLifecycle.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
+import { uint8ArrayToBase64url } from '../../wire/base64url.js'
+import { ProtocolViolationError } from '../../wire/protocolViolation.js'
 
 /** A `fetch` whose SSE downstream body emits only what a test hands it and never closes: a silently
  *  stalled stream (no error, no FIN), so the RECONCILED frame that clears `reconciling`
@@ -65,6 +67,36 @@ describe('SSE reconcile watchdog', () => {
     // instead time out the reconcile and reconnect.
     await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
     expect(getSseDownstreamOpens()).toBeGreaterThanOrEqual(2)
+  })
+
+  test("a RECONCILE_TAKEN, which no SSE RECONCILE awaits, is reported as the server's protocol violation", async () => {
+    vi.useFakeTimers()
+    const { fetchImpl, downstreams } = createStalledTransport()
+    const reported: unknown[] = []
+    const queue = globalThis.queueMicrotask
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) =>
+      queue(() => {
+        try {
+          callback()
+        } catch (err) {
+          reported.push(err)
+        }
+      }),
+    )
+
+    ClientConnection.getOrCreate('http://test.local/_telefunc', fakeMuxChannel(), {
+      transports: [CHANNEL_TRANSPORT.SSE],
+      fetchImpl,
+      connectionKey: crypto.randomUUID(),
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    const [downstream] = downstreams
+    assert(downstream)
+    const event = `data: ${uint8ArrayToBase64url(encode.reconcileTaken() as Uint8Array<ArrayBuffer>)}\n\n`
+    downstream.deliver(new TextEncoder().encode(event))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reported).toEqual([new ProtocolViolationError('RECONCILE_TAKEN without a RECONCILE that awaits it')])
+    vi.restoreAllMocks()
   })
 })
 

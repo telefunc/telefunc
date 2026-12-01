@@ -81,7 +81,7 @@ function getTelefuncChannelOptions({
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
       (peer, details: Parameters<Hooks['close']>[1]) =>
-        mux.onWireClosed(peer, details?.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
+        mux.onWireClosed(peer, details.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
       null,
       handleError,
     ),

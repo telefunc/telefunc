@@ -8,6 +8,7 @@ import { CHANNEL_PING_INTERVAL_MIN_MS, CHANNEL_PING_INTERVAL_MS } from '../../co
 import { encode, type PingEntry, type PongEntry } from '../../wire/frame.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { Heartbeat } from './Heartbeat.js'
+import { assert } from '../../../utils/assert.js'
 
 /** The connection's wire lifecycle, which drops a wire whose PONG came late. */
 interface LivenessOwner {
@@ -58,7 +59,8 @@ class Liveness {
 
   /** Before the first RECONCILED: beats at the shortest interval, its first PING one interval later. */
   private installProvisional(transport: ClientChannelTransport): void {
-    if (this.beats(transport, 'provisional')) return
+    // A wire's one RECONCILE before its first RECONCILED installs it, and a lost wire's heartbeat is detached.
+    assert(!this.beats(transport, 'provisional'))
     this.heartbeatKind = 'provisional'
     this.replaceHeartbeat(transport, CHANNEL_PING_INTERVAL_MIN_MS).start(false)
   }
