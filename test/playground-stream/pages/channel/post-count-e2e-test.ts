@@ -64,7 +64,8 @@ const runs: { what: string; run: NumberedRun; idle: number; posts: number }[] = 
     idle: 0,
     posts: 7,
   },
-  { what: '16 MiB the page sends', run: { from: 'page', count: 256, bytes: 64 * KiB, every: 0 }, idle: 0, posts: 8 },
+  // A slow runner's yields (`FC_PAGE_YIELD_BYTES`) split the upload across a POST more.
+  { what: '16 MiB the page sends', run: { from: 'page', count: 256, bytes: 64 * KiB, every: 0 }, idle: 0, posts: 10 },
   {
     what: '5 KB the server sends every 100 ms for 3 s',
     run: { from: 'server', count: 30, bytes: 5_000, every: 100 },
@@ -88,10 +89,14 @@ function testPostCount() {
         expect(arrived).deep.equal({ text: 0, binary: run.count, inOrder: true, bytes: run.count * run.bytes })
         // At least the close's two.
         expect(await own.evaluate(() => window.batchPosts)).within(2, posts)
-        if (run.count === 0) {
-          const tags = await own.evaluate(() => Promise.all(window.batchPostTags ?? []))
-          expect(tags.flat().filter((tag) => !IDLE_TAGS.includes(tag))).deep.equal([])
+        const tags = await own.evaluate(() => Promise.all(window.batchPostTags ?? []))
+        // A RECEIPT rides what the page sends: it takes no POST of its own. On a download it has nothing to ride.
+        if (run.from === 'page') {
+          expect(
+            tags.filter((frameTags) => frameTags.length > 0 && frameTags.every((tag) => tag === TAG.RECEIPT)),
+          ).deep.equal([])
         }
+        if (run.count === 0) expect(tags.flat().filter((tag) => !IDLE_TAGS.includes(tag))).deep.equal([])
       } finally {
         await context.close()
       }
