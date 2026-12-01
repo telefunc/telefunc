@@ -85,15 +85,6 @@ import type {
 } from '../../wire/frame.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 
-/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
-function parsePeerText(text: string): unknown {
-  try {
-    return parse(text)
-  } catch {
-    throw new ProtocolViolationError('peer payload is not parsable')
-  }
-}
-
 /** What a refusal holds: every ack request being answered holds at least this, so its refusal can take its place. */
 const REFUSAL_BYTES = channelMemory.heldAnswerBytes('')
 const TOO_MANY_ANSWERS_TEXT =
@@ -529,12 +520,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     })
   }
 
-  /** Sends any reserved data before the channel's final frame. An abort may drop the lossy send behind it. */
-  private sendWaitingNow({ dropLossy }: { dropLossy: boolean }): void {
+  /** Sends any reserved data before the channel's final frame. */
+  private sendWaitingNow(): void {
     const admission = this.sendAdmission
-    if (admission.tag !== 'waiting-for-memory') return
-    if (dropLossy) admission.wait.takeBehind()
-    admission.wait.goNow()
+    if (admission.tag === 'waiting-for-memory') admission.wait.goNow()
   }
 
   /** A send that would hold `bytes` wasn't admitted. */
@@ -616,7 +605,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lifecycle.endWith(createAbortError(reason.value, message), () => {
       // Owed before its close callbacks run: what it drops is gone by then, so they find its memory free.
       this.onAbortOwed()
-      this.sendWaitingNow({ dropLossy: true })
+      // An abort drops the lossy send behind the reserved data.
+      const admission = this.sendAdmission
+      if (admission.tag === 'waiting-for-memory') admission.wait.takeBehind()
+      this.sendWaitingNow()
       this.sendEnd((peer) => peer.sendSequenced(encode.abort, reason.serialized))
     })
   }
@@ -630,7 +622,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal */
   _sendEnding(frame: EndingFrame): void {
     // The page reads what was sent, then the end.
-    this.sendWaitingNow({ dropLossy: false })
+    this.sendWaitingNow()
     switch (frame.kind) {
       case 'close':
         return this.sendEnd((peer) => peer.sendCloseRequest(frame.timeoutMs))
@@ -1334,6 +1326,15 @@ function serializeHeldAbortReason(value: unknown): AbortReason {
     bytesOf: (serialized) => channelMemory.heldSendBytes(utf8ByteLength(serialized)),
     what: 'one channel may hold',
   })
+}
+
+/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
+function parsePeerText(text: string): unknown {
+  try {
+    return parse(text)
+  } catch {
+    throw new ProtocolViolationError('peer payload is not parsable')
+  }
 }
 
 /** Server-side channel. `ClientToServer` = messages the server receives; `ServerToClient` = messages the server sends. */

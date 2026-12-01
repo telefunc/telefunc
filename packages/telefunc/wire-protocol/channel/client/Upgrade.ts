@@ -210,7 +210,7 @@ class Upgrade implements ProbeOwner {
       u.buffer.new.push(frame)
     }
     // Keep the frame that exceeds the budget in case fallback needs to deliver it.
-    return this.withinBudget(u, byteLength) ? 'held' : 'fallback'
+    return this.countBufferedFrame(u, byteLength) ? 'held' : 'fallback'
   }
 
   /** No attempt is in flight, and none gave the upgrade up for good. */
@@ -257,7 +257,8 @@ class Upgrade implements ProbeOwner {
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
   }
 
-  private withinBudget(u: Handoff, byteLength: number): boolean {
+  /** Counts a frame into the handoff's buffer; false once the buffer is past its budget. */
+  private countBufferedFrame(u: Handoff, byteLength: number): boolean {
     u.bufferedFrames += 1
     u.bufferedBytes += byteLength
     return u.bufferedFrames <= UPGRADE_HANDOFF_BUFFER_FRAMES && u.bufferedBytes <= UPGRADE_HANDOFF_BUFFER_BYTES
@@ -277,7 +278,7 @@ class Upgrade implements ProbeOwner {
     if (u.tag !== 'pre-flip') return
     // Apply completion frames only after the probe becomes the active transport.
     u.held.push(frame)
-    if (!this.withinBudget(u, byteLength)) u.attempt.abort()
+    if (!this.countBufferedFrame(u, byteLength)) u.attempt.abort()
   }
 
   onProbeClosed(): void {

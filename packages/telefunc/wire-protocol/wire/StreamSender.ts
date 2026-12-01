@@ -49,7 +49,7 @@ class StreamSender {
   /** Sends `frame`: the wire's own as the stream asks, data as its lane, the stream and the path's room allow. A
    *  publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
-    const lane = this.waiting.laneOf(frame)
+    const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) return this.hand(frame)
     this.waiting.push(frame, lane)
     if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
@@ -64,7 +64,7 @@ class StreamSender {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
-    const mark = this.path.markDue(performance.now(), 'lossy')
+    const mark = this.path.takeDueMark(performance.now(), 'lossy')
     if (mark !== null) this.send(mark)
   }
 
@@ -103,7 +103,7 @@ class StreamSender {
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, handing.unit.byteLength), slice)
       return 'went'
     })
-    const mark = path.markDue(performance.now(), blocked ? 'data' : null)
+    const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
     // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
     path.rests(waiting.size > 0)

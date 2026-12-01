@@ -88,14 +88,14 @@ describe('with no rate measured', () => {
   test('a blocked wire asks once, with no rows, and its answer bounds the rate by the burst it read', () => {
     const path = new PathEstimate()
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
-    const ask = reqOf(path.markDue(0, 'data'))
+    const ask = reqOf(path.takeDueMark(0, 'data'))
     expect(ask.demand).toEqual({ baseRttUs: 0, rows: [] })
     path.handed(1)
-    expect(path.markDue(0, 'data')).toBe(null)
+    expect(path.takeDueMark(0, 'data')).toBe(null)
     path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, ask.mark, 4), 8)
     expect(path.rate).toBe(WIRE_SEND_AHEAD_MIN_BYTES / 8)
     // A lossy value that waits asks for nothing: its mark keeps the cadence.
-    expect(reqOf(path.markDue(8, 'lossy')).demand).toBe(null)
+    expect(reqOf(path.takeDueMark(8, 'lossy')).demand).toBe(null)
   })
 
   test("a pair across a path that stood empty isn't a rate", () => {
@@ -116,12 +116,12 @@ describe('marks where a receipt costs a request', () => {
   test('wait for half the send-ahead in flight', () => {
     const path = new PathEstimate(225)
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
-    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.markDue(0, 'data')).mark, 4), 8)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
     path.rests(false)
     path.handed(WIRE_MARK_MIN_BYTES)
-    expect(path.markDue(1_000, null)).toBe(null)
+    expect(path.takeDueMark(1_000, null)).toBe(null)
     path.handed(path.room())
-    expect(path.markDue(1_000, null)).not.toBe(null)
+    expect(path.takeDueMark(1_000, null)).not.toBe(null)
   })
 })
 

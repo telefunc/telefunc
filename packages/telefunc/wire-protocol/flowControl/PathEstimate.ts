@@ -170,25 +170,25 @@ class PathEstimate {
     for (const mark of this.marks) if (mark.end >= end) mark.end -= units
   }
 
-  /** The RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` by data that waits for room an
+  /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` by data that waits for room an
    *  ask, which its receiver answers at once, or by a lossy value a mark: either unless one is unanswered, as only a
    *  receipt frees room. Otherwise, after a lossy value that a mark follows, at once; else once enough went unmarked:
    *  where a receipt is free, a feedback gap apart, but for the second of a busy run still under way, so that a train
    *  is timed at both its ends; where it costs a request, once half the send-ahead is in flight, a feedback floor
    *  apart. */
-  markDue(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
+  takeDueMark(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
     const unmarked = this.sent - this.markedUpTo
     if (unmarked === 0) return null
     if (blocked !== null && (this.marks.at(-1)?.end ?? 0) > this.took) return null
     if (blocked !== null) return this.mark(now, blocked === 'data' ? { baseRttUs: this.baseRttUs, rows: [] } : null)
     if (this.marksLossy) return this.mark(now)
     if (unmarked < WIRE_MARK_MIN_BYTES) return null
-    const due =
-      this.feedbackFloor === 0
-        ? (this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES) ||
-          now - this.lastMarkAt >= WIRE_MARK_GAP_MS
-        : this.measured && this.flight >= this.room() && now - this.lastMarkAt >= this.feedbackFloor
-    return due ? this.mark(now) : null
+    if (this.feedbackFloor === 0) {
+      const secondOfRun = this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES
+      return secondOfRun || now - this.lastMarkAt >= WIRE_MARK_GAP_MS ? this.mark(now) : null
+    }
+    const halfInFlight = this.measured && this.flight >= this.room()
+    return halfInFlight && now - this.lastMarkAt >= this.feedbackFloor ? this.mark(now) : null
   }
 
   /** A RECEIPT_REQ to hand now, at `now`, behind what was handed, with the `demand` of credit or room run out if any. */

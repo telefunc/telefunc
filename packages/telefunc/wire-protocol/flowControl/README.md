@@ -7,14 +7,14 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 | Name | File | What it does |
 |---|---|---|
 | `WireMux` | `flowControl/WireMux.ts` | What one direction of a wire holds back till its turn: a lane per channel, the lanes taking turns in order, `FIN` last. Its users send the wire's control frames ahead of it. |
-| `PathEstimate` | `flowControl/PathEstimate.ts` | One direction as its sender knows it: bytes handed and said read, the base round trip of its marks, and the capacity measured between two marks of one busy run. It sizes the room (`room()`), the pieces, turns and whole frames its sender hands (`sizes()`), the lossy pace (`takesLossy()`) and when lossy values fall behind (`fallsBehind()`), the page's waiting sends among them, and says when a mark or an ask is due (`markDue()`). |
+| `PathEstimate` | `flowControl/PathEstimate.ts` | One direction as its sender knows it: bytes handed and said read, the base round trip of its marks, and the capacity measured between two marks of one busy run. It sizes the room (`room()`), the pieces, turns and whole frames its sender hands (`sizes()`), the lossy pace (`takesLossy()`) and when lossy values fall behind (`fallsBehind()`), the page's waiting sends among them, and says when a mark or an ask is due (`takeDueMark()`). |
 | `Ingress` | `flowControl/PathEstimate.ts` | The same direction as its receiver reads it: the bytes read, when its marks arrived, and the grants its channels owe. It sends them in one `RECEIPT`. It runs no estimate of its own. |
 | `Demands` | `flowControl/PathEstimate.ts` | The channels whose credit ran out this task, sent in one `RECEIPT_REQ` with the base round trip. |
 | `ReceiveCredit` | `flowControl/ReceiveCredit.ts` | What a channel lets its peer send: cumulative byte and message limits. A window the sender says it ran out of grows to what this side consumes in three of the sender's rounds, while memory allows. |
 | `SendCredit` | `flowControl/SendCredit.ts` | What a channel may send: the limits its peer granted. |
 | `LossyStream` | `channel/LossyStream.ts` | A channel's lossy sends, kept in a mailbox until the path has room; a newer value takes the place of one that fell behind. |
 | `Fragments` | `wire/fragments.ts` | Puts frames sent in `PIECE`s back together: one partial per channel, and one for the wire. |
-| `SocketSender` | `wire/SocketMessages.ts` | Sends one WebSocket's frames, each way the same: small frames of one task in one message, larger ones in `PIECE`s, a shared publish body untouched. |
+| `SocketSender` | `wire/SocketSender.ts` | Sends one WebSocket's frames, each way the same: small frames of one task in one message, larger ones in `PIECE`s, a shared publish body untouched. |
 | `StreamSender` | `wire/StreamSender.ts` | Sends one direction over an HTTP stream that asks for more as it reads: the SSE event stream down, the streaming upload up. It writes a unit only while the stream asks, the wire's own frames first. |
 
 ## The wire's feedback (`WIRE_VERSION = 7`, 33 tags)

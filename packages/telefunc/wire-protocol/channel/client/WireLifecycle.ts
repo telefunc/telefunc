@@ -573,7 +573,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
-    if (transport === this.transport) this.sendQueue.onWireDisconnected()
+    if (transport === this.transport) this.sendQueue.requeueWaiting()
     transport.detachHeartbeat()
     // A terminal server frame can end the session or channel even on a retired wire.
     if (end.kind === 'session-ended') {
@@ -723,7 +723,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (attempt !== null) this.handshakeMs = performance.now() - attempt.openStartedAt
     this.transport.applyReconciledSettings(ctrl)
     this.takeServerSettings(ctrl)
-    this.sendQueue.onWireDisconnected()
+    this.sendQueue.requeueWaiting()
     const outcome = this.exchange.applyReconciled(ctrl, {
       deferOmitted: this.upgrade.handingOff,
       holdsReconcile: this.upgrade.holdsReconcile,
@@ -746,7 +746,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.unopenedInARow = 0
     this.transport = transport
     this.wire++
-    this.sendQueue.onWireDisconnected()
+    this.sendQueue.requeueWaiting()
   }
 
   // ── The SSE→WS upgrade: when one starts, and an attempt's steps ──
@@ -777,7 +777,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         { sessionId, pingInterval: this.liveness.pingInterval, attempt: this.exchange.nextAttempt() },
         {
           reconcileSettled: (signal) => this.exchange.reconcileSettled(signal),
-          beforeBarrier: () => this.sendQueue.onWireDisconnected(),
+          beforeBarrier: () => this.sendQueue.requeueWaiting(),
           barrier: (session) => this.exchange.buildBarrierFrame(session),
           adopt: (target) => this.adoptTransport(target),
         },
@@ -869,7 +869,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       return
     }
     this.wire++
-    this.sendQueue.onWireDisconnected()
+    this.sendQueue.requeueWaiting()
     // Cancel the queued RECONCILE because reconnecting will declare every channel.
     this.exchange.cancelRegisterReconcile()
     this.exchange.forgetWire()

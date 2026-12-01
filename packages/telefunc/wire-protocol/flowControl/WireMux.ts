@@ -134,8 +134,9 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return this.lanes.size
   }
 
-  /** The lane `frame` waits in: its channel's, a publish body its head's, the wire's own frames apart. */
-  laneOf(frame: Uint8Array<ArrayBuffer>): number {
+  /** The lane `frame` waits in: its channel's, a publish body its head's, the wire's own frames apart. A PUBLISH_TO
+   *  routes the body after it. */
+  routeFrame(frame: Uint8Array<ArrayBuffer>): number {
     const tag = frame[0]
     if (isPublishBody(tag)) return this.bodyLane
     if (!isSequencedTag(tag)) return tag === TAG.FIN ? FIN_LANE : CONTROL_LANE
@@ -144,7 +145,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return ix
   }
 
-  push(unit: Unit, lane = this.laneOf(this.frameOf(unit))): void {
+  push(unit: Unit, lane = this.routeFrame(this.frameOf(unit))): void {
     let units = this.lanes.get(lane)
     if (units === undefined) this.lanes.set(lane, (units = new Fifo()))
     units.push(unit)

@@ -186,7 +186,7 @@ class SendQueue {
 
   /** Sends waiting frames while the transport takes them, a frame of each channel in turn, each channel's in order. A
    *  channel the server awaits, or whose next frame the transport doesn't take, passes its turn. A frame that ends the
-   *  wire ends the turns (`onWireDisconnected`); one sent meanwhile joins its channel's lane. */
+   *  wire ends the turns (`requeueWaiting`); one sent meanwhile joins its channel's lane. */
   sendWaiting(): void {
     const { transport } = this.owner
     this.waiting.turns((ix, lane) => {
@@ -294,11 +294,12 @@ class SendQueue {
 
   private canSendImmediately(record: ChannelRecord): boolean {
     if (this.owner.sendsOpen) return !record.awaited
-    return this.owner.takesLive(record) && !this.holdsAhead()
+    return this.owner.takesLive(record) && !this.scanAwaitedPrefix()
   }
 
-  /** An awaited channel does not block later frames for other channels. */
-  private holdsAhead(): boolean {
+  /** Moves past the awaited channels' frames at the head of the buffer, which block no other channel's; true where
+   *  another frame waits ahead. */
+  private scanAwaitedPrefix(): boolean {
     const sendBuffer = this.sendBuffer
     for (; this.awaitedPrefix < sendBuffer.length; this.awaitedPrefix++) {
       const entry = sendBuffer[this.awaitedPrefix]
@@ -344,9 +345,8 @@ class SendQueue {
     return record !== undefined && !record.awaited && !this.owner.takesLive(record)
   }
 
-  /** Move what waits for the transport to the front of the buffer when the wire stops accepting frames, each channel's
-   *  in order. */
-  onWireDisconnected(): void {
+  /** Moves what waits for the transport back to the front of the buffer, each channel's in order. */
+  requeueWaiting(): void {
     if (this.waiting.size === 0) return
     this.sendBuffer = [...this.waiting.clear(), ...this.sendBuffer]
     this.awaitedPrefix = 0

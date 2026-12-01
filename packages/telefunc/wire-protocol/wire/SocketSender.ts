@@ -93,7 +93,7 @@ class SocketSender implements WireQueue {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
-    const mark = this.path.markDue(performance.now(), 'lossy')
+    const mark = this.path.takeDueMark(performance.now(), 'lossy')
     if (mark !== null) this.gather(mark, false)
   }
 
@@ -141,7 +141,7 @@ class SocketSender implements WireQueue {
       if (turn !== 'went' && blocked === null && units.length > 0 && lane !== FIN_LANE) blocked = this.blockedBy()
       return turn
     })
-    const mark = this.path.markDue(performance.now(), blocked === null ? null : 'data')
+    const mark = this.path.takeDueMark(performance.now(), blocked === null ? null : 'data')
     if (mark !== null) this.gather(mark, false)
     // What waits for room keeps its busy run going, however empty the path gets meanwhile.
     this.path.rests(blocked !== null)
@@ -229,7 +229,7 @@ class SocketSender implements WireQueue {
       this.give(slice, false)
     } else this.hand(encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength, slice))
     // Behind the piece's bytes, not in its descriptor's message, which ends where the body's own bytes are next.
-    const mark = this.path.markDue(performance.now(), null)
+    const mark = this.path.takeDueMark(performance.now(), null)
     if (mark !== null) this.gather(mark, false)
   }
 
@@ -254,7 +254,7 @@ class SocketSender implements WireQueue {
    *  so that a large one, a RECONCILE, is confirmed as it arrives. */
   private readonly endTask = (): void => {
     this.endQueued = false
-    const mark = this.path.markDue(performance.now(), null)
+    const mark = this.path.takeDueMark(performance.now(), null)
     if (mark !== null) this.gather(mark, false)
     this.flush()
   }

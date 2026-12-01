@@ -83,8 +83,7 @@ class FrameReader {
         letGo: () => releaseOrCancel(reader),
       }
     } else {
-      // Read as a Node `Readable` is, which bypasses Node's webstreams `dequeueValue` overhead: that is why we accept
-      // `Readable` at all — `serve/node.ts` passes its `IncomingMessage` through to skip the `Readable.toWeb` round-trip.
+      // Read directly: Node's web streams cost more per chunk than its `Readable` (`serve/node.ts`'s request body).
       this.source = new ReadableChunks(source)
     }
   }
