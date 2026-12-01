@@ -24,11 +24,11 @@ config.channel = {
 
 > `maxMemory` defaults to a quarter of the memory the process may use (`'4g'` on a 16 GB machine, `64 MiB` on Cloudflare), and `maxChannelMemory` caps a single channel (`'320m'` by default).
 
-> All channels on the server share `maxMemory` for the messages they hold: waiting to be sent, buffered while their client is away, or not yet received. A `send()` that doesn't fit waits for room, one per channel at a time; a `send()` made while another of its channel waits, or one that can't fit, rejects with `ChannelOverflowError` and the channel stays open.
+> All channels share `maxMemory`. A reliable `send()` may wait for room, with at most one waiting reliable send per channel. If the message alone exceeds the channel's budget (capped by `maxChannelMemory` and `maxMemory`), `maxMemory` has no room to reserve it, or another reliable send is already waiting on that channel, it rejects with `ChannelOverflowError` and the channel stays open.
 
 > **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
 > - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout` (how long the server holds a channel open while a client is gone).
-> - `ChannelOverflowError` → apply backpressure by `await`-ing your `send()`s; a single message larger than `maxChannelMemory` needs smaller messages or a higher limit.
+> - `ChannelOverflowError` → apply backpressure by `await`-ing your `send()`s; a single message larger than the channel's budget (`maxChannelMemory`, bounded by `maxMemory`) needs smaller messages or higher limits.
 > - Want to use less memory → lower `maxMemory`.
 > - WebSocket for pages on another origin than your server → see <Link href="/transport#websocket" />.
 

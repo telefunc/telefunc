@@ -71,7 +71,14 @@ describe('SSE reconcile watchdog', () => {
 /** A batch SSE transport behind a proxy that refuses a POST body past `limit` with a 413, which the connection learns
  *  from as its own does, starting from `learned`. Records each POST's size, answer, frames and tags as it arrives;
  *  `holdNext` holds the answer to the next one till its release, and `refuseNext` answers it with `refusal`. */
-function cappedTransport(limit: number, { learned = limit, isStalled = (_ix: number): boolean => false } = {}) {
+function cappedTransport(
+  limit: number,
+  {
+    learned = limit,
+    isStalled = (_ix: number): boolean => false,
+    onTransportRefused = (_transport: SseTransport): boolean => true,
+  } = {},
+) {
   const posts: { bytes: number; status: number; frames: Uint8Array[]; tags: number[] }[] = []
   const opened = Promise.withResolvers<void>()
   let held: Promise<void> | null = null
@@ -116,7 +123,7 @@ function cappedTransport(limit: number, { learned = limit, isStalled = (_ix: num
     onTransportOpen: () => opened.resolve(),
     isStalled,
     stillOwed: () => true,
-    onTransportRefused: () => true,
+    onTransportRefused: () => onTransportRefused(transport),
     onStalledPostLost: () => 0,
     onTransportReconcileSent() {},
     onTransportAnswered() {},
@@ -153,6 +160,7 @@ function nameOf(raw: Uint8Array): string {
   if (frame.tag === TAG.WANT) return `want ${frame.index}`
   if (frame.tag === TAG.RECEIPT_REQ) return `demand ${frame.demand?.rows.map(({ ix }) => ix).join()}`
   if (frame.tag === TAG.RECEIPT) return 'grant'
+  if (frame.tag === TAG.RECONCILE) return 'reconcile'
   return `tag ${frame.tag}`
 }
 
@@ -248,6 +256,32 @@ describe('SSE batch POSTs behind a size cap', () => {
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
         [503, ['binary 2', 'grant']],
         [200, ['binary 2', 'grant']],
+      ])
+    } finally {
+      transport.dispose()
+    }
+  })
+
+  test('a grant that rode a POST refused for the channels it ended rides the RECONCILE after, and causes none', async () => {
+    const reconcile = encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] })
+    // As the connection does when the refusal ends every channel whose data it carried: a RECONCILE a turn later.
+    const endChannels = (transport: SseTransport) => {
+      setTimeout(() => transport.sendFrame({ kind: 'reconcile', frame: reconcile }))
+      return false
+    }
+    const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { onTransportRefused: endChannels })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 422 })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      // Past the throttle and the idle delay: a POST the grant caused would be out.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [422, ['binary 2', 'grant']],
+        [200, ['reconcile', 'grant']],
       ])
     } finally {
       transport.dispose()

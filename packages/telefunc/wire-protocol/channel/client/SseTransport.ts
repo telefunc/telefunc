@@ -787,7 +787,7 @@ class SseTransport implements UpgradeSource {
     const frames = queued.map(({ frame }) => frame)
     // Every channel whose data it refused ended: the wire goes on without that data.
     if (counted !== null && !this.owner.onTransportRefused(frames, counted)) {
-      return this.requeue(queued.filter((entry) => !isSequenced(entry)))
+      return this.requeue(this.parkRiders(post).filter((entry) => !isSequenced(entry)))
     }
     const cause = stalledPostCause(answer)
     if (cause !== null && this.carriesStalledOnly(queued)) {
