@@ -176,7 +176,7 @@ class SseTransport implements UpgradeSource {
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
     if (this.streamRequest.tag === 'active') {
       assert(this.flushing === false && this.outbox.length === 0)
-      this.sendFrame(buildFrame())
+      this.streamRequest.upload.sender.finish(buildFrame().frame)
       this.closeStreamRequest()
       return 'emitted'
     }

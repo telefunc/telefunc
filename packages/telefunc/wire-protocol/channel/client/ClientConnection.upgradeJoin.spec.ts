@@ -119,6 +119,8 @@ type Harness = {
   probe: FakeWebSocket
   /** Resolves once the client has emitted its barrier RECONCILE on the old wire. */
   barrierSent: Promise<{ upgradeId: string }>
+  /** Resolves with the frames the server read from the streaming upload once it read its end. */
+  uploadEnded: Promise<DecodedFrame[]>
   pushOld: (frame: Uint8Array) => void
   dispatched: DecodedFrame[]
   connection: ClientConnection
@@ -126,8 +128,10 @@ type Harness = {
 }
 
 /** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
- *  the moment the barrier has been emitted — the start of the join, before either completion frame lands. */
-async function upgradeToBarrier(): Promise<Harness> {
+ *  the moment the barrier has been emitted — the start of the join, before either completion frame lands.
+ *  `holdUpload`: the server stops reading the streaming upload partway into the record after its metadata, and sends a
+ *  RECEIPT_REQ, until the barrier was emitted. */
+async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
@@ -138,6 +142,12 @@ async function upgradeToBarrier(): Promise<Harness> {
   const barrierSent = new Promise<{ upgradeId: string }>((resolve) => {
     resolveBarrier = resolve
   })
+
+  let releaseUpload = () => {}
+  const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
+  let uploadEnd!: (frames: DecodedFrame[]) => void
+  const uploadEnded = new Promise<DecodedFrame[]>((resolve) => (uploadEnd = resolve))
+  const uploaded: DecodedFrame[] = []
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
     if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
@@ -178,6 +188,7 @@ async function upgradeToBarrier(): Promise<Harness> {
           next.set(buf)
           next.set(value, buf.length)
           buf = next
+          if (sawMetadata) await uploadRead
           while (buf.length >= 4) {
             const len = decodeU32(bytes(buf.subarray(0, 4)))
             if (buf.length < 4 + len) break
@@ -187,9 +198,12 @@ async function upgradeToBarrier(): Promise<Harness> {
               sawMetadata = true
               continue
             }
-            onUpstreamFrame(decode(bytes(raw)))
+            const frame = decode(bytes(raw))
+            uploaded.push(frame)
+            onUpstreamFrame(frame)
           }
         }
+        uploadEnd(uploaded)
         resolve(new Response('', { status: 200 }))
       })().catch(reject)
     })
@@ -202,14 +216,23 @@ async function upgradeToBarrier(): Promise<Harness> {
   })
 
   await settle()
+  if (holdUpload) {
+    // The page owes the server a RECEIPT for this mark, which waits behind the record the server stopped reading.
+    downstream.push(encode.receiptReq(1))
+    await settle()
+  }
   const probe = defined(FakeWebSocket.last)
   const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
   probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
+  if (holdUpload) {
+    await settle()
+    releaseUpload()
+  }
 
   const barrier = await Promise.race([barrierSent, settle().then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe, barrierSent, pushOld: downstream.push, dispatched, connection, channel }
+  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
 }
 
 const realWebSocket = globalThis.WebSocket
@@ -255,6 +278,12 @@ describe('SSE→WS handoff join', () => {
     h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
     await settle()
     expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"old-1"', '"new-1"'])
+  })
+
+  test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {
+    const h = await upgradeToBarrier({ holdUpload: true })
+    const uploaded = await h.uploadEnded
+    expect(uploaded.slice(-2).map((frame) => frame.tag)).toEqual([TAG.RECEIPT, TAG.BARRIER])
   })
 
   test("a RECONCILED for another upgrade's id does not settle this one", async () => {

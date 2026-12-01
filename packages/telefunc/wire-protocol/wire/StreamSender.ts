@@ -110,6 +110,15 @@ class StreamSender {
     if (this.asking && waiting.size === 0) this.onTaken?.()
   }
 
+  /** Writes the wire's own frames that wait, then `last`, whether the stream asks or not, as the stream ends behind
+   *  them: nothing else that waits goes. */
+  finish(last: Uint8Array<ArrayBuffer>): void {
+    for (let frame = this.waiting.shift(CONTROL_LANE); frame !== undefined; frame = this.waiting.shift(CONTROL_LANE))
+      this.hand(frame)
+    this.waiting.clear()
+    this.hand(last)
+  }
+
   /** Writes `frame`, and a PIECE descriptor's `slice`, counted where the receiver counts it. */
   private hand(frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>): void {
     if (countsFrontier(frame)) this.path.handed(this.unitBytes(frame.byteLength + (slice?.byteLength ?? 0)))
