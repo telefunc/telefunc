@@ -302,17 +302,19 @@ class SocketSender implements WireQueue {
       let at = 0
       for (const [i, frame] of frames.entries()) at = writeMessageFrame(message, at, frame, i < last)
     }
+    const counted = frames.some(countsFrontier)
     frames.length = 0
     this.gatheredBytes = 0
     this.gatheredKind = 'none'
-    this.give(message, message !== first || readTag(first) === TAG.PIECE)
+    this.give(message, message !== first || readTag(first) === TAG.PIECE, counted)
   }
 
   /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room till a receipt says the
-   *  peer read past it. A frame dropped before it is handed was never counted. */
-  private give(message: Uint8Array<ArrayBuffer>, allocated: boolean): void {
+   *  peer read past it, so only where the message holds a frame its receiver counts (`counted`). A frame dropped before
+   *  it is handed was never counted. */
+  private give(message: Uint8Array<ArrayBuffer>, allocated: boolean, counted = true): void {
     this.socket.send(message)
-    if (this.copies(allocated)) this.owner.copied?.(message.byteLength, this.path.sent)
+    if (counted && this.copies(allocated)) this.owner.copied?.(message.byteLength, this.path.sent)
   }
 
   /** The socket closed: nothing more is handed to it, not even the frames already gathered or carried for it. */
