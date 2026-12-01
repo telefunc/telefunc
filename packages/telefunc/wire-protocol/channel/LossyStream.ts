@@ -39,8 +39,9 @@ interface LossyHost<U> {
  *  committed only as it goes, so until then a newer one can take its place; once its first bytes went, it goes whole. */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
-  /** Its values, oldest first, and when each was sent. */
-  private readonly mailbox = new Fifo<{ unit: U; at: number }>()
+  /** Its values, oldest first, when each was sent, and the bytes each holds. */
+  private readonly mailbox = new Fifo<{ unit: U; at: number; bytes: number }>()
+  private mailboxBytes = 0
 
   constructor(host: LossyHost<U>) {
     this.host = host
@@ -53,9 +54,7 @@ class LossyStream<U> {
 
   /** The bytes the sends waiting in the mailbox hold. */
   get waitingBytes(): number {
-    let bytes = 0
-    for (const { unit } of this.mailbox) bytes += this.host.bytes(unit)
-    return bytes
+    return this.mailboxBytes
   }
 
   /** Whether a send made now takes the place of those waiting: its page is away, granted no more credit, or those
@@ -73,7 +72,9 @@ class LossyStream<U> {
     if (this.replaces(now)) this.letWaitingGo()
     if (this.host.path() === null) return this.host.hand(unit)
     this.host.hold(unit)
-    this.mailbox.push({ unit, at: now })
+    const bytes = this.host.bytes(unit)
+    this.mailbox.push({ unit, at: now, bytes })
+    this.mailboxBytes += bytes
     this.mayGo()
   }
 
@@ -81,7 +82,7 @@ class LossyStream<U> {
   mayGo(): void {
     const path = this.host.path()
     for (let oldest = this.mailbox.peek(); oldest !== undefined && path !== null; oldest = this.mailbox.peek()) {
-      if (this.host.outOfCredit() || !path.takes(this.host.bytes(oldest.unit))) break
+      if (this.host.outOfCredit() || !path.takes(oldest.bytes)) break
       this.commitOldest()
     }
     if (this.mailbox.length > 0 && path !== null) path.wakeOnRoom(this.wake)
@@ -102,14 +103,20 @@ class LossyStream<U> {
 
   /** Those that wait go, uncommitted. */
   dispose(): void {
-    for (let value = this.mailbox.shift(); value !== undefined; value = this.mailbox.shift())
-      this.host.letGo(value.unit)
+    for (let unit = this.shift(); unit !== undefined; unit = this.shift()) this.host.letGo(unit)
   }
 
   private commitOldest(): void {
+    const unit = this.shift()
+    if (unit === undefined) return
+    this.host.hand(unit)
+    this.host.letGo(unit)
+  }
+
+  private shift(): U | undefined {
     const value = this.mailbox.shift()
-    if (value === undefined) return
-    this.host.hand(value.unit)
-    this.host.letGo(value.unit)
+    if (value === undefined) return undefined
+    this.mailboxBytes -= value.bytes
+    return value.unit
   }
 }

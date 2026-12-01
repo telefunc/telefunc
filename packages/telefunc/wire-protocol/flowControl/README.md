@@ -29,11 +29,11 @@ Every frame starts with the same 7 bytes: `u8 tag`, `u16 ix`, `u32 seq`.
   - bit 0: a timing echo (12 B).
   - bit 1: a rate span between two marks (8 B), only with bit 0.
   - Then any number of 14-byte grant rows, one per channel.
-- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry a demand: the base round trip in µs and a 3-byte row per credit-starved channel. A demand of no rows says the wire's room ran out. A demand's receipt goes at once; a plain mark's goes as the receiver's task ends.
+- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry a demand: the base round trip in µs and a 3-byte row per credit-starved channel. A demand of no rows says the wire's room ran out. Its receipt goes as the receiver's task ends, in one `RECEIPT` with every grant that task owes; a demand's is `urgent-flow-control`.
 
 The frontier counts each record as its carrier carries it: a WebSocket frame's bytes, without the `LENGTH` a message puts ahead of it, an SSE event's `8 + ceil(4n / 3)`, an upload record's `4 + n`. A `RECEIPT`, a `RECEIPT_REQ` and a bare `PING` or `PONG` count for nothing, or the feedback would count itself.
 
-The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mark's send, less how long the receiver held it. A forward leg past its least is a queue. Capacity is sampled only from rounds that measured the path: data waited for room, a queue stood, the path spread the round out, or a train of at least `WIRE_MARK_MIN_BYTES`. An ask also bounds it from below: its busy run's bytes over the time from the run's first byte to the end of the ask's round trip.
+The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mark's send, less how long the receiver held it. A forward leg past its least is a queue. `baseRtt`, the base round trip, is the least of the last `LOSSY_RTT_WINDOW_MS` of each mark's forward leg plus the least way back seen, so a receipt that waited on its way back (in a page's POST outbox) doesn't raise it. Capacity is sampled only from rounds that measured the path: data waited for room, a queue stood, the path spread the round out, or a train of at least `WIRE_MARK_MIN_BYTES`. An ask also bounds it from below: its busy run's bytes over the time from the run's first byte to the end of the ask's round trip.
 
 ## The five directions
 
@@ -45,7 +45,8 @@ The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mar
   SSE ↑ stream  StreamSender ── upload records ───────▶  Fragments, Ingress
   SSE ↑ batch   outbox ── POST every ≥ 300 ms ────────▶  frames read in order
 
-  RECEIPT and RECEIPT_REQ go the other way on the same wire; a page on batch POSTs sends its SSE ↓ receipts in them.
+  RECEIPT_REQ goes with the data, from its sender; RECEIPT comes back the other way, from its receiver. A page on
+  batch POSTs sends its SSE ↓ receipts in them.
 ```
 
 Each streamed direction has one `PathEstimate` at its sender and one `Ingress` at its receiver. A batch POST's frames count toward no receipt, as a POST tried again would count twice: batch POSTs size themselves instead (`SseTransport.sizePosts`).
@@ -57,7 +58,7 @@ These protect things users feel. Each was measured; change them only with the sa
 - **Zero-copy fan-out.** A shared `PublishBody` is never gathered into another message nor copied by Telefunc: each page's socket is handed the same body, or a subarray of it. A runtime whose `send()` copies what it is handed (Deno, Bun) makes one copy per page, which counts toward the copies' eighth of `maxMemory` till that page's receipt passes it. Cloudflare's workerd has no `bufferedAmount`, so what its sockets are handed counts there the same way.
 - **One WebSocket message per piece the page sends.** Cloudflare bills incoming WebSocket messages, so only shared bodies use two.
 - **Unmeasured slow start + two-turn measured floor.** Before a rate is measured, `room()` is the cold window, `WIRE_SEND_AHEAD_MIN_BYTES + (took − tookAtEmpty) − flight` (64 KiB plus what was read since the last busy run began, doubling each round trip), so control frames never wait 20 s behind a 1 MiB frame on a 400 kbit/s link, with a mark behind each lossy value deep in that burst. A wire blocked on it asks, and the receipt that answers comes at once. Once measured, `room()` keeps at least `max(4 × (baseRtt + ackGap), 2 × WIRE_TURN_MS)` of `rate` in flight, `ackGap` being the feedback gap, so fast loopback links never starve their own rate estimate.
-- **The batch POST cadence.** An ordinary frame, a receipt among them, goes by `max(now + 50 ms, last POST start + 300 ms)`, as on `main`: 100 sends 5 ms apart take 3 POSTs. A `control` or `urgent-flow-control` frame goes as its task ends, with the demands that task raised. An `acknowledgement` (a grant nobody asked for) rides the next POST with room for it and causes none. Every frame that isn't data rides the next POST with room under the learned size cap, however much data waits ahead of it. Each receipt tells the server's `PathEstimate` the floor of its carrier's feedback gap: `max(0, 0.9 × (sseFlushThrottle − ssePostIdleFlushDelay))` for one that came in a batch POST, 225 ms at the defaults, and 0 otherwise. While receipts cost a POST, the server marks only with a rate, once half the send-ahead is in flight, a floor apart.
+- **The batch POST cadence.** An ordinary frame, a receipt among them, goes by `max(now + 50 ms, last POST start + 300 ms)`, as on `main`: 100 sends 5 ms apart take 3 POSTs. A `control` or `urgent-flow-control` frame starts a POST as its task ends, or once the POST out is answered, with the demands that task raised. An `acknowledgement` (a grant nobody asked for) rides: it goes in the next POST with room for it and starts none. Every queued frame that isn't data joins the next POST that goes while it fits under the learned size cap, however much data waits ahead of it. Each receipt tells the server's `PathEstimate` the floor of its carrier's feedback gap: `max(0, 0.9 × (sseFlushThrottle − ssePostIdleFlushDelay))` for one that came in a batch POST, 225 ms at the defaults, and 0 otherwise. While receipts cost a POST, the server marks only with a rate, once half the send-ahead is in flight, a floor apart.
 - **413 and `Retry-After`.** A POST refused for its size goes again in smaller POSTs, its data once the wait is out; a single frame too large alone is refused to the channel, never split across POSTs.
 
 These are tuning, and may move with a benchmark:

@@ -439,13 +439,15 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts:
+If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts, as long as the client is back within `reconnectTimeout`:
 
 - Messages sent while offline are buffered and delivered in order on reconnect.
 - Messages lost in the disconnect are resent after reconnect.
 - `onOpen()` fires only on initial open, `onClose()` only on permanent close.
 
 > Reconnection is automatic — you don't need to handle it in your application code.
+
+> The server buffers these messages within its <Link href="/channel-config">memory budget</Link>. A server `send()` past it rejects with `ChannelOverflowError` and isn't delivered, while the channel stays open.
 
 
 ## See also

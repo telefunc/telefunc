@@ -2,28 +2,43 @@ export { testPostCount }
 
 import { page, test, expect, getServerUrl } from '@brillout/test-e2e'
 import { navigate } from '../../e2e-utils'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 import type { NumberedRun } from './wire-messages'
 
 declare global {
   interface Window {
     batchPosts?: number
+    batchPostTags?: Promise<number[]>[]
   }
 }
 
 /** For `addInitScript`: `window.batchPosts` counts the page's SSE batch POSTs, neither an open of its event stream nor
- *  a streaming upload. */
+ *  a streaming upload; `window.batchPostTags` reads each one's frame tags, from its body's `u32` metadata length, then
+ *  each frame's `u32` length and its tag. */
 function countBatchPosts() {
   window.batchPosts = 0
+  window.batchPostTags = []
   const fetchPage = window.fetch
   window.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href)
     const open = new Headers(init?.headers).get('accept') === 'text/event-stream'
     if (url.searchParams.get('_telefunc') === 'sse' && !open && init?.body instanceof Blob) {
       window.batchPosts = (window.batchPosts ?? 0) + 1
+      const tags = init.body.arrayBuffer().then((body) => {
+        const view = new DataView(body)
+        const tags: number[] = []
+        for (let at = 4 + view.getUint32(0); at < body.byteLength; at += 4 + view.getUint32(at))
+          tags.push(view.getUint8(at + 4))
+        return tags
+      })
+      window.batchPostTags?.push(tags)
     }
     return fetchPage(input, init)
   }
 }
+
+/** What an idle channel's POSTs may carry: its heartbeats and its close. */
+const IDLE_TAGS: number[] = [TAG.PING, TAG.CLOSE, TAG.CLOSE_DONE]
 
 const KiB = 1024
 
@@ -73,6 +88,10 @@ function testPostCount() {
         expect(arrived).deep.equal({ text: 0, binary: run.count, inOrder: true, bytes: run.count * run.bytes })
         // At least the close's two.
         expect(await own.evaluate(() => window.batchPosts)).within(2, posts)
+        if (run.count === 0) {
+          const tags = await own.evaluate(() => Promise.all(window.batchPostTags ?? []))
+          expect(tags.flat().filter((tag) => !IDLE_TAGS.includes(tag))).deep.equal([])
+        }
       } finally {
         await context.close()
       }

@@ -126,13 +126,44 @@ describe('marks where a receipt costs a request', () => {
 })
 
 describe("a mark's receipt", () => {
-  test('goes at once where its sender waits on it, as this task ends otherwise', () => {
+  test('goes as this task ends, urgent where its sender waits on it', async () => {
     const sendReceipt = vi.fn()
     const ingress = new Ingress({ sendReceipt })
     ingress.marked(1, true)
+    expect(sendReceipt).not.toHaveBeenCalled()
+    await Promise.resolve()
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'urgent-flow-control')
     ingress.marked(2, false)
+    await Promise.resolve()
+    expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'flow-control')
+    expect(sendReceipt).toHaveBeenCalledTimes(2)
+  })
+
+  test('carries the grants its demand calls for, all in one receipt', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    ingress.marked(7, true)
+    for (const ix of [1, 2, 3])
+      ingress.grant(ix, () => ({ ix, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'urgent-flow-control')
+    await Promise.resolve()
     expect(sendReceipt).toHaveBeenCalledTimes(1)
+    const [frame, urgency] = sendReceipt.mock.calls[0] ?? []
+    const receipt = decode(frame)
+    if (receipt.tag !== TAG.RECEIPT) throw new Error('no RECEIPT')
+    expect(urgency).toBe('urgent-flow-control')
+    expect(receipt.timing?.mark).toBe(7)
+    expect(receipt.rows.map(({ ix }) => ix)).toEqual([1, 2, 3])
+  })
+
+  test('a grant that rides goes as urgent as the receipt it rides with', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    ingress.grant(1, () => ({ ix: 1, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    ingress.marked(7, false)
+    ingress.grant(2, () => ({ ix: 2, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    await Promise.resolve()
+    expect(sendReceipt).toHaveBeenCalledTimes(1)
+    expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'flow-control')
   })
 })
 
