@@ -125,7 +125,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.ack = ack
     this.key = key
     this._maxFrameBytes = maxFrameBytes
-    // Registration uses the credit objects to fit the channel to its replay buffers.
+    // Registration caps the credit windows at what the server's `maxMemory` allows.
     const owner: CreditOwner = {
       // Stop granting credit once the channel starts closing.
       grant: (urgency) => {

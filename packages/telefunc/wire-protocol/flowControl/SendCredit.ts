@@ -1,14 +1,9 @@
 export { SendCredit }
 
-import type { CreditOwner } from './credit.js'
+import { BYTES_AXIS, MESSAGES_AXIS, type CreditOwner } from './credit.js'
 import { macrotaskYield } from './macrotaskYield.js'
 import type { SelfTime } from './SelfTime.js'
-import {
-  CREDIT_MSG_WINDOW_INITIAL,
-  CREDIT_WINDOW_INITIAL_BYTES,
-  CREDIT_WINDOW_MAX_BYTES,
-  FC_SELF_UTIL_THRESHOLD,
-} from '../constants.js'
+import { CREDIT_MSG_WINDOW_INITIAL, CREDIT_WINDOW_INITIAL_BYTES, FC_SELF_UTIL_THRESHOLD } from '../constants.js'
 import { Fifo } from '../../utils/Fifo.js'
 
 type SendCreditOptions = {
@@ -51,7 +46,7 @@ class SendCredit {
 
   /** Keeps what it lets be in flight within what the server's `maxMemory` allows. */
   capWindow(peerWindow: number): void {
-    if (!this.limitRaised) this.limitBytes = Math.min(CREDIT_WINDOW_INITIAL_BYTES, CREDIT_WINDOW_MAX_BYTES, peerWindow)
+    if (!this.limitRaised) this.limitBytes = Math.min(CREDIT_WINDOW_INITIAL_BYTES, peerWindow)
   }
 
   /** Counts a frame of `bytes` against credit; a Promise where the sender waits for credit or yields. The frame already
@@ -82,10 +77,10 @@ class SendCredit {
     }
   }
 
-  /** The axes credit ran out on: bit 0 bytes, bit 1 messages. */
+  /** The axes credit ran out on. */
   private starvedAxes(): number {
-    const bytes = this.limitBytes - this.sentBytes <= 0 ? 1 : 0
-    const messages = this.limitMessages - this.sentMessages <= 0 ? 2 : 0
+    const bytes = this.limitBytes - this.sentBytes <= 0 ? BYTES_AXIS : 0
+    const messages = this.limitMessages - this.sentMessages <= 0 ? MESSAGES_AXIS : 0
     return bytes | messages
   }
 

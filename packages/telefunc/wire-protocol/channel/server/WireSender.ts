@@ -208,11 +208,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     for (const frame of this.held.clear()) this.hand(frame)
   }
 
-  /** What is held for a RECONCILED, which the backlog counts as it does what the socket holds. */
-  private get heldBytes(): number {
-    return this.held.bytes
-  }
-
   waitingPublishes(ix: number): number {
     return this.queue.waitingPublishes(ix) + this.held.publishesOf(ix)
   }
@@ -351,7 +346,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       if (!this.attaching.has(channel)) allowed += channel._memory.heldBytes
     // What the wire's events take as copies of their frames: SSE's base64.
     const copied = this.mode.kind === 'buffered' ? this.mode.queue.copiedBytes : 0
-    const holds = (socket ?? 0) + this.heldBytes + copied
+    const holds = (socket ?? 0) + this.held.bytes + copied
     this.holdForWire(holds - allowed)
     return socket === undefined && !this.owed ? Infinity : this.memory.heldBytes + allowed - holds
   }

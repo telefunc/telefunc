@@ -350,7 +350,7 @@ class WsTransport implements UpgradeTarget {
     return LOSSY_CONFIRM_SLACK_MS + (Number.isFinite(baseRtt) ? baseRtt : 0)
   }
 
-  takes(ix: number, _bytes: number, ahead = 0): boolean {
+  takes(ix: number, ahead = 0): boolean {
     assert(this.pageSocketNow)
     return this.pageSocketNow.sender.takes(ix, ahead)
   }

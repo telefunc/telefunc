@@ -11,7 +11,7 @@ import { encodeSseEvent } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
 import { WIRE_PIECE_MAX_BYTES, WIRE_PIECE_MIN_BYTES, WIRE_TURN_MS } from '../../constants.js'
 import { CONTROL_LANE, WireMux, lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { PathEstimate, countsFrontier, eventBytes as recordEventBytes } from '../../flowControl/PathEstimate.js'
+import { PathEstimate, countsFrontier, eventBytes } from '../../flowControl/PathEstimate.js'
 
 /** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
  *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
@@ -35,7 +35,10 @@ class EventStream implements BufferedWireQueue {
   /** Looks again while data waits for the path's room. */
   private timer: ReturnType<typeof setTimeout> | null = null
   /** What waits, by its encoded bytes. */
-  private readonly waiting = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame, sizeOf: eventBytes })
+  private readonly waiting = new WireMux({
+    frameOf: (frame: Uint8Array<ArrayBuffer>) => frame,
+    sizeOf: (frame) => eventBytes(frame.byteLength),
+  })
   /** The frame whose event is going to the stream, and how far it went. */
   private current: { frame: Uint8Array<ArrayBuffer>; offset: number } | null = null
   /** A publish's body whose head's event is under way: it follows that event before any other. */
@@ -105,7 +108,7 @@ class EventStream implements BufferedWireQueue {
   }
 
   /** The encoded bytes queued ahead of a frame that goes at once. */
-  get streamBytes(): number {
+  private get streamBytes(): number {
     const { current } = this
     return this.stream.bufferedAmount + (current === null ? 0 : encodedBytes(current.frame.byteLength - current.offset))
   }
@@ -206,7 +209,7 @@ class EventStream implements BufferedWireQueue {
   }
 
   private startEvent(frame: Uint8Array<ArrayBuffer>): void {
-    if (countsFrontier(frame)) this.path.handed(recordEventBytes(frame.byteLength))
+    if (countsFrontier(frame)) this.path.handed(eventBytes(frame.byteLength))
     this.current = { frame, offset: 0 }
     this.pushChunks()
   }
@@ -234,7 +237,7 @@ class EventStream implements BufferedWireQueue {
     while (control !== undefined && control.length > 0) {
       const frame = this.waiting.shift(CONTROL_LANE)
       assert(frame !== undefined)
-      if (countsFrontier(frame)) this.path.handed(recordEventBytes(frame.byteLength))
+      if (countsFrontier(frame)) this.path.handed(eventBytes(frame.byteLength))
       this.takes = this.stream.push(encodeSseEvent(frame))
     }
     this.waiting.settle(CONTROL_LANE)
@@ -244,9 +247,4 @@ class EventStream implements BufferedWireQueue {
 /** What `bytes` of a frame take as base64url, unpadded. */
 function encodedBytes(bytes: number): number {
   return Math.ceil((bytes * 4) / 3)
-}
-
-/** What `frame`'s event takes. */
-function eventBytes(frame: Uint8Array<ArrayBuffer>): number {
-  return recordEventBytes(frame.byteLength)
 }

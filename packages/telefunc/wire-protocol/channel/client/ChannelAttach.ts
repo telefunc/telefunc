@@ -12,7 +12,7 @@ type ChannelAttachOptions = {
 }
 
 /** What a page channel declares each time it attaches, as its connection drives it across wires: its credits and a
- *  broadcast's want, which its RECONCILE entry carries, the replay buffers' caps, and a wire turning to batch POSTs or
+ *  broadcast's want, which its RECONCILE entry carries, the credit windows' cap, and a wire turning to batch POSTs or
  *  joining an upgrade. */
 class ChannelAttach {
   private readonly channel: { readonly isClosed: boolean }

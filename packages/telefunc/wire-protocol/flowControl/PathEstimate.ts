@@ -430,7 +430,7 @@ class Ingress {
   }
 
   /** The receipt owed, as it goes now. */
-  take(): Uint8Array<ArrayBuffer> {
+  private take(): Uint8Array<ArrayBuffer> {
     const now = performance.now()
     const { latest, prior } = this
     const timing =
@@ -449,11 +449,6 @@ class Ingress {
     this.rows.clear()
     this.owed = null
     return encode.receipt({ frontier: this.frontier >>> 0, timing, rows })
-  }
-
-  /** Whether a receipt is owed. */
-  get owes(): boolean {
-    return this.owed !== null
   }
 }
 

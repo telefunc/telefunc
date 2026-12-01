@@ -69,9 +69,6 @@ type ServerTransport<TWire> = {
   copiesOnSend?: boolean
   /** Bytes of sent frames still in the wire, never undercounted; `undefined` if the runtime can't tell. */
   bufferedAmount(wire: TWire): number | undefined
-  /** The part of `bufferedAmount` a frame sent now waits behind, where it can pass the rest (SSE). Without this
-   *  method, a frame waits behind all of `bufferedAmount`. */
-  queuedAhead?(wire: TWire): number | undefined
   /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
   close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
 } & (

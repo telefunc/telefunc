@@ -126,7 +126,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return head !== undefined && this.frameOf(head)[0] === TAG.PUBLISH_TO ? 2 : 1
   }
 
-  /** How many lanes have units waiting, or keep their turn (`turns`). */
+  /** How many lanes have units waiting. */
   get size(): number {
     return this.lanes.size
   }
@@ -160,21 +160,16 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return unit
   }
 
-  /** Makes sure `lane` waits for its turn, with or without units: a lane whose unit is under way keeps its turn. */
-  hold(lane: number): void {
-    if (!this.lanes.has(lane)) this.lanes.set(lane, new Fifo())
-  }
-
-  /** Drops `lane` from turn order once it has no unit left, unless `keeps`. */
-  settle(lane: number, keeps = false): void {
-    if (!keeps && this.lanes.get(lane)?.length === 0) this.lanes.delete(lane)
+  /** Drops `lane` from turn order once it has no unit left. */
+  settle(lane: number): void {
+    if (this.lanes.get(lane)?.length === 0) this.lanes.delete(lane)
   }
 
   /** Gives the lanes their turns, each in turn order: `serve` hands what lane `lane` may. A lane that went or passed goes
-   *  behind the others; one that `keeps` stays with no unit left. `held` ends the round, as does a whole round with
-   *  nothing handed. FIN's lane passes while any other waits. A lane dropped meanwhile, or a mux emptied, by what a
-   *  turn handed, takes no more turns. */
-  turns(serve: (lane: number, units: Fifo<Unit>) => Turn, keeps: (lane: number) => boolean = () => false): void {
+   *  behind the others, or leaves with no unit left. `held` ends the round, as does a whole round with nothing handed.
+   *  FIN's lane passes while any other waits. A lane dropped meanwhile, or a mux emptied, by what a turn handed, takes
+   *  no more turns. */
+  turns(serve: (lane: number, units: Fifo<Unit>) => Turn): void {
     const { lanes } = this
     let idle = 0
     for (const [key, units] of lanes) {
@@ -183,7 +178,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
       if (turn === 'held') return
       if (lanes.get(key) !== units) continue
       lanes.delete(key)
-      if (units.length > 0 || keeps(key)) lanes.set(key, units)
+      if (units.length > 0) lanes.set(key, units)
       idle = turn === 'went' ? 0 : idle + 1
       if (idle >= lanes.size) return
     }

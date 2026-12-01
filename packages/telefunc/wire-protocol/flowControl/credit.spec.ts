@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CreditOwner, Urgency } from './credit.js'
+import { BYTES_AXIS, type CreditOwner, type Urgency } from './credit.js'
 import { ReceiveCredit } from './ReceiveCredit.js'
 import { SelfTime } from './SelfTime.js'
 import { SendCredit } from './SendCredit.js'
@@ -35,16 +35,13 @@ function makeFlow() {
     send: new SendCredit({ owner: emit, selfTime }),
     receive: new ReceiveCredit({ owner: emit, selfTime }),
   }
-  // Fitted to the default replay buffers, which allow the largest window either way.
+  // Capped at the largest window either way.
   flow.send.capWindow(CREDIT_WINDOW_MAX_BYTES)
   flow.receive.capWindow(CREDIT_WINDOW_MAX_BYTES)
   return { emit, flow }
 }
 /** A channel's credit, both ways. */
 type Flow = { send: SendCredit; receive: ReceiveCredit }
-
-/** The byte axis of a demand. */
-const BYTES = 1
 
 describe('SendCredit', () => {
   // The advertised value starts at INITIAL — pessimistic until the peer's BDP
@@ -107,9 +104,9 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
   it('byte-refresh threshold scales with the adaptive window', () => {
     const { flow, emit } = makeFlow()
     flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES, Infinity)
+    flow.receive.onDemand(BYTES_AXIS, Infinity)
     flow.receive.onConsumed(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES, Infinity)
+    flow.receive.onDemand(BYTES_AXIS, Infinity)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
     emit.windowCalls.length = 0
 
@@ -129,7 +126,7 @@ describe('ReceiveCredit — demand', () => {
     flow.receive.attach()
     vi.advanceTimersByTime(10)
     flow.receive.onReceived(Math.ceil((CREDIT_WINDOW_INITIAL_BYTES * 2) / 3))
-    flow.receive.onDemand(BYTES, 10)
+    flow.receive.onDemand(BYTES_AXIS, 10)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
     expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
   })
@@ -140,7 +137,7 @@ describe('ReceiveCredit — demand', () => {
     emit.windowCalls.length = 0
     vi.advanceTimersByTime(10)
     flow.receive.onReceived(100)
-    flow.receive.onDemand(BYTES, 10)
+    flow.receive.onDemand(BYTES_AXIS, 10)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
     expect(emit.windowCalls).toHaveLength(0)
   })
@@ -150,7 +147,7 @@ describe('ReceiveCredit — demand', () => {
     const { flow } = makeFlow()
     while (flow.receive.byteWindow < CREDIT_WINDOW_MAX_BYTES) {
       flow.receive.onConsumed(flow.receive.byteWindow)
-      flow.receive.onDemand(BYTES, Infinity)
+      flow.receive.onDemand(BYTES_AXIS, Infinity)
     }
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_MAX_BYTES)
   })
@@ -161,10 +158,10 @@ describe('SendCredit — demand', () => {
     const { flow, emit } = makeFlow()
     flow.send.decrement(CREDIT_WINDOW_INITIAL_BYTES)
     flow.send.decrement(1)
-    expect(emit.demands).toEqual([BYTES])
+    expect(emit.demands).toEqual([BYTES_AXIS])
     flow.send.onPeerGrant(CREDIT_WINDOW_INITIAL_BYTES + 1, 1_000)
     flow.send.decrement(1)
-    expect(emit.demands).toEqual([BYTES, BYTES])
+    expect(emit.demands).toEqual([BYTES_AXIS, BYTES_AXIS])
   })
 })
 

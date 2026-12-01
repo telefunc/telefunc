@@ -249,7 +249,8 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     this.resetOpenState()
     if (!abortController) return
-    // Its open, upload and reader end with it, and say nothing: the open's frames go back to the outbox.
+    // Its open, upload and reader end with it, and say nothing: what the open carried goes again with the next wire's
+    // RECONCILE and replay.
     this.abandonedControllers.add(abortController)
     this.closeStreamRequest()
     abortController.abort()
@@ -513,7 +514,8 @@ class SseTransport implements UpgradeSource {
     if (state.tag !== 'acknowledged' || this.flushing || this.held.length > 0) return
     this.flushScheduler.cancel()
     this.folded = null
-    this.dropHeld()
+    // A channel's drop may have emptied the held data before its wait ended.
+    this.stopHeldWait()
     const waiting = this.takeOutbox()
     const { upload } = state
     this.streamRequest = { tag: 'active', upload }
@@ -887,7 +889,7 @@ class SseTransport implements UpgradeSource {
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: on the streaming upload,
    *  into its lane where that is empty, so that it takes its turn between the pieces of the other lanes' frames, else
    *  where the path has room; in batches, where a POST has room. */
-  takes(ix: number, _bytes: number, ahead = 0): boolean {
+  takes(ix: number, ahead = 0): boolean {
     const { streamRequest } = this
     if (streamRequest.tag !== 'active') return this.headroom() - ahead > 0
     const { waiting } = streamRequest.upload

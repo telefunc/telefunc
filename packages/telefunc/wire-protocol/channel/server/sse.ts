@@ -75,8 +75,6 @@ class SseServerTransport {
     wholeMessages: false,
     // Events carry frames in base64 plus framing, so three quarters of what waits is at least the frames it carries.
     bufferedAmount: (wire) => Math.floor((wire.events.heldBytes * 3) / 4),
-    // A frame that goes at once passes the data waiting for the stream to ask: it waits behind the stream's alone.
-    queuedAhead: (wire) => Math.floor((wire.events.streamBytes * 3) / 4),
     queueOf: (wire) => wire.events,
     close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
   }

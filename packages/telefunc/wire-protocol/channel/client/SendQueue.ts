@@ -79,7 +79,7 @@ class SendQueue {
       return
     }
     const { transport } = this.owner
-    if (this.waiting.lane(record.ix) === undefined && transport.takes(record.ix, frame.byteLength)) {
+    if (this.waiting.lane(record.ix) === undefined && transport.takes(record.ix)) {
       record.replay.push(seq, frame, kind, ++this.handed)
       transport.sendFrame({ kind, frame })
       return
@@ -194,7 +194,7 @@ class SendQueue {
       const record = this.channels.get(ix)
       const held = lane.peek()
       assert(record !== undefined && held !== undefined)
-      if (record.awaited || !transport.takes(ix, held.frame.byteLength)) return 'passed'
+      if (record.awaited || !transport.takes(ix)) return 'passed'
       this.waiting.shift(ix)
       record.replay.push(held.seq, held.frame, held.kind, ++this.handed)
       transport.sendFrame({ kind: held.kind, frame: held.frame, released: true })
@@ -235,7 +235,7 @@ class SendQueue {
         continue
       }
       if (seq !== undefined) {
-        if (this.waiting.lane(channelIx) !== undefined || !transport.takes(channelIx, frame.byteLength, ahead)) {
+        if (this.waiting.lane(channelIx) !== undefined || !transport.takes(channelIx, ahead)) {
           this.waitForHeadroom({ ...entry, seq })
           continue
         }

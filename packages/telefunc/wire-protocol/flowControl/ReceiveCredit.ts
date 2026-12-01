@@ -1,6 +1,6 @@
 export { ReceiveCredit }
 
-import type { CreditOwner, Urgency } from './credit.js'
+import { BYTES_AXIS, MESSAGES_AXIS, type CreditOwner, type Urgency } from './credit.js'
 import type { SelfTime } from './SelfTime.js'
 import {
   CREDIT_MSG_WINDOW_INITIAL,
@@ -15,10 +15,6 @@ type ReceiveCreditOptions = {
   owner: CreditOwner
   selfTime: SelfTime
 }
-
-/** A demand's axes: the sender's bytes, and its messages. */
-const BYTES_AXIS = 1
-const MESSAGES_AXIS = 2
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
  *  of its wire's RECEIPTs. A window doubles when its sender says the window held it back, and this side read two
@@ -77,7 +73,7 @@ class ReceiveCredit {
   /** Keeps what it lets be in flight within what the server's `maxMemory` allows. */
   capWindow(window: number): void {
     this.fitted = true
-    this.byteWindowCap = Math.min(CREDIT_WINDOW_MAX_BYTES, window)
+    this.byteWindowCap = window
     this.byteWindowNow = Math.min(this.byteWindowNow, this.byteWindowCap)
   }
 

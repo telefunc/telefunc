@@ -129,9 +129,9 @@ type ClientChannelTransport = {
    *  hold. */
   sendPing(frame: Uint8Array<ArrayBuffer>, now?: boolean): void
   sendFrame(frame: OutboundFrame): void
-  /** Whether it takes channel `ix`'s next data frame, of `bytes`, now, after `ahead` bytes of data frames taken out to go
-   *  with it. Other frames go at once. */
-  takes(ix: number, bytes: number, ahead?: number): boolean
+  /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
+   *  Other frames go at once. */
+  takes(ix: number, ahead?: number): boolean
   /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip
    *  where measured. */
   readonly behindAfter: number

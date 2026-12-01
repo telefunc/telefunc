@@ -1,7 +1,11 @@
-export { creditWindowOf }
+export { BYTES_AXIS, MESSAGES_AXIS, creditWindowOf }
 export type { CreditOwner, Urgency }
 
 import { CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
+
+/** A demand's axes: the sender's bytes, and its messages. */
+const BYTES_AXIS = 1
+const MESSAGES_AXIS = 2
 
 /** How soon a grant goes (`urgent-flow-control` at once, an `acknowledgement` rides); also its page frame kind. */
 type Urgency = 'urgent-flow-control' | 'acknowledgement' | 'flow-control'

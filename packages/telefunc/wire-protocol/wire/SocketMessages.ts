@@ -135,16 +135,15 @@ class SocketSender implements WireQueue {
     }
   }
 
-  /** Takes a RECEIPT that arrived at `at`, then sends what the room it freed allows. Returns whether it read more. */
-  receipt(receipt: Receipt, at: number): boolean {
-    const more = this.path.receipt(receipt, at)
+  /** Takes a RECEIPT that arrived at `at`, then sends what the room it freed allows. */
+  receipt(receipt: Receipt, at: number): void {
+    this.path.receipt(receipt, at)
     this.release()
     this.owner.onRoom?.()
-    return more
   }
 
   /** Sends what waits, as far as the room goes, the lanes taking turns. */
-  release(): void {
+  private release(): void {
     if (this.closed) return
     this.stopTimer()
     let blocked: 'path' | 'copies' | null = null
@@ -211,8 +210,7 @@ class SocketSender implements WireQueue {
     return Math.max(this.pieceMax, path.measured ? (path.rate * this.pingInterval) / 2 : 0)
   }
 
-  /** The room for `unit`: the path's, and where it copies, the copy room. A lossy value took the lossy room as it was
-   *  committed (`lossyTakes`), and goes whole from then on. */
+  /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket. */
   private roomFor(unit: Uint8Array<ArrayBuffer>): number {
     const room = this.path.room()
     if (!this.copies(unit)) return room
