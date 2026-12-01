@@ -17,7 +17,8 @@ type ReceiveCreditOptions = {
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
  *  of its wire's RECEIPTs. A grant nobody asked for goes as cheaply as its carrier allows; once the sender says its
- *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds. */
+ *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds, measured
+ *  from the first frame after the channel was last quiet. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -39,8 +40,9 @@ class ReceiveCredit {
   private receivedMessages = 0
   /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
-  /** What was consumed at the last growth or attach, and when. */
-  private sample = { at: 0, bytes: 0, messages: 0 }
+  /** What was consumed, and when, as the first frame after a quiet spell arrived or the last sample ended (see
+   *  `grow`); null while quiet. */
+  private sample: { at: number; bytes: number; messages: number } | null = null
   /** The axes the sender said its credit ran out on, each till a grant past what it had then goes; 0 while it didn't. */
   private demanded = 0
   /** The limits granted when the sender last said so. */
@@ -49,6 +51,8 @@ class ReceiveCredit {
   private senderRtt = Number.POSITIVE_INFINITY
   /** A frame arrived since the limits last went out, which acknowledges what arrived. */
   private arrived = false
+  /** A frame credit counts arrived since the last heartbeat. */
+  private arrivedThisBeat = false
   /** The owner held enough when the limits last went out, so they granted nothing new. */
   private withheld = false
   /** It grants the largest byte window its peer's replay allows (see `widenByteWindow`). */
@@ -79,7 +83,9 @@ class ReceiveCredit {
 
   /** Counts a frame that arrived. */
   onReceived(bytes: number): void {
+    if (this.sample === null) this.takeSample(performance.now())
     this.arrived = true
+    this.arrivedThisBeat = true
     this.receivedBytes += bytes
     this.receivedMessages++
   }
@@ -97,10 +103,12 @@ class ReceiveCredit {
   }
 
   /** At each heartbeat: a grant for what arrived since the last, which the sender's replay frees, and for a grant
-   *  withheld, which looks again. */
+   *  withheld, which looks again. A heartbeat that nothing arrived in ends the sample: the next frame starts one. */
   acknowledge(): void {
     if (this.withheld) this.advertise('flow-control')
     else if (this.arrived) this.advertise('acknowledgement')
+    if (!this.arrivedThisBeat) this.sample = null
+    this.arrivedThisBeat = false
   }
 
   /** This side answered the newest frame that arrived, so no grant is owed for what arrived. */
@@ -124,7 +132,7 @@ class ReceiveCredit {
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
   attach(): void {
-    this.takeSample(performance.now())
+    this.sample = null
     if (!this.wired) {
       this.wired = true
       if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) this.advertise('flow-control')
@@ -140,7 +148,9 @@ class ReceiveCredit {
 
   /** A publish arrived, which takes no message credit. */
   onPublishArrived(): void {
+    if (this.sample === null) this.takeSample(performance.now())
     this.arrived = true
+    this.arrivedThisBeat = true
   }
 
   /** A publish of `bytes` was consumed, which takes no message credit. */
@@ -173,12 +183,16 @@ class ReceiveCredit {
    *  rounds, its base round trip and the wait of a grant that rides; with no round, doubles one it consumed two thirds
    *  of. The other window grows with it where two messages show it runs out next: within a round, or with no round,
    *  two thirds consumed; a byte window that grows takes the message window to the messages it holds at the sizes
-   *  consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew,
-   *  which starts the next sample. */
+   *  consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew.
+   *  A growth starts the next sample, as does a round past it once every frame that arrived was consumed: a quiet gap
+   *  since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
-    if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.()) return false
+    if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
+      return false
     const round = (Number.isFinite(this.senderRtt) ? this.senderRtt : 0) + (this.owner.rideMs?.() ?? 0)
-    const rounds = round / Math.max(1, performance.now() - this.sample.at)
+    const now = performance.now()
+    const elapsed = Math.max(1, now - this.sample.at)
+    const rounds = round / elapsed
     const messages = this.consumedMessages - this.sample.messages
     const grown = (window: number, cap: number, consumed: number, axis: number): number => {
       const ranOut = (this.demanded & axis) !== 0
@@ -193,10 +207,13 @@ class ReceiveCredit {
     const grew = bytes > this.byteWindowNow && messages >= 2
     const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
     const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS))
-    if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) return false
+    if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) {
+      if (round > 0 && elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
+      return false
+    }
     this.byteWindowNow = bytes
     this.msgWindowNow = msgs
-    this.takeSample(performance.now())
+    this.takeSample(now)
     return true
   }
 

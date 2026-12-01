@@ -124,6 +124,7 @@ describe('ReceiveCredit — demand', () => {
   it('grows a window to what three rounds consume, and grants it at once', () => {
     const { flow, emit } = makeFlow()
     flow.receive.attach()
+    flow.receive.onReceived(1024 * 1024)
     vi.advanceTimersByTime(10)
     flow.receive.onConsumed(1024 * 1024)
     flow.receive.onDemand(BYTES_AXIS, 10)
@@ -135,6 +136,7 @@ describe('ReceiveCredit — demand', () => {
   it('grows the message window with the byte window where a round consumes past it', () => {
     const { flow } = makeFlow()
     flow.receive.attach()
+    for (let i = 0; i < 400; i++) flow.receive.onReceived(1024)
     vi.advanceTimersByTime(10)
     for (let i = 0; i < 400; i++) flow.receive.onConsumed(1024)
     flow.receive.onDemand(BYTES_AXIS, 10)
@@ -144,6 +146,7 @@ describe('ReceiveCredit — demand', () => {
   it('takes the message window with a byte window that grows to the messages it holds', () => {
     const { flow } = makeFlow()
     flow.receive.attach()
+    for (let i = 0; i < 30; i++) flow.receive.onReceived(64 * 1024)
     vi.advanceTimersByTime(5)
     for (let i = 0; i < 30; i++) flow.receive.onConsumed(64 * 1024)
     flow.receive.onDemand(BYTES_AXIS, 10)
@@ -189,10 +192,108 @@ describe('ReceiveCredit — demand', () => {
   it('byte-window growth caps at CREDIT_WINDOW_MAX_BYTES', () => {
     const { flow } = makeFlow()
     while (flow.receive.byteWindow < CREDIT_WINDOW_MAX_BYTES) {
+      flow.receive.onReceived(flow.receive.byteWindow)
       flow.receive.onConsumed(flow.receive.byteWindow)
       flow.receive.onDemand(BYTES_AXIS, Infinity)
     }
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_MAX_BYTES)
+  })
+})
+
+describe('ReceiveCredit — demand after a quiet spell', () => {
+  const MiB = 1024 * 1024
+  const FRAME = 64 * 1024
+
+  /** A sender on a path of `rtt` ms sends `total` bytes in 64 KiB frames: each round, what its credit allowed at the
+   *  round's start (a grant reaches it a round later), asking at the round's end where it ran out. The receiver
+   *  consumes each frame `hold` ms after it arrives and acknowledges once a second. Returns the rounds it took, the
+   *  byte window after each ask, in MiB, and the largest byte window granted. */
+  function transfer(flow: Flow, emit: Emit, { total, rtt, hold = 0 }: Transfer) {
+    const due: number[] = []
+    const windows: number[] = []
+    let sent = 0
+    let widest = flow.receive.byteWindow
+    const consumeDue = () => {
+      while ((due[0] ?? Number.POSITIVE_INFINITY) <= performance.now()) {
+        due.shift()
+        flow.receive.onConsumed(FRAME)
+        widest = Math.max(widest, flow.receive.byteWindow)
+      }
+    }
+    for (let round = 1; round <= 400; round++) {
+      const limit = emit.windowCalls.at(-1) ?? CREDIT_WINDOW_INITIAL_BYTES
+      while (sent + FRAME <= Math.min(limit, total)) {
+        sent += FRAME
+        flow.receive.onReceived(FRAME)
+        due.push(performance.now() + hold)
+      }
+      for (let t = 0; t < rtt; t++) {
+        consumeDue()
+        if (performance.now() % 1_000 === 0) flow.receive.acknowledge()
+        vi.advanceTimersByTime(1)
+      }
+      consumeDue()
+      if (sent === total) return { rounds: round, windows, widest }
+      flow.receive.onDemand(BYTES_AXIS, rtt)
+      windows.push(flow.receive.byteWindow / MiB)
+      widest = Math.max(widest, flow.receive.byteWindow)
+    }
+    throw new Error('the transfer never ended')
+  }
+  type Transfer = { total: number; rtt: number; hold?: number }
+
+  // Each 50 ms round consumes the window the round began with: three of them are 6, 18 and 54 MiB, then the cap.
+  it.each([0, 1_000, 10_000])('ramps from the first ask after %i ms of quiet after its attach', (quiet) => {
+    const { flow, emit } = makeFlow()
+    flow.receive.attach()
+    vi.advanceTimersByTime(quiet)
+    const { rounds, windows } = transfer(flow, emit, { total: 64 * MiB, rtt: 50 })
+    expect(windows).toEqual([6, 18, 54])
+    expect(rounds).toBe(4)
+  })
+
+  it('ramps from the first ask after a small message and 10 s of heartbeats', () => {
+    const { flow, emit } = makeFlow()
+    flow.receive.attach()
+    flow.receive.onReceived(100)
+    flow.receive.onConsumed(100)
+    for (let i = 0; i < 2; i++) {
+      vi.advanceTimersByTime(5_000)
+      flow.receive.acknowledge()
+    }
+    const { rounds, windows } = transfer(flow, emit, { total: 64 * MiB, rtt: 50 })
+    expect(windows).toEqual([6, 18, 54])
+    expect(rounds).toBe(4)
+  })
+
+  // No heartbeat came: the first ask, a round after the transfer began, starts the sample.
+  it('ramps after a small message and a quiet spell shorter than a heartbeat', () => {
+    const { flow, emit } = makeFlow()
+    flow.receive.attach()
+    flow.receive.onReceived(100)
+    flow.receive.onConsumed(100)
+    vi.advanceTimersByTime(900)
+    expect(transfer(flow, emit, { total: 64 * MiB, rtt: 50 }).rounds).toBeLessThanOrEqual(5)
+  })
+
+  // With no round, a 2 MiB window doubles once 4/3 MiB of it were consumed, however many asks that takes.
+  it('doubles a window on a path with no round once two thirds of it were consumed across asks', () => {
+    const { flow } = makeFlow()
+    flow.receive.attach()
+    for (const window of [2, 4]) {
+      flow.receive.onReceived(MiB)
+      flow.receive.onConsumed(MiB)
+      flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
+      expect(flow.receive.byteWindow).toBe(window * MiB)
+    }
+  })
+
+  // 2 MiB in 500 ms is 600 KiB in three 50 ms rounds: the initial window already holds that. Its sender asks with the
+  // frames unconsumed, and they are consumed at once.
+  it('keeps the window of a receiver that consumes each frame 500 ms after it arrives', () => {
+    const { flow, emit } = makeFlow()
+    flow.receive.attach()
+    expect(transfer(flow, emit, { total: 16 * MiB, rtt: 50, hold: 500 }).widest).toBe(CREDIT_WINDOW_INITIAL_BYTES)
   })
 })
 
