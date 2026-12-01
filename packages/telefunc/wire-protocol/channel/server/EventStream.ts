@@ -21,6 +21,8 @@ const SSE_EVENT_SLICE_BYTES = 48 * 1024
 type EventStreamOptions = {
   useNodeStream: boolean
   onCancel: () => void
+  /** The page's receipts' feedback floor till one says what it is (`PathEstimate`). */
+  feedbackFloor: number
 }
 
 type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setTimeout> | undefined }
@@ -31,9 +33,7 @@ type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setT
  *  started. */
 class EventStream implements BufferedWireQueue {
   readonly stream: PushSink
-  readonly path = new PathEstimate()
-  /** Looks again while data waits for the path's room. */
-  private timer: ReturnType<typeof setTimeout> | null = null
+  readonly path: PathEstimate
   /** What waits, by its encoded bytes. */
   private readonly waiting = new WireMux({
     frameOf: (frame: Uint8Array<ArrayBuffer>) => frame,
@@ -51,7 +51,8 @@ class EventStream implements BufferedWireQueue {
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
 
-  constructor({ useNodeStream, onCancel }: EventStreamOptions) {
+  constructor({ useNodeStream, onCancel, feedbackFloor }: EventStreamOptions) {
+    this.path = new PathEstimate(feedbackFloor)
     // Node yields to the other sockets before encoding queued events. A Web stream may ask from inside `enqueue`.
     const schedule = useNodeStream ? setImmediate : queueMicrotask
     const onTake = () => schedule(() => this.handWaiting())
@@ -96,14 +97,13 @@ class EventStream implements BufferedWireQueue {
   }
 
   waitsForRoom(): void {
-    const { path } = this
-    const now = performance.now()
-    if (path.marksDue(now, true)) this.send(path.mark(now))
+    const mark = this.path.markDue(performance.now(), 'lossy')
+    if (mark !== null) this.send(mark)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
-  receipt(receipt: Receipt, at: number): void {
-    this.path.receipt(receipt, at)
+  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room. */
+  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+    this.path.receipt(receipt, at, feedbackFloor)
     if (this.takes) this.handWaiting()
   }
 
@@ -149,8 +149,6 @@ class EventStream implements BufferedWireQueue {
    *  each channel's end as its server channel settled with it. What the stream then holds goes `letGoAfter` ms later,
    *  unless its page left before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = null
     const waiting = this.waiting.clear()
     if (last !== null) {
       while (this.current !== null) this.pushChunks()
@@ -165,8 +163,6 @@ class EventStream implements BufferedWireQueue {
   /** Hands the stream what waits, as far as it and the path's room allow: an event of each channel's lane in turn. A
    *  publish's body follows its head before any other event: the head keeps the turn till its event ended. */
   private handWaiting(): void {
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = null
     this.takes = true
     if (this.current !== null) this.pushChunks()
     const { path } = this
@@ -200,11 +196,10 @@ class EventStream implements BufferedWireQueue {
       this.startEvent(body)
       return 'went'
     })
-    const now = performance.now()
-    if (path.marksDue(now, blocked)) this.send(path.mark(now))
-    path.backlogged = blocked
-    if (blocked && this.timer === null && path.measured)
-      this.timer = unrefTimer(setTimeout(() => this.handWaiting(), path.drainsIn(WIRE_PIECE_MIN_BYTES)))
+    const mark = path.markDue(performance.now(), blocked ? 'data' : null)
+    if (mark !== null) this.send(mark)
+    // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
+    path.rests(this.waiting.size > 0)
     if (this.takes && this.waiting.size === 0) this.onTaken?.()
   }
 

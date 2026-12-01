@@ -1,14 +1,32 @@
 // One direction of a wire as its sender measures it from the receiver's RECEIPTs, on a controlled clock.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { PathEstimate } from './PathEstimate.js'
+import { Ingress, PathEstimate } from './PathEstimate.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
+import { WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
+
+/** The RECEIPT_REQ `frame` decoded, which must be one. */
+function reqOf(frame: Uint8Array<ArrayBuffer> | null) {
+  const decoded = frame === null ? null : decode(frame)
+  if (decoded?.tag !== TAG.RECEIPT_REQ) throw new Error('no RECEIPT_REQ')
+  return decoded
+}
+
+/** A receipt of `frontier` read, timing `mark`, which arrived at `arrivedMs` and was answered at once. */
+function receiptOf(
+  frontier: number,
+  mark: number,
+  arrivedMs: number,
+  span: { mark: number; us: number } | null = null,
+) {
+  const receipt: Receipt = { frontier, timing: { mark, arrivedMs, writtenMs: arrivedMs, span }, rows: [] }
+  return receipt
+}
 
 /** A link of `rate` bytes per ms and `oneWay` ms each way, between a sender and a receiver that answers each mark at
  *  once. */
@@ -61,11 +79,65 @@ describe('with no rate measured', () => {
     expect(path.room()).toBe(0)
     path.receipt({ frontier: WIRE_SEND_AHEAD_MIN_BYTES, timing: null, rows: [] }, 0)
     expect(path.room()).toBe(2 * WIRE_SEND_AHEAD_MIN_BYTES)
+    // A busy run that begins on an empty path starts it over: what was read before says nothing of it.
+    path.rests(false)
+    path.handed(1)
+    expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES - 1)
+  })
+
+  test('a blocked wire asks once, with no rows, and its answer bounds the rate by the burst it read', () => {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    const ask = reqOf(path.markDue(0, 'data'))
+    expect(ask.demand).toEqual({ baseRttUs: 0, rows: [] })
+    path.handed(1)
+    expect(path.markDue(0, 'data')).toBe(null)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, ask.mark, 4), 8)
+    expect(path.rate).toBe(WIRE_SEND_AHEAD_MIN_BYTES / 8)
+    // A lossy value that waits asks for nothing: its mark keeps the cadence.
+    expect(reqOf(path.markDue(8, 'lossy')).demand).toBe(null)
+  })
+
+  test("a pair across a path that stood empty isn't a rate", () => {
+    const path = new PathEstimate()
+    path.handed(WIRE_MARK_MIN_BYTES)
+    const first = reqOf(path.mark(0)).mark
+    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, first, 5), 10)
+    path.rests(false)
+    path.handed(WIRE_MARK_MIN_BYTES)
+    const second = reqOf(path.mark(100)).mark
+    const span = { mark: first, us: 200_000 }
+    path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, second, 205, span), 210)
+    expect(path.measured).toBe(false)
+  })
+})
+
+describe('marks where a receipt costs a request', () => {
+  test('wait for half the send-ahead in flight', () => {
+    const path = new PathEstimate(225)
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.markDue(0, 'data')).mark, 4), 8)
+    path.rests(false)
+    path.handed(WIRE_MARK_MIN_BYTES)
+    expect(path.markDue(1_000, null)).toBe(null)
+    path.handed(path.room())
+    expect(path.markDue(1_000, null)).not.toBe(null)
+  })
+})
+
+describe("a mark's receipt", () => {
+  test('goes at once where its sender waits on it, as this task ends otherwise', () => {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    ingress.marked(1, true)
+    expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'urgent-flow-control')
+    ingress.marked(2, false)
+    expect(sendReceipt).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('the rate', () => {
-  test('two marks of one busy interval measure the rate the link carried between them', () => {
+  test('two marks of one busy run measure the rate the link carried between them', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
     send(64 * 1024)
     send(64 * 1024)

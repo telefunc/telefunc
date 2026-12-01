@@ -63,7 +63,7 @@ class SocketSender implements WireQueue {
   /** What returns the frames that ride in the next message handed to the socket (see `carry`). */
   private readonly carried: (() => Uint8Array<ArrayBuffer> | null)[] = []
   private endQueued = false
-  /** Looks again while data waits: once the path drained a piece's worth, or for copy room another wire freed. */
+  /** Looks again while data waits for copy room another wire frees. */
   private timer: ReturnType<typeof setTimeout> | null = null
   /** The wire's ping interval: a frame that crosses within it at the measured rate goes whole. */
   private pingInterval: number
@@ -91,11 +91,6 @@ class SocketSender implements WireQueue {
     return this.waitingBytes + this.gatheredBytes
   }
 
-  /** Whether data waits for room. */
-  get dataWaits(): boolean {
-    return this.mux.size > 0
-  }
-
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
    *  is empty, so that it takes its turn between the pieces of the other lanes' frames, else where the path has room. */
   takes(ix: number, ahead: number): boolean {
@@ -105,8 +100,8 @@ class SocketSender implements WireQueue {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
-    const now = performance.now()
-    if (this.path.marksDue(now, true)) this.gather(this.path.mark(now), false)
+    const mark = this.path.markDue(performance.now(), 'lossy')
+    if (mark !== null) this.gather(mark, false)
   }
 
   /** Puts the frame `frame()` returns at that time, if any, ahead of the next message handed to the socket. */
@@ -152,14 +147,12 @@ class SocketSender implements WireQueue {
       if (turn !== 'went' && blocked === null && units.length > 0 && lane !== FIN_LANE) blocked = this.blockedBy()
       return turn
     })
-    const now = performance.now()
-    if (this.path.marksDue(now, blocked !== null)) this.gather(this.path.mark(now), false)
-    // What waits for room keeps its busy interval going, however empty the path gets meanwhile.
-    this.path.backlogged = blocked !== null && this.dataWaits
-    if (!this.path.backlogged) return
-    // Data waits: the receipt the mark asks for frees room; meanwhile the path drains it, or another wire frees copies.
-    const wait = blocked === 'copies' ? WIRE_MARK_GAP_MS : this.path.drainsIn(WIRE_PIECE_MIN_BYTES)
-    if (wait > 0) this.timer = unrefTimer(setTimeout(this.lookAgain, wait))
+    const mark = this.path.markDue(performance.now(), blocked === null ? null : 'data')
+    if (mark !== null) this.gather(mark, false)
+    // What waits for room keeps its busy run going, however empty the path gets meanwhile.
+    this.path.rests(blocked !== null)
+    // Data waits: the receipt the ask asks for frees room, or another wire frees copies.
+    if (blocked === 'copies') this.timer = unrefTimer(setTimeout(this.lookAgain, WIRE_MARK_GAP_MS))
   }
 
   private readonly lookAgain = (): void => {
@@ -261,12 +254,14 @@ class SocketSender implements WireQueue {
       this.path.handed(n)
       this.socket.send(slice)
       if (this.copiesOnSend) this.owner.copied?.(n, end)
-      if (this.path.unmarked >= this.pieceMax) this.gather(this.path.mark(performance.now()), false)
-      return
+    } else {
+      const piece = encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength, slice)
+      this.hand(piece)
+      this.owner.copied?.(piece.byteLength, end)
     }
-    const piece = encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength, slice)
-    this.hand(piece, this.path.unmarked + piece.byteLength >= this.pieceMax)
-    this.owner.copied?.(piece.byteLength, end)
+    // Behind the piece's bytes, not in its descriptor's message, which ends where the body's own bytes are next.
+    const mark = this.path.markDue(performance.now(), null)
+    if (mark !== null) this.gather(mark, false)
   }
 
   /** Adds `frame` to the message of this task's frames: data behind a frame that goes at once starts a new one, as does
@@ -291,21 +286,18 @@ class SocketSender implements WireQueue {
    *  so that a large one, a RECONCILE, is confirmed as it arrives. */
   private readonly endTask = (): void => {
     this.endQueued = false
-    const now = performance.now()
-    if (this.path.marksDue(now, false)) this.gather(this.path.mark(now), false)
+    const mark = this.path.markDue(performance.now(), null)
+    if (mark !== null) this.gather(mark, false)
     this.flush()
   }
 
-  /** Hands the socket `message` alone, behind what was gathered, the carried frames riding ahead of it. `marked`: a
-   *  mark rides behind it, as when a piece leaves a piece's worth unmarked. Its receipt comes back as the piece
-   *  arrives, which shows the wire alive to this side however long the frame takes to cross, and times the path. */
-  private hand(message: Uint8Array<ArrayBuffer>, marked = false): void {
+  /** Hands the socket `message` alone, behind what was gathered, the carried frames riding ahead of it. */
+  private hand(message: Uint8Array<ArrayBuffer>): void {
     this.flush()
     this.takeCarried()
     this.gathered.push(message)
     this.gatheredBytes += message.byteLength
     this.counted(message)
-    if (marked) this.gathered.push(this.path.mark(performance.now()))
     this.flush()
   }
 

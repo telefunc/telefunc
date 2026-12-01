@@ -108,13 +108,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room, and copies. */
-  receipt(receipt: Receipt, at: number): void {
+  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
+   *  copies. */
+  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
     if (this.state === 'closed') return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {
-      mode.queue.receipt(receipt, at)
+      mode.queue.receipt(receipt, at, feedbackFloor)
       this.onRoom()
     }
     this.releaseCopies()

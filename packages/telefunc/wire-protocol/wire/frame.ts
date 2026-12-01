@@ -348,7 +348,7 @@ const encode = {
     }
     return frame
   },
-  /** Wire: [header seq=mark], then with a demand [u32 baseRttUs]([u16 ix][u8 axes])+ */
+  /** Wire: [header seq=mark], then with a demand [u32 baseRttUs]([u16 ix][u8 axes])*: no rows asks for room. */
   receiptReq(mark: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
     const rows = demand?.rows ?? []
     const frame = new Uint8Array(HEADER + (demand ? 4 + DEMAND_ROW_BYTES * rows.length : 0))
@@ -606,7 +606,7 @@ function decode(frame: Uint8Array): DecodedFrame {
       assertProtocol(mark !== 0, 'RECEIPT_REQ of mark 0')
       if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
       const tail = payload.length - 4
-      assertProtocol(tail > 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
+      assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
       const rows: Demand['rows'] = []
       for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
         rows.push({ ix: readU16(payload, offset), axes: payload[offset + 2] as number })

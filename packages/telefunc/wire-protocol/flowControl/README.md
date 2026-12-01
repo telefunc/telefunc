@@ -7,7 +7,7 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 | Name | File | What it does |
 |---|---|---|
 | `WireMux` | `flowControl/WireMux.ts` | What one direction of a wire holds back till its turn: a lane per channel, the lanes taking turns in order, `FIN` last. Its users send the wire's control frames ahead of it. |
-| `PathEstimate` | `flowControl/PathEstimate.ts` | One direction as its sender knows it: bytes handed and said read, the base round trip of its marks, and the capacity measured between two marks of one busy interval. It sizes the room (`room()`), the lossy pace (`takesLossy()`) and when lossy values fall behind (`fallsBehind()`). |
+| `PathEstimate` | `flowControl/PathEstimate.ts` | One direction as its sender knows it: bytes handed and said read, the base round trip of its marks, and the capacity measured between two marks of one busy run. It sizes the room (`room()`), the lossy pace (`takesLossy()`) and when lossy values fall behind (`fallsBehind()`), and says when a mark or an ask is due (`markDue()`). |
 | `Ingress` | `flowControl/PathEstimate.ts` | The same direction as its receiver reads it: the bytes read, when its marks arrived, and the grants its channels owe. It sends them in one `RECEIPT`. It runs no estimate of its own. |
 | `Demands` | `flowControl/PathEstimate.ts` | The channels whose credit ran out this task, sent in one `RECEIPT_REQ` with the base round trip. |
 | `ReceiveCredit` | `flowControl/ReceiveCredit.ts` | What a channel lets its peer send: cumulative byte and message limits. A window the sender says it ran out of grows to what this side consumes in three of the sender's rounds, while memory allows. |
@@ -28,11 +28,11 @@ Every frame starts with the same 7 bytes: `u8 tag`, `u16 ix`, `u32 seq`.
   - bit 0: a timing echo (12 B).
   - bit 1: a rate span between two marks (8 B), only with bit 0.
   - Then any number of 14-byte grant rows, one per channel.
-- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry the base round trip in µs and a 3-byte row per credit-starved channel.
+- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry a demand: the base round trip in µs and a 3-byte row per credit-starved channel. A demand of no rows says the wire's room ran out. A demand's receipt goes at once; a plain mark's goes as the receiver's task ends.
 
 The frontier counts each record as its carrier carries it: a WebSocket frame's bytes, without the `LENGTH` a message puts ahead of it, an SSE event's `8 + ceil(4n / 3)`, an upload record's `4 + n`. A `RECEIPT`, a `RECEIPT_REQ` and a bare `PING` or `PONG` count for nothing, or the feedback would count itself.
 
-The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mark's send, less how long the receiver held it. A forward leg past its least is a queue. Capacity is sampled only from rounds that measured the path: data waited for room, a queue stood, the path spread the round out, or a train of at least `WIRE_MARK_MIN_BYTES`.
+The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mark's send, less how long the receiver held it. A forward leg past its least is a queue. Capacity is sampled only from rounds that measured the path: data waited for room, a queue stood, the path spread the round out, or a train of at least `WIRE_MARK_MIN_BYTES`. An ask also bounds it from below: its busy run's bytes over the time from the run's first byte to the end of the ask's round trip.
 
 ## The five directions
 
@@ -55,8 +55,8 @@ These protect things users feel. Each was measured; change them only with the sa
 
 - **Zero-copy fan-out.** A shared `PublishBody` is never gathered into another message nor copied per page.
 - **One WebSocket message per piece the page sends.** Cloudflare bills incoming WebSocket messages, so only shared bodies use two.
-- **Unmeasured slow start + two-turn measured floor.** Before a rate is measured, `room()` starts at `WIRE_SEND_AHEAD_MIN_BYTES + took − flight` (64 KiB, doubling each round trip) so control frames never wait 20 s behind a 1 MiB frame on a 400 kbit/s link, with a mark behind each lossy value deep in that burst. Once measured, `room()` keeps at least `max(4 × (baseRtt + gap), 2 × WIRE_TURN_MS)` of `rate` in flight so fast loopback links never starve their own rate estimate.
-- **The batch POST cadence.** An ordinary frame, a receipt among them, goes by `max(now + 50 ms, last POST start + 300 ms)`, as on `main`: 100 sends 5 ms apart take 3 POSTs. A `control` or `urgent-flow-control` frame goes as its task ends, with the demands that task raised. An `acknowledgement` (a grant nobody asked for) rides the next POST and causes none. Every frame that isn't data rides the next POST, however much data waits ahead of it. A `PathEstimate` fed by batched receipts floors its feedback gap at `max(0, 0.9 × (sseFlushThrottle − ssePostIdleFlushDelay))`: 225 ms at the defaults.
+- **Unmeasured slow start + two-turn measured floor.** Before a rate is measured, `room()` is the cold window, `WIRE_SEND_AHEAD_MIN_BYTES + (took − tookAtEmpty) − flight` (64 KiB plus what was read since the last busy run began, doubling each round trip), so control frames never wait 20 s behind a 1 MiB frame on a 400 kbit/s link, with a mark behind each lossy value deep in that burst. A wire blocked on it asks, and the receipt that answers comes at once. Once measured, `room()` keeps at least `max(4 × (baseRtt + ackGap), 2 × WIRE_TURN_MS)` of `rate` in flight, `ackGap` being the feedback gap, so fast loopback links never starve their own rate estimate.
+- **The batch POST cadence.** An ordinary frame, a receipt among them, goes by `max(now + 50 ms, last POST start + 300 ms)`, as on `main`: 100 sends 5 ms apart take 3 POSTs. A `control` or `urgent-flow-control` frame goes as its task ends, with the demands that task raised. An `acknowledgement` (a grant nobody asked for) rides the next POST and causes none. Every frame that isn't data rides the next POST, however much data waits ahead of it. Each receipt tells the server's `PathEstimate` the floor of its carrier's feedback gap: `max(0, 0.9 × (sseFlushThrottle − ssePostIdleFlushDelay))` for one that came in a batch POST, 225 ms at the defaults, and 0 otherwise. While receipts cost a POST, the server marks only with a rate, once half the send-ahead is in flight, a floor apart.
 - **413 and `Retry-After`.** A POST refused for its size goes again in smaller POSTs once the wait is out; a single frame too large alone is refused to the channel, never split across POSTs.
 
 These are tuning, and may move with a benchmark:
@@ -65,3 +65,14 @@ These are tuning, and may move with a benchmark:
 - `WIRE_MARK_MIN_BYTES` and `WIRE_MARK_GAP_MS`: how often a sender marks.
 - `LOSSY_GAIN`, `LOSSY_DRAIN_GAIN` and `BUSY_ROUNDS` in `PathEstimate`.
 - `SSE_POST_TARGET_MS`: how long a batch POST is sized to take.
+
+## Words
+
+- **ask**: a `RECEIPT_REQ` that carries a demand. Its rows name the channels whose credit ran out; no rows means the wire's room ran out.
+- **mark**: a `RECEIPT_REQ` without a demand: "time this point of my bytes". Nobody waits on it.
+- **rides**: goes with the next request or message this side sends, and causes none.
+- **round**: the time a grant or a receipt takes to act on the sender: the base round trip, plus the carrier's feedback gap.
+- **feedback gap**: what the carrier adds to an answer nobody asked for: 0 on a WebSocket and a streaming upload, the batch cadence for a mark, a heartbeat for a grant that rides.
+- **send-ahead**: the bytes a wire may have in flight: 64 KiB, or what the path drains in four rounds.
+- **cold window**: the send-ahead with no rate: 64 KiB plus what the path read since the last busy run began.
+- **busy run**: what a sender hands from the moment bytes go onto an empty path, after a pass that ended with nothing waiting, till the next such moment. Only two marks of one run bound a rate.

@@ -104,7 +104,7 @@ class PageSocket {
       this.sender.receipt(frame, at)
       if (frame.rows.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {
-      this.link.ingress.marked(frame.mark)
+      this.link.ingress.marked(frame.mark, frame.demand !== null)
       if (frame.demand === null) return
     }
     const paired = this.pair(frame)

@@ -338,8 +338,8 @@ class SseTransport implements UpgradeSource {
       }
       return 'went'
     })
-    path.backlogged = blocked
     this.markUpload(blocked)
+    path.rests(blocked)
   }
 
   /** Pushes `frame` on the streaming upload, a PIECE's `slice` behind its header uncopied, as one record: its records
@@ -357,9 +357,9 @@ class SseTransport implements UpgradeSource {
   private markUpload(blocked: boolean): void {
     const { streamRequest } = this
     const { path } = this.link
-    const now = performance.now()
-    if (streamRequest.tag !== 'active' || !path.marksDue(now, blocked)) return
-    const mark = path.mark(now)
+    if (streamRequest.tag !== 'active') return
+    const mark = path.markDue(performance.now(), blocked ? 'data' : null)
+    if (mark === null) return
     streamRequest.upload.body.push(encodeU32(mark.byteLength))
     streamRequest.upload.body.push(mark)
   }
@@ -642,7 +642,7 @@ class SseTransport implements UpgradeSource {
       }
       if (frame.rows.length === 0) return null
     } else if (frame.tag === TAG.RECEIPT_REQ) {
-      link.ingress.marked(frame.mark)
+      link.ingress.marked(frame.mark, frame.demand !== null)
       if (frame.demand === null) return null
     }
     if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {

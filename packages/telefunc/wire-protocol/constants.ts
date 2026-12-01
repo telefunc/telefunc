@@ -197,7 +197,7 @@ export const WIRE_PIECE_MIN_BYTES = 1024
 export const WIRE_TURN_MS = 20
 /** A sender marks its data for a receipt once this much went unmarked... */
 export const WIRE_MARK_MIN_BYTES = 16 * 1024
-/** ...at most this often, but for the second mark of a busy interval still under way. */
+/** ...at most this often, but for the second mark of a busy run still under way, where a receipt costs nothing. */
 export const WIRE_MARK_GAP_MS = 50
 /** The least data a sender with a measured path keeps in flight. */
 export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
