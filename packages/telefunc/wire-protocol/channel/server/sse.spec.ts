@@ -116,6 +116,66 @@ test('a frame lost on an active SSE upload replays before a send made while reco
   }
 })
 
+test('a channel the server aborted sends nothing more on a streaming upload its server is slow to read', async () => {
+  const bulk = new ServerChannel<(value: string) => void, never>()
+  const aborted = new ServerChannel<(value: string) => void, never>()
+  const received: string[] = []
+  bulk.listen((value) => void received.push(value))
+  for (const server of [bulk, aborted]) getChannelMux().registerChannel(server)
+  // What the server reads of the upload, as text; while `paused`, it reads nothing.
+  let uploaded = ''
+  let paused = false
+  const resumed = createDeferred()
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    assert(init?.body)
+    if (init.body instanceof ReadableStream) {
+      const decoder = new TextDecoder()
+      const reading = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+        async transform(chunk, controller) {
+          if (paused) await resumed.promise
+          uploaded += decoder.decode(chunk, { stream: true })
+          controller.enqueue(chunk)
+        },
+      })
+      await post(init.body.pipeThrough(reading, { signal: init.signal ?? undefined }))
+      return new Response(null, { status: 200 })
+    }
+    const result = await post(init.body)
+    assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
+    return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
+  }
+  const pageEnded = createDeferred()
+  const pageBulk = fakeMuxChannel({ id: bulk.id })
+  const pageAborted = fakeMuxChannel({ id: aborted.id, _onEnded: () => pageEnded.resolve() })
+  const options = { transports: ['sse' as const], fetchImpl, connectionKey: bulk.id, idleTimeout: 0 }
+  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', pageBulk, options)
+  ClientConnection.getOrCreate('http://test.local/_telefunc', pageAborted, options)
+  try {
+    await Promise.all([bulk.opened, aborted.opened])
+    // The upload carries what the page sends once the server acknowledged it.
+    await vi.waitFor(
+      () => {
+        connection.sendSequenced(pageBulk, 'data', encode.text, '"warm"')
+        expect(uploaded).toContain('warm')
+      },
+      { timeout: 3000, interval: 50 },
+    )
+    paused = true
+    const live = 'a'.repeat(512 * 1024)
+    connection.sendSequenced(pageBulk, 'data', encode.text, JSON.stringify(live))
+    connection.sendSequenced(pageAborted, 'data', encode.text, '"never-read"')
+    aborted.abort()
+    await pageEnded.promise
+    paused = false
+    resumed.resolve()
+    await vi.waitFor(() => expect(received).toContain(live), { timeout: 5000 })
+    expect(uploaded).not.toContain('never-read')
+  } finally {
+    for (const page of [pageBulk, pageAborted]) connection.unregister(page)
+    bulk.abort()
+  }
+})
+
 test('a page whose upload POST is read only after server code held the event loop past the ping deadline keeps its wire', async () => {
   const connId = crypto.randomUUID()
   const opened = await openWire(opening(connId))

@@ -14,9 +14,6 @@ import {
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
   UPGRADE_DRAIN_TIMEOUT_MS,
-  WIRE_PIECE_MAX_BYTES,
-  WIRE_PIECE_MIN_BYTES,
-  WIRE_TURN_MS,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
 import {
@@ -30,9 +27,9 @@ import { createPushReadableStream, type PushReadableStream } from '../../../util
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { getWireUrl } from './getSessionUrl.js'
-import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
-import { Fragments, pieceRoute } from '../../wire/fragments.js'
-import { CONTROL_LANE, WireMux } from '../../flowControl/WireMux.js'
+import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
+import { Fragments } from '../../wire/fragments.js'
+import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
 import { readTag, readU16 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
@@ -64,8 +61,8 @@ type StreamUpload = {
   body: PushReadableStream<Uint8Array<ArrayBuffer>>
   abort: AbortController
   ended: Promise<HttpAnswer | null>
-  /** Its data waiting for the path's room, each channel in its lane. */
-  waiting: WireMux
+  /** What sends the wire's frames on it, as the request reads them and the path's room allows. */
+  sender: StreamSender
 }
 
 type SseEventStreamReader = ReturnType<typeof createSseEventStreamReader>
@@ -272,7 +269,7 @@ class SseTransport implements UpgradeSource {
   }
 
   sendFrame(frame: OutboundFrame): void {
-    if (this.streamRequest.tag === 'active') return this.toUpload(this.streamRequest.upload, frame.frame)
+    if (this.streamRequest.tag === 'active') return this.streamRequest.upload.sender.send(frame.frame)
     const now = performance.now()
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
@@ -304,65 +301,6 @@ class SseTransport implements UpgradeSource {
   }
 
   private readonly flushNow = (): void => void this.flushOutbox()
-
-  /** Sends `frame` on the streaming upload: the wire's own at once, data as its lane and the path's room allow. */
-  private toUpload(upload: StreamUpload, frame: Uint8Array<ArrayBuffer>): void {
-    const lane = upload.waiting.laneOf(frame)
-    if (lane !== CONTROL_LANE) {
-      upload.waiting.push(frame, lane)
-      return this.drainUpload(upload)
-    }
-    this.upload(upload, frame)
-    this.markUpload(false)
-  }
-
-  /** Hands the streaming upload what waits, as far as the path's room allows, the lanes taking turns; a frame larger than
-   *  a turn goes in PIECEs, so that another channel's frame goes between them. */
-  private drainUpload(upload: StreamUpload): void {
-    const { waiting } = upload
-    const { path } = this.link
-    const turn = path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : Number.POSITIVE_INFINITY
-    const whole = Math.max(WIRE_PIECE_MAX_BYTES, path.measured ? path.rate * 1000 : 0)
-    let blocked = false
-    waiting.turns((lane) => {
-      const handing = waiting.take(lane, () => path.room(), { turn, whole, pieces: true })
-      if (handing === null) {
-        blocked ||= waiting.lane(lane) !== undefined
-        return 'passed'
-      }
-      if (handing.whole) this.upload(upload, handing.head)
-      else {
-        const { route, routeSeq, kind } = pieceRoute(handing.unit, null)
-        const slice = handing.unit.subarray(handing.at, handing.at + handing.n)
-        this.upload(upload, encode.piece(route, routeSeq, kind, handing.unit.byteLength), slice)
-      }
-      return 'went'
-    })
-    this.markUpload(blocked)
-    path.rests(blocked)
-  }
-
-  /** Pushes `frame` on the streaming upload, a PIECE's `slice` behind its header uncopied, as one record: its records
-   *  count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice. */
-  private upload({ body }: StreamUpload, frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>): void {
-    const bytes = frame.byteLength + (slice?.byteLength ?? 0)
-    if (countsFrontier(frame)) this.link.path.handed(recordBytes(bytes))
-    body.push(encodeU32(bytes))
-    body.push(frame)
-    if (slice) body.push(slice)
-  }
-
-  /** A mark as one is due, `blocked` where data waits for room: its receipt frees room, and shows the wire alive while
-   *  what the page sends takes long to cross. */
-  private markUpload(blocked: boolean): void {
-    const { streamRequest } = this
-    const { path } = this.link
-    if (streamRequest.tag !== 'active') return
-    const mark = path.markDue(performance.now(), blocked ? 'data' : null)
-    if (mark === null) return
-    streamRequest.upload.body.push(encodeU32(mark.byteLength))
-    streamRequest.upload.body.push(mark)
-  }
 
   /** The link of a new wire: its RECEIPTs and RECEIPT_REQs go as its other frames do. */
   private newLink(): WireLink {
@@ -483,19 +421,24 @@ class SseTransport implements UpgradeSource {
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
     // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
     // the middle of a send.
-    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () => queueMicrotask(this.onUploadRead))
+    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () =>
+      queueMicrotask(() => this.onUploadRead(upload)),
+    )
     // Metadata header first — the server classifies the POST by it; `streamRequest: true`
     // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
-    body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
+    const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
     const fetch = this.postAndRead(body.readable, abort.signal, { duplex: 'half' })
-    // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits.
-    const upload = {
+    // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
+    // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
+    const upload: StreamUpload = {
       body,
       abort,
       ended: answerOf(fetch),
-      waiting: new WireMux({
-        frameOf: (frame: Uint8Array<ArrayBuffer>) => frame,
-        sizeOf: (frame) => recordBytes(frame.byteLength),
+      sender: new StreamSender({
+        path: this.link.path,
+        write: (frame, slice) => writeRecord(body, frame, slice),
+        unitBytes: recordBytes,
+        asking,
       }),
     }
     this.streamRequest = { tag: 'probing', upload }
@@ -503,7 +446,11 @@ class SseTransport implements UpgradeSource {
     return upload
   }
 
-  private readonly onUploadRead = (): void => {
+  /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
+  private onUploadRead(upload: StreamUpload): void {
+    // A read that took a record's length asks before the rest of the record is in.
+    if (upload.body.bufferedAmount > 0) return
+    upload.sender.asks()
     if (this.streamRequest.tag === 'active') this.owner.onTransportHeadroom(this)
   }
 
@@ -527,7 +474,7 @@ class SseTransport implements UpgradeSource {
     const waiting = this.takeOutbox().concat(this.carried.splice(0))
     const { upload } = state
     this.streamRequest = { tag: 'active', upload }
-    for (const entry of waiting) this.toUpload(upload, entry.frame)
+    for (const entry of waiting) upload.sender.send(entry.frame)
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
@@ -637,7 +584,7 @@ class SseTransport implements UpgradeSource {
     if (frame.tag === TAG.RECEIPT) {
       link.path.receipt(frame, performance.now())
       if (link === this.link && this.streamRequest.tag === 'active') {
-        this.drainUpload(this.streamRequest.upload)
+        this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)
       }
       if (frame.rows.length === 0) return null
@@ -905,8 +852,7 @@ class SseTransport implements UpgradeSource {
   takes(ix: number, ahead = 0): boolean {
     const { streamRequest } = this
     if (streamRequest.tag !== 'active') return this.headroom() - ahead > 0
-    const { waiting } = streamRequest.upload
-    return !waiting.lane(ix)?.length || this.link.path.room() - ahead - waiting.waitingBytes > 0
+    return streamRequest.upload.sender.takes(ix, ahead)
   }
 
   /** The data a batch POST takes now: a POST's worth past what is out and queued. */
@@ -1032,7 +978,7 @@ class SseTransport implements UpgradeSource {
   bufferedAmount(): number {
     const { streamRequest } = this
     if (streamRequest.tag === 'active')
-      return streamRequest.upload.body.bufferedAmount + streamRequest.upload.waiting.bytes
+      return streamRequest.upload.body.bufferedAmount + streamRequest.upload.sender.waiting.bytes
     let bytes = 0
     for (const { frame } of this.outbox) if (isSequencedTag(readTag(frame))) bytes += frame.byteLength
     return bytes
@@ -1064,6 +1010,7 @@ class SseTransport implements UpgradeSource {
   }
 
   dropQueued(ix: number): void {
+    if (this.streamRequest.tag === 'active') this.streamRequest.upload.sender.waiting.dropFrom(ix, 'start')
     this.held = this.held.filter((entry) => !isDataOf(entry, ix))
     const dropped = this.outbox.filter((entry) => isDataOf(entry, ix))
     if (dropped.length === 0) return
@@ -1150,6 +1097,19 @@ class SseTransport implements UpgradeSource {
     else return
     this.streamRequest = { tag: 'idle' }
   }
+}
+
+/** Writes `frame` to an upload as one record, its length ahead of it and a PIECE descriptor's `slice` behind it
+ *  uncopied: whether the upload asks for more once all of it is in. */
+function writeRecord(
+  body: PushReadableStream<Uint8Array<ArrayBuffer>>,
+  frame: Uint8Array<ArrayBuffer>,
+  slice?: Uint8Array<ArrayBuffer>,
+): boolean {
+  body.push(encodeU32(frame.byteLength + (slice?.byteLength ?? 0)))
+  if (slice === undefined) return body.push(frame)
+  body.push(frame)
+  return body.push(slice)
 }
 
 function bytesOf(entries: readonly OutboxEntry[]): number {

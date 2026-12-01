@@ -1,0 +1,116 @@
+export { StreamSender }
+
+import { WIRE_PIECE_MAX_BYTES, WIRE_PIECE_MIN_BYTES, WIRE_TURN_MS } from '../constants.js'
+import { CONTROL_LANE, WireMux } from '../flowControl/WireMux.js'
+import { countsFrontier, type PathEstimate } from '../flowControl/PathEstimate.js'
+import { encode } from './frame.js'
+import { pieceRoute } from './fragments.js'
+import { readU16, readU32, SEQ_OFFSET } from './header.js'
+import { TAG } from './tags.js'
+
+type StreamSenderOptions = {
+  path: PathEstimate
+  /** Writes `frame` to the stream as one unit, a PIECE descriptor's `slice` right behind it: whether the stream asks for
+   *  more. A unit the stream takes in part goes on as it asks, before any other. */
+  write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
+  /** The bytes a frame of `bytes` takes on the stream. */
+  unitBytes: (bytes: number) => number
+  /** Whether the stream asks for more as the sender starts. */
+  asking: boolean
+  /** Runs each time the stream took all that waited and asks for more. */
+  onTaken?: () => void
+}
+
+/** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
+ *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
+ *  taking turns a unit at a time; a frame larger than a turn goes in PIECEs. The wire's own frames go as the stream
+ *  asks, ahead of the data. */
+class StreamSender {
+  readonly path: PathEstimate
+  /** What waits, by the bytes it takes on the stream. */
+  readonly waiting: WireMux
+  private readonly write: StreamSenderOptions['write']
+  private readonly unitBytes: (bytes: number) => number
+  private readonly onTaken: (() => void) | undefined
+  private asking: boolean
+
+  constructor({ path, write, unitBytes, asking, onTaken }: StreamSenderOptions) {
+    this.path = path
+    this.write = write
+    this.unitBytes = unitBytes
+    this.asking = asking
+    this.onTaken = onTaken
+    this.waiting = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame, sizeOf: unitBytes })
+  }
+
+  /** Sends `frame`: the wire's own as the stream asks, data as its lane, the stream and the path's room allow. A
+   *  publish's head goes only with its body, which follows it at once. */
+  send(frame: Uint8Array<ArrayBuffer>): void {
+    const lane = this.waiting.laneOf(frame)
+    if (lane === CONTROL_LANE && this.asking) return this.hand(frame)
+    this.waiting.push(frame, lane)
+    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
+  }
+
+  /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
+   *  is empty, so that it takes its turn between the pieces of the other lanes' frames, else where the path has room. */
+  takes(ix: number, ahead: number): boolean {
+    return !this.waiting.lane(ix)?.length || this.path.room() - ahead - this.waiting.waitingBytes > 0
+  }
+
+  /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
+   *  room. */
+  waitsForRoom(): void {
+    const mark = this.path.markDue(performance.now(), 'lossy')
+    if (mark !== null) this.send(mark)
+  }
+
+  /** The stream asks for more. */
+  asks(): void {
+    this.asking = true
+    this.release()
+  }
+
+  /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
+   *  each channel's lane in turn, a publish's body right behind its head. */
+  release(): void {
+    if (!this.asking) return
+    const { path, waiting } = this
+    const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
+    for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
+    waiting.settle(CONTROL_LANE)
+    if (!this.asking) return
+    const turn = path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : Number.POSITIVE_INFINITY
+    const whole = Math.max(WIRE_PIECE_MAX_BYTES, path.measured ? path.rate * 1000 : 0)
+    let blocked = false
+    waiting.turns((lane) => {
+      if (!this.asking) return 'held'
+      const handing = waiting.take(lane, () => path.room(), { turn, whole, pieces: true })
+      if (handing === null) {
+        blocked ||= waiting.lane(lane) !== undefined
+        return 'passed'
+      }
+      const { head, body } = handing
+      if (handing.whole) {
+        this.hand(head)
+        if (body !== undefined) this.hand(body)
+        return 'went'
+      }
+      const route = pieceRoute(handing.unit, body ? { index: readU16(head, 1), seq: readU32(head, SEQ_OFFSET) } : null)
+      const slice = handing.unit.subarray(handing.at, handing.at + handing.n)
+      this.hand(encode.piece(route.route, route.routeSeq, route.kind, handing.unit.byteLength), slice)
+      return 'went'
+    })
+    const mark = path.markDue(performance.now(), blocked ? 'data' : null)
+    if (mark !== null) this.send(mark)
+    // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
+    path.rests(waiting.size > 0)
+    if (this.asking && waiting.size === 0) this.onTaken?.()
+  }
+
+  /** Writes `frame`, and a PIECE descriptor's `slice`, counted where the receiver counts it. */
+  private hand(frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>): void {
+    if (countsFrontier(frame)) this.path.handed(this.unitBytes(frame.byteLength + (slice?.byteLength ?? 0)))
+    this.asking = this.write(frame, slice)
+  }
+}

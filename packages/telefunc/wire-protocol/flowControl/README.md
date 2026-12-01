@@ -15,6 +15,7 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 | `LossyStream` | `channel/LossyStream.ts` | A channel's lossy sends, kept in a mailbox until the path has room; a newer value takes the place of one that fell behind. |
 | `Fragments` | `wire/fragments.ts` | Puts frames sent in `PIECE`s back together: one partial per channel, and one for the wire. |
 | `SocketSender` | `wire/SocketMessages.ts` | Sends one WebSocket's frames, each way the same: small frames of one task in one message, larger ones in `PIECE`s, a shared publish body untouched. |
+| `StreamSender` | `wire/StreamSender.ts` | Sends one direction over an HTTP stream that asks for more as it reads: the SSE event stream down, the streaming upload up. It writes a unit only while the stream asks, the wire's own frames first. |
 
 ## The wire's feedback (`WIRE_VERSION = 7`, 33 tags)
 
@@ -40,8 +41,8 @@ The round trip is `(a − s) − (w − r)`: the receipt's arrival minus the mar
               page                                       server
   WS ↑        SocketSender ── messages ───────────────▶  Fragments, Ingress
   WS ↓        Fragments, Ingress  ◀──────── messages ──  SocketSender
-  SSE ↓       Fragments, Ingress  ◀──────── events ────  EventStream (WireMux)
-  SSE ↑ stream  WireMux ── upload records ────────────▶  Fragments, Ingress
+  SSE ↓       Fragments, Ingress  ◀──────── events ────  StreamSender
+  SSE ↑ stream  StreamSender ── upload records ───────▶  Fragments, Ingress
   SSE ↑ batch   outbox ── POST every ≥ 300 ms ────────▶  frames read in order
 
   RECEIPT and RECEIPT_REQ go the other way on the same wire; a page on batch POSTs sends its SSE ↓ receipts in them.

@@ -53,8 +53,8 @@ type Handing<Unit> =
 
 type WireMuxOptions<Unit> = {
   frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
-  /** The bytes a waiting unit counts for in `bytes`. */
-  sizeOf?: (frame: Uint8Array<ArrayBuffer>) => number
+  /** What a waiting frame of `bytes` adds to `bytes`. */
+  sizeOf?: (bytes: number) => number
 }
 
 /** What one direction of a wire holds back till its turn: a lane per channel, the lanes taking turns, so that no
@@ -68,11 +68,11 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   /** Each lane's head under way: how many of its unit's bytes went in pieces. */
   private readonly cuts = new Map<number, number>()
   private readonly frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
-  private readonly sizeOf: (frame: Uint8Array<ArrayBuffer>) => number
+  private readonly sizeOf: (bytes: number) => number
   /** What waits, as `sizeOf` counts it. */
   bytes = 0
 
-  constructor({ frameOf, sizeOf = (frame) => frame.byteLength }: WireMuxOptions<Unit>) {
+  constructor({ frameOf, sizeOf = (bytes) => bytes }: WireMuxOptions<Unit>) {
     this.frameOf = frameOf
     this.sizeOf = sizeOf
   }
@@ -145,7 +145,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     let units = this.lanes.get(lane)
     if (units === undefined) this.lanes.set(lane, (units = new Fifo()))
     units.push(unit)
-    this.bytes += this.sizeOf(this.frameOf(unit))
+    this.bytes += this.sizeOf(this.frameOf(unit).byteLength)
   }
 
   /** Lane `lane`'s units, oldest first; undefined while none wait. */
@@ -156,7 +156,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   /** Takes the oldest unit off `lane`, which keeps its place in turn order till `turns` or `settle` looks at it. */
   shift(lane: number): Unit | undefined {
     const unit = this.lanes.get(lane)?.shift()
-    if (unit !== undefined) this.bytes -= this.sizeOf(this.frameOf(unit))
+    if (unit !== undefined) this.bytes -= this.sizeOf(this.frameOf(unit).byteLength)
     return unit
   }
 
@@ -253,7 +253,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     let at = 0
     units.remove((unit) => {
       if (at++ < underWay || !drops(this.frameOf(unit))) return false
-      this.bytes -= this.sizeOf(this.frameOf(unit))
+      this.bytes -= this.sizeOf(this.frameOf(unit).byteLength)
       return true
     })
     this.settle(lane)
