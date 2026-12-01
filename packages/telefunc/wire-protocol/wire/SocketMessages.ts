@@ -198,8 +198,8 @@ class SocketSender implements WireQueue {
     return path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : this.pieceMax
   }
 
-  /** The most a piece carries, and the most that goes unmarked: what crosses in half this wire's ping deadline on the
-   *  slowest link a wire is kept on. */
+  /** The most a piece carries, and the most that goes unmarked: what crosses well inside this wire's ping deadline on
+   *  the slowest link a wire is kept on. */
   private get pieceMax(): number {
     const share = Math.min(1, this.pingInterval / CHANNEL_PING_INTERVAL_MS)
     return Math.max(WIRE_PIECE_MIN_BYTES, Math.floor(WIRE_PIECE_MAX_BYTES * share))
@@ -378,10 +378,16 @@ class SocketSender implements WireQueue {
 
   /** Drops matching frames before handing any of their bytes to the socket: those gathered, then those waiting. */
   dropUngivenWhere(drops: (frame: Uint8Array<ArrayBuffer>) => boolean): void {
+    // The frames gathered are the last counted: where each ends follows from the path's `sent`.
+    let end = this.path.sent
+    for (const frame of this.gathered) if (countsFrontier(frame)) end -= frame.byteLength
     const kept = this.gathered.filter((frame) => {
+      const units = countsFrontier(frame) ? frame.byteLength : 0
+      end += units
       if (!drops(frame)) return true
-      // Counted as it was gathered, it never reaches the path.
-      if (countsFrontier(frame)) this.path.sent -= frame.byteLength
+      // Counted as it was gathered, it never reaches the path, nor do the marks gathered behind it count it.
+      this.path.takenBack(units, end)
+      end -= units
       this.gatheredBytes -= frame.byteLength
       return false
     })

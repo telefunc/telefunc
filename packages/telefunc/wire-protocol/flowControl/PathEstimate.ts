@@ -4,8 +4,6 @@ export type { IngressOwner }
 import {
   LOSSY_CONFIRM_SLACK_MS,
   LOSSY_RTT_WINDOW_MS,
-  SSE_FLUSH_THROTTLE_MS,
-  SSE_POST_IDLE_FLUSH_DELAY_MS,
   WIRE_MARK_GAP_MS,
   WIRE_MARK_MIN_BYTES,
   WIRE_SEND_AHEAD_MIN_BYTES,
@@ -19,8 +17,8 @@ import { assertProtocol } from '../wire/protocolViolation.js'
 import type { Urgency } from './credit.js'
 
 // Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
-// says what arrived, which would otherwise count itself forever. A WebSocket record costs its message bytes, a LENGTH
-// ahead of it included; an SSE event `eventBytes`; an upload record `recordBytes`.
+// says what arrived, which would otherwise count itself forever. A WebSocket record costs its frame's bytes, without
+// the LENGTH a message puts ahead of it; an SSE event `eventBytes`; an upload record `recordBytes`.
 
 /** Whether `frame` counts toward the bytes a receipt says were read: not a RECEIPT, a RECEIPT_REQ or a bare PING or
  *  PONG. Such a frame still takes its time on the wire, but nothing waits for a receipt of it. */
@@ -75,9 +73,9 @@ class PathEstimate {
   private busy = 0
   /** Data waits for room: the busy interval goes on, however empty the path got. */
   backlogged = false
-  /** How the receiver's receipts come back: each as it goes, or in a page's batch POSTs, one out at a time, each a
-   *  flush throttle after the last. */
-  feedback: 'streamed' | 'batched' = 'streamed'
+  /** In ms, the least gap of the receiver's receipts: 0 where each goes as it is written, and where they ride a page's
+   *  batch POSTs, one out at a time, each a flush throttle after the last, what their batching adds. */
+  feedbackFloor = 0
   /** Data waited for room since the last mark: the rate up to the next is the path's, not only what the sender had. */
   private held = false
   /** In bytes per ms, the fastest clean rate of the last busy rounds; 0 until two marks of one interval measure it. A
@@ -149,6 +147,13 @@ class PathEstimate {
     this.sent += units
   }
 
+  /** `units` handed, that ended at `end`, never reach the carrier: the marks handed behind them stand that much nearer. */
+  takenBack(units: number, end: number): void {
+    this.sent -= units
+    if (this.markedUpTo >= end) this.markedUpTo -= units
+    for (const mark of this.marks) if (mark.end >= end) mark.end -= units
+  }
+
   /** Whether a mark is due after what was just handed, `blocked` where the room ran out: then at once unless one is in
    *  flight, as only a receipt frees room. Otherwise once enough went unmarked, a feedback gap apart, but for the second
    *  of a busy interval still under way, so that a train is timed at both its ends. */
@@ -196,9 +201,9 @@ class PathEstimate {
       const arrivedIn = span.us / 1000
       const elapsed = Math.max(sentIn, arrivedIn)
       const rate = (mark.end - prior.end) / elapsed
-      // A round where nothing waited for room, and that the path didn't spread out, measured the sender: only a train of
-      // its may raise the rate.
-      const pathBound = mark.held || arrivedIn >= 2 * sentIn
+      // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender: only a
+      // train of its may raise the rate.
+      const pathBound = mark.held || this.queued > 0 || arrivedIn >= 1.5 * sentIn
       const train = mark.end - prior.end >= WIRE_MARK_MIN_BYTES && rate >= this.capacity
       if (elapsed >= CLOCK_MS && (pathBound || train)) this.sampled(rate, mark.end - prior.end)
     }
@@ -262,12 +267,9 @@ class PathEstimate {
     return Math.max(WIRE_SEND_AHEAD_MIN_BYTES, this.rate * ahead) - flight
   }
 
-  /** In ms, how late a receipt comes past the base round trip: its service gap, and where the receipts ride batch
-   *  POSTs, at least nine tenths of a POST's throttle less the idle flush the least way back already waited: the whole
-   *  of it holds lossy values back past the slow-link card's p50. */
+  /** In ms, how late a receipt comes past the base round trip: its service gap, and at least the feedback's floor. */
   private get ackGap(): number {
-    if (this.feedback === 'streamed') return this.gap
-    return Math.max(this.gap, 0.9 * (SSE_FLUSH_THROTTLE_MS - SSE_POST_IDLE_FLUSH_DELAY_MS))
+    return Math.max(this.gap, this.feedbackFloor)
   }
 
   /** Whether a lossy value of `bytes` goes now: alone on the path, or within a round trip's worth of room once its pace
@@ -306,11 +308,12 @@ class PathEstimate {
 
   /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path, so a newer one takes
    *  their place: the oldest waited past a round trip, its feedback's gap and the slack, or the path carries them in no
-   *  less than the slack. */
+   *  less than the slack (plus the feedback's gap while no queue stands, so batched receipts don't look like a stall). */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
     const round = Number.isFinite(this.baseRtt) ? this.baseRtt : 0
     if (now - oldestAt > round + this.ackGap + LOSSY_CONFIRM_SLACK_MS) return true
-    return this.measured && bytes / this.capacity >= LOSSY_CONFIRM_SLACK_MS
+    const budget = this.queued > 0 ? LOSSY_CONFIRM_SLACK_MS : this.ackGap + LOSSY_CONFIRM_SLACK_MS
+    return this.measured && bytes / this.capacity >= budget
   }
 
   /** How long until the path drained `bytes` more of the flight, at the rate; 0 with none. */

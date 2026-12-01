@@ -186,8 +186,9 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 /** The most bytes of the small frames one task sends that go in one WebSocket message, which holds at most one data
  *  frame on a page. A frame this size or larger goes alone. */
 export const WIRE_GATHER_BYTES = 16 * 1024
-/** The most a PIECE carries: what crosses in half a WebSocket's ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`, so
- *  that a large frame on the slowest link a wire is kept on still delivers before the deadline takes the wire for dead. */
+/** The most a PIECE carries: what crosses well inside a WebSocket's 10 s ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`
+ *  (5.24 s at 400 kbit/s), so that a large frame on the slowest link a wire is kept on still delivers before the
+ *  deadline takes the wire for dead. */
 export const WIRE_PIECE_MAX_BYTES = 256 * 1024
 /** The least a PIECE carries but for a frame's last: a smaller one costs more in headers and turns than its wait. */
 export const WIRE_PIECE_MIN_BYTES = 1024

@@ -57,8 +57,6 @@ class EventStream implements BufferedWireQueue {
       onCancel()
     }
     this.stream = createPushSink(useNodeStream, onGone, onTake)
-    // The page's receipts ride its batch POSTs till its streaming upload opens.
-    this.path.feedback = 'batched'
     this.takes = this.stream.push(textEncoder.encode(': open\n\n'))
   }
 

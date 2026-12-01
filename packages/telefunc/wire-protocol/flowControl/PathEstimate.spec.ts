@@ -114,4 +114,17 @@ describe('what a RECEIPT may say', () => {
     expect(path.receipt({ frontier: 0xffff_fff8, timing: null, rows: [] }, 0)).toBe(false)
     expect(path.took).toBe(0x1_0000_0010)
   })
+
+  test('one of a mark handed behind bytes taken back says only what was read', () => {
+    const path = new PathEstimate()
+    path.handed(100)
+    path.mark(0)
+    path.handed(500)
+    const mark = decode(path.mark(0))
+    if (mark.tag !== TAG.RECEIPT_REQ) throw new Error('no mark')
+    path.takenBack(500, 600)
+    expect(path.sent).toBe(100)
+    const timing = { mark: mark.mark, arrivedMs: 10, writtenMs: 10, span: null }
+    expect(path.receipt({ frontier: 100, timing, rows: [] }, 20)).toBe(true)
+  })
 })

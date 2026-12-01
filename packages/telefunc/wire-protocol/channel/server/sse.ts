@@ -136,6 +136,8 @@ class SseServerTransport {
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     const events = new EventStream({ useNodeStream, onCancel: () => this.onWireGone(wire, 'transient') })
+    // The page's receipts ride its batch POSTs till its streaming upload opens.
+    events.path.feedbackFloor = this.mux.batchedFeedbackFloor
 
     const { promise: ready, resolve: resolveReady } = createDeferred()
     const wire: SseWire = {
@@ -172,7 +174,7 @@ class SseServerTransport {
     // sticky batch. Dispatch safety is owned by `runStreamResponse` releasing `ready` only after
     // RECONCILED — the read loop below still waits on that gate, so early bytes sit unread until then.
     this.sendNow(wire, encode.streamRequestOpenAck())
-    wire.events.path.feedback = 'streamed'
+    wire.events.path.feedbackFloor = 0
     // No deadline: the client trusts this POST from the ack on; runStreamResponse's end or the close opens the gate.
     await wire.ready
     return this.answerAfterBody(wire, reader, this.readUpload(wire, reader))
@@ -184,7 +186,7 @@ class SseServerTransport {
     try {
       await this.drain(wire, reader, null)
     } finally {
-      wire.events.path.feedback = 'batched'
+      wire.events.path.feedbackFloor = this.mux.batchedFeedbackFloor
       await this.settlePendingDispatches(wire)
     }
   }

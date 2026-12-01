@@ -271,7 +271,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.path.takesLossy(bytes, performance.now())
   }
 
-  /** The wire closed: drops what is sent from now on, and stops its sender. `ends: 'first'`, at an end the server
+  /** The wire closed: drops what is sent from now on and the wakes it holds, and stops its sender. `ends: 'first'`, at an end the server
    *  decides: the channels' ends decided before it (`ERROR`) that the socket has no byte of are kept, in their order,
    *  for `handLastEnds` to give the transport once the close is decided; what it holds for a RECONCILED goes after what
    *  its socket sender holds. `'dropped'` drops them too. */
@@ -281,7 +281,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.state = 'closed'
     this.owed = false
     this.held.clear()
+    this.roomWakes.length = 0
     if (this.paceTimer !== null) clearTimeout(this.paceTimer)
+    this.paceTimer = null
     if (this.mode.kind === 'socket') this.mode.sender.close()
     this.releaseCopies(Number.POSITIVE_INFINITY)
     this.releaseMemory()

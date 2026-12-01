@@ -28,7 +28,7 @@ import {
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
 import { parseChannelTransports } from '../../channelTransports'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
-import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
 type ChannelState = {
@@ -1392,18 +1392,23 @@ function testChannel(isDev: boolean, inDocker = false) {
       let arrivals = 0
       let grants = 0
       let counting = false
-      const tagsOf = (payload: string | Buffer) =>
-        typeof payload === 'string' ? [] : Array.from(messageFrames(new Uint8Array(payload)), (frame) => frame[0])
+      const framesOf = (payload: string | Buffer) =>
+        typeof payload === 'string' ? [] : Array.from(messageFrames(new Uint8Array(payload)))
+      const grantsCredit = (frame: Uint8Array) => {
+        if (frame[0] !== TAG.RECEIPT) return false
+        const receipt = decode(frame)
+        return receipt.tag === TAG.RECEIPT && receipt.rows.length > 0
+      }
       const onWebSocket = (ws: WebSocket) => {
         if (!ws.url().includes('/_telefunc')) return
         ws.on('framereceived', ({ payload }) => {
-          if (counting && tagsOf(payload).includes(TAG.TEXT)) arrivals++
+          if (counting && framesOf(payload).some((frame) => frame[0] === TAG.TEXT)) arrivals++
         })
         ws.on('framesent', ({ payload }) => {
           if (!counting) return
-          const tags = tagsOf(payload)
-          if (tags.includes(TAG.WINDOW) || tags.includes(TAG.MSG_WINDOW)) grants++
-          if (tags.includes(TAG.CLOSE)) counting = false
+          const frames = framesOf(payload)
+          if (frames.some(grantsCredit)) grants++
+          if (frames.some((frame) => frame[0] === TAG.CLOSE)) counting = false
         })
       }
       page.on('websocket', onWebSocket)
@@ -1423,6 +1428,7 @@ function testChannel(isDev: boolean, inDocker = false) {
         page.off('websocket', onWebSocket)
       }
       expect(arrivals).greaterThan(0)
+      expect(grants).greaterThan(0)
       expect(grants).lessThanOrEqual(arrivals)
     })
   }

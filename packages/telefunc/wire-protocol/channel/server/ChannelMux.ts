@@ -212,6 +212,13 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.options.pingInterval
   }
 
+  /** In ms, the least gap of the receipts a page's batch POSTs carry: nine tenths of a POST's throttle, less the idle
+   *  flush the least way back already waited. */
+  get batchedFeedbackFloor(): number {
+    const { sseFlushThrottle, ssePostIdleFlushDelay } = this.options
+    return 0.9 * Math.max(0, sseFlushThrottle - ssePostIdleFlushDelay)
+  }
+
   // ── Channel registry ──────────────────────────────────────────
 
   /** Makes a channel available for the client to attach. */
