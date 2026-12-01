@@ -1,15 +1,8 @@
 export { SocketSender }
 export type { MessageSocket, SocketSenderOwner }
 
-import {
-  WIRE_GATHER_BYTES,
-  WIRE_MARK_GAP_MS,
-  CHANNEL_PING_INTERVAL_MS,
-  WIRE_PIECE_MAX_BYTES,
-  WIRE_PIECE_MIN_BYTES,
-  WIRE_TURN_MS,
-} from '../constants.js'
-import { PathEstimate, countsFrontier } from '../flowControl/PathEstimate.js'
+import { WIRE_GATHER_BYTES, WIRE_MARK_GAP_MS } from '../constants.js'
+import { PathEstimate, countsFrontier, type Sizes } from '../flowControl/PathEstimate.js'
 import { FIN_LANE, WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
 import { encode, lengthBytes, writeMessageFrame, type Receipt } from './frame.js'
 import { pieceRoute } from './fragments.js'
@@ -65,7 +58,7 @@ class SocketSender implements WireQueue {
   private endQueued = false
   /** Looks again while data waits for copy room another wire frees. */
   private timer: ReturnType<typeof setTimeout> | null = null
-  /** The wire's ping interval: a frame that crosses within it at the measured rate goes whole. */
+  /** The wire's ping interval, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
   private pingInterval: number
   private closed = false
 
@@ -121,11 +114,11 @@ class SocketSender implements WireQueue {
 
   /** A control frame goes now; one past a piece goes in pieces, all now. */
   private sendControl(frame: Uint8Array<ArrayBuffer>): void {
-    const { pieceMax } = this
-    if (frame.byteLength <= pieceMax) return this.gather(frame, false)
+    const { piece } = this.path.sizes(this.pingInterval)
+    if (frame.byteLength <= piece) return this.gather(frame, false)
     const route = pieceRoute(frame, null)
-    for (let at = 0; at < frame.byteLength; at += pieceMax) {
-      const slice = frame.subarray(at, Math.min(frame.byteLength, at + pieceMax))
+    for (let at = 0; at < frame.byteLength; at += piece) {
+      const slice = frame.subarray(at, Math.min(frame.byteLength, at + piece))
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, frame.byteLength, slice))
     }
   }
@@ -142,8 +135,9 @@ class SocketSender implements WireQueue {
     if (this.closed) return
     this.stopTimer()
     let blocked: 'path' | 'copies' | null = null
+    const sizes = this.path.sizes(this.pingInterval)
     this.mux.turns((lane, units) => {
-      const turn = this.serve(lane)
+      const turn = this.serve(lane, sizes)
       if (turn !== 'went' && blocked === null && units.length > 0 && lane !== FIN_LANE) blocked = this.blockedBy()
       return turn
     })
@@ -167,12 +161,11 @@ class SocketSender implements WireQueue {
   }
 
   /** Lane `lane`'s turn: whole frames while they fit the room and a turn's bytes, or one piece of its head. */
-  private serve(lane: number): Turn {
+  private serve(lane: number, { turn, whole }: Sizes): Turn {
     let handed = 0
     for (;;) {
-      const turn = this.turnBytes() - handed
-      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit) - handed
-      const handing = this.mux.take(lane, room, { turn, whole: this.wholeUpTo(), pieces: handed === 0 })
+      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, whole) - handed
+      const handing = this.mux.take(lane, room, { turn: turn - handed, whole, pieces: handed === 0 })
       if (handing === null) return handed > 0 ? 'went' : 'passed'
       const { head, body } = handing
       if (!handing.whole) {
@@ -184,29 +177,11 @@ class SocketSender implements WireQueue {
     }
   }
 
-  /** What a turn hands one lane at most: a turn's time at the measured rate, a piece before one was measured. */
-  private turnBytes(): number {
-    const { path } = this
-    return path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : this.pieceMax
-  }
-
-  /** The most a piece carries, and the most that goes unmarked: what crosses well inside this wire's ping deadline on
-   *  the slowest link a wire is kept on. */
-  private get pieceMax(): number {
-    const share = Math.min(1, this.pingInterval / CHANNEL_PING_INTERVAL_MS)
-    return Math.max(WIRE_PIECE_MIN_BYTES, Math.floor(WIRE_PIECE_MAX_BYTES * share))
-  }
-
-  /** The largest frame that goes whole: one that crosses within half a ping interval at the measured rate. */
-  private wholeUpTo(): number {
-    const { path } = this
-    return Math.max(this.pieceMax, path.measured ? (path.rate * this.pingInterval) / 2 : 0)
-  }
-
-  /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket. */
-  private roomFor(unit: Uint8Array<ArrayBuffer>): number {
+  /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket, as a piece
+   *  of a frame larger than `whole` does. */
+  private roomFor(unit: Uint8Array<ArrayBuffer>, whole: number): number {
     const room = this.path.room()
-    if (!this.copies(unit.byteLength > this.wholeUpTo() && !isPublishBody(unit[0]))) return room
+    if (!this.copies(unit.byteLength > whole && !isPublishBody(unit[0]))) return room
     return Math.min(room, this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY)
   }
 

@@ -20,6 +20,7 @@ type EventStreamOptions = {
   onCancel: () => void
   /** The page's receipts' feedback floor till one says what it is (`PathEstimate`). */
   feedbackFloor: number
+  pingInterval: number
 }
 
 type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setTimeout> | undefined }
@@ -40,7 +41,7 @@ class EventStream implements BufferedWireQueue {
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
 
-  constructor({ useNodeStream, onCancel, feedbackFloor }: EventStreamOptions) {
+  constructor({ useNodeStream, onCancel, feedbackFloor, pingInterval }: EventStreamOptions) {
     this.path = new PathEstimate(feedbackFloor)
     // Node yields to the other sockets before encoding queued events. A Web stream may ask from inside `enqueue`.
     const schedule = useNodeStream ? setImmediate : queueMicrotask
@@ -60,6 +61,7 @@ class EventStream implements BufferedWireQueue {
         return this.events.length === 1 && this.pushEvents()
       },
       unitBytes: eventBytes,
+      pingInterval: () => pingInterval,
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
       onTaken: () => this.onTaken?.(),
     })

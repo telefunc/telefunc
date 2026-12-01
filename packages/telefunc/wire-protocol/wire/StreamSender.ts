@@ -1,6 +1,5 @@
 export { StreamSender }
 
-import { WIRE_PIECE_MAX_BYTES, WIRE_PIECE_MIN_BYTES, WIRE_TURN_MS } from '../constants.js'
 import { CONTROL_LANE, WireMux } from '../flowControl/WireMux.js'
 import { countsFrontier, type PathEstimate } from '../flowControl/PathEstimate.js'
 import { encode } from './frame.js'
@@ -15,6 +14,8 @@ type StreamSenderOptions = {
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
   /** The bytes a frame of `bytes` takes on the stream. */
   unitBytes: (bytes: number) => number
+  /** The wire's ping interval now, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
+  pingInterval: () => number
   /** Whether the stream asks for more as the sender starts. */
   asking: boolean
   /** Runs each time the stream took all that waited and asks for more. */
@@ -31,13 +32,15 @@ class StreamSender {
   readonly waiting: WireMux
   private readonly write: StreamSenderOptions['write']
   private readonly unitBytes: (bytes: number) => number
+  private readonly pingInterval: () => number
   private readonly onTaken: (() => void) | undefined
   private asking: boolean
 
-  constructor({ path, write, unitBytes, asking, onTaken }: StreamSenderOptions) {
+  constructor({ path, write, unitBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
     this.path = path
     this.write = write
     this.unitBytes = unitBytes
+    this.pingInterval = pingInterval
     this.asking = asking
     this.onTaken = onTaken
     this.waiting = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame, sizeOf: unitBytes })
@@ -80,8 +83,7 @@ class StreamSender {
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
     waiting.settle(CONTROL_LANE)
     if (!this.asking) return
-    const turn = path.measured ? Math.max(WIRE_PIECE_MIN_BYTES, path.rate * WIRE_TURN_MS) : Number.POSITIVE_INFINITY
-    const whole = Math.max(WIRE_PIECE_MAX_BYTES, path.measured ? path.rate * 1000 : 0)
+    const { turn, whole } = path.sizes(this.pingInterval())
     let blocked = false
     waiting.turns((lane) => {
       if (!this.asking) return 'held'

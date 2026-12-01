@@ -4,7 +4,6 @@ import { assert } from '../../../utils/assert.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
   CHANNEL_TRANSPORT,
-  LOSSY_CONFIRM_SLACK_MS,
   SSE_FLUSH_THROTTLE_MS,
   SSE_POST_FLOOR_MS,
   SSE_POST_IDLE_FLUSH_DELAY_MS,
@@ -304,8 +303,9 @@ class SseTransport implements UpgradeSource {
 
   /** The link of a new wire: its RECEIPTs and RECEIPT_REQs go as its other frames do. */
   private newLink(): WireLink {
-    // A wire the page left sends nothing on the next: its receipts say what that one read.
-    const link: WireLink = new WireLink(new PathEstimate(), (frame, kind) => {
+    // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
+    // a batch POST's turn, a throttle apart, till its upload carries it.
+    const link: WireLink = new WireLink(new PathEstimate(SSE_FLUSH_THROTTLE_MS), (frame, kind) => {
       if (this.link === link) this.sendFrame({ kind, frame })
     })
     return link
@@ -438,6 +438,7 @@ class SseTransport implements UpgradeSource {
         path: this.link.path,
         write: (frame, slice) => writeRecord(body, frame, slice),
         unitBytes: recordBytes,
+        pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
         asking,
       }),
     }
@@ -582,7 +583,7 @@ class SseTransport implements UpgradeSource {
     }
     if (frame.tag === TAG.END) return { end: endOfWire(frame.refusal) }
     if (frame.tag === TAG.RECEIPT) {
-      link.path.receipt(frame, performance.now())
+      link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
       if (link === this.link && this.streamRequest.tag === 'active') {
         this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)
@@ -837,13 +838,6 @@ class SseTransport implements UpgradeSource {
       SSE_POST_MAX_BYTES,
       Math.max(SSE_POST_MIN_BYTES, (bytes * SSE_POST_TARGET_MS) / Math.max(1, ms)),
     )
-  }
-
-  /** Its frames wait for their POST's turn: the throttle, or the POST ahead of them, which takes a round trip. */
-  get behindAfter(): number {
-    const { baseRtt } = this.link.path
-    const roundTrip = Number.isFinite(baseRtt) ? baseRtt : 0
-    return LOSSY_CONFIRM_SLACK_MS + Math.max(this.flushThrottleMs, roundTrip) + roundTrip
   }
 
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: on the streaming upload,

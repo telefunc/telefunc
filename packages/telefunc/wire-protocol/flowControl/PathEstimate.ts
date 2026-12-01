@@ -1,11 +1,14 @@
 export { PathEstimate, Ingress, Demands, countsFrontier, eventBytes, recordBytes }
-export type { IngressOwner }
+export type { IngressOwner, Sizes }
 
 import {
+  CHANNEL_PING_INTERVAL_MS,
   LOSSY_CONFIRM_SLACK_MS,
   LOSSY_RTT_WINDOW_MS,
   WIRE_MARK_GAP_MS,
   WIRE_MARK_MIN_BYTES,
+  WIRE_PIECE_MAX_BYTES,
+  WIRE_PIECE_MIN_BYTES,
   WIRE_SEND_AHEAD_MIN_BYTES,
   WIRE_SEND_AHEAD_ROUND_TRIPS,
   WIRE_TURN_MS,
@@ -43,6 +46,8 @@ function recordBytes(bytes: number): number {
 type Mark = { id: number; end: number; at: number; busy: number; held: boolean; from: Start | null }
 /** Where among the bytes sent, and when, the passes since the last that ended with nothing waiting began. */
 type Start = { sent: number; at: number }
+/** How a sender cuts what it hands (`PathEstimate.sizes`). */
+type Sizes = { piece: number; turn: number; whole: number }
 
 /** How many marks a sender remembers: a receipt names the newest and an earlier one, never an older one than this. */
 const MARKS_KEPT = 16
@@ -288,6 +293,18 @@ class PathEstimate {
       return WIRE_SEND_AHEAD_MIN_BYTES + this.took - this.tookAtEmpty - flight
     const ahead = Math.max(WIRE_SEND_AHEAD_ROUND_TRIPS * (this.baseRtt + this.ackGap), 2 * WIRE_TURN_MS)
     return Math.max(WIRE_SEND_AHEAD_MIN_BYTES, this.rate * ahead) - flight
+  }
+
+  /** How a sender on a wire that pings every `pingMs` cuts what it hands: the largest piece, one that crosses well inside
+   *  the ping deadline on the slowest link a wire is kept on; what a turn hands one lane at most, a turn's time at the
+   *  rate, a piece before there is one; and the largest frame that goes whole, one that crosses within half a ping
+   *  interval at the rate. */
+  sizes(pingMs: number): Sizes {
+    const share = Math.min(1, pingMs / CHANNEL_PING_INTERVAL_MS)
+    const piece = Math.max(WIRE_PIECE_MIN_BYTES, Math.floor(WIRE_PIECE_MAX_BYTES * share))
+    if (!this.measured) return { piece, turn: piece, whole: piece }
+    const turn = Math.max(WIRE_PIECE_MIN_BYTES, this.rate * WIRE_TURN_MS)
+    return { piece, turn, whole: Math.max(piece, (this.rate * pingMs) / 2) }
   }
 
   /** In ms, how late a receipt comes past the base round trip: its service gap, and at least the feedback's floor. */

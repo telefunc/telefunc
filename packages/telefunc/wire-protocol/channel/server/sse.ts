@@ -135,7 +135,9 @@ class SseServerTransport {
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     // The page's receipts ride its batch POSTs till its streaming upload opens.
     const feedbackFloor = this.mux.batchedFeedbackFloor
-    const events = new EventStream({ useNodeStream, onCancel: () => this.onWireGone(wire, 'transient'), feedbackFloor })
+    const { pingInterval } = this.mux
+    const onCancel = () => this.onWireGone(wire, 'transient')
+    const events = new EventStream({ useNodeStream, onCancel, feedbackFloor, pingInterval })
 
     const { promise: ready, resolve: resolveReady } = createDeferred()
     const wire: SseWire = {

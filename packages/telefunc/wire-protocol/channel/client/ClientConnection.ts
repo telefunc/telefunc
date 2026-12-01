@@ -134,9 +134,6 @@ type ClientChannelTransport = {
   /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
    *  Other frames go at once. */
   takes(ix: number, ahead?: number): boolean
-  /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip
-   *  where measured. */
-  readonly behindAfter: number
   /** Bytes of the frames it was handed that haven't gone out to the network. */
   bufferedAmount(): number
   abandonActiveTransport(): void

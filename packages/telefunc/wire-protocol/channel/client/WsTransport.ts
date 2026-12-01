@@ -5,7 +5,6 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_TRANSPORT,
-  LOSSY_CONFIRM_SLACK_MS,
   WS_CLOSE_PAGE_LEFT,
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
@@ -342,12 +341,6 @@ class WsTransport implements UpgradeTarget {
     if (kind === 'acknowledgement') sender.carry(() => frame)
     else sender.send(frame)
     if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
-  }
-
-  /** Its frames wait for the room a receipt frees: a round trip, and its slack. */
-  get behindAfter(): number {
-    const baseRtt = this.pageSocketNow?.sender.path.baseRtt ?? Number.POSITIVE_INFINITY
-    return LOSSY_CONFIRM_SLACK_MS + (Number.isFinite(baseRtt) ? baseRtt : 0)
   }
 
   takes(ix: number, ahead = 0): boolean {

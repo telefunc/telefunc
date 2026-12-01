@@ -284,8 +284,11 @@ class SendQueue {
     this.waiting.clear()
   }
 
-  private isBehind({ waitingSince }: BufferedFrame): boolean {
-    return performance.now() - waitingSince > this.owner.transport.behindAfter
+  /** Whether the page is behind by `entry`, the wire's path falling behind it (`PathEstimate.fallsBehind`): a page with
+   *  no wire is. */
+  private isBehind({ frame, waitingSince }: BufferedFrame): boolean {
+    const { transport } = this.owner
+    return !transport.hasWire() || transport.link.path.fallsBehind(frame.byteLength, waitingSince, performance.now())
   }
 
   private canSendImmediately(record: ChannelRecord): boolean {
