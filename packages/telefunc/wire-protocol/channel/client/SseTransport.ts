@@ -100,7 +100,8 @@ class SseTransport implements UpgradeSource {
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
   link = this.newLink()
-  /** A frame that rides waits for the next batch POST, which the heartbeat's hold bounds; on the upload, for nothing. */
+  /** How long a frame that rides waits for the next batch POST: the heartbeat's hold, which sizes a credit window's
+   *  ride; on the upload, none. */
   get rideMs(): number {
     return this.streamRequest.tag === 'active' ? 0 : this.heartbeatFlushDelayMs
   }

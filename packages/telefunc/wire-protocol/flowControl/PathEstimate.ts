@@ -171,9 +171,10 @@ class PathEstimate {
 
   /** The RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` by data that waits for room an
    *  ask, which its receiver answers at once, or by a lossy value a mark: either unless one is unanswered, as only a
-   *  receipt frees room. Otherwise once enough went unmarked: where a receipt is free, a feedback gap apart, but for the
-   *  second of a busy run still under way, so that a train is timed at both its ends; where it costs a request, once
-   *  half the send-ahead is in flight, a feedback floor apart. */
+   *  receipt frees room. Otherwise, after a lossy value that a mark follows, at once; else once enough went unmarked:
+   *  where a receipt is free, a feedback gap apart, but for the second of a busy run still under way, so that a train
+   *  is timed at both its ends; where it costs a request, once half the send-ahead is in flight, a feedback floor
+   *  apart. */
   markDue(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
     const unmarked = this.sent - this.markedUpTo
     if (unmarked === 0) return null

@@ -103,11 +103,12 @@ class ReceiveCredit {
   }
 
   /** At each heartbeat: a grant for what arrived since the last, which the sender's replay frees, and for a grant
-   *  withheld, which looks again. A heartbeat that nothing arrived in ends the sample: the next frame starts one. */
+   *  withheld, which looks again. A heartbeat that nothing arrived in ends the sample once every frame that arrived was
+   *  consumed: the next frame starts one. */
   acknowledge(): void {
     if (this.withheld) this.advertise('flow-control')
     else if (this.arrived) this.advertise('acknowledgement')
-    if (!this.arrivedThisBeat) this.sample = null
+    if (!this.arrivedThisBeat && this.receivedMessages === this.consumedMessages) this.sample = null
     this.arrivedThisBeat = false
   }
 

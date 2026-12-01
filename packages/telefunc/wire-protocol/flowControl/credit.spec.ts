@@ -295,6 +295,23 @@ describe('ReceiveCredit — demand after a quiet spell', () => {
     flow.receive.attach()
     expect(transfer(flow, emit, { total: 16 * MiB, rtt: 50, hold: 500 }).widest).toBe(CREDIT_WINDOW_INITIAL_BYTES)
   })
+
+  // Its listener holds the frame across two heartbeats and is done at 1,200 ms: 2 MiB in three 700 ms rounds.
+  it('keeps the sample across heartbeats while a frame that arrived waits on its listener', () => {
+    const { flow, emit } = makeFlow()
+    flow.receive.attach()
+    flow.receive.onReceived(2 * MiB)
+    flow.receive.onDemand(BYTES_AXIS, 700)
+    vi.advanceTimersByTime(100)
+    flow.receive.acknowledge()
+    vi.advanceTimersByTime(1_000)
+    flow.receive.acknowledge()
+    vi.advanceTimersByTime(100)
+    flow.receive.onConsumed(2 * MiB)
+    expect(flow.receive.byteWindow).toBe(3_670_016)
+    expect(emit.windowCalls.at(-1)).toBe(5_767_168)
+    expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
+  })
 })
 
 describe('SendCredit — demand', () => {
