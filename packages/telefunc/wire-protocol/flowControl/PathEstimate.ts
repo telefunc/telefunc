@@ -263,10 +263,11 @@ class PathEstimate {
   }
 
   /** In ms, how late a receipt comes past the base round trip: its service gap, and where the receipts ride batch
-   *  POSTs, at least a POST's throttle, less the idle flush the least way back already waited. */
+   *  POSTs, at least nine tenths of a POST's throttle less the idle flush the least way back already waited: the whole
+   *  of it holds lossy values back past the slow-link card's p50. */
   private get ackGap(): number {
     if (this.feedback === 'streamed') return this.gap
-    return Math.max(this.gap, SSE_FLUSH_THROTTLE_MS - SSE_POST_IDLE_FLUSH_DELAY_MS)
+    return Math.max(this.gap, 0.9 * (SSE_FLUSH_THROTTLE_MS - SSE_POST_IDLE_FLUSH_DELAY_MS))
   }
 
   /** Whether a lossy value of `bytes` goes now: alone on the path, or within a round trip's worth of room once its pace

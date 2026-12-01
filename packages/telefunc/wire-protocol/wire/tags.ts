@@ -6,7 +6,6 @@ export {
   isClosingTag,
   isSequencedTag,
   isPublishBody,
-  passesData,
   replayKindOf,
   carriesBytes,
   countsCredit,
@@ -139,11 +138,6 @@ function isSequencedTag(tag: number | undefined): boolean {
 /** A publish's body, which follows its head and names no channel. */
 function isPublishBody(tag: number | undefined): boolean {
   return tag === TAG.PUBLISH || tag === TAG.PUBLISH_BINARY
-}
-
-/** Whether a frame of `tag` passes the data waiting ahead of it: not sequenced, nor FIN, which ends its wire's data. */
-function passesData(tag: number): boolean {
-  return !isSequencedTag(tag) && tag !== TAG.FIN
 }
 
 function isClosingTag(tag: number): boolean {

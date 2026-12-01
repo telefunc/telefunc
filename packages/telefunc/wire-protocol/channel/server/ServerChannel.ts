@@ -118,6 +118,17 @@ const SEND_AVAILABLE = { tag: 'available' } as const
 /** The request that registered a channel, and the mux a page attaches it through. */
 type Registration = { mux: ChannelMux | null; request: Request | undefined }
 /** Where a channel stands on the wire; `_phase` is where its application stands.
+ *
+ *        _registerChannel             _attachPeer
+ *  local ───────────────▶ detached ◀─────────────▶ attached
+ *    │ _registerChannel,     │      detach (wire gone)  │
+ *    │ already ended         │ _finalize                │ _finalize
+ *    └──────────────────▶ retained ◀────────────────────┘
+ *                            │ _release: at once where the page lacks nothing, else as the mux lets it go
+ *                            ▼
+ *                         released
+ *
+ *  Only `detached` and `attached` have a live application; only `attached` has a peer; a `local` channel stays local.
  *  - `local`: no request registered it, so no page can attach.
  *  - `detached`: registered, its page away; `pageWait` ends it where the page doesn't come in time.
  *  - `attached`: its page's wire is attached.

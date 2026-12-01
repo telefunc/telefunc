@@ -684,34 +684,39 @@ class SseTransport implements UpgradeSource {
     return entries
   }
 
-  /** Takes what the next POST carries from the head of the outbox, in bytes as its body goes on the wire (its metadata,
-   *  and four bytes of length before each frame): entries while the body comes to less than `postBytes`, which one may
-   *  pass, and never past the connection's `ssePostLimit`, except a first entry larger alone, which goes alone. A replay
-   *  that refills the outbox goes so too. The data of a channel the server hasn't confirmed since a loss goes in POSTs
-   *  of its own, so that a refusal or a cut of it takes no other channel's data with it. */
+  /** Takes what the next POST carries from the outbox, in its order, in bytes as its body goes on the wire (its
+   *  metadata, and four bytes of length before each frame): data from the head while the body comes to less than
+   *  `postBytes`, which one frame may pass, and every control frame wherever it waits, as a WebSocket sends one ahead of
+   *  the data waiting, so that none waits a POST behind data; never past the connection's `ssePostLimit`, except a
+   *  first entry larger alone, which goes alone. A replay that refills the outbox goes so too. The data of a channel the
+   *  server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
+   *  channel's data with it. */
   private takeOutboxHead(): OutboxEntry[] {
-    let count = 0
-    let bytes = 0
+    const taken: OutboxEntry[] = []
+    const left: OutboxEntry[] = []
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
     let carries: number | 'others' | null = null
+    let dataEnded = false
     for (const entry of this.outbox) {
-      const { frame } = entry
-      const size = U32_SIZE + frame.byteLength
-      if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
-      const tag = frame[0]
-      if (isSequencedTag(tag)) {
-        const ix = readU16(frame, 1)
+      const size = U32_SIZE + entry.frame.byteLength
+      const fits = taken.length === 0 || body + size <= this.owner.ssePostLimit
+      if (isSequenced(entry) && !dataEnded) {
+        const ix = readU16(entry.frame, 1)
         const of = this.owner.isStalled(ix) ? ix : 'others'
-        if (carries !== null && carries !== of) break
-        carries = of
+        dataEnded = !fits || (taken.length > 0 && body >= this.postBytes) || (carries ?? of) !== of
+        carries ??= of
       }
+      if (!fits || (dataEnded && isSequenced(entry))) {
+        left.push(entry)
+        continue
+      }
+      taken.push(entry)
       body += size
-      bytes += frame.byteLength
-      count++
     }
-    if (count === this.outbox.length) return this.takeOutbox()
-    this.outboxBytes -= bytes
-    return this.outbox.splice(0, count)
+    if (left.length === 0) return this.takeOutbox()
+    this.outbox = left
+    this.outboxBytes -= bytesOf(taken)
+    return taken
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
