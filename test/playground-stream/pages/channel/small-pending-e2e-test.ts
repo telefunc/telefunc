@@ -376,7 +376,7 @@ function testSmallPending() {
   // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.
   if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
     for (const count of [1, 4])
-      test(`channel: ${count} pages that flood PINGs and read nothing of their event streams hold no more than maxMemory together, their channels end with ChannelOverflowError, and the server lets go of what they held a ping deadline later`, async () => {
+      test(`channel: ${count} pages that flood PINGs and read nothing of their event streams hold no more than maxMemory together and lose their wires, the server lets go of what they held a ping deadline later, and keeps their channels for their return`, async () => {
         const pages = await Promise.all(Array.from({ length: count }, openUnreadEventStream))
         const before = (await channelMemory()).total
         const answered = pages.map(() => true)
@@ -384,11 +384,6 @@ function testSmallPending() {
           for (const [i, each] of pages.entries()) if (answered[i]) answered[i] = (await each.pings()).status === 200
         }
         expect(answered).deep.equal(pages.map(() => false))
-        await autoRetry(async () => {
-          expect(await Promise.all(pages.map((each) => each.ended()))).deep.equal(
-            pages.map(() => 'ChannelOverflowError'),
-          )
-        })
         const { held, maxMemory } = await channelMemory()
         expect(held).greaterThan(maxMemory / 2)
         expect(held).lessThanOrEqual(maxMemory)
@@ -396,6 +391,8 @@ function testSmallPending() {
         await autoRetry(async () => {
           expect((await channelMemory()).total).lessThanOrEqual(before)
         })
+        // A lost wire's channels wait `reconnectTimeout` (60 s) for their page.
+        expect(await Promise.all(pages.map((each) => each.ended()))).deep.equal(pages.map(() => undefined))
       })
 
     test('channel: a page that stops reading its event stream and catches up: the server lets go of the PONGs its event stream held for it', async () => {
