@@ -441,13 +441,13 @@ See also:
 
 If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts, as long as the client is back within `reconnectTimeout`:
 
-- Accepted reliable messages sent while offline are buffered and delivered in order on reconnect.
-- Retained reliable messages lost in the disconnect are resent after reconnect.
+- Accepted messages (without `lossy: true`) sent while offline are buffered and delivered in order on reconnect.
+- Retained messages (without `lossy: true`) lost in the disconnect are resent after reconnect.
 - `onOpen()` fires only on initial open, `onClose()` only on permanent close.
 
 > Reconnection is automatic — you don't need to handle it in your application code.
 
-> The server keeps accepted reliable messages within its <Link href="/channel-config">memory budget</Link>.
+> The server keeps accepted messages within its <Link href="/channel-config">memory budget</Link>.
 
 
 ## See also

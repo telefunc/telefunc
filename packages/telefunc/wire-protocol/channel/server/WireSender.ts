@@ -26,7 +26,7 @@ type WireSenderOptions = {
   /** The channels attaching to the wire in this turn, which its backlog counts too. */
   attaching: ReadonlySet<ServerChannel>
   /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
-   *  owner ends the wire's session. */
+   *  owner drops the wire. */
   onPastBacklog: () => void
 }
 
@@ -234,7 +234,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   }
 
   /** Counts `frame` against what the wire may hold, whether it is handed now or held for a RECONCILED; false once the
-   *  ledger refused the wire its backlog, and the owner is told, after the turn, to end the wire's session. */
+   *  ledger refused the wire its backlog, and the owner is told, after the turn, to drop the wire. */
   private admit(frame: Uint8Array<ArrayBuffer>): boolean {
     if (this.state !== 'open') return false
     if (frame.byteLength > this.largestSent) this.largestSent = frame.byteLength

@@ -52,7 +52,7 @@ import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
 import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
-import { AwaitedChannels, RegistrationWaits, type AwaitedChannel, type RecvBacklog } from './AwaitedChannels.js'
+import { AwaitedChannels, RecvBacklog, RegistrationWaits, type AwaitedChannel } from './AwaitedChannels.js'
 import type { ServerChannel } from './ServerChannel.js'
 
 /** Opaque handle supplied by the transport. */
@@ -273,7 +273,7 @@ class ChannelMux implements UpgradeStagesOwner {
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
 
   onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, request?: Request): void {
-    const recvBacklog = { bytes: 0, frames: 0 }
+    const recvBacklog = new RecvBacklog()
     const attaching = new Set<ServerChannel>()
     const entry: WireEntry = {
       wire,
@@ -295,7 +295,7 @@ class ChannelMux implements UpgradeStagesOwner {
         pingInterval: this.options.pingInterval,
         heldChannels: () => entry.holds?.channels,
         attaching,
-        onPastBacklog: () => this.endFault(wire, { scope: 'session', cause: 'sendBudget' }),
+        onPastBacklog: () => this.endFault(wire, { scope: 'loss' }),
       }),
       request,
       holds: null,
@@ -449,22 +449,16 @@ class ChannelMux implements UpgradeStagesOwner {
   ): Promise<ReconcileOutcome | null> {
     const { state } = entry
     const byteLength = rawFrame.byteLength
-    const over = this.overBudget(entry, rawFrame)
-    if (over !== null) {
-      this.endFault(
-        entry.wire,
-        over === 'frame'
-          ? { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
-          : { scope: 'session', cause: 'receiveBudget' },
-      )
+    const fault = this.overBudget(entry, rawFrame)
+    if (fault !== null) {
+      this.endFault(entry.wire, fault)
       return Promise.resolve(null)
     }
     const tag = readTag(rawFrame)
     if (arrival === 'read' && countsFrontier(rawFrame)) entry.sender.ingress.counted(entry.sender.units(byteLength))
     if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame)
     const now = performance.now()
-    state.recvBacklog.bytes += byteLength
-    state.recvBacklog.frames++
+    state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
@@ -505,7 +499,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const heldBefore = fragments.held
     const assembled = fragments.add(piece, piece.piece)
     // The part of a frame it holds counts in the recv backlog, as the whole frame will.
-    state.recvBacklog.bytes += fragments.held - heldBefore
+    state.recvBacklog.add(undefined, fragments.held - heldBefore, 0)
     if (assembled === null) return Promise.resolve(null)
     // A page routes no frame: the server's own PUBLISH_TOs go one way.
     assertProtocol(assembled.head === null, 'routed PIECE from a page')
@@ -526,19 +520,46 @@ class ChannelMux implements UpgradeStagesOwner {
     if (now - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
   }
 
-  /** Checks message and receive-backlog limits before accepting the frame. */
-  private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): 'frame' | 'backlog' | null {
+  /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
+   *  channel's window ends, else the session. */
+  private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
     const tag = readTag(rawFrame)
     const maxFrameBytes = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : WIRE_MAX_RAW_FRAME_BYTES
     const byteLength = rawFrame.byteLength
-    if (byteLength > maxFrameBytes) return 'frame'
+    if (byteLength > maxFrameBytes) {
+      return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
+    }
     const { state } = entry
     const backlogBytes = state.recvBacklog.bytes + byteLength
     const backlogFrames = state.recvBacklog.frames
     if (backlogBytes <= WIRE_RECV_BACKLOG_BASE_BYTES && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES) return null
     const channels = entry.holds?.channels.size ?? 0
-    if (backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES) return 'backlog'
-    return backlogFrames >= WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX ? 'backlog' : null
+    const bytesOver = backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES
+    if (!bytesOver && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX) return null
+    const ix = this.floodingChannel(entry, channelOf(rawFrame), bytesOver ? byteLength : 1, bytesOver)
+    if (ix === undefined) return { scope: 'session', cause: 'receiveBudget' }
+    return { scope: 'channel', ix, cause: 'overflow', wire: 'loss' }
+  }
+
+  /** The channel of the wire's session, held or awaited, with the most unhandled past one channel's window, in bytes
+   *  where `bytesOver`, else in frames, counting `incoming`'s `more`; undefined where no channel is past it. */
+  private floodingChannel(
+    entry: WireEntry,
+    incoming: number | undefined,
+    more: number,
+    bytesOver: boolean,
+  ): number | undefined {
+    const { state, holds } = entry
+    let most = bytesOver ? CREDIT_WINDOW_MAX_BYTES : CREDIT_MSG_WINDOW_MAX
+    let flooding: number | undefined
+    for (const [ix, backlog] of state.recvBacklog.byIx) {
+      const held = (bytesOver ? backlog.bytes : backlog.frames) + (ix === incoming ? more : 0)
+      if (held > most && (holds?.channels.has(ix) || state.awaited.get(ix) !== undefined)) {
+        most = held
+        flooding = ix
+      }
+    }
+    return flooding
   }
 
   private async runInboundTurn(
@@ -569,8 +590,7 @@ class ChannelMux implements UpgradeStagesOwner {
       }
       return null
     } finally {
-      entry.state.recvBacklog.bytes -= byteLength
-      entry.state.recvBacklog.frames--
+      entry.state.recvBacklog.add(channelOf(rawFrame), -byteLength, -1)
     }
   }
 

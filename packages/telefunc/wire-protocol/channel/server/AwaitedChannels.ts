@@ -1,5 +1,5 @@
-export { AwaitedChannels, RegistrationWaits }
-export type { AwaitedChannel, RecvBacklog }
+export { AwaitedChannels, RecvBacklog, RegistrationWaits }
+export type { AwaitedChannel }
 
 import { encode, type ChannelFrame } from '../../wire/frame.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
@@ -7,8 +7,28 @@ import type { RefusalCause } from '../endCause.js'
 import type { WireEntry } from './ChannelMux.js'
 import { assert } from '../../../utils/assert.js'
 
-/** Bytes and frames a wire has received and has yet to handle. */
-type RecvBacklog = { bytes: number; frames: number }
+/** Bytes and frames a wire has received and has yet to handle, in all and of each channel, by its index. */
+class RecvBacklog {
+  bytes = 0
+  frames = 0
+  readonly byIx = new Map<number, { bytes: number; frames: number }>()
+
+  /** Counts `bytes` and `frames` more of channel `ix`, or of none; negative ones are handled. A channel is kept while
+   *  it has frames unhandled. */
+  add(ix: number | undefined, bytes: number, frames: number): void {
+    this.bytes += bytes
+    this.frames += frames
+    if (ix === undefined) return
+    const channel = this.byIx.get(ix)
+    if (channel === undefined) {
+      if (frames !== 0) this.byIx.set(ix, { bytes, frames })
+      return
+    }
+    channel.bytes += bytes
+    channel.frames += frames
+    if (channel.frames === 0) this.byIx.delete(ix)
+  }
+}
 
 type HeldFrame = { frame: ChannelFrame; bytes: number }
 
@@ -85,8 +105,7 @@ class AwaitedChannels {
       assert(status.tag === 'waiting' && status.result.tag === 'pending')
       status.result.frames.push({ frame, bytes })
     }
-    this.backlog.bytes += bytes
-    this.backlog.frames++
+    this.backlog.add(awaited.open.ix, bytes, 1)
   }
 
   /** Drops the frames and keeps the refusal for registration, even if the wire closes. */
@@ -106,7 +125,7 @@ class AwaitedChannels {
     return this.drainHeld(awaited)
   }
 
-  private drainHeld({ status }: AwaitedChannel): HeldFrame[] {
+  private drainHeld({ status, open }: AwaitedChannel): HeldFrame[] {
     let frames: HeldFrame[]
     if (status.tag === 'attached') {
       frames = status.frames
@@ -117,8 +136,9 @@ class AwaitedChannels {
     } else {
       return NOTHING_HELD
     }
-    for (const { bytes } of frames) this.backlog.bytes -= bytes
-    this.backlog.frames -= frames.length
+    let bytes = 0
+    for (const frame of frames) bytes += frame.bytes
+    this.backlog.add(open.ix, -bytes, -frames.length)
     return frames
   }
 

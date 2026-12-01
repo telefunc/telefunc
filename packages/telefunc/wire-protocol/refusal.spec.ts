@@ -11,13 +11,14 @@ import { REFUSAL_MEDIA_TYPE, frameRefusal, refusalContentType, wireEnd } from '.
 /** Every end the server writes: a frame's cause naming its channel, the least and the greatest index a RECONCILE may
  *  give (wire/payloads.ts, a u16), and a session's cause naming none. */
 const rows: [RefusalCause, number | undefined][] = [
+  ['overflow', 0],
+  ['overflow', 0xffff],
   ['frameOverLimit', 0],
   ['frameOverLimit', 0xffff],
   ['frameRefused', 0],
   ['frameRefused', 0xffff],
   ['unreadable', undefined],
   ['receiveBudget', undefined],
-  ['sendBudget', undefined],
 ]
 
 test.each(rows)(
