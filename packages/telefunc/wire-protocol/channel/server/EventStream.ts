@@ -145,9 +145,9 @@ class EventStream implements BufferedWireQueue {
   /** What waits goes no more: past a wire only lost, the page's reconnect gets it from its channels' replay, and it could
    *  wait here for as long as the socket stays open taking nothing. An end the server decided goes as the `last` event,
    *  after the event under way, which nothing passes once it started: what waits ended with the wire, but for the
-   *  channels' ends decided before it (`ERROR`), which go ahead of it in the order they were decided, so the page reads
-   *  each channel's end as its server channel settled with it. What the stream then holds goes `letGoAfter` ms later,
-   *  unless its page left before: a page that lives took it by then. */
+   *  channels' ends decided before it (`ERROR`), which go ahead of it, so the page reads each channel's end as its
+   *  server channel settled with it. What the stream then holds goes `letGoAfter` ms later, unless its page left
+   *  before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
     const waiting = this.sender.waiting.clear()
     if (last !== null) {

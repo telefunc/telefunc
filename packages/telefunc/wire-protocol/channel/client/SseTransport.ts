@@ -202,9 +202,20 @@ class SseTransport implements UpgradeSource {
       return 'not-emitted'
     }
     this.flushScheduler.cancel()
-    const queued = this.takeOutbox().concat(this.carried.splice(0)).map(frameOf)
+    const queued = this.takeOutbox().map(frameOf)
+    const carried = this.carried.splice(0)
     this.dropHeld()
-    queued.push(buildFrame().frame)
+    const barrier = buildFrame().frame
+    let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength + U32_SIZE + barrier.byteLength
+    for (const frame of queued) body += U32_SIZE + frame.byteLength
+    // A grant that rides goes where the POST has room: each channel's attach on the next wire sends its limits again.
+    for (const { frame } of carried) {
+      const size = U32_SIZE + frame.byteLength
+      if (body + size > this.owner.ssePostLimit) continue
+      queued.push(frame)
+      body += size
+    }
+    queued.push(barrier)
     // The barrier may reach the server even if the POST fails, so it must never be replayed.
     await settledOrAborted(this.sendStandalonePost(queued), signal)
     return 'emitted'
@@ -661,11 +672,12 @@ class SseTransport implements UpgradeSource {
     this.outboxBytes += bytesOf(carried)
     for (const entry of this.outbox.concat(carried)) {
       const size = U32_SIZE + entry.frame.byteLength
-      const fits = taken.length === 0 || body + size <= this.owner.ssePostLimit
+      const count = taken.length + asks.length
+      const fits = count === 0 || body + size <= this.owner.ssePostLimit
       if (isSequenced(entry) && !dataEnded) {
         const ix = readU16(entry.frame, 1)
         const of = this.owner.isStalled(ix) ? ix : 'others'
-        dataEnded = !fits || (taken.length > 0 && body >= this.postBytes) || (carries ?? of) !== of
+        dataEnded = !fits || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
         carries ??= of
       }
       if (!fits || (dataEnded && isSequenced(entry))) {
