@@ -923,14 +923,14 @@ function testUploadAfterNetworkLoss() {
     const browser = page.context().browser()
     if (browser === null) throw new Error('no browser')
     const context = await browser.newContext({ ignoreHTTPSErrors: true })
-    // The network goes as the page's first upload goes out, and comes back half a second later, as a phone leaving
-    // Wi-Fi: the upload fails to fetch, and so does what the page sends meanwhile, which loses it the wire.
+    // The network goes as the page's first upload goes out, and comes back a second later, as a phone leaving Wi-Fi:
+    // the upload fails to fetch, and so does the page's first PING, half a ping interval later, which loses it the wire.
     let networkLost = false
     await context.exposeBinding('beforeUpload', async () => {
       if (networkLost) return
       networkLost = true
       await context.setOffline(true)
-      setTimeout(() => void context.setOffline(false), 500)
+      setTimeout(() => void context.setOffline(false), 1_000)
     })
     try {
       const own = await context.newPage()
