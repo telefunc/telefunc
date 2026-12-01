@@ -7,18 +7,22 @@ Live queries for [TanStack Query](https://tanstack.com/query) — invalidate a q
 
 <PoweredByTelefuncStream pkg="tanstack-query" />
 
-For example, a to-do list shared by all users:
+For example, a to-do list per user, kept in sync across all the user's tabs and devices:
 
 ```ts
 // components/TodoList.telefunc.ts
 // Environment: server
 
+import { getContext } from 'telefunc'
+
 export async function onLoad() {
-  return await Todo.findMany()
+  const { user } = getContext()
+  return await Todo.findMany({ authorId: user.id })
 }
 
 export async function onNewTodo(text: string) {
-  await Todo.create({ text })
+  const { user } = getContext()
+  await Todo.create({ text, authorId: user.id })
 }
 ```
 
@@ -29,17 +33,17 @@ export async function onNewTodo(text: string) {
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-function TodoList() {
+function TodoList({ userId }: { userId: string }) {
   const { data: todos } = useQuery({
     // The global: prefix makes the query live across all connected clients
-    queryKey: ['global:todos'],
+    queryKey: ['global:todos', `user:${userId}`],
     queryFn: () => onLoad(),
   })
 
   const newTodo = useMutation({
     mutationFn: (text: string) => onNewTodo(text),
-    // After onNewTodo() succeeds, every client showing the list refetches it
-    meta: { invalidates: [['global:todos']] },
+    // After onNewTodo() succeeds, every client showing this user's list refetches it
+    meta: { invalidates: [['global:todos', `user:${userId}`]] },
   })
 
   return (
@@ -53,7 +57,9 @@ function TodoList() {
 }
 ```
 
-When a user adds a to-do, the list updates for every user viewing it: there's no polling and no WebSocket code to write.
+When a user adds a to-do, the list updates in all of that user's tabs and devices, while other users' lists don't refetch. There's no polling and no WebSocket code to write.
+
+> The query key only decides which clients refetch. Which to-dos are returned is decided on the server: `onLoad()` reads the logged-in user with <Link href="/getContext">`getContext()`</Link>.
 
 > Without the `global:` prefix, a key behaves as usual: only the current tab refetches. See <Link href="#local-vs-global-keys" />.
 
@@ -65,9 +71,10 @@ Changes that don't come from a mutation, such as a cron job, can be pushed from 
 
 import { invalidate } from '@telefunc/tanstack-query/server'
 
-// Every night: delete completed to-dos
+// Every night: delete completed to-dos of all users
 cron.schedule('0 0 * * *', async () => {
   await Todo.deleteMany({ completed: true })
+  // Invalidation is prefix-based: this refetches the to-do list of every user
   invalidate(['global:todos'])
 })
 ```
