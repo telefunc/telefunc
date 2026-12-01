@@ -13,7 +13,7 @@ import {
 import { countsFrontier } from '../../flowControl/PathEstimate.js'
 import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
-import { assertProtocol } from '../../wire/protocolViolation.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import { SocketSender } from '../../wire/SocketSender.js'
 import { TAG, isPublishBody } from '../../wire/tags.js'
 import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
@@ -84,7 +84,13 @@ class PageSocket {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      // A malformed frame of the server's closes the wire, and is also reported as uncaught.
+      if (err instanceof ProtocolViolationError) {
+        queueMicrotask(() => {
+          throw err
+        })
+      }
       return false
     }
     for (const { frame, bytes } of read) take(frame, bytes)

@@ -13,9 +13,7 @@ import { ChannelClosedError, ChannelOverflowError } from './channelErrors.js'
 type EndCause = {
   readonly code: number
   readonly error: (reconnectTimeoutMs: number) => Error
-  readonly reason?: string
-  readonly scope?: RefusalScope
-}
+} & ({ readonly reason: string; readonly scope: RefusalScope } | { readonly reason?: never; readonly scope?: never })
 
 /** Every cause a channel can end for that crosses from one end to the other, by name. Each code is one cause on both
  *  ends, so a page and a server agree on a channel's error from the code alone. */
@@ -98,23 +96,13 @@ type FrameRefusalCause = 'frameOverLimit' | 'frameRefused' | 'overflow'
 type SessionCause = 'unreadable' | 'receiveBudget'
 /** The causes a `frames` refusal names. */
 type RefusalCause = FrameRefusalCause | SessionCause
-type RefusalEndCause = (typeof END_CAUSE)[RefusalCause]
+type RefusalEndCause = Extract<EndCause, { scope: RefusalScope }>
 /** What a `frames` refusal's cause ends: the channel it names, or the page's session, naming none. */
 type RefusalScope = 'channel' | 'session'
 
 const causeOfCode: ReadonlyMap<number, EndCause> = new Map(Object.values(END_CAUSE).map((cause) => [cause.code, cause]))
 // Two causes on one code would end a channel with one cause's error on one end and the other's on the other.
 assert(causeOfCode.size === Object.keys(END_CAUSE).length)
-
-const refusalCauseOfCode: ReadonlyMap<number, RefusalEndCause> = new Map(
-  [
-    END_CAUSE.overflow,
-    END_CAUSE.frameOverLimit,
-    END_CAUSE.frameRefused,
-    END_CAUSE.unreadable,
-    END_CAUSE.receiveBudget,
-  ].map((cause) => [cause.code, cause]),
-)
 
 /** The cause `code` names; undefined for one this copy of Telefunc doesn't know. */
 function endCauseOf(code: number): EndCause | undefined {
@@ -123,7 +111,8 @@ function endCauseOf(code: number): EndCause | undefined {
 
 /** The cause of a `frames` refusal `code` names, with its scope; undefined for a code no refusal names. */
 function refusalCauseOf(code: number): RefusalEndCause | undefined {
-  return refusalCauseOfCode.get(code)
+  const cause = causeOfCode.get(code)
+  return cause && cause.scope !== undefined ? cause : undefined
 }
 
 /** A frame the server can't take for `reason`, the sentence its refusal carries. */

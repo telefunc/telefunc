@@ -545,7 +545,7 @@ class SseTransport implements UpgradeSource {
         if (!raw) break
         const ended = this.dispatchEvent(raw, events, abortController, onOpenAck)
         if (ended === null) continue
-        end = ended.end
+        end = ended
         break
       }
     } catch (err) {
@@ -575,7 +575,7 @@ class SseTransport implements UpgradeSource {
     events: EventsRead,
     abortController: AbortController,
     onOpenAck: () => void,
-  ): { end: TransportEnd | undefined } | null {
+  ): TransportEnd | null {
     if (countsFrontier(raw)) events.link.ingress.counted(eventBytes(raw.byteLength))
     if (isOneFrame(raw)) return this.dispatchEventFrame(raw, events, abortController, onOpenAck)
     for (const bytes of messageFrames(raw)) {
@@ -590,7 +590,7 @@ class SseTransport implements UpgradeSource {
     { link, pair, fragments }: EventsRead,
     abortController: AbortController,
     onOpenAck: () => void,
-  ): { end: TransportEnd | undefined } | null {
+  ): TransportEnd | null {
     let frame: DecodedFrame = decode(bytes)
     let routed: { index: number; seq: number } | null = null
     if (frame.tag === TAG.PIECE) {
@@ -599,12 +599,12 @@ class SseTransport implements UpgradeSource {
       bytes = assembled.frame
       routed = assembled.head
       frame = decode(bytes)
-      assert(routed !== null || !isPublishBody(frame.tag))
+      assertProtocol(routed !== null || !isPublishBody(frame.tag), 'publish body in pieces with no route')
     }
     if (frame.tag === TAG.END) {
       const end = endOfWire(frame.refusal)
       assertProtocol(end !== undefined, 'END with a refusal its server never writes')
-      return { end }
+      return end
     }
     if (frame.tag === TAG.RECEIPT) {
       link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)

@@ -520,12 +520,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     })
   }
 
-  /** Sends any reserved data before the channel's final frame. */
-  private sendWaitingNow(): void {
-    const admission = this.sendAdmission
-    if (admission.tag === 'waiting-for-memory') admission.wait.goNow()
-  }
-
   /** A send that would hold `bytes` wasn't admitted. */
   private refuseSend(bytes: number, othersWait = this.sendAdmission.tag !== 'available'): ChannelOverflowError {
     if (!this.refusalWarned) {
@@ -605,10 +599,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lifecycle.endWith(createAbortError(reason.value, message), () => {
       // Owed before its close callbacks run: what it drops is gone by then, so they find its memory free.
       this.onAbortOwed()
-      // An abort drops the lossy send behind the reserved data.
+      // An abort drops the lossy send behind the reserved data, which the page reads before the end.
       const admission = this.sendAdmission
-      if (admission.tag === 'waiting-for-memory') admission.wait.takeBehind()
-      this.sendWaitingNow()
+      if (admission.tag === 'waiting-for-memory') {
+        admission.wait.takeBehind()
+        admission.wait.goNow()
+      }
       this.sendEnd((peer) => peer.sendSequenced(encode.abort, reason.serialized))
     })
   }
@@ -622,7 +618,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal */
   _sendEnding(frame: EndingFrame): void {
     // The page reads what was sent, then the end.
-    this.sendWaitingNow()
+    const admission = this.sendAdmission
+    if (admission.tag === 'waiting-for-memory') admission.wait.goNow()
     switch (frame.kind) {
       case 'close':
         return this.sendEnd((peer) => peer.sendCloseRequest(frame.timeoutMs))
