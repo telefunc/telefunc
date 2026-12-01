@@ -287,9 +287,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** The attempt under way sent a request body of `bytes`: it is cut no sooner than that body and its answer take at the
    *  floor, as its RECONCILE's deadline counts them, within the room the next attempt needs, as every cut is. */
-  private allowForBody(bytes: number): void {
-    const underWay = this.underWay
-    assert(underWay !== null)
+  private allowForBody(underWay: Attempt, bytes: number): void {
     if (underWay.cutAt === null) return
     // `fetch` shows no upload's progress: behind a proxy that holds the body, a silent server looks the same till then.
     const cutAt = Math.min(underWay.startedAt + (2 * bytes) / RECONCILE_FLOOR_BYTES_PER_MS, underWay.latestCut)
@@ -297,16 +295,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.stopCut()
     underWay.cutAt = cutAt
     underWay.cutTimer = setTimeout(() => this.cutAttempt(underWay), cutAt - performance.now())
-  }
-
-  /** The server answered the attempt under way; from here its RECONCILE's deadline bounds it. */
-  private attemptAnswered(): void {
-    const underWay = this.underWay
-    assert(underWay !== null)
-    underWay.cutAt = null
-    this.stopCut()
-    this.allowance = attemptAllowance(performance.now() - underWay.startedAt)
-    this.exchange.restartReconcileDeadline()
   }
 
   private stopCut(): void {
@@ -322,11 +310,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.stopCut()
     this.underWay = null
     return underWay
-  }
-
-  private enterClosed(): void {
-    this.state = { tag: 'closed' }
-    this.upgrade.forget()
   }
 
   get reconnecting(): boolean {
@@ -412,10 +395,16 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.startTtlIfIdle()
   }
 
+  /** The server answered: the attempt under way, where one is, is cut no more, and its RECONCILE's deadline bounds it. */
   onTransportAnswered(transport: ClientChannelTransport): void {
     if (transport !== this.transport) return
-    if (this.underWay === null) this.exchange.restartReconcileDeadline()
-    else this.attemptAnswered()
+    const underWay = this.underWay
+    if (underWay !== null) {
+      underWay.cutAt = null
+      this.stopCut()
+      this.allowance = attemptAllowance(performance.now() - underWay.startedAt)
+    }
+    this.exchange.restartReconcileDeadline()
   }
 
   onTransportOpen(transport: ClientChannelTransport, startedAt: number): void {
@@ -531,8 +520,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   onTransportReconcileSent(transport: ClientChannelTransport, bytes: number): void {
     if (this.closed || transport !== this.transport) return
-    if (this.underWay === null) return this.exchange.reconcileCarried(bytes)
-    this.allowForBody(bytes)
+    const underWay = this.underWay
+    if (underWay === null) return this.exchange.reconcileCarried(bytes)
+    this.allowForBody(underWay, bytes)
     this.liveness.beatFromReconcile(transport, this.exchange.sessionId)
   }
 
@@ -1037,12 +1027,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.closed) return
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
-    // Tear down any in-flight phase before transitioning to `closed`.
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
     this.upgrade.abandon()
-    this.enterClosed()
+    this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
     this.transport.dispose()

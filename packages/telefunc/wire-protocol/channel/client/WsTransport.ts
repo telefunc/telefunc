@@ -28,6 +28,8 @@ import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
+/** The frames a message completes, each with its bytes. */
+type ReadFrames = { frame: ReceivedFrame; bytes: number }[]
 
 /** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
  *  read and grants, and the frames that come in pieces. */
@@ -61,20 +63,20 @@ class PageSocket {
   read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame, bytes: number) => void): boolean {
     const { ingress } = this.link
     ingress.arrived(at)
-    const read: { frame: ReceivedFrame; bytes: number }[] = []
+    const read: ReadFrames = []
     try {
       const body = this.bodyPiece
       this.bodyPiece = null
       if (body !== null) {
         ingress.counted(raw.byteLength)
-        this.addPiece(body, raw, read)
+        this.addPiece(body, raw, at, read)
       } else {
         const frames = isOneFrame(raw) ? [raw] : Array.from(messageFrames(raw))
         for (const [i, each] of frames.entries()) {
           if (countsFrontier(each)) ingress.counted(each.byteLength)
           const frame = decode(each)
-          if (frame.tag !== TAG.PIECE) this.readWhole(frame, each.byteLength, at, read)
-          else if (frame.piece.byteLength > 0) this.addPiece(frame, frame.piece, read)
+          if (frame.tag !== TAG.PIECE) this.readFrame(frame, each.byteLength, at, read)
+          else if (frame.piece.byteLength > 0) this.addPiece(frame, frame.piece, at, read)
           else {
             // A descriptor: the body's own bytes are the next message.
             assertProtocol(i === frames.length - 1 && frame.kind === PIECE_KIND.ROUTED, 'PIECE with no bytes')
@@ -89,16 +91,22 @@ class PageSocket {
     return true
   }
 
-  private addPiece(piece: PieceFrame, bytes: Uint8Array, read: { frame: ReceivedFrame; bytes: number }[]): void {
+  /** A frame its pieces complete is read as one that came whole. */
+  private addPiece(piece: PieceFrame, bytes: Uint8Array, at: number, read: ReadFrames): void {
     const assembled = this.fragments.add(piece, bytes)
     if (assembled === null) return
     const frame = decode(assembled.frame)
     assertProtocol(assembled.head !== null || !isPublishBody(frame.tag), 'publish body in pieces with no route')
-    const paired = this.pair(frame, assembled.head)
-    if (paired !== null) read.push({ frame: paired, bytes: assembled.frame.byteLength })
+    this.readFrame(frame, assembled.frame.byteLength, at, read, assembled.head)
   }
 
-  private readWhole(frame: DecodedFrame, bytes: number, at: number, read: { frame: ReceivedFrame; bytes: number }[]) {
+  private readFrame(
+    frame: DecodedFrame,
+    bytes: number,
+    at: number,
+    read: ReadFrames,
+    head: { index: number; seq: number } | null = null,
+  ) {
     if (frame.tag === TAG.RECEIPT) {
       this.sender.receipt(frame, at)
       if (frame.rows.length === 0) return
@@ -106,7 +114,7 @@ class PageSocket {
       this.link.ingress.marked(frame.mark, frame.demand !== null)
       if (frame.demand === null) return
     }
-    const paired = this.pair(frame)
+    const paired = this.pair(frame, head)
     if (paired !== null) read.push({ frame: paired, bytes })
   }
 

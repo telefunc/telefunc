@@ -667,12 +667,10 @@ class SseTransport implements UpgradeSource {
 
   /** Takes what the next POST carries from the outbox, in its order, in bytes as its body goes on the wire (its
    *  metadata, and four bytes of length before each frame): data from the head while the body comes to less than
-   *  `postBytes`, which one frame may pass, and every control frame wherever it waits, as a WebSocket sends one ahead of
-   *  the data waiting, so that none waits a POST behind data, unless data ahead of it fills the POST to the
-   *  connection's `ssePostLimit`; never past that limit, except a first entry larger alone, which goes alone. A replay
-   *  that refills the outbox goes so too. The data of a channel the server hasn't confirmed since a loss goes in POSTs
-   *  of its own, so that a refusal or a cut of it takes no other channel's data with it. The frames that ride go after
-   *  the rest, where the limit allows; one that doesn't fit rides the next POST. */
+   *  `postBytes`, which one frame may pass, and every control frame wherever it waits, so that none waits a POST behind
+   *  data, within the connection's `ssePostLimit`, which only a first entry larger alone passes. The data of a channel
+   *  the server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
+   *  channel's data with it. Riders go in one run ahead of the demands; one past the limit rides the next. */
   private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
     const taken: OutboxEntry[] = []
     const left: OutboxEntry[] = []
@@ -685,13 +683,14 @@ class SseTransport implements UpgradeSource {
       const size = U32_SIZE + entry.frame.byteLength
       const count = taken.length + asks.length
       const fit = fits(size)
-      if (isSequenced(entry) && !dataEnded) {
+      const sequenced = isSequenced(entry)
+      if (sequenced && !dataEnded) {
         const ix = readU16(entry.frame, 1)
         const of = this.owner.isStalled(ix) ? ix : 'others'
         dataEnded = !fit || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
         carries ??= of
       }
-      if (!fit || (dataEnded && isSequenced(entry))) {
+      if (!fit || (dataEnded && sequenced)) {
         left.push(entry)
         continue
       }
@@ -815,9 +814,13 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Puts the frames that rode `post` back to ride the next one, and returns the rest of what it carried. */
-  private parkRiders(post: BatchPost): OutboxEntry[] {
-    this.carried = post.rode.concat(this.carried)
-    return post.queued.filter((entry) => !post.rode.includes(entry))
+  private parkRiders({ queued, rode }: BatchPost): OutboxEntry[] {
+    const [first] = rode
+    if (first === undefined) return queued
+    this.carried = rode.concat(this.carried)
+    const start = queued.indexOf(first)
+    assert(start !== -1)
+    return queued.slice(0, start).concat(queued.slice(start + rode.length))
   }
 
   /** Whether `queued` carries sequenced data, all of channels whose data the server hasn't confirmed since a loss. */

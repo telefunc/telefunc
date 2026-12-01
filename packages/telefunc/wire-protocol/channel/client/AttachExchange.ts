@@ -194,16 +194,18 @@ class AttachExchange {
   }
 
   stageReconcileBatch(): ReconcileBatch {
-    const reconcileFrame = this.stageReconcile()
-    return { reconcileFrame, movedBufferedFrames: this.drainBufferedFramesForReconcile() }
+    const inFlight = reconcileInFlight()
+    const reconcileFrame = this.stageReconcile(inFlight)
+    return { reconcileFrame, movedBufferedFrames: this.drainBufferedFramesForReconcile(inFlight) }
   }
 
   /** The batch an SSE wire's opening request carries. */
   stageInitialReconcileBatch(): ReconcileBatch {
-    const reconcileFrame = this.stageReconcile()
+    const inFlight = reconcileInFlight()
+    const reconcileFrame = this.stageReconcile(inFlight)
     // After a wire that may have lost frames, the replay goes first: a newer frame ahead gets an older one dropped.
     const replayFirst = this.attached !== null || this.sentBefore()
-    return { reconcileFrame, movedBufferedFrames: replayFirst ? [] : this.drainBufferedFramesForReconcile() }
+    return { reconcileFrame, movedBufferedFrames: replayFirst ? [] : this.drainBufferedFramesForReconcile(inFlight) }
   }
 
   sendReconcileBatch(reconcileBatch: ReconcileBatch): void {
@@ -214,7 +216,8 @@ class AttachExchange {
 
   /** The old wire's last frame; a channel no RECONCILE named yet is left out, to reconcile after the handoff. */
   buildBarrierFrame({ sessionId, upgradeId }: ProbeSession): OutboundFrame {
-    const inFlight = this.enterReconciling(false)
+    const inFlight = reconcileInFlight()
+    this.enterReconciling('none', inFlight)
     // Its entries attach on the WebSocket, the wire after this one.
     const open = this.declareOpenEntries(this.channels.values(), inFlight, true)
     // A new wire's RECONCILE releases what it leaves out.
@@ -357,20 +360,20 @@ class AttachExchange {
 
   // ── The await-RECONCILED window ──
 
-  /** Opens the wait for a new RECONCILE's RECONCILED and arms its deadline, which, where `receipted`, runs till the
-   *  receipt from what the server takes. A follow-up RECONCILE for late registrations opens it again, restarting it.
-   *  Returns what the RECONCILE asks, which it fills as it is built. */
-  private enterReconciling(receipted: boolean): ReconcileInFlight {
+  /** Opens the wait for a new RECONCILE's RECONCILED, which answers `inFlight`, and arms its deadline, which, where its
+   *  receipt is awaited, runs till the receipt from what the server takes. A follow-up RECONCILE for late registrations
+   *  opens it again, restarting it. */
+  private enterReconciling(receipt: 'awaited' | 'none', inFlight: ReconcileInFlight): ReconciledWait {
     if (this.reconciledWait !== null) clearTimeout(this.reconciledWait.timer)
-    const inFlight = reconcileInFlight()
-    this.reconciledWait = {
-      receipt: receipted ? 'awaited' : 'none',
+    const wait: ReconciledWait = {
+      receipt,
       timeoutMs: RECONCILE_TIMEOUT_MS,
       timer: setTimeout(() => this.onReconcileTimeout(), RECONCILE_TIMEOUT_MS),
       carrierOut: false,
       inFlight,
     }
-    return inFlight
+    this.reconciledWait = wait
+    return wait
   }
 
   /** What the RECONCILE out asked, which its RECONCILED answers: the wait keeps its deadline, no longer the ask. */
@@ -457,8 +460,13 @@ class AttachExchange {
 
   // ── The RECONCILE ──
 
-  private buildReconcileFrame(): OutboundFrame {
-    const inFlight = this.enterReconciling(this.owner.transport.type === CHANNEL_TRANSPORT.WS)
+  /** Builds the RECONCILE, which names every channel registered since the last: it covers any pending registration. */
+  private stageReconcile(inFlight: ReconcileInFlight): OutboundFrame {
+    this.cancelRegisterReconcile()
+    const wait = this.enterReconciling(
+      this.owner.transport.type === CHANNEL_TRANSPORT.WS ? 'awaited' : 'none',
+      inFlight,
+    )
     // The wire that has the session holds what the RECONCILEs before named: one there names what changed since.
     const changes = this.attached?.wire === this.owner.wire
     const records = changes ? this.channels.changed() : this.channels.values()
@@ -470,8 +478,7 @@ class AttachExchange {
     else reconcile.attempt = this.nextAttempt()
     const frame = encode.reconcile(reconcile)
     // With no receipt, nothing says how far it crossed: it has the time it and its RECONCILED take at the floor too.
-    const wait = this.reconciledWait
-    if (wait !== null && wait.receipt === 'none') {
+    if (wait.receipt === 'none') {
       wait.timeoutMs = RECONCILE_TIMEOUT_MS + (2 * frame.byteLength) / RECONCILE_FLOOR_BYTES_PER_MS
       this.armReconcileDeadline(wait, wait.timeoutMs)
     }
@@ -507,19 +514,9 @@ class AttachExchange {
     return open
   }
 
-  /** Builds the RECONCILE, which names every channel registered since the last: it covers any pending registration. */
-  private stageReconcile(): OutboundFrame {
-    this.cancelRegisterReconcile()
-    return this.buildReconcileFrame()
-  }
-
-  private drainBufferedFramesForReconcile(): OutboundFrame[] {
+  private drainBufferedFramesForReconcile(inFlight: ReconcileInFlight): OutboundFrame[] {
     if (!this.owner.transport.carriesReconcileInOpen) return []
     // A channel the server awaits is left out: its replay waits for its ATTACH_RESULT.
-    const wait = this.reconciledWait
-    assert(wait !== null)
-    const { inFlight } = wait
-    assert(inFlight)
     return this.sendQueue.drainForReconcile(inFlight.carriedFrom)
   }
 
