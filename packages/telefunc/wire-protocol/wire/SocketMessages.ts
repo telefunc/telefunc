@@ -12,7 +12,7 @@ import {
 import { PathEstimate, countsFrontier } from '../flowControl/PathEstimate.js'
 import { FIN_LANE, WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
 import { encode, lengthBytes, writeMessageFrame, type Receipt } from './frame.js'
-import { PIECE_HEADER_BYTES, pieceRoute } from './fragments.js'
+import { pieceRoute } from './fragments.js'
 import { readTag, readU16, readU32, SEQ_OFFSET } from './header.js'
 import { TAG, isPublishBody, isSequencedTag } from './tags.js'
 import { unrefTimer } from '../../utils/unrefTimer.js'
@@ -206,7 +206,7 @@ class SocketSender implements WireQueue {
   /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket. */
   private roomFor(unit: Uint8Array<ArrayBuffer>): number {
     const room = this.path.room()
-    if (!this.copies(unit)) return room
+    if (!this.copies(unit.byteLength > this.wholeUpTo() && !isPublishBody(unit[0]))) return room
     return Math.min(room, this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY)
   }
 
@@ -215,10 +215,10 @@ class SocketSender implements WireQueue {
     return this.path.room() > 0 ? 'copies' : 'path'
   }
 
-  /** Whether handing `unit` leaves a copy of it with the socket: a piece of a frame not a publish's body does, and on
-   *  some sockets all does. */
-  private copies(unit: Uint8Array<ArrayBuffer>): boolean {
-    return this.copiesOnSend || (unit.byteLength > this.wholeUpTo() && !isPublishBody(unit[0]))
+  /** Whether a message handed to the socket leaves a copy with it: one Telefunc `allocated` for it, a piece or frames
+   *  joined, and on a socket that copies what it is handed, all. */
+  private copies(allocated: boolean): boolean {
+    return this.copiesOnSend || allocated
   }
 
   /** Hands `head` and its `body`, whole. */
@@ -229,7 +229,7 @@ class SocketSender implements WireQueue {
     if (isPublishBody(body[0])) {
       this.flush()
       this.counted(body)
-      return this.socket.send(body)
+      return this.give(body, false)
     }
     this.gather(body, true)
   }
@@ -248,17 +248,11 @@ class SocketSender implements WireQueue {
       body === undefined ? null : { index: readU16(head, 1), seq: readU32(head, SEQ_OFFSET) },
     )
     const slice = unit.subarray(at, at + n)
-    const end = this.path.sent + PIECE_HEADER_BYTES + n
     if (body !== undefined && isPublishBody(body[0])) {
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength))
       this.path.handed(n)
-      this.socket.send(slice)
-      if (this.copiesOnSend) this.owner.copied?.(n, end)
-    } else {
-      const piece = encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength, slice)
-      this.hand(piece)
-      this.owner.copied?.(piece.byteLength, end)
-    }
+      this.give(slice, false)
+    } else this.hand(encode.piece(route.route, route.routeSeq, route.kind, unit.byteLength, slice))
     // Behind the piece's bytes, not in its descriptor's message, which ends where the body's own bytes are next.
     const mark = this.path.markDue(performance.now(), null)
     if (mark !== null) this.gather(mark, false)
@@ -276,7 +270,6 @@ class SocketSender implements WireQueue {
     if (!data) this.gatheredKind = 'atOnce'
     else if (this.gatheredKind === 'none') this.gatheredKind = 'data'
     this.counted(frame)
-    if (this.copiesOnSend) this.owner.copied?.(frame.byteLength, this.path.sent)
     if (this.endQueued) return
     this.endQueued = true
     queueMicrotask(this.endTask)
@@ -337,7 +330,14 @@ class SocketSender implements WireQueue {
     frames.length = 0
     this.gatheredBytes = 0
     this.gatheredKind = 'none'
+    this.give(message, message !== first || readTag(first) === TAG.PIECE)
+  }
+
+  /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room till a receipt says the
+   *  peer read past it. A frame dropped before it is handed was never counted. */
+  private give(message: Uint8Array<ArrayBuffer>, allocated: boolean): void {
     this.socket.send(message)
+    if (this.copies(allocated)) this.owner.copied?.(message.byteLength, this.path.sent)
   }
 
   /** The socket closed: nothing more is handed to it, not even the frames already gathered or carried for it. */
