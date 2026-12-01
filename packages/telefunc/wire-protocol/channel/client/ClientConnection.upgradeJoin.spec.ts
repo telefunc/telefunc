@@ -18,6 +18,7 @@ import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 
 // This spec pins the upgrade's order, not its deadlines: a loaded runner must not reach one between steps.
 vi.mock('../../constants.js', async (importOriginal) => ({
@@ -145,8 +146,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
 
   let releaseUpload = () => {}
   const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
-  let uploadEnd!: (frames: DecodedFrame[]) => void
-  const uploadEnded = new Promise<DecodedFrame[]>((resolve) => (uploadEnd = resolve))
+  const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
 
   const onUpstreamFrame = (frame: DecodedFrame) => {

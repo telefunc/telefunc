@@ -47,8 +47,8 @@ import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
-/** A POST body built ahead from the outbox's first `count` entries, `first` through `last`. */
-type OutboxFold = { blob: Blob; count: number; first: OutboxEntry; last: OutboxEntry }
+/** A POST body built ahead from the outbox's first entries, `entries`. */
+type OutboxFold = { blob: Blob; entries: OutboxEntry[] }
 
 type SseInitialBatchStage = {
   initialFrames: OutboundFrame[]
@@ -76,8 +76,9 @@ type OpenState =
 
 const IDLE: OpenState = { tag: 'idle' }
 
-/** A batch POST: the outbox entries it carried, its body's size, when it started, and whether it carried a RECONCILE. */
-type BatchPost = { queued: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
+/** A batch POST: the entries it carried, those of them that rode, its body's size, when it started, and whether it
+ *  carried a RECONCILE. */
+type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
 
 /** What `SseTransport.foldOutbox` adds to the next POST's body at a time. */
 const SSE_FOLD_BYTES = 1024 * 1024
@@ -328,19 +329,17 @@ class SseTransport implements UpgradeSource {
     if (this.unfolded < SSE_FOLD_BYTES) return
     this.unfolded = 0
     const folded = this.foldHeading(this.outbox)
-    const count = this.outbox.length
-    if (count <= (folded?.count ?? 0)) return
-    const first = this.outbox[0]
-    const last = this.outbox[count - 1]
-    assert(first && last)
-    const rest = this.outbox.slice(folded?.count ?? 0, count).map((entry) => entry.frame)
-    this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), count, first, last }
+    const done = folded?.entries.length ?? 0
+    if (this.outbox.length <= done) return
+    const rest = this.outbox.slice(done).map(frameOf)
+    this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), entries: this.outbox.slice() }
   }
 
-  /** The fold, if it still heads `entries`. */
+  /** The fold, if its entries head `entries`, in its order: the selector may skip or move any of them. */
   private foldHeading(entries: OutboxEntry[]): OutboxFold | null {
     const folded = this.folded
-    return folded !== null && entries[0] === folded.first && entries[folded.count - 1] === folded.last ? folded : null
+    if (folded === null || folded.entries.length > entries.length) return null
+    return folded.entries.every((entry, i) => entries[i] === entry) ? folded : null
   }
 
   private async openStream(): Promise<void> {
@@ -659,29 +658,27 @@ class SseTransport implements UpgradeSource {
    *  the data waiting, so that none waits a POST behind data; never past the connection's `ssePostLimit`, except a
    *  first entry larger alone, which goes alone. A replay that refills the outbox goes so too. The data of a channel the
    *  server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
-   *  channel's data with it. */
-  private takeOutboxHead(): OutboxEntry[] {
+   *  channel's data with it. The frames that ride go after the rest, where the limit allows; one that doesn't fit
+   *  rides the next POST. */
+  private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
     const taken: OutboxEntry[] = []
     const left: OutboxEntry[] = []
     const asks: OutboxEntry[] = []
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
     let carries: number | 'others' | null = null
     let dataEnded = false
-    // The frames that ride go last, where the limit allows; one that doesn't fit waits in the outbox.
-    const carried = this.carried
-    this.carried = []
-    this.outboxBytes += bytesOf(carried)
-    for (const entry of this.outbox.concat(carried)) {
+    const fits = (size: number) => taken.length + asks.length === 0 || body + size <= this.owner.ssePostLimit
+    for (const entry of this.outbox) {
       const size = U32_SIZE + entry.frame.byteLength
       const count = taken.length + asks.length
-      const fits = count === 0 || body + size <= this.owner.ssePostLimit
+      const fit = fits(size)
       if (isSequenced(entry) && !dataEnded) {
         const ix = readU16(entry.frame, 1)
         const of = this.owner.isStalled(ix) ? ix : 'others'
-        dataEnded = !fits || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
+        dataEnded = !fit || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
         carries ??= of
       }
-      if (!fits || (dataEnded && isSequenced(entry))) {
+      if (!fit || (dataEnded && isSequenced(entry))) {
         left.push(entry)
         continue
       }
@@ -690,10 +687,21 @@ class SseTransport implements UpgradeSource {
       else taken.push(entry)
       body += size
     }
-    taken.push(...asks)
+    const rode: OutboxEntry[] = []
+    const waits: OutboxEntry[] = []
+    for (const entry of this.carried) {
+      const size = U32_SIZE + entry.frame.byteLength
+      if (!fits(size)) {
+        waits.push(entry)
+        continue
+      }
+      rode.push(entry)
+      body += size
+    }
+    this.carried = waits
     this.outbox = left
-    this.outboxBytes -= bytesOf(taken)
-    return taken
+    this.outboxBytes = bytesOf(left)
+    return { queued: taken.concat(rode, asks), rode }
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
@@ -713,16 +721,20 @@ class SseTransport implements UpgradeSource {
     const now = performance.now()
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
-    const queued = this.takeOutboxHead()
+    const { queued, rode } = this.takeOutboxHead()
     const head = this.foldHeading(queued)
     this.folded = null
     try {
-      const body = encodeSseRequest({ connId: this.connId }, queued.slice(head?.count ?? 0).map(frameOf), head?.blob)
+      const body = encodeSseRequest(
+        { connId: this.connId },
+        queued.slice(head?.entries.length ?? 0).map(frameOf),
+        head?.blob,
+      )
       batch.bytes = body.size
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
-      this.settlePost(answer, { queued, bytes: body.size, startedAt: now, reconcile })
+      this.settlePost(answer, { queued, rode, bytes: body.size, startedAt: now, reconcile })
     } finally {
       this.batch = null
       if (batch.resumeBarrier) batch.resumeBarrier()
@@ -756,10 +768,12 @@ class SseTransport implements UpgradeSource {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)
       // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, once the
-      // wait the answer asked for is out.
+      // wait the answer asked for is out; the ones that rode ride again.
       if (queued.length > 1) {
-        if (answer.retryAfterMs > 0) this.hold(queued, answer.retryAfterMs)
-        else this.requeue(queued)
+        const rest = queued.filter((entry) => !post.rode.includes(entry))
+        this.carried = post.rode.concat(this.carried)
+        if (answer.retryAfterMs > 0) this.hold(rest, answer.retryAfterMs)
+        else this.requeue(rest)
         return
       }
     }
