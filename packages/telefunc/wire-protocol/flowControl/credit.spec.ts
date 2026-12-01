@@ -17,12 +17,13 @@ async function flushMicrotasks(): Promise<void> {
 
 /** The owner both credits share: the byte limit each grant would carry as its receipt goes, and the demands. */
 type Emit = CreditOwner & { windowCalls: number[]; urgencies: Urgency[]; demands: number[] }
-function makeFlow() {
+function makeFlow(rideMs = 0) {
   const selfTime = new SelfTime()
   const emit: Emit = {
     windowCalls: [],
     urgencies: [],
     demands: [],
+    rideMs: () => rideMs,
     grant(urgency) {
       emit.urgencies.push(urgency)
       emit.windowCalls.push(flow.receive.limits().byteLimit)
@@ -119,27 +120,69 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
 })
 
 describe('ReceiveCredit — demand', () => {
-  // The sender's credit ran out and it read two thirds of the window within the sender's round trip: the window, not
-  // the path, holds the channel back.
-  it('doubles a window read two thirds of within the round trip, and grants it at once', () => {
+  // 1 MiB consumed in the sender's 10 ms round trip: three rounds of it are 3 MiB.
+  it('grows a window to what three rounds consume, and grants it at once', () => {
     const { flow, emit } = makeFlow()
     flow.receive.attach()
     vi.advanceTimersByTime(10)
-    flow.receive.onReceived(Math.ceil((CREDIT_WINDOW_INITIAL_BYTES * 2) / 3))
+    flow.receive.onConsumed(1024 * 1024)
     flow.receive.onDemand(BYTES_AXIS, 10)
-    expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
+    expect(flow.receive.byteWindow).toBe(3 * 1024 * 1024)
     expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
   })
 
-  it('keeps a window the round trip read little of', () => {
+  // 400 messages in a round: the message window would run out first once bytes are granted.
+  it('grows the message window with the byte window where a round consumes past it', () => {
+    const { flow } = makeFlow()
+    flow.receive.attach()
+    vi.advanceTimersByTime(10)
+    for (let i = 0; i < 400; i++) flow.receive.onConsumed(1024)
+    flow.receive.onDemand(BYTES_AXIS, 10)
+    expect(flow.receive.msgWindow).toBe(1_200)
+  })
+
+  it('takes the message window with a byte window that grows to the messages it holds', () => {
+    const { flow } = makeFlow()
+    flow.receive.attach()
+    vi.advanceTimersByTime(5)
+    for (let i = 0; i < 30; i++) flow.receive.onConsumed(64 * 1024)
+    flow.receive.onDemand(BYTES_AXIS, 10)
+    expect(flow.receive.msgWindow).toBe(180)
+  })
+
+  it('keeps a window the round trip read little of, and grants nothing the sender has', () => {
     const { flow, emit } = makeFlow()
     flow.receive.attach()
     emit.windowCalls.length = 0
     vi.advanceTimersByTime(10)
-    flow.receive.onReceived(100)
+    flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
+    flow.receive.onConsumed(100)
     flow.receive.onDemand(BYTES_AXIS, 10)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
     expect(emit.windowCalls).toHaveLength(0)
+  })
+
+  // On batch POSTs a grant nobody waits on rides the next one; a sender that asked gets the next one at once.
+  it('grants that nobody asked for ride; asked ones go at once', () => {
+    const { flow, emit } = makeFlow(2_500)
+    const quarter = CREDIT_WINDOW_INITIAL_BYTES / 4
+    flow.receive.attach()
+    vi.advanceTimersByTime(10_000)
+    flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
+    flow.receive.onConsumed(quarter)
+    expect(emit.urgencies).toEqual(['acknowledgement'])
+    flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
+    expect(emit.urgencies).toEqual(['acknowledgement', 'urgent-flow-control'])
+  })
+
+  it("a demand ahead of the data it was granted stays till a grant past it goes, so the next grant doesn't ride", () => {
+    const { flow, emit } = makeFlow(2_500)
+    flow.receive.attach()
+    vi.advanceTimersByTime(10_000)
+    flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
+    flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
+    flow.receive.onConsumed(CREDIT_WINDOW_INITIAL_BYTES / 4)
+    expect(emit.urgencies).toEqual(['urgent-flow-control', 'urgent-flow-control'])
   })
 
   // Eventually growth stops at the cap so per-channel memory is bounded.

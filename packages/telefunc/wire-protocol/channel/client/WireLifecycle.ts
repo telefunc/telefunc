@@ -84,8 +84,6 @@ interface SseTransportOwner extends TransportOwner {
   /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
    *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
   onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
-  /** The wire's upload fell back to batch POSTs; a channel may have opened before that (see `onTransportOpen`). */
-  onTransportBatched(transport: ClientChannelTransport): void
   /** An SSE wire's RECONCILE went out with the request that opens it, of `bytes`, before the wire opens (see
    *  `beatFromReconcile`), or a later one in a batch POST of `bytes`. */
   onTransportReconcileSent(transport: ClientChannelTransport, bytes: number): void
@@ -431,12 +429,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.maybeUpgrade()
   }
 
-  onTransportBatched(transport: ClientChannelTransport): void {
-    if (transport !== this.transport) return
-    // Open channels only, as the join's undo does: one still opening gets the batched window as it opens on this wire.
-    for (const { channel, state } of this.channels.values()) if (state.tag === 'open') channel._attach.onBatched()
-  }
-
   onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void {
     // An abandoned wire can still deliver data. Its reconciliation responses are stale.
     this.readAt = performance.now()
@@ -743,9 +735,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.transport.closeAbandonedTransport()
     for (const frame of outcome.frames) this.transport.sendFrame(frame)
     this.exchange.batchHanded()
-    for (const channel of outcome.channelsToOpen) {
-      channel._onTransportOpen(this.transport.batched)
-    }
+    for (const channel of outcome.channelsToOpen) channel._onTransportOpen()
     this.releaseJoin(this.upgrade.tryComplete())
     if (outcome.reconcileComplete) {
       this.serverTransports = ctrl.transports
@@ -834,7 +824,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     for (const frame of release.old) this.dispatchFrame(frame)
     this.exchange.closeUnacknowledged(release.deferredOmitted)
     for (const frame of release.new) this.dispatchFrame(frame)
-    for (const { channel, state } of this.channels.values()) if (state.tag === 'open') channel._attach.onUpgradeJoined()
     this.startTtlIfIdle()
     this.onReconcileDue()
   }

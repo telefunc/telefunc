@@ -132,9 +132,10 @@ class PathEstimate {
     return this.queued >= 2 ? 0.75 * this.capacity : this.capacity
   }
 
-  /** The base round trip in µs for a RECEIPT_REQ's demand, 0 where unmeasured. */
+  /** The base round trip in µs for a RECEIPT_REQ's demand, 0 where no rate is measured: a batch uplink's marks time
+   *  its POSTs, not the round its data takes. */
   get baseRttUs(): number {
-    return Number.isFinite(this.baseRtt) ? Math.min(0xffffffff, Math.max(1, Math.round(this.baseRtt * 1000))) : 0
+    return this.measured ? Math.min(0xffffffff, Math.max(1, Math.round(this.baseRtt * 1000))) : 0
   }
 
   /** `units` that count were handed to the carrier at `at`. */

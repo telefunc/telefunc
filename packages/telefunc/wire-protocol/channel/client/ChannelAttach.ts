@@ -6,16 +6,13 @@ import type { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import type { SendCredit } from '../../flowControl/SendCredit.js'
 
 type ChannelAttachOptions = {
-  channel: { readonly isClosed: boolean }
   sendCredit: SendCredit
   receiveCredit: ReceiveCredit
 }
 
 /** What a page channel declares each time it attaches, as its connection drives it across wires: its credits and a
- *  broadcast's want, which its RECONCILE entry carries, the credit windows' cap, and a wire turning to batch POSTs or
- *  joining an upgrade. */
+ *  broadcast's want, which its RECONCILE entry carries, and the credit windows' cap. */
 class ChannelAttach {
-  private readonly channel: { readonly isClosed: boolean }
   readonly sendCredit: SendCredit
   readonly receiveCredit: ReceiveCredit
   /** A broadcast's want, which its entry declares; replaced, never changed, so an entry keeps the want
@@ -26,8 +23,7 @@ class ChannelAttach {
   /** The listeners waiting for a version the server hasn't confirmed yet, each with that version. */
   private readonly confirming = new Map<Outcome, number>()
 
-  constructor({ channel, sendCredit, receiveCredit }: ChannelAttachOptions) {
-    this.channel = channel
+  constructor({ sendCredit, receiveCredit }: ChannelAttachOptions) {
     this.sendCredit = sendCredit
     this.receiveCredit = receiveCredit
   }
@@ -86,16 +82,5 @@ class ChannelAttach {
   capWindows(window: number): void {
     this.receiveCredit.capWindow(window)
     this.sendCredit.capWindow(window)
-  }
-
-  /** The wire's streaming upload failed after the channel opened, so its frames now go in batch POSTs. */
-  onBatched(): void {
-    if (!this.channel.isClosed) this.receiveCredit.useBatchTransportInitial()
-  }
-
-  /** The upgrade joined: the channel is on the WebSocket and has already received the frames the join held. */
-  onUpgradeJoined(): void {
-    if (this.channel.isClosed) return
-    this.receiveCredit.undoBatchTransportInitial()
   }
 }

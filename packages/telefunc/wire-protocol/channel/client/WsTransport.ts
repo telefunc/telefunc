@@ -130,7 +130,7 @@ type WsTransportOptions = {
 class WsTransport implements UpgradeTarget {
   readonly type = CHANNEL_TRANSPORT.WS
   readonly carriesReconcileInOpen = false
-  readonly batched = false
+  readonly rideMs = 0
   heartbeat: Heartbeat | null = null
   /** The transport tracks the probe from opening until it ends or is adopted. The server counts every frame on the
    *  same socket, so adoption keeps its `PageSocket`. */

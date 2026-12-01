@@ -6,7 +6,6 @@ import {
   CREDIT_MSG_WINDOW_INITIAL,
   CREDIT_MSG_WINDOW_MAX,
   CREDIT_WINDOW_INITIAL_BYTES,
-  CREDIT_WINDOW_INITIAL_BYTES_BATCH,
   CREDIT_WINDOW_MAX_BYTES,
   FC_SELF_UTIL_THRESHOLD,
 } from '../constants.js'
@@ -17,8 +16,8 @@ type ReceiveCreditOptions = {
 }
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
- *  of its wire's RECEIPTs. A window doubles when its sender says the window held it back, and this side read two
- *  thirds of it within the sender's base round trip: the window is then what limits the channel, not the path. */
+ *  of its wire's RECEIPTs. A grant nobody asked for goes as cheaply as its carrier allows; once the sender says its
+ *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -26,8 +25,6 @@ class ReceiveCredit {
   private msgWindowNow: number = CREDIT_MSG_WINDOW_INITIAL
   /** The largest the byte window gets (see `capWindow`). */
   private byteWindowCap: number = CREDIT_WINDOW_MAX_BYTES
-  /** The byte window `useBatchTransportInitial` replaced, until it grows or the raise is undone; 0 otherwise. */
-  private byteWindowBeforeRaise = 0
   /** `capWindow` said what bounds the window. */
   private fitted = false
   // What arrived, what was consumed, and what had been consumed when each limit last went out.
@@ -40,13 +37,16 @@ class ReceiveCredit {
   private grantedMessages: number = CREDIT_MSG_WINDOW_INITIAL
   private receivedBytes = 0
   private receivedMessages = 0
-  /** What had been consumed when the last urgent limit went out. */
-  private urgentBytes = 0
-  private urgentMessages = 0
   /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
-  /** Where the arrivals and what was consumed stood at the last demand or attach, and when. */
-  private sample = { at: 0, bytes: 0, messages: 0, consumedBytes: 0, consumedMessages: 0 }
+  /** What was consumed at the last growth or attach, and when. */
+  private sample = { at: 0, bytes: 0, messages: 0 }
+  /** The axes the sender said its credit ran out on, each till a grant past what it had then goes; 0 while it didn't. */
+  private demanded = 0
+  /** The limits granted when the sender last said so. */
+  private asked = { bytes: 0, messages: 0 }
+  /** In ms, the sender's base round trip at its last demand (`Infinity`: unmeasured). */
+  private senderRtt = Number.POSITIVE_INFINITY
   /** A frame arrived since the limits last went out, which acknowledges what arrived. */
   private arrived = false
   /** The owner held enough when the limits last went out, so they granted nothing new. */
@@ -109,30 +109,17 @@ class ReceiveCredit {
     this.arrived = false
   }
 
-  /** The sender's credit ran out on `axes` (see `BYTES_AXIS`), on a path of `baseRtt` ms (`Infinity`: unmeasured). A
-   *  window it read two thirds of within that round trip doubles; with no round trip, one it consumed two thirds of
-   *  since the last demand. */
+  /** The sender's credit ran out on `axes` (see `BYTES_AXIS`), on a path of `baseRtt` ms (`Infinity`: unmeasured): the
+   *  windows grow (`grow`), and a grant it lacks goes at once; else one goes as this side consumes. */
   onDemand(axes: number, baseRtt: number): void {
-    if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.()) return
-    const now = performance.now()
-    const { sample } = this
-    const measured = Number.isFinite(baseRtt) && now - sample.at <= 2 * baseRtt
-    const bytes = measured ? this.receivedBytes - sample.bytes : this.consumedBytes - sample.consumedBytes
-    const messages = measured
-      ? this.receivedMessages - sample.messages
-      : this.consumedMessages - sample.consumedMessages
-    let grew = false
-    if (axes & BYTES_AXIS && this.byteWindowNow < this.byteWindowCap && bytes * 3 >= this.byteWindowNow * 2) {
-      this.byteWindowNow = Math.min(this.byteWindowCap, this.byteWindowNow * 2)
-      this.byteWindowBeforeRaise = 0
-      grew = true
-    }
-    if (axes & MESSAGES_AXIS && this.msgWindowNow < CREDIT_MSG_WINDOW_MAX && messages * 3 >= this.msgWindowNow * 2) {
-      this.msgWindowNow = Math.min(CREDIT_MSG_WINDOW_MAX, this.msgWindowNow * 2)
-      grew = true
-    }
-    this.takeSample(now)
-    if (grew) this.advertise('urgent-flow-control')
+    this.demanded = axes
+    this.asked = { bytes: this.grantedBytes, messages: this.grantedMessages }
+    this.senderRtt = baseRtt
+    const grew = this.grow()
+    // It sent all it was granted, so a grant past what arrived never reached it.
+    const lacksBytes = (axes & BYTES_AXIS) !== 0 && this.grantedBytes > this.receivedBytes
+    const lacksMessages = (axes & MESSAGES_AXIS) !== 0 && this.grantedMessages > this.receivedMessages
+    if (grew || lacksBytes || lacksMessages) this.advertise('urgent-flow-control')
   }
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
@@ -161,22 +148,6 @@ class ReceiveCredit {
     this.consume(bytes, 0)
   }
 
-  /** Raises the window to the batch-POST initial window and advertises it; never lowers it. */
-  useBatchTransportInitial(): void {
-    const window = Math.min(this.byteWindowCap, CREDIT_WINDOW_INITIAL_BYTES_BATCH)
-    if (window <= this.byteWindowNow) return
-    if (this.byteWindowBeforeRaise === 0) this.byteWindowBeforeRaise = this.byteWindowNow
-    this.byteWindowNow = window
-    this.advertise('flow-control')
-  }
-
-  /** Back to the window before `useBatchTransportInitial`, where it didn't grow since. */
-  undoBatchTransportInitial(): void {
-    if (this.byteWindowBeforeRaise === 0) return
-    this.byteWindowNow = Math.min(this.byteWindowCap, this.byteWindowBeforeRaise)
-    this.byteWindowBeforeRaise = 0
-  }
-
   /** The limits to grant now, as a grant row carries them (mod 2^32), counting them as advertised. */
   limits(): { byteLimit: number; msgLimit: number } {
     this.withheld = this.owner.holdsEnough?.() ?? false
@@ -186,14 +157,47 @@ class ReceiveCredit {
     }
     this.advertisedMessages = this.consumedMessages
     this.grantedMessages = Math.max(this.grantedMessages, this.consumedMessages + this.msgWindowNow)
+    // A demand may come ahead of the data it was granted: only a grant past it answers it.
+    if (this.grantedBytes > this.asked.bytes) this.demanded &= ~BYTES_AXIS
+    if (this.grantedMessages > this.asked.messages) this.demanded &= ~MESSAGES_AXIS
     this.uncountedBytes = 0
     this.arrived = false
     return { byteLimit: this.grantedBytes >>> 0, msgLimit: this.grantedMessages >>> 0 }
   }
 
   private takeSample(at: number): void {
-    const { receivedBytes, receivedMessages, consumedBytes, consumedMessages } = this
-    this.sample = { at, bytes: receivedBytes, messages: receivedMessages, consumedBytes, consumedMessages }
+    this.sample = { at, bytes: this.consumedBytes, messages: this.consumedMessages }
+  }
+
+  /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
+   *  rounds, its base round trip and the wait of a grant that rides; with no round, doubles one it consumed two thirds
+   *  of. The other window grows with it where two messages show it runs out next: within a round, or with no round,
+   *  two thirds consumed; a byte window that grows takes the message window to the messages it holds at the sizes
+   *  consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew,
+   *  which starts the next sample. */
+  private grow(): boolean {
+    if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.()) return false
+    const round = (Number.isFinite(this.senderRtt) ? this.senderRtt : 0) + (this.owner.rideMs?.() ?? 0)
+    const rounds = round / Math.max(1, performance.now() - this.sample.at)
+    const messages = this.consumedMessages - this.sample.messages
+    const grown = (window: number, cap: number, consumed: number, axis: number): number => {
+      const ranOut = (this.demanded & axis) !== 0
+      if (!ranOut && messages < 2) return window
+      if (round === 0) return consumed * 3 >= window * 2 ? Math.min(cap, 2 * window) : window
+      const ahead = Math.ceil(3 * consumed * rounds)
+      if (ranOut) return Math.min(cap, Math.max(window, ahead))
+      return ahead > 3 * window ? Math.min(cap, ahead) : window
+    }
+    const consumedBytes = this.consumedBytes - this.sample.bytes
+    const bytes = grown(this.byteWindowNow, this.byteWindowCap, consumedBytes, BYTES_AXIS)
+    const grew = bytes > this.byteWindowNow && messages >= 2
+    const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
+    const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS))
+    if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) return false
+    this.byteWindowNow = bytes
+    this.msgWindowNow = msgs
+    this.takeSample(performance.now())
+    return true
   }
 
   private consume(bytes: number, messages: number): void {
@@ -204,20 +208,20 @@ class ReceiveCredit {
     const refreshes =
       this.consumedBytes - this.advertisedBytes >= byteWindow >> 2 ||
       this.consumedMessages - this.advertisedMessages >= this.msgWindowNow >> 2
-    if (refreshes) this.advertise('flow-control')
+    if (refreshes) this.refresh()
   }
 
-  /** The channel owes its grant. One for consumption goes urgently once half a window was consumed since the last
-   *  urgent one, as the sender may have run out; an `acknowledgement` rides. */
+  /** A grant for what was consumed: one nobody asked for rides where a grant costs a request; one the sender waits
+   *  for goes at once, the windows grown. */
+  private refresh(): void {
+    if (this.demanded === 0)
+      return this.advertise((this.owner.rideMs?.() ?? 0) > 0 ? 'acknowledgement' : 'flow-control')
+    this.grow()
+    this.advertise('urgent-flow-control')
+  }
+
+  /** The channel owes its grant; an `acknowledgement` rides. */
   private advertise(urgency: Urgency): void {
-    if (!this.fitted) return
-    const halfBytes = (this.consumedBytes - this.urgentBytes) * 2 > this.byteWindow
-    const halfMessages = (this.consumedMessages - this.urgentMessages) * 2 > this.msgWindowNow
-    if (urgency === 'flow-control' && (halfBytes || halfMessages)) {
-      this.urgentBytes = this.consumedBytes
-      this.urgentMessages = this.consumedMessages
-      urgency = 'urgent-flow-control'
-    }
-    this.owner.grant(urgency)
+    if (this.fitted) this.owner.grant(urgency)
   }
 }

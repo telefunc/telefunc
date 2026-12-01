@@ -7,7 +7,8 @@ import { CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
 const BYTES_AXIS = 1
 const MESSAGES_AXIS = 2
 
-/** How soon a grant goes (`urgent-flow-control` at once, an `acknowledgement` rides); also its page frame kind. */
+/** How soon a grant goes: `urgent-flow-control` at once, for a sender that waits; `flow-control` as the carrier sends
+ *  feedback; an `acknowledgement` rides the next frame this side sends. Also its page frame kind. */
 type Urgency = 'urgent-flow-control' | 'acknowledgement' | 'flow-control'
 
 /** What a channel's credits act through. */
@@ -18,6 +19,8 @@ interface CreditOwner {
   demand(axes: number): void
   /** On a server: whether it holds enough that this side grants no more credit. */
   holdsEnough?(): boolean
+  /** In ms, how long a grant that rides waits for the next frame this side sends: 0 where feedback costs nothing. */
+  rideMs?(): number
 }
 
 /** The largest credit window, each way, of a server whose channels hold `maxMemory` together and `maxChannelMemory`

@@ -132,10 +132,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         if (!this.isClosed) this.connection.grant(this, () => this.receiveCredit.limits(), urgency)
       },
       demand: (axes) => this.connection.demand(this, axes),
+      rideMs: () => this.connection.rideMs(),
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
-    this._attach = new ChannelAttach({ channel: this, sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
+    this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
     const config = resolveClientConfig()
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
       transports: connection.transports,
@@ -312,10 +313,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   // ── Called by transport connection ──
 
-  _onTransportOpen(batched: boolean): void {
+  _onTransportOpen(): void {
     if (this.stopped) return
-    if (batched) this.receiveCredit.useBatchTransportInitial()
-    else this.receiveCredit.undoBatchTransportInitial()
     this.receiveCredit.attach()
     this.lifecycle.fireOpen()
   }

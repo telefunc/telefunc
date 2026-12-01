@@ -26,7 +26,6 @@ function fakeMuxChannel(
     _onEnded() {},
     _onConnectionLost() {},
     _attach: new ChannelAttach({
-      channel: { isClosed: false },
       sendCredit: new SendCredit({ owner, selfTime }),
       receiveCredit: new ReceiveCredit({ owner, selfTime }),
     }),

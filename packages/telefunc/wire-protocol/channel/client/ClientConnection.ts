@@ -41,7 +41,7 @@ interface MuxChannel {
   /** The largest frame the server accepts from this channel on a WebSocket. */
   readonly _maxFrameBytes: number
   /** The channel is open on the transport's wire. */
-  _onTransportOpen(batched: boolean): void
+  _onTransportOpen(): void
   /** Entry point for every per-channel wire frame (data + per-channel ctrl). The
    *  channel splits ctrl vs data internally. Wire-level frames (PING/PONG/
    *  FIN/RECONCILED), channel-termination ctrls (ABORT/ERROR) and ATTACH_RESULT stay with the
@@ -85,6 +85,8 @@ interface MuxConnection {
   grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void
   /** `channel`'s credit ran out on `axes`. */
   demand(channel: MuxChannel, axes: number): void
+  /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
+  rideMs(): number
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
   sendWant(channel: MuxChannel, want: Want): void
@@ -114,9 +116,9 @@ type ClientChannelTransport = {
   /** True if the request that opens the wire carries the RECONCILE and the frames buffered behind it. If false, the
    *  RECONCILE goes once the wire is open, and the buffered frames after its RECONCILED. */
   readonly carriesReconcileInOpen: boolean
-  /** True iff client→server frames are per-POST batched instead of pushed onto
-   *  one streaming body — signals the channel to use a larger initial window. */
-  readonly batched: boolean
+  /** In ms, how long a frame that rides waits for the next request up: the heartbeat's hold where frames go in batch
+   *  POSTs, 0 where each goes as it is written. */
+  readonly rideMs: number
   /** The link of the wire this transport carries, or of the one it opens next. */
   readonly link: WireLink
   start(): void
@@ -309,6 +311,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   demand(channel: MuxChannel, axes: number): void {
     const record = this.lifecycle.channels.of(channel)
     if (record !== undefined && this.transport.hasWire()) this.transport.link.demands.add(record.ix, axes)
+  }
+
+  rideMs(): number {
+    return this.transport.rideMs
   }
 
   bufferedAmount(): number {

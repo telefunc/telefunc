@@ -229,10 +229,10 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 // it must wait one round-trip for the receiver's credit refresh. Sizing `W` to the
 // link's BDP is the only way to avoid this stall (no algorithm beats W/RTT). Rather
 // than picking a single fixed `W`, a sender whose credit ran out says so in its next
-// RECEIPT_REQ, with its path's base round trip, and the receiver doubles `W` once it read
-// ≥ 2/3 of the window within such a round trip (see `ReceiveCredit.onDemand`). Idle
-// channels stay at the small initial cost; fat-pipe channels climb to the cap within a
-// handful of RTTs.
+// RECEIPT_REQ, with its path's base round trip, and the receiver sizes `W` to what it
+// consumes in three of the sender's rounds: that round trip, plus how long a grant that
+// rides waits for its request (see `ReceiveCredit.grow`). Idle channels stay at the small
+// initial cost; fat-pipe channels reach the cap in one or two asks.
 //
 // Scope — which frames credit governs:
 //
@@ -263,10 +263,6 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 /** Initial credit window — sized so a typical ~MB-scale burst doesn't stall on
  *  the ramp-up. Grows on its sender's demand up to `CREDIT_WINDOW_MAX_BYTES`. */
 export const CREDIT_WINDOW_INITIAL_BYTES = 2 * 1024 * 1024
-
-/** Initial window when SSE upstream has fallen back to per-frame POSTs — each
- *  POST has its own RTT, so a small window would spend it on flow-control alone. */
-export const CREDIT_WINDOW_INITIAL_BYTES_BATCH = 8 * 1024 * 1024
 
 /** Hard cap on the adaptive credit window — bounds per-channel buffering worst case.
  *  Covers ~5 Gbit/s × 100 ms RTT or ~500 Mbit/s × 1 s RTT. */

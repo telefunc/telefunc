@@ -99,9 +99,7 @@ class SendQueue {
     const frame = this.fitting(channel, frameAt(record, record.replay.seq + 1))
     const seq = record.replay.nextSeq()
     onQueued?.(seq)
-    // Flush data that uses the remaining credit so the peer can grant more without waiting for a batch.
-    const goesNow = kind === 'data' && !channel._attach.sendCredit.leavesCredit(frame.byteLength)
-    this.send(record, seq, frame, goesNow ? 'control' : kind)
+    this.send(record, seq, frame, kind)
     return { seq, byteLength: frame.byteLength }
   }
 

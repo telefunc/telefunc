@@ -337,9 +337,7 @@ class AttachExchange {
     const { transport } = this.owner
     for (const { frame } of this.replayTo(record, lastSeq)) transport.sendFrame(frame)
     this.sendQueue.sendRunnable()
-    if (opened && record.state.tag === 'open') {
-      record.channel._onTransportOpen(transport.batched)
-    }
+    if (opened && record.state.tag === 'open') record.channel._onTransportOpen()
     return true
   }
 

@@ -104,10 +104,9 @@ class SseTransport implements UpgradeSource {
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
   link = this.newLink()
-  /** Whether the wire's frames go in batch POSTs for good: a channel's window is then the batch-POST one. A wire whose
-   *  upload awaits the server's acknowledgement sends in batch POSTs meanwhile, but isn't batched yet. */
-  get batched(): boolean {
-    return this.streamRequest.tag === 'idle' || this.streamRequest.tag === 'failed'
+  /** A frame that rides waits for the next batch POST, which the heartbeat's hold bounds; on the upload, for nothing. */
+  get rideMs(): number {
+    return this.streamRequest.tag === 'active' ? 0 : this.heartbeatFlushDelayMs
   }
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
@@ -116,6 +115,8 @@ class SseTransport implements UpgradeSource {
   private partwayAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
+  /** The frames that ride the next POST, causing none: feedback nobody waits on (`acknowledgement`). */
+  private carried: OutboxEntry[] = []
   /** Data whose POST failed or was refused, waiting out `heldWait` (`hold`). */
   private held: OutboxEntry[] = []
   /** The one wait of the held data, for the whole wire: its timer releases it at `until`. */
@@ -205,7 +206,7 @@ class SseTransport implements UpgradeSource {
       return 'not-emitted'
     }
     this.flushScheduler.cancel()
-    const queued = this.takeOutbox().map(frameOf)
+    const queued = this.takeOutbox().concat(this.carried.splice(0)).map(frameOf)
     this.dropHeld()
     queued.push(buildFrame().frame)
     // The barrier may reach the server even if the POST fails, so it must never be replayed.
@@ -276,6 +277,10 @@ class SseTransport implements UpgradeSource {
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
     const entry = { frame: frame.frame, deadline }
+    if (frame.kind === 'acknowledgement') {
+      this.carried.push(entry)
+      return
+    }
     if (this.held.length > 0 && isSequenced(entry)) {
       const ix = readU16(entry.frame, 1)
       if (this.held.some((held) => isDataOf(held, ix))) {
@@ -294,8 +299,11 @@ class SseTransport implements UpgradeSource {
     if (this.flushScheduler.pending && this.hasWire()) this.flushScheduler.schedule(deadline)
     else this.scheduleFlush()
     // A whole POST is held: it goes without waiting out the throttle, which would cap an upload at a POST per throttle.
-    if (deadline <= now || this.headroom() <= 0) void this.flushOutbox()
+    // It goes as the task ends, a microtask after the demands its frames raised (`Demands`), which go with them.
+    if (deadline <= now || this.headroom() <= 0) queueMicrotask(() => queueMicrotask(this.flushNow))
   }
+
+  private readonly flushNow = (): void => void this.flushOutbox()
 
   /** Sends `frame` on the streaming upload: the wire's own at once, data as its lane and the path's room allow. */
   private toUpload(upload: StreamUpload, frame: Uint8Array<ArrayBuffer>): void {
@@ -516,7 +524,7 @@ class SseTransport implements UpgradeSource {
     this.folded = null
     // A channel's drop may have emptied the held data before its wait ended.
     this.stopHeldWait()
-    const waiting = this.takeOutbox()
+    const waiting = this.takeOutbox().concat(this.carried.splice(0))
     const { upload } = state
     this.streamRequest = { tag: 'active', upload }
     for (const entry of waiting) this.toUpload(upload, entry.frame)
@@ -534,7 +542,6 @@ class SseTransport implements UpgradeSource {
     // An unanswered probe leaves the next wire free to try streaming again.
     if (answer === null && probeOnly) {
       this.streamRequest = { tag: 'idle' }
-      this.owner.onTransportBatched(this)
       return
     }
     const asksAgain =
@@ -542,7 +549,6 @@ class SseTransport implements UpgradeSource {
     // An ordinary response to the probe means this connection should keep batching.
     if (!asksAgain && probeOnly) {
       this.streamRequest = { tag: 'failed' }
-      this.owner.onTransportBatched(this)
       return
     }
     if (!asksAgain && answer.tag !== 'expected') this.streamRequest = { tag: 'failed' }
@@ -662,6 +668,7 @@ class SseTransport implements UpgradeSource {
     // Sequenced frames replay after RECONCILED: sent now, they'd pass a POST in flight, making its frames duplicates.
     // The rest is the last wire's own: its receipts, and its channels' wants, which the RECONCILE declares.
     this.takeOutbox()
+    this.carried = []
     // So does what waited behind a failed try on a wire before, however that wire ended.
     this.dropHeld()
     for (const frame of movedBufferedFrames) initialFrames.push(frame)
@@ -696,10 +703,15 @@ class SseTransport implements UpgradeSource {
   private takeOutboxHead(): OutboxEntry[] {
     const taken: OutboxEntry[] = []
     const left: OutboxEntry[] = []
+    const asks: OutboxEntry[] = []
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
     let carries: number | 'others' | null = null
     let dataEnded = false
-    for (const entry of this.outbox) {
+    // The frames that ride go last, where the limit allows; one that doesn't fit waits in the outbox.
+    const carried = this.carried
+    this.carried = []
+    this.outboxBytes += bytesOf(carried)
+    for (const entry of this.outbox.concat(carried)) {
       const size = U32_SIZE + entry.frame.byteLength
       const fits = taken.length === 0 || body + size <= this.owner.ssePostLimit
       if (isSequenced(entry) && !dataEnded) {
@@ -712,10 +724,12 @@ class SseTransport implements UpgradeSource {
         left.push(entry)
         continue
       }
-      taken.push(entry)
+      // A demand goes behind the data: the server reads it with what was sent before the credit ran out.
+      if (entry.frame[0] === TAG.RECEIPT_REQ) asks.push(entry)
+      else taken.push(entry)
       body += size
     }
-    if (left.length === 0) return this.takeOutbox()
+    taken.push(...asks)
     this.outbox = left
     this.outboxBytes -= bytesOf(taken)
     return taken
@@ -751,11 +765,10 @@ class SseTransport implements UpgradeSource {
     } finally {
       this.batch = null
       if (batch.resumeBarrier) batch.resumeBarrier()
-      else {
-        this.moveToUpload()
-        this.flushNextOrDrain()
-      }
+      else this.moveToUpload()
+      // What waited for the room joins the outbox before the next POST takes it.
       this.owner.onTransportHeadroom(this)
+      if (batch.resumeBarrier === null) this.flushNextOrDrain()
     }
   }
 
