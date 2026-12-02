@@ -159,12 +159,12 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     // delivers inside listen() waits until the subscriber is added.
     const transport = this.transport
     let listening = transport ? listenings.get(key) : undefined
-    const early: [T, WirePublishInfo][] = []
+    let early: [T, WirePublishInfo][] | undefined
     if (transport && !listening) {
-      let starting = true
+      early = []
       listening = listeningOf(
         listen(transport, (payload, info) => {
-          if (starting) {
+          if (early) {
             // The transport may reuse its buffer or info object once onMessage returns.
             early.push([
               typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
@@ -173,9 +173,10 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
           } else this.deliver(subscriptions, key, payload, info)
         }),
       )
-      starting = false
       listenings.set(key, listening)
     }
+    const pending = early
+    early = undefined
 
     const subs = subscriptions.get(key) ?? new Set<OnMessage<T>>()
     subscriptions.set(key, subs)
@@ -186,7 +187,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       this.releaseUnsub(listenings, key)
       this.releaseSeq(key)
     }
-    for (const [payload, info] of early) this.deliver(subscriptions, key, payload, info)
+    if (pending) for (const [payload, info] of pending) this.deliver(subscriptions, key, payload, info)
     return { unsubscribe, opened: listening?.opened }
   }
 
