@@ -160,7 +160,7 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 | Delivery | A publish waits for delivery to the Durable Objects Telefunc found in KV. Those objects forward it to their clients. |
 | Presence lag | A new subscriber may miss publishes from other locations until KV shows its presence record there, which [can take 60 seconds or more](https://developers.cloudflare.com/kv/concepts/how-kv-works/). |
 
-> Once a broadcast message reaches a Durable Object, delivery uses the Durable Object's channel buffer: a reliable subscriber closes with <Link href="/channel#errors">`ChannelOverflowError`</Link> if it falls past its budget, while `lossy: true` drops older waiting updates to make room for the newest (and closes with the same error if even the newest update does not fit).
+> Once a broadcast message reaches a Durable Object, it has the same buffering and replay guarantees as regular channel messages.
 
 
 ## Configuration
