@@ -34,7 +34,7 @@ import {
   onRedisAllowsEveryKey,
   onPublishTo,
 } from './Publish.telefunc'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 
 type ShieldState = {
   validReceiptKey: string | null

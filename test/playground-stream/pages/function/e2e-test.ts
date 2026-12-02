@@ -4,7 +4,7 @@ import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import * as http from 'node:http'
 import * as os from 'node:os'
 import { navigate, getResult, forceServerGc, serverRuntime, resetCleanupState, getCleanupState } from '../../e2e-utils'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 
 function testFunction(isDev: boolean, inDocker = false) {
   test('function: simple greeter returns correct string', async () => {

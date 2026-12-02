@@ -1,7 +1,11 @@
-export { testRun, runPlayground }
+export { runLane, fullSuite }
+export type { Lane, LaneView }
 
 import { page, test, expect, run, getServerUrl, autoRetry } from '@brillout/test-e2e'
+import type { config } from 'telefunc'
 import { navigate, setServerRuntime } from './e2e-utils'
+import { runDocker } from './docker'
+import type { ChannelTransport, StreamMode } from './laneEnv'
 import { testCounter } from '../utils'
 import { testFileUpload } from './pages/file-upload/e2e-test'
 import { testFileDownload } from './pages/file-download/e2e-test'
@@ -17,13 +21,74 @@ import { testPublish } from './pages/publish/e2e-test'
 import { testRedisReconnect } from './pages/publish/redis-e2e-test'
 import { testRefIdentity } from './pages/ref-identity/e2e-test'
 import { testUpgrade } from './pages/channel/upgrade-e2e-test'
-import { testWire } from './pages/channel/wire-e2e-test'
+import { testWire, testUploadAfterNetworkLoss, testUploadSessionEnd } from './pages/channel/wire-e2e-test'
 import { testSlowLink } from './pages/channel/slow-link-e2e-test'
 import { testSessionEnd } from './pages/channel/session-end-e2e-test'
-import { parseChannelTransports } from './channelTransports'
+import { testUploadRefusal } from './pages/channel/upload-refusal-e2e-test'
 
-function runPlayground(cmd: 'pnpm dev' | 'pnpm preview' | 'pnpm preview:bun' | 'pnpm preview:deno') {
-  setServerRuntime(cmd === 'pnpm preview:bun' ? 'bun' : cmd === 'pnpm preview:deno' ? 'deno' : 'node')
+/** One server setup: one test file declares one lane, and runs one server process. */
+type Lane = {
+  server: 'dev' | 'preview' | 'docker'
+  /** Preview only. Default: `'node'`. */
+  runtime?: 'node' | 'bun' | 'deno'
+  /** How `/_telefunc` is served on Node preview: `'web'` (`serve({ request })`), `'req-res'` (`serve({ req, res })`) or
+   *  `'readable'` (`serve({ readable })`). Default: `'web'`. */
+  adapter?: 'web' | 'req-res' | 'readable'
+  /** The page's `config.stream.transport`. */
+  stream: StreamMode
+  /** The page's `config.channel.transports`: `['sse']`, `['ws']`, or `'upgrade'`, `['sse', 'ws']`. */
+  channel: 'sse' | 'ws' | 'upgrade'
+  /** The server's `config.channel` settings: they can't change once a channel exists, hence a lane of their own. */
+  channelConfig?: Partial<typeof config.channel>
+  /** Default: `[fullSuite]`. */
+  suites?: ((lane: LaneView) => void)[]
+}
+
+type LaneView = Readonly<
+  Lane & {
+    isDev: boolean
+    inDocker: boolean
+    runtime: 'node' | 'bun' | 'deno'
+    transports: ChannelTransport[]
+    /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set. */
+    redis: boolean
+  }
+>
+
+function runLane(lane: Lane): void {
+  const view: LaneView = {
+    ...lane,
+    isDev: lane.server === 'dev',
+    inDocker: lane.server === 'docker',
+    runtime: lane.runtime ?? 'node',
+    transports: lane.channel === 'upgrade' ? ['sse', 'ws'] : [lane.channel],
+    redis: lane.server === 'docker' || Boolean(process.env.REDIS_URL),
+  }
+  // Every key is set or deleted: the lanes of a CI group run one after another in one process.
+  const env = {
+    PUBLIC_ENV__STREAM_TRANSPORT: view.stream,
+    PUBLIC_ENV__CHANNEL_TRANSPORTS: JSON.stringify(view.transports),
+    CHANNEL_CONFIG: view.channelConfig && JSON.stringify(view.channelConfig),
+    TELEFUNC_NATIVE: view.adapter === 'req-res' ? '1' : view.adapter === 'readable' ? 'readable' : undefined,
+    // Compose sets it in its containers.
+    NO_HTTPS: view.inDocker ? undefined : 'true',
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+
+  if (view.inDocker) {
+    if (!runDocker()) return
+  } else {
+    runServer(view)
+  }
+  setServerRuntime(view.runtime)
+  for (const suite of view.suites ?? [fullSuite]) suite(view)
+}
+
+function runServer(lane: LaneView) {
+  const cmd = lane.isDev ? 'pnpm dev' : lane.runtime === 'node' ? 'pnpm preview' : `pnpm preview:${lane.runtime}`
   run(cmd, {
     // `pnpm preview` runs srvx (prints `Listening on:`); `pnpm dev` is `vike dev` on vite
     // (prints `Local:` + `http://localhost:3000`). Neither matches test-e2e's default
@@ -70,12 +135,12 @@ function runPlayground(cmd: 'pnpm dev' | 'pnpm preview' | 'pnpm preview:bun' | '
         log.logText.includes('Failed to load resource: the server responded with a status of 400') ||
         (log.logText.includes('WebSocket connection to') && log.logText.includes('failed')) ||
         // function/e2e-test.ts's `GET //` with Upgrade, on Node: Vike 0.4.259 logs a bug of its own for it (vikejs/vike#3357, fixed in Vike 0.4.260).
-        ((cmd === 'pnpm dev' || cmd === 'pnpm preview') &&
+        (lane.runtime === 'node' &&
           log.logSource === 'stderr' &&
           log.logText.includes('[Bug] You stumbled upon a Vike bug') &&
           log.logText.includes('at logHttpResponse')) ||
         // channel/e2e-test.ts's corrupted ACK_RES test triggers an intentional pageerror; Vite dev forwards it to stderr when HMR connects in time.
-        (cmd === 'pnpm dev' &&
+        (lane.isDev &&
           log.logSource === 'stderr' &&
           log.logText.includes('[vite][Unhandled error] SyntaxError:') &&
           log.logText.includes('ClientChannel.onPeerAckRes'))
@@ -84,11 +149,21 @@ function runPlayground(cmd: 'pnpm dev' | 'pnpm preview' | 'pnpm preview:bun' | '
   })
 }
 
-function testRun(cmd: 'pnpm dev' | 'pnpm preview' | 'pnpm preview:bun' | 'pnpm preview:deno') {
-  runPlayground(cmd)
-  const isDev = cmd === 'pnpm dev'
+/** Every suite its server runs. */
+function fullSuite(lane: LaneView) {
+  const { isDev, inDocker } = lane
 
   test('home page', async () => {
+    if (inDocker) {
+      await navigate(`${getServerUrl()}/`, { waitUntil: 'load' })
+      await autoRetry(
+        async () => {
+          expect(await page.textContent('h1')).toBe('Welcome')
+        },
+        { timeout: 10_000 },
+      )
+      return
+    }
     await navigate(`${getServerUrl()}/`)
     await autoRetry(async () => {
       expect(await page.textContent('h1')).toBe('Welcome')
@@ -99,39 +174,48 @@ function testRun(cmd: 'pnpm dev' | 'pnpm preview' | 'pnpm preview:bun' | 'pnpm p
     await testCounter()
   })
 
-  testFileUpload(isDev)
+  testFileUpload(isDev, inDocker)
 
   testFileDownload()
 
-  testStreaming()
-  testStreamingRequestContext()
+  testStreaming(inDocker)
+  if (!inDocker) testStreamingRequestContext()
 
   testAbort()
 
-  testClose()
+  testClose(inDocker)
 
-  testChannel(isDev)
+  testChannel(isDev, inDocker)
 
-  testWire(isDev)
+  if (!inDocker) {
+    testWire(isDev)
 
-  testSlowLink(isDev)
+    testSlowLink(isDev)
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws') testSessionEnd()
+    if (lane.channel === 'ws') testSessionEnd()
 
-  // Runs in every variant: asserts exactly-once commit where the env upgrades (['sse','ws']),
-  // and zero commits everywhere else — each non-upgrading variant doubles as the control.
-  testUpgrade(isDev)
+    // Runs in every variant: asserts exactly-once commit where the env upgrades (['sse','ws']),
+    // and zero commits everywhere else — each non-upgrading variant doubles as the control.
+    testUpgrade(isDev)
+  }
 
-  testFunction(isDev)
+  testFunction(isDev, inDocker)
 
-  testStreamToServer(isDev)
+  testStreamToServer(isDev, inDocker)
 
   testLiveQuery()
 
-  testRxjs()
+  testRxjs(inDocker)
 
-  testPublish(isDev)
-  if (process.env.REDIS_URL) testRedisReconnect()
+  testPublish(isDev, inDocker)
+  if (lane.redis) testRedisReconnect()
 
   testRefIdentity()
+
+  if (inDocker && lane.channel === 'sse') {
+    testUploadRefusal()
+    testUploadSessionEnd()
+    testUploadAfterNetworkLoss()
+  }
+  if (inDocker && lane.channel === 'ws') testSessionEnd()
 }

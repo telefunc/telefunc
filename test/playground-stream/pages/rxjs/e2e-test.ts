@@ -258,7 +258,7 @@ function testRxjs(inDocker = false) {
     })
   })
 
-  // `.testRun.ts` tolerates no `[telefunc:rxjs]` line about a page that left: one fails the run.
+  // `lane.ts` tolerates no `[telefunc:rxjs]` line about a page that left: one fails the run.
   test('rxjs: subject arg — a Subject whose page leaves is errored on the server without a line in its log', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
     await resetCleanupState()

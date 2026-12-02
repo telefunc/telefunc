@@ -1,10 +1,10 @@
-import { runPlayground } from './.testRun'
+import { runLane } from './lane'
 import { testSmallPending } from './pages/channel/small-pending-e2e-test'
 
-process.env.PUBLIC_ENV__STREAM_TRANSPORT = 'channel'
-process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS = JSON.stringify(['ws'])
-process.env.NO_HTTPS = 'true'
-process.env.CHANNEL_CONFIG = JSON.stringify({ maxMemory: 2 * 1024 * 1024 })
-
-runPlayground('pnpm preview')
-testSmallPending()
+runLane({
+  server: 'preview',
+  stream: 'channel',
+  channel: 'ws',
+  channelConfig: { maxMemory: 2 * 1024 * 1024 },
+  suites: [testSmallPending],
+})

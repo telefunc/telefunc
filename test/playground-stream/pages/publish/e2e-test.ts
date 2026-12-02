@@ -17,7 +17,7 @@ import {
   REDIS_TOOK_REFUSED_KEY,
 } from '../../e2e-utils'
 import { newCDPSession } from '../../../utils'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 
 type ShieldState = {
   validReceiptKey: string | null

@@ -2,7 +2,7 @@ export { testStreamToServer }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult, getCleanupState, canCutWire } from '../../e2e-utils'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 
 function testStreamToServer(isDev: boolean, inDocker = false) {
   test('stream-to-server: echo', async () => {

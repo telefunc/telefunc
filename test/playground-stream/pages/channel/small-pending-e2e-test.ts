@@ -12,7 +12,7 @@ import {
 } from '../../e2e-utils'
 import { request, type IncomingMessage } from 'node:http'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 import {
   CHANNEL_TRANSPORT,
   CREDIT_MSG_WINDOW_MAX,

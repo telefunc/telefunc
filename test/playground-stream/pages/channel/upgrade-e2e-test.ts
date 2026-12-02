@@ -19,7 +19,7 @@ import {
   dropNextWebSocket,
   holdNextWebSocket,
 } from '../../e2e-utils'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }

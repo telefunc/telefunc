@@ -82,7 +82,7 @@ const NETWORK_SETTLE_POLL_MS = 50
 type ServerRuntime = 'node' | 'bun' | 'deno'
 let runtime: ServerRuntime = 'node'
 
-/** The runtime serving the playground, as `runPlayground()` set it. */
+/** The runtime serving the playground, as `runLane()` set it. */
 function serverRuntime(): ServerRuntime {
   return runtime
 }
@@ -295,7 +295,7 @@ async function withPacedLink<T>(link: Parameters<BlackHoleProxy['pace']>[0], run
 }
 
 // Transient errors Chromium-in-Docker surfaces when the bridge interface state shifts. Mirrors
-// the connection-family errors `.testRun-docker.ts`'s `tolerateError()` already allows in logs.
+// the connection-family errors `docker.ts`'s `tolerateError()` already allows in logs.
 const transientNetworkErrors = [
   'ERR_NETWORK_CHANGED',
   'ERR_CONNECTION_CLOSED',

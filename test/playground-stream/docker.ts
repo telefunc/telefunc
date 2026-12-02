@@ -1,38 +1,20 @@
-export { testRunDocker }
+export { runDocker }
 
-import { page, test, expect, run, skip, isCI, getServerUrl, autoRetry } from '@brillout/test-e2e'
+import { run, skip, isCI, test } from '@brillout/test-e2e'
 import { execSync } from 'node:child_process'
-import { navigate, networkSettled } from './e2e-utils'
-import { testCounter } from '../utils'
-import { testFileUpload } from './pages/file-upload/e2e-test'
-import { testFileDownload } from './pages/file-download/e2e-test'
-import { testStreaming } from './pages/streaming/e2e-test'
-import { testAbort } from './pages/abort/e2e-test'
-import { testClose } from './pages/close/e2e-test'
-import { testChannel } from './pages/channel/e2e-test'
-import { testFunction } from './pages/function/e2e-test'
-import { testStreamToServer } from './pages/stream-to-server/e2e-test'
-import { testLiveQuery } from './pages/live-query/e2e-test'
-import { testRxjs } from './pages/rxjs/e2e-test'
-import { testPublish } from './pages/publish/e2e-test'
-import { testRedisReconnect } from './pages/publish/redis-e2e-test'
-import { testRefIdentity } from './pages/ref-identity/e2e-test'
-import { testUploadRefusal } from './pages/channel/upload-refusal-e2e-test'
-import { testSessionEnd } from './pages/channel/session-end-e2e-test'
-import { testUploadAfterNetworkLoss, testUploadSessionEnd } from './pages/channel/wire-e2e-test'
-import { parseChannelTransports } from './channelTransports'
+import { networkSettled } from './e2e-utils'
 
-// Caddy serves https://localhost:8443 with its own internal CA — skip cert validation.
-;(globalThis as { process?: { env: Record<string, string | undefined> } }).process!.env.NODE_TLS_REJECT_UNAUTHORIZED =
-  '0'
-
-function testRunDocker() {
+/** Starts compose.yaml's stack: the servers behind Caddy, with Redis. Returns `false` when it skips the lane. */
+function runDocker(): boolean {
   // Skip locally when Docker is unavailable. On CI a missing Docker should fail loudly,
   // not silently shrink coverage.
   if (!isCI() && !isDockerAvailable()) {
     skip('SKIPPED: Docker is not available (`docker info` failed).')
-    return
+    return false
   }
+
+  // Caddy serves https://localhost:8443 with its own internal CA — skip cert validation.
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
   run('pnpm test:docker', {
     // Where the browser reaches Caddy: elsewhere than 8443 where the host port is Docker's to assign (compose.yaml).
@@ -81,39 +63,7 @@ function testRunDocker() {
   // First, so no test has a request in flight when the stack's network settles.
   test("the stack's network settles", networkSettled)
 
-  test('home page', async () => {
-    await navigate(`${getServerUrl()}/`, { waitUntil: 'load' })
-    await autoRetry(
-      async () => {
-        expect(await page.textContent('h1')).toBe('Welcome')
-      },
-      { timeout: 10_000 },
-    )
-  })
-
-  test('counter', async () => {
-    await testCounter()
-  })
-
-  testFileUpload(false, true)
-  testFileDownload()
-  testStreaming(true)
-  testAbort()
-  testClose(true)
-  testChannel(false, true)
-  testFunction(false, true)
-  testStreamToServer(false, true)
-  testLiveQuery()
-  testRxjs(true)
-  testPublish(false, true)
-  testRedisReconnect()
-  testRefIdentity()
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
-    testUploadRefusal()
-    testUploadSessionEnd()
-    testUploadAfterNetworkLoss()
-  }
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws') testSessionEnd()
+  return true
 }
 
 // `docker info` fails both when the CLI is missing and when the daemon is not running;

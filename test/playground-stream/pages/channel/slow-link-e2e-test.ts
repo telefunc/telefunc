@@ -17,7 +17,7 @@ import {
 } from '../../e2e-utils'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
 import { withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 import { onSlowLink } from '../../slowLinkCard'
 
 /** The playground's `pingInterval` (+server.ts): a wire whose page or server stops for about that long may be taken for
