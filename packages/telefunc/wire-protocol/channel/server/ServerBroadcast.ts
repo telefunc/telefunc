@@ -826,6 +826,7 @@ const Broadcast = {
     const signal = options?.signal
     if (signal?.aborted) return unsubscribeOf(() => {})
     const listening = adapter.subscribe(key, (serialized, info) => {
+      if (signal?.aborted) return
       const data = decodePublish<U>(serialized)
       callStaticListener(callback, data, makePublishInfo(key, info.seq, info.timestamp))
     })
@@ -841,6 +842,7 @@ const Broadcast = {
     const signal = options?.signal
     if (signal?.aborted) return unsubscribeOf(() => {})
     const listening = adapter.subscribeBinary(key, (data, info) => {
+      if (signal?.aborted) return
       // Give the listener its own bytes so it can mutate or transfer them.
       callStaticListener(callback, new Uint8Array(data), makePublishInfo(key, info.seq, info.timestamp))
     })

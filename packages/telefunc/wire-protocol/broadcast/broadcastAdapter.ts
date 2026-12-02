@@ -145,7 +145,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 
   /** Adds `onMessage` to `key`'s subscribers of one kind, and has the transport listen on `key` for the first. */
-  private register<T>(
+  private register<T extends string | Uint8Array>(
     subscriptions: Map<string, Set<OnMessage<T>>>,
     listenings: Map<string, Listening>,
     key: string,
@@ -164,8 +164,13 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       let starting = true
       listening = listeningOf(
         listen(transport, (payload, info) => {
-          if (starting) early.push([payload, info])
-          else this.deliver(subscriptions, key, payload, info)
+          if (starting) {
+            // The transport may reuse its buffer or info object once onMessage returns.
+            early.push([
+              typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
+              { seq: info.seq, timestamp: info.timestamp },
+            ])
+          } else this.deliver(subscriptions, key, payload, info)
         }),
       )
       starting = false

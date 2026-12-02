@@ -383,6 +383,77 @@ describe('a message the transport delivers inside listen()', () => {
       listening: transport.listening(),
     }).toEqual({ first: [1, 2], second: [2], starts: 1, listening: false })
   })
+
+  /** A transport whose `listen()` and `listenBinary()` deliver three messages before they return, reusing one buffer
+   *  and one info object for all of them. */
+  const replayingInsideListen = () => {
+    let active = 0
+    const replay = <T>(
+      onMessage: (payload: T, info: { seq: number; timestamp: number }) => void,
+      payload: (n: number) => T,
+    ) => {
+      const info = { seq: 0, timestamp: 1 }
+      for (const n of [1, 2, 3]) {
+        info.seq = n
+        onMessage(payload(n), info)
+      }
+      info.seq = 99
+      active++
+      return () => {
+        active--
+      }
+    }
+    const buffer = new Uint8Array(1)
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send: () => ({ seq: 1, timestamp: 1 }),
+        sendBinary: () => ({ seq: 1, timestamp: 1 }),
+        listen: (_key, onMessage) => replay(onMessage, (n) => JSON.stringify(n)),
+        listenBinary: (_key, onMessage) => {
+          const stop = replay(onMessage, (n) => {
+            buffer[0] = n * 10
+            return buffer
+          })
+          buffer[0] = 99
+          return stop
+        },
+      }),
+    )
+    return { listening: () => active > 0 }
+  }
+
+  it('the subscriber gets the bytes and info it was sent, though the transport reuses them', () => {
+    replayingInsideListen()
+    const heard: string[] = []
+    const stops = [
+      Broadcast.subscribe<number>(KEY, (n, info) => heard.push(`${n}@${info.seq}`)),
+      Broadcast.subscribeBinary(KEY, (data, info) => heard.push(`[${data[0]}]@${info.seq}`)),
+    ]
+    for (const stop of stops) stop()
+    expect(heard).toEqual(['1@1', '2@2', '3@3', '[10]@1', '[20]@2', '[30]@3'])
+  })
+
+  it('a subscriber that aborts its signal on the first message hears no other, and nothing listens after', () => {
+    const transport = replayingInsideListen()
+    const heard: string[] = []
+    const text = new AbortController()
+    const onText = (n: number) => {
+      heard.push(`${n}`)
+      text.abort()
+    }
+    Broadcast.subscribe<number>(KEY, onText, { signal: text.signal })
+    const binary = new AbortController()
+    const onBinary = (data: Uint8Array) => {
+      heard.push(`[${data[0]}]`)
+      binary.abort()
+    }
+    Broadcast.subscribeBinary(KEY, onBinary, { signal: binary.signal })
+    expect({
+      heard,
+      listening: transport.listening(),
+      abortListeners: getEventListeners(text.signal, 'abort').length + getEventListeners(binary.signal, 'abort').length,
+    }).toEqual({ heard: ['1', '[10]'], listening: false, abortListeners: 0 })
+  })
 })
 
 describe('Broadcast disallows channel methods', () => {
