@@ -137,8 +137,11 @@ class SocketSender implements WireQueue {
     let blocked: 'path' | 'copies' | null = null
     const sizes = this.path.sizes(this.pingInterval)
     this.mux.turns((lane, units) => {
-      const turn = this.serve(lane, sizes)
-      if (turn !== 'went' && blocked === null && units.length > 0 && lane !== FIN_LANE) blocked = this.blockedBy()
+      let copyLimited = false
+      const turn = this.serve(lane, sizes, () => void (copyLimited = true))
+      if (turn !== 'went' && blocked !== 'copies' && units.length > 0 && lane !== FIN_LANE) {
+        blocked = copyLimited ? 'copies' : 'path'
+      }
       return turn
     })
     const mark = this.path.takeDueMark(performance.now(), blocked === null ? null : 'data')
@@ -161,10 +164,10 @@ class SocketSender implements WireQueue {
   }
 
   /** Lane `lane`'s turn: whole frames while they fit the room and a turn's bytes, or one piece of its head. */
-  private serve(lane: number, { turn, whole }: Sizes): Turn {
+  private serve(lane: number, { turn, whole }: Sizes, onCopyCap: () => void): Turn {
     let handed = 0
     for (;;) {
-      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, whole) - handed
+      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, whole, onCopyCap) - handed
       const handing = this.mux.take(lane, room, { turn: turn - handed, whole, pieces: handed === 0 })
       if (handing === null) return handed > 0 ? 'went' : 'passed'
       const { head, body } = handing
@@ -179,15 +182,15 @@ class SocketSender implements WireQueue {
 
   /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket, as a piece
    *  of a frame larger than `whole` does. */
-  private roomFor(unit: Uint8Array<ArrayBuffer>, whole: number): number {
+  private roomFor(unit: Uint8Array<ArrayBuffer>, whole: number, onCopyCap: () => void): number {
     const room = this.path.room()
     if (!this.copies(unit.byteLength > whole && !isPublishBody(unit[0]))) return room
-    return Math.min(room, this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY)
-  }
-
-  /** Whether a lane that passed waits for copy room, or for the path. */
-  private blockedBy(): 'path' | 'copies' {
-    return this.path.room() > 0 ? 'copies' : 'path'
+    const copyRoom = this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY
+    if (copyRoom < room) {
+      onCopyCap()
+      return copyRoom
+    }
+    return room
   }
 
   /** Whether a message handed to the socket leaves a copy with it: one Telefunc `allocated` for it, a piece or frames

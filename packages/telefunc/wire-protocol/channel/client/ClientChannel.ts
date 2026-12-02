@@ -152,7 +152,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   get closed(): Promise<ChannelCloseResult> {
-    return this.lifecycle.observeClosed()
+    return this.lifecycle.closed
   }
 
   messages(options?: { signal?: AbortSignal }) {

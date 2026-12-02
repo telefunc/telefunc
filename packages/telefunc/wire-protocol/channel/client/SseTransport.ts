@@ -73,7 +73,7 @@ type EventsRead = { link: WireLink; pair: ReturnType<typeof pairPublishes>; frag
 type OpenState =
   | { tag: 'idle' }
   | { tag: 'deferred'; timer: ReturnType<typeof setTimeout> }
-  | { tag: 'opening' | 'awaiting-headers' | 'starting-reader' | 'open'; controller: AbortController }
+  | { tag: 'opening' | 'awaiting-headers' | 'open'; controller: AbortController }
 
 const IDLE: OpenState = { tag: 'idle' }
 
@@ -424,7 +424,7 @@ class SseTransport implements UpgradeSource {
       return null
     }
     assert(response.body)
-    this.openState = { tag: 'starting-reader', controller: abortController }
+    this.openState = { tag: 'opening', controller: abortController }
     return response.body
   }
 

@@ -17,9 +17,9 @@ const QUOTE_OR_BACKSLASH = /["\\]/g
 /** A backslash and the character it escapes in a quoted string, a `quoted-pair` (RFC 9110 section 5.6.4). */
 const QUOTED_PAIR = /\\([\s\S])/g
 
-/** A refusal `; name=value` parameter with optional whitespace around `=` and either a quoted value (group 2, closing
- *  quote optional and trailing characters before `;` ignored) or an unquoted value (group 3, trailing spaces trimmed). */
-const MIME_PARAMETER = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]?|[^"\\])*)"?[^;]*|([^;]*?)\s*(?=;|$))/g
+/** A refusal `; name=value` parameter with optional whitespace around `=` and either a quoted value (group 2) or an
+ *  unquoted value (group 3, trailing spaces trimmed). */
+const MIME_PARAMETER = /;\s*([^;=\s]+)\s*=\s*(?:"((?:\\[\s\S]|[^"\\])*)"|([^";]*?))\s*(?=;|$)/g
 
 /** What follows `kind=frames` in an end `wireEnd` wrote: a channel's index, where it names one, then the cause's code. */
 const WIRE_END_PARAMETERS = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/

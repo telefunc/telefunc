@@ -87,8 +87,6 @@ class ChannelLifecycle {
   /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
   private readonly timer = new DeadlineTimer()
-  /** Detects close callbacks that read the outcome and may be waiting for their own close to finish. */
-  private closeObservations = 0
   /** The cached error for sends attempted after the channel ends. */
   private sendAfterEndError: ChannelClosedError | undefined = undefined
 
@@ -107,14 +105,8 @@ class ChannelLifecycle {
     return this.openedDeferred.promise
   }
 
-  /** Public close observation for ServerChannel.closed. */
+  /** Resolves with the channel's close result (`null` on clean close, else the error). */
   get closed(): Promise<ChannelCloseResult> {
-    return this.observeClosed()
-  }
-
-  /** Observe the shared close promise, which resolves with the channel's close result. */
-  observeClosed(): Promise<ChannelCloseResult> {
-    this.closeObservations++
     if (this.closedDeferred === null) {
       const closed = createDeferred<ChannelCloseResult>()
       this.closedDeferred = closed
@@ -218,7 +210,7 @@ class ChannelLifecycle {
   /** The app's `close()`: begins the close, or asks the one under way for `timeoutMs` at most. Every call resolves with
    *  the one outcome, `closed`'s. `peerAbsent`: no page will ever attach. */
   close(timeoutMs: number, { peerAbsent = false } = {}): Promise<ChannelCloseResult> {
-    const closed = this.observeClosed()
+    const closed = this.closed
     this.beginClose(timeoutMs, peerAbsent)
     return closed
   }
@@ -344,15 +336,13 @@ class ChannelLifecycle {
     })
   }
 
-  /** Invoke close callbacks and skip waiting on any callback that observed its own close promise. */
+  /** Invoke close callbacks and wait for every async cleanup promise within the close deadline. */
   private fireClose(err: Error | undefined): void {
     this.runningCleanup = 1
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
-      const observationsBefore = this.closeObservations
       const pending = this.invokeCloseCallback(listener, err ?? null)
-      const awaitsOutcome = this.closeObservations !== observationsBefore
-      if (pending !== undefined && !awaitsOutcome) void this.trackCloseListener(pending)
+      if (pending !== undefined) void this.trackCloseListener(pending)
     }
     this.closeListeners.clear()
     this.cleanupStepDone()

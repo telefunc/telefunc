@@ -22,7 +22,7 @@ class UploadBodyReader {
   private left: number | undefined
   /** The file whose pull owns the body position, including while it skips earlier files. */
   private holder: FileRead | null = null
-  /** Wakes waiting pulls when the position is released or an earlier file closes, cancels, or unlocks. */
+  /** Wakes waiting pulls when the position is released or an earlier file closes or cancels. */
   private positionChanged: Deferred<void> | null = null
 
   constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable, clientGone: AbortSignal) {
@@ -72,7 +72,7 @@ class UploadBodyReader {
 
   /** A later pull waits for a locked earlier file. It discards earlier files without a reader. */
   private fileStream(index: number): ReadableStream<Uint8Array<ArrayBuffer>> {
-    const file = new FileRead(index, this.pullFile, this.cancelFile, () => this.wake())
+    const file = new FileRead(index, this.pullFile, this.cancelFile)
     if (this.filesClosed) file.fail(this.frames.truncation())
     else this.files.set(index, file)
     return file.stream
@@ -192,12 +192,7 @@ class FileRead {
   readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>
   private controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>> | null = null
 
-  constructor(
-    index: number,
-    pull: (file: FileRead) => Promise<void>,
-    cancel: (file: FileRead) => void,
-    onReaderReleased: () => void,
-  ) {
+  constructor(index: number, pull: (file: FileRead) => Promise<void>, cancel: (file: FileRead) => void) {
     this.index = index
     this.stream = new ReadableStream<Uint8Array<ArrayBuffer>>(
       {
@@ -207,20 +202,6 @@ class FileRead {
       },
       { highWaterMark: 0 },
     )
-    const stream = this.stream
-    Object.defineProperty(stream, 'getReader', {
-      configurable: true,
-      writable: true,
-      value(this: typeof stream, ...args: Parameters<typeof stream.getReader>) {
-        const reader = ReadableStream.prototype.getReader.apply(this, args)
-        if (this === stream) {
-          void reader.closed.catch(() => {
-            if (!stream.locked) onReaderReleased()
-          })
-        }
-        return reader
-      },
-    })
   }
 
   get over(): boolean {
