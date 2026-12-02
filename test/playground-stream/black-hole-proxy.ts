@@ -1,4 +1,4 @@
-export { startBlackHoleProxy, PacedDirection }
+export { startBlackHoleProxy }
 export type { BlackHoleProxy }
 
 import * as net from 'node:net'

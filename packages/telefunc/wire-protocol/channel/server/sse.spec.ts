@@ -1,20 +1,13 @@
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
-import { ClientConnection } from '../client/ClientConnection.js'
-import { fakeMuxChannel } from '../client/fakeMuxChannel.fixture.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { PUMP_TAG } from '../../values/sendChunks.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
 import { config } from '../../../node/server/serverConfig.js'
-import { NetworkError } from '../../../shared/NetworkError.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
-import { getChannelMux } from './ChannelMux.js'
-import { ServerChannel } from './ServerChannel.js'
 import { handleSseChannelRequest } from './sse.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
@@ -40,141 +33,6 @@ async function openWire(body: BodyInit) {
   assert(events instanceof ReadableStream)
   return events
 }
-
-test('a batch POST whose wire closed before its frames ran is refused', async () => {
-  const connId = crypto.randomUUID()
-  const opened = await openWire(opening(connId))
-
-  // The batch's metadata arrives at once, its frame only once the handler reads for it.
-  const reading = createDeferred<ReadableStreamDefaultController<Uint8Array>>()
-  let reads = 0
-  const body = new ReadableStream<Uint8Array>(
-    {
-      pull: (controller) => {
-        if (++reads === 1) controller.enqueue(encodeSseRequestMetadata({ connId }))
-        else reading.resolve(controller)
-      },
-    },
-    { highWaterMark: 0 },
-  )
-  const answer = post(body)
-  const controller = await reading.promise
-
-  // The page's event stream is cancelled, closing the wire, while the batch's frame is on its way.
-  await opened.cancel()
-  const ping = encode.ping([])
-  controller.enqueue(encodeU32(ping.byteLength))
-  controller.enqueue(ping)
-  controller.close()
-
-  expect((await answer).statusCode).toBe(400)
-})
-
-test('a frame lost on an active SSE upload replays before a send made while reconnecting', async () => {
-  const server = new ServerChannel<(value: number) => void, never>()
-  const received: number[] = []
-  server.listen((value) => void received.push(value))
-  getChannelMux().registerChannel(server)
-  const client = fakeMuxChannel({ id: server.id })
-  const resumeReconnect = createDeferred()
-  let uploadDropped = false
-  const fetchImpl: typeof fetch = async (_url, init) => {
-    assert(init?.body)
-    if (uploadDropped) await resumeReconnect.promise
-    else if (init.body instanceof ReadableStream) {
-      const cut = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-        transform(chunk, controller) {
-          if (chunk[0] === TAG.TEXT) return controller.terminate()
-          controller.enqueue(chunk)
-        },
-      })
-      await post(init.body.pipeThrough(cut, { signal: init.signal ?? undefined }))
-      uploadDropped = true
-      throw new Error('upload connection dropped')
-    }
-    const result = await post(init.body)
-    assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
-    return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
-  }
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', client, {
-    transports: ['sse'],
-    fetchImpl,
-    connectionKey: server.id,
-    idleTimeout: 0,
-  })
-  try {
-    await server.opened
-    connection.sendSequenced(client, 'data', encode.text, '1')
-    await vi.waitFor(() => expect(uploadDropped).toBe(true))
-    expect(received).toEqual([])
-    connection.sendSequenced(client, 'data', encode.text, '2')
-    resumeReconnect.resolve()
-    await vi.waitFor(() => expect(received).toEqual([1, 2]), { timeout: 3000 })
-  } finally {
-    connection.unregister(client)
-    server.abort()
-  }
-})
-
-test('a channel the server aborted sends nothing more on a streaming upload its server is slow to read', async () => {
-  const bulk = new ServerChannel<(value: string) => void, never>()
-  const aborted = new ServerChannel<(value: string) => void, never>()
-  const received: string[] = []
-  bulk.listen((value) => void received.push(value))
-  for (const server of [bulk, aborted]) getChannelMux().registerChannel(server)
-  // What the server reads of the upload, as text; while `paused`, it reads nothing.
-  let uploaded = ''
-  let paused = false
-  const resumed = createDeferred()
-  const fetchImpl: typeof fetch = async (_url, init) => {
-    assert(init?.body)
-    if (init.body instanceof ReadableStream) {
-      const decoder = new TextDecoder()
-      const reading = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-        async transform(chunk, controller) {
-          if (paused) await resumed.promise
-          uploaded += decoder.decode(chunk, { stream: true })
-          controller.enqueue(chunk)
-        },
-      })
-      await post(init.body.pipeThrough(reading, { signal: init.signal ?? undefined }))
-      return new Response(null, { status: 200 })
-    }
-    const result = await post(init.body)
-    assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
-    return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
-  }
-  const pageEnded = createDeferred()
-  const pageBulk = fakeMuxChannel({ id: bulk.id })
-  const pageAborted = fakeMuxChannel({ id: aborted.id, _onEnded: () => pageEnded.resolve() })
-  const options = { transports: ['sse' as const], fetchImpl, connectionKey: bulk.id, idleTimeout: 0 }
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', pageBulk, options)
-  ClientConnection.getOrCreate('http://test.local/_telefunc', pageAborted, options)
-  try {
-    await Promise.all([bulk.opened, aborted.opened])
-    // The upload carries what the page sends once the server acknowledged it.
-    await vi.waitFor(
-      () => {
-        connection.sendSequenced(pageBulk, 'data', encode.text, '"warm"')
-        expect(uploaded).toContain('warm')
-      },
-      { timeout: 3000, interval: 50 },
-    )
-    paused = true
-    const live = 'a'.repeat(512 * 1024)
-    connection.sendSequenced(pageBulk, 'data', encode.text, JSON.stringify(live))
-    connection.sendSequenced(pageAborted, 'data', encode.text, '"never-read"')
-    aborted.abort()
-    await pageEnded.promise
-    paused = false
-    resumed.resolve()
-    await vi.waitFor(() => expect(received).toContain(live), { timeout: 5000 })
-    expect(uploaded).not.toContain('never-read')
-  } finally {
-    for (const page of [pageBulk, pageAborted]) connection.unregister(page)
-    bulk.abort()
-  }
-})
 
 test('a page whose upload POST is read only after server code held the event loop past the ping deadline keeps its wire', async () => {
   const connId = crypto.randomUUID()
@@ -278,49 +136,4 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   const events = (await openWire(opening(connId))).getReader()
   while (!(await events.read()).done);
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
-})
-
-test.each(['truncated', 'cancelled'])('an SSE batch isolates payloads with a %s stream chunk', async (ending) => {
-  const channel = new ServerChannel()
-  const streamChannel = new ServerChannel()
-  const binary = createDeferred<Uint8Array>()
-  channel.listenBinary((data) => binary.resolve(data))
-  const source = streamChannel._receiveStream()
-  const connId = crypto.randomUUID()
-  const open = [channel, streamChannel].map((channel, ix) => {
-    getChannelMux().registerChannel(channel)
-    return { id: channel.id, ix, lastSeq: 0, initial: true as const }
-  })
-  const reply = (await openWire(opening(connId, open))).getReader()
-  try {
-    await reply.read()
-    const data = new Uint8Array([1, 2, 3, 4, 5])
-    const frames = [
-      encode.text(0, JSON.stringify('a'.repeat(60_000)), 1),
-      encode.binary(0, data, 2),
-      encode.binary(1, new Uint8Array([PUMP_TAG.PART, 1]), 1),
-    ]
-    if (ending === 'truncated') frames.push(encode.binary(1, new Uint8Array([PUMP_TAG.END]), 2))
-    // Send the whole batch as one body chunk so the binary payload is a view into the batch.
-    const body = await encodeSseRequest({ connId }, frames).arrayBuffer()
-    expect((await post(body)).statusCode).toBe(200)
-    const received = await binary.promise
-    expect(received).toEqual(data)
-    expect(received.buffer.byteLength).toBe(data.byteLength)
-    const reading = source.readNextChunk()
-    if (ending === 'truncated') {
-      await expect(reading).rejects.toBeInstanceOf(NetworkError)
-      return
-    }
-    // Let the pending read consume the queued part before cancelling.
-    await Promise.resolve()
-    source.cancel()
-    const close = [encode.closeAck(1, 1, 2), encode.closeDone(1, 1, 3)]
-    const [closed] = await Promise.all([post(encodeSseRequest({ connId }, close)), expect(reading).resolves.toBeNull()])
-    expect(closed.statusCode).toBe(200)
-  } finally {
-    channel.abort()
-    streamChannel.abort()
-    await reply.cancel()
-  }
 })

@@ -425,7 +425,7 @@ Channels and broadcasts signal failure through these errors:
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | Connection lost beyond `reconnectTimeout` | Closed | Auto-closed — recreate if needed |
+| `NetworkError` (`isChannel: true`) | Connection lost beyond `reconnectTimeout`, or a reconnect needs a message the client's replay buffer discarded | Closed | Auto-closed — recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` was refused — the server already holds too much for that client | **Open** | Only the refused `send()` rejects; `await` your sends to apply backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
@@ -439,7 +439,7 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts, as long as the client is back within `reconnectTimeout`:
+If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts, as long as the client is back within `reconnectTimeout` and still has any unconfirmed messages the server needs in its replay buffer:
 
 - Accepted messages (without `lossy: true`) sent while offline are buffered and delivered in order on reconnect.
 - Retained messages (without `lossy: true`) lost in the disconnect are resent after reconnect.

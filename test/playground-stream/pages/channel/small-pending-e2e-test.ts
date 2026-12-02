@@ -15,11 +15,21 @@ import { startBlackHoleProxy } from '../../black-hole-proxy'
 import { parseChannelTransports } from '../../channelTransports'
 import {
   CHANNEL_TRANSPORT,
+  CREDIT_MSG_WINDOW_MAX,
   MAX_CHANNELS_PER_CONNECTION,
+  WIRE_RECV_BACKLOG_BASE_FRAMES,
   WIRE_VERSION,
+  WS_CLOSE_PAGE_LEFT,
 } from '../../../../packages/telefunc/wire-protocol/constants'
 import { encodeSseRequest } from '../../../../packages/telefunc/wire-protocol/wire/envelope'
-import { encode } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import {
+  decode,
+  encode,
+  lengthBytes,
+  messageFrames,
+  writeMessageFrame,
+} from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 import { pingDeadline } from '../../../../packages/telefunc/wire-protocol/wire/pingDeadline'
 import type { ChannelMemoryPeak } from '../../channel-memory'
 import { sendRefusedWarning } from '../../../utils'
@@ -117,7 +127,82 @@ async function openUnreadEventStream() {
   }
 }
 
-/** What the server's channel memory holds, and the most it held since the last `openUnreadEventStream()`. */
+/** The WebSockets `openWebSocket()` opened that the test hasn't closed yet. */
+const webSockets = new Set<WebSocket>()
+
+/** Each test that opens a WebSocket closes them all as it ends, however it ends. */
+function closeWebSockets() {
+  for (const ws of webSockets) ws.close(WS_CLOSE_PAGE_LEFT)
+  webSockets.clear()
+}
+
+/** A WebSocket of a page of the test's own, through `origin`: the texts it receives, the upgrades it is READY for, and
+ *  the indexes each RECONCILED attaches. */
+async function openWebSocket(origin = getServerUrl()) {
+  const url = new URL(`/_telefunc?wire=${WIRE_VERSION}`, origin)
+  url.protocol = 'ws:'
+  const ws = new globalThis.WebSocket(url)
+  webSockets.add(ws)
+  ws.binaryType = 'arraybuffer'
+  const texts: unknown[] = []
+  const ready: string[] = []
+  const attached: number[][] = []
+  ws.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+    for (const raw of messageFrames(new Uint8Array(data))) {
+      const frame = decode(raw)
+      if (frame.tag === TAG.TEXT) texts.push(JSON.parse(frame.text))
+      if (frame.tag === TAG.READY) ready.push(frame.payload.upgradeId)
+      if (frame.tag === TAG.RECONCILED) attached.push(frame.payload.open.map(({ ix }) => ix))
+    }
+  }
+  const closed = new Promise((resolve) => ws.addEventListener('close', resolve))
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve
+    ws.onclose = () => reject(new Error('The WebSocket closed before it opened'))
+  })
+  return {
+    ws,
+    texts,
+    ready,
+    attached,
+    closed,
+    send: (frames: Uint8Array<ArrayBuffer>[]) => ws.send(messageOf(frames)),
+  }
+}
+
+/** Frames one past what a connection with two channels may have unhandled. */
+const OVER_BACKLOG = WIRE_RECV_BACKLOG_BASE_FRAMES + 2 * CREDIT_MSG_WINDOW_MAX + 1
+
+/** `onChannelPair()`'s two channels, attached at indexes 0 and 1 on a WebSocket through `origin` of a session of the
+ *  test's own. */
+async function openChannelPair(origin?: string) {
+  const call = await fetch(`${getServerUrl()}/_telefunc`, {
+    method: 'POST',
+    headers: { 'x-telefunc-request': 'txt' },
+    body: JSON.stringify({ file: '/pages/channel/SmallPendingExtra.telefunc.ts', name: 'onChannelPair', args: [] }),
+  })
+  expect(call.ok).toBe(true)
+  const { ids } = JSON.parse(await call.text()).ret as { ids: [string, string] }
+  const sessionId = crypto.randomUUID()
+  const first = await openWebSocket(origin)
+  const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0, initial: true as const }))
+  first.send([encode.reconcile({ sessionId, attempt: 1, open })])
+  await autoRetry(() => expect(first.attached).deep.equal([[0, 1]]))
+  return { ids, sessionId, first }
+}
+
+/** `frames` as one WebSocket message. */
+function messageOf(frames: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
+  const message = new Uint8Array(
+    frames.reduce((bytes, frame) => bytes + lengthBytes(frame[0] as number) + frame.byteLength, 0),
+  )
+  let at = 0
+  for (const [i, frame] of frames.entries()) at = writeMessageFrame(message, at, frame, i < frames.length - 1)
+  return message.subarray(0, at)
+}
+
+/** What the server's channel memory holds, and the most it held since the last `openUnreadEventStream()` or
+ *  `openChannelPair()`. */
 async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
   await runServerAction('channelMemory')
   return JSON.parse(defined((await getCleanupState()).channelMemory, 'channelMemory'))
@@ -371,6 +456,99 @@ function testSmallPending() {
       },
       { timeout: 30_000 },
     )
+  })
+
+  // On a WebSocket, whose messages the server takes whole: a batch POST's frames are handled one at a time.
+  test("channel: a channel that sends past what the server holds unhandled ends alone with ChannelOverflowError, and its session's other channel attaches again on the next connection and goes on", async () => {
+    try {
+      const { ids, sessionId, first } = await openChannelPair()
+      const [other, flooding] = ids
+      first.send(Array.from({ length: OVER_BACKLOG }, (_, i) => encode.text(1, '0', i + 1)))
+      await first.closed
+      await autoRetry(async () => {
+        expect((await getCleanupState())[`channelPair_${flooding}`]).toBe('ChannelOverflowError')
+      })
+
+      const second = await openWebSocket()
+      second.send([encode.reconcile({ sessionId, attempt: 2, open: [{ id: other, ix: 0, lastSeq: 0 }] })])
+      await autoRetry(() => expect(second.attached).deep.equal([[0]]))
+      second.send([encode.text(0, JSON.stringify('next'), 1)])
+      await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
+      expect((await getCleanupState())[`channelPair_${other}`]).toBe(undefined)
+    } finally {
+      closeWebSockets()
+    }
+  })
+
+  test("channel: a flood of the connection's own frames past what the server holds unhandled ends its session, each of its channels with ChannelOverflowError", async () => {
+    try {
+      const { ids, first } = await openChannelPair()
+      first.send(Array.from({ length: OVER_BACKLOG }, () => encode.ping()))
+      await first.closed
+      await autoRetry(async () => {
+        const state = await getCleanupState()
+        expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal(['ChannelOverflowError', 'ChannelOverflowError'])
+      })
+    } finally {
+      closeWebSockets()
+    }
+  })
+
+  // The page's link carries 1 B/s down: the PONGs the server answers its PINGs with wait on the server's socket.
+  test("channel: a WebSocket that doesn't take what the server sends past maxMemory is dropped as a lost wire, the server lets go of what it held, and its channels attach again on the next connection and go on", async () => {
+    const proxy = await startBlackHoleProxy(getServerUrl())
+    try {
+      const { ids, sessionId, first } = await openChannelPair(proxy.url)
+      const before = (await channelMemory()).total
+      proxy.pace({ downBytesPerSecond: 1, upBytesPerSecond: 1_000_000, queueBytes: 1024 })
+      let lost = false
+      void first.closed.then(() => (lost = true))
+      // Ten PINGs a message, which the server handles as they come, and keeps the wire's ping deadline.
+      for (let round = 0; round < 500 && !lost; round++) {
+        first.send(widePings(10))
+        await sleep(20)
+      }
+      expect(lost).toBe(true)
+      const { held, maxMemory } = await channelMemory()
+      expect(held).greaterThan(maxMemory / 2)
+      await autoRetry(async () => {
+        expect((await channelMemory()).total).lessThanOrEqual(before)
+      })
+
+      const second = await openWebSocket()
+      const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
+      second.send([encode.reconcile({ sessionId, attempt: 2, open })])
+      await autoRetry(() => expect(second.attached).deep.equal([[0, 1]]))
+      second.send([encode.text(0, JSON.stringify('next'), 1)])
+      await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
+      const state = await getCleanupState()
+      expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
+    } finally {
+      closeWebSockets()
+      await proxy.close()
+    }
+  })
+
+  test("channel: a BARRIER that names another session than its WebSocket's ends that WebSocket, and the other session's staged upgrade isn't committed and its channel goes on", async () => {
+    try {
+      const a = await openChannelPair()
+      const b = await openChannelPair()
+      const probe = await openWebSocket()
+      const upgradeId = crypto.randomUUID()
+      probe.send([encode.prepare({ upgradeId, sessionId: b.sessionId, attempt: 2 })])
+      await autoRetry(() => expect(probe.ready).deep.equal([upgradeId]))
+
+      const open = b.ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
+      a.first.send([encode.barrier({ sessionId: b.sessionId, upgradeId, open })])
+      await a.first.closed
+      b.first.send([encode.text(0, JSON.stringify('still-open'), 1)])
+      await autoRetry(() => expect(b.first.texts).deep.equal(['back: still-open']))
+      expect(probe.attached).deep.equal([])
+      const state = await getCleanupState()
+      expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
+    } finally {
+      closeWebSockets()
+    }
   })
 
   // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.

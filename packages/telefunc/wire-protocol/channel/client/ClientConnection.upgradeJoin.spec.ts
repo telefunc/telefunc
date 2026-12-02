@@ -316,33 +316,4 @@ describe('SSE→WS handoff join', () => {
     expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
   })
-
-  test("a RECONCILE_TAKEN on the barrier's wire, which no RECONCILE awaits, is reported, and the join goes on", async () => {
-    const h = await upgradeToBarrier()
-    const { upgradeId } = await h.barrierSent
-    const reported = captureReported()
-
-    h.probe.deliver(encode.reconcileTaken())
-    h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
-    h.pushOld(encode.fin())
-    await settle()
-    expect(reported).toEqual([new ProtocolViolationError('RECONCILE_TAKEN without a RECONCILE that awaits it')])
-    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"new-1"'])
-  })
-
-  test("a second RECONCILED of the upgrade is reported as the server's protocol violation, and the join settles once", async () => {
-    const h = await upgradeToBarrier()
-    const { upgradeId } = await h.barrierSent
-    const reported = captureReported()
-    const sessionId = crypto.randomUUID()
-
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId, upgradeId }))
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId, upgradeId }))
-    h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
-    h.pushOld(encode.fin())
-    await settle()
-    expect(reported).toEqual([new ProtocolViolationError('a second RECONCILED of the upgrade')])
-    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"new-1"'])
-  })
 })

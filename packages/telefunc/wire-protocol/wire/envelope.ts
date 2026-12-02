@@ -19,6 +19,7 @@ export {
 }
 export type { SseRequestMetadata }
 
+import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
 
@@ -60,7 +61,9 @@ function writeU32(bytes: Uint8Array, at: number, n: number): void {
 }
 
 function decodeU32(bytes: Uint8Array): number {
-  return ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0
+  const [b0, b1, b2, b3] = bytes
+  assert(b0 !== undefined && b1 !== undefined && b2 !== undefined && b3 !== undefined)
+  return ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0
 }
 
 function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {

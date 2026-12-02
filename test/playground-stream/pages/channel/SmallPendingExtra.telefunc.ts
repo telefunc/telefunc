@@ -1,4 +1,4 @@
-export { onBroadcastKeys, onUnreadSends, onUnreadEventStream }
+export { onBroadcastKeys, onUnreadSends, onUnreadEventStream, onChannelPair }
 
 import { Channel, BroadcastChannel } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -61,17 +61,32 @@ function sendToUnread() {
 }
 
 /** A channel for a page of the test's own, which reads nothing of its event stream. How it ends goes in
- *  `cleanupState.unreadEventStream_<id>`; the test's `channelMemory` action puts what the server's channel memory holds,
- *  and the most it held since this call, in `cleanupState.channelMemory`. */
+ *  `cleanupState.unreadEventStream_<id>`. */
 async function onUnreadEventStream() {
   const channel = new Channel<never, never>()
   const id = channel.id
-  const peak = watchChannelMemory()
+  watchChannelMemoryAction()
   channel.onClose((err) => void (cleanupState[`unreadEventStream_${id}`] = err ? err.name : 'clean'))
+  return { channel: channel.client, channelId: id }
+}
+
+/** The test's `channelMemory` action puts what channel memory holds, and its peak since now, in `cleanupState`. */
+function watchChannelMemoryAction() {
+  const peak = watchChannelMemory()
   onServerAction(
     'channelMemory',
     () => void (cleanupState.channelMemory = JSON.stringify({ ...peak(), total: channelMemoryHeld() })),
     { once: false },
   )
-  return { channel: channel.client, channelId: id }
+}
+
+/** Two channels for a raw page of the test's own, the first echoing `back: <message>`; how each ends is `channelPair_<id>`. */
+async function onChannelPair() {
+  watchChannelMemoryAction()
+  const channels = [new Channel<string, string>(), new Channel<string, string>()] as const
+  for (const channel of channels)
+    channel.onClose((err) => void (cleanupState[`channelPair_${channel.id}`] = err ? err.name : 'clean'))
+  const [first, second] = channels
+  first.listen((msg) => void first.send(`back: ${msg}`))
+  return { ids: channels.map(({ id }) => id), first: first.client, second: second.client }
 }

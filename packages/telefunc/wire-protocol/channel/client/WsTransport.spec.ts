@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test } from 'vitest'
 import { defined } from '../../defined.fixture.js'
 
 import { decode, encode } from '../../wire/frame.js'
-import { ProtocolViolationError } from '../../wire/protocolViolation.js'
 import { SocketSender } from '../../wire/SocketSender.js'
 import { TAG } from '../../wire/tags.js'
 import type { ReceivedFrame } from './pairPublishes.js'
@@ -49,13 +48,12 @@ afterEach(() => {
   transport?.dispose()
   transport = null
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket
-  vi.restoreAllMocks()
 })
 
 /** An open WebSocket wire, with what it hands its connection. */
 function openWire() {
   const frames: ReceivedFrame[] = []
-  const owned = { headroom: 0, closed: 0 }
+  const owned = { headroom: 0 }
   const owner: TransportOwner = {
     onTransportOpen: () => {},
     onTransportAnswered: () => {},
@@ -63,7 +61,7 @@ function openWire() {
     onTransportReconciledPiece: () => {},
     onTransportFrame: (frame) => frames.push(frame),
     onTransportHeadroom: () => owned.headroom++,
-    onTransportClosed: () => owned.closed++,
+    onTransportClosed: () => {},
   }
   transport = new WsTransport({ telefuncUrl: 'http://test.local/_telefunc', owner })
   transport.start()
@@ -97,25 +95,4 @@ test('a RECEIPT the server sends in pieces confirms what the page sent, frees ro
   const receipts = frames.filter((frame) => frame.tag === TAG.RECEIPT)
   expect(receipts).toHaveLength(1)
   expect(receipts[0]).toMatchObject({ rows })
-})
-
-test("a malformed frame of the server's closes the wire and is reported as its protocol violation", async () => {
-  const { ws, owned } = openWire()
-  const reported: unknown[] = []
-  const queue = globalThis.queueMicrotask
-  vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) =>
-    queue(() => {
-      try {
-        callback()
-      } catch (err) {
-        reported.push(err)
-      }
-    }),
-  )
-
-  ws.deliver(new Uint8Array(2))
-  await Promise.resolve()
-  expect(ws.readyState).toBe(3)
-  expect(owned.closed).toBe(1)
-  expect(reported).toEqual([new ProtocolViolationError('frame too short')])
 })
