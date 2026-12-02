@@ -13,9 +13,9 @@ type HeadersInput = Record<string, string | string[] | undefined> | [string, str
  * The `Request` has the URL, method and headers but no body, so it needs no `duplex: 'half'`: Telefunc reads the body
  * from `readable` itself, which costs less per chunk than a Web stream over it.
  *
- * `request.signal` aborts once the client leaves mid-body or before `response` ends (without `response`: once the socket
- * closes, until `unwatch()`). `clientGone` aborts with it, and also once the socket closes before the body's end, even
- * after the response ended: a call that answered can still read its upload.
+ * `request.signal` aborts once the client leaves before `response` ends, mid-body included (without `response`: once
+ * the socket closes, until `unwatch()`). `clientGone` aborts with it, and also once the socket closes before the body's
+ * end, even after the response ended: a call that answered can still read its upload.
  */
 function createNodeHttpRequest({
   readable,
