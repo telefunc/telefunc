@@ -156,27 +156,44 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     ) => BroadcastUnsubscribe,
   ): Listening {
     // The transport listens before the subscriber is added, so a listen() that throws leaves nothing registered. What it
-    // delivers inside listen() waits until the subscriber is added.
+    // delivers waits, in order, until the subscriber is added and has had the messages before it.
     const transport = this.transport
     let listening = transport ? listenings.get(key) : undefined
-    let early: [T, WirePublishInfo][] | undefined
+    let early: Fifo<{ payload: T; info: WirePublishInfo; size: number }> | undefined
+    let earlyBytes = 0
+    let earlyOverflow = false
     if (transport && !listening) {
-      early = []
-      listening = listeningOf(
+      early = new Fifo()
+      const started = listeningOf(
         listen(transport, (payload, info) => {
-          if (early) {
-            // The transport may reuse its buffer or info object once onMessage returns.
-            early.push([
-              typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
-              { seq: info.seq, timestamp: info.timestamp },
-            ])
-          } else this.deliver(subscriptions, key, payload, info)
+          if (!early) return this.deliver(subscriptions, key, payload, info)
+          if (earlyOverflow) return
+          const size = channelMemory.heldFrameBytes(
+            typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength,
+          )
+          // One message alone goes through whatever its size.
+          if (earlyBytes > 0 && earlyBytes + size > CHANNEL_HOLD_MAX_BYTES) {
+            earlyOverflow = true
+            early = new Fifo()
+            return
+          }
+          earlyBytes += size
+          // The transport may reuse its buffer or info object once onMessage returns.
+          early.push({
+            payload: typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
+            info: { seq: info.seq, timestamp: info.timestamp },
+            size,
+          })
         }),
       )
+      if (earlyOverflow) {
+        early = undefined
+        started.unsubscribe()
+        throw earlyOverflowError()
+      }
+      listening = started
       listenings.set(key, listening)
     }
-    const pending = early
-    early = undefined
 
     const subs = subscriptions.get(key) ?? new Set<OnMessage<T>>()
     subscriptions.set(key, subs)
@@ -187,7 +204,20 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       this.releaseUnsub(listenings, key)
       this.releaseSeq(key)
     }
-    if (pending) for (const [payload, info] of pending) this.deliver(subscriptions, key, payload, info)
+    if (early) {
+      try {
+        for (let item = early.shift(); item !== undefined; item = early.shift()) {
+          earlyBytes -= item.size
+          this.deliver(subscriptions, key, item.payload, item.info)
+          if (earlyOverflow) throw earlyOverflowError()
+        }
+      } catch (err) {
+        unsubscribe()
+        throw err
+      } finally {
+        early = undefined
+      }
+    }
     return { unsubscribe, opened: listening?.opened }
   }
 
@@ -318,6 +348,12 @@ function listeningOf(started: BroadcastUnsubscribe): Listening {
  *  delivery, gets none. */
 function* stillSubscribed<T, D>(publishedTo: { target: T; deliver: D }[], subs: Set<T> | undefined): Generator<D> {
   for (const { target, deliver } of publishedTo) if (subs?.has(target)) yield deliver
+}
+
+function earlyOverflowError(): ChannelOverflowError {
+  return new ChannelOverflowError(
+    `Subscribe rejected: messages the broadcast transport delivered while the subscription started exceeded ${CHANNEL_HOLD_MAX_BYTES} bytes; deliver less from listen()`,
+  )
 }
 
 function endlessAnswersError(): ChannelOverflowError {

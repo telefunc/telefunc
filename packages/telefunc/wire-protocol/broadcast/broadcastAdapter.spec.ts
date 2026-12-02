@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Broadcast, ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { ServerReplay } from '../channel/server/ServerReplay.js'
 import { MemoryAccount } from '../channel/server/channelMemory.js'
+import { ChannelOverflowError } from '../channel/channelErrors.js'
+import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
@@ -342,16 +344,99 @@ describe('a message the transport delivers inside listen()', () => {
     })
   })
 
-  it('the subscriber hears it, then the next publish', async () => {
-    const transport = deliveringInsideListen()
-    const heard: number[] = []
-    const broadcast = room()
-    const stop = broadcast.subscribe((n) => heard.push(n))
-    await stop.opened
-    await Broadcast.publish(KEY, 2)
+  it('a publish from the first of the messages it delivered comes after the rest, as the broker sent them', () => {
+    const sent: number[] = []
+    let inside = false
+    let disposals = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const send = (_key: string, payload: string) => {
+      const info = { seq: sent.length + 1, timestamp: 1 }
+      sent.push(info.seq)
+      deliver?.(payload, info)
+      return info
+    }
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send,
+        sendBinary: () => ({ seq: 0, timestamp: 1 }),
+        listen: (key, onMessage) => {
+          deliver = onMessage
+          inside = true
+          send(key, '1')
+          send(key, '2')
+          inside = false
+          return () => {
+            disposals++
+            deliver = undefined
+          }
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const heard: string[] = []
+    const stop = Broadcast.subscribe<number>(KEY, (n) => {
+      heard.push(inside ? `${n} inside` : `${n}`)
+      if (n === 1) void Broadcast.publish(KEY, 3)
+    })
     stop()
-    broadcast.abort()
-    expect({ heard, listening: transport.listening() }).toEqual({ heard: [1, 2], listening: false })
+    expect({ sent, heard, disposals }).toEqual({ sent: [1, 2, 3], heard: ['1', '2', '3'], disposals: 1 })
+  })
+
+  it('a subscriber that throws on it is not left subscribed', () => {
+    let active = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const adapter = new DefaultBroadcastAdapter({
+      send: (_key, payload) => {
+        const info = { seq: 2, timestamp: 1 }
+        deliver?.(payload, info)
+        return info
+      },
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: (_key, onMessage) => {
+        active++
+        deliver = onMessage
+        onMessage('1', { seq: 1, timestamp: 1 })
+        return () => {
+          active--
+          deliver = undefined
+        }
+      },
+      listenBinary: () => () => {},
+    })
+    const failing = () => {
+      throw new Error('subscriber failed')
+    }
+    expect(() => adapter.subscribe(KEY, failing)).toThrow('subscriber failed')
+    expect(active).toBe(0)
+    const heard: string[] = []
+    const { unsubscribe } = adapter.subscribe(KEY, (payload) => heard.push(payload))
+    adapter.publish(KEY, '2')
+    unsubscribe()
+    expect({ heard, active }).toEqual({ heard: ['1', '2'], active: 0 })
+  })
+
+  it('past the hold limit, subscribing throws and nothing stays listening', () => {
+    let starts = 0
+    let stops = 0
+    const adapter = new DefaultBroadcastAdapter({
+      send: () => ({ seq: 0, timestamp: 1 }),
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: () => () => {},
+      listenBinary: (_key, onMessage) => {
+        if (++starts === 1) {
+          onMessage(new Uint8Array(1), { seq: 1, timestamp: 1 })
+          onMessage(new Uint8Array(CHANNEL_HOLD_MAX_BYTES), { seq: 2, timestamp: 1 })
+        }
+        return () => {
+          stops++
+        }
+      },
+    })
+    const heard: number[] = []
+    expect(() => adapter.subscribeBinary(KEY, (_data, info) => heard.push(info.seq))).toThrow(ChannelOverflowError)
+    expect({ heard, starts, stops }).toEqual({ heard: [], starts: 1, stops: 1 })
+    adapter.subscribeBinary(KEY, () => {}).unsubscribe()
+    expect({ starts, stops }).toEqual({ starts: 2, stops: 2 })
   })
 
   it('a listener that leaves as that message comes leaves nothing listening', () => {
