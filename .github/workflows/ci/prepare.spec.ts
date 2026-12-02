@@ -155,7 +155,7 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
-              "testFilePath": "test/playground-stream/.test-dev.binary-inline.ws.test.ts",
+              "testFilePath": "test/playground-stream/.test-dev.binary-inline.upgrade.test.ts",
             },
             {
               "localConfig": {
@@ -235,7 +235,23 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
-              "testFilePath": "test/playground-stream/.test-preview.binary-inline.ws.test.ts",
+              "testFilePath": "test/playground-stream/.test-preview.binary-inline.upgrade.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.channel-max-memory.sse.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.channel-max-memory.ws.test.ts",
             },
             {
               "localConfig": {
@@ -268,22 +284,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-preview.channel-slow-post.sse.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.channel-small-pending.sse.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.channel-small-pending.ws.test.ts",
             },
             {
               "localConfig": {

@@ -12,7 +12,7 @@ export {
 
 import React from 'react'
 import { onChannelPublishesBehind, onChannelLossyTicker } from './Channel.telefunc'
-import { onBroadcastKeys } from './SmallPendingExtra.telefunc'
+import { onBroadcastKeys } from './MaxMemory.telefunc'
 import { openChannel } from './openChannel'
 
 type BroadcastBackpressureState = {

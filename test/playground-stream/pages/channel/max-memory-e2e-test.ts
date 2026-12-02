@@ -1,4 +1,4 @@
-export { testSmallPending }
+export { testMaxMemory }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import {
@@ -36,7 +36,7 @@ import { sendRefusedWarning } from '../../../utils'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 
 /** What the channel page shows of the rows here. */
-type SmallPendingState = {
+type MaxMemoryState = {
   channelsQueued: { queued: string[]; received: string[][]; closed: boolean[] } | null
   acksWaiting: {
     error?: string
@@ -68,7 +68,7 @@ type SmallPendingState = {
 }
 
 /** The channel page's state. */
-const stateOf = () => getResult<SmallPendingState>('#channel-state')
+const stateOf = () => getResult<MaxMemoryState>('#channel-state')
 
 /** The server's `config.channel.pingInterval`. */
 const PING_INTERVAL = 1000
@@ -104,7 +104,7 @@ async function openUnreadEventStream() {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({
-      file: '/pages/channel/SmallPendingExtra.telefunc.ts',
+      file: '/pages/channel/MaxMemory.telefunc.ts',
       name: 'onUnreadEventStream',
       args: [],
     }),
@@ -179,7 +179,7 @@ async function openChannelPair(origin?: string) {
   const call = await fetch(`${getServerUrl()}/_telefunc`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
-    body: JSON.stringify({ file: '/pages/channel/SmallPendingExtra.telefunc.ts', name: 'onChannelPair', args: [] }),
+    body: JSON.stringify({ file: '/pages/channel/MaxMemory.telefunc.ts', name: 'onChannelPair', args: [] }),
   })
   expect(call.ok).toBe(true)
   const { ids } = JSON.parse(await call.text()).ret as { ids: [string, string] }
@@ -209,7 +209,7 @@ async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
 }
 
 // Run by the lanes whose server has the smallest `maxMemory`, 2 MiB.
-function testSmallPending() {
+function testMaxMemory() {
   // 1,200 KiB held, 700 KiB waiting for the page to confirm it, and 200 KiB that would carry both past 2 MiB.
   for (const kind of ['text', 'binary'] as const) {
     test(`channel: a ${kind} send nobody awaits that would carry what the server holds and what waits for room past maxMemory is refused, the one waiting arrives, and the channel stays open`, async () => {
