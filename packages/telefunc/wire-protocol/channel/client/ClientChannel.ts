@@ -36,7 +36,7 @@ import {
   type SequencedEncoder,
 } from '../../wire/frame.js'
 import { TAG, countsCredit, isChannelCtrlTag } from '../../wire/tags.js'
-import { assert, assertUsage } from '../../../utils/assert.js'
+import { assertUsage } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
 import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
@@ -416,7 +416,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       case TAG.PUBLISH_ACK_REQ:
       case TAG.PUBLISH_BINARY:
       case TAG.PUBLISH_BINARY_ACK_REQ:
-      case TAG.PUBLISH_TO:
         // A plain channel drops a publish: `ClientBroadcast` takes PUBLISH and PUBLISH_BINARY before this switch, and
         // the server sends no publish ack request.
         return

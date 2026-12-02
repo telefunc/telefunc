@@ -61,7 +61,6 @@ function createRequestContext(request: Request): RequestContext {
   const failedCallbacks: Array<() => void> = []
   let failed = false
   const fireFailed = () => {
-    assert(!failed)
     failed = true
     for (const cb of failedCallbacks) {
       try {

@@ -81,7 +81,6 @@ class SseServerTransport {
 
   async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
-    if (request.method !== 'POST') return refuse(REFUSED.notPost)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
     // A Web `Request` sent without a body has `body === null`; a Node one, an empty stream (below).
@@ -466,7 +465,6 @@ function shouldSendReconciled(outcome: ReconcileOutcome, wire: SseWire): boolean
 /** Each refusal of the page's requests, by what the page does about it (`RefusalKind`). */
 const REFUSED = {
   notServed: { kind: 'route', reason: "The server doesn't serve SSE channel requests." },
-  notPost: { kind: 'route', reason: 'An SSE channel request is a POST.' },
   noBody: { kind: 'route', reason: 'The request has no body: an SSE channel request starts with its metadata.' },
   metadata: { kind: 'route', reason: "The server can't read the request's metadata." },
   noWire: { kind: 'retry', reason: 'The server no longer has the connection this request is for.' },

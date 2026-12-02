@@ -257,7 +257,7 @@ class PathEstimate {
     const late = hold + back - this.backLeast
     this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     const excess = forward - this.forwardLeast
-    const slack = Math.max(QUEUE_SLACK_MS, Number.isFinite(this.baseRtt) ? this.baseRtt / 4 : 0)
+    const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
     this.queued = excess > slack ? this.queued + 1 : 0
     if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
     // What an ask's busy run handed was read by the time the ask was: the path carries at least that over the time

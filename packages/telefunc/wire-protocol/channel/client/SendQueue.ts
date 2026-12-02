@@ -141,13 +141,13 @@ class SendQueue {
   replaceWaiting(channel: MuxChannel, seq: number, frameAt: FrameAt): number | null {
     const queued = this.queuedLast(channel, seq)
     if (queued === null) return null
-    const { record, entry, forHeadroom } = queued
+    const { record, forHeadroom } = queued
     const away = !forHeadroom && (this.owner.reconnecting || record.state.tag === 'pending')
     // Behind by the channel's own oldest frame waiting: other channels' backlogs hold it up no more.
     const oldest = forHeadroom
       ? this.waiting.lane(record.ix)?.peek()
       : this.sendBuffer.find((held) => held.channelIx === record.ix)
-    // `queuedLast` found `entry` there, so the channel has a frame there.
+    // `queuedLast` found the channel's frame queued there, so the oldest one is there too.
     assert(oldest !== undefined)
     if (!away && !this.isBehind(oldest)) return null
     return this.swap(queued, this.fitting(channel, frameAt(record, seq)))

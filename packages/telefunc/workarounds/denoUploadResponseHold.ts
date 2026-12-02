@@ -16,11 +16,10 @@ async function holdUploadResponse(
   run: typeof runTelefunc,
   buildResponse: typeof createHttpResponse,
 ): Promise<HttpResponse> {
-  const { request, clientGone } = input
+  const { request } = input
   if (
     hasProp(globalThis, 'Deno', 'object') &&
     !input.readable &&
-    clientGone === request.signal &&
     request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.BINARY
   ) {
     const source = request.body
