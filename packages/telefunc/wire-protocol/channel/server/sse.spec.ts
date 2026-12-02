@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
@@ -13,11 +14,15 @@ import { handleSseChannelRequest } from './sse.js'
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
 
-function post(body: BodyInit) {
+function postRequest(body?: BodyInit) {
   const url = `http://test.local/_telefunc?wire=${WIRE_VERSION}`
   // Node's Request takes `duplex`, which the DOM's RequestInit doesn't name.
   const init = { method: 'POST', body, duplex: 'half' }
-  return handleSseChannelRequest(new Request(url, init), undefined)
+  return new Request(url, init)
+}
+
+function post(body: BodyInit) {
+  return handleSseChannelRequest(postRequest(body), undefined)
 }
 
 function opening(connId: string, open: ReconcileOpenEntry[] = []) {
@@ -136,4 +141,28 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   const events = (await openWire(opening(connId))).getReader()
   while (!(await events.read()).done);
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
+})
+
+test('an open with the connId of an open wire is refused, lets go of its body, and leaves that wire open', async () => {
+  const connId = crypto.randomUUID()
+  const opened = (await openWire(opening(connId))).getReader()
+  expect((await opened.read()).done).toBe(false)
+
+  const web = postRequest(opening(connId))
+  const node = new PassThrough()
+  node.write(new Uint8Array(await opening(connId).arrayBuffer()))
+  const listeners = () => ['readable', 'end'].map((event) => node.listenerCount(event))
+  const before = listeners()
+  const refused = [
+    (await handleSseChannelRequest(web, undefined)).statusCode,
+    (await handleSseChannelRequest(postRequest(), node)).statusCode,
+  ]
+
+  expect({ refused, webLocked: web.body?.locked, nodeListeners: listeners() }).toEqual({
+    refused: [400, 400],
+    webLocked: false,
+    nodeListeners: before,
+  })
+  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  await opened.cancel()
 })

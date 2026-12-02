@@ -127,7 +127,10 @@ class SseServerTransport {
     useNodeStream: boolean,
     request: Request,
   ): Promise<SseChannelHttpResponse> {
-    if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
+    if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) {
+      reader.letGo()
+      return refuse(REFUSED.connIdUsed)
+    }
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     // The page's receipts ride its batch POSTs till its streaming upload opens.

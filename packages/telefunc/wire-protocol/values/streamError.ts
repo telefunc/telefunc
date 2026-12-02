@@ -13,7 +13,7 @@ import type { TelefuncId } from '../../shared/TelefuncId.js'
  *  whose detail stays on the server. */
 type StreamErrorPayload = { type: 'abort'; abortValue: unknown } | { type: 'bug' }
 
-/** Throws a usage error for an abort value JSON can't hold. */
+/** Throws when the abort value cannot be encoded. */
 function encodeStreamError(payload: StreamErrorPayload): Uint8Array<ArrayBuffer> {
   return textEncoder.encode(
     payload.type === 'abort' ? stringifyValue(payload.abortValue, 'abort', payload) : stringify(payload),
