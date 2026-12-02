@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Broadcast, ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { ServerReplay } from '../channel/server/ServerReplay.js'
@@ -269,6 +270,7 @@ describe('a message the transport delivers inside listen()', () => {
     let seq = 0
     let starts = 0
     let active = 0
+    let inside = false
     let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
     const send = (_key: string, payload: string) => {
       const sent = { seq: ++seq, timestamp: 1 }
@@ -283,7 +285,9 @@ describe('a message the transport delivers inside listen()', () => {
           starts++
           active++
           deliver = onMessage
+          inside = true
           send(key, '1')
+          inside = false
           return () => {
             active--
             deliver = undefined
@@ -292,9 +296,51 @@ describe('a message the transport delivers inside listen()', () => {
         listenBinary: () => () => {},
       }),
     )
-    return { listening: () => active > 0, starts: () => starts }
+    return { listening: () => active > 0, starts: () => starts, insideListen: () => inside }
   }
   const room = () => new ServerBroadcast<number>({ key: KEY })
+
+  it('the subscriber hears it once listen() returned, before subscribe() returns', () => {
+    const transport = deliveringInsideListen()
+    const order: string[] = []
+    const stop = Broadcast.subscribe<number>(KEY, (n) => order.push(transport.insideListen() ? `${n} inside` : `${n}`))
+    order.push('subscribed')
+    stop()
+    expect(order).toEqual(['1', 'subscribed'])
+  })
+
+  it('where listen() then throws, no callback runs and nothing stays registered', () => {
+    let starts = 0
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send: () => ({ seq: 1, timestamp: 1 }),
+        sendBinary: () => ({ seq: 1, timestamp: 1 }),
+        listen: (_key, onMessage) => {
+          starts++
+          onMessage('1', { seq: 1, timestamp: 1 })
+          throw new Error('broker down')
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const { signal } = new AbortController()
+    const heard: number[] = []
+    const subscribe = () =>
+      Broadcast.subscribe<number>(
+        KEY,
+        (n) => {
+          heard.push(n)
+          Broadcast.subscribe(KEY, () => {}, { signal })
+        },
+        { signal },
+      )
+    for (let i = 0; i < 20; i++) expect(subscribe).toThrow('broker down')
+    expect({ heard, starts, abortListeners: getEventListeners(signal, 'abort').length }).toEqual({
+      heard: [],
+      starts: 20,
+      abortListeners: 0,
+    })
+  })
 
   it('the subscriber hears it, then the next publish', async () => {
     const transport = deliveringInsideListen()

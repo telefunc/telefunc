@@ -877,7 +877,7 @@ function settleAll(waiting: Set<Outcome>, outcome: true | Error): void {
 }
 
 /** Removes the subscription on abort and settles a pending `opened` when it is removed. */
-function removedOnAbort({ unsubscribe, opened, removed }: Listening, signal: AbortSignal | undefined): Unsubscribe {
+function removedOnAbort({ unsubscribe, opened }: Listening, signal: AbortSignal | undefined): Unsubscribe {
   const outcome = opened && new Outcome(opened)
   let current: (() => void) | undefined = unsubscribe
   const remove = () => {
@@ -891,8 +891,7 @@ function removedOnAbort({ unsubscribe, opened, removed }: Listening, signal: Abo
     }
     pending?.()
   }
-  // Remove the abort handler if the adapter rolls back the subscription.
-  signal?.addEventListener('abort', remove, { once: true, signal: removed })
+  signal?.addEventListener('abort', remove, { once: true })
   if (signal?.aborted) remove()
   return unsubscribeOf(remove, outcome)
 }

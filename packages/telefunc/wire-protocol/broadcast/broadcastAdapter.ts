@@ -12,7 +12,6 @@ export type {
 
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { Fifo } from '../../utils/Fifo.js'
-import { toError } from '../../utils/toError.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
@@ -50,8 +49,6 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 type Listening = {
   unsubscribe: () => void
   opened: Outcome | undefined
-  /** Aborts where the start the subscriber came for threw, which removed it: nothing of it is to be released any more. */
-  removed?: AbortSignal
 }
 
 type QueuedPublish = { size: number; depth: number; deliver: () => void }
@@ -158,30 +155,34 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       deliver: (payload: T, info: WirePublishInfo) => void,
     ) => BroadcastUnsubscribe,
   ): Listening {
+    // The transport listens before the subscriber is added, so a listen() that throws leaves nothing registered. What it
+    // delivers inside listen() waits until the subscriber is added.
+    const transport = this.transport
+    let listening = transport ? listenings.get(key) : undefined
+    const early: [T, WirePublishInfo][] = []
+    if (transport && !listening) {
+      let starting = true
+      listening = listeningOf(
+        listen(transport, (payload, info) => {
+          if (starting) early.push([payload, info])
+          else this.deliver(subscriptions, key, payload, info)
+        }),
+      )
+      starting = false
+      listenings.set(key, listening)
+    }
+
     const subs = subscriptions.get(key) ?? new Set<OnMessage<T>>()
     subscriptions.set(key, subs)
     subs.add(onMessage)
-
-    // On the set it joined: one a failed start discarded is left empty, so this does nothing to the key's next one.
     const unsubscribe = () => {
       if (!subs.delete(onMessage) || subs.size > 0) return
       subscriptions.delete(key)
       this.releaseUnsub(listenings, key)
       this.releaseSeq(key)
     }
-
-    // Registered before the transport listens, so a message it delivers inside listen() reaches this subscriber; where
-    // listen() throws, it is removed again with the key's other subscribers, leaving nothing registered.
-    const transport = this.transport
-    if (!transport) return { unsubscribe, opened: undefined }
-    const listening =
-      listenings.get(key) ??
-      startListening(listenings, subscriptions, key, subs, () =>
-        listen(transport, (payload, info) => {
-          this.deliver(subscriptions, key, payload, info)
-        }),
-      )
-    return { unsubscribe, opened: listening.opened, removed: listening.removed }
+    for (const [payload, info] of early) this.deliver(subscriptions, key, payload, info)
+    return { unsubscribe, opened: listening?.opened }
   }
 
   // ── In-memory ──
@@ -298,44 +299,13 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 }
 
-/** The transport's one listener of `key`, in the one form of either `BroadcastUnsubscribe`: its `opened` is observed here
- *  once, for every subscriber of the key, so its first outcome is known to each, read or not. It holds the key's place in
- *  `listenings` while `listen()` runs, as a message delivered inside it may subscribe to the key, which joins this
- *  listener. Where `listen()` throws, the place is given back, and every subscriber of the key in `subs`, its set in
- *  `subscribers`, came for this start: they are removed with it, and the ones that joined get its error. */
-function startListening(
-  listenings: Map<string, Listening>,
-  subscribers: Map<string, Set<unknown>>,
-  key: string,
-  subs: Set<unknown>,
-  listen: () => BroadcastUnsubscribe,
-): Listening {
+/** The transport's one listener of a key, in the one form of either `BroadcastUnsubscribe`: its `opened` is observed here
+ *  once, for every subscriber of the key, so its first outcome is known to each, read or not. */
+function listeningOf(started: BroadcastUnsubscribe): Listening {
+  if (typeof started === 'function') return { unsubscribe: started, opened: undefined }
   const opened = new Outcome()
-  const removed = new AbortController()
-  const listening: Listening = { unsubscribe: () => {}, opened, removed: removed.signal }
-  listenings.set(key, listening)
-  let started: BroadcastUnsubscribe
-  try {
-    started = listen()
-  } catch (err) {
-    listenings.delete(key)
-    subs.clear()
-    subscribers.delete(key)
-    removed.abort()
-    opened.settle(toError(err))
-    throw err
-  }
-  // Nothing can roll the start back now: a subscriber that comes from here on gets no signal to hold.
-  listening.removed = undefined
-  if (typeof started === 'function') {
-    listening.unsubscribe = started
-    listening.opened = undefined
-    opened.settle(true)
-  } else {
-    listening.unsubscribe = started.unsubscribe
-    void opened.follow(started.opened)
-  }
-  return listening
+  void opened.follow(started.opened)
+  return { unsubscribe: started.unsubscribe, opened }
 }
 
 /** Each of `targets` that `subs` still holds when its turn comes: one that left while the publish waited, or during its
