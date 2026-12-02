@@ -10,7 +10,6 @@ export {
   markSwallowed,
 }
 export type {
-  WireChannel,
   ObservableMetadata,
   SubjectMetadata,
   ObservableContract,
@@ -19,7 +18,7 @@ export type {
   ObservableMessage,
 }
 
-import type { TypeContract, ShieldValidators } from 'telefunc'
+import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import type { Subject, Subscriber } from 'rxjs'
 import { Observable, type Subscription } from 'rxjs'
@@ -48,16 +47,6 @@ type SubjectMetadata = {
 
 type ObservableContract = TypeContract<Observable<unknown>, Observable<unknown>, ObservableMetadata>
 type SubjectContract = TypeContract<Subject<unknown>, Subject<unknown>, SubjectMetadata>
-
-/** What the wiring uses of a channel: a `ChannelBase` that sends and receives `T` is one. */
-type WireChannel<T> = {
-  readonly isClosed: boolean
-  send(data: T): Promise<void>
-  listen(callback: (data: T) => void): unknown
-  onClose(callback: (err: Error | null) => void): unknown
-  close(): Promise<unknown>
-  abort(abortValue?: unknown, message?: string): void
-}
 
 // === Subject protocol ===
 
@@ -109,7 +98,11 @@ type ObservableMessage =
  *   the caller's responsibility (reviver/replacer) because only they know
  *   whether the Subject is safe to terminate (per-request vs potentially shared).
  */
-function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMessage>, validators?: ShieldValidators) {
+function wireSubject(
+  subject: Subject<unknown>,
+  channel: ChannelBase<SubjectMessage, SubjectMessage>,
+  validators?: ShieldValidators,
+) {
   // Only populated on the server side — see subjectReplacer/subjectReviver in server.ts.
   // Client side passes `undefined` since the server's emissions are trusted.
   const validateNext = validators?.get('next')
@@ -231,7 +224,10 @@ function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMess
  * Listens for multiplexed subscription requests. Each OBS_MSG.SUBSCRIBE
  * creates a fresh observable.subscribe() — matching rxjs per-subscription semantics.
  */
-function wireSourceObservable(observable: Observable<unknown>, channel: WireChannel<ObservableMessage>) {
+function wireSourceObservable(
+  observable: Observable<unknown>,
+  channel: ChannelBase<ObservableMessage, ObservableMessage>,
+) {
   const subscriptions = new Map<number, Subscription>()
   /** From the call of `close()` on, no value goes and no subscription starts. */
   let closing = false
@@ -248,7 +244,7 @@ function wireSourceObservable(observable: Observable<unknown>, channel: WireChan
         const id = msg.id
         const sub = observable.subscribe({
           next(v) {
-            if (closing || channel.isClosed) return
+            if (channel.isClosed) return
             channel.send({ t: OBS_MSG.NEXT, id, v })
           },
           error(v) {
@@ -298,7 +294,10 @@ function wireSourceObservable(observable: Observable<unknown>, channel: WireChan
  * Each subscribe() sends OBS_MSG.SUBSCRIBE with a unique id, triggering a fresh
  * server-side subscription. Messages are routed by id.
  */
-function wireProxyObservable(channel: WireChannel<ObservableMessage>, validators?: ShieldValidators) {
+function wireProxyObservable(
+  channel: ChannelBase<ObservableMessage, ObservableMessage>,
+  validators?: ShieldValidators,
+) {
   // Only populated on the server side when an Observable arrives as a telefunc arg.
   // Client side leaves `undefined` — server-emitted values are trusted.
   const validateNext = validators?.get('next')

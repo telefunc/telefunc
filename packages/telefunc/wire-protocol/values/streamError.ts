@@ -2,6 +2,7 @@ export { encodeStreamError, throwStreamError }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
+import { stringifyValue } from '../channel/channel.js'
 import { assert } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { textDecoder, textEncoder } from '../wire/envelope.js'
@@ -12,8 +13,11 @@ import type { TelefuncId } from '../../shared/TelefuncId.js'
  *  whose detail stays on the server. */
 type StreamErrorPayload = { type: 'abort'; abortValue: unknown } | { type: 'bug' }
 
+/** Throws a usage error for an abort value JSON can't hold. */
 function encodeStreamError(payload: StreamErrorPayload): Uint8Array<ArrayBuffer> {
-  return textEncoder.encode(stringify(payload))
+  return textEncoder.encode(
+    payload.type === 'abort' ? stringifyValue(payload.abortValue, 'abort', payload) : stringify(payload),
+  )
 }
 
 /** Throws the error a stream's error frame carries, as its call's caller gets it. */
