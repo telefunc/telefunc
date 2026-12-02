@@ -8,5 +8,5 @@ runLane({
   adapter: 'readable',
   stream: 'binary-inline',
   channel: 'upgrade',
-  suites: [() => testClose(), () => testAbort(), () => testFunction(false)],
+  suites: [testClose, testAbort, testFunction],
 })

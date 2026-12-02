@@ -1,9 +1,10 @@
 export { testAbort }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { resetCleanupState, getCleanupState, navigate, getResult, serverRuntime } from '../../e2e-utils'
+import { resetCleanupState, getCleanupState, navigate, getResult } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
-function testAbort() {
+function testAbort(lane: LaneView) {
   // ── Generator abort mechanisms ──────────────────────────────────────
 
   test('abort: generator via abort(gen)', async () => {
@@ -139,7 +140,7 @@ function testAbort() {
 
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
   // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
-  if (serverRuntime() === 'node')
+  if (lane.runtime === 'node')
     test('abort: single file upload — client cancel, server disconnect error', async () => {
       await navigate(`${getServerUrl()}/abort`)
       await resetCleanupState()

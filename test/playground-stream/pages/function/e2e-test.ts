@@ -3,10 +3,11 @@ export { testFunction }
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import * as http from 'node:http'
 import * as os from 'node:os'
-import { navigate, getResult, forceServerGc, serverRuntime, resetCleanupState, getCleanupState } from '../../e2e-utils'
-import { parseChannelTransports } from '../../laneEnv'
+import { navigate, getResult, forceServerGc, resetCleanupState, getCleanupState } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
-function testFunction(isDev: boolean, inDocker = false) {
+function testFunction(lane: LaneView) {
+  const { isDev, inDocker } = lane
   test('function: simple greeter returns correct string', async () => {
     await navigate(`${getServerUrl()}/function`)
 
@@ -119,7 +120,7 @@ function testFunction(isDev: boolean, inDocker = false) {
     })
   })
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).includes('ws')) {
+  if (lane.transports.includes('ws')) {
     test("function: a call's channel.idleTimeout of 0 closes its connection once the callback it passed is let go", async () => {
       await navigate(`${getServerUrl()}/function`)
       const webSocket = page.waitForEvent('websocket', { predicate: (ws) => ws.url().includes('/_telefunc') })
@@ -138,7 +139,7 @@ function testFunction(isDev: boolean, inDocker = false) {
 
   // Node only: Bun.serve and Deno.serve hand this upgrade to the app's fetch handler (Node emits an 'upgrade' event): Deno's Vike logs a [Bug] rendering `//`, Bun gets no Response.
   // Not in Docker: its HTTPS edge, not Node's upgrade handler, would get the plain-http request.
-  if (serverRuntime() === 'node' && !inDocker)
+  if (lane.runtime === 'node' && !inDocker)
     test("function: the server keeps answering after a WebSocket upgrade whose path isn't a URL", async () => {
       await navigate(`${getServerUrl()}/function`)
       await requestPath('//', {
@@ -180,7 +181,7 @@ function testFunction(isDev: boolean, inDocker = false) {
     .find((address) => address?.family === 'IPv4' && !address.internal)?.address
   // Preview only: Vite's dev server listens on localhost; Docker serves HTTPS.
   // Not on Deno: Deno's node:zlib fails to gzip the page's assets (TypeError: invalid output range), which Chrome asks for on a plain-http page away from localhost (on localhost it asks for br).
-  if (!isDev && !inDocker && lanAddress && serverRuntime() !== 'deno') {
+  if (!isDev && !inDocker && lanAddress && lane.runtime !== 'deno') {
     test('function: a page served over plain http from an address other than localhost opens a channel and passes a callback', async () => {
       const url = new URL(getServerUrl())
       url.hostname = lanAddress

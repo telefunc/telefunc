@@ -8,16 +8,14 @@ import {
   getCleanupState,
   resetCleanupState,
   cutWire,
-  canCutWire,
   runServerAction,
   forceServerGc,
   serverHeapUsed,
-  serverRuntime,
   expectServerError,
   REDIS_TOOK_REFUSED_KEY,
 } from '../../e2e-utils'
 import { newCDPSession } from '../../../utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 
 type ShieldState = {
   validReceiptKey: string | null
@@ -42,11 +40,11 @@ type ServerBroadcastResult = {
   done: boolean
 }
 
-function testPublish(isDev: boolean, inDocker = false) {
-  const transports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
+function testPublish(lane: LaneView) {
+  const { isDev, inDocker, transports } = lane
   const transport = transports.at(-1)
 
-  testSubscribeOrder(inDocker)
+  testSubscribeOrder(lane)
 
   test('broadcast: a messages() loop that falls 2 MiB behind a busy broadcast ends with ChannelOverflowError, on the page and on the server, and the page is sent nothing published after', async () => {
     let wsBytes = 0
@@ -94,7 +92,7 @@ function testPublish(isDev: boolean, inDocker = false) {
   })
 
   // In memory only: a publish to Redis awaits the broker, so the burst doesn't go in one task there.
-  if (!inDocker && !process.env.REDIS_URL) {
+  if (!lane.redis) {
     test('broadcast: a slow server messages() loop over a burst published and closed in one task ends with ChannelOverflowError', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-burst-then-close')
@@ -115,7 +113,7 @@ function testPublish(isDev: boolean, inDocker = false) {
   })
 
   // The in-memory adapter: these lanes publish through Redis.
-  if (!inDocker && !process.env.REDIS_URL) {
+  if (!lane.redis) {
     test('broadcast: in memory, a loop of publishes a listener answers delivers in it, a listener publishing 125 MiB delivers it all, one publishing 375 MiB holds at most 320 MiB and rejects the rest, one 8 MiB message alone goes through, four producers awaiting each publish deliver all of theirs, a timer publishing 4,096 a tick leaves none waiting at the next, and listeners answering each other deliver within the publish they answer, holding no later publish back', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-in-memory-publishes')
@@ -393,7 +391,7 @@ function testPublish(isDev: boolean, inDocker = false) {
   })
 
   // The in-memory backend's queue: Redis delivers to the subscribers a key has once a message comes back from it.
-  if (!inDocker && !process.env.REDIS_URL) {
+  if (!lane.redis) {
     test('broadcast: a subscriber that comes while publishes queue gets only what is published after it, and the queued publishes take the next seqs, the same in their receipts and their delivery, text and binary alike', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-join-while-queued')
@@ -423,7 +421,7 @@ function testPublish(isDev: boolean, inDocker = false) {
   }
 
   // Preview on Node only: the margin is measured there. A leak of 100,000 keys' seq counters grows the heap by 7 MB or more.
-  if (!isDev && !inDocker && !process.env.REDIS_URL && serverRuntime() === 'node') {
+  if (lane.server === 'preview' && lane.runtime === 'node' && !lane.redis) {
     for (const subscribed of [false, true]) {
       test(`broadcast: publishes to 100,000 distinct keys, ${subscribed ? 'each while a subscriber comes and goes' : 'none subscribed'}, leave the server's heap where it was`, async () => {
         await navigate(`${getServerUrl()}/publish`)
@@ -477,7 +475,7 @@ function testPublish(isDev: boolean, inDocker = false) {
     })
 
     for (const count of [2, 32]) {
-      if (canCutWire())
+      if (lane.canCutWire)
         test(`broadcast: a page offline while ${count * 128} KiB is published gets all of it once back`, async () => {
           await navigate(`${getServerUrl()}/publish`)
           await page.click(`#test-broadcast-while-offline-${count}`)
@@ -504,9 +502,10 @@ function testPublish(isDev: boolean, inDocker = false) {
 }
 
 /** When a page's subscription takes effect. */
-function testSubscribeOrder(inDocker = false) {
+function testSubscribeOrder(lane: LaneView) {
+  const { inDocker } = lane
   // On SSE alone, over HTTP/1.1, the page holds the POST that carries its subscription (Publish.tsx `holdsPosts()`).
-  const sseOnly = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse'
+  const sseOnly = lane.channel === 'sse'
   const holdsPosts = () => sseOnly && getServerUrl().startsWith('http:')
 
   test('broadcast: a page that subscribes, unsubscribes and subscribes again in one task hears the publish of the call it makes next, in the second listener only, once', async () => {
@@ -521,7 +520,7 @@ function testSubscribeOrder(inDocker = false) {
   })
 
   // On Redis: the Docker suite and a lane with REDIS_URL.
-  if (inDocker || process.env.REDIS_URL) {
+  if (lane.redis) {
     test("broadcast: a subscription Redis refuses ends its broadcast, so the subscriber's `opened` rejects", async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-refused')

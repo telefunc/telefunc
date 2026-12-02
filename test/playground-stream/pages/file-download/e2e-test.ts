@@ -1,15 +1,16 @@
 export { testFileDownload }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, serverRuntime } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
 const TEXT = 'Hello, file download!'
 const TEXT_BYTES = TEXT.length // ASCII — 1 byte per char
 const FIXED_LAST_MODIFIED = 1700000000000
 
-function testFileDownload() {
+function testFileDownload(lane: LaneView) {
   // Bun gives a File or Blob made with type 'text/plain' the type 'text/plain;charset=utf-8'.
-  const nativeType = serverRuntime() === 'bun' ? 'text/plain;charset=utf-8' : 'text/plain'
+  const nativeType = lane.runtime === 'bun' ? 'text/plain;charset=utf-8' : 'text/plain'
 
   test('file download: native File auto-materializes on client', async () => {
     await navigate(`${getServerUrl()}/file-download`)

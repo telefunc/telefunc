@@ -12,17 +12,13 @@ import {
   sleep,
   defined,
   cutWire,
-  canCutWire,
   getCleanupState,
 } from '../../e2e-utils'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
 import { withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 import { onSlowLink } from '../../slowLinkCard'
-
-/** The playground's `pingInterval` (+server.ts): a wire whose page or server stops for about that long may be taken for
- *  dead. */
-const PING_INTERVAL_MS = 1000
+import { PING_INTERVAL_MS } from '../../laneEnv'
 
 type SlowLinkState = {
   linkShare: { pingMs: number[]; downloaded: number } | null
@@ -40,9 +36,9 @@ type SlowLinkState = {
 }
 
 // Preview only: the page loads through a proxy in the test process, which Vite's HMR socket would share.
-function testSlowLink(isDev: boolean) {
-  if (isDev) return
-  const upgrades = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).length > 1
+function testSlowLink(lane: LaneView) {
+  if (lane.isDev) return
+  const upgrades = lane.channel === 'upgrade'
 
   test(upgrades
     ? "channel: on a 1 MB/s link, once the page moved from SSE to a WebSocket, a channel's acknowledged sends beside another channel's download answer as on a WebSocket from the start"
@@ -72,10 +68,9 @@ function testSlowLink(isDev: boolean) {
   if (upgrades) return
 
   // Over SSE the page's next open may go on a connection it already has, which `delayFirstByte` leaves on time.
-  if (canCutWire() && parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws')
-    testLateAnswers()
+  if (lane.canCutWire && lane.channel === 'ws') testLateAnswers()
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse')
+  if (lane.channel === 'sse')
     test('channel: SSE wires the page gave up on hold nothing of the 32 MiB waiting for it, and all of it arrives', async () => {
       await navigate(`${getServerUrl()}/channel`)
       const before = await serverArrayBuffers()
@@ -140,9 +135,7 @@ function testSlowLink(isDev: boolean) {
           { timeout: 55_000 },
         )
         // An event goes whole: 4 MiB in base64 takes about 5.6 s here.
-        const upToMs = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).includes('sse')
-          ? 14_000
-          : 4000
+        const upToMs = lane.transports.includes('sse') ? 14_000 : 4000
         expect(behind.pingMs).lessThan(upToMs)
         expect(behind.publishesAhead).toBe(1)
         // The abort comes behind the three publishes made before it, as the close does.

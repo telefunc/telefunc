@@ -10,6 +10,7 @@ import {
   getResult,
   expectServerError,
 } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
 const stallWarning = 'read all of the streams a call returned concurrently'
 
@@ -26,7 +27,8 @@ function testStreamingRequestContext() {
   })
 }
 
-function testStreaming(inDocker = false) {
+function testStreaming(lane: LaneView) {
+  const { inDocker } = lane
   test('streaming: ReadableStream return', async () => {
     await navigate(`${getServerUrl()}/streaming`)
 
@@ -330,7 +332,7 @@ function testStreaming(inDocker = false) {
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     // Half-duplex: browser withholds the response until upload completes,
     // so progress updates arrive simultaneously on the client side.
     // When full duplex is supported, client duration will exceed server duration
@@ -358,7 +360,7 @@ function testStreaming(inDocker = false) {
     })
   }
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     test('streaming: an unread returned stream past 1 MiB stops the other, until it is read too', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-unread-stream-stops-the-other')
@@ -455,7 +457,7 @@ function testStreaming(inDocker = false) {
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     test('streaming: a returned stream of one 256 MiB chunk reaches the page whole', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-one-large-returned-chunk')
@@ -501,7 +503,7 @@ function testStreaming(inDocker = false) {
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel') {
+  if (lane.stream === 'channel') {
     test('streaming: channel values arrive whole across parts and preserve empty response chunks', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-values-larger-than-a-part')

@@ -1,10 +1,13 @@
-export { parseChannelTransports, parseStreamMode }
+export { parseChannelTransports, parseStreamMode, PING_INTERVAL_MS }
 export type { ChannelTransport, StreamMode }
 
 // Imported by the page, the server and the test process alike: no Playwright and no `node:*` here.
 
 type ChannelTransport = 'sse' | 'ws'
 type StreamMode = 'binary-inline' | 'sse-inline' | 'channel'
+
+/** The server's `config.channel.pingInterval`, unless the lane's `channelConfig` sets another. */
+const PING_INTERVAL_MS = 1000
 
 /** `config.channel.transports` as PUBLIC_ENV__CHANNEL_TRANSPORTS sets it, for the page and for the runners alike:
  *  `['sse']` when it is unset or empty. */

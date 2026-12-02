@@ -7,5 +7,5 @@ runLane({
   adapter: 'req-res',
   stream: 'binary-inline',
   channel: 'upgrade',
-  suites: [() => testClose(), () => testAbort()],
+  suites: [testClose, testAbort],
 })

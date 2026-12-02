@@ -1,4 +1,4 @@
-export { testMaxMemory }
+export { testMaxMemory, MAX_MEMORY }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import {
@@ -12,7 +12,8 @@ import {
 } from '../../e2e-utils'
 import { request, type IncomingMessage } from 'node:http'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
+import { PING_INTERVAL_MS } from '../../laneEnv'
 import {
   CHANNEL_TRANSPORT,
   CREDIT_MSG_WINDOW_MAX,
@@ -69,9 +70,6 @@ type MaxMemoryState = {
 
 /** The channel page's state. */
 const stateOf = () => getResult<MaxMemoryState>('#channel-state')
-
-/** The server's `config.channel.pingInterval`. */
-const PING_INTERVAL = 1000
 
 /** POSTs `body` as a page's SSE request: its status, and its answer, which it reads no further than its first chunk. */
 async function postSse(body: Blob): Promise<{ status: number; res: IncomingMessage }> {
@@ -208,8 +206,11 @@ async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
   return JSON.parse(defined((await getCleanupState()).channelMemory, 'channelMemory'))
 }
 
+/** The `config.channel.maxMemory` of the lanes that run this suite. */
+const MAX_MEMORY = 2 * 1024 * 1024
+
 // Run by the lanes whose server has the smallest `maxMemory`, 2 MiB.
-function testMaxMemory() {
+function testMaxMemory(lane: LaneView) {
   // 1,200 KiB held, 700 KiB waiting for the page to confirm it, and 200 KiB that would carry both past 2 MiB.
   for (const kind of ['text', 'binary'] as const) {
     test(`channel: a ${kind} send nobody awaits that would carry what the server holds and what waits for room past maxMemory is refused, the one waiting arrives, and the channel stays open`, async () => {
@@ -552,7 +553,7 @@ function testMaxMemory() {
   })
 
   // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
+  if (lane.channel === 'sse') {
     for (const count of [1, 4])
       test(`channel: ${count} pages that flood PINGs and read nothing of their event streams hold no more than maxMemory together and lose their wires, the server lets go of what they held a ping deadline later, and keeps their channels for their return`, async () => {
         const pages = await Promise.all(Array.from({ length: count }, openUnreadEventStream))
@@ -565,7 +566,7 @@ function testMaxMemory() {
         const { held, maxMemory } = await channelMemory()
         expect(held).greaterThan(maxMemory / 2)
         expect(held).lessThanOrEqual(maxMemory)
-        await sleep(pingDeadline(PING_INTERVAL, CHANNEL_TRANSPORT.SSE) + 500)
+        await sleep(pingDeadline(PING_INTERVAL_MS, CHANNEL_TRANSPORT.SSE) + 500)
         await autoRetry(async () => {
           expect((await channelMemory()).total).lessThanOrEqual(before)
         })

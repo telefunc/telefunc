@@ -5,6 +5,7 @@ export {
   testSseRecoveryRefused,
   testSseStalledChannel,
   testChannel,
+  SHORT_RECONNECT,
 }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
@@ -22,11 +23,10 @@ import {
   defined,
   cutWire,
   closeAllConnections,
-  serverRuntime,
   withRoute,
 } from '../../e2e-utils'
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
@@ -117,9 +117,9 @@ type ChannelState = {
   openAbort: { channelId: string; abortValue: unknown } | null
 }
 
-function testChannel(isDev: boolean, inDocker = false) {
-  const channelTransports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
-  const channelTransport = channelTransports[channelTransports.length - 1]!
+function testChannel(lane: LaneView) {
+  const { isDev, inDocker } = lane
+  const channelTransport = lane.transports.at(-1)!
 
   async function waitForTransportReconnectSignal() {
     if (channelTransport === 'ws') {
@@ -172,8 +172,8 @@ function testChannel(isDev: boolean, inDocker = false) {
   // Each navigates to a page of its own; the tests from the connect test on share the page that one connects.
   testChannelApi()
   testAbortUnsendable()
-  if (channelTransports[0] === 'sse') testSseOpenAnsweredWithHtml()
-  if (channelTransports[0] === 'sse') testSseRefusals(isDev, inDocker)
+  if (lane.channel !== 'ws') testSseOpenAnsweredWithHtml()
+  if (lane.channel !== 'ws') testSseRefusals(lane)
 
   // ── Basic connection ─────────────────────────────────────────────────
 
@@ -435,7 +435,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
   // The page's first wire is the WebSocket, whose RECONCILE names the channel. In `vike dev` the channel is the
   // telefunction's copy of telefunc, not the server's: the server tells the violation it raises by its brand.
-  if (channelTransports[0] === 'ws') {
+  if (lane.channel === 'ws') {
     test("channel: a text message the server can't parse, on a channel a telefunction returned, closes the page's WebSocket", async () => {
       // A page of its own: its WebSocket stays routed through the test for as long as the page lives.
       const context = await page.context().browser()!.newContext()
@@ -1211,7 +1211,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
   // With two transports the page opens an SSE stream, then a WebSocket: wire-e2e-test.ts covers that lane. Preview
   // only, as `testSlowLink`: the page loads through a proxy in the test process.
-  if (!isDev && !inDocker && channelTransports.length === 1) {
+  if (!isDev && !inDocker && lane.channel !== 'upgrade') {
     test('channel: a 1 MB message to the page, 8 s at 1 Mbit/s, arrives over the connection it left on', async () => {
       // 1 Mbit/s each way.
       await withPacedLink(
@@ -1232,7 +1232,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   }
 
   // Over SSE, a channel's registration and the message the page queued with it go in one request.
-  if (!isDev && !inDocker && channelTransports.length === 1 && channelTransport === 'sse') {
+  if (!isDev && !inDocker && lane.channel === 'sse') {
     test("channel: at 1 Mbit/s, a channel the page opens beside another's 4 MiB burst gets the message its server sends as it opens", async () => {
       // 1 Mbit/s each way.
       await withPacedLink(
@@ -1434,7 +1434,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   }
 
   // A page whose channels start on SSE sends the message over SSE.
-  if (channelTransports[0] === 'ws') {
+  if (lane.channel === 'ws') {
     test("channel: the page's first 32 KiB sendBinary on a fresh WebSocket goes unsplit, in one WebSocket message at least its size", async () => {
       const sizes: number[] = []
       const onWebSocket = (ws: WebSocket) => {
@@ -1662,7 +1662,8 @@ async function serverFaults(): Promise<string[]> {
 }
 
 /** What the page does with refusals of its SSE requests, and with a server that closes its connections. */
-function testSseRefusals(isDev: boolean, inDocker = false) {
+function testSseRefusals(lane: LaneView) {
+  const { isDev, inDocker } = lane
   // Over HTTP/2 (Caddy TLS in Docker), SSE sends on its streaming upload POST rather than batch POSTs.
   if (!inDocker)
     test("channel: a 409 that isn't Telefunc's to a batch POST is a loss the channel goes on after, and Telefunc's own 409 ends it as a server that was updated", async () => {
@@ -1729,8 +1730,7 @@ function testSseRefusals(isDev: boolean, inDocker = false) {
     }
   })
 
-  // Only the Node server's `closeAllConnections()` (+server.ts), which `pnpm dev` and Caddy-fronted Docker don't serve directly.
-  if (!isDev && !inDocker && serverRuntime() === 'node')
+  if (lane.canCutWire)
     test('channel: a server that closes all its connections while a page is connected over SSE prints nothing and leaves nothing uncaught, and the page reconnects', async () => {
       await navigate(`${getServerUrl()}/channel`)
       const id = await openCounted(['sse'])
@@ -1745,6 +1745,10 @@ function testSseRefusals(isDev: boolean, inDocker = false) {
       expect(await serverFaults()).deep.equal(faultsBefore)
     })
 }
+
+/** The `config.channel.reconnectTimeout` of the lanes that run `testSseRecoveryRefused()`, `testSseStalledChannel()` and
+ *  `testWireShortReconnect()`. */
+const SHORT_RECONNECT = 2_000
 
 /** A recovery whose SSE reopens a proxy refuses. Needs a short `reconnectTimeout`. */
 function testSseRecoveryRefused() {

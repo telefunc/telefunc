@@ -1,10 +1,10 @@
 import { runLane } from './lane'
-import { testSlowPost } from './pages/channel/slow-post-e2e-test'
+import { SLOW_POST_THROTTLE, testSlowPost } from './pages/channel/slow-post-e2e-test'
 
 runLane({
   server: 'preview',
   stream: 'channel',
   channel: 'sse',
-  channelConfig: { sseFlushThrottle: 1000 },
+  channelConfig: { sseFlushThrottle: SLOW_POST_THROTTLE },
   suites: [testSlowPost],
 })

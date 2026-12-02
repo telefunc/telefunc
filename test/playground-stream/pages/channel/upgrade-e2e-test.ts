@@ -15,11 +15,10 @@ import {
   getResult,
   getCleanupState,
   resetCleanupState,
-  serverRuntime,
   dropNextWebSocket,
   holdNextWebSocket,
 } from '../../e2e-utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }
@@ -27,10 +26,10 @@ type FrameCounts = { received: number }
 /** A wire version no server of this repo runs. */
 const OLD_WIRE_VERSION = 0
 
-function testUpgrade(isDev: boolean) {
-  const transports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
-  const expectsUpgrade = transports.length > 1 && transports[transports.length - 1] === 'ws'
-  const isSseOnly = transports.length === 1 && transports[0] === 'sse'
+function testUpgrade(lane: LaneView) {
+  const { isDev, transports } = lane
+  const expectsUpgrade = lane.channel === 'upgrade'
+  const isSseOnly = lane.channel === 'sse'
 
   if (transports.includes('ws'))
     test("a WebSocket upgrade from a page of another site is refused, and one from the server's own origin opens", async () => {
@@ -47,7 +46,7 @@ function testUpgrade(isDev: boolean) {
       ]
       // On Node only: on Bun and Deno this app's static files middleware (srvx's) parses the request's URL before
       // Telefunc's `fetch()` sees it, and answers 500 itself.
-      if (serverRuntime() === 'node')
+      if (lane.runtime === 'node')
         expect(await rawRequestStatus(['GET /_telefunc HTTP/1.1', 'Host: a b', ...handshake])).toBe(400)
       const { host } = new URL(getServerUrl())
       // On every runtime: a WebSocket handshake to a path that only begins like Telefunc's is the app's own request,
@@ -61,9 +60,8 @@ function testUpgrade(isDev: boolean) {
           expectLog(/No error page found|HTTP response ← \/(no-such-page|_telefunc\/other) 500/)
         })
     })
-  testOtherWireVersionAndOrigins()
-  // Only the Node server holds or drops an upgrade (+server.ts), which `pnpm dev` doesn't serve.
-  if (transports.includes('ws') && !isDev && serverRuntime() === 'node') testWebSocketUnanswered()
+  testOtherWireVersionAndOrigins(lane)
+  if (transports.includes('ws') && lane.canCutWire) testWebSocketUnanswered()
   // ws-only (['ws']): no SSE to start from, so data-on-WS is normal and asserting it would be vacuous
   // — the existing channel suite already covers pure-WS delivery. Run only the upgrade path + control.
   if (!expectsUpgrade && !isSseOnly) return
@@ -271,8 +269,8 @@ type UpgradeChannelState = {
 }
 
 /** What a page on another wire version is told, and the refusals of forged or odd Origin headers. */
-function testOtherWireVersionAndOrigins() {
-  const transports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
+function testOtherWireVersionAndOrigins(lane: LaneView) {
+  const { transports } = lane
   if (transports.includes('ws'))
     test('a page on another wire version is told to reload: its WebSocket opens, then closes with the code a page reloads on', async () => {
       const url = new URL(`/_telefunc?wire=${OLD_WIRE_VERSION}`, getServerUrl())

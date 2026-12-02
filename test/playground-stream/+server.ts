@@ -13,8 +13,9 @@ import { trackWireSocket, untrackWireSocket, cutWireSockets } from './wire-socke
 import { runServerAction } from './server-actions'
 import { redis } from './redis'
 import { StallClock } from './stalls'
+import { PING_INTERVAL_MS } from './laneEnv'
 
-config.channel.pingInterval = 1000
+config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
 // A lane reaching a channel limit sets it low, e.g. `{"maxMemory":2097152}`.
 if (process.env.CHANNEL_CONFIG) Object.assign(config.channel, JSON.parse(process.env.CHANNEL_CONFIG))

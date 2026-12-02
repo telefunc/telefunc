@@ -1,4 +1,11 @@
-export { testWire, testWireSlowPing, testWireShortReconnect, testUploadSessionEnd, testUploadAfterNetworkLoss }
+export {
+  testWire,
+  testWireSlowPing,
+  testWireShortReconnect,
+  testUploadSessionEnd,
+  testUploadAfterNetworkLoss,
+  SLOW_PING,
+}
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
@@ -12,7 +19,6 @@ import {
   getCleanupState,
   runServerAction,
   cutWire,
-  canCutWire,
   countConnections,
   dropNextWebSocket,
   forceServerGc,
@@ -27,10 +33,11 @@ import {
   withRoute,
 } from '../../e2e-utils'
 import { cardOf } from './upload-refusal-e2e-test'
+import { SHORT_RECONNECT } from './e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 import { testPostCount } from './post-count-e2e-test'
 import { newCDPSession, sendRefusedWarning, sessionEndedByUnreadable, withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 
 type Tally = { text: number; binary: number; inOrder: boolean }
 type WireState = {
@@ -47,10 +54,10 @@ type WireState = {
 const sentBefore = ['m0', 'm1', 'm2']
 
 // Preview only: dev serves `/_telefunc` from Vite's middleware, where the server can't drop the page's connections.
-function testWire(isDev: boolean) {
-  if (isDev) return
+function testWire(lane: LaneView) {
+  if (lane.isDev) return
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: 256 messages of 16 KiB each way, text and binary, each send awaited, all arrive once and in order though the server drops the connection halfway through each direction', async () => {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#wire-resume')
@@ -66,7 +73,7 @@ function testWire(isDev: boolean) {
       })
     })
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: a burst of 200 MiB the server sends without awaiting all arrives in order though the connection drops early in it', async () => {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#channel-test-binary-burst-unawaited-200')
@@ -83,7 +90,7 @@ function testWire(isDev: boolean) {
       )
     })
 
-  for (const kind of canCutWire() ? (['text', 'binary'] as const) : []) {
+  for (const kind of lane.canCutWire ? (['text', 'binary'] as const) : []) {
     test(`channel: all that maxMemory lets through of a ${kind} burst nobody awaits, 5 messages of up to 64 MiB, arrives once the page is back from being offline`, async () => {
       const channelId = await burstWhileOffline(`${kind}-5`)
       await autoRetry(
@@ -118,7 +125,7 @@ function testWire(isDev: boolean) {
     { by: 'server', dropped: 'before' },
     { by: 'page', dropped: 'after' },
   ] as const
-  for (const { by, dropped } of canCutWire() ? ends : []) {
+  for (const { by, dropped } of lane.canCutWire ? ends : []) {
     const when = dropped === 'after' ? 'on the connection, which then drops,' : 'once the connection dropped,'
     const end = async (channelId: string, action: 'close' | 'abort') => {
       await page.context().setOffline(true)
@@ -155,7 +162,7 @@ function testWire(isDev: boolean) {
     })
   }
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: a channel the page closes while offline, its close() timing out, ends gracefully on the server once the page is back', async () => {
       const channelId = await openEnd()
       await page.context().setOffline(true)
@@ -181,7 +188,7 @@ function testWire(isDev: boolean) {
     })
   })
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws') {
+  if (lane.channel === 'ws') {
     // MAX_CHANNELS_PER_CONNECTION
     const maxChannels = 4_096
     const connect = async () => {
@@ -351,7 +358,7 @@ function testWire(isDev: boolean) {
       })
     })
 
-    if (canCutWire())
+    if (lane.canCutWire)
       test('channel: a channel whose reconnect the network takes and never answers gets what the server sends on another WebSocket', async () => {
         const proxy = await startBlackHoleProxy(getServerUrl())
         try {
@@ -380,7 +387,7 @@ function testWire(isDev: boolean) {
       })
   }
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse,ws') {
+  if (lane.channel === 'upgrade') {
     test('channel: a 1 MB message the server sends at 1 Mbit/s as the page upgrades from SSE to WebSocket arrives, and the page moves to the WebSocket without opening another SSE stream', async () => {
       await navigate(`${getServerUrl()}/channel`)
       let sseStreams = 0
@@ -448,7 +455,7 @@ function testWire(isDev: boolean) {
     })
     // At most the one it opened for them: a page that upgrades opens its WebSocket beside its first SSE stream.
     const opened = connections.stop()
-    if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).length === 1) {
+    if (lane.channel !== 'upgrade') {
       expect(opened).lessThanOrEqual(1)
     }
   })
@@ -468,10 +475,9 @@ function testWire(isDev: boolean) {
     )
   })
 
-  if (canCutWire() && ['sse', 'ws'].includes(parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join()))
-    testWireFrozenPage()
+  if (lane.canCutWire && lane.channel !== 'upgrade') testWireFrozenPage()
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
+  if (lane.channel === 'sse') {
     testWireProxyAnswers()
     testPostCount()
     test("channel: a message sent with an SSE wire's first batch, which the server held until the connection dropped, arrives once and before the next", async () => {
@@ -677,6 +683,9 @@ async function openEnd(): Promise<string> {
   return channelId
 }
 
+/** The `config.channel.pingInterval` of the lane that runs `testWireSlowPing()`. */
+const SLOW_PING = 7_000
+
 // A server pinging every 7 s outlives, by its 14 s ping deadline, a WebSocket the page gives up at its 10 s RECONCILE deadline.
 function testWireSlowPing() {
   test("channel: a channel keeps delivering after two drops in a row, the first reconnect's answer lost, once the server closes that dead WebSocket", async () => {
@@ -708,7 +717,7 @@ function testWireSlowPing() {
   })
 }
 
-// Run by the lane whose server waits 2 s for a page that is away.
+// Run by the lane whose server waits `SHORT_RECONNECT` for a page that is away.
 function testWireShortReconnect() {
   const startHeldDownload = async (button: string, ready: (id: string, state: Record<string, string>) => void) => {
     await navigate(`${getServerUrl()}/file-download`)
@@ -777,8 +786,8 @@ function testWireShortReconnect() {
     await goAway()
     await new Promise((resolve) => setTimeout(resolve, 500))
     await runServerAction(`downloadFailsWhenTold_${id}`)
-    // Past the 2 s the server waits for the page.
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    // Past the time the server waits for the page.
+    await new Promise((resolve) => setTimeout(resolve, SHORT_RECONNECT + 1_000))
     await expectServerRuns()
   })
 }

@@ -1,10 +1,10 @@
 import { runLane } from './lane'
-import { testWireSlowPing } from './pages/channel/wire-e2e-test'
+import { SLOW_PING, testWireSlowPing } from './pages/channel/wire-e2e-test'
 
 runLane({
   server: 'preview',
   stream: 'channel',
   channel: 'ws',
-  channelConfig: { pingInterval: 7_000 },
+  channelConfig: { pingInterval: SLOW_PING },
   suites: [testWireSlowPing],
 })

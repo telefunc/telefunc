@@ -3,7 +3,7 @@ export type { Lane, LaneView }
 
 import { page, test, expect, run, getServerUrl, autoRetry } from '@brillout/test-e2e'
 import type { config } from 'telefunc'
-import { navigate, setServerRuntime } from './e2e-utils'
+import { navigate } from './e2e-utils'
 import { runDocker } from './docker'
 import type { ChannelTransport, StreamMode } from './laneEnv'
 import { testCounter } from '../utils'
@@ -50,18 +50,24 @@ type LaneView = Readonly<
     inDocker: boolean
     runtime: 'node' | 'bun' | 'deno'
     transports: ChannelTransport[]
+    /** The test can make the server drop the page's connections (`cutWire()`, `dropNextWebSocket()`, held SSE POSTs):
+     *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve and Deno.serve hand a request no socket,
+     *  and Docker's servers are behind Caddy. */
+    canCutWire: boolean
     /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set. */
     redis: boolean
   }
 >
 
 function runLane(lane: Lane): void {
+  const runtime = lane.runtime ?? 'node'
   const view: LaneView = {
     ...lane,
     isDev: lane.server === 'dev',
     inDocker: lane.server === 'docker',
-    runtime: lane.runtime ?? 'node',
+    runtime,
     transports: lane.channel === 'upgrade' ? ['sse', 'ws'] : [lane.channel],
+    canCutWire: lane.server === 'preview' && runtime === 'node',
     redis: lane.server === 'docker' || Boolean(process.env.REDIS_URL),
   }
   // Every key is set or deleted: the lanes of a CI group run one after another in one process.
@@ -83,7 +89,6 @@ function runLane(lane: Lane): void {
   } else {
     runServer(view)
   }
-  setServerRuntime(view.runtime)
   for (const suite of view.suites ?? [fullSuite]) suite(view)
 }
 
@@ -151,7 +156,7 @@ function runServer(lane: LaneView) {
 
 /** Every suite its server runs. */
 function fullSuite(lane: LaneView) {
-  const { isDev, inDocker } = lane
+  const { inDocker } = lane
 
   test('home page', async () => {
     if (inDocker) {
@@ -174,40 +179,40 @@ function fullSuite(lane: LaneView) {
     await testCounter()
   })
 
-  testFileUpload(isDev, inDocker)
+  testFileUpload(lane)
 
-  testFileDownload()
+  testFileDownload(lane)
 
-  testStreaming(inDocker)
+  testStreaming(lane)
   if (!inDocker) testStreamingRequestContext()
 
-  testAbort()
+  testAbort(lane)
 
-  testClose(inDocker)
+  testClose(lane)
 
-  testChannel(isDev, inDocker)
+  testChannel(lane)
 
   if (!inDocker) {
-    testWire(isDev)
+    testWire(lane)
 
-    testSlowLink(isDev)
+    testSlowLink(lane)
 
     if (lane.channel === 'ws') testSessionEnd()
 
-    // Runs in every variant: asserts exactly-once commit where the env upgrades (['sse','ws']),
-    // and zero commits everywhere else — each non-upgrading variant doubles as the control.
-    testUpgrade(isDev)
+    // Commits exactly once where the page upgrades from SSE to a WebSocket, and never where it stays on SSE: the
+    // SSE-only lanes are the control.
+    testUpgrade(lane)
   }
 
-  testFunction(isDev, inDocker)
+  testFunction(lane)
 
-  testStreamToServer(isDev, inDocker)
+  testStreamToServer(lane)
 
   testLiveQuery()
 
-  testRxjs(inDocker)
+  testRxjs(lane)
 
-  testPublish(isDev, inDocker)
+  testPublish(lane)
   if (lane.redis) testRedisReconnect()
 
   testRefIdentity()

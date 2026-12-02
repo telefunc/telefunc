@@ -1,10 +1,11 @@
 export { testStreamToServer }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, getCleanupState, canCutWire } from '../../e2e-utils'
-import { parseChannelTransports } from '../../laneEnv'
+import { navigate, getResult, getCleanupState } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
-function testStreamToServer(isDev: boolean, inDocker = false) {
+function testStreamToServer(lane: LaneView) {
+  const { isDev, inDocker } = lane
   test('stream-to-server: echo', async () => {
     await navigate(`${getServerUrl()}/stream-to-server`)
     await page.click('#test-echo')
@@ -132,8 +133,7 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
     })
   })
 
-  const channelTransports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel' && channelTransports.at(-1) === 'ws') {
+  if (lane.stream === 'channel' && lane.transports.at(-1) === 'ws') {
     test('stream-to-server: an upload whose page closes mid-upload errors on the server instead of completing short', async () => {
       const otherContext = await page.context().browser()!.newContext()
       const other = await otherContext.newPage()
@@ -151,9 +151,7 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
     })
   }
 
-  // Preview on Node only: dev serves `/_telefunc` from Vite's middleware, and on Bun and Deno, where the server can't
-  // drop the page's connections.
-  if (!isDev && !inDocker && canCutWire() && process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel') {
+  if (lane.canCutWire && lane.stream === 'channel') {
     test('stream-to-server: an upload of small chunks whose connection drops halfway, its window grown, resumes and arrives whole', async () => {
       await navigate(`${getServerUrl()}/stream-to-server`)
       await page.click('#test-ingest-many-small')

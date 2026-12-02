@@ -2,8 +2,10 @@ export { testRxjs }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult, resetCleanupState, getCleanupState, sleep } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 
-function testRxjs(inDocker = false) {
+function testRxjs(lane: LaneView) {
+  const { inDocker } = lane
   // ── Observable: server → client ──────────────────────────────────────
 
   test('rxjs: observable — server emits 5 ticks then completes', async () => {

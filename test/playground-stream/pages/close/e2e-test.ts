@@ -11,7 +11,7 @@ import {
   sleep,
   expectServerError,
 } from '../../e2e-utils'
-import { parseChannelTransports } from '../../laneEnv'
+import type { LaneView } from '../../lane'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
@@ -20,7 +20,8 @@ function carriesReconciled(message: Buffer): boolean {
   return Array.from(messageFrames(new Uint8Array(message)), (frame) => frame[0]).includes(TAG.RECONCILED)
 }
 
-function testClose(inDocker = false) {
+function testClose(lane: LaneView) {
+  const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
     test(`close: idle generator releases its subscription via ${wakeOn}`, async () => {
       await navigate(`${getServerUrl()}/close`)
@@ -168,7 +169,7 @@ function testClose(inDocker = false) {
     }
   })
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse,ws') {
+  if (lane.channel === 'upgrade') {
     test('close: a page that reloads while its connection moves to a WebSocket ends its open channel on the server at once, with ChannelPageLeftError', async () => {
       await navigate(`${getServerUrl()}/close`)
       await resetCleanupState()

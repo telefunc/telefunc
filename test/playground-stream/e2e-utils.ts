@@ -26,9 +26,6 @@ export {
   startProxy,
   networkSettled,
   countConnections,
-  serverRuntime,
-  setServerRuntime,
-  canCutWire,
   REDIS_TOOK_REFUSED_KEY,
   defined,
   withRoute,
@@ -78,23 +75,6 @@ async function networkSettled() {
 }
 const NETWORK_SETTLE_MAX_MS = 10_000
 const NETWORK_SETTLE_POLL_MS = 50
-
-type ServerRuntime = 'node' | 'bun' | 'deno'
-let runtime: ServerRuntime = 'node'
-
-/** The runtime serving the playground, as `runLane()` set it. */
-function serverRuntime(): ServerRuntime {
-  return runtime
-}
-
-function setServerRuntime(serving: ServerRuntime) {
-  runtime = serving
-}
-
-/** Whether `cutWire()` can drop the page's connections: it destroys the Node sockets the server tracked, and Bun.serve and Deno.serve hand a request no socket. */
-function canCutWire(): boolean {
-  return runtime === 'node'
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
