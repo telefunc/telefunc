@@ -382,6 +382,76 @@ describe('a message the transport delivers inside listen()', () => {
     expect({ sent, heard, disposals }).toEqual({ sent: [1, 2, 3], heard: ['1', '2', '3'], disposals: 1 })
   })
 
+  it('a publish from one of them reaches only the subscribers there were when it was made', () => {
+    let seq = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const send = (_key: string, payload: string) => {
+      const info = { seq: ++seq, timestamp: 1 }
+      deliver?.(payload, info)
+      return info
+    }
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send,
+        sendBinary: () => ({ seq: 0, timestamp: 1 }),
+        listen: (key, onMessage) => {
+          deliver = onMessage
+          send(key, '1')
+          send(key, '2')
+          return () => {
+            deliver = undefined
+          }
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const heard = { first: [] as number[], second: [] as number[] }
+    const stops: (() => void)[] = []
+    const first = (n: number) => {
+      heard.first.push(n)
+      if (n !== 1) return
+      void Broadcast.publish(KEY, 3)
+      stops.push(Broadcast.subscribe<number>(KEY, (n) => heard.second.push(n)))
+    }
+    stops.push(Broadcast.subscribe<number>(KEY, first))
+    void Broadcast.publish(KEY, 4)
+    for (const stop of stops) stop()
+    expect(heard).toEqual({ first: [1, 2, 3, 4], second: [1, 2, 4] })
+  })
+
+  it('a subscriber that answers each of them without end makes subscribing throw, and nothing listens after', () => {
+    let active = 0
+    let sent = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const adapter = new DefaultBroadcastAdapter({
+      send: (_key, payload) => {
+        const info = { seq: ++sent, timestamp: 1 }
+        // Ends the answers where nothing else does, so that subscribing returns.
+        if (sent <= 20_000) deliver?.(payload, info)
+        return info
+      },
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: (key, onMessage) => {
+        active++
+        deliver = onMessage
+        if (key === KEY) onMessage('0', { seq: 0, timestamp: 1 })
+        else for (let n = 1; n <= 10_001; n++) onMessage(`${n}`, { seq: n, timestamp: 1 })
+        return () => {
+          active--
+          deliver = undefined
+        }
+      },
+      listenBinary: () => () => {},
+    })
+    const answering = () => adapter.subscribe(KEY, (payload) => void adapter.publish(KEY, `${Number(payload) + 1}`))
+    expect(answering).toThrow(ChannelOverflowError)
+    expect(active).toBe(0)
+    // A long history the broker replays is no chain of answers.
+    let heard = 0
+    adapter.subscribe('room:history', () => heard++).unsubscribe()
+    expect({ heard, active }).toEqual({ heard: 10_001, active: 0 })
+  })
+
   it('a subscriber that throws on it is not left subscribed', () => {
     let active = 0
     let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined

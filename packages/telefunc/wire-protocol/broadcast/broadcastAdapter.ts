@@ -53,6 +53,15 @@ type Listening = {
 
 type QueuedPublish = { size: number; depth: number; deliver: () => void }
 
+/** A message the transport delivered while a key's first subscriber was added, waiting to be delivered. */
+type EarlyMessage<T> = {
+  payload: T
+  info: WirePublishInfo
+  size: number
+  depth: number
+  targets: { target: OnMessage<T>; deliver: Deliver<T> }[] | undefined
+}
+
 /** `wireRequest`: the request that opened the wire a subscribing page's messages go out on, where one did. */
 type BroadcastAdapter = {
   subscribe(key: string, onMessage: BroadcastOnMessage, wireRequest?: Request): Listening
@@ -90,7 +99,7 @@ type BroadcastTransport = {
   ): BroadcastUnsubscribe
 }
 
-/** How deep in-memory publishes in answer to answers may go. */
+/** How deep publishes in answer to answers may go, in memory or as a key's first subscriber is added. */
 const MAX_ANSWER_DEPTH = 10_000
 
 // ---------------------------------------------------------------------------
@@ -159,21 +168,29 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     // delivers waits, in order, until the subscriber is added and has had the messages before it.
     const transport = this.transport
     let listening = transport ? listenings.get(key) : undefined
-    let early: Fifo<{ payload: T; info: WirePublishInfo; size: number }> | undefined
+    let early: Fifo<EarlyMessage<T>> | undefined
     let earlyBytes = 0
-    let earlyOverflow = false
+    let earlyFailure: ChannelOverflowError | undefined
+    /** Whether `early` is being delivered, and how many answers deep the message being delivered is. */
+    let draining = false
+    let earlyDepth = 0
     if (transport && !listening) {
       early = new Fifo()
       const started = listeningOf(
         listen(transport, (payload, info) => {
-          if (!early) return this.deliver(subscriptions, key, payload, info)
-          if (earlyOverflow) return
+          if (!early) return this.deliverTo(subscriptions.get(key), payload, info)
+          if (earlyFailure) return
+          if (draining && earlyDepth === MAX_ANSWER_DEPTH) {
+            earlyFailure = endlessAnswersError()
+            early = new Fifo()
+            return
+          }
           const size = channelMemory.heldFrameBytes(
             typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength,
           )
           // One message alone goes through whatever its size.
           if (earlyBytes > 0 && earlyBytes + size > CHANNEL_HOLD_MAX_BYTES) {
-            earlyOverflow = true
+            earlyFailure = earlyOverflowError()
             early = new Fifo()
             return
           }
@@ -183,13 +200,18 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
             payload: typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
             info: { seq: info.seq, timestamp: info.timestamp },
             size,
+            depth: draining ? earlyDepth + 1 : 0,
+            // A publish made while the messages before it are delivered goes to the subscribers there were when it came.
+            targets: draining
+              ? [...(subscriptions.get(key) ?? [])].map((target) => ({ target, deliver: target.taken?.() ?? target }))
+              : undefined,
           })
         }),
       )
-      if (earlyOverflow) {
+      if (earlyFailure) {
         early = undefined
         started.unsubscribe()
-        throw earlyOverflowError()
+        throw earlyFailure
       }
       listening = started
       listenings.set(key, listening)
@@ -205,11 +227,14 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       this.releaseSeq(key)
     }
     if (early) {
+      draining = true
       try {
         for (let item = early.shift(); item !== undefined; item = early.shift()) {
           earlyBytes -= item.size
-          this.deliver(subscriptions, key, item.payload, item.info)
-          if (earlyOverflow) throw earlyOverflowError()
+          earlyDepth = item.depth
+          const current = subscriptions.get(key)
+          this.deliverTo(item.targets ? stillSubscribed(item.targets, current) : current, item.payload, item.info)
+          if (earlyFailure) throw earlyFailure
         }
       } catch (err) {
         unsubscribe()
@@ -314,11 +339,10 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
 
   // ── Shared ──
 
-  private deliver<T>(subs: Map<string, Set<Deliver<T>>>, key: string, data: T, info: WirePublishInfo): void {
-    const set = subs.get(key)
-    if (!set) return
+  private deliverTo<T>(targets: Iterable<Deliver<T>> | undefined, data: T, info: WirePublishInfo): void {
+    if (!targets) return
     const delivery: BroadcastDelivery = { body: undefined }
-    for (const onMessage of set) onMessage(data, info, delivery)
+    for (const onMessage of targets) onMessage(data, info, delivery)
   }
 
   private releaseSeq(key: string): void {
