@@ -1,7 +1,7 @@
 export { parseHttpRequest }
 
 import type { Readable } from 'node:stream'
-import { parseTransform } from '@brillout/json-serializer/parse'
+import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
 import { assertUsage, getProjectError, assert } from '../../../utils/assert.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import { getRequestPathname } from '../../../utils/getUrlPathname.js'
@@ -109,55 +109,29 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
 
   // Routing must be known before the target telefunc module can load. Parse JSON structure only;
   // leave serializer-encoded values untouched until that module has registered its wire types.
-  let envelope: unknown
-  try {
-    envelope = JSON.parse(text)
-  } catch (err) {
-    logParseException(err, runContext)
-    return { isMalformedRequest: true }
-  }
-  if (!isRequestEnvelope(envelope, runContext)) return { isMalformedRequest: true }
-
-  // The call's `wants` describe the page's broadcasts on all its connections.
-  let wants: CallWant[] | undefined
-  if (hasProp(envelope, 'wants')) {
-    const value = envelope.wants
-    if (!Array.isArray(value) || !value.every(isCallWant)) {
-      logParseError('Telefunc request body has unexpected `wants`', runContext)
-      return { isMalformedRequest: true }
-    }
-    wants = value
-  }
+  const envelope = parseEnvelope(text, runContext)
+  if (envelope.isMalformedRequest) return envelope
+  const parsedWants = parseWants(envelope.raw, runContext)
+  if (parsedWants.isMalformedRequest) return parsedWants
 
   return {
-    telefuncFilePath: envelope.file,
-    telefunctionName: envelope.name,
-    telefunctionKey: getTelefunctionKey(envelope.file, envelope.name),
-    wants,
+    telefuncFilePath: envelope.telefuncFilePath,
+    telefunctionName: envelope.telefunctionName,
+    telefunctionKey: envelope.telefunctionKey,
+    wants: parsedWants.wants,
     isSseRequest: false,
     isMalformedRequest: false,
     resolveRequest(telefunction) {
       const { requestTypes } = getServerExtensionTypes()
       const { reviver, deferreds } = createRequestReviver(requestTypes)
-      let resolvedEnvelope: unknown
-      try {
-        resolvedEnvelope = parseTransform(envelope, { reviver })
-      } catch (err) {
-        logParseException(err, runContext)
-        return { isMalformedRequest: true }
-      }
-      if (!isRequestEnvelope(resolvedEnvelope, runContext)) return { isMalformedRequest: true }
-      const streamTransport = resolveStreamTransport(resolvedEnvelope, runContext.serverConfig.stream.transport)
-      const requestExtensions =
-        hasProp(resolvedEnvelope, 'extensions', 'object') && resolvedEnvelope.extensions !== null
-          ? (resolvedEnvelope.extensions as Record<string, Record<string, unknown>>)
-          : {}
+      const resolvedEnvelope = transformEnvelope(envelope.raw, reviver, runContext)
+      if (resolvedEnvelope.isMalformedRequest) return resolvedEnvelope
       // Shield metadata is attached by the generated code at module load. It's absent only when
       // the telefunction has no declared shields — in that case we revive without validators.
       const shields = getArgumentShields(telefunction) ?? {}
       const shieldCtx = {
-        telefunctionName: resolvedEnvelope.name,
-        telefuncFilePath: resolvedEnvelope.file,
+        telefunctionName: resolvedEnvelope.telefunctionName,
+        telefuncFilePath: resolvedEnvelope.telefuncFilePath,
         shieldErrors: runContext.serverConfig.log.shieldErrors,
       }
       resolveDeferredRevivals(
@@ -187,8 +161,8 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       return {
         isMalformedRequest: false,
         telefunctionArgs: resolvedEnvelope.args,
-        streamTransport,
-        requestExtensions,
+        streamTransport: resolvedEnvelope.streamTransport,
+        requestExtensions: resolvedEnvelope.requestExtensions,
       }
     },
   }
@@ -267,14 +241,78 @@ function noBinaryFrameStream(): ReadableStream<Uint8Array<ArrayBuffer>> {
   })
 }
 
-type RequestEnvelope = { file: string; name: string; args: unknown[] }
+type Envelope =
+  | {
+      isMalformedRequest: false
+      telefuncFilePath: string
+      telefunctionName: string
+      telefunctionKey: string
+      raw: object
+      args: unknown[]
+      streamTransport: StreamTransport
+      requestExtensions: Record<string, Record<string, unknown>>
+    }
+  | { isMalformedRequest: true }
 
-function isRequestEnvelope(parsed: unknown, runContext: RunContext): parsed is RequestEnvelope {
-  if (hasProp(parsed, 'file', 'string') && hasProp(parsed, 'name', 'string') && hasProp(parsed, 'args', 'array')) {
-    return true
+/** Parse only enough of the request envelope to route it. Serializer transformation happens after
+ *  the target module loads, using the extension types registered by that module. */
+function parseEnvelope(text: string, runContext: RunContext): Envelope {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err: unknown) {
+    logParseException(err, runContext)
+    return { isMalformedRequest: true }
   }
-  logParseError('Telefunc request body has unexpected content', runContext)
-  return false
+
+  return envelopeFrom(parsed, runContext)
+}
+
+function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext): Envelope {
+  let parsed: unknown
+  try {
+    parsed = parseTransform(raw, { reviver })
+  } catch (err: unknown) {
+    logParseException(err, runContext)
+    return { isMalformedRequest: true }
+  }
+
+  return envelopeFrom(parsed, runContext)
+}
+
+function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
+  if (!hasProp(parsed, 'file', 'string') || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
+    logParseError('Telefunc request body has unexpected content', runContext)
+    return { isMalformedRequest: true }
+  }
+
+  return {
+    isMalformedRequest: false,
+    telefuncFilePath: parsed.file,
+    telefunctionName: parsed.name,
+    telefunctionKey: getTelefunctionKey(parsed.file, parsed.name),
+    raw: parsed,
+    args: parsed.args,
+    streamTransport: resolveStreamTransport(parsed, runContext.serverConfig.stream.transport),
+    requestExtensions:
+      hasProp(parsed, 'extensions', 'object') && parsed.extensions !== null
+        ? (parsed.extensions as Record<string, Record<string, unknown>>)
+        : {},
+  }
+}
+
+/** The call's `wants` describe the page's broadcasts on all its connections. */
+function parseWants(
+  raw: object,
+  runContext: RunContext,
+): { isMalformedRequest: false; wants: CallWant[] | undefined } | { isMalformedRequest: true } {
+  if (!hasProp(raw, 'wants')) return { isMalformedRequest: false, wants: undefined }
+  const { wants } = raw
+  if (!Array.isArray(wants) || !wants.every(isCallWant)) {
+    logParseError('Telefunc request body has unexpected `wants`', runContext)
+    return { isMalformedRequest: true }
+  }
+  return { isMalformedRequest: false, wants }
 }
 
 function logParseException(err: unknown, runContext: RunContext) {
