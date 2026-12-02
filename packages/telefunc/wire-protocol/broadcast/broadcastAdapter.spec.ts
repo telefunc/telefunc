@@ -267,8 +267,8 @@ describe('binary in-process broadcast', () => {
 
 describe('a message the transport delivers inside listen()', () => {
   const KEY = 'room:inside-listen'
-  /** A transport whose `listen()` delivers `1` to its key before it returns. */
-  const deliveringInsideListen = () => {
+  /** A transport whose `listen()` delivers `replayed` to its key before it returns. */
+  const deliveringInsideListen = (replayed = ['1']) => {
     let seq = 0
     let starts = 0
     let active = 0
@@ -288,7 +288,7 @@ describe('a message the transport delivers inside listen()', () => {
           active++
           deliver = onMessage
           inside = true
-          send(key, '1')
+          for (const payload of replayed) send(key, payload)
           inside = false
           return () => {
             active--
@@ -412,11 +412,28 @@ describe('a message the transport delivers inside listen()', () => {
       if (n !== 1) return
       void Broadcast.publish(KEY, 3)
       stops.push(Broadcast.subscribe<number>(KEY, (n) => heard.second.push(n)))
+      void Broadcast.publish(KEY, 4)
     }
     stops.push(Broadcast.subscribe<number>(KEY, first))
-    void Broadcast.publish(KEY, 4)
+    void Broadcast.publish(KEY, 5)
     for (const stop of stops) stop()
-    expect(heard).toEqual({ first: [1, 2, 3, 4], second: [1, 2, 4] })
+    expect(heard).toEqual({ first: [1, 2, 3, 4, 5], second: [4, 5] })
+  })
+
+  it('a listener added on one of them hears only what is published after it', () => {
+    const transport = deliveringInsideListen(['1', '2'])
+    const heard = { first: [] as number[], second: [] as number[] }
+    const broadcast = room()
+    const stops: Unsubscribe[] = []
+    const first = (n: number) => {
+      heard.first.push(n)
+      if (n === 1) stops.push(broadcast.subscribe((n) => heard.second.push(n)))
+    }
+    stops.push(broadcast.subscribe(first))
+    void Broadcast.publish(KEY, 3)
+    for (const stop of stops) stop()
+    broadcast.abort()
+    expect({ ...heard, listening: transport.listening() }).toEqual({ first: [1, 2, 3], second: [3], listening: false })
   })
 
   it('a subscriber that answers each of them without end makes subscribing throw, and nothing listens after', () => {

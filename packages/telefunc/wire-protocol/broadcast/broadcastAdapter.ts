@@ -228,12 +228,14 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     }
     if (early) {
       draining = true
+      // What listen() delivered before it returned goes only to this subscriber, and to the listeners it has now.
+      const initialTargets = [{ target: onMessage, deliver: onMessage.taken?.() ?? onMessage }]
       try {
         for (let item = early.shift(); item !== undefined; item = early.shift()) {
           earlyBytes -= item.size
           earlyDepth = item.depth
           const current = subscriptions.get(key)
-          this.deliverTo(item.targets ? stillSubscribed(item.targets, current) : current, item.payload, item.info)
+          this.deliverTo(stillSubscribed(item.targets ?? initialTargets, current), item.payload, item.info)
           if (earlyFailure) throw earlyFailure
         }
       } catch (err) {
