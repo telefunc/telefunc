@@ -30,8 +30,6 @@ import type { ChannelMemoryPeak } from '../../channel-memory'
 import { sendRefusedWarning } from '../../../utils'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 
-/** What the channel page shows of the rows here. */
-
 /** The channel page's state. */
 const stateOf = () => getResult<ChannelState>('#channel-state')
 

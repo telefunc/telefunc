@@ -1,19 +1,19 @@
 # Playground Stream tests
 
-The e2e tests of Telefunc's streams and channels: each test file starts one server of this app and runs suites of cases
-against it in a browser.
+The e2e tests of Telefunc's streams and channels: each test file starts one server setup of this app and runs suites of
+cases against it in a browser.
 
 ## Concepts
 
 - **Lane**: one server setup. Where it runs (`dev`, `preview`, `docker`), its runtime (`node`, `bun`, `deno`), how Node
   serves `/_telefunc` (`web`, `req-res`, `readable`), the page's stream mode (`binary-inline`, `sse-inline`, `channel`),
   the page's channel transport (`sse`, `ws`, or `upgrade`: SSE, then a WebSocket) and the server's `config.channel`
-  settings. One test file declares one lane with `runLane({ ... })` (`lane.ts`) and runs one server process.
+  settings. One test file declares one lane with `runLane({ ... })` (`lane.ts`) and starts one server setup: one server
+  process, or for the Docker lanes a Compose stack.
 - **Group**: lanes that share a CI job and run one after another in one `test-e2e` process (`groups` in
-  `test-e2e.config.mjs`). `runLane()` sets or deletes every env key it uses, so a lane never inherits the one before it.
+  `test-e2e.config.mjs`). `runLane()` sets or clears its five lane settings before starting the server.
 - **Suite**: a function that registers cases for a lane, `testX(lane)`. It reads the lane from its `LaneView`, never from
   `process.env`.
-- **Case**: one `test(title, fn)`.
 - **Fault**: something done to the path between the page and the server, named by what the page experiences.
 - **Probe**: the test reads what the server saw: `serverState()`, `serverMemory()`, the stall clocks.
 - **Server action**: a callable a telefunction leaves for the test with `onServerAction()`, which the test runs with
@@ -79,4 +79,5 @@ or a CI group, its lanes one after another in one process, as CI runs it:
 TEST_FILES='test/playground-stream/.test-preview.channel.sse.test.ts test/playground-stream/.test-preview.channel-short-reconnect.sse.test.ts test/playground-stream/.test-preview.channel-slow-post.sse.test.ts test/playground-stream/.test-preview.channel-max-memory.sse.test.ts' pnpm exec test-e2e
 ```
 
-The Docker lanes skip where `docker info` fails.
+`test-e2e` runs the files in the same order locally and stops at the first failing file. Locally the Docker lanes skip
+when `docker info` fails.
