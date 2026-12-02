@@ -85,6 +85,15 @@ import type {
 } from '../../wire/frame.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 
+/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
+function parsePeerText(text: string): unknown {
+  try {
+    return parse(text)
+  } catch {
+    throw new ProtocolViolationError('peer payload is not parsable')
+  }
+}
+
 /** What a refusal holds: every ack request being answered holds at least this, so its refusal can take its place. */
 const REFUSAL_BYTES = channelMemory.heldAnswerBytes('')
 const TOO_MANY_ANSWERS_TEXT =
@@ -1323,15 +1332,6 @@ function serializeHeldAbortReason(value: unknown): AbortReason {
     bytesOf: (serialized) => channelMemory.heldSendBytes(utf8ByteLength(serialized)),
     what: 'one channel may hold',
   })
-}
-
-/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
-function parsePeerText(text: string): unknown {
-  try {
-    return parse(text)
-  } catch {
-    throw new ProtocolViolationError('peer payload is not parsable')
-  }
 }
 
 /** Server-side channel. `ClientToServer` = messages the server receives; `ServerToClient` = messages the server sends. */
