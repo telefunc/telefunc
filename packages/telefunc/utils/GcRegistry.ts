@@ -35,10 +35,6 @@ class GcRegistry {
 
   constructor(private readonly periodicScanMs = 5000) {
     this.finalReg = new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
-    // A page leaving for good closes its channels on pagehide. Forgetting entries stops the scan timer.
-    globalThis.addEventListener?.('pagehide', (event) => {
-      if (!event.persisted) for (const entry of this.entries) this.forget(entry)
-    })
   }
 
   /** Returns what forgets `target` without closing it, once nothing is left for `close` to do. */
@@ -50,6 +46,10 @@ class GcRegistry {
     this.finalReg.register(target, entry, entry)
     if (!this.scanTimer) this.scanTimer = unrefTimer(setInterval(() => this.scan(), this.periodicScanMs))
     return () => this.forget(entry)
+  }
+
+  forgetAll(): void {
+    for (const entry of this.entries) this.forget(entry)
   }
 
   private scan(): void {
@@ -88,5 +88,12 @@ class GcRegistry {
 
 /** The realm's one registry, which every copy of Telefunc in the same JavaScript realm shares. */
 function getGcRegistry(): GcRegistry {
-  return getGlobalObject('utils/GcRegistry.ts', () => ({ gcRegistry: new GcRegistry() })).gcRegistry
+  return getGlobalObject('utils/GcRegistry.ts', () => {
+    const gcRegistry = new GcRegistry()
+    // Unregister finalizers on unload: Chromium can run them after navigation, where clearTimeout() hits the next page's timers.
+    globalThis.addEventListener?.('pagehide', (event) => {
+      if (!event.persisted) gcRegistry.forgetAll()
+    })
+    return { gcRegistry }
+  }).gcRegistry
 }
