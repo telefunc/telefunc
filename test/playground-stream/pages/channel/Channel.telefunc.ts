@@ -84,23 +84,6 @@ type ClientToServer = (msg: ClientMessage) => Ack
 type ServerToClient = (msg: ServerMessage) => Ack
 type CloseError = { message?: string; abortValue?: unknown } | undefined
 
-function exerciseChannelTypeApi() {
-  const ch = new Channel<(msg: string) => undefined, (msg: number) => Promise<void>>({ ack: true })
-
-  const ackFromClient: Promise<void> = ch.send(1)
-  void ackFromClient
-
-  ch.listen((msg) => {
-    const text: string = msg
-    void text
-    return undefined
-  })
-
-  const oneWay = new Channel<never, (msg: string) => void>()
-  const ackFromServer: Promise<void> = oneWay.send('hello', { ack: true })
-  void ackFromServer
-}
-
 function formatCloseError(err: CloseError): string {
   if (!err) return 'none'
   if (err instanceof Abort) return `abort:${JSON.stringify(err.abortValue)}`

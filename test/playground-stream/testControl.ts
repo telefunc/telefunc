@@ -16,8 +16,9 @@ type TestControl = {
   // 'hold-open': the next POST that opens an SSE wire is held whole.
   // The others: the next batch POST.
   nextSsePost: 'hold' | 'refuse' | 'hold-stream' | 'hold-open' | null
-  // 'drop': the server drops the page's next WebSocket upgrade before it opens. 'hold': it never answers it.
-  nextWebSocket: 'drop' | 'hold' | null
+  // 'drop': the server drops the page's next WebSocket upgrade before it opens. 'swallow': it opens it, and nothing it
+  // writes on it reaches the page.
+  nextWebSocket: 'drop' | 'swallow' | null
   /** The Node server, for a test that closes all its connections. */
   nodeServer: HttpServer | undefined
   heldSsePosts: (() => void)[]
@@ -77,7 +78,8 @@ function mountTestControl(app: Hono) {
   app.post('/api/wire/cut', (c) => c.json({ cut: cutWireSockets() }))
   app.post('/api/wire/next-websocket', (c) => {
     const action = c.req.query('action')
-    if (action !== 'drop' && action !== 'hold') return c.json({ ok: false, reason: 'action is drop or hold' }, 400)
+    if (action !== 'drop' && action !== 'swallow')
+      return c.json({ ok: false, reason: 'action is drop or swallow' }, 400)
     control.nextWebSocket = action
     return c.json({ ok: true })
   })
@@ -146,7 +148,7 @@ async function onTelefuncRequest(c: Context): Promise<Response | Request | null>
   })
 }
 
-/** Lets a test close all the Node server's connections, and drop or hold the page's next WebSocket upgrade: before
+/** Lets a test close all the Node server's connections, and drop or swallow the page's next WebSocket upgrade: before
  *  Telefunc's own upgrade listener, so a socket it destroys is one Telefunc's listener then leaves alone. */
 function controlNodeServer(httpServer: HttpServer) {
   control.nodeServer = httpServer
@@ -162,8 +164,8 @@ function controlNodeServer(httpServer: HttpServer) {
       return
     }
     trackWireSocket(socket)
-    // Nothing the server writes reaches the page, so its upgrade gets no answer, as behind a proxy that black-holes
-    // WebSockets.
-    if (action === 'hold') socket.write = () => true
+    // Nothing the server writes reaches the page, so its upgrade gets no answer, as behind a proxy that passes the
+    // upgrade on and loses what the server answers.
+    if (action === 'swallow') socket.write = () => true
   })
 }

@@ -1,4 +1,5 @@
 export { Publish }
+export type { ShieldState }
 
 import { prepareBroadcastApi } from './broadcastApiProbe'
 import { close } from 'telefunc/client'

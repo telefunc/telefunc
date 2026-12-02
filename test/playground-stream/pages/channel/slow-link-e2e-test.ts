@@ -5,26 +5,13 @@ export { testSlowLink }
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, withPacedLink, getResult, countConnections, sleep, defined } from '../../e2e-utils'
 import { serverMemory, cutWire, serverState } from '../../control'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
+import { startFaultyLink } from '../../faulty-link'
 import { withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
+import type { WireState } from './Wire'
 import { onSlowLink } from '../../slowLinkCard'
 import { PING_INTERVAL_MS } from '../../laneEnv'
-
-type SlowLinkState = {
-  linkShare: { pingMs: number[]; downloaded: number } | null
-  slowUplink: { uploaded: number; opened: string; longestTickGapMs: number } | null
-  publishesBehind: {
-    pingMs: number
-    publishesAhead: number
-    closed: string
-    received: number
-    closeErr: string
-    abortReceived: number
-    abortErr: string
-  } | null
-  lossyTicker: { received: number; last: number | undefined; worstMs: number; closed: string | null } | null
-}
 
 // Preview only: the page loads through a proxy in the test process, which Vite's HMR socket would share.
 function testSlowLink(lane: LaneView) {
@@ -40,7 +27,7 @@ function testSlowLink(lane: LaneView) {
         const connections = upgrades ? null : countConnections()
         await page.click('#channel-test-link-share')
         const linkShare = await autoRetry(
-          async () => defined((await getResult<SlowLinkState>('#channel-state')).linkShare, 'the link-share row'),
+          async () => defined((await getResult<ChannelState>('#channel-state')).linkShare, 'the link-share row'),
           { timeout: 50_000 },
         )
         if (upgrades) {
@@ -101,7 +88,7 @@ function testSlowLink(lane: LaneView) {
         await settles(() =>
           autoRetry(
             async () => {
-              seen.large = (await getResult<{ large: number | null }>('#wire-state')).large
+              seen.large = (await getResult<WireState>('#wire-state')).large
               expect(seen.large).toBe(4_000_000)
             },
             { timeout: 55_000 },
@@ -122,7 +109,7 @@ function testSlowLink(lane: LaneView) {
         await page.click('#channel-test-publishes-behind')
         const behind = await autoRetry(
           async () =>
-            defined((await getResult<SlowLinkState>('#channel-state')).publishesBehind, 'the publishes-behind row'),
+            defined((await getResult<ChannelState>('#channel-state')).publishesBehind, 'the publishes-behind row'),
           { timeout: 55_000 },
         )
         // An event goes whole: 4 MiB in base64 takes about 5.6 s here.
@@ -146,7 +133,7 @@ function testSlowLink(lane: LaneView) {
     await withPacedLink({ downBytesPerSecond: 125_000, upBytesPerSecond: 125_000, queueBytes: 64 * 1024 }, async () => {
       await page.click('#channel-test-lossy-ticker')
       const ticker = await autoRetry(
-        async () => defined((await getResult<SlowLinkState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
+        async () => defined((await getResult<ChannelState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
         { timeout: 40_000 },
       )
       expect(ticker.last).toBe(299)
@@ -162,7 +149,7 @@ function testSlowLink(lane: LaneView) {
       async () => {
         await page.click('#channel-test-lossy-ticker-close')
         const ticker = await autoRetry(
-          async () => defined((await getResult<SlowLinkState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
+          async () => defined((await getResult<ChannelState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
           { timeout: 40_000 },
         )
         expect(ticker).deep.equal({ ...ticker, last: 119, closed: 'none' })
@@ -199,11 +186,11 @@ function testSlowLink(lane: LaneView) {
       async () => {
         const connections = countConnections()
         await page.click('#channel-test-slow-uplink')
-        const seen: { slowUplink: SlowLinkState['slowUplink'] } = { slowUplink: null }
+        const seen: { slowUplink: ChannelState['slowUplink'] } = { slowUplink: null }
         await settles(() =>
           autoRetry(
             async () => {
-              seen.slowUplink = (await getResult<SlowLinkState>('#channel-state')).slowUplink
+              seen.slowUplink = (await getResult<ChannelState>('#channel-state')).slowUplink
               expect(seen.slowUplink).not.toBe(null)
             },
             { timeout: 55_000 },
@@ -226,12 +213,12 @@ function testSlowLink(lane: LaneView) {
 // The page cuts an attempt the server hasn't answered by its allowance, 3 s at first, and allows the next more.
 function testLateAnswers() {
   test('channel: after a WebSocket drop, a server that answers every new connection 4 s late gets the next message on a later attempt, once the page cut the first', async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     try {
       await navigate(`${proxy.url}/channel`)
       await page.click('#wire-upload-open')
       const tallyOf = async () => {
-        const { upload } = await getResult<{ upload: { channelId: string } | null }>('#wire-state')
+        const { upload } = await getResult<WireState>('#wire-state')
         return JSON.parse((await serverState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null')
       }
       await autoRetry(async () => expect(await tallyOf()).deep.equal({ text: 1, binary: 0, inOrder: true }))
@@ -265,10 +252,10 @@ function testLateAnswers() {
 async function runSmallTicker() {
   await page.click('#channel-test-lossy-ticker-small')
   // The click clears the last run's result.
-  await autoRetry(async () => expect((await getResult<SlowLinkState>('#channel-state')).lossyTicker).toBe(null))
+  await autoRetry(async () => expect((await getResult<ChannelState>('#channel-state')).lossyTicker).toBe(null))
   return autoRetry(
     async () => {
-      const { lossyTicker } = await getResult<SlowLinkState>('#channel-state')
+      const { lossyTicker } = await getResult<ChannelState>('#channel-state')
       if (!lossyTicker) throw new Error('The ticker is still running')
       return lossyTicker
     },

@@ -6,14 +6,7 @@ import { navigate, getResult, expectServerError, REDIS_TOOK_REFUSED_KEY } from '
 import { serverState, resetServerState, cutWire, runServerAction, serverMemory } from '../../control'
 import { newCDPSession } from '../../../utils'
 import type { LaneView } from '../../lane'
-
-type ShieldState = {
-  validReceiptKey: string | null
-  validReceived: Array<{ text: string }> | null
-  invalidThrew: boolean | null
-  invalidErrorMessage: string | null
-  receivedAfterInvalid: Array<{ text: string }> | null
-}
+import type { ShieldState } from './Publish'
 
 type TextBroadcastResult = {
   acks: Array<{ seq: number; key: string }>

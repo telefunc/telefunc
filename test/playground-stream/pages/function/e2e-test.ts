@@ -6,6 +6,7 @@ import * as os from 'node:os'
 import { navigate, getResult } from '../../e2e-utils'
 import { forceServerGc, resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
+import type { ChannelState } from '../channel/Channel'
 
 function testFunction(lane: LaneView) {
   const { isDev, inDocker } = lane
@@ -189,7 +190,7 @@ function testFunction(lane: LaneView) {
       await navigate(`${url.origin}/channel`)
       await page.click('#channel-connect')
       await autoRetry(async () => {
-        expect((await getResult<{ welcomeReceived: boolean }>('#channel-state')).welcomeReceived).toBe(true)
+        expect((await getResult<ChannelState>('#channel-state')).welcomeReceived).toBe(true)
       })
       await navigate(`${url.origin}/function`)
       await page.click('#map-run')

@@ -13,7 +13,7 @@ export {
 
 import { page, getServerUrl, expectLog } from '@brillout/test-e2e'
 import type { Page, Response, WebSocket } from 'playwright-chromium'
-import { startBlackHoleProxy, type BlackHoleProxy } from './black-hole-proxy'
+import { startFaultyLink, type FaultyLink } from './faulty-link'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -84,8 +84,8 @@ const HYDRATION_TIMEOUT = 5_000
 const NAVIGATE_RETRY_DELAY = 500
 
 /** Loads the channel page through a proxy that paces its connections as `link`, then runs `run`. */
-async function withPacedLink<T>(link: Parameters<BlackHoleProxy['pace']>[0], run: () => Promise<T>): Promise<T> {
-  const proxy = await startBlackHoleProxy(getServerUrl())
+async function withPacedLink<T>(link: Parameters<FaultyLink['pace']>[0], run: () => Promise<T>): Promise<T> {
+  const proxy = await startFaultyLink(getServerUrl())
   try {
     await navigate(`${proxy.url}/channel`)
     proxy.pace(link)

@@ -15,95 +15,10 @@ import { serverState, cutWire, closeAllConnections, runServerAction } from '../.
 import { restartProxy, stopProxy, startProxy, networkSettled } from '../../docker'
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
-
-type ChannelState = {
-  heldBytes: number | null
-  lateAnswerAsked: boolean
-  listenerAborted: boolean
-  connected: boolean
-  onOpenFired: boolean
-  mainChannelOnCloseFiredClean: boolean | null
-  tickCount: number
-  lastTickServerCount: number | null
-  tickWentBackward: boolean
-  pingAck: string | null
-  welcomeReceived: boolean
-  lastEchoText: string | null
-  lastEchoAck: string | null
-  isClosedAfterClose: boolean | null
-  serverAbortReceived: { isAbort: boolean; abortValue: unknown } | null
-  clientAbortClosed: boolean | null
-  noAckSendVoid: boolean | null
-  perSendAck: string | null
-  hookServerMessages: string[]
-  hookClientOnCloseClean: boolean | null
-  hookChannelId: string | null
-  binaryRoundTripOk: boolean | null
-  binaryByteCount: number | null
-  multiCh1LastVal: number | null
-  multiCh2LastVal: number | null
-  multiCh1IsMonotonic: boolean | null
-  multiCh2IsMonotonic: boolean | null
-  clientAbortServerChannelId: string | null
-  clientAbortServerOnOpenFired: boolean | null
-  earlyCloseChannelId: string | null
-  ackListenerAbortErr: { isAbort: boolean; abortValue: unknown } | null
-  ackListenerBugErr: string | null
-  ackListenerBugRecoveryAck: string | null
-  clientAckListenerBugChannelId: string | null
-  serverPendingAckAbortChannelId: string | null
-  abortThenSendChannelId: string | null
-  pendingAckAbortChannelId: string | null
-  clientAbortThenSendErr: string | null
-  clientPendingAckCloseErr: string | null
-  peerShorterCloseChannelId: string | null
-  longerCloseAfterPeerMs: number | null
-  clientPendingAckCloseReconnectChannelId: string | null
-  clientPendingAckCloseReconnectOnOpenFired: boolean | null
-  clientPendingAckCloseReconnectErr: string | null
-  serverPendingAckCloseReconnectChannelId: string | null
-  serverPendingAckCloseReconnectOnOpenFired: boolean | null
-  serverPendingAckCloseReconnectClientOnCloseClean: boolean | null
-  upstreamReconnectChannelId: string | null
-  noListenerAckServerChannelId: string | null
-  noListenerAckServerErr: string | null
-  noListenerAckClientErr: string | null
-  shieldClientSendNoAckReceived: string[] | null
-  shieldClientSendNoAckInvalidReceived: string[] | null
-  shieldClientSendNoAckInvalidThrew: boolean | null
-  shieldClientSendAckValid: number | null
-  shieldClientSendAckInvalidError: string | null
-  shieldServerAckValid: { ok: boolean; value?: string; error?: string } | null
-  shieldServerAckInvalid: { ok: boolean; value?: string; error?: string } | null
-  selfRemovingListener: { pageSeen: string[]; serverSeen: string[] } | null
-  sendOrder: { id: string; sent: boolean } | null
-  unserializableAnswer: { channelId: string; pageSend: string; pageFollowUp: string; isClosed: boolean } | null
-  oversize: {
-    channelId: string
-    thrown: string[]
-    followUp: string
-    isClosed: boolean
-    broadcastIsClosed: boolean
-  } | null
-  heldBinary: number[][] | null
-  durationLimits: { withContext: string; close: string; ack: string } | null
-  endedValuesReady: boolean
-  endedValuesCollected: boolean[] | null
-  slowLinkReceived: number | null
-  binaryBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
-  paced: { channelId: string; receivedBytes: number; closeErr: string | null; ended: boolean } | null
-  textBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
-  openBurstReceived: number | null
-  freshBinaryEchoed: number | null
-  helloBesideBurst: boolean
-  smallPushReceived: number[] | null
-  manyListenersMs: { page: number; server: number | null } | null
-  lateCallbacks: { channelId: string; onOpen: boolean; onCloseAbortValue: unknown } | null
-  openAbort: { channelId: string; abortValue: unknown } | null
-}
 
 function testChannel(lane: LaneView) {
   const { isDev, inDocker } = lane
@@ -1105,7 +1020,7 @@ function testChannel(lane: LaneView) {
     await page.click('#channel-test-lossy-sends')
     const sends = await autoRetry(
       async () => {
-        const { lossySends } = await getResult<{ lossySends: string[] | null }>('#channel-state')
+        const { lossySends } = await getResult<ChannelState>('#channel-state')
         expect(lossySends?.at(-1)).toBe('done')
         return defined(lossySends, "the lossy sends' order")
       },
@@ -1118,7 +1033,7 @@ function testChannel(lane: LaneView) {
 
   /** What the server read of the page's lossy-sends channel, once the page opened it. */
   async function readLossyFromPage(): Promise<string[]> {
-    const { lossyFromPageChannelId } = await getResult<{ lossyFromPageChannelId: string | null }>('#channel-state')
+    const { lossyFromPageChannelId } = await getResult<ChannelState>('#channel-state')
     expect(lossyFromPageChannelId).not.toBe(null)
     return JSON.parse((await serverState())[`lossyFromPage_${lossyFromPageChannelId}`] ?? '[]')
   }

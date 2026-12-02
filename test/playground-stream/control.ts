@@ -9,7 +9,7 @@ export {
   runServerAction,
   cutWire,
   dropNextWebSocket,
-  holdNextWebSocket,
+  swallowNextWebSocketAnswer,
   closeAllConnections,
   holdNextSsePost,
   holdNextSseWire,
@@ -77,9 +77,10 @@ async function dropNextWebSocket() {
   await callServer('/api/wire/next-websocket?action=drop')
 }
 
-/** The page's next WebSocket upgrade gets no answer, as behind a proxy that black-holes WebSockets. */
-async function holdNextWebSocket() {
-  await callServer('/api/wire/next-websocket?action=hold')
+/** The server takes the page's next WebSocket upgrade, and nothing it writes on it reaches the page: the page's upgrade
+ *  gets no answer while the server holds a WebSocket it opened. */
+async function swallowNextWebSocketAnswer() {
+  await callServer('/api/wire/next-websocket?action=swallow')
 }
 
 /** The server closes all its connections, as a shutdown does. */

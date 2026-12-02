@@ -11,8 +11,9 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, getResult } from '../../e2e-utils'
-import { serverState, resetServerState, dropNextWebSocket, holdNextWebSocket } from '../../control'
+import { serverState, resetServerState, dropNextWebSocket, swallowNextWebSocketAnswer } from '../../control'
 import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }
@@ -82,7 +83,7 @@ function testUpgrade(lane: LaneView) {
 
       await page.click('#channel-connect')
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.connected).toBe(true)
         expect(state.welcomeReceived).toBe(true)
       })
@@ -90,7 +91,7 @@ function testUpgrade(lane: LaneView) {
       await page.click('#channel-test-upstream-open')
       let channelId: string | null = null
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.upstreamReconnectChannelId).not.toBe(null)
         channelId = state.upstreamReconnectChannelId
       })
@@ -110,9 +111,9 @@ function testUpgrade(lane: LaneView) {
           expect(carrier).not.toBe(undefined)
         })
         const receivedBefore = carrier!.received
-        const tickBefore = (await getResult<UpgradeChannelState>('#channel-state')).tickCount
+        const tickBefore = (await getResult<ChannelState>('#channel-state')).tickCount
         await autoRetry(async () => {
-          const state = await getResult<UpgradeChannelState>('#channel-state')
+          const state = await getResult<ChannelState>('#channel-state')
           expect(state.tickCount).greaterThan(tickBefore)
           expect(carrier!.received).greaterThan(receivedBefore)
         })
@@ -126,7 +127,7 @@ function testUpgrade(lane: LaneView) {
       })
 
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.tickCount).toBe(state.lastTickServerCount)
         expect(state.tickWentBackward).toBe(false)
         expect(state.multiCh1IsMonotonic).toBe(true)
@@ -248,20 +249,6 @@ declare global {
 const bytesOf = (message: string | Buffer) =>
   typeof message === 'string' ? Buffer.from(message) : Buffer.from(message)
 
-type UpgradeChannelState = {
-  connected: boolean
-  welcomeReceived: boolean
-  tickCount: number
-  lastTickServerCount: number | null
-  tickWentBackward: boolean
-  binaryRoundTripOk: boolean | null
-  binaryByteCount: number | null
-  multiCh1IsMonotonic: boolean | null
-  multiCh2IsMonotonic: boolean | null
-  upstreamReconnectChannelId: string | null
-  acrossFlip: { received: number[] } | null
-}
-
 /** What a page on another wire version is told, and the refusals of forged or odd Origin headers. */
 function testOtherWireVersionAndOrigins(lane: LaneView) {
   const { transports } = lane
@@ -319,7 +306,7 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
 /** A page with ['ws', 'sse'] whose WebSocket upgrade gets no answer, or is dropped before it opens. */
 function testWebSocketUnanswered() {
   for (const [what, arm] of [
-    ['gets no answer, as behind a proxy that black-holes WebSockets,', holdNextWebSocket],
+    ["gets no answer, as behind a proxy that loses the server's answer,", swallowNextWebSocketAnswer],
     ['is dropped before it opens', dropNextWebSocket],
   ] as const)
     test(`a page with ['ws', 'sse'] whose WebSocket upgrade ${what} opens its channel over SSE, and every message arrives once`, async () => {

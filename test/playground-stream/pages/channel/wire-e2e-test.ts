@@ -8,7 +8,7 @@ export {
 }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
+import { startFaultyLink } from '../../faulty-link'
 import type { Response, WebSocket } from 'playwright-chromium'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
@@ -33,17 +33,9 @@ import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 import { testPostCount } from './post-count-e2e-test'
 import { newCDPSession, sendRefusedWarning, sessionEndedByUnreadable, withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
-
-type Tally = { text: number; binary: number; inOrder: boolean }
-type WireState = {
-  resume: { channelId: string; received: Tally } | null
-  end: { channelId: string; received: string[]; close: string | null } | null
-  large: number | null
-  many: { closed: number; next: string } | null
-  held: { run: string; first: number; closed: number } | null
-  release: { channelId: string; close: string } | null
-  upload: { channelId: string; sent: number } | null
-}
+import type { ChannelState } from './Channel'
+import type { WireState } from './Wire'
+import type { TallyState } from './wire-messages'
 
 // The end card's channel sends these before the server ends it.
 const sentBefore = ['m0', 'm1', 'm2']
@@ -56,7 +48,7 @@ function testWire(lane: LaneView) {
     test('channel: 256 messages of 16 KiB each way, text and binary, each send awaited, all arrive once and in order though the server drops the connection halfway through each direction', async () => {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#wire-resume')
-      const all: Tally = { text: 256, binary: 256, inOrder: true }
+      const all: TallyState = { text: 256, binary: 256, inOrder: true }
       await autoRetry(async () => {
         const { resume } = await getResult<WireState>('#wire-state')
         expect(resume?.received).deep.equal(all)
@@ -73,12 +65,12 @@ function testWire(lane: LaneView) {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#channel-test-binary-burst-unawaited-200')
       await autoRetry(async () => {
-        expect(await page.evaluate(() => (window as any).__burstReceived)).greaterThanOrEqual(1)
+        expect(await page.evaluate(() => window.burstReceived)).greaterThanOrEqual(1)
       })
       await cutWire()
       await autoRetry(
         async () => {
-          const { binaryBurst } = await getResult<{ binaryBurst: unknown }>('#channel-state')
+          const { binaryBurst } = await getResult<ChannelState>('#channel-state')
           expect(binaryBurst).deep.include({ received: 200, inOrder: true, closeErr: null })
         },
         { timeout: 60_000 },
@@ -231,7 +223,7 @@ function testWire(lane: LaneView) {
     }
 
     test('channel: a channel a call returns while the WebSocket is dead without a word opens on both ends once the page notices', async () => {
-      const proxy = await startBlackHoleProxy(getServerUrl())
+      const proxy = await startFaultyLink(getServerUrl())
       try {
         await navigate(`${proxy.url}/channel`)
         await page.click('#wire-end-open')
@@ -355,7 +347,7 @@ function testWire(lane: LaneView) {
 
     if (lane.canCutWire)
       test('channel: a channel whose reconnect the network takes and never answers gets what the server sends on another WebSocket', async () => {
-        const proxy = await startBlackHoleProxy(getServerUrl())
+        const proxy = await startFaultyLink(getServerUrl())
         try {
           await navigate(`${proxy.url}/channel`)
           await page.click('#wire-end-open')
@@ -503,8 +495,7 @@ function testWire(lane: LaneView) {
         await page.click('#channel-test-upstream-open')
         let channelId = ''
         await autoRetry(async () => {
-          channelId = (await getResult<{ upstreamReconnectChannelId: string | null }>('#channel-state'))
-            .upstreamReconnectChannelId!
+          channelId = (await getResult<ChannelState>('#channel-state')).upstreamReconnectChannelId!
           expect(channelId).not.toBe(null)
         })
         await page.click('#channel-test-upstream-send')
@@ -539,8 +530,7 @@ function testWire(lane: LaneView) {
       await page.click('#channel-test-upstream-open')
       let channelId = ''
       await autoRetry(async () => {
-        channelId = (await getResult<{ upstreamReconnectChannelId: string | null }>('#channel-state'))
-          .upstreamReconnectChannelId!
+        channelId = (await getResult<ChannelState>('#channel-state')).upstreamReconnectChannelId!
         expect(channelId).not.toBe(null)
       })
       await page.click('#channel-test-upstream-send')
@@ -619,7 +609,7 @@ function testWireProxyAnswers() {
       async () => {
         await navigate(`${getServerUrl()}/channel`)
         await page.click('#wire-resume')
-        const all: Tally = { text: 256, binary: 256, inOrder: true }
+        const all: TallyState = { text: 256, binary: 256, inOrder: true }
         await autoRetry(
           async () => {
             const { resume } = await getResult<WireState>('#wire-state')
@@ -682,7 +672,7 @@ const SLOW_PING = 7_000
 // A server pinging every 7 s outlives, by its 14 s ping deadline, a WebSocket the page gives up at its 10 s RECONCILE deadline.
 function testWireSlowPing() {
   test("channel: a channel keeps delivering after two drops in a row, the first reconnect's answer lost, once the server closes that dead WebSocket", async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     try {
       await navigate(`${proxy.url}/channel`)
       await page.click('#wire-end-open')

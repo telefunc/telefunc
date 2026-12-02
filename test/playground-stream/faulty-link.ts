@@ -1,9 +1,9 @@
-export { startBlackHoleProxy }
-export type { BlackHoleProxy }
+export { startFaultyLink }
+export type { FaultyLink }
 
 import * as net from 'node:net'
 
-type BlackHoleProxy = {
+type FaultyLink = {
   /** The origin the page loads through the proxy. */
   url: string
   /** The page's WebSocket connections stop carrying anything either way and stay open, as a link that died without a word; returns how many. */
@@ -39,8 +39,9 @@ type Link = {
   muted: { uplink: Buffer; opened: number } | null
 }
 
-/** A TCP proxy in the test process, in front of the server at `target`. */
-async function startBlackHoleProxy(target: string): Promise<BlackHoleProxy> {
+/** A TCP proxy in the test process, in front of the server at `target`, that makes the faults a link between the page
+ *  and the server makes. */
+async function startFaultyLink(target: string): Promise<FaultyLink> {
   const { hostname, port: targetPort } = new URL(target)
   const links = new Set<Link>()
   let muteNext = false
@@ -65,9 +66,9 @@ async function startBlackHoleProxy(target: string): Promise<BlackHoleProxy> {
       if (lateMs === 0) return fromPage(chunk)
       late = [chunk]
       setTimeout(() => {
-        const held = late!
+        const chunks = late!
         late = null
-        if (!server.destroyed) for (const each of held) fromPage(each)
+        if (!server.destroyed) for (const chunk of chunks) fromPage(chunk)
       }, lateMs)
       lateMs = 0
     })
@@ -141,6 +142,8 @@ async function startBlackHoleProxy(target: string): Promise<BlackHoleProxy> {
       firstByteDelayMs = ms
     },
     pace({ downBytesPerSecond, upBytesPerSecond, queueBytes, burstMs = 5, delayMs = 0 }) {
+      down?.stop()
+      up?.stop()
       down = new PacedDirection(downBytesPerSecond, queueBytes, burstMs, delayMs)
       up = new PacedDirection(upBytesPerSecond, queueBytes, burstMs, delayMs)
     },

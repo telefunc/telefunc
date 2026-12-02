@@ -4,8 +4,9 @@ import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillou
 import { navigate, getResult, reconnectAtFullDelay, defined, sleep } from '../../e2e-utils'
 import { serverState, runServerAction } from '../../control'
 import { request, type IncomingMessage } from 'node:http'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
+import { startFaultyLink } from '../../faulty-link'
 import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
 import { PING_INTERVAL_MS } from '../../laneEnv'
 import {
   CHANNEL_TRANSPORT,
@@ -30,39 +31,9 @@ import { sendRefusedWarning } from '../../../utils'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 
 /** What the channel page shows of the rows here. */
-type MaxMemoryState = {
-  channelsQueued: { queued: string[]; received: string[][]; closed: boolean[] } | null
-  acksWaiting: {
-    error?: string
-    ended: string
-    started: number
-    settled: Record<string, number>
-    next: string | null
-  } | null
-  unattachedFlood: Record<'text' | 'binary', Record<string, number>> | null
-  awaitedFromOffline: { channelId: string; received: number; closeErr: string | null } | null
-  broadcastOverflow: { received: number; closeErr: string } | null
-  broadcastBehind: {
-    seqsAhead: number[]
-    isClosed: boolean
-    receiptAhead: number
-    opening: { receipts: number; last: string }
-    attached: { receipts: number; last: string }
-    reconnected: { receipts: number; last: string }
-  } | null
-  broadcastAwayShared: { received: number[][]; closed: string[] } | null
-  broadcastBehindCloses: {
-    seqsAhead: number[]
-    closeErr: string | null
-    pastMemory: { seqsAhead: number[]; closeErr: string }
-    across: { publish: string; received: number; closeErr: string }
-  } | null
-  broadcastKeys: { publish: string; firstClosed: string; secondReceived: string[]; secondClosed: boolean } | null
-  unreadSends: { opened: true } | null
-}
 
 /** The channel page's state. */
-const stateOf = () => getResult<MaxMemoryState>('#channel-state')
+const stateOf = () => getResult<ChannelState>('#channel-state')
 
 /** POSTs `body` as a page's SSE request: its status, and its answer, which it reads no further than its first chunk. */
 async function postSse(body: Blob): Promise<{ status: number; res: IncomingMessage }> {
@@ -246,8 +217,9 @@ function testMaxMemory(lane: LaneView) {
     await page.click('#channel-test-acks-waiting')
     await autoRetry(
       async () => {
-        const { error, ended, started, settled, next } = defined((await stateOf()).acksWaiting, 'acksWaiting')
-        expect(error).toBe(undefined)
+        const acksWaiting = defined((await stateOf()).acksWaiting, 'acksWaiting')
+        if ('error' in acksWaiting) throw new Error(acksWaiting.error)
+        const { ended, started, settled, next } = acksWaiting
         expect(ended).toBe('open')
         expect(started).toBe(500)
         expect(settled.answered).greaterThan(0)
@@ -265,8 +237,9 @@ function testMaxMemory(lane: LaneView) {
     await page.click('#channel-test-acks-flood')
     await autoRetry(
       async () => {
-        const { error, ended, started, settled } = defined((await stateOf()).acksWaiting, 'acksWaiting')
-        expect(error).toBe(undefined)
+        const acksWaiting = defined((await stateOf()).acksWaiting, 'acksWaiting')
+        if ('error' in acksWaiting) throw new Error(acksWaiting.error)
+        const { ended, started, settled } = acksWaiting
         expect(ended).toBe('ChannelOverflowError')
         expect(started).lessThan(10_000)
         expect(settled).deep.equal({ ChannelOverflowError: 10_000 })
@@ -490,7 +463,7 @@ function testMaxMemory(lane: LaneView) {
 
   // The page's link carries 1 B/s down: the PONGs the server answers its PINGs with wait on the server's socket.
   test("channel: a WebSocket that doesn't take what the server sends past maxMemory is dropped as a lost wire, the server lets go of what it held, and its channels attach again on the next connection and go on", async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     try {
       const { ids, sessionId, first } = await openChannelPair(proxy.url)
       const before = (await channelMemory()).total
@@ -587,7 +560,7 @@ function testMaxMemory(lane: LaneView) {
   // Each page's link carries 4 KB/s, so of 340 sends of 15 KiB to it next to nothing reaches the page: what the server
   // sends waits in its memory, or is refused.
   test('channel: four pages that read nothing of what the server sends them hold no more than maxMemory together on the server', async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     const browser = defined(page.context().browser(), 'the browser')
     const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext()))
     const pages = [page, ...(await Promise.all(contexts.map((context) => context.newPage())))]

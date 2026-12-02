@@ -4,8 +4,7 @@ import { page, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
 import { serverState, runServerAction } from '../../control'
 import type { ChannelMemoryPeak } from '../../channel-memory'
-
-type Burst = { channelId: string; received: number[]; onClose: string | null }
+import type { WireState } from './Wire'
 
 /** Opens the burst channel of the button `#wire-burst-open-<button>`, and has the server send its burst, unawaited,
  *  while the page is offline; the page then comes back. Returns the channel's id. */
@@ -24,8 +23,8 @@ async function burstWhileOffline(button: string): Promise<string> {
 }
 
 /** The burst channel, as the page shows it. */
-async function burstOf(): Promise<Burst> {
-  const { burst } = await getResult<{ burst: Burst | null }>('#wire-state')
+async function burstOf(): Promise<NonNullable<WireState['burst']>> {
+  const { burst } = await getResult<WireState>('#wire-state')
   if (burst === null) throw new Error('No burst channel yet')
   return burst
 }

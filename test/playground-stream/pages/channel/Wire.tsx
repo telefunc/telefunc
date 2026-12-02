@@ -1,4 +1,5 @@
 export { WireDemo }
+export type { WireState }
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Abort, withContext } from 'telefunc/client'

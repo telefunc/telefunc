@@ -4,8 +4,8 @@ import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
 import { serverState } from '../../control'
 import { withNetworkConditions } from '../../../utils'
+import type { BacklogState } from './Backlog'
 
-type BacklogState = { channelId: string | null; received: number; outOfOrder: number; closeErr: string | null }
 type Run = { sent: number; refused: string | null }
 
 async function openBacklog() {
