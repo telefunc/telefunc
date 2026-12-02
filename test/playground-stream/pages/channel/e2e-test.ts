@@ -20,6 +20,28 @@ import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/consta
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
+/** Opens /channel and connects its main channel, which the page's ack-default tests run on. */
+async function connectMain() {
+  await navigate(`${getServerUrl()}/channel`)
+  await page.click('#channel-connect')
+  await autoRetry(async () => {
+    expect((await getResult<ChannelState>('#channel-state')).connected).toBe(true)
+  })
+}
+
+/** Sends `text` on the main channel; the server echoes it back and acknowledges it. */
+async function echo(text: string) {
+  await page.fill('#channel-echo-input', text)
+  await page.click('#channel-echo-send')
+  await autoRetry(async () => {
+    const state = await getResult<ChannelState>('#channel-state')
+    // Server echoes text back as { type: 'echo', text }
+    expect(state.lastEchoText).toBe(text)
+    // Server listener returned 'server-ack:echo' as the ack value
+    expect(state.lastEchoAck).toBe('server-ack:echo')
+  })
+}
+
 function testChannel(lane: LaneView) {
   const { isDev, inDocker } = lane
   const channelTransport = lane.transports.at(-1)!
@@ -72,7 +94,6 @@ function testChannel(lane: LaneView) {
     await reconnectSignalPromise
   }
 
-  // Each navigates to a page of its own; the tests from the connect test on share the page that one connects.
   testChannelApi()
   testAbortUnsendable()
   if (lane.channel !== 'ws') testSseOpenAnsweredWithHtml()
@@ -103,6 +124,7 @@ function testChannel(lane: LaneView) {
   test('channel: channel-wide ack — client send() resolves with server ack value', async () => {
     // channel created with { ack: true } — every send() returns a Promise
     // The server listener returns `server-ack:<type>` for every message.
+    await connectMain()
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
       expect(state.pingAck).toBe('server-ack:ping')
@@ -116,6 +138,7 @@ function testChannel(lane: LaneView) {
     // Client listener returns 'client-ack:tick' — server receives that ack.
     // lastTickServerCount >= 2 proves the server's count field is the actual sequential counter.
     // tickWentBackward === false proves no tick was duplicated or replayed out of order.
+    await connectMain()
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
       expect(state.tickCount).greaterThanOrEqual(2)
@@ -129,21 +152,15 @@ function testChannel(lane: LaneView) {
   // ── Echo round-trip (channel-wide ack) ───────────────────────────────
 
   test('channel: echo round-trip — client sends, server echoes back, client gets typed ack', async () => {
-    await page.fill('#channel-echo-input', 'hello-e2e')
-    await page.click('#channel-echo-send')
-
-    await autoRetry(async () => {
-      const state = await getResult<ChannelState>('#channel-state')
-      // Server echoes text back as { type: 'echo', text }
-      expect(state.lastEchoText).toBe('hello-e2e')
-      // Server listener returned 'server-ack:echo' as the ack value
-      expect(state.lastEchoAck).toBe('server-ack:echo')
-    })
+    await connectMain()
+    await echo('hello-e2e')
   })
 
   // ── send(data, { ack: false }) opt-out ───────────────────────────────
 
   test('channel: send({ ack: false }) opts out of ack on ack-default channel — resolves to void', async () => {
+    await connectMain()
+    await echo('acknowledged')
     await page.click('#channel-send-no-ack')
 
     await autoRetry(async () => {
@@ -160,6 +177,7 @@ function testChannel(lane: LaneView) {
   // ── Per-send ack on non-ack-default channel ───────────────────────────
 
   test('channel: per-send ack — send(data, { ack: true }) on non-ack-default channel resolves with listener return value', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-per-send-ack')
 
     await autoRetry(async () => {
@@ -172,6 +190,7 @@ function testChannel(lane: LaneView) {
   // ── Server abort(abortValue) → client onClose ────────────────────────
 
   test('channel: server abort(value) — client onClose receives { isAbort: true, abortValue }', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-server-abort')
 
     // Server aborts after 400 ms — wait for onClose to fire on client
@@ -188,6 +207,7 @@ function testChannel(lane: LaneView) {
   test('channel: abort(result) from telefunc/client — every channel in result receives Abort error via onClose', async () => {
     // abort(result) fires abort semantics everywhere: every channel in the result
     // gets closed and its onClose callback receives a TelefuncAbort error.
+    await connectMain()
     await page.click('#channel-test-client-abort')
 
     await autoRetry(async () => {
@@ -206,13 +226,7 @@ function testChannel(lane: LaneView) {
   // ── close() — isClosed property + client onClose fires clean ─────────
 
   test('channel: close() — isClosed is true immediately; client onClose fires with err=null', async () => {
-    // Reconnect so we have an open channel to test close() on
-    await page.click('#channel-connect')
-    await autoRetry(async () => {
-      const state = await getResult<ChannelState>('#channel-state')
-      expect(state.connected).toBe(true)
-    })
-
+    await connectMain()
     await page.click('#channel-disconnect')
 
     await autoRetry(async () => {
@@ -233,6 +247,7 @@ function testChannel(lane: LaneView) {
   // ── Full hook instrumentation (onOpen + onClose, client + server) ─────
 
   test('channel: hooks — server onOpen and onClose both fire; client onClose fires with err=null', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-hooks')
 
     // Wait for:
@@ -286,8 +301,6 @@ function testChannel(lane: LaneView) {
     const ss = await serverState()
     expect(ss[`openAbort_${openAbort!.channelId}_second`]).toBe('not run')
   })
-
-  // ── Binary sendBinary / listenBinary round-trip ───────────────────────
 
   // Whichever wire carries the ACK_RES, the WebSocket or the SSE stream, the page gets it with its value corrupted, for
   // OK and ABORT: the send rejects, and the parse failure is reported as uncaught, the same on both.
@@ -368,8 +381,8 @@ function testChannel(lane: LaneView) {
           expect(JSON.parse((await routed.textContent('#channel-state'))!).welcomeReceived).toBe(true)
           expect(channelIx).not.toBe(undefined)
         })
-        // A TEXT frame (tag 0x10) with the channel's index and a seq past the page's, its payload not JSON.
-        const frame = Buffer.from([0x10, 0, 0, 0, 0, 0, 0, '{'.charCodeAt(0)])
+        // A TEXT frame with the channel's index and a seq past the page's, its payload not JSON.
+        const frame = Buffer.from([TAG.TEXT, 0, 0, 0, 0, 0, 0, '{'.charCodeAt(0)])
         frame.writeUInt16LE(channelIx!, 1)
         frame.writeUInt32LE(1_000, 3)
         toServer!.send(frame)
@@ -381,6 +394,8 @@ function testChannel(lane: LaneView) {
       }
     })
   }
+
+  // ── Binary sendBinary / listenBinary round-trip ───────────────────────
 
   test('channel: binary round-trip — sendBinary(1 MB) echoed back byte-exact via listenBinary', async () => {
     await page.click('#channel-test-binary')
@@ -1487,8 +1502,7 @@ function testChannel(lane: LaneView) {
   // Bun hands the server `request.body === null` for it, Node and Deno an empty stream.
   test('channel: an SSE request without a body is answered 400, and reports no bug', async () => {
     await navigate(`${getServerUrl()}/channel`)
-    const bugs = async () => Object.keys(await serverState()).filter((key) => key.startsWith('bug:'))
-    const bugsBefore = await bugs()
+    const faultsBefore = await serverFaults()
     const answer = await page.evaluate(async (url) => {
       const resp = await fetch(url, {
         method: 'POST',
@@ -1500,7 +1514,7 @@ function testChannel(lane: LaneView) {
       status: 400,
       text: 'The request has no body: an SSE channel request starts with its metadata.',
     })
-    expect(await bugs()).deep.equal(bugsBefore)
+    expect(await serverFaults()).deep.equal(faultsBefore)
     expectLog('the server responded with a status of 400', { filter: (log) => log.logSource === 'Browser Error' })
   })
 }
@@ -1646,8 +1660,8 @@ function testSseRefusals(lane: LaneView) {
     })
 }
 
-/** The `config.channel.reconnectTimeout` of the lanes that run `testSseRecoveryRefused()`, `testSseStalledChannel()` and
- *  `testWireShortReconnect()`. */
+/** The `config.channel.reconnectTimeout` of the lanes that run `testSseRecoveryRefused()`, `testSseStalledChannel()`,
+ *  `testWireShortReconnect()` and `testFileDownloadPageGone()`. */
 const SHORT_RECONNECT = 2_000
 
 /** A recovery whose SSE reopens a proxy refuses. Needs a short `reconnectTimeout`. */

@@ -2,8 +2,8 @@
 // states the rule that makes a failed run void rather than a fail.
 export { testSlowLink }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, withPacedLink, getResult, countConnections, sleep, defined } from '../../e2e-utils'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, withPacedLink, getResult, countConnections, defined } from '../../e2e-utils'
 import { serverMemory, cutWire, serverState } from '../../control'
 import { startFaultyLink } from '../../faulty-link'
 import { withNetworkConditions } from '../../../utils'

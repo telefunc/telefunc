@@ -1,8 +1,8 @@
 export { testClose }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { WebSocket } from 'playwright-chromium'
-import { navigate, getResult, sleep, expectServerError } from '../../e2e-utils'
+import { navigate, getResult, expectServerError } from '../../e2e-utils'
 import { resetServerState, serverState, forceServerGc } from '../../control'
 import type { LaneView } from '../../lane'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'

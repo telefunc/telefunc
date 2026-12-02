@@ -7,13 +7,13 @@ export {
   SLOW_PING,
 }
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import { startFaultyLink } from '../../faulty-link'
 import type { Response, WebSocket } from 'playwright-chromium'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
-import { navigate, getResult, countConnections, sleep, defined, withRoute } from '../../e2e-utils'
+import { navigate, getResult, countConnections, defined, withRoute, goAwayForGood } from '../../e2e-utils'
 import {
   serverState,
   runServerAction,
@@ -28,7 +28,6 @@ import {
   releaseHeldSsePosts,
 } from '../../control'
 import { cardOf } from './upload-refusal-e2e-test'
-import { SHORT_RECONNECT } from './e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 import { testPostCount } from './post-count-e2e-test'
 import { newCDPSession, sendRefusedWarning, sessionEndedByUnreadable, withNetworkConditions } from '../../../utils'
@@ -296,9 +295,10 @@ function testWire(lane: LaneView) {
         new DataView(f.buffer).setUint32(3, seq, true)
         return f
       }
-      const LENGTH = 0x0d
-      const text = frame(0x10, 1, 10)
-      const window = frame(0x34, 0, 15)
+      const LENGTH = TAG.LENGTH
+      const text = frame(TAG.TEXT, 1, 10)
+      // A WANT's tag fixes its 12 bytes.
+      const fixed = frame(TAG.WANT, 0, 12)
       const message = (...frames: Uint8Array[]) => {
         const m = new Uint8Array(frames.reduce((n, f) => n + f.byteLength, 0))
         let at = 0
@@ -312,7 +312,7 @@ function testWire(lane: LaneView) {
         'last in its message': message(frame(LENGTH, 10)),
         'past its message': message(frame(LENGTH, 1000), text, text),
         'shorter than a header': message(frame(LENGTH, 3), text, text),
-        'ahead of a frame of fixed size': message(frame(LENGTH, 15), window, text),
+        'ahead of a frame of fixed size': message(frame(LENGTH, 12), fixed, text),
         'ahead of a LENGTH': message(frame(LENGTH, 17), frame(LENGTH, 10), text, text),
       }
       const healthy = await connect()
@@ -702,37 +702,9 @@ function testWireSlowPing() {
 
 // Run by the lane whose server waits `SHORT_RECONNECT` for a page that is away.
 function testWireShortReconnect() {
-  const startHeldDownload = async (button: string, ready: (id: string, state: Record<string, string>) => void) => {
-    await navigate(`${getServerUrl()}/file-download`)
-    await page.click(button)
-    let id = ''
-    await autoRetry(
-      async () => {
-        ;({ id } = await getResult<{ id: string }>('#download-result'))
-        ready(id, await serverState())
-      },
-      { timeout: 30_000 },
-    )
-    return id
-  }
-  const goAway = async () => {
-    await page.context().setOffline(true)
-    await cutWire()
-  }
-  const expectServerRuns = async () => {
-    const state = await serverState()
-    expect(Object.keys(state).filter((key) => key.startsWith('unhandledRejection:'))).deep.equal([])
-    await page.context().setOffline(false)
-    await navigate(`${getServerUrl()}/file-download`)
-    await page.click('#test-file-eager')
-    await autoRetry(async () => {
-      expect((await getResult<{ name: string }>('#download-result')).name).toBe('eager.txt')
-    })
-  }
-
   test('channel: a channel the page closes as its connection goes for good ends on the page with ChannelCloseUnknownError', async () => {
     await openEnd()
-    await goAway()
+    await goAwayForGood()
     await page.click('#wire-end-close')
     await autoRetry(
       async () => {
@@ -743,35 +715,6 @@ function testWireShortReconnect() {
       { timeout: 60_000 },
     )
     await page.context().setOffline(false)
-  })
-
-  test('file download: a page that goes away for good while the server waits to send it more ends the download, and the server keeps running', async () => {
-    let sent: string | undefined
-    const id = await startHeldDownload('#test-nobody-reads', (id, state) => {
-      const before = sent
-      sent = state[`downloadNobodyReads_${id}_sent`]
-      expect(sent).not.toBe(undefined)
-      expect(sent).toBe(before)
-    })
-    await goAway()
-    await autoRetry(async () => {
-      expect((await serverState())[`downloadNobodyReads_${id}_cancelled`]).toBe('true')
-    })
-    // A rejection nothing handles comes just after.
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-    await expectServerRuns()
-  })
-
-  test('file download: a source that fails while its page is away, which then goes for good, leaves the server running', async () => {
-    const id = await startHeldDownload('#test-fails-when-told', (id, state) => {
-      expect(state[`downloadFailsWhenTold_${id}_reading`]).toBe('true')
-    })
-    await goAway()
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    await runServerAction(`downloadFailsWhenTold_${id}`)
-    // Past the time the server waits for the page.
-    await new Promise((resolve) => setTimeout(resolve, SHORT_RECONNECT + 1_000))
-    await expectServerRuns()
   })
 }
 

@@ -4,18 +4,17 @@ export {
   withPacedLink,
   expectServerError,
   getResult,
-  sleep,
   countConnections,
   REDIS_TOOK_REFUSED_KEY,
   defined,
   withRoute,
+  goAwayForGood,
 }
 
-import { page, getServerUrl, expectLog } from '@brillout/test-e2e'
+import { page, getServerUrl, expectLog, sleep } from '@brillout/test-e2e'
 import type { Page, Response, WebSocket } from 'playwright-chromium'
 import { startFaultyLink, type FaultyLink } from './faulty-link'
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+import { cutWire } from './control'
 
 /** Fails a card of a subscription Redis should refuse (`refuseChannels()`) where Redis took it instead. */
 const REDIS_TOOK_REFUSED_KEY =
@@ -166,4 +165,10 @@ function countConnections() {
       return opened
     },
   }
+}
+
+/** The page goes offline and the server drops its connections: a page gone for good, once the server stops waiting. */
+async function goAwayForGood() {
+  await page.context().setOffline(true)
+  await cutWire()
 }

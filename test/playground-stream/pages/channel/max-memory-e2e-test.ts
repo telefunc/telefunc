@@ -1,7 +1,7 @@
 export { testMaxMemory, MAX_MEMORY }
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, reconnectAtFullDelay, defined, sleep } from '../../e2e-utils'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, getResult, reconnectAtFullDelay, defined } from '../../e2e-utils'
 import { serverState, runServerAction } from '../../control'
 import { request, type IncomingMessage } from 'node:http'
 import { startFaultyLink } from '../../faulty-link'
@@ -425,98 +425,104 @@ function testMaxMemory(lane: LaneView) {
     )
   })
 
-  // On a WebSocket, whose messages the server takes whole: a batch POST's frames are handled one at a time.
-  test("channel: a channel that sends past what the server holds unhandled ends alone with ChannelOverflowError, and its session's other channel attaches again on the next connection and goes on", async () => {
-    try {
-      const { ids, sessionId, first } = await openChannelPair()
-      const [other, flooding] = ids
-      first.send(Array.from({ length: OVER_BACKLOG }, (_, i) => encode.text(1, '0', i + 1)))
-      await first.closed
-      await autoRetry(async () => {
-        expect((await serverState())[`channelPair_${flooding}`]).toBe('ChannelOverflowError')
-      })
+  // The test's own WebSockets, whatever the page's transport: once, on the WebSocket lane.
+  if (lane.channel === 'ws') {
+    // On a WebSocket, whose messages the server takes whole: a batch POST's frames are handled one at a time.
+    test("channel: a channel that sends past what the server holds unhandled ends alone with ChannelOverflowError, and its session's other channel attaches again on the next connection and goes on", async () => {
+      try {
+        const { ids, sessionId, first } = await openChannelPair()
+        const [other, flooding] = ids
+        first.send(Array.from({ length: OVER_BACKLOG }, (_, i) => encode.text(1, '0', i + 1)))
+        await first.closed
+        await autoRetry(async () => {
+          expect((await serverState())[`channelPair_${flooding}`]).toBe('ChannelOverflowError')
+        })
 
-      const second = await openWebSocket()
-      second.send([encode.reconcile({ sessionId, attempt: 2, open: [{ id: other, ix: 0, lastSeq: 0 }] })])
-      await autoRetry(() => expect(second.attached).deep.equal([[0]]))
-      second.send([encode.text(0, JSON.stringify('next'), 1)])
-      await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
-      expect((await serverState())[`channelPair_${other}`]).toBe(undefined)
-    } finally {
-      closeWebSockets()
-    }
-  })
-
-  test("channel: a flood of the connection's own frames past what the server holds unhandled ends its session, each of its channels with ChannelOverflowError", async () => {
-    try {
-      const { ids, first } = await openChannelPair()
-      first.send(Array.from({ length: OVER_BACKLOG }, () => encode.ping()))
-      await first.closed
-      await autoRetry(async () => {
-        const state = await serverState()
-        expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal(['ChannelOverflowError', 'ChannelOverflowError'])
-      })
-    } finally {
-      closeWebSockets()
-    }
-  })
-
-  // The page's link carries 1 B/s down: the PONGs the server answers its PINGs with wait on the server's socket.
-  test("channel: a WebSocket that doesn't take what the server sends past maxMemory is dropped as a lost wire, the server lets go of what it held, and its channels attach again on the next connection and go on", async () => {
-    const proxy = await startFaultyLink(getServerUrl())
-    try {
-      const { ids, sessionId, first } = await openChannelPair(proxy.url)
-      const before = (await channelMemory()).total
-      proxy.pace({ downBytesPerSecond: 1, upBytesPerSecond: 1_000_000, queueBytes: 1024 })
-      let lost = false
-      void first.closed.then(() => (lost = true))
-      // Ten PINGs a message, which the server handles as they come, and keeps the wire's ping deadline.
-      for (let round = 0; round < 500 && !lost; round++) {
-        first.send(widePings(10))
-        await sleep(20)
+        const second = await openWebSocket()
+        second.send([encode.reconcile({ sessionId, attempt: 2, open: [{ id: other, ix: 0, lastSeq: 0 }] })])
+        await autoRetry(() => expect(second.attached).deep.equal([[0]]))
+        second.send([encode.text(0, JSON.stringify('next'), 1)])
+        await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
+        expect((await serverState())[`channelPair_${other}`]).toBe(undefined)
+      } finally {
+        closeWebSockets()
       }
-      expect(lost).toBe(true)
-      const { held, maxMemory } = await channelMemory()
-      expect(held).greaterThan(maxMemory / 2)
-      await autoRetry(async () => {
-        expect((await channelMemory()).total).lessThanOrEqual(before)
-      })
+    })
 
-      const second = await openWebSocket()
-      const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
-      second.send([encode.reconcile({ sessionId, attempt: 2, open })])
-      await autoRetry(() => expect(second.attached).deep.equal([[0, 1]]))
-      second.send([encode.text(0, JSON.stringify('next'), 1)])
-      await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
-      const state = await serverState()
-      expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
-    } finally {
-      closeWebSockets()
-      await proxy.close()
-    }
-  })
+    test("channel: a flood of the connection's own frames past what the server holds unhandled ends its session, each of its channels with ChannelOverflowError", async () => {
+      try {
+        const { ids, first } = await openChannelPair()
+        first.send(Array.from({ length: OVER_BACKLOG }, () => encode.ping()))
+        await first.closed
+        await autoRetry(async () => {
+          const state = await serverState()
+          expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([
+            'ChannelOverflowError',
+            'ChannelOverflowError',
+          ])
+        })
+      } finally {
+        closeWebSockets()
+      }
+    })
 
-  test("channel: a BARRIER that names another session than its WebSocket's ends that WebSocket, and the other session's staged upgrade isn't committed and its channel goes on", async () => {
-    try {
-      const a = await openChannelPair()
-      const b = await openChannelPair()
-      const probe = await openWebSocket()
-      const upgradeId = crypto.randomUUID()
-      probe.send([encode.prepare({ upgradeId, sessionId: b.sessionId, attempt: 2 })])
-      await autoRetry(() => expect(probe.ready).deep.equal([upgradeId]))
+    // The page's link carries 1 B/s down: the PONGs the server answers its PINGs with wait on the server's socket.
+    test("channel: a WebSocket that doesn't take what the server sends past maxMemory is dropped as a lost wire, the server lets go of what it held, and its channels attach again on the next connection and go on", async () => {
+      const proxy = await startFaultyLink(getServerUrl())
+      try {
+        const { ids, sessionId, first } = await openChannelPair(proxy.url)
+        const before = (await channelMemory()).total
+        proxy.pace({ downBytesPerSecond: 1, upBytesPerSecond: 1_000_000, queueBytes: 1024 })
+        let lost = false
+        void first.closed.then(() => (lost = true))
+        // Ten PINGs a message, which the server handles as they come, and keeps the wire's ping deadline.
+        for (let round = 0; round < 500 && !lost; round++) {
+          first.send(widePings(10))
+          await sleep(20)
+        }
+        expect(lost).toBe(true)
+        const { held, maxMemory } = await channelMemory()
+        expect(held).greaterThan(maxMemory / 2)
+        await autoRetry(async () => {
+          expect((await channelMemory()).total).lessThanOrEqual(before)
+        })
 
-      const open = b.ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
-      a.first.send([encode.barrier({ sessionId: b.sessionId, upgradeId, open })])
-      await a.first.closed
-      b.first.send([encode.text(0, JSON.stringify('still-open'), 1)])
-      await autoRetry(() => expect(b.first.texts).deep.equal(['back: still-open']))
-      expect(probe.attached).deep.equal([])
-      const state = await serverState()
-      expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
-    } finally {
-      closeWebSockets()
-    }
-  })
+        const second = await openWebSocket()
+        const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
+        second.send([encode.reconcile({ sessionId, attempt: 2, open })])
+        await autoRetry(() => expect(second.attached).deep.equal([[0, 1]]))
+        second.send([encode.text(0, JSON.stringify('next'), 1)])
+        await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
+        const state = await serverState()
+        expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
+      } finally {
+        closeWebSockets()
+        await proxy.close()
+      }
+    })
+
+    test("channel: a BARRIER that names another session than its WebSocket's ends that WebSocket, and the other session's staged upgrade isn't committed and its channel goes on", async () => {
+      try {
+        const a = await openChannelPair()
+        const b = await openChannelPair()
+        const probe = await openWebSocket()
+        const upgradeId = crypto.randomUUID()
+        probe.send([encode.prepare({ upgradeId, sessionId: b.sessionId, attempt: 2 })])
+        await autoRetry(() => expect(probe.ready).deep.equal([upgradeId]))
+
+        const open = b.ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
+        a.first.send([encode.barrier({ sessionId: b.sessionId, upgradeId, open })])
+        await a.first.closed
+        b.first.send([encode.text(0, JSON.stringify('still-open'), 1)])
+        await autoRetry(() => expect(b.first.texts).deep.equal(['back: still-open']))
+        expect(probe.attached).deep.equal([])
+        const state = await serverState()
+        expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
+      } finally {
+        closeWebSockets()
+      }
+    })
+  }
 
   // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.
   if (lane.channel === 'sse') {

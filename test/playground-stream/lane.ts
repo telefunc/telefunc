@@ -6,7 +6,7 @@ import type { config } from 'telefunc'
 import { navigate } from './e2e-utils'
 import { runDocker } from './docker'
 import type { ChannelTransport, StreamMode } from './laneEnv'
-import { testCounter } from '../utils'
+import { testCounter, testSessionEnd } from '../utils'
 import { testFileUpload } from './pages/file-upload/e2e-test'
 import { testFileDownload } from './pages/file-download/e2e-test'
 import { testStreaming, testStreamingRequestContext } from './pages/streaming/e2e-test'
@@ -23,7 +23,7 @@ import { testRefIdentity } from './pages/ref-identity/e2e-test'
 import { testUpgrade } from './pages/channel/upgrade-e2e-test'
 import { testWire, testUploadAfterNetworkLoss, testUploadSessionEnd } from './pages/channel/wire-e2e-test'
 import { testSlowLink } from './pages/channel/slow-link-e2e-test'
-import { testSessionEnd } from './pages/channel/session-end-e2e-test'
+import { channelPageSessionEnd } from './pages/channel/session-end-e2e-test'
 import { testUploadRefusal } from './pages/channel/upload-refusal-e2e-test'
 
 /** One server setup: one test file declares one lane, and runs one server process. */
@@ -197,7 +197,7 @@ function fullSuite(lane: LaneView) {
 
     testSlowLink(lane)
 
-    if (lane.channel === 'ws') testSessionEnd()
+    if (lane.channel === 'ws') testSessionEnd(channelPageSessionEnd)
 
     // Commits exactly once where the page upgrades from SSE to a WebSocket, and never where it stays on SSE: the
     // SSE-only lanes are the control.
@@ -222,5 +222,5 @@ function fullSuite(lane: LaneView) {
     testUploadSessionEnd()
     testUploadAfterNetworkLoss()
   }
-  if (inDocker && lane.channel === 'ws') testSessionEnd()
+  if (inDocker && lane.channel === 'ws') testSessionEnd(channelPageSessionEnd)
 }

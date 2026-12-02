@@ -1,7 +1,7 @@
 export { testRxjs }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, sleep } from '../../e2e-utils'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, getResult } from '../../e2e-utils'
 import { resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
 

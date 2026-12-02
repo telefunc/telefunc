@@ -4,6 +4,8 @@ export type { UploadRefused }
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate } from '../../e2e-utils'
 import { serverState } from '../../control'
+import { WIRE_MAX_RAW_FRAME_BYTES } from '../../../../packages/telefunc/wire-protocol/constants'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
 type UploadRefused = {
   refused: { channelId: string; close: string }
@@ -18,9 +20,9 @@ async function cardOf(target: typeof page): Promise<UploadRefused | null> {
   return state.uploadRefused
 }
 
-/** The bytes of the wire that the page's fetch wrapper needs (packages/telefunc/wire-protocol/wire/tags.ts and
- *  constants.ts): a frame is `[u8 tag][u16 LE channel][u32 LE seq][payload]`, sent on the upload after its u32 BE length. */
-const WIRE = { textTag: 0x10, closeTag: 0x30, maxFrameBytes: 64 * 1024 * 1024 }
+/** The bytes of the wire that the page's fetch wrapper needs: a frame is `[u8 tag][u16 LE channel][u32 LE seq][payload]`,
+ *  sent on the upload after its u32 BE length. */
+const WIRE = { textTag: TAG.TEXT, closeTag: TAG.CLOSE, maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES }
 
 type Injection = { uploads: number; injected: boolean }
 declare global {
