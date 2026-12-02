@@ -1,15 +1,8 @@
 export { testMaxMemory, MAX_MEMORY }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  reconnectAtFullDelay,
-  defined,
-  runServerAction,
-  sleep,
-} from '../../e2e-utils'
+import { navigate, getResult, reconnectAtFullDelay, defined, sleep } from '../../e2e-utils'
+import { serverState, runServerAction } from '../../control'
 import { request, type IncomingMessage } from 'node:http'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
 import type { LaneView } from '../../lane'
@@ -118,7 +111,7 @@ async function openUnreadEventStream() {
   return {
     channelId,
     /** How the server ended the channel, or undefined while it is open. */
-    ended: async () => (await getCleanupState())[`unreadEventStream_${channelId}`],
+    ended: async () => (await serverState())[`unreadEventStream_${channelId}`],
     /** The page reads its event stream again, to its end. */
     catchUp: () => void res.on('data', () => {}).resume(),
     pings: (count = 10) => postSse(encodeSseRequest({ connId }, widePings(count))),
@@ -203,7 +196,7 @@ function messageOf(frames: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
  *  `openChannelPair()`. */
 async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
   await runServerAction('channelMemory')
-  return JSON.parse(defined((await getCleanupState()).channelMemory, 'channelMemory'))
+  return JSON.parse(defined((await serverState()).channelMemory, 'channelMemory'))
 }
 
 /** The `config.channel.maxMemory` of the lanes that run this suite. */
@@ -221,7 +214,7 @@ function testMaxMemory(lane: LaneView) {
         },
         { timeout: 30_000 },
       )
-      expect((await getCleanupState())[`wireBurst_${channelId}`]).toContain('config.channel.maxMemory')
+      expect((await serverState())[`wireBurst_${channelId}`]).toContain('config.channel.maxMemory')
       expectLog(sendRefusedWarning)
       const { held, heldWithWaiting, maxMemory } = await memoryPeakOf(channelId)
       expect(held).greaterThanOrEqual(1200 * 1024)
@@ -299,7 +292,7 @@ function testMaxMemory(lane: LaneView) {
     await page.click('#channel-test-budgets')
     await autoRetry(async () => {
       const ids = JSON.parse(defined(await page.textContent('#channel-budgets-result'), '#channel-budgets-result'))
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state[`budget_${ids.bytes}_credit`]).toBe('accepted')
       expect(state[`budget_${ids.bytes}`]).toContain('maxMemory')
     })
@@ -310,7 +303,7 @@ function testMaxMemory(lane: LaneView) {
     await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-at-limit')
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       for (const kind of ['twoBytes', 'threeBytes', 'fourBytes']) {
         expect(state[`atLimit_${kind}_fits`]).toBe('accepted')
         expect(state[`atLimit_${kind}_over`]).toContain('maxMemory')
@@ -329,7 +322,7 @@ function testMaxMemory(lane: LaneView) {
       expect(refused).toBe('ChannelOverflowError')
       expect(next).toBe('answered next')
       expect(isClosed).toBe(false)
-      const sends: string[] = JSON.parse((await getCleanupState())[`offline_budget_${id}`] ?? '[]')
+      const sends: string[] = JSON.parse((await serverState())[`offline_budget_${id}`] ?? '[]')
       expect(sends.slice(0, 2)).deep.equal(['answered', 'answered'])
       expect(sends[2]).toContain(
         'ChannelOverflowError: Send refused: the most for one channel, or config.channel.maxMemory',
@@ -346,7 +339,7 @@ function testMaxMemory(lane: LaneView) {
         const result = defined((await stateOf()).awaitedFromOffline, 'awaitedFromOffline')
         expect(result.closeErr).toBe(null)
         expect(result.received).toBe(2)
-        const sends: string[] = JSON.parse((await getCleanupState())[`awaitedFromOffline_${result.channelId}`] ?? '[]')
+        const sends: string[] = JSON.parse((await serverState())[`awaitedFromOffline_${result.channelId}`] ?? '[]')
         expect(sends[0]).toBe('sent')
         expect(sends[1]).toContain('config.channel.maxMemory')
         expect(sends[2]).toBe('sent')
@@ -467,7 +460,7 @@ function testMaxMemory(lane: LaneView) {
       first.send(Array.from({ length: OVER_BACKLOG }, (_, i) => encode.text(1, '0', i + 1)))
       await first.closed
       await autoRetry(async () => {
-        expect((await getCleanupState())[`channelPair_${flooding}`]).toBe('ChannelOverflowError')
+        expect((await serverState())[`channelPair_${flooding}`]).toBe('ChannelOverflowError')
       })
 
       const second = await openWebSocket()
@@ -475,7 +468,7 @@ function testMaxMemory(lane: LaneView) {
       await autoRetry(() => expect(second.attached).deep.equal([[0]]))
       second.send([encode.text(0, JSON.stringify('next'), 1)])
       await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
-      expect((await getCleanupState())[`channelPair_${other}`]).toBe(undefined)
+      expect((await serverState())[`channelPair_${other}`]).toBe(undefined)
     } finally {
       closeWebSockets()
     }
@@ -487,7 +480,7 @@ function testMaxMemory(lane: LaneView) {
       first.send(Array.from({ length: OVER_BACKLOG }, () => encode.ping()))
       await first.closed
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal(['ChannelOverflowError', 'ChannelOverflowError'])
       })
     } finally {
@@ -522,7 +515,7 @@ function testMaxMemory(lane: LaneView) {
       await autoRetry(() => expect(second.attached).deep.equal([[0, 1]]))
       second.send([encode.text(0, JSON.stringify('next'), 1)])
       await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
     } finally {
       closeWebSockets()
@@ -545,7 +538,7 @@ function testMaxMemory(lane: LaneView) {
       b.first.send([encode.text(0, JSON.stringify('still-open'), 1)])
       await autoRetry(() => expect(b.first.texts).deep.equal(['back: still-open']))
       expect(probe.attached).deep.equal([])
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
     } finally {
       closeWebSockets()
@@ -616,7 +609,7 @@ function testMaxMemory(lane: LaneView) {
       await sleep(3000)
       await runServerAction('unreadSendsPeak')
       const { held, maxMemory, outcomes } = JSON.parse(
-        defined((await getCleanupState()).unreadSendsPeak, 'the peak'),
+        defined((await serverState()).unreadSendsPeak, 'the peak'),
       ) as ChannelMemoryPeak & { outcomes: Record<string, number>[] }
       expect(outcomes.length).toBe(4)
       expect(held).greaterThan(maxMemory / 2)

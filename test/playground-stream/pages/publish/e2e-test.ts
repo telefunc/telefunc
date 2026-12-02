@@ -2,18 +2,8 @@ export { testPublish }
 
 import type { ConsoleMessage, WebSocket } from 'playwright-chromium'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  resetCleanupState,
-  cutWire,
-  runServerAction,
-  forceServerGc,
-  serverHeapUsed,
-  expectServerError,
-  REDIS_TOOK_REFUSED_KEY,
-} from '../../e2e-utils'
+import { navigate, getResult, expectServerError, REDIS_TOOK_REFUSED_KEY } from '../../e2e-utils'
+import { serverState, resetServerState, cutWire, runServerAction, serverMemory } from '../../control'
 import { newCDPSession } from '../../../utils'
 import type { LaneView } from '../../lane'
 
@@ -360,14 +350,14 @@ function testPublish(lane: LaneView) {
 
   test('broadcast: in a chat whose saving, history, avatar or mark-as-read fails, the error is reported and the next message still arrives', async () => {
     await navigate(`${getServerUrl()}/publish`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-chat')
 
     await autoRetry(async () => {
       expect(await getResult<{ messages: string[] }>('#publish-result')).deep.equal({ messages: ['how are you?'] })
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.chatSaved).toBe(JSON.stringify(['how are you?']))
       expect(state['bug:Database unavailable']).toBe('reported')
       expect(state['bug:Could not load the chat history']).toBe('reported')
@@ -433,11 +423,9 @@ function testPublish(lane: LaneView) {
         }
         // A first run warms up what the code allocates once.
         await run()
-        await forceServerGc()
-        const before = await serverHeapUsed()
+        const before = (await serverMemory(lane)).heapUsed
         await run()
-        await forceServerGc()
-        expect((await serverHeapUsed()) - before).lessThan(3_000_000)
+        expect((await serverMemory(lane)).heapUsed - before).lessThan(3_000_000)
       })
     }
   }

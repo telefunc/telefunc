@@ -10,21 +10,9 @@ export {
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, Response, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import {
-  navigate,
-  withPacedLink,
-  getResult,
-  getCleanupState,
-  restartProxy,
-  stopProxy,
-  startProxy,
-  networkSettled,
-  countConnections,
-  defined,
-  cutWire,
-  closeAllConnections,
-  withRoute,
-} from '../../e2e-utils'
+import { navigate, withPacedLink, getResult, countConnections, defined, withRoute } from '../../e2e-utils'
+import { serverState, cutWire, closeAllConnections, runServerAction } from '../../control'
+import { restartProxy, stopProxy, startProxy, networkSettled } from '../../docker'
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
@@ -346,7 +334,7 @@ function testChannel(lane: LaneView) {
 
     // Now verify server-side via cleanupState (HTTP fetch)
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       // Server onOpen fired
       expect(ss[`hook_${channelId}_serverOnOpen`]).toBe('true')
       // Server onClose fired (triggered by client calling close())
@@ -366,7 +354,7 @@ function testChannel(lane: LaneView) {
       expect(late?.onCloseAbortValue).toBe('bye')
     })
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`late_${late!.channelId}_onOpen`]).toBe('true')
       expect(ss[`late_${late!.channelId}_onClose`]).toBe('abort:"bye"')
     })
@@ -380,7 +368,7 @@ function testChannel(lane: LaneView) {
       openAbort = (await getResult<ChannelState>('#channel-state')).openAbort
       expect(openAbort?.abortValue).toBe('stop')
     })
-    const ss = await getCleanupState()
+    const ss = await serverState()
     expect(ss[`openAbort_${openAbort!.channelId}_second`]).toBe('not run')
   })
 
@@ -560,7 +548,7 @@ function testChannel(lane: LaneView) {
       await page.click('#channel-test-upstream-send')
       await page.click('#channel-test-upstream-send')
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('2')
       })
 
@@ -573,7 +561,7 @@ function testChannel(lane: LaneView) {
 
       // Server must have received all 5 messages exactly once, in order, with no gaps
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
         expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
         expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -594,14 +582,14 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`clientAbort_${channelId}_serverOnClose`]).toBe('true')
       expect(ss[`clientAbort_${channelId}_serverOnCloseErr`]).toBe('abort:{"reason":"client-abort"}')
     })
   })
 
-  // Skipped in docker: the trigger endpoint needs Caddy alive (which we stop to sever the
-  // browser), and the server-side close-store is per-instance globalThis — won't reach the
+  // Skipped in docker: the server action needs Caddy alive (which we stop to sever the
+  // browser), and it is kept on the server that opened the channel — won't reach the
   // owning playground container in a cluster regardless. Leave for the single-instance paths.
   if (!isDev && !inDocker) {
     test('channel: reconnect + close — client onClose stays clean when server closes with pending ack while client is offline', async () => {
@@ -625,11 +613,8 @@ function testChannel(lane: LaneView) {
       await page.context().setOffline(true)
       await page.waitForTimeout(3000)
 
-      // Trigger from the test-runner process directly — browser is offline so it can't do this
-      const triggerRes = await fetch(`${getServerUrl()}/api/server-close-trigger?channelId=${channelId}`, {
-        method: 'POST',
-      })
-      expect(triggerRes.ok).toBe(true)
+      // From the test-runner process directly — browser is offline so it can't do this
+      await runServerAction(`serverClose_${channelId}`)
 
       const reconnectSignalPromise = waitForTransportReconnectSignal()
       await page.context().setOffline(false)
@@ -638,7 +623,7 @@ function testChannel(lane: LaneView) {
       await autoRetry(async () => {
         const state = await getResult<ChannelState>('#channel-state')
         expect(state.serverPendingAckCloseReconnectClientOnCloseClean).toBe(true)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`serverClose_${channelId}_ackResult`]).toBe('ack:offline-close')
         expect(ss[`serverClose_${channelId}_closeResult`]).toBe('clean')
         expect(ss[`serverClose_${channelId}_serverOnCloseErr`]).toBe('none')
@@ -670,7 +655,7 @@ function testChannel(lane: LaneView) {
       await autoRetry(async () => {
         const state = await getResult<ChannelState>('#channel-state')
         expect(state.clientPendingAckCloseReconnectErr).toBe('none')
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`clientClose_${channelId}_serverOnClose`]).toBe('true')
         expect(ss[`clientClose_${channelId}_serverOnCloseErr`]).toBe('none')
       })
@@ -707,7 +692,7 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       // Server lifecycle must have completed cleanly.
       expect(ss[`hook_${channelId}_serverOnClose`]).toBe('true')
       expect(ss[`hook_${channelId}_serverOnCloseErr`]).toBe('none')
@@ -764,7 +749,7 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`clientAckBug_${channelId}_rejected`]).toBe('true')
       expect(ss[`clientAckBug_${channelId}_followupAck`]).toBe('client-ack:ok')
     })
@@ -784,7 +769,7 @@ function testChannel(lane: LaneView) {
 
     // Server's try/catch around the awaited send() must have caught the rejection
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`serverPendingAck_${channelId}_rejected`]).toBe('true')
       // The rejection is not an AbortError from the server's perspective
       // (abort() does not throw isAbort on the server side — it's a ChannelClosedError/shutdown)
@@ -805,7 +790,7 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`abortThenSend_${channelId}_thrown`]).toBe('true')
       expect(ss[`abortThenSend_${channelId}_isClosedErr`]).toBe('true')
     })
@@ -824,7 +809,7 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`pendingAbort_${channelId}_rejected`]).toBe('true')
       expect(ss[`pendingAbort_${channelId}_isAbortErr`]).toBe('true')
     })
@@ -860,7 +845,7 @@ function testChannel(lane: LaneView) {
       expect(channelId).not.toBe(null)
     })
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(Number(ss[`peerShorterClose_${channelId}_closeMs`])).lessThan(10_000)
       expect(ss[`peerShorterClose_${channelId}_onCloseErr`]).toBe('Channel close timed out')
     })
@@ -887,7 +872,7 @@ function testChannel(lane: LaneView) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`noListenerAck_server_${channelId}_rejected`]).toBe('true')
       expect(ss[`noListenerAck_server_${channelId}_errMsg`]).toContain('No listener')
     })
@@ -975,7 +960,7 @@ function testChannel(lane: LaneView) {
       const { id } = defined(await sendOrder(), 'the send order')
       let received = ''
       await autoRetry(async () => {
-        received = (await getCleanupState())[`sendOrder_${id}`] ?? ''
+        received = (await serverState())[`sendOrder_${id}`] ?? ''
         expect(received.split(' ').length).toBe(2)
       })
       expect(received).toBe('c1 a2')
@@ -1005,7 +990,7 @@ function testChannel(lane: LaneView) {
       expect(result.pageSend).match(/^error:/)
       expect(result.pageFollowUp).toBe('ok:ack:ok')
       expect(result.isClosed).toBe(false)
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`unserializable_${result.channelId}_serverSend`]).match(/^error:/)
       expect(ss[`unserializable_${result.channelId}_serverFollowUp`]).toBe('ok:client-ack:ok')
     })
@@ -1023,7 +1008,7 @@ function testChannel(lane: LaneView) {
       expect(result.followUp).toBe('ack:ok')
       expect(result.isClosed).toBe(false)
       expect(result.broadcastIsClosed).toBe(false)
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`oversize_${result.channelId}_serverSend`]).match(/^error:/)
       expect(ss[`oversize_${result.channelId}_serverFollowUp`]).toBe('ok:client-ack:ok')
     })
@@ -1135,7 +1120,7 @@ function testChannel(lane: LaneView) {
   async function readLossyFromPage(): Promise<string[]> {
     const { lossyFromPageChannelId } = await getResult<{ lossyFromPageChannelId: string | null }>('#channel-state')
     expect(lossyFromPageChannelId).not.toBe(null)
-    return JSON.parse((await getCleanupState())[`lossyFromPage_${lossyFromPageChannelId}`] ?? '[]')
+    return JSON.parse((await serverState())[`lossyFromPage_${lossyFromPageChannelId}`] ?? '[]')
   }
 
   test('channel: lossy sends from the page keep their order around plain ones, and the newest arrives, on a link that keeps up', async () => {
@@ -1271,7 +1256,7 @@ function testChannel(lane: LaneView) {
         expect(burst.received).greaterThan(0)
         expect(burst.received).lessThan(400)
         expect(burst.inOrder).toBe(true)
-        expect((await getCleanupState())[`binaryBurst_${burst.channelId}`]).toContain('config.channel.maxMemory')
+        expect((await serverState())[`binaryBurst_${burst.channelId}`]).toContain('config.channel.maxMemory')
       },
       { timeout: 60_000 },
     )
@@ -1300,7 +1285,7 @@ function testChannel(lane: LaneView) {
       await autoRetry(
         async () => {
           const { channelId } = (await getResult<ChannelState>('#channel-state')).paced!
-          expect((await getCleanupState())[`paced_${channelId}`]).toContain('config.channel.maxMemory')
+          expect((await serverState())[`paced_${channelId}`]).toContain('config.channel.maxMemory')
         },
         { timeout: 60_000 },
       )
@@ -1318,7 +1303,7 @@ function testChannel(lane: LaneView) {
       await autoRetry(
         async () => {
           const { channelId } = (await getResult<ChannelState>('#channel-state')).paced!
-          expect((await getCleanupState())[`paced_${channelId}`]).toBe('done')
+          expect((await serverState())[`paced_${channelId}`]).toBe('done')
         },
         { timeout: 30_000 },
       )
@@ -1375,7 +1360,7 @@ function testChannel(lane: LaneView) {
         expect(burst.received).greaterThan(3000)
         expect(burst.received).lessThan(18000)
         expect(burst.inOrder).toBe(true)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`textBurst_${burst.channelId}_error`]).toContain('config.channel.maxMemory')
         expect(ss[`textBurst_${burst.channelId}_acked`]).toBe(String(burst.received))
       },
@@ -1587,7 +1572,7 @@ function testChannel(lane: LaneView) {
   // Bun hands the server `request.body === null` for it, Node and Deno an empty stream.
   test('channel: an SSE request without a body is answered 400, and reports no bug', async () => {
     await navigate(`${getServerUrl()}/channel`)
-    const bugs = async () => Object.keys(await getCleanupState()).filter((key) => key.startsWith('bug:'))
+    const bugs = async () => Object.keys(await serverState()).filter((key) => key.startsWith('bug:'))
     const bugsBefore = await bugs()
     const answer = await page.evaluate(async (url) => {
       const resp = await fetch(url, {
@@ -1654,11 +1639,11 @@ const sendCounted = (msg: string, name?: string) =>
 const countedEnd = (name?: string) => page.evaluate((name) => window.countedEnd!(name), name)
 /** What the server of `openCounted()`'s channel got, in order. */
 async function countedOf(id: string): Promise<string[]> {
-  return JSON.parse((await getCleanupState())[`counted_${id}`] ?? '[]')
+  return JSON.parse((await serverState())[`counted_${id}`] ?? '[]')
 }
 /** What the server recorded as a bug or an unhandled rejection (+server.ts). */
 async function serverFaults(): Promise<string[]> {
-  return Object.keys(await getCleanupState()).filter((key) => /^(bug|unhandledRejection):/.test(key))
+  return Object.keys(await serverState()).filter((key) => /^(bug|unhandledRejection):/.test(key))
 }
 
 /** What the page does with refusals of its SSE requests, and with a server that closes its connections. */
@@ -1847,7 +1832,7 @@ function testAbortUnsendable() {
           isAbort: true,
           abortValue: undefined,
         })
-        const thrown = (await getCleanupState())[`abortUnsendable_${ended.id}`]
+        const thrown = (await serverState())[`abortUnsendable_${ended.id}`]
         if (reason === 'oversize') expect(thrown).toBe('threw ChannelOverflowError')
         else expect(thrown).toMatch(/^threw /)
       }
@@ -1922,7 +1907,7 @@ function testChannelApi() {
       id = result.id
     })
     await autoRetry(async () => {
-      expect((await getCleanupState())[`credit_${id}`]).toBe('true')
+      expect((await serverState())[`credit_${id}`]).toBe('true')
     })
   })
 
@@ -1950,7 +1935,7 @@ function testChannelApi() {
         alone: 0,
         beside: 0,
       })
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.ownBytes_alone).toBe('0')
       expect(state.ownBytes_beside).toBe('0')
     })

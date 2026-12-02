@@ -1,7 +1,8 @@
 export { testBacklog }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, getCleanupState } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import { serverState } from '../../control'
 import { withNetworkConditions } from '../../../utils'
 
 type BacklogState = { channelId: string | null; received: number; outOfOrder: number; closeErr: string | null }
@@ -22,7 +23,7 @@ async function openBacklog() {
 async function getRun(channelId: string): Promise<Run> {
   let run: Run | undefined
   await autoRetry(async () => {
-    const raw = (await getCleanupState())[`backlog_${channelId}`]
+    const raw = (await serverState())[`backlog_${channelId}`]
     expect(raw).not.toBe(undefined)
     run = JSON.parse(raw!)
   })

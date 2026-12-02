@@ -8,12 +8,10 @@ import { config, onBug, serve } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
 import { Telefunc as TelefuncBun } from 'telefunc/bun'
 import { Telefunc as TelefuncDeno } from 'telefunc/deno'
-import { cleanupState, resetCleanupState, getCleanupStateSnapshot } from './cleanup-state'
-import { trackWireSocket, untrackWireSocket, cutWireSockets } from './wire-sockets'
-import { runServerAction } from './server-actions'
+import { cleanupState } from './cleanup-state'
 import { redis } from './redis'
-import { StallClock } from './stalls'
 import { PING_INTERVAL_MS } from './laneEnv'
+import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
 
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
@@ -43,8 +41,6 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => process.exit(0))
 }
 
-const SERVER_CLOSE_RECONNECT_STORE_KEY = Symbol.for('telefunc__serverCloseReconnectStore')
-
 // `pnpm preview:bun` and `pnpm preview:deno` serve the same build through Telefunc's Bun and Deno adapters.
 const tfBun = 'Bun' in globalThis ? new TelefuncBun() : undefined
 const tfDeno = 'Deno' in globalThis ? new TelefuncDeno() : undefined
@@ -64,112 +60,7 @@ console.log(
   `[INST=${INST}] /_telefunc adapter: ${USE_NATIVE ? 'node-native (req/res)' : USE_READABLE ? 'serve({ readable: req })' : 'web request'}`,
 )
 
-app.get('/api/cleanup-state', async (c) => c.json(await getCleanupStateSnapshot()))
-app.post('/api/cleanup-state/reset', async (c) => {
-  await resetCleanupState()
-  return c.json({ ok: true })
-})
-
-// Forces server-side GC so tests can deterministically exercise GC-driven cleanup (e.g. a
-// dropped passed-callback's stub being reclaimed → its channel closing → context.onClose firing).
-// Requires the server to run with `--expose-gc` (see this playground's dev/preview scripts).
-app.post('/api/gc', async (c) => {
-  // Bun has no --expose-gc: it collects with Bun.gc(true).
-  const { gc: exposedGc, Bun: bun } = globalThis as { gc?: () => void; Bun?: { gc(force: boolean): void } }
-  const gc = exposedGc ?? (bun && (() => bun.gc(true)))
-  if (!gc) return c.json({ ok: false, reason: 'gc not exposed (run node with --expose-gc)' }, 500)
-  for (let i = 0; i < 5; i++) {
-    gc()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
-  return c.json({ ok: true })
-})
-
-// The slow-link cards' clock of this process's stalls (stalls.ts), one at a time.
-let stallClock: StallClock | null = null
-app.post('/api/stalls/start', (c) => {
-  stallClock?.stop()
-  stallClock = new StallClock('server', Number(c.req.query('minMs')))
-  stallClock.start()
-  return c.json({ ok: true })
-})
-app.post('/api/stalls/stop', (c) => {
-  const stalls = stallClock?.stop() ?? []
-  stallClock = null
-  return c.json(stalls)
-})
-
-app.get('/api/heap-used', (c) => c.json({ heapUsed: process.memoryUsage().heapUsed }))
-app.get('/api/array-buffers', (c) => c.json({ arrayBuffers: process.memoryUsage().arrayBuffers }))
-
-app.post('/api/server-close-trigger', async (c) => {
-  const channelId = c.req.query('channelId')
-  if (!channelId) return c.json({ ok: false, reason: 'missing channelId' }, 400)
-  const store: Map<string, any> | undefined = (globalThis as any)[SERVER_CLOSE_RECONNECT_STORE_KEY]
-  const channel = store?.get(channelId)
-  if (!channel || channel.isClosed) return c.json({ ok: false, reason: 'channel not found or closed' }, 404)
-  cleanupState[`serverClose_${channelId}_ackResult`] = 'pending'
-  const ackPromise: Promise<unknown> = channel.send('offline-close', { ack: true })
-  // As long as the server keeps the channel for its page that went away (`reconnectTimeout`, 60 s): the page reconnects
-  // once it is back, and a backoff step of up to 5 s later.
-  const closePromise: Promise<Error | null> = channel.close({ timeout: 60_000 })
-  void ackPromise.then(
-    (result) => {
-      cleanupState[`serverClose_${channelId}_ackResult`] = String(result)
-    },
-    () => {
-      cleanupState[`serverClose_${channelId}_ackResult`] = 'error'
-    },
-  )
-  void closePromise.then((outcome) => {
-    cleanupState[`serverClose_${channelId}_closeResult`] = outcome?.name ?? 'clean'
-  })
-  return c.json({ ok: true })
-})
-
-// Test-only: lets an e2e test drop the page's connections, or hold or refuse its next SSE POST.
-// 'hold-stream': the next POST that opens an SSE wire gets its answer, and its first batch, which rides on it, is held.
-// 'hold-open': the next POST that opens an SSE wire is held whole.
-// The others: the next batch POST.
-let nextSsePost: 'hold' | 'refuse' | 'hold-stream' | 'hold-open' | null = null
-// 'drop': the server drops the page's next WebSocket upgrade before it opens. 'hold': it never answers it.
-let nextWebSocket: 'drop' | 'hold' | null = null
-// The Node server, for a test that closes all its connections.
-let nodeServer: HttpServer | undefined
-const heldSsePosts: (() => void)[] = []
-
-app.post('/api/server-action', (c) => {
-  const key = c.req.query('key') ?? ''
-  return runServerAction(key) ? c.json({ ok: true }) : c.json({ ok: false, reason: `no action ${key}` }, 404)
-})
-app.post('/api/wire/cut', (c) => c.json({ cut: cutWireSockets() }))
-app.post('/api/wire/next-websocket', (c) => {
-  const action = c.req.query('action') ?? 'drop'
-  if (action !== 'drop' && action !== 'hold') return c.json({ ok: false, reason: 'action is drop or hold' }, 400)
-  nextWebSocket = action
-  return c.json({ ok: true })
-})
-// As a shutdown does. After this answer went out, since it closes the connection carrying it too.
-app.post('/api/server/close-all-connections', (c) => {
-  if (!nodeServer) return c.json({ ok: false, reason: 'not on Node' }, 404)
-  const server = nodeServer
-  setTimeout(() => server.closeAllConnections(), 100)
-  return c.json({ ok: true })
-})
-app.post('/api/wire/next-sse-post', (c) => {
-  const action = c.req.query('action')
-  if (action !== 'hold' && action !== 'refuse' && action !== 'hold-stream' && action !== 'hold-open') {
-    return c.json({ ok: false, reason: 'action is hold, refuse, hold-stream or hold-open' }, 400)
-  }
-  nextSsePost = action
-  return c.json({ ok: true })
-})
-app.get('/api/wire/held', (c) => c.json({ held: heldSsePosts.length }))
-app.post('/api/wire/release', (c) => {
-  const released = heldSsePosts.length
-  for (const release of heldSsePosts.splice(0)) release()
-  return c.json({ released })
-})
+mountTestControl(app)
 
 function testUserContext(request: Request) {
   const user = request.headers.get('x-test-user')
@@ -177,52 +68,17 @@ function testUserContext(request: Request) {
 }
 
 app.all('/_telefunc', async (c) => {
-  const isSse = c.req.query('_telefunc') === 'sse'
-  const node = (c.req.raw as RuntimeRequest).runtime?.node
-  if (node) {
-    if (isSse) trackWireSocket(node.req.socket)
-    else untrackWireSocket(node.req.socket)
-  }
-  // A batch POST has a length; the long-lived upload streams without one.
-  if (isSse && nextSsePost && c.req.header('content-length')) {
-    const body = new Uint8Array(await c.req.arrayBuffer())
-    const metadataLength = new DataView(body.buffer).getUint32(0)
-    const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + metadataLength)))
-    const opens = nextSsePost === 'hold-stream' || nextSsePost === 'hold-open'
-    const action = opens === Boolean(metadata.streamResponse) ? nextSsePost : null
-    if (action) nextSsePost = null
-    if (action === 'refuse') return c.text('', 400)
-    if (action === 'hold' || action === 'hold-open') await new Promise<void>((resolve) => heldSsePosts.push(resolve))
-    const held = action === 'hold-stream'
-    const header = body.subarray(0, 4 + metadataLength)
-    const request = new Request(c.req.url, {
-      method: 'POST',
-      headers: c.req.raw.headers,
-      body: !held
-        ? body
-        : new ReadableStream<Uint8Array>({
-            async start(controller) {
-              controller.enqueue(header)
-              await new Promise<void>((resolve) => heldSsePosts.push(resolve))
-              controller.enqueue(body.subarray(header.byteLength))
-              controller.close()
-            },
-          }),
-      // @ts-ignore duplex is not yet in TypeScript's RequestInit
-      duplex: 'half',
-    })
-    const response = await tf!.serve({ request })
-    return response ?? c.text('Not found', 404)
-  }
+  const tested = await onTelefuncRequest(c)
+  if (tested instanceof Response) return tested
+  if (tested) return (await tf!.serve({ request: tested })) ?? c.text('Not found', 404)
   if (USE_NATIVE || USE_READABLE) {
     // srvx attaches `runtime.node = { req, res }` to the Request it constructs
     // from each `IncomingMessage`. Reaching through `c.req.raw` to those Node
     // primitives lets `tf.serve({ req, res })` bypass webstreams on both
     // request body parsing and response writing.
-    const { req, res } = node!
+    const { req, res } = (c.req.raw as RuntimeRequest).runtime!.node!
     if (USE_NATIVE) {
       if (req.headers['content-type'] === 'text/plain') req.setEncoding('utf8')
-      console.log(`[INST=${INST}] Handling /_telefunc via node-native adapter`)
       await tf!.serve({ req, res })
       return new Response(null)
     }
@@ -232,8 +88,7 @@ app.all('/_telefunc', async (c) => {
     await httpResponse.pipe(res)
     return new Response(null)
   }
-  console.log(`[INST=${INST}] Handling /_telefunc via web request adapter`)
-  const response = await tf?.serve({ request: c.req.raw, context: testUserContext(c.req.raw) })
+  const response = await tf!.serve({ request: c.req.raw, context: testUserContext(c.req.raw) })
   return response ?? c.text('Not found', 404)
 })
 
@@ -285,30 +140,13 @@ export default {
       // srvx wraps the raw `http.Server` as `{ node: { server } }`. Unwrap to
       // the underlying Node server so the WebSocket upgrade listener can be
       // installed directly on it. The HTTP request path goes through Hono
-      // normally — the `/_telefunc` route reads `c.env.incoming`/`outgoing`
-      // to reach the Node primitives when `TELEFUNC_NATIVE=1`.
+      // normally — the `/_telefunc` route reads `c.req.raw.runtime.node`
+      // to reach the Node primitives when `TELEFUNC_NATIVE` is set.
       const httpServer = server?.node?.server
       if (!httpServer) return
-      nodeServer = httpServer
       // Compose's servers behind Caddy: Node's 5 s idle timer destroyed sockets Caddy then wrote to, which is a 502.
       if (process.env.INSTANCE_ID) httpServer.keepAliveTimeout = 60_000
-      const isTelefunc = ({ url }: IncomingMessage) => url === '/_telefunc' || Boolean(url?.startsWith('/_telefunc?'))
-      // The listener only watches Telefunc handshakes, so other Upgrade requests go to the HTTP request handler.
-      Reflect.set(httpServer, 'shouldUpgradeCallback', isTelefunc)
-      // Registered first: a socket it destroys is one Telefunc's upgrade listener then leaves alone.
-      httpServer.on('upgrade', (req, socket) => {
-        if (!isTelefunc(req)) return
-        const action = nextWebSocket
-        nextWebSocket = null
-        if (action === 'drop') {
-          socket.destroy()
-          return
-        }
-        trackWireSocket(socket)
-        // Nothing the server writes reaches the page, so its upgrade gets no answer, as behind a proxy that black-holes
-        // WebSockets.
-        if (action === 'hold') socket.write = () => true
-      })
+      controlNodeServer(httpServer)
       tf!.installWebSocket(httpServer)
     },
   },

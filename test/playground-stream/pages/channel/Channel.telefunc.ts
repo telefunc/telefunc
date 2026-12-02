@@ -75,6 +75,7 @@ import { sendOwnBytes, listenOwnBytesAlone, listenOwnBytesBeside } from './ownBy
 import { Channel, Abort, Broadcast, BroadcastChannel, NetworkError, config } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { cutWireSockets } from '../../wire-sockets'
+import { onServerAction, forgetServerAction } from '../../server-actions'
 
 type ServerMessage = { type: 'tick'; count: number } | { type: 'echo'; text: string } | { type: 'welcome' }
 type ClientMessage = { type: 'ping' } | { type: 'echo'; text: string }
@@ -524,20 +525,15 @@ async function onChannelLongerCloseAfterPeer() {
   return { channel: ch.client }
 }
 
-// Global store keyed by channel id — survives across telefunc invocations.
-const SERVER_CLOSE_RECONNECT_STORE_KEY = Symbol.for('telefunc__serverCloseReconnectStore')
-function getServerCloseReconnectStore(): Map<string, Channel<never, (msg: string) => string>> {
-  return ((globalThis as any)[SERVER_CLOSE_RECONNECT_STORE_KEY] ??= new Map())
-}
-
 /**
  * Channel for reconnect-tolerant server-initiated close semantics.
- * After opening, the test triggers send({ack:true}) + close() via /api/server-close-trigger
- * while the client is offline.  The buffered frames are replayed after reconnect; the
- * client acks; both sides close cleanly.
+ * After opening, the test runs the server action `serverClose_<id>` while the client is offline: the server sends with
+ * `{ ack: true }` and closes. The buffered frames are replayed after reconnect; the client acks; both sides close
+ * cleanly.
  *
  * cleanupState keys:
- *   serverClose_<id>_closeResult     = 'pending' | '0' | '1'
+ *   serverClose_<id>_ackResult        = 'pending' | the client's answer | 'error'
+ *   serverClose_<id>_closeResult      = 'pending' | 'clean' | the close's error name
  *   serverClose_<id>_serverOnCloseErr = 'pending' | 'none' | error message
  */
 async function onChannelServerPendingAckCloseReconnectOpen() {
@@ -545,12 +541,31 @@ async function onChannelServerPendingAckCloseReconnectOpen() {
   const id = ch.id
   cleanupState[`serverClose_${id}_closeResult`] = 'pending'
   cleanupState[`serverClose_${id}_serverOnCloseErr`] = 'pending'
-  getServerCloseReconnectStore().set(id, ch)
+  onServerAction(`serverClose_${id}`, () => {
+    void recordAck(ch)
+    // As long as the server keeps the channel for its page that went away (`reconnectTimeout`, 60 s): the page reconnects
+    // once it is back, and a backoff step of up to 5 s later.
+    void recordClose(ch, 60_000)
+  })
   ch.onClose((err) => {
-    getServerCloseReconnectStore().delete(id)
+    forgetServerAction(`serverClose_${id}`)
     cleanupState[`serverClose_${id}_serverOnCloseErr`] = formatCloseError(err as CloseError)
   })
   return { channel: ch.client, channelId: id }
+}
+
+async function recordAck(ch: Channel<never, (msg: string) => string>) {
+  cleanupState[`serverClose_${ch.id}_ackResult`] = 'pending'
+  try {
+    cleanupState[`serverClose_${ch.id}_ackResult`] = String(await ch.send('offline-close', { ack: true }))
+  } catch {
+    cleanupState[`serverClose_${ch.id}_ackResult`] = 'error'
+  }
+}
+
+async function recordClose(ch: Channel<never, (msg: string) => string>, timeout: number) {
+  const outcome = await ch.close({ timeout })
+  cleanupState[`serverClose_${ch.id}_closeResult`] = outcome?.name ?? 'clean'
 }
 
 /**

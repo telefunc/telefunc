@@ -10,14 +10,8 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  resetCleanupState,
-  dropNextWebSocket,
-  holdNextWebSocket,
-} from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import { serverState, resetServerState, dropNextWebSocket, holdNextWebSocket } from '../../control'
 import type { LaneView } from '../../lane'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
@@ -83,7 +77,7 @@ function testUpgrade(lane: LaneView) {
     }
     page.on('websocket', onWebSocket)
     try {
-      await resetCleanupState()
+      await resetServerState()
       await navigate(`${getServerUrl()}/channel`)
 
       await page.click('#channel-connect')
@@ -125,7 +119,7 @@ function testUpgrade(lane: LaneView) {
       }
 
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe(String(UPSTREAM_SENDS))
         expect(ss[`upstream_${channelId}_lastSeq`]).toBe(String(UPSTREAM_SENDS))
         expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -343,7 +337,7 @@ function testWebSocketUnanswered() {
         const sent = ['one', 'two', 'three']
         for (const msg of sent) expect(await page.evaluate((msg) => window.sendCounted!(msg), msg)).toBe(`ack:${msg}`)
         expect(sseOpens).toBe(1)
-        expect(JSON.parse((await getCleanupState())[`counted_${opened.id}`] ?? '[]')).deep.equal(sent)
+        expect(JSON.parse((await serverState())[`counted_${opened.id}`] ?? '[]')).deep.equal(sent)
       } finally {
         page.off('request', onRequest)
       }

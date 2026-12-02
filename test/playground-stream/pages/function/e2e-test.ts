@@ -3,7 +3,8 @@ export { testFunction }
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import * as http from 'node:http'
 import * as os from 'node:os'
-import { navigate, getResult, forceServerGc, resetCleanupState, getCleanupState } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import { forceServerGc, resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
 
 function testFunction(lane: LaneView) {
@@ -130,7 +131,7 @@ function testFunction(lane: LaneView) {
       await autoRetry(async () => {
         expect(await getResult<number[]>('#idle-timeout-result')).deep.equal([2, 4])
       })
-      await forceServerGc()
+      await forceServerGc(lane)
       await autoRetry(async () => {
         expect(ws.isClosed()).toBe(true)
       })
@@ -165,13 +166,13 @@ function testFunction(lane: LaneView) {
 
   test('function: a callback the server calls without awaiting it, which fails, leaves the server clean', async () => {
     await navigate(`${getServerUrl()}/function`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#unawaited-run')
     await autoRetry(async () => {
       expect(await getResult<string>('#unawaited-result')).toBe('answered')
     })
     // The failed call's answer came before the awaited one's: nothing reported it as unhandled.
-    const state = await getCleanupState()
+    const state = await serverState()
     expect(Object.keys(state).filter((key) => key.startsWith('unhandledRejection:'))).deep.equal([])
   })
 

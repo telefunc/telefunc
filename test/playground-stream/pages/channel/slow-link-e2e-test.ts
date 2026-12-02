@@ -3,17 +3,8 @@
 export { testSlowLink }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  navigate,
-  withPacedLink,
-  getResult,
-  countConnections,
-  serverArrayBuffers,
-  sleep,
-  defined,
-  cutWire,
-  getCleanupState,
-} from '../../e2e-utils'
+import { navigate, withPacedLink, getResult, countConnections, sleep, defined } from '../../e2e-utils'
+import { serverMemory, cutWire, serverState } from '../../control'
 import { startBlackHoleProxy } from '../../black-hole-proxy'
 import { withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
@@ -73,13 +64,13 @@ function testSlowLink(lane: LaneView) {
   if (lane.channel === 'sse')
     test('channel: SSE wires the page gave up on hold nothing of the 32 MiB waiting for it, and all of it arrives', async () => {
       await navigate(`${getServerUrl()}/channel`)
-      const before = await serverArrayBuffers()
+      const before = (await serverMemory(lane)).arrayBuffers
       await withNetworkConditions({ downloadThroughput: 1000, uploadThroughput: -1 }, async () => {
         await page.click('#channel-test-binary-burst-unawaited-32')
         // Time for the page to give up on a few wires, each with what waited on it.
         await sleep(15_000)
         // The replay of 32 MiB and, in base64, what waits on the current wire: 75 MiB.
-        expect((await serverArrayBuffers()) - before).lessThan(96 * 1024 * 1024)
+        expect((await serverMemory(lane)).arrayBuffers - before).lessThan(96 * 1024 * 1024)
       })
       await autoRetry(
         async () => {
@@ -241,9 +232,7 @@ function testLateAnswers() {
       await page.click('#wire-upload-open')
       const tallyOf = async () => {
         const { upload } = await getResult<{ upload: { channelId: string } | null }>('#wire-state')
-        return JSON.parse(
-          (await getCleanupState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null',
-        )
+        return JSON.parse((await serverState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null')
       }
       await autoRetry(async () => expect(await tallyOf()).deep.equal({ text: 1, binary: 0, inOrder: true }))
       proxy.delayFirstByte(4_000)

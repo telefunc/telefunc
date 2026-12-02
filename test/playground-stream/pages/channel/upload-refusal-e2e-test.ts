@@ -2,7 +2,8 @@ export { testUploadRefusal, cardOf }
 export type { UploadRefused }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getCleanupState } from '../../e2e-utils'
+import { navigate } from '../../e2e-utils'
+import { serverState } from '../../control'
 
 type UploadRefused = {
   refused: { channelId: string; close: string }
@@ -91,7 +92,7 @@ function testUploadRefusal() {
         const uploadRefused = await cardOf(own)
         if (uploadRefused === null) throw new Error('no channels')
         expect(uploadRefused.kept).deep.equal({ channelId: uploadRefused.kept.channelId, sent: 3, close: 'open' })
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(JSON.parse(ss[`wireUpload_${uploadRefused.kept.channelId}`] ?? 'null')).deep.equal({
           text: 3,
           binary: 0,

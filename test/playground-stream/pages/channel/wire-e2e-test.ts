@@ -13,13 +13,11 @@ import type { Response, WebSocket } from 'playwright-chromium'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
+import { navigate, getResult, countConnections, sleep, defined, withRoute } from '../../e2e-utils'
 import {
-  navigate,
-  getResult,
-  getCleanupState,
+  serverState,
   runServerAction,
   cutWire,
-  countConnections,
   dropNextWebSocket,
   forceServerGc,
   holdNextSsePost,
@@ -28,10 +26,7 @@ import {
   heldSsePosts,
   refuseNextSsePost,
   releaseHeldSsePosts,
-  sleep,
-  defined,
-  withRoute,
-} from '../../e2e-utils'
+} from '../../control'
 import { cardOf } from './upload-refusal-e2e-test'
 import { SHORT_RECONNECT } from './e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
@@ -65,7 +60,7 @@ function testWire(lane: LaneView) {
       await autoRetry(async () => {
         const { resume } = await getResult<WireState>('#wire-state')
         expect(resume?.received).deep.equal(all)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(JSON.parse(ss[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
         const cuts: number[] = JSON.parse(ss[`wireResume_${resume!.channelId}_cut`]!)
         expect(cuts.length).toBe(2)
@@ -99,7 +94,7 @@ function testWire(lane: LaneView) {
         },
         { timeout: 60_000 },
       )
-      expect((await getCleanupState())[`wireBurst_${channelId}`]).toBe(undefined)
+      expect((await serverState())[`wireBurst_${channelId}`]).toBe(undefined)
     })
 
     // 2 MiB and five of 64 MiB: the 6th is past the 320 MiB one channel holds till the page confirms the first.
@@ -111,7 +106,7 @@ function testWire(lane: LaneView) {
         },
         { timeout: 60_000 },
       )
-      expect((await getCleanupState())[`wireBurst_${channelId}`]).toBe(undefined)
+      expect((await serverState())[`wireBurst_${channelId}`]).toBe(undefined)
       const { held, heldWithWaiting, maxMemory } = await memoryPeakOf(channelId)
       // Five held, the 6th waiting with them.
       expect(held).greaterThanOrEqual((2 + 4 * 64) * 1024 * 1024 - 5 * 1024)
@@ -143,7 +138,7 @@ function testWire(lane: LaneView) {
       await autoRetry(async () => {
         const state = await getResult<WireState>('#wire-state')
         expect(state.end?.received).deep.equal(received('onClose:none'))
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe('none')
         expect(by === 'server' ? ss[`wireEnd_${channelId}_close`] : state.end?.close).toBe('clean')
       })
@@ -156,7 +151,7 @@ function testWire(lane: LaneView) {
       await autoRetry(async () => {
         const state = await getResult<WireState>('#wire-state')
         expect(state.end!.received).deep.equal(received(`onClose:${ended}`))
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe(ended)
       })
     })
@@ -174,7 +169,7 @@ function testWire(lane: LaneView) {
       await cutWire()
       await page.context().setOffline(false)
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe('none')
       })
     })
@@ -183,7 +178,7 @@ function testWire(lane: LaneView) {
     const channelId = await openEnd()
     await page.click('#wire-end-abort-call')
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`wireEnd_${channelId}_onClose`]).toBe('abort:undefined')
     })
   })
@@ -243,7 +238,7 @@ function testWire(lane: LaneView) {
         let firstId = ''
         await autoRetry(async () => {
           const { end } = await getResult<WireState>('#wire-state')
-          expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+          expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
           firstId = end!.channelId
         })
         expect(proxy.blackHoleWebSockets()).toBe(1)
@@ -251,7 +246,7 @@ function testWire(lane: LaneView) {
         await autoRetry(async () => {
           const { end } = await getResult<WireState>('#wire-state')
           expect(end!.channelId).not.toBe(firstId)
-          const ss = await getCleanupState()
+          const ss = await serverState()
           expect(ss[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
           expect(ss[`wireEnd_${end!.channelId}_onClose`]).toBe(undefined)
           expect(end!.received).deep.equal([])
@@ -353,7 +348,7 @@ function testWire(lane: LaneView) {
       await page.click('#wire-end-open')
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
-        expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+        expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
         expect(end!.received).deep.equal([])
       })
     })
@@ -368,7 +363,7 @@ function testWire(lane: LaneView) {
           await autoRetry(async () => {
             const { end } = await getResult<WireState>('#wire-state')
             if (!end) throw new Error('no end card yet')
-            expect((await getCleanupState())[`wireEnd_${end.channelId}_onOpen`]).toBe('true')
+            expect((await serverState())[`wireEnd_${end.channelId}_onOpen`]).toBe('true')
             channelId = end.channelId
           })
           // Chrome holds a WebSocket whose upgrade gets no answer for 240 s before it gives up.
@@ -436,9 +431,9 @@ function testWire(lane: LaneView) {
       // Well within reconnectTimeout (60 s), which the server waits for a page that is away.
       await autoRetry(
         async () => {
-          await forceServerGc()
+          await forceServerGc(lane)
           await runServerAction(`wireRelease_${channelId}`)
-          expect((await getCleanupState())[`wireRelease_${channelId}`]).toBe('released')
+          expect((await serverState())[`wireRelease_${channelId}`]).toBe('released')
         },
         { timeout: 10_000 },
       )
@@ -467,7 +462,7 @@ function testWire(lane: LaneView) {
       async () => {
         const { held } = await getResult<WireState>('#wire-state')
         expect(held && { first: held.first, closed: held.closed }).deep.equal({ first: 1_100, closed: 1_100 })
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireHeld_${held!.run}`]).toBe('1100')
         expect(ss[`wireHeldKept_${held!.run}`]).toBe('100')
       },
@@ -492,7 +487,7 @@ function testWire(lane: LaneView) {
       await autoRetry(async () => {
         const { upload } = await getResult<WireState>('#wire-state')
         expect(upload!.sent).toBe(2)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(JSON.parse(ss[`wireUpload_${upload!.channelId}`] ?? 'null')).deep.equal({
           text: 2,
           binary: 0,
@@ -514,7 +509,7 @@ function testWire(lane: LaneView) {
         })
         await page.click('#channel-test-upstream-send')
         await autoRetry(async () => {
-          expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('1')
+          expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('1')
         })
         if (post === 'refuses') await refuseNextSsePost()
         else await holdNextSsePost()
@@ -523,7 +518,7 @@ function testWire(lane: LaneView) {
           // The page gives a POST up 30 s after it went out, if no ping round trip failed first.
           await autoRetry(
             async () => {
-              expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('4')
+              expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('4')
             },
             { timeout: 40_000 },
           )
@@ -531,7 +526,7 @@ function testWire(lane: LaneView) {
         }
         await page.click('#channel-test-upstream-send')
         await autoRetry(async () => {
-          const ss = await getCleanupState()
+          const ss = await serverState()
           expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
           expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
           expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -550,7 +545,7 @@ function testWire(lane: LaneView) {
       })
       await page.click('#channel-test-upstream-send')
       await autoRetry(async () => {
-        expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('1')
+        expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('1')
       })
       await holdNextSseOpen()
       await cutWire()
@@ -560,7 +555,7 @@ function testWire(lane: LaneView) {
       for (let i = 0; i < 3; i++) await page.click('#channel-test-upstream-send')
       await autoRetry(
         async () => {
-          expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('4')
+          expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('4')
         },
         { timeout: 40_000 },
       )
@@ -568,7 +563,7 @@ function testWire(lane: LaneView) {
       expect(await releaseHeldSsePosts()).toBe(1)
       await page.click('#channel-test-upstream-send')
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
         expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
         expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -629,7 +624,7 @@ function testWireProxyAnswers() {
           async () => {
             const { resume } = await getResult<WireState>('#wire-state')
             expect(resume?.received).deep.equal(all)
-            expect(JSON.parse((await getCleanupState())[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
+            expect(JSON.parse((await serverState())[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
           },
           { timeout: 30_000 },
         )
@@ -648,9 +643,7 @@ function testWireFrozenPage() {
     await page.click('#wire-upload-open')
     const tallyOf = async () => {
       const { upload } = await getResult<WireState>('#wire-state')
-      return JSON.parse(
-        (await getCleanupState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null',
-      )
+      return JSON.parse((await serverState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null')
     }
     await autoRetry(async () => expect(await tallyOf()).deep.equal({ text: 1, binary: 0, inOrder: true }))
     const cdp = await newCDPSession()
@@ -678,7 +671,7 @@ async function openEnd(): Promise<string> {
     const { end } = await getResult<WireState>('#wire-state')
     expect(end).not.toBe(null)
     channelId = end!.channelId
-    expect((await getCleanupState())[`wireEnd_${channelId}_onOpen`]).toBe('true')
+    expect((await serverState())[`wireEnd_${channelId}_onOpen`]).toBe('true')
   })
   return channelId
 }
@@ -696,7 +689,7 @@ function testWireSlowPing() {
       let channelId = ''
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
-        expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+        expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
         channelId = end!.channelId
       })
       // The reconnect's RECONCILED never reaches the page, which gives that WebSocket up and reconnects again.
@@ -709,7 +702,7 @@ function testWireSlowPing() {
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
         expect(end!.received).deep.equal([...sentBefore, 'onClose:none'])
-        expect((await getCleanupState())[`wireEnd_${channelId}_close`]).toBe('clean')
+        expect((await serverState())[`wireEnd_${channelId}_close`]).toBe('clean')
       })
     } finally {
       await proxy.close()
@@ -726,7 +719,7 @@ function testWireShortReconnect() {
     await autoRetry(
       async () => {
         ;({ id } = await getResult<{ id: string }>('#download-result'))
-        ready(id, await getCleanupState())
+        ready(id, await serverState())
       },
       { timeout: 30_000 },
     )
@@ -737,7 +730,7 @@ function testWireShortReconnect() {
     await cutWire()
   }
   const expectServerRuns = async () => {
-    const state = await getCleanupState()
+    const state = await serverState()
     expect(Object.keys(state).filter((key) => key.startsWith('unhandledRejection:'))).deep.equal([])
     await page.context().setOffline(false)
     await navigate(`${getServerUrl()}/file-download`)
@@ -772,7 +765,7 @@ function testWireShortReconnect() {
     })
     await goAway()
     await autoRetry(async () => {
-      expect((await getCleanupState())[`downloadNobodyReads_${id}_cancelled`]).toBe('true')
+      expect((await serverState())[`downloadNobodyReads_${id}_cancelled`]).toBe('true')
     })
     // A rejection nothing handles comes just after.
     await new Promise((resolve) => setTimeout(resolve, 1_000))

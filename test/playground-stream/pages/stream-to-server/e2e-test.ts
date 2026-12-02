@@ -1,7 +1,8 @@
 export { testStreamToServer }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, getCleanupState } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import { serverState } from '../../control'
 import type { LaneView } from '../../lane'
 
 function testStreamToServer(lane: LaneView) {
@@ -129,7 +130,7 @@ function testStreamToServer(lane: LaneView) {
     await page.click('#test-ingest-failing-source')
     const { key } = await getResult('#stream-result')
     await autoRetry(async () => {
-      expect((await getCleanupState())[`ingest_${key}`]).match(/^errored:/)
+      expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
     })
   })
 
@@ -141,11 +142,11 @@ function testStreamToServer(lane: LaneView) {
       await other.click('#test-ingest-endless')
       const { key } = JSON.parse((await other.textContent('#stream-result'))!)
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).match(/^reading:[1-9]/)
+        expect((await serverState())[`ingest_${key}`]).match(/^reading:[1-9]/)
       })
       await other.close()
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).match(/^errored:/)
+        expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
       })
       await otherContext.close()
     })
@@ -157,10 +158,10 @@ function testStreamToServer(lane: LaneView) {
       await page.click('#test-ingest-many-small')
       const { key } = await getResult('#stream-result')
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe(`completed:${20_000 * 1024}`)
+        expect((await serverState())[`ingest_${key}`]).toBe(`completed:${20_000 * 1024}`)
       })
       // The drop happened: the server cut at least one of the page's connections.
-      expect(Number((await getCleanupState())[`ingest_${key}_cut`])).greaterThan(0)
+      expect(Number((await serverState())[`ingest_${key}_cut`])).greaterThan(0)
     })
   }
 
@@ -171,7 +172,7 @@ function testStreamToServer(lane: LaneView) {
       await page.click('#test-ingest-until-finish')
       const { key } = await getResult('#stream-result')
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe('reading:1')
+        expect((await serverState())[`ingest_${key}`]).toBe('reading:1')
       })
 
       await page.context().setOffline(true)
@@ -181,7 +182,7 @@ function testStreamToServer(lane: LaneView) {
       await page.context().setOffline(false)
 
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe('completed:2')
+        expect((await serverState())[`ingest_${key}`]).toBe('completed:2')
       })
     })
   }

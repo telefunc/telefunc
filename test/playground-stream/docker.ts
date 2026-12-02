@@ -1,8 +1,11 @@
-export { runDocker }
+export { runDocker, restartProxy, stopProxy, startProxy, networkSettled }
 
-import { run, skip, isCI, test } from '@brillout/test-e2e'
+import { run, skip, isCI, test, sleep } from '@brillout/test-e2e'
 import { execSync } from 'node:child_process'
-import { networkSettled } from './e2e-utils'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const playgroundDir = dirname(fileURLToPath(import.meta.url))
 
 /** Starts compose.yaml's stack: the servers behind Caddy, with Redis. Returns `false` when it skips the lane. */
 function runDocker(): boolean {
@@ -76,3 +79,39 @@ function isDockerAvailable(): boolean {
     return false
   }
 }
+
+/**
+ * Force-severs every browser-to-origin connection by restarting the Caddy container.
+ * Used by reconnect tests where browser offline mode is insufficient — Chromium's
+ * `setOffline(true)` doesn't kill in-flight chunked POSTs (long-lived `streamRequest`
+ * survives), so the only reliable way to test reconnect on those wires is to terminate
+ * Caddy at the TCP layer.
+ */
+function restartProxy() {
+  execSync('docker compose restart proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/** Like `restartProxy` but split — stop indefinitely, then `startProxy` brings it back.
+ *  Use when the test needs to perform actions while disconnected (queued sends, clicks). */
+function stopProxy() {
+  execSync('docker compose stop proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+function startProxy() {
+  execSync('docker compose start proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/**
+ * Waits, at most `NETWORK_SETTLE_MAX_MS`, until no IPv6 address on the host is tentative. A new interface's address stays
+ * tentative for a second or two after its container is up, and Chromium then treats it settling as a network change and
+ * fails what is in flight with `ERR_NETWORK_CHANGED`. Without `ip`, as on macOS, whose browser doesn't see Docker's
+ * interfaces, there is nothing to wait for.
+ */
+async function networkSettled() {
+  const deadline = Date.now() + NETWORK_SETTLE_MAX_MS
+  while (Date.now() < deadline && execSync('ip -6 addr show tentative 2>/dev/null || true').length > 0) {
+    await sleep(NETWORK_SETTLE_POLL_MS)
+  }
+}
+const NETWORK_SETTLE_MAX_MS = 10_000
+const NETWORK_SETTLE_POLL_MS = 50
