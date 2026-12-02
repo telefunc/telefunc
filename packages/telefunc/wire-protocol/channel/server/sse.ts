@@ -64,9 +64,8 @@ class SseServerTransport {
    *  lands before the stream-response POST. */
   private readonly pendingWires = new Map<string, Set<(wire: SseWire | null) => void>>()
   /** Each closed wire's session, for `connectTtl` from its close, for the page's close POST: a page never reuses a
-   *  connId, so meanwhile a POST for one is refused `retry` at once. Each record is its own, so that the end of an older
-   *  wire's time removes no newer wire's of the same connId. */
-  private readonly closedWires = new Map<string, { hold: SessionHold | null }>()
+   *  connId, so meanwhile a POST for one is refused `retry` at once, as is a second open of it. */
+  private readonly closedWires = new Map<string, SessionHold | null>()
   private readonly mux = getChannelMux()
   private readonly transport: ServerTransport<SseWire> = {
     getConnId: (wire) => wire.connId,
@@ -128,8 +127,7 @@ class SseServerTransport {
     useNodeStream: boolean,
     request: Request,
   ): Promise<SseChannelHttpResponse> {
-    const existing = this.mux.getWireByConnId<SseWire>(connId)
-    if (existing) this.mux.endFault(existing, { scope: 'loss' })
+    if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     // The page's receipts ride its batch POSTs till its streaming upload opens.
@@ -196,7 +194,7 @@ class SseServerTransport {
       this.onWireGone(wire, 'pageLeft')
       return okResponse()
     }
-    const hold = this.closedWires.get(connId)?.hold
+    const hold = this.closedWires.get(connId)
     if (hold) this.mux.endSession(hold)
     return okResponse()
   }
@@ -332,13 +330,8 @@ class SseServerTransport {
   }
 
   private rememberClosed({ connId }: SseWire, hold: SessionHold | null): void {
-    const record = { hold }
-    this.closedWires.set(connId, record)
-    unrefTimer(
-      setTimeout(() => {
-        if (this.closedWires.get(connId) === record) this.closedWires.delete(connId)
-      }, this.mux.connectTtl),
-    )
+    this.closedWires.set(connId, hold)
+    unrefTimer(setTimeout(() => this.closedWires.delete(connId), this.mux.connectTtl))
   }
 
   /** As `RegistrationWaits.stop`: the timeout path must remove the
@@ -468,6 +461,7 @@ const REFUSED = {
   noBody: { kind: 'route', reason: 'The request has no body: an SSE channel request starts with its metadata.' },
   metadata: { kind: 'route', reason: "The server can't read the request's metadata." },
   noWire: { kind: 'retry', reason: 'The server no longer has the connection this request is for.' },
+  connIdUsed: { kind: 'retry', reason: 'The server already had a connection with the ID this request opens.' },
   notReady: { kind: 'retry', reason: "The connection this request is for didn't open in time." },
   truncated: { kind: 'retry', reason: 'The request ended in the middle of a frame.' },
 } as const satisfies Record<string, Refusal>
