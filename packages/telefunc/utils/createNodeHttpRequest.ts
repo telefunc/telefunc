@@ -1,4 +1,4 @@
-export { nodeReadableToWebRequest, normalizeHeaders }
+export { createNodeHttpRequest, normalizeHeaders }
 
 import type { EventEmitter } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
@@ -7,8 +7,17 @@ assertIsNotBrowser()
 
 type HeadersInput = Record<string, string | string[] | undefined> | [string, string][] | Headers
 
-/** The `Request` of a Node body, which carries none: its readers read `readable`. */
-function nodeReadableToWebRequest({
+/**
+ * The Web `Request` of a Node request, and a signal that says its client left.
+ *
+ * The `Request` has the URL, method and headers but no body, so it needs no `duplex: 'half'`: Telefunc reads the body
+ * from `readable` itself, which costs less per chunk than a Web stream over it.
+ *
+ * `request.signal` aborts once the client leaves mid-body or before `response` ends (without `response`: once the socket
+ * closes, until `unwatch()`). `clientGone` aborts with it, and also once the socket closes before the body's end, even
+ * after the response ended: a call that answered can still read its upload.
+ */
+function createNodeHttpRequest({
   readable,
   url,
   method,
@@ -21,27 +30,13 @@ function nodeReadableToWebRequest({
   headers: Headers
   response?: Writable
 }): { request: Request; unwatch: () => void; clientGone: AbortSignal } {
-  // Even a closed readable can still emit its error on the next tick.
-  const unwatchEarlyError = () => {
-    readable.off('error', ignoreEarlyReadableError)
-    readable.off('close', unwatchEarlyError)
-    readable.off('newListener', onNewListener)
-  }
-  const onNewListener = (event: string | symbol, listener: (...args: unknown[]) => void) => {
-    if (event === 'error' && listener !== ignoreEarlyReadableError) unwatchEarlyError()
-  }
-  readable.on('error', ignoreEarlyReadableError)
-  readable.once('close', unwatchEarlyError)
-  readable.on('newListener', onNewListener)
-  // Wire the readable's close event to an AbortSignal so that
-  // request.signal fires when the client disconnects.
-  // `close` fires both after normal completion and on premature disconnect —
-  // readableAborted is true when the stream was destroyed before emitting 'end'
-  // (i.e. client disconnected).
+  // A body error before its reader listens would otherwise crash the process.
+  readable.on('error', ignoreError)
   const abortController = new AbortController()
   const gone = new AbortController()
   // Register before Request so its abort listeners see that the client is gone.
   abortController.signal.addEventListener('abort', () => gone.abort(abortController.signal.reason), { once: true })
+  // `readableAborted`: the body closed before its end.
   readable.once('close', () => {
     if (readable.readableAborted) abortController.abort(readable.errored ?? undefined)
   })
@@ -58,7 +53,6 @@ function nodeReadableToWebRequest({
     socket.once('close', abort)
     unwatch = () => socket.off('close', abort)
   }
-  // Even after unwatch(), a socket that closes before the body's end interrupts its upload.
   if (socket && !readable.readableEnded) {
     const left = () => gone.abort()
     socket.once('close', left)
@@ -67,7 +61,7 @@ function nodeReadableToWebRequest({
   return { request, unwatch, clientGone: gone.signal }
 }
 
-function ignoreEarlyReadableError(): void {}
+function ignoreError(): void {}
 
 function normalizeHeaders(headers: HeadersInput): [string, string][] {
   // HTTP/2 puts `:method`, `:path`, `:authority`, `:scheme`, `:status` into `req.headers`.

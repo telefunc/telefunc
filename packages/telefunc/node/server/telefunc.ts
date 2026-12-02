@@ -5,7 +5,7 @@ import { Telefunc } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
-import { nodeReadableToWebRequest, normalizeHeaders } from '../../utils/nodeReadableToWebRequest.js'
+import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
@@ -145,7 +145,7 @@ function resolveHttpRequest(
   const url = readRequestUrl(httpRequest.url)
   assertUsage(url, '`serve({ url })`: argument `url` should be a valid request URL or path.')
   if ('readable' in httpRequest) {
-    const { request, unwatch, clientGone } = nodeReadableToWebRequest({
+    const { request, unwatch, clientGone } = createNodeHttpRequest({
       readable: httpRequest.readable,
       url: url.href,
       method: httpRequest.method,
