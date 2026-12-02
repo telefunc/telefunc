@@ -7,6 +7,7 @@ describe('prepare()', () => {
     expect(jobs).toMatchInlineSnapshot(`
       [
         {
+          "groups": null,
           "jobCmd": "pnpm run test:units",
           "jobName": "Vitest",
           "jobSetups": [
@@ -20,9 +21,9 @@ describe('prepare()', () => {
             },
           ],
           "jobTests": null,
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm run test:types",
           "jobName": "TypeScript",
           "jobSetups": [
@@ -32,9 +33,9 @@ describe('prepare()', () => {
             },
           ],
           "jobTests": null,
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Vite",
           "jobSetups": [
@@ -129,9 +130,54 @@ describe('prepare()', () => {
               "testFilePath": "test/standaloner_without-vike/test-preview.test.ts",
             },
           ],
-          "splitFiles": false,
         },
         {
+          "groups": {
+            "Bun and Deno": [
+              ".test-preview.channel.bun.test.ts",
+              ".test-preview.channel.deno.test.ts",
+            ],
+            "Docker": [
+              ".test-docker.binary-inline.sse.test.ts",
+              ".test-docker.binary-inline.ws.test.ts",
+            ],
+            "binary-inline, SSE and Node adapters": [
+              ".test-preview.binary-inline.sse.test.ts",
+              ".test-preview.binary-inline.node.test.ts",
+              ".test-preview.binary-inline.readable.test.ts",
+            ],
+            "binary-inline, upgrade": [
+              ".test-preview.binary-inline.upgrade.test.ts",
+            ],
+            "channel, SSE": [
+              ".test-preview.channel.sse.test.ts",
+              ".test-preview.channel-short-reconnect.sse.test.ts",
+              ".test-preview.channel-slow-post.sse.test.ts",
+              ".test-preview.channel-max-memory.sse.test.ts",
+            ],
+            "channel, WebSocket": [
+              ".test-preview.channel.ws.test.ts",
+              ".test-preview.channel-short-reconnect.ws.test.ts",
+              ".test-preview.channel-slow-ping.ws.test.ts",
+              ".test-preview.channel-max-memory.ws.test.ts",
+            ],
+            "dev, SSE": [
+              ".test-dev.binary-inline.sse.test.ts",
+              ".test-dev.channel.sse.test.ts",
+              ".test-dev.sse-inline.sse.test.ts",
+            ],
+            "dev, WebSocket": [
+              ".test-dev.binary-inline.upgrade.test.ts",
+              ".test-dev.channel.ws.test.ts",
+              ".test-dev.sse-inline.ws.test.ts",
+            ],
+            "sse-inline, SSE": [
+              ".test-preview.sse-inline.sse.test.ts",
+            ],
+            "sse-inline, WebSocket": [
+              ".test-preview.sse-inline.ws.test.ts",
+            ],
+          },
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Playground Stream",
           "jobSetups": [
@@ -334,9 +380,9 @@ describe('prepare()', () => {
               "testFilePath": "test/playground-stream/.test-preview.sse-inline.ws.test.ts",
             },
           ],
-          "splitFiles": true,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "React Native",
           "jobSetups": [
@@ -359,9 +405,9 @@ describe('prepare()', () => {
               "testFilePath": "examples/babel/.test.ts",
             },
           ],
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Cloudflare",
           "jobSetups": [
@@ -412,9 +458,9 @@ describe('prepare()', () => {
               "testFilePath": "test/@cloudflare_vite-plugin_without-vike/test-preview.test.ts",
             },
           ],
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Next.js",
           "jobSetups": [
@@ -445,9 +491,9 @@ describe('prepare()', () => {
               "testFilePath": "examples/next/.prod.test.ts",
             },
           ],
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "SvelteKit",
           "jobSetups": [
@@ -478,9 +524,9 @@ describe('prepare()', () => {
               "testFilePath": "examples/svelte-kit/.test-preview.test.ts",
             },
           ],
-          "splitFiles": false,
         },
         {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "https://telefunc.com",
           "jobSetups": [
@@ -507,7 +553,6 @@ describe('prepare()', () => {
               "testFilePath": "docs/.test-preview.test.ts",
             },
           ],
-          "splitFiles": false,
         },
       ]
     `)
