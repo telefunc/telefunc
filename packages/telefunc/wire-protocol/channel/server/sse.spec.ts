@@ -166,3 +166,41 @@ test('an open with the connId of an open wire is refused, lets go of its body, a
   expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
   await opened.cancel()
 })
+
+test('a request that opens no stream lets go of its body once answered', async () => {
+  const answers: object[] = []
+  for (const viaNode of [false, true]) {
+    const connId = crypto.randomUUID()
+    const opened = (await openWire(opening(connId))).getReader()
+    expect((await opened.read()).done).toBe(false)
+    for (const body of [
+      encodeSseRequest({ connId, close: true }),
+      // A batch for the wire the close just ended.
+      encodeSseRequest({ connId }, [encode.ping([])]),
+      new Blob([encodeU32(2), '{}']),
+    ]) {
+      const bytes = new Uint8Array(await body.arrayBuffer())
+      if (viaNode) {
+        const node = new PassThrough()
+        node.write(bytes)
+        const { statusCode } = await handleSseChannelRequest(postRequest(), node)
+        answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
+      } else {
+        const web = postRequest(bytes)
+        const { statusCode } = await handleSseChannelRequest(web, undefined)
+        answers.push({ statusCode, locked: web.body?.locked })
+      }
+    }
+    await opened.cancel()
+  }
+  const web = { locked: false }
+  const node = { readable: 0, end: 0 }
+  expect(answers).toEqual([
+    { statusCode: 200, ...web },
+    { statusCode: 400, ...web },
+    { statusCode: 400, ...web },
+    { statusCode: 200, ...node },
+    { statusCode: 400, ...node },
+    { statusCode: 400, ...node },
+  ])
+})

@@ -89,19 +89,35 @@ class SseServerTransport {
     // adapters get `request.body` (no `readable`) and want a `ReadableStream` back.
     const useNodeStream = readable !== undefined
     const reader = new FrameReader(source)
-    let metadata: SseRequestMetadata
+    // A stream-response POST that opened its stream reads its body on; every other request lets go of it once answered.
+    let keepReader = false
     try {
-      const rawMetadata = await reader.readFrame(SSE_METADATA_MAX_BYTES)
-      if (rawMetadata === null) return refuse(REFUSED.noBody)
-      metadata = parseMetadata(textDecoder.decode(rawMetadata))
-    } catch (err) {
-      if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
-      if (err instanceof ProtocolViolationError || err instanceof OversizeFrameError) return refuse(REFUSED.metadata)
-      throw err
+      let metadata: SseRequestMetadata
+      try {
+        const rawMetadata = await reader.readFrame(SSE_METADATA_MAX_BYTES)
+        if (rawMetadata === null) return refuse(REFUSED.noBody)
+        metadata = parseMetadata(textDecoder.decode(rawMetadata))
+      } catch (err) {
+        if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
+        if (err instanceof ProtocolViolationError || err instanceof OversizeFrameError) return refuse(REFUSED.metadata)
+        throw err
+      }
+      const response = await this.dispatch(metadata, reader, useNodeStream, request)
+      keepReader = metadata.kind === 'streamResponse' && response.statusCode === 200
+      return response
+    } finally {
+      if (!keepReader) reader.letGo()
     }
-    const { connId } = metadata
+  }
+
+  private async dispatch(
+    { connId, kind }: SseRequestMetadata,
+    reader: FrameReader,
+    useNodeStream: boolean,
+    request: Request,
+  ): Promise<SseChannelHttpResponse> {
     try {
-      switch (metadata.kind) {
+      switch (kind) {
         case 'streamResponse':
           return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
         case 'streamRequest':
@@ -127,10 +143,7 @@ class SseServerTransport {
     useNodeStream: boolean,
     request: Request,
   ): Promise<SseChannelHttpResponse> {
-    if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) {
-      reader.letGo()
-      return refuse(REFUSED.connIdUsed)
-    }
+    if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     // The page's receipts ride its batch POSTs till its streaming upload opens.
