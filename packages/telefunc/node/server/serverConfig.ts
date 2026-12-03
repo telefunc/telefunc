@@ -500,8 +500,8 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     configState.disableNamingConvention = val
   } else if (prop === 'shield') {
     assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
-    if (hasProp(val, 'dev')) assertUsage(typeof val.dev === 'boolean', 'config.shield.dev should be a boolean')
-    if (hasProp(val, 'prod')) assertUsage(typeof val.prod === 'boolean', 'config.shield.prod should be a boolean')
+    if (hasProp(val, 'dev')) assertUsage(hasProp(val, 'dev', 'boolean'), 'config.shield.dev should be a boolean')
+    if (hasProp(val, 'prod')) assertUsage(hasProp(val, 'prod', 'boolean'), 'config.shield.prod should be a boolean')
     configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
     assertUsage(isObject(val), 'config.log should be an object')
@@ -512,10 +512,10 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
         'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
       )
       if (hasProp(shieldErrors, 'dev')) {
-        assertUsage(typeof shieldErrors.dev === 'boolean', 'config.log.shieldErrors.dev should be a boolean')
+        assertUsage(hasProp(shieldErrors, 'dev', 'boolean'), 'config.log.shieldErrors.dev should be a boolean')
       }
       if (hasProp(shieldErrors, 'prod')) {
-        assertUsage(typeof shieldErrors.prod === 'boolean', 'config.log.shieldErrors.prod should be a boolean')
+        assertUsage(hasProp(shieldErrors, 'prod', 'boolean'), 'config.log.shieldErrors.prod should be a boolean')
       }
     }
     configState.log = val as ConfigUser['log']

@@ -9,7 +9,7 @@ import { assert } from '../../../../utils/assert.js'
 
 const EMPTY = new Uint8Array(0)
 /** What a read returns once the reader was cancelled. */
-const CANCELLED = Symbol('cancelled')
+const CANCELLED = Symbol.for('telefunc.inlineStreamCancelled')
 type OrCancelled<T> = T | typeof CANCELLED
 
 type CallContext = {

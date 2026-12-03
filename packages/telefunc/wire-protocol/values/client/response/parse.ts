@@ -3,6 +3,7 @@ export { parseResponse }
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertWarning } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
+import { hasProp } from '../../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
@@ -99,10 +100,12 @@ async function reviveResponse(
       })
     },
     receiveStream(metadata) {
-      if (metadata.channelId !== undefined) {
+      if (hasProp(metadata, 'channelId')) {
+        assert(hasProp(metadata, 'channelId', 'string'))
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
         return new ChannelStreamSource(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
       }
+      assert(hasProp(metadata, '__index', 'number'))
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
       demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
       return demuxer.create(metadata.__index)
