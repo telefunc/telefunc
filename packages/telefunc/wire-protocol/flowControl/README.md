@@ -21,7 +21,7 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 
 Every frame starts with the same 7 bytes: `u8 tag`, `u16 ix`, `u32 seq`.
 
-- `PIECE` (`0x0a`): part of a frame too large for one turn. `ix` and `seq` are its route, or 0; then `u32 kind << 30 | total`, then at least one byte of the frame.
+- `PIECE` (`0x0a`): part of a frame too large for one turn while another lane waits, or to go whole. `ix` and `seq` are its route, or 0; then `u32 kind << 30 | total`, then at least one byte of the frame.
   - A WebSocket sends one message per piece: header and slice together.
   - Telefunc never copies a shared `PublishBody` going to many pages, though Deno and Bun copy what their `send()` is handed. Its pieces go as two messages each: the 11-byte descriptor, then the body's own bytes.
   - An SSE event, or an upload record, carries one piece.

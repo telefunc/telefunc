@@ -86,8 +86,8 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   }
 
   /** What lane `lane`'s head hands now: whole where it fits `room` (what it may have, its `unit` the body where it has
-   *  one), `turn` and `whole`; else, with `pieces`, a piece that fits. Null where it has none it may hand. A head that
-   *  went whole, or whose last piece went, is off the lane. */
+   *  one), `turn` while another lane waits, and `whole`; else, with `pieces`, a piece that fits. Null where it has none
+   *  it may hand. A head that went whole, or whose last piece went, is off the lane. */
   take(
     lane: number,
     room: (unit: Uint8Array<ArrayBuffer>) => number,
@@ -104,12 +104,13 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     const cut = this.cuts.get(lane) ?? 0
     const allows = room(unit)
     const bytes = unit.byteLength + (body === undefined ? 0 : headFrame.byteLength)
-    if (cut === 0 && bytes <= Math.min(allows, turn, whole)) {
+    const share = this.lanes.size > 1 ? turn : Number.POSITIVE_INFINITY
+    if (cut === 0 && bytes <= Math.min(allows, share, whole)) {
       this.shift(lane)
       if (body !== undefined) this.shift(lane)
       return { whole: true, head, body }
     }
-    const n = pieces ? sliceBytes(unit.byteLength - cut, Math.min(allows, turn)) : 0
+    const n = pieces ? sliceBytes(unit.byteLength - cut, Math.min(allows, share, whole)) : 0
     if (n === 0) return null
     if (cut + n < unit.byteLength) this.cuts.set(lane, cut + n)
     else {
