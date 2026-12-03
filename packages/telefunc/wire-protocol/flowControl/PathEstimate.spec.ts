@@ -98,6 +98,15 @@ describe('with no rate measured', () => {
     expect(reqOf(path.takeDueMark(8, 'lossy')).demand).toBe(null)
   })
 
+  test('an ask whose receipt times the demand read with it still bounds the rate', () => {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    reqOf(path.takeDueMark(0, 'data'))
+    const demand = reqOf(path.mark(0, { baseRttUs: 0, rows: [{ ix: 1, axes: 1 }] }))
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, demand.mark, 4), 8)
+    expect(path.rate).toBe(WIRE_SEND_AHEAD_MIN_BYTES / 8)
+  })
+
   test("a pair across a path that stood empty isn't a rate", () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)

@@ -43,7 +43,8 @@ function recordBytes(bytes: number): number {
 }
 
 /** A RECEIPT_REQ handed to the carrier: where it stands among the bytes sent, when it went, the busy run it went in,
- *  whether data waited for room since the mark before it, and for an ask, where and when its busy run began. */
+ *  whether data waited for room since the mark before it, and for an ask till a receipt reads past it, where and when
+ *  its busy run began. */
 type Mark = { id: number; end: number; at: number; busy: number; held: boolean; from: Start | null }
 /** Where among the bytes sent, and when, the passes since the last that ended with nothing waiting began. */
 type Start = { sent: number; at: number }
@@ -260,10 +261,13 @@ class PathEstimate {
     const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
     this.queued = excess > slack ? this.queued + 1 : 0
     if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
-    // What an ask's busy run handed was read by the time the ask was: the path carries at least that over the time
-    // from the run's first byte to the ask's round trip's end.
-    const { from } = mark
-    if (from !== null) this.capacity = Math.max(this.capacity, (mark.end - from.sent) / (mark.at - from.at + rtt))
+    // An ask's busy run was read by the time this mark was, the ask itself or one this receipt read past.
+    for (const each of this.marks) {
+      const { from } = each
+      if (from !== null) this.capacity = Math.max(this.capacity, (mark.end - from.sent) / (mark.at - from.at + rtt))
+      each.from = null
+      if (each === mark) break
+    }
   }
 
   /** A busy round of `bytes` measured `rate`: the fastest of the last rounds stands, till as many slower ones in a row.
