@@ -26,8 +26,9 @@ type StreamSenderOptions = {
 
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
  *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
- *  taking turns a unit at a time; a frame larger than a turn goes in PIECEs. The wire's own frames go as the stream
- *  asks, ahead of the data. What one pass writes, `flush` hands the stream, in chunks of its writer's making. */
+ *  taking turns a unit at a time; a frame that doesn't fit the room, the largest that goes whole or, while another lane
+ *  waits, a turn goes in PIECEs. The wire's own frames go as the stream asks, ahead of the data. What one pass writes,
+ *  `flush` hands the stream, in chunks of its writer's making. */
 class StreamSender {
   readonly path: PathEstimate
   /** What waits, by the bytes it takes on the stream. */

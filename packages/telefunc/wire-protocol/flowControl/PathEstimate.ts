@@ -180,8 +180,9 @@ class PathEstimate {
    *  ask, which its receiver answers at once, or by a lossy value a mark: either unless one is unanswered, as only a
    *  receipt frees room. Otherwise, after a lossy value that a mark follows, at once; else once enough went unmarked:
    *  where a receipt is free, a feedback gap apart, but for the second of a busy run still under way, so that a train
-   *  is timed at both its ends; where it costs a request, once half the send-ahead is in flight, a feedback floor
-   *  apart. */
+   *  is timed at both its ends, and once a quarter of a measured send-ahead went unmarked, so that a burst written at
+   *  once frees its room as it drains; where it costs a request, once half the send-ahead is in flight, a feedback
+   *  floor apart. */
   takeDueMark(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
     const unmarked = this.sent - this.markedUpTo
     if (unmarked === 0) return null
@@ -191,7 +192,8 @@ class PathEstimate {
     if (unmarked < WIRE_MARK_MIN_BYTES) return null
     if (this.feedbackFloor === 0) {
       const secondOfRun = this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES
-      return secondOfRun || now - this.lastMarkAt >= WIRE_MARK_GAP_MS ? this.mark(now) : null
+      const quarter = this.measured && 4 * unmarked >= this.room() + this.flight
+      return secondOfRun || quarter || now - this.lastMarkAt >= WIRE_MARK_GAP_MS ? this.mark(now) : null
     }
     const halfInFlight = this.measured && this.flight >= this.room()
     return halfInFlight && now - this.lastMarkAt >= this.feedbackFloor ? this.mark(now) : null

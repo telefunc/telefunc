@@ -121,6 +121,21 @@ describe('with no rate measured', () => {
   })
 })
 
+describe('marks where a receipt is free', () => {
+  test('a burst written at once is marked every quarter of its send-ahead', () => {
+    // One ask read 64 KiB in 8 ms: 8 KiB/ms, so two 20 ms turns are a 320 KiB send-ahead.
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
+    const markedAt: number[] = []
+    for (let i = 0; i < 80; i++) {
+      path.handed(4 * 1024)
+      if (path.takeDueMark(9, null) !== null) markedAt.push((path.sent - WIRE_SEND_AHEAD_MIN_BYTES) / 1024)
+    }
+    expect(markedAt).toEqual([16, 96, 176, 256])
+  })
+})
+
 describe('marks where a receipt costs a request', () => {
   test('wait for half the send-ahead in flight', () => {
     const path = new PathEstimate(225)
