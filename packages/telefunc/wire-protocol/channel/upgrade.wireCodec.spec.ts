@@ -165,7 +165,7 @@ describe('decodeClientFrame — direction', () => {
       'RECEIPT',
       encode.receipt({ frontier: 7, timing: null, rows: [{ ix: 0, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }] }),
     ],
-    ['RECEIPT_REQ', encode.receiptReq(1, { baseRttUs: 50_000, rows: [{ ix: 0, axes: 1 }] })],
+    ['RECEIPT_REQ', encode.receiptReq(1, { roundUs: 50_000, rows: [{ ix: 0, axes: 1 }] })],
     ['WANT', encode.want(0, { version: 1, text: true, binary: false })],
   ]
   test.each(clientLegal)('control: a client-sent %s passes', (_name, frame) => {

@@ -47,8 +47,8 @@ class ReceiveCredit {
   private demanded = 0
   /** The limits granted when the sender last said so. */
   private asked = { bytes: 0, messages: 0 }
-  /** In ms, the sender's base round trip at its last demand (`Infinity`: unmeasured). */
-  private senderRtt = Number.POSITIVE_INFINITY
+  /** In ms, the sender's round at its last demand (`Infinity`: unmeasured). */
+  private senderRound = Number.POSITIVE_INFINITY
   /** A frame arrived since the limits last went out, which acknowledges what arrived. */
   private arrived = false
   /** A frame credit counts arrived since the last heartbeat. */
@@ -118,12 +118,12 @@ class ReceiveCredit {
     this.arrived = false
   }
 
-  /** The sender's credit ran out on `axes` (see `BYTES_AXIS`), on a path of `baseRtt` ms (`Infinity`: unmeasured): the
+  /** The sender's credit ran out on `axes` (see `BYTES_AXIS`), in rounds of `round` ms (`Infinity`: unmeasured): the
    *  windows grow (`grow`), and a grant it lacks goes at once; else one goes as this side consumes. */
-  onDemand(axes: number, baseRtt: number): void {
+  onDemand(axes: number, round: number): void {
     this.demanded = axes
     this.asked = { bytes: this.grantedBytes, messages: this.grantedMessages }
-    this.senderRtt = baseRtt
+    this.senderRound = round
     const grew = this.grow()
     // It sent all it was granted, so a grant past what arrived never reached it.
     const lacksBytes = (axes & BYTES_AXIS) !== 0 && this.grantedBytes > this.receivedBytes
@@ -181,7 +181,7 @@ class ReceiveCredit {
   }
 
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
-   *  rounds, its base round trip and the wait of a grant that rides; with no round, doubles one it consumed two thirds
+   *  rounds, its demand's round and the wait of a grant that rides; with no round, doubles one it consumed two thirds
    *  of. The other window grows with it where two messages show it runs out next: within a round, or with no round,
    *  two thirds consumed; a byte window that grows takes the message window to the messages it holds at the sizes
    *  consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew.
@@ -190,7 +190,7 @@ class ReceiveCredit {
   private grow(): boolean {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
-    const round = (Number.isFinite(this.senderRtt) ? this.senderRtt : 0) + (this.owner.rideMs?.() ?? 0)
+    const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + (this.owner.rideMs?.() ?? 0)
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const rounds = round / elapsed

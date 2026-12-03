@@ -109,9 +109,9 @@ type ReceiptTiming = {
 /** `frontier`: the bytes the receiver read of the wire (mod 2^32). */
 type Receipt = { frontier: number; timing: ReceiptTiming | null; rows: GrantRow[] }
 
-/** A sender's credit its peer holds back: its base round trip in µs (0: unmeasured), and per channel, bit 0 bytes and
- *  bit 1 messages. */
-type Demand = { baseRttUs: number; rows: { ix: number; axes: number }[] }
+/** A sender's credit its peer holds back: its round in µs (0: unmeasured), and per channel, bit 0 bytes and bit 1
+ *  messages. */
+type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
 
 /** Ack result outcome on the wire — same byte value in memory and on the wire.
  *  - `OK`: `text` is the serialized ack value.
@@ -348,13 +348,13 @@ const encode = {
     }
     return frame
   },
-  /** Wire: [header seq=mark], then with a demand [u32 baseRttUs]([u16 ix][u8 axes])*: no rows asks for room. */
+  /** Wire: [header seq=mark], then with a demand [u32 roundUs]([u16 ix][u8 axes])*: no rows asks for room. */
   receiptReq(mark: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
     const rows = demand?.rows ?? []
     const frame = new Uint8Array(HEADER + (demand ? 4 + DEMAND_ROW_BYTES * rows.length : 0))
     writeHeader(frame, TAG.RECEIPT_REQ, 0, mark)
     if (!demand) return frame
-    writeU32(frame, HEADER, demand.baseRttUs)
+    writeU32(frame, HEADER, demand.roundUs)
     let offset = HEADER + 4
     for (const { ix, axes } of rows) {
       writeU16(frame, offset, ix)
@@ -611,7 +611,7 @@ function decode(frame: Uint8Array): DecodedFrame {
       for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
         rows.push({ ix: readU16(payload, offset), axes: payload[offset + 2] as number })
       }
-      return { tag: TAG.RECEIPT_REQ, mark, demand: { baseRttUs: readU32(payload, 0), rows } }
+      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows } }
     }
 
     case TAG.CLOSE:

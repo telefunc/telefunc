@@ -229,9 +229,9 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 // it must wait one round-trip for the receiver's credit refresh. Sizing `W` to the
 // link's BDP is the only way to avoid this stall (no algorithm beats W/RTT). Rather
 // than picking a single fixed `W`, a sender whose credit ran out says so in its next
-// RECEIPT_REQ, with its path's base round trip, and the receiver sizes `W` to what it
-// consumes in three of the sender's rounds: that round trip, plus how long a grant that
-// rides waits for its request (see `ReceiveCredit.grow`). Idle channels stay at the small
+// RECEIPT_REQ, with its path's round, and the receiver sizes `W` to what it consumes in
+// three of the sender's rounds: that round, plus how long a grant that rides waits for its
+// request (see `ReceiveCredit.grow`). Idle channels stay at the small
 // initial cost; fat-pipe channels reach the cap in a few asks.
 //
 // Scope — which frames credit governs:

@@ -662,10 +662,10 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   /** The page's credit for some of the session's channels ran out: they may grow their windows. */
-  private applyDemand(entry: WireEntry, { baseRttUs, rows }: Demand): void {
+  private applyDemand(entry: WireEntry, { roundUs, rows }: Demand): void {
     const channels = entry.holds?.channels
-    const baseRtt = baseRttUs === 0 ? Number.POSITIVE_INFINITY : baseRttUs / 1000
-    for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, baseRtt)
+    const round = roundUs === 0 ? Number.POSITIVE_INFINITY : roundUs / 1000
+    for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, round)
   }
 
   /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */

@@ -326,8 +326,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal */
-  _onDemand(axes: number, baseRtt: number): void {
-    if (!this.stopped) this.receiveCredit.onDemand(axes, baseRtt)
+  _onDemand(axes: number, round: number): void {
+    if (!this.stopped) this.receiveCredit.onDemand(axes, round)
   }
 
   protected onPeerMessage(data: string, bytes: number): void {

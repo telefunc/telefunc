@@ -89,7 +89,7 @@ describe('with no rate measured', () => {
     const path = new PathEstimate()
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     const ask = reqOf(path.takeDueMark(0, 'data'))
-    expect(ask.demand).toEqual({ baseRttUs: 0, rows: [] })
+    expect(ask.demand).toEqual({ roundUs: 0, rows: [] })
     path.handed(1)
     expect(path.takeDueMark(0, 'data')).toBe(null)
     path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, ask.mark, 4), 8)
@@ -102,7 +102,7 @@ describe('with no rate measured', () => {
     const path = new PathEstimate()
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     reqOf(path.takeDueMark(0, 'data'))
-    const demand = reqOf(path.mark(0, { baseRttUs: 0, rows: [{ ix: 1, axes: 1 }] }))
+    const demand = reqOf(path.mark(0, { roundUs: 0, rows: [{ ix: 1, axes: 1 }] }))
     path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, demand.mark, 4), 8)
     expect(path.rate).toBe(WIRE_SEND_AHEAD_MIN_BYTES / 8)
   })
@@ -206,6 +206,29 @@ describe('the rate', () => {
       deliver(2_000)
     }
     expect(path.rate).toBeCloseTo(50, 0)
+  })
+})
+
+describe("a demand's round", () => {
+  /** A path measured by one ask: its receipt arrived 4 ms after it went and came back 4 ms later, so 8 ms is its base
+   *  round trip. Then a mark at 10 ms, which the receiver read at `readMs` and whose receipt came back at `backMs`. */
+  function pathAfter(readMs: number, backMs: number) {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
+    vi.advanceTimersByTime(10)
+    path.handed(100)
+    const mark = reqOf(path.mark(10)).mark
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES + 100, mark, readMs), backMs)
+    return path
+  }
+
+  test('counts how late receipts come back, which a grant waits too', () => {
+    expect(pathAfter(14, 38).roundUs).toBe(28_000)
+  })
+
+  test('leaves out how late the receiver read, which a larger window only lengthens', () => {
+    expect(pathAfter(34, 38).roundUs).toBe(8_000)
   })
 })
 

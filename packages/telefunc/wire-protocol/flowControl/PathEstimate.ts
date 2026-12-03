@@ -103,6 +103,9 @@ class PathEstimate {
   /** In ms, how late the receipts came lately past the base round trip, but for a forward queue: its feedback's service
    *  gap. */
   private gap = 0
+  /** In ms, how late the receipts came lately on their way back, past its least: what a grant waits on its way to this
+   *  side, a page's busy main thread among it. Part of `gap`. */
+  private backGap = 0
   /** Each leg's least, offset by the clocks': the forward leg's excess over it is the queue ahead of this side's data,
    *  the way back's what a receipt waited on its way, a page's POST outbox among it. */
   private forwardLeast = Number.POSITIVE_INFINITY
@@ -138,10 +141,11 @@ class PathEstimate {
     return this.queued >= 2 ? 0.75 * this.capacity : this.capacity
   }
 
-  /** The base round trip in µs for a RECEIPT_REQ's demand, 0 where no rate is measured: a batch uplink's marks time
-   *  its POSTs, not the round its data takes. */
-  get baseRttUs(): number {
-    return this.measured ? Math.min(0xffffffff, Math.max(1, Math.round(this.baseRtt * 1000))) : 0
+  /** The round in µs for a RECEIPT_REQ's demand, 0 where no rate is measured: a batch uplink's marks time its POSTs,
+   *  not the round its data takes. The base round trip and how late receipts came back lately (`backGap`), which a
+   *  grant waits too; how late the receiver read stays out, as a larger window only lengthens it. */
+  get roundUs(): number {
+    return this.measured ? Math.min(0xffffffff, Math.max(1, Math.round((this.baseRtt + this.backGap) * 1000))) : 0
   }
 
   /** `units` that count were handed to the carrier now. */
@@ -181,7 +185,7 @@ class PathEstimate {
     const unmarked = this.sent - this.markedUpTo
     if (unmarked === 0) return null
     if (blocked !== null && (this.marks.at(-1)?.end ?? 0) > this.took) return null
-    if (blocked !== null) return this.mark(now, blocked === 'data' ? { baseRttUs: this.baseRttUs, rows: [] } : null)
+    if (blocked !== null) return this.mark(now, blocked === 'data' ? { roundUs: this.roundUs, rows: [] } : null)
     if (this.marksLossy) return this.mark(now)
     if (unmarked < WIRE_MARK_MIN_BYTES) return null
     if (this.feedbackFloor === 0) {
@@ -261,8 +265,10 @@ class PathEstimate {
     // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
     const queues = excess > slack && spreads
     this.queued = queues ? this.queued + 1 : 0
-    const late = hold + back - this.backLeast + (queues ? 0 : excess)
+    const behind = back - this.backLeast
+    const late = hold + behind + (queues ? 0 : excess)
     this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
+    this.backGap = this.backGap === 0 ? behind : 0.875 * this.backGap + 0.125 * behind
     if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
     // An ask's busy run was read by the time this mark was, the ask itself or one this receipt read past.
     for (const each of this.marks) {
@@ -367,7 +373,7 @@ class PathEstimate {
 }
 
 /** The channels whose credit ran out on a wire, and on which axes: one RECEIPT_REQ says so for all of them as this
- *  task ends, with the path's base round trip, which tells their receivers how fast a window of theirs was read. */
+ *  task ends, with the path's round, which tells their receivers how fast a window of theirs was read. */
 class Demands {
   private readonly path: PathEstimate
   private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
@@ -387,7 +393,7 @@ class Demands {
   private readonly sendAll = (): void => {
     const rows = [...this.axes].map(([ix, axes]) => ({ ix, axes }))
     this.axes.clear()
-    this.send(this.path.mark(performance.now(), { baseRttUs: this.path.baseRttUs, rows }))
+    this.send(this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows }))
   }
 }
 

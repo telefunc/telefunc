@@ -1020,9 +1020,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.onPageHasThrough(lastSeq)
   }
 
-  /** @internal The page's credit for this channel ran out on `axes`, on a path of `baseRtt` ms. */
-  _onDemand(axes: number, baseRtt: number): void {
-    if (this._phase !== 'ended') this.receiveCredit.onDemand(axes, baseRtt)
+  /** @internal The page's credit for this channel ran out on `axes`, in rounds of `round` ms. */
+  _onDemand(axes: number, round: number): void {
+    if (this._phase !== 'ended') this.receiveCredit.onDemand(axes, round)
   }
 
   /** @internal The page attaches, having received this channel's frames through `lastSeq` from `replay`. Returns

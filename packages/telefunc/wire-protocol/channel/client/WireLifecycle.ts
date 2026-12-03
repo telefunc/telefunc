@@ -492,9 +492,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         return
       case TAG.RECEIPT_REQ: {
         if (frame.demand === null) return
-        const { baseRttUs, rows } = frame.demand
-        const baseRtt = baseRttUs === 0 ? Number.POSITIVE_INFINITY : baseRttUs / 1000
-        for (const { ix, axes } of rows) this.openChannel(ix)?._onDemand(axes, baseRtt)
+        const { roundUs, rows } = frame.demand
+        const round = roundUs === 0 ? Number.POSITIVE_INFINITY : roundUs / 1000
+        for (const { ix, axes } of rows) this.openChannel(ix)?._onDemand(axes, round)
         return
       }
       case TAG.ABORT:

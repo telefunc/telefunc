@@ -50,8 +50,8 @@ interface MuxChannel {
   _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void
   /** The server granted this channel's sends up to its limits, and has its frames through `lastSeq`. */
   _onGrant(row: GrantRow): void
-  /** The server's credit for this channel ran out on `axes`, on a path of `baseRtt` ms (`Infinity`: unmeasured). */
-  _onDemand(axes: number, baseRtt: number): void
+  /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
+  _onDemand(axes: number, round: number): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void

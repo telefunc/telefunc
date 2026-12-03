@@ -9,7 +9,7 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 | `WireMux` | `flowControl/WireMux.ts` | What one direction of a wire holds back till its turn: a lane per channel, the lanes taking turns in order, `FIN` last. Its users send the wire's control frames ahead of it. |
 | `PathEstimate` | `flowControl/PathEstimate.ts` | One direction as its sender knows it: bytes handed and said read, the base round trip of its marks, and the capacity measured between two marks of one busy run. It sizes the room (`room()`), the pieces, turns and whole frames its sender hands (`sizes()`), the lossy pace (`takesLossy()`) and when lossy values fall behind (`fallsBehind()`), the page's waiting sends among them, and says when a mark or an ask is due (`takeDueMark()`). |
 | `Ingress` | `flowControl/PathEstimate.ts` | The same direction as its receiver reads it: the bytes read, when its marks arrived, and the grants its channels owe. It sends them in one `RECEIPT`. It runs no estimate of its own. |
-| `Demands` | `flowControl/PathEstimate.ts` | The channels whose credit ran out this task, sent in one `RECEIPT_REQ` with the base round trip. |
+| `Demands` | `flowControl/PathEstimate.ts` | The channels whose credit ran out this task, sent in one `RECEIPT_REQ` with the path's round. |
 | `ReceiveCredit` | `flowControl/ReceiveCredit.ts` | What a channel lets its peer send: cumulative byte and message limits. A window the sender says it ran out of grows to what this side consumes in three of the sender's rounds, while memory allows. |
 | `SendCredit` | `flowControl/SendCredit.ts` | What a channel may send: the limits its peer granted. |
 | `LossyStream` | `channel/LossyStream.ts` | A channel's lossy sends, kept in a mailbox until the path has room; a newer value takes the place of one that fell behind. |
@@ -29,7 +29,7 @@ Every frame starts with the same 7 bytes: `u8 tag`, `u16 ix`, `u32 seq`.
   - bit 0: a timing echo (12 B).
   - bit 1: a rate span between two marks (8 B), only with bit 0.
   - Then any number of 14-byte grant rows, one per channel.
-- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry a demand: the base round trip in µs and a 3-byte row per credit-starved channel. A demand of no rows says the wire's room ran out. Its receipt goes as the receiver's task ends, in one `RECEIPT` with every grant that task owes; a demand's is `urgent-flow-control`.
+- `RECEIPT_REQ` (`0x0c`): a mark, `seq` its id (never 0). It may carry a demand: the round in µs and a 3-byte row per credit-starved channel. A demand of no rows says the wire's room ran out. Its receipt goes as the receiver's task ends, in one `RECEIPT` with every grant that task owes; a demand's is `urgent-flow-control`.
 
 The frontier counts each record as its carrier carries it: a WebSocket frame's bytes, without the `LENGTH` a message puts ahead of it, an SSE event's `8 + ceil(4n / 3)`, an upload record's `4 + n`. A `RECEIPT`, a `RECEIPT_REQ` and a bare `PING` or `PONG` count for nothing, or the feedback would count itself.
 
@@ -73,7 +73,7 @@ These are tuning, and may move with a benchmark:
 - **ask**: a `RECEIPT_REQ` that carries a demand. Its rows name the channels whose credit ran out; no rows means the wire's room ran out.
 - **mark**: a `RECEIPT_REQ` without a demand: "time this point of my bytes". Nobody waits on it.
 - **rides**: goes with the next request or message this side sends, and causes none.
-- **round**: the time a grant or a receipt takes to act on the sender: the base round trip, plus the carrier's feedback gap.
+- **round**: the time a grant or a receipt takes to act on the sender: the base round trip, plus the carrier's feedback gap. A demand's round is the base round trip plus how late receipts came back past their least, without the receiver's own delay, which a larger window only lengthens.
 - **feedback gap**: what the carrier adds to an answer nobody asked for: 0 on a WebSocket and a streaming upload, the batch cadence for a mark, a heartbeat for a grant that rides.
 - **send-ahead**: the bytes a wire may have in flight: 64 KiB, or what the path drains in four rounds.
 - **cold window**: the send-ahead with no rate: 64 KiB plus what the path read since the last busy run began.
