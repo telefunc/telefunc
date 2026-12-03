@@ -11,9 +11,9 @@ import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { PathEstimate, eventBytes } from '../../flowControl/PathEstimate.js'
 import { assert } from '../../../utils/assert.js'
 
-/** The events a pass hands go to the stream in one chunk of at most a slice of their frames, a larger event a slice of
- *  its frame at a time, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins
- *  the next one's. */
+/** The events a pass hands go to the stream in chunks of whole events of at most a slice of their frames' bytes, a
+ *  larger event a slice of its frame at a time, while the frame itself stays with its sender. A multiple of 3, as base64
+ *  of such a slice joins the next one's. */
 const SSE_EVENT_SLICE_BYTES = 48 * 1024
 
 type EventStreamOptions = {

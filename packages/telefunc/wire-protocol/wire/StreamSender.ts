@@ -9,10 +9,10 @@ import { TAG } from './tags.js'
 
 type StreamSenderOptions = {
   path: PathEstimate
-  /** Adds `frame` as one unit to the chunk the pass writes, a PIECE descriptor's `slice` right behind it: whether the
-   *  chunk has room for more. A unit the stream takes in part goes on as it asks, before any other. */
+  /** Adds `frame` as one unit to what the pass writes, a PIECE descriptor's `slice` right behind it: whether the pass
+   *  may write more. A unit the stream takes in part goes on as it asks, before any other. */
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
-  /** Hands the stream the chunk the pass wrote: whether it asks for more. */
+  /** Hands the stream what the pass wrote, as far as it asks: whether it asks for more. */
   flush: () => boolean
   /** The bytes a frame of `bytes` takes on the stream. */
   unitBytes: (bytes: number) => number
@@ -27,7 +27,7 @@ type StreamSenderOptions = {
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
  *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
  *  taking turns a unit at a time; a frame larger than a turn goes in PIECEs. The wire's own frames go as the stream
- *  asks, ahead of the data. What one pass hands goes in one chunk, as a stream asks for one at a time. */
+ *  asks, ahead of the data. What one pass writes, `flush` hands the stream, in chunks of its writer's making. */
 class StreamSender {
   readonly path: PathEstimate
   /** What waits, by the bytes it takes on the stream. */
