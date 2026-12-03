@@ -1144,8 +1144,8 @@ class SseTransport implements UpgradeSource {
   }
 }
 
-/** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it: a
- *  pass's in one chunk, but for a part of `WIRE_GATHER_BYTES` or more, which goes uncopied. */
+/** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it, a
+ *  pass's in one chunk of its own: the request's reader may keep or transfer it, while the replay keeps the frames. */
 function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
   flush: () => boolean
@@ -1160,15 +1160,7 @@ function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
     return bytes < WIRE_GATHER_BYTES
   }
   const flush = () => {
-    let asks = true
-    let from = 0
-    for (let at = 0; at <= parts.length; at++) {
-      const part = parts[at]
-      if (part !== undefined && part.byteLength < WIRE_GATHER_BYTES) continue
-      if (at > from) asks = body.push(concatAll(parts.slice(from, at)))
-      if (part !== undefined) asks = body.push(part)
-      from = at + 1
-    }
+    const asks = body.push(concatAll(parts))
     parts.length = 0
     bytes = 0
     return asks
