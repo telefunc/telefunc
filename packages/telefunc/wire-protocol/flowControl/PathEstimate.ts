@@ -57,7 +57,8 @@ const MARKS_KEPT = 16
 const BUSY_ROUNDS = 3
 /** Spans shorter than this say nothing of a rate: the coarsest clock a browser gives a page. */
 const CLOCK_MS = 1
-/** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue. */
+/** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue where the arrivals
+ *  between two marks fell this much further behind their sends. */
 const QUEUE_SLACK_MS = 5
 /** The gains on a lossy value's round trip of room, and on its pace: past it while the path shows no queue, under it to
  *  drain one. */
@@ -227,7 +228,7 @@ class PathEstimate {
     const spanned = span !== null && prior !== undefined && prior.busy === mark.busy && mark.end > prior.end
     const sentIn = spanned ? mark.at - prior.at : 0
     const arrivedIn = spanned ? span.us / 1000 : 0
-    const spreads = spanned && arrivedIn >= 1.5 * sentIn
+    const spreads = spanned && arrivedIn - sentIn > QUEUE_SLACK_MS
     this.time(mark, timing.arrivedMs, timing.writtenMs, at, spreads)
     if (!spanned) return newly > 0
     const elapsed = Math.max(sentIn, arrivedIn)
@@ -242,7 +243,7 @@ class PathEstimate {
 
   /** A mark sent at `mark.at` arrived at `arrivedMs` and its receipt went at `writtenMs`, both of the peer's clock, and
    *  came back at `at`: `(a − s) − (w − r)` is the round trip without the peer's hold. `spreads`: the arrivals since the
-   *  mark its receipt spans spread out past their sends. */
+   *  mark its receipt spans fell `QUEUE_SLACK_MS` further behind their sends. */
   private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number, spreads: boolean): void {
     const hold = (writtenMs - arrivedMs) >>> 0
     if (hold >= SEQ_SPAN / 2) return

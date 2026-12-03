@@ -195,6 +195,39 @@ describe('the rate', () => {
     expect(path.rate).toBeCloseTo(50, 0)
   })
 
+  /** On a 50 bytes/ms link 25 ms each way, its rate measured: the rate after five 16 KiB frames sent `every` ms apart
+   *  that the receiver reads at `readAt(i)`, ms after the first went. */
+  function rateAfter(every: number, readAt: (i: number) => number) {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 25 })
+    send(64 * 1024)
+    send(64 * 1024)
+    deliver()
+    const start = performance.now() + 100
+    let prior: { mark: number; arrived: number } | null = null
+    const marks = Array.from({ length: 5 }, (_, i) => {
+      path.handed(16 * 1024)
+      return { mark: reqOf(path.mark(start + i * every)).mark, end: path.sent }
+    })
+    for (const [i, { mark, end }] of marks.entries()) {
+      const arrived = start + readAt(i)
+      const span = prior && { mark: prior.mark, us: Math.round((arrived - prior.arrived) * 1000) }
+      const timing = { mark, arrivedMs: Math.floor(arrived), writtenMs: Math.floor(arrived), span }
+      path.receipt({ frontier: end, timing, rows: [] }, arrived + 25)
+      prior = { mark, arrived }
+    }
+    return path.rate
+  }
+
+  test('frames offered a fifth faster than the link carries them stand in a queue, which takes a quarter off', () => {
+    // 327.68 ms on the link each, sent 270 ms apart: each arrives 58 ms further behind its send.
+    expect(rateAfter(270, (i) => 25 + 327.68 * (i + 1))).toBeCloseTo(37.5, 1)
+  })
+
+  test("a receiver that falls behind once and then keeps pace with the sends isn't a queue", () => {
+    // The first frame read as it arrives and the rest 120 ms late, a busy reader's: the forward leg past its slack.
+    expect(rateAfter(400, (i) => 25 + 327.68 + (i === 0 ? 0 : 120) + 400 * i)).toBeCloseTo(50, 1)
+  })
+
   test('a queue on the way back alone leaves the forward rate as it was', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
     send(64 * 1024)
