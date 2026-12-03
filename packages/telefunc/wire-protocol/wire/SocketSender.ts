@@ -97,7 +97,8 @@ class SocketSender implements WireQueue {
     if (mark !== null) this.gather(mark, false)
   }
 
-  /** Puts the frame `frame()` returns at that time, if any, ahead of the next message handed to the socket. */
+  /** Puts the frame `frame()` returns at that time, if any, in the next message handed to the socket, or in a message of
+   *  its own next to a frame of `WIRE_GATHER_BYTES` or more, which goes alone. */
   carry(frame: () => Uint8Array<ArrayBuffer> | null): void {
     this.carried.push(frame)
   }
@@ -237,11 +238,12 @@ class SocketSender implements WireQueue {
   }
 
   /** Adds `frame` to the message of this task's frames: data behind a frame that goes at once starts a new one, as does
-   *  one that would take it past `WIRE_GATHER_BYTES`; a page's message holds one data frame. */
+   *  one that would take it past `WIRE_GATHER_BYTES` or that size alone; a page's message holds one data frame. */
   private gather(frame: Uint8Array<ArrayBuffer>, data: boolean): void {
     const { gatheredKind } = this
     const behind = data && (gatheredKind === 'atOnce' || (gatheredKind === 'data' && !this.gathersData))
-    if (behind || this.gatheredBytes + frame.byteLength > WIRE_GATHER_BYTES) this.flush()
+    const alone = frame.byteLength >= WIRE_GATHER_BYTES
+    if (behind || alone || this.gatheredBytes + frame.byteLength > WIRE_GATHER_BYTES) this.flush()
     this.takeCarried()
     this.gathered.push(frame)
     this.gatheredBytes += frame.byteLength
@@ -289,9 +291,11 @@ class SocketSender implements WireQueue {
     }
   }
 
-  /** Hands the socket what it gathered, in one message. */
+  /** Hands the socket what it gathered, in one message: where that reached `WIRE_GATHER_BYTES`, without the carried
+   *  frames, which follow in a message of their own. */
   flush(): void {
-    this.takeCarried()
+    const full = this.gatheredBytes >= WIRE_GATHER_BYTES
+    if (!full) this.takeCarried()
     const frames = this.gathered
     const [first] = frames
     if (first === undefined || this.closed) return
@@ -310,6 +314,7 @@ class SocketSender implements WireQueue {
     this.gatheredBytes = 0
     this.gatheredKind = 'none'
     this.give(message, message !== first || readTag(first) === TAG.PIECE, counted)
+    if (full) this.flush()
   }
 
   /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room till a receipt says the
