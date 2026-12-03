@@ -218,27 +218,28 @@ class PathEstimate {
     const mark = this.marks.find((each) => each.id === timing.mark)
     if (mark === undefined) return newly > 0
     assertProtocol(mark.end <= this.took, 'RECEIPT of a mark past what it read')
-    this.time(mark, timing.arrivedMs, timing.writtenMs, at)
     const { span } = timing
-    if (span === null) return newly > 0
-    const prior = this.marks.find((each) => each.id === span.mark)
-    if (prior && prior.busy === mark.busy && mark.end > prior.end) {
-      const sentIn = mark.at - prior.at
-      const arrivedIn = span.us / 1000
-      const elapsed = Math.max(sentIn, arrivedIn)
-      const rate = (mark.end - prior.end) / elapsed
-      // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender: only a
-      // train of its may raise the rate.
-      const pathBound = mark.held || this.queued > 0 || arrivedIn >= 1.5 * sentIn
-      const train = mark.end - prior.end >= WIRE_MARK_MIN_BYTES && rate >= this.capacity
-      if (elapsed >= CLOCK_MS && (pathBound || train)) this.sampled(rate, mark.end - prior.end)
-    }
+    const prior = span === null ? undefined : this.marks.find((each) => each.id === span.mark)
+    const spanned = span !== null && prior !== undefined && prior.busy === mark.busy && mark.end > prior.end
+    const sentIn = spanned ? mark.at - prior.at : 0
+    const arrivedIn = spanned ? span.us / 1000 : 0
+    const spreads = spanned && arrivedIn >= 1.5 * sentIn
+    this.time(mark, timing.arrivedMs, timing.writtenMs, at, spreads)
+    if (!spanned) return newly > 0
+    const elapsed = Math.max(sentIn, arrivedIn)
+    const rate = (mark.end - prior.end) / elapsed
+    // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender: only a
+    // train of its may raise the rate.
+    const pathBound = mark.held || this.queued > 0 || spreads
+    const train = mark.end - prior.end >= WIRE_MARK_MIN_BYTES && rate >= this.capacity
+    if (elapsed >= CLOCK_MS && (pathBound || train)) this.sampled(rate, mark.end - prior.end)
     return newly > 0
   }
 
   /** A mark sent at `mark.at` arrived at `arrivedMs` and its receipt went at `writtenMs`, both of the peer's clock, and
-   *  came back at `at`: `(a − s) − (w − r)` is the round trip without the peer's hold. */
-  private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number): void {
+   *  came back at `at`: `(a − s) − (w − r)` is the round trip without the peer's hold. `spreads`: the arrivals since the
+   *  mark its receipt spans spread out past their sends. */
+  private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number, spreads: boolean): void {
     const hold = (writtenMs - arrivedMs) >>> 0
     if (hold >= SEQ_SPAN / 2) return
     // Each leg on both clocks, from the first mark timed: its least is where nothing waited on it.
@@ -255,11 +256,13 @@ class PathEstimate {
     while ((this.rtts[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.rtts.shift()
     while ((this.rtts.at(-1)?.rtt ?? 0) >= rtt) this.rtts.pop()
     this.rtts.push({ rtt, at })
-    const late = hold + back - this.backLeast
-    this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     const excess = forward - this.forwardLeast
     const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
-    this.queued = excess > slack ? this.queued + 1 : 0
+    // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
+    const queues = excess > slack && spreads
+    this.queued = queues ? this.queued + 1 : 0
+    const late = hold + back - this.backLeast + (queues ? 0 : excess)
+    this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
     // An ask's busy run was read by the time this mark was, the ask itself or one this receipt read past.
     for (const each of this.marks) {
