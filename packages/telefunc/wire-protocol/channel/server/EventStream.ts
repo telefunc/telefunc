@@ -4,16 +4,16 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { createPushSink, type PushSink } from '../../../utils/pushReadable.js'
 import { concat, textEncoder } from '../../wire/envelope.js'
 import type { Receipt } from '../../wire/frame.js'
-import { encodeSseEvent } from '../../wire/SseEvents.js'
+import { encodeSseEvent, sseEvent } from '../../wire/SseEvents.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
 import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { PathEstimate, eventBytes } from '../../flowControl/PathEstimate.js'
 import { assert } from '../../../utils/assert.js'
 
-/** An event is encoded and goes to its stream a slice of its frame at a time, so that each encoded piece is at most a
- *  slice's, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins the next
- *  one's. */
+/** The events a pass hands go to the stream in one chunk of at most a slice of their frames, a larger event a slice of
+ *  its frame at a time, while the frame itself stays with its sender. A multiple of 3, as base64 of such a slice joins
+ *  the next one's. */
 const SSE_EVENT_SLICE_BYTES = 48 * 1024
 
 type EventStreamOptions = {
@@ -26,16 +26,16 @@ type EventStreamOptions = {
 
 type BeforeLetGo = { onLetGo: (() => void) | null; timer: ReturnType<typeof setTimeout> | undefined }
 
-/** The event stream to the page, which its `StreamSender` sends to an event at a time. An event goes in chunks, as the
+/** The event stream to the page, which its `StreamSender` sends to a pass at a time. An event goes in chunks, as the
  *  stream asks, and nothing passes it once it started. */
 class EventStream implements BufferedWireQueue {
   readonly stream: PushSink
   readonly path: PathEstimate
   private readonly sender: StreamSender
-  /** The frames whose events go to the stream, the first from `offset` on: an event under way, and a publish's body,
-   *  which follows its head's event before any other. */
+  /** The frames handed whose events the stream hasn't taken, the first from `offset` on, and their bytes left. */
   private readonly events: Uint8Array<ArrayBuffer>[] = []
   private offset = 0
+  private eventsBytes = 0
   /** Runs once the stream took all that waited for it. */
   private onTaken: (() => void) | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
@@ -58,9 +58,12 @@ class EventStream implements BufferedWireQueue {
     this.sender = new StreamSender({
       path: this.path,
       write: (frame, slice) => {
-        this.events.push(slice === undefined ? frame : concat(frame, slice))
-        return this.events.length === 1 && this.pushEvents()
+        const unit = slice === undefined ? frame : concat(frame, slice)
+        this.events.push(unit)
+        this.eventsBytes += unit.byteLength
+        return this.eventsBytes < SSE_EVENT_SLICE_BYTES
       },
+      flush: () => this.pushEvents(),
       unitBytes: eventBytes,
       pingInterval: () => pingInterval,
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
@@ -116,9 +119,7 @@ class EventStream implements BufferedWireQueue {
 
   /** The encoded bytes queued ahead of a frame that goes at once. */
   private get streamBytes(): number {
-    let left = -this.offset
-    for (const frame of this.events) left += frame.byteLength
-    return this.stream.bufferedAmount + encodedBytes(left)
+    return this.stream.bufferedAmount + encodedBytes(this.eventsBytes)
   }
 
   /** Sends `frame` as its stream asks for it. The frame stays shared with the replay, so it's encoded a slice at a
@@ -161,24 +162,34 @@ class EventStream implements BufferedWireQueue {
       this.stream.push(encodeSseEvent(last))
     }
     this.events.length = 0
+    this.eventsBytes = 0
     this.stream.close()
     if (this.beforeLetGo !== null) this.beforeLetGo.timer = unrefTimer(setTimeout(() => this.letGo(), letGoAfter))
   }
 
-  /** Pushes the events' chunks as far as the stream asks, at least one of an event under way: whether it asks for more
-   *  with no event under way. */
+  /** Pushes the events' chunks as far as the stream asks, at least one: whether it asks for more with no event under
+   *  way. */
   private pushEvents(): boolean {
-    for (let frame = this.events[0]; frame !== undefined; frame = this.events[0]) {
-      let asks: boolean
-      do {
+    const { events } = this
+    while (events.length > 0) {
+      let chunk = ''
+      let bytes = 0
+      let taken = 0
+      for (let frame = events[0]; frame !== undefined; frame = events[taken]) {
         const end = Math.min(frame.byteLength, this.offset + SSE_EVENT_SLICE_BYTES)
-        asks = this.stream.push(encodeSseEvent(frame, this.offset, end))
-        this.offset = end
-      } while (asks && this.offset < frame.byteLength)
-      if (this.offset < frame.byteLength) return false
-      this.events.shift()
-      this.offset = 0
-      if (!asks) return false
+        if (bytes + end - this.offset > SSE_EVENT_SLICE_BYTES) break
+        chunk += sseEvent(frame, this.offset, end)
+        bytes += end - this.offset
+        if (end < frame.byteLength) {
+          this.offset = end
+          break
+        }
+        this.offset = 0
+        taken++
+      }
+      events.splice(0, taken)
+      this.eventsBytes -= bytes
+      if (!this.stream.push(textEncoder.encode(chunk))) return false
     }
     return true
   }

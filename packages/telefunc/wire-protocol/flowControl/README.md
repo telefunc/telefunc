@@ -15,7 +15,7 @@ How a wire's bytes are scheduled, measured and paced. For maintainers; users rea
 | `LossyStream` | `channel/LossyStream.ts` | A channel's lossy sends, kept in a mailbox until the path has room; a newer value takes the place of one that fell behind. |
 | `Fragments` | `wire/fragments.ts` | Puts frames sent in `PIECE`s back together: one partial per channel, and one for the wire. |
 | `SocketSender` | `wire/SocketSender.ts` | Sends one WebSocket's frames, each way the same: small frames of one task in one message, larger ones in `PIECE`s, a shared publish body untouched. |
-| `StreamSender` | `wire/StreamSender.ts` | Sends one direction over an HTTP stream that asks for more as it reads: the SSE event stream down, the streaming upload up. It writes a unit only while the stream asks, the wire's own frames first. |
+| `StreamSender` | `wire/StreamSender.ts` | Sends one direction over an HTTP stream that asks for more as it reads: the SSE event stream down, the streaming upload up. It writes only while the stream asks, the wire's own frames first, and what one pass hands in one chunk. |
 
 ## The wire's feedback (`WIRE_VERSION = 7`, 33 tags)
 

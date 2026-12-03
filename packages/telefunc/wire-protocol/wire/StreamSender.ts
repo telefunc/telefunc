@@ -9,9 +9,11 @@ import { TAG } from './tags.js'
 
 type StreamSenderOptions = {
   path: PathEstimate
-  /** Writes `frame` to the stream as one unit, a PIECE descriptor's `slice` right behind it: whether the stream asks for
-   *  more. A unit the stream takes in part goes on as it asks, before any other. */
+  /** Adds `frame` as one unit to the chunk the pass writes, a PIECE descriptor's `slice` right behind it: whether the
+   *  chunk has room for more. A unit the stream takes in part goes on as it asks, before any other. */
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
+  /** Hands the stream the chunk the pass wrote: whether it asks for more. */
+  flush: () => boolean
   /** The bytes a frame of `bytes` takes on the stream. */
   unitBytes: (bytes: number) => number
   /** The wire's ping interval now, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
@@ -25,20 +27,24 @@ type StreamSenderOptions = {
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
  *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
  *  taking turns a unit at a time; a frame larger than a turn goes in PIECEs. The wire's own frames go as the stream
- *  asks, ahead of the data. */
+ *  asks, ahead of the data. What one pass hands goes in one chunk, as a stream asks for one at a time. */
 class StreamSender {
   readonly path: PathEstimate
   /** What waits, by the bytes it takes on the stream. */
   readonly waiting: WireMux
   private readonly write: StreamSenderOptions['write']
+  private readonly flush: () => boolean
   private readonly unitBytes: (bytes: number) => number
   private readonly pingInterval: () => number
   private readonly onTaken: (() => void) | undefined
   private asking: boolean
+  /** The pass wrote units the stream hasn't taken yet. */
+  private written = false
 
-  constructor({ path, write, unitBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
+  constructor({ path, write, flush, unitBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
     this.path = path
     this.write = write
+    this.flush = flush
     this.unitBytes = unitBytes
     this.pingInterval = pingInterval
     this.asking = asking
@@ -50,7 +56,10 @@ class StreamSender {
    *  publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     const lane = this.waiting.routeFrame(frame)
-    if (lane === CONTROL_LANE && this.asking) return this.hand(frame)
+    if (lane === CONTROL_LANE && this.asking) {
+      this.hand(frame)
+      return this.endPass()
+    }
     this.waiting.push(frame, lane)
     if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
   }
@@ -82,7 +91,7 @@ class StreamSender {
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
     waiting.settle(CONTROL_LANE)
-    if (!this.asking) return
+    if (!this.asking) return this.endPass()
     const { turn, whole } = path.sizes(this.pingInterval())
     let blocked = false
     waiting.turns((lane) => {
@@ -105,6 +114,7 @@ class StreamSender {
     })
     const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
+    this.endPass()
     // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
     path.rests(waiting.size > 0)
     if (this.asking && waiting.size === 0) this.onTaken?.()
@@ -117,11 +127,20 @@ class StreamSender {
       this.hand(frame)
     this.waiting.clear()
     this.hand(last)
+    this.endPass()
+  }
+
+  /** The stream takes what the pass wrote. */
+  private endPass(): void {
+    if (!this.written) return
+    this.written = false
+    this.asking = this.flush()
   }
 
   /** Writes `frame`, and a PIECE descriptor's `slice`, counted where the receiver counts it. */
   private hand(frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>): void {
     if (countsFrontier(frame)) this.path.handed(this.unitBytes(frame.byteLength + (slice?.byteLength ?? 0)))
+    this.written = true
     this.asking = this.write(frame, slice)
   }
 }

@@ -14,10 +14,12 @@ import {
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
   UPGRADE_DRAIN_TIMEOUT_MS,
+  WIRE_GATHER_BYTES,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
 import {
   U32_SIZE,
+  concatAll,
   encodeU32,
   encodeLengthPrefixedBlob,
   encodeSseRequest,
@@ -449,7 +451,7 @@ class SseTransport implements UpgradeSource {
       ended: answerOf(fetch),
       sender: new StreamSender({
         path: this.link.path,
-        write: (frame, slice) => writeRecord(body, frame, slice),
+        ...recordWriter(body),
         unitBytes: recordBytes,
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
         asking,
@@ -1142,17 +1144,36 @@ class SseTransport implements UpgradeSource {
   }
 }
 
-/** Writes `frame` to an upload as one record, its length ahead of it and a PIECE descriptor's `slice` behind it
- *  uncopied: whether the upload asks for more once all of it is in. */
-function writeRecord(
-  body: PushReadableStream<Uint8Array<ArrayBuffer>>,
-  frame: Uint8Array<ArrayBuffer>,
-  slice?: Uint8Array<ArrayBuffer>,
-): boolean {
-  body.push(encodeU32(frame.byteLength + (slice?.byteLength ?? 0)))
-  if (slice === undefined) return body.push(frame)
-  body.push(frame)
-  return body.push(slice)
+/** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it: a
+ *  pass's in one chunk, but for a part of `WIRE_GATHER_BYTES` or more, which goes uncopied. */
+function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
+  write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
+  flush: () => boolean
+} {
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let bytes = 0
+  const write = (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => {
+    const record = frame.byteLength + (slice?.byteLength ?? 0)
+    parts.push(encodeU32(record), frame)
+    if (slice !== undefined) parts.push(slice)
+    bytes += recordBytes(record)
+    return bytes < WIRE_GATHER_BYTES
+  }
+  const flush = () => {
+    let asks = true
+    let from = 0
+    for (let at = 0; at <= parts.length; at++) {
+      const part = parts[at]
+      if (part !== undefined && part.byteLength < WIRE_GATHER_BYTES) continue
+      if (at > from) asks = body.push(concatAll(parts.slice(from, at)))
+      if (part !== undefined) asks = body.push(part)
+      from = at + 1
+    }
+    parts.length = 0
+    bytes = 0
+    return asks
+  }
+  return { write, flush }
 }
 
 function bytesOf(entries: readonly OutboxEntry[]): number {
