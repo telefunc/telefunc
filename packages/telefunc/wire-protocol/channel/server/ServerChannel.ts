@@ -74,6 +74,7 @@ import {
   type GrantRow,
 } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, countsCredit, isChannelCtrlTag, type WireErrorCode } from '../../wire/tags.js'
+import { HEADER } from '../../wire/header.js'
 import { isChannelId } from '../../wire/payloads.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
@@ -86,9 +87,10 @@ import type {
 } from '../../wire/frame.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 
-/** Throws where a message of `bytes`, in a frame that adds at most `overhead`, makes a frame larger than a page reads:
- *  the page ends the wire it arrives on, and the replay would send it again on the next. */
-function assertFitsPage(bytes: number, overhead = MESSAGE_FRAME_OVERHEAD_MAX_BYTES): void {
+/** Throws where a message of `bytes`, in a frame that adds at most `overhead`, a channel message's header by default,
+ *  makes a frame larger than a page reads: the page ends the wire it arrives on, and the replay would send it again on
+ *  the next. */
+function assertFitsPage(bytes: number, overhead = HEADER): void {
   const frameBytes = bytes + overhead
   assertUsage(
     frameBytes <= WIRE_MAX_RAW_FRAME_BYTES,
@@ -97,7 +99,7 @@ function assertFitsPage(bytes: number, overhead = MESSAGE_FRAME_OVERHEAD_MAX_BYT
 }
 
 /** Whether `text` makes a frame larger than a page reads; text that fits at 3 UTF-8 bytes a UTF-16 unit isn't measured. */
-function passesPage(text: string, overhead = MESSAGE_FRAME_OVERHEAD_MAX_BYTES): boolean {
+function passesPage(text: string, overhead = HEADER): boolean {
   if (text.length * 3 + overhead <= WIRE_MAX_RAW_FRAME_BYTES) return false
   return utf8ByteLength(text) + overhead > WIRE_MAX_RAW_FRAME_BYTES
 }
@@ -1181,7 +1183,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected sendAckRes(ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
     if (this._phase === 'ended') return
     // The page ends any wire a larger frame arrives on, so its awaiting send gets an error answer instead.
-    if (passesPage(result)) {
+    if (passesPage(result, MESSAGE_FRAME_OVERHEAD_MAX_BYTES)) {
       result = `Channel ack answer too large: ${utf8ByteLength(result) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES} bytes encoded, a page accepts ${WIRE_MAX_RAW_FRAME_BYTES} at most`
       status = ACK_STATUS.ERROR
     }

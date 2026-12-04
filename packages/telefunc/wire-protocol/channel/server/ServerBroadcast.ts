@@ -34,7 +34,13 @@ import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { ACK_STATUS, PUBLISH_FRAME_OVERHEAD_MAX_BYTES, encode, type AckResultStatus } from '../../wire/frame.js'
+import {
+  ACK_STATUS,
+  PUBLISH_BINARY_FRAME_OVERHEAD_BYTES,
+  PUBLISH_FRAME_OVERHEAD_MAX_BYTES,
+  encode,
+  type AckResultStatus,
+} from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
@@ -799,7 +805,7 @@ function bodyOf<T>(
 
 /** Throws where a publish makes a frame larger than a page reads, before an adapter or a subscriber takes it. */
 function assertPublishFitsPage(data: string | Uint8Array): void {
-  if (typeof data !== 'string') return assertFitsPage(data.byteLength, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
+  if (typeof data !== 'string') return assertFitsPage(data.byteLength, PUBLISH_BINARY_FRAME_OVERHEAD_BYTES)
   if (passesPage(data, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)) {
     assertFitsPage(utf8ByteLength(data), PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
   }

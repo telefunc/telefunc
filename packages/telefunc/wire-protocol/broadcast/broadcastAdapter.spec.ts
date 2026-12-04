@@ -311,8 +311,9 @@ describe('a publish larger than a page reads', () => {
     receiver.subscribeBinary((data) => received.push(data.byteLength))
     receiver.subscribe(() => received.push(-1))
 
-    // A publish's frame adds at most 59 bytes: 7 of header and 52 of info. Text gains its 2 JSON quotes.
-    const tooLarge = new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 58)
+    // A binary publish's frame adds 23 bytes: 7 of header and 16 of info. A text one's adds at most 59: 7 of header and
+    // 52 of info, and text gains its 2 JSON quotes.
+    const tooLarge = new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 22)
     const tooLong = 'x'.repeat(WIRE_MAX_RAW_FRAME_BYTES - 60)
     const message = `Channel message too large: ${WIRE_MAX_RAW_FRAME_BYTES + 1} bytes encoded`
     expect(() => sender.publishBinary(tooLarge)).toThrow(message)
@@ -321,8 +322,9 @@ describe('a publish larger than a page reads', () => {
     expect(() => Broadcast.publish(key, tooLong)).toThrow(message)
     expect(received).toEqual([])
 
-    sender.publishBinary(new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 59))
-    expect(received).toEqual([WIRE_MAX_RAW_FRAME_BYTES - 59])
+    sender.publishBinary(new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 23))
+    Broadcast.publishBinary(key, new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 23))
+    expect(received).toEqual([WIRE_MAX_RAW_FRAME_BYTES - 23, WIRE_MAX_RAW_FRAME_BYTES - 23])
   })
 })
 
