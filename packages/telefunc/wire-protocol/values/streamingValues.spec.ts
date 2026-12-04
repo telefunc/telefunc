@@ -17,6 +17,9 @@ import { createRequestContext } from '../../node/server/context/requestContext.j
 import { getServerConfig } from '../../node/server/serverConfig.js'
 import { parseResponse } from './client/response/parse.js'
 import { getGcRegistry } from '../../utils/GcRegistry.js'
+import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
+import { withContext } from '../../client/withContext.js'
+import { Abort } from '../../shared/Abort.js'
 
 const hasGc = typeof (globalThis as { gc?: () => void }).gc === 'function'
 
@@ -157,7 +160,7 @@ describe('a stream argument on a connection', () => {
         args,
       )
     const openChannel = () => new ClientChannel({ channelId: crypto.randomUUID(), connection })
-    return { call, openChannel }
+    return { call, openChannel, connectionKey }
   }
 
   /** A stream whose first chunk is `[byte]`, counting the cancels its source gets. */
@@ -262,6 +265,30 @@ describe('a stream argument on a connection', () => {
     expect(new Set(aborts.mock.contexts).size).toBe(2)
     await vi.waitFor(() => expect(source.cancels).toBe(1))
     expect(source.stream.locked).toBe(false)
+  })
+
+  test('of a call aborted before it is made is left unread, with no channel opened', async () => {
+    const { openChannel, connectionKey } = connectionOf(MAX_CHANNELS_PER_CONNECTION - 1)
+    // A page, whose fetch fails as a browser's does once its signal aborted.
+    vi.stubGlobal('window', {
+      scrollY: 0,
+      location: new URL('http://test.local/'),
+      fetch: (_url: string, init: RequestInit) => Promise.reject(init.signal?.reason),
+    })
+    const source = sourceOf(42)
+    const upload = withContext(
+      (stream: ReadableStream<Uint8Array>) =>
+        remoteTelefunctionCall('/pages/spec/upload.telefunc.ts', 'upload', [stream]),
+      {
+        signal: AbortSignal.abort(),
+        telefuncUrl: 'http://test.local/_telefunc',
+        channel: { transports: ['sse'], connectionKey },
+      },
+    )
+    await expect(upload(source.stream)).rejects.toBeInstanceOf(Abort)
+    expect(source.stream.locked).toBe(false)
+    expect(source.cancels).toBe(0)
+    expect(() => openChannel()).not.toThrow()
   })
 
   test('given twice fails before reading it', async () => {
