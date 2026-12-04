@@ -169,7 +169,30 @@ export default {
 
 > On Cloudflare `new Telefunc` also takes `bindingName`, `kvBindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
 
-In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object and KV bindings. See the <Link href="/stream/cloudflare#setup">Cloudflare setup</Link>.
+Add to your `wrangler.jsonc`:
+
+{/* spellcheck-ignore:on */}
+
+```jsonc
+{
+  "compatibility_date": "2026-11-17",
+  // Required for server-side Broadcast.subscribe()
+  "compatibility_flags": ["nodejs_als"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
+    ]
+  },
+  "kv_namespaces": [
+    { "binding": "TelefuncKV", "id": "your-kv-namespace-id" }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_classes": ["TelefuncDurableObject"] }
+  ]
+}
+```
+
+{/* spellcheck-ignore:off */}
 
 > See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
 
@@ -185,7 +208,7 @@ In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add t
 | Method | Runtime | Description |
 |---|---|---|
 | `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime — see <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server. With `{ req, res }`, the adapter finds the server on `req.socket`. With `{ request }`, call `installWebSocket(server)`. You can call it more than once.|
+| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
 

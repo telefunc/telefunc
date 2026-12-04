@@ -181,7 +181,7 @@ On the server, `send()` sends `ServerMessage`. On the client, `send()` sends `Cl
 const channel = new Channel<ClientToServer, ServerToClient>({ ack: true })
 
 // Every send() returns a Promise with the listener's return value
-const ack = await channel.send({ type: 'status', text: 'OK' })
+const ack = await channel.send({ type: 'system', text: 'OK' })
 ```
 
 #### Per-send
@@ -373,7 +373,7 @@ broadcast.subscribe((n) => showToast(n))
 | Method | Description |
 |---|---|
 | `publish(data)` | Publish to every subscriber of the key. Returns a receipt. |
-| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect. |
+| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function. |
 | `publishBinary(data)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
 | `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function. |
 | `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
@@ -386,7 +386,7 @@ broadcast.subscribe((n) => showToast(n))
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen` / `onClose` / `close` / `abort` since there's no instance to manage.
 
-> Where only the newest message matters, such as a price, use `new BroadcastChannel({ key, lossy: true })`: its client then skips to the newest message when it falls behind. A `publish()` on that client also takes the place of its earlier publishes still waiting to be sent, which then resolve with its receipt.
+> Where only the newest message matters (such as a live price), use `new BroadcastChannel({ key, lossy: true })`: slow clients skip to the newest message, and a client's newer `publish()` replaces earlier unsent ones.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -425,9 +425,9 @@ Channels and broadcasts signal failure through these errors:
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | Connection lost beyond `reconnectTimeout`, or a reconnect needs a message the client's replay buffer discarded | Closed | Auto-closed — recreate if needed |
+| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed more messages than the replay buffer holds | Closed | Auto-closed — recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelOverflowError` | A `send()` was refused — the server already holds too much for that client | **Open** | Only the refused `send()` rejects; `await` your sends to apply backpressure |
+| `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
 
 > A graceful `close()` isn't an error (`onClose(err)` receives `null`).
@@ -439,15 +439,13 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts, as long as the client is back within `reconnectTimeout` and still has any unconfirmed messages the server needs in its replay buffer:
+If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts within `reconnectTimeout`:
 
-- Accepted messages (without `lossy: true`) sent while offline are buffered and delivered in order on reconnect.
-- Retained messages (without `lossy: true`) lost in the disconnect are resent after reconnect.
+- Messages sent while offline are buffered and delivered in order on reconnect (within the <Link href="/channel-config">memory budget</Link>; `lossy: true` sends may be skipped).
+- Messages lost in the disconnect are resent after reconnect while the replay buffer still holds them.
 - `onOpen()` fires only on initial open, `onClose()` only on permanent close.
 
 > Reconnection is automatic — you don't need to handle it in your application code.
-
-> The server keeps accepted messages within its <Link href="/channel-config">memory budget</Link>.
 
 
 ## See also

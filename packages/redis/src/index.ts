@@ -34,8 +34,7 @@ const DEFAULT_PREFIX = 'tf:'
 const HEADER_BYTES = 16
 const U32_RANGE = 0x1_0000_0000
 
-/** KEYS[1]=seq counter, ARGV[1]=broadcast channel, ARGV[2]=payload bytes; returns [seq,ts]. A channel is no key, so
- *  neither a Cluster slot nor ioredis' `keyPrefix` applies to it, as to the SUBSCRIBE listening on it. */
+/** KEYS[1]=seq counter, ARGV[1]=broadcast channel (not a key, so keyPrefix/Cluster slots don't apply), ARGV[2]=payload bytes; returns [seq,ts]. */
 const PUBLISH_LUA = `
 local seq = redis.call('INCR', KEYS[1])
 local t = redis.call('TIME')
@@ -60,8 +59,7 @@ class RedisTransport implements BroadcastTransport {
   /** Each listener's SUBSCRIBE until Redis acknowledges it, in the order they were sent. */
   private readonly subscribing = new Map<string, { ack: Promise<unknown>; order: number }>()
   private subscribesSent = 0
-  /** A failed SUBSCRIBE fails the publishes to its channel while its listener remains registered: this server's own
-   *  listener of that channel gets none of them. */
+  /** Failed SUBSCRIBE errors per channel; rejects publishes on that channel while the listener stays registered. */
   private readonly failedSubscribes = new Map<string, unknown>()
   /** Publishes waiting for the SUBSCRIBEs sent before them, oldest first. */
   private readonly waiters: { channel: string; upTo: number; resolve: () => void; reject: (err: unknown) => void }[] =
@@ -112,8 +110,7 @@ class RedisTransport implements BroadcastTransport {
     return { unsubscribe, opened }
   }
 
-  /** Sends the SUBSCRIBE, and returns its acknowledgement, which rejects with its failure; a failure nobody reads raises
-   *  no unhandled rejection. */
+  /** Sends SUBSCRIBE and returns its acknowledgement promise (errors are caught internally to avoid unhandled rejections). */
   private subscribe(channel: string): Promise<void> {
     const ack = this.subscriber.subscribe(channel)
     this.subscribing.set(channel, { ack, order: ++this.subscribesSent })
@@ -136,7 +133,7 @@ class RedisTransport implements BroadcastTransport {
     this.subscribing.delete(channel)
     if (failure) {
       this.failedSubscribes.set(channel, failure.err)
-      // The publishes to its channel sent after it waited for it: they fail with it, and the rest go on in order.
+      // Reject publishes on this channel that were queued after the failed SUBSCRIBE.
       let kept = 0
       for (const waiter of this.waiters) {
         if (waiter.channel === channel && waiter.upTo >= subscription.order) waiter.reject(failure.err)
@@ -160,7 +157,7 @@ class RedisTransport implements BroadcastTransport {
     while (this.waiters.length > 0 && this.waiters[0]!.upTo < oldest) this.waiters.shift()!.resolve()
   }
 
-  // The subscriber is a connection of the client's own: its errors go to the client's 'error' listeners.
+  // Forward subscriber connection errors to the client's 'error' listeners.
   private readonly onSubscriberError = (err: unknown): void => {
     if (this.publisher.listenerCount('error') > 0) this.publisher.emit('error', err)
     else console.error('[@telefunc/redis] Redis subscriber connection error:', err)
@@ -216,7 +213,7 @@ class RedisTransport implements BroadcastTransport {
 
   // ── Key naming (private) ──────────────────────────────────────────────
   //
-  // Names stay as deployed: a key's seq goes on from its counter, and running instances share its channels.
+  // Keep the `{<key>}` format so seq counters and pub/sub channels stay compatible with running instances.
 
   private seqKey(key: string): string {
     return `${this.prefix}seq:{${key}}`

@@ -89,7 +89,7 @@ All channels share a single multiplexed connection per server URL, so opening ma
 
 ### WebSocket
 
-The server opens a WebSocket for pages of its own origin. A page of another origin can still connect over SSE when its transport list includes `'sse'`. To enable WebSocket for pages on another origin, list the frontend's origin:
+By default, the server accepts WebSocket connections only from same-origin pages (cross-origin pages with HTTP CORS configured still work over SSE). To allow WebSocket connections from another origin, list it in `config.channel.allowedOrigins`:
 
 ```ts
 // server.ts
@@ -97,11 +97,11 @@ The server opens a WebSocket for pages of its own origin. A page of another orig
 
 import { config } from 'telefunc'
 
-// The pages are served from app.example.com, the telefunctions from api.example.com
+// Pages are served from app.example.com, telefunctions from api.example.com
 config.channel.allowedOrigins = ['https://app.example.com']
 ```
 
-> A leading `*.` stands for any one subdomain, as in `'https://*.example.com'`.
+> A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
 
 
 
