@@ -4,6 +4,7 @@ import { page, test, expect, getServerUrl } from '@brillout/test-e2e'
 import { navigate } from '../../e2e-utils'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 import type { NumberedRun } from './wire-messages'
+import type { LaneView } from '../../lane'
 
 declare global {
   interface Window {
@@ -45,7 +46,8 @@ const KiB = 1024
 // Each on a page of its own, over HTTP/1.1, where a page can't stream its upload. `posts`: the POSTs it took, its
 // close's two and a heartbeat a second (`pingInterval` in +server.ts) among them, and one for a heartbeat that falls
 // apart from the others.
-const runs: { what: string; run: NumberedRun; idle: number; posts: number }[] = [
+// `postsOnCloudflare`: there `maxMemory`, 64 MiB, holds less of a large download, and the page grants room more often.
+const runs: { what: string; run: NumberedRun; idle: number; posts: number; postsOnCloudflare?: number }[] = [
   {
     what: '100 small messages the page sends 5 ms apart',
     run: { from: 'page', count: 100, bytes: 16, every: 5 },
@@ -63,6 +65,8 @@ const runs: { what: string; run: NumberedRun; idle: number; posts: number }[] = 
     run: { from: 'server', count: 1024, bytes: 64 * KiB, every: 0 },
     idle: 0,
     posts: 7,
+    // 8 and 9 on local workerd; 6 with a `maxMemory` of 1 GiB.
+    postsOnCloudflare: 10,
   },
   // A slow runner's yields (`FC_PAGE_YIELD_BYTES`) split the upload across a POST more.
   { what: '16 MiB the page sends', run: { from: 'page', count: 256, bytes: 64 * KiB, every: 0 }, idle: 0, posts: 10 },
@@ -75,8 +79,10 @@ const runs: { what: string; run: NumberedRun; idle: number; posts: number }[] = 
   { what: 'nothing for 3 s', run: { from: 'server', count: 0, bytes: 0, every: 0 }, idle: 3_000, posts: 6 },
 ]
 
-function testPostCount() {
-  for (const { what, run, idle, posts } of runs) {
+function testPostCount(lane: LaneView) {
+  for (const entry of runs) {
+    const { what, run, idle } = entry
+    const posts = (lane.runtime === 'cloudflare' ? entry.postsOnCloudflare : undefined) ?? entry.posts
     test(`channel: a channel over SSE batch POSTs that carries ${what}, then closes, gets all of it in order, in at most ${posts} POSTs`, async () => {
       const browser = page.context().browser()
       if (browser === null) throw new Error('no browser')
