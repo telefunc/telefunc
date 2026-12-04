@@ -2,9 +2,11 @@
 
 import { expect, test } from 'vitest'
 import { WIRE_GATHER_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
-import { encode } from './frame.js'
+import { decode, encode, isOneFrame, messageFrames } from './frame.js'
+import { Fragments } from './fragments.js'
 import { HEADER } from './header.js'
 import { SocketSender } from './SocketSender.js'
+import { TAG } from './tags.js'
 
 test('a frame of the gather size goes alone, the receipts carried before and after it in messages of their own', async () => {
   const messages: Uint8Array<ArrayBuffer>[] = []
@@ -40,4 +42,33 @@ test('a frame the room cuts into pieces keeps the copies they leave within the c
   sender.send(encode.binary(1, new Uint8Array(5_000 - HEADER), 1))
   // A piece of 1500 bytes: its 11-byte descriptor and 1489 bytes of the frame.
   expect(copied).toEqual([1_500])
+})
+
+test('a frame under way in pieces waits while the socket has no copy room, and finishes once it has', () => {
+  const messages: Uint8Array<ArrayBuffer>[] = []
+  const copied: number[] = []
+  let copyRoom = 1_500
+  const sender = new SocketSender({
+    socket: { send: (message) => messages.push(message) },
+    owner: { onRoom: () => {}, copyRoom: () => copyRoom, copied: (bytes) => copied.push(bytes) },
+    pingInterval: 5_000,
+    gathersData: true,
+  })
+  sender.path.handed(WIRE_SEND_AHEAD_MIN_BYTES - 2_000)
+  const frame = encode.binary(1, new Uint8Array(48_000 - HEADER).fill(7), 1)
+  sender.send(frame)
+  expect(copied).toEqual([1_500])
+  // The peer read all that went: the path has room for the rest, the socket none for its copies.
+  copyRoom = 0
+  sender.receipt({ frontier: sender.path.flight, timing: null, rows: [] }, performance.now())
+  expect(copied).toEqual([1_500])
+  copyRoom = 1024 * 1024
+  sender.receipt({ frontier: sender.path.flight, timing: null, rows: [] }, performance.now())
+  const fragments = new Fragments()
+  const assembled = messages
+    .flatMap((message) => (isOneFrame(message) ? [message] : [...messageFrames(message)]))
+    .map((raw) => decode(raw))
+    .flatMap((piece) => (piece.tag === TAG.PIECE ? [fragments.add(piece, piece.piece)] : []))
+  expect(assembled.at(-1)?.frame).toEqual(frame)
+  expect(copied.reduce((sum, bytes) => sum + bytes, 0)).toBe(frame.byteLength + 11 * copied.length)
 })

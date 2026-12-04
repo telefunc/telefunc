@@ -174,8 +174,10 @@ class SocketSender implements WireQueue {
   private serve(lane: number, { turn, whole }: Sizes, onCopyCap: () => void): Turn {
     let handed = 0
     for (;;) {
-      // A unit goes in pieces where it passes the largest whole frame, the room, or the turn while another lane waits.
-      const cutAbove = Math.min(whole, this.mux.size > 1 ? turn - handed : Number.POSITIVE_INFINITY)
+      // A unit goes in pieces once a piece of it went, or where it passes the largest whole frame, the room, or the turn
+      // while another lane waits.
+      const cutAbove =
+        this.mux.underWay(lane) > 0 ? 0 : Math.min(whole, this.mux.size > 1 ? turn - handed : Number.POSITIVE_INFINITY)
       const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, cutAbove, handed, onCopyCap) - handed
       const handing = this.mux.take(lane, room, { turn: turn - handed, whole, pieces: handed === 0 })
       if (handing === null) return handed > 0 ? 'went' : 'passed'
