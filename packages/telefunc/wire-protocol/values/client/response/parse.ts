@@ -123,8 +123,9 @@ async function reviveResponse(
       const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
 
       if (value instanceof PendingValue) {
-        // Suppress unhandled-rejection noise if `parse()` throws before the pending values are awaited.
-        value.promise.catch(() => {})
+        // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
+        //  `parse()` throws before the pending values are awaited.)
+        value.promise.then(forgetAbort, forgetAbort)
         pendingValues.push(value)
         return value
       }
