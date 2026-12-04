@@ -9,7 +9,7 @@ interface LossyPath {
   /** Whether a value of `bytes` committed now goes on the wire at once: the path takes it, and none of the channel's
    *  waits. */
   takes(bytes: number): boolean
-  /** Whether values of `bytes` waiting since `oldestAt` fall behind the path (`PathEstimate.fallsBehind`). */
+  /** Whether values of `bytes`, some waiting since `oldestAt`, fall behind the path (`PathEstimate.fallsBehind`). */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean
   /** Asks for `wake` once the path may take more: the wire calls it once however often it was asked, and a closed wire
    *  never does. */
@@ -35,14 +35,17 @@ interface LossyHost<U> {
 }
 
 /** A channel's lossy sends, kept in a mailbox until the path has room for them. A page that keeps up gets every value
- *  in order, a healthy burst too. One whose path keeps values waiting past a round trip and its slack, or that granted
- *  no more credit, skips: the mailbox keeps only the newest value, which goes once the path takes it. A value is
- *  committed only as it goes, so until then a newer one can take its place; once its first bytes went, it goes whole. */
+ *  in order, a healthy burst too: it empties the mailbox. One whose mailbox stays full past a round trip and its slack,
+ *  however fast values go out of it, or that granted no more credit, skips: the mailbox keeps only the newest value,
+ *  which goes once the path takes it. A value is committed only as it goes, so until then a newer one can take its
+ *  place; once its first bytes went, it goes whole. */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
-  /** Its values, oldest first, when each was sent, and the bytes each holds. */
-  private readonly mailbox = new Fifo<{ unit: U; at: number; bytes: number }>()
+  /** Its values, oldest first, and the bytes each holds. */
+  private readonly mailbox = new Fifo<{ unit: U; bytes: number }>()
   private mailboxBytes = 0
+  /** Since when the mailbox has held a value without emptying; null while it is empty. */
+  private busySince: number | null = null
 
   constructor(host: LossyHost<U>) {
     this.host = host
@@ -59,12 +62,11 @@ class LossyStream<U> {
   }
 
   /** Whether a send made now takes the place of those waiting: its page is away, granted no more credit, or those
-   *  waiting fall behind its path. */
+   *  waiting fall behind its path, a backlog standing since the mailbox last emptied among them. */
   replaces(now = performance.now()): boolean {
     const path = this.host.path()
     if (path === null || this.host.outOfCredit()) return true
-    const oldest = this.mailbox.peek()
-    return oldest !== undefined && path.fallsBehind(this.waitingBytes, oldest.at, now)
+    return this.busySince !== null && path.fallsBehind(this.waitingBytes, this.busySince, now)
   }
 
   /** With no wire, which only a subscriber's publishes meet, `unit` goes as the replay's newest. */
@@ -74,8 +76,9 @@ class LossyStream<U> {
     if (this.host.path() === null) return this.host.hand(unit)
     this.host.hold(unit)
     const bytes = this.host.bytes(unit)
-    this.mailbox.push({ unit, at: now, bytes })
+    this.mailbox.push({ unit, bytes })
     this.mailboxBytes += bytes
+    this.busySince ??= now
     this.mayGo()
   }
 
@@ -118,6 +121,7 @@ class LossyStream<U> {
     const value = this.mailbox.shift()
     if (value === undefined) return undefined
     this.mailboxBytes -= value.bytes
+    if (this.mailbox.length === 0) this.busySince = null
     return value.unit
   }
 }
