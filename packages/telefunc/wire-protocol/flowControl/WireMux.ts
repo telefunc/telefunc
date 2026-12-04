@@ -7,7 +7,7 @@ import type { Receipt } from '../wire/frame.js'
 import type { PathEstimate } from './PathEstimate.js'
 import { readU16 } from '../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag } from '../wire/tags.js'
-import { sliceBytes } from '../wire/fragments.js'
+import { PIECE_HEADER_BYTES, sliceBytes } from '../wire/fragments.js'
 
 /** The lanes of what isn't a channel's: the wire's control frames, and the frame that ends a wire's data, which goes
  *  once nothing else waits. */
@@ -127,7 +127,8 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
       if (body !== undefined) this.shift(lane)
       return { whole: true, head, body }
     }
-    const n = pieces ? sliceBytes(unit.byteLength - cut, this.bytesIn(fits)) : 0
+    // A piece carries its descriptor ahead of the slice, in the same room.
+    const n = pieces ? sliceBytes(unit.byteLength - cut, this.bytesIn(fits) - PIECE_HEADER_BYTES) : 0
     if (n === 0) return null
     if (cut + n < unit.byteLength) this.cuts.set(lane, cut + n)
     else {

@@ -38,6 +38,6 @@ test('a frame the room cuts into pieces keeps the copies they leave within the c
   // 2 kB of the cold window left, for a 5 kB frame, far smaller than one that goes whole.
   sender.path.handed(WIRE_SEND_AHEAD_MIN_BYTES - 2_000)
   sender.send(encode.binary(1, new Uint8Array(5_000 - HEADER), 1))
-  // A piece of 1500 bytes behind its 11-byte header.
-  expect(copied).toEqual([1_511])
+  // A piece of 1500 bytes: its 11-byte descriptor and 1489 bytes of the frame.
+  expect(copied).toEqual([1_500])
 })
