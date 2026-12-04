@@ -5,6 +5,7 @@ import { ClientChannel, type ConnectionOptions } from '../../../channel/client/C
 import type { StreamingProducer } from '../../types.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 import { pumpToChannel } from '../../sendChunks.js'
+import { channelLifetime } from './channelLifetime.js'
 
 /** What a failed source tells the server: its stream errors rather than ends as complete, and no detail of the page's
  *  error crosses. */
@@ -24,19 +25,6 @@ function pumpClientProducerToChannel(createProducer: () => StreamingProducer, co
         errorPayload: () => NO_DETAIL,
         reconnectWindow: () => channel._connection.reconnectWindow(),
       })
-    },
-  }
-}
-
-// Out of the producer's scope: the GC registry holds `close()`, which would otherwise keep the app's stream alive.
-function channelLifetime(channel: ClientChannel) {
-  return {
-    metadata: { channelId: channel.id },
-    async close() {
-      await channel.close()
-    },
-    abort() {
-      channel.abort()
     },
   }
 }
