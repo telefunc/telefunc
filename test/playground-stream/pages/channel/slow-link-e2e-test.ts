@@ -102,7 +102,7 @@ function testSlowLink(lane: LaneView) {
 
   // Up to three bodies of 4 MiB still wait when the server closes: about 12.6 s, 16.8 s on SSE; three of 1 MiB when it
   // aborts.
-  test("channel: on a 1 MB/s link, publishes falling behind don't hold up another channel's answer, the answer to the page's own publish costs it none of them, a graceful close delivers them all, and so does an abort", async () => {
+  test(`channel: on a 1 MB/s link, publishes falling behind don't hold up another channel's answer, the answer to the page's own publish costs it none of them, a graceful close delivers them all, and so does an abort${lane.runtime === 'cloudflare' ? ", of those back from the key's Durable Object before it" : ''}`, async () => {
     await withPacedLink(
       { downBytesPerSecond: 1_000_000, upBytesPerSecond: 1_000_000, queueBytes: 64 * 1024 },
       async () => {
@@ -116,10 +116,11 @@ function testSlowLink(lane: LaneView) {
         const upToMs = lane.transports.includes('sse') ? 14_000 : 4000
         expect(behind.pingMs).lessThan(upToMs)
         expect(behind.publishesAhead).toBe(1)
-        // The abort comes behind the three publishes made before it, as the close does. Not on Cloudflare: a publish
-        // goes to the key's Durable Object and back, and the abort, in the same turn, ends the channel first.
+        // The abort comes behind the three publishes made before it, as the close does. On Cloudflare, a publish goes to
+        // the key's Durable Object and back, and the abort, in the same turn, can end the channel before it is back.
         expect(behind).deep.include({ closed: 'clean', received: 5, closeErr: 'none', abortErr: 'Abort' })
-        if (lane.runtime !== 'cloudflare') expect(behind.abortReceived).toBe(3)
+        if (lane.runtime === 'cloudflare') expect(behind.abortReceived).within(0, 3)
+        else expect(behind.abortReceived).toBe(3)
       },
     )
   })
