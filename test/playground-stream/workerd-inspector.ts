@@ -1,8 +1,8 @@
 // How the test process collects the garbage of `pnpm preview:cloudflare`'s server and reads its heap: workerd has no
 // `gc()`, and its `process.memoryUsage()` reads 0, but its inspector, which @cloudflare/vite-plugin serves, has both.
-export { collectGarbage, heapUsage, WORKERD_INSPECTOR_PORT }
+export { collectGarbage, heapUsage }
 
-const WORKERD_INSPECTOR_PORT = 9229
+import { getServerUrl } from '@brillout/test-e2e'
 
 /** Collects all of the server's garbage, as a heap snapshot does before it reads the heap. */
 async function collectGarbage(): Promise<void> {
@@ -20,7 +20,7 @@ async function heapUsage(): Promise<{ heapUsed: number; arrayBuffers: number }> 
 /** Sends `method` to the Worker's isolate and returns its result, on a connection of its own: the inspector takes one
  *  at a time. */
 async function inspect(method: string, params?: object): Promise<unknown> {
-  const [worker] = (await (await fetch(`http://127.0.0.1:${WORKERD_INSPECTOR_PORT}/json`)).json()) as {
+  const [worker] = (await (await fetch(`http://127.0.0.1:${await inspectorPort()}/json`)).json()) as {
     webSocketDebuggerUrl: string
   }[]
   // The inspector refuses a connection whose Origin isn't local.
@@ -45,4 +45,12 @@ async function inspect(method: string, params?: object): Promise<unknown> {
     socket.onclose = null
     socket.close()
   }
+}
+
+/** The inspector's port, a free one (vite.config.ts), which @cloudflare/vite-plugin's `/__debug` page names. */
+async function inspectorPort(): Promise<string> {
+  const debugPage = await (await fetch(`${getServerUrl()}/__debug`)).text()
+  const port = /ws=localhost%3A(\d+)/.exec(debugPage)?.[1]
+  if (!port) throw new Error(`No inspector port in ${getServerUrl()}/__debug`)
+  return port
 }

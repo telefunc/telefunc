@@ -1,13 +1,16 @@
+import { existsSync } from 'node:fs'
 import telefunc from 'telefunc/vite'
 import react from '@vitejs/plugin-react'
 import vike from 'vike/plugin'
 import type { Plugin, UserConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import { cloudflare } from '@cloudflare/vite-plugin'
-import { WORKERD_INSPECTOR_PORT } from './workerd-inspector'
 
 // `pnpm preview:cloudflare` serves the build on Cloudflare Workers.
 const onCloudflare = process.env.CLOUDFLARE === '1'
+// Durable Object storage in memory: workerd runs every Durable Object in one process locally, and while one stores to
+// disk, the others get no events. Without persisted state, Miniflare stores under the temporary directory.
+if (onCloudflare && existsSync('/dev/shm')) process.env.TMPDIR = '/dev/shm'
 
 export default {
   server: {
@@ -28,10 +31,9 @@ export default {
         // TO-DO/eventually: remove this line depending on the outcome of https://github.com/cloudflare/workers-sdk/issues/10120
         viteEnvironment: { name: 'ssr' },
         config: { vars: process.env.CHANNEL_CONFIG ? { CHANNEL_CONFIG: process.env.CHANNEL_CONFIG } : {} },
-        // Where the test process collects the server's garbage and reads its heap.
-        inspectorPort: WORKERD_INSPECTOR_PORT,
-        // In memory: workerd runs every Durable Object in one process locally, and while one stores to disk, the others
-        // get no events.
+        // Any free port: the test process finds it to collect the server's garbage (workerd-inspector.ts).
+        inspectorPort: 0,
+        // Under the temporary directory, in memory where /dev/shm is (above).
         persistState: false,
       }),
       cloudflareServerEntry(),
