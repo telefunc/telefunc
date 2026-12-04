@@ -19,8 +19,11 @@ const VALUE_BYTES = 1_000
 class LinkedWebSocket {
   static OPEN = 1
   static last: LinkedWebSocket | null = null
+  /** The server's session, and the last seq it read: a wire that drops keeps both. */
+  static sessionId = crypto.randomUUID()
+  static lastSeq = 0
   onopen: (() => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev?: { code: number; reason: string }) => void) | null = null
   onerror: (() => void) | null = null
   onmessage: ((ev: { data: ArrayBuffer }) => void) | null = null
   binaryType = 'blob'
@@ -35,8 +38,10 @@ class LinkedWebSocket {
   /** The values the server read: when each was sent, and when it was read. */
   readonly delivered: { sentAt: number; at: number }[] = []
   private ix = 0
+  /** The server dropped the wire: nothing more crosses it. */
+  private dropped = false
   private readonly ingress = new Ingress({
-    sendReceipt: (frame) => setTimeout(() => this.onmessage?.({ data: frame.slice().buffer }), ONE_WAY),
+    sendReceipt: (frame) => setTimeout(() => this.dropped || this.onmessage?.({ data: frame.slice().buffer }), ONE_WAY),
   })
 
   constructor(_url: string) {
@@ -53,6 +58,7 @@ class LinkedWebSocket {
   }
 
   private read(frames: Uint8Array<ArrayBuffer>[]): void {
+    if (this.dropped) return
     const now = performance.now()
     this.ingress.arrived(now)
     for (const raw of frames) {
@@ -63,13 +69,14 @@ class LinkedWebSocket {
       const frame = decode(raw)
       if (frame.tag === TAG.RECONCILE) {
         this.ix = frame.payload.open[0]?.ix ?? 0
-        this.onmessage?.({ data: reconciled(this.ix).buffer })
+        this.onmessage?.({ data: reconciled(this.ix, LinkedWebSocket.lastSeq).buffer })
       } else if (frame.tag === TAG.RECEIPT_REQ) {
         this.ingress.marked(frame.mark, frame.demand !== null)
       } else if (frame.tag === TAG.BINARY) {
         this.delivered.push({ sentAt: new DataView(frame.data.buffer, frame.data.byteOffset).getFloat64(0), at: now })
         // The server grants far ahead, so that only the path paces the page.
         const lastSeq = frame.seq
+        LinkedWebSocket.lastSeq = lastSeq
         this.ingress.grant(this.ix, () => ({ ix: this.ix, lastSeq, byteLimit: 1e9, msgLimit: 1e6 }), 'flow-control')
       }
     }
@@ -79,12 +86,18 @@ class LinkedWebSocket {
     this.readyState = 3
     this.onclose?.()
   }
+
+  drop(): void {
+    this.dropped = true
+    this.readyState = 3
+    this.onclose?.({ code: 1006, reason: '' })
+  }
 }
 
-function reconciled(ix: number) {
+function reconciled(ix: number, lastSeq: number) {
   return encode.reconciled({
-    sessionId: crypto.randomUUID(),
-    open: [{ ix, lastSeq: 0 }],
+    sessionId: LinkedWebSocket.sessionId,
+    open: [{ ix, lastSeq }],
     reconnectTimeout: 60_000,
     idleTimeout: 60_000,
     pingInterval: 100_000,
@@ -98,6 +111,8 @@ function reconciled(ix: number) {
 
 const realWebSocket = globalThis.WebSocket
 beforeEach(() => {
+  LinkedWebSocket.sessionId = crypto.randomUUID()
+  LinkedWebSocket.lastSeq = 0
   vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = LinkedWebSocket
 })
@@ -144,4 +159,30 @@ test('a page sending as fast as its link carries behind a 250 ms burst skips to 
   ])
   const late = ws.delivered.filter(({ sentAt }) => sentAt - start >= 4_000)
   expect(Math.max(...late.map(({ sentAt, at }) => at - sentAt))).toBeLessThan(250)
+})
+
+test('a wire that drops while lossy values wait goes on to the newest on the next one', async () => {
+  const channel = new ClientChannel({
+    channelId: crypto.randomUUID(),
+    connection: { telefuncUrl: 'http://test.local/_telefunc', transports: ['ws'], connectionKey: crypto.randomUUID() },
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  const first = LinkedWebSocket.last
+  // A value each 10 ms for 2 s, twice what the link carries: values wait in the mailbox as the wire drops.
+  for (let id = 0; id < 200; id++) {
+    const value = new Uint8Array(VALUE_BYTES)
+    new DataView(value.buffer).setFloat64(0, id)
+    void channel.sendBinary(value, { lossy: true })
+    await vi.advanceTimersByTimeAsync(10)
+  }
+  first?.drop()
+  await vi.advanceTimersByTimeAsync(5_000)
+  const next = LinkedWebSocket.last
+  expect(next).not.toBe(first)
+  const ids = [...(first?.delivered ?? []), ...(next?.delivered ?? [])].map(({ sentAt }) => sentAt)
+  expect(next?.delivered.length).toBeGreaterThan(0)
+  // Each once, in order, through the newest.
+  expect(ids).toEqual([...new Set(ids)].sort((a, b) => a - b))
+  expect(ids.at(-1)).toBe(199)
+  channel.abort()
 })

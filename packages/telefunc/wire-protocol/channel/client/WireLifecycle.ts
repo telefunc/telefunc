@@ -317,11 +317,17 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   get sendsOpen(): boolean {
-    return this.connected && !this.exchange.reconciling && !this.upgrade.gatesSends && !this.exchange.reconcileOwed
+    return (
+      this.connected &&
+      this.transport.hasWire() &&
+      !this.exchange.reconciling &&
+      !this.upgrade.gatesSends &&
+      !this.exchange.reconcileOwed
+    )
   }
 
   get liveWire(): boolean {
-    return this.connected && !this.upgrade.gatesSends && this.exchange.liveWire
+    return this.connected && this.transport.hasWire() && !this.upgrade.gatesSends && this.exchange.liveWire
   }
 
   takesLive(record: ChannelRecord): boolean {
@@ -870,10 +876,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       return
     }
     this.wire++
-    this.sendQueue.requeueWaiting()
     // Cancel the queued RECONCILE because reconnecting will declare every channel.
     this.exchange.cancelRegisterReconcile()
     this.exchange.forgetWire()
+    this.sendQueue.requeueWaiting()
     this.stopIdle()
 
     const now = performance.now()

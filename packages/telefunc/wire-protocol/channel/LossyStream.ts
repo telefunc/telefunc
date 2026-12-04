@@ -70,7 +70,7 @@ class LossyStream<U> {
     return this.busySince !== null && path.fallsBehind(this.waitingBytes, this.busySince, now)
   }
 
-  /** With no wire, which only a subscriber's publishes meet, `unit` goes as the replay's newest. */
+  /** With no path, while the page has no wire or its sends are held back, `unit` goes as the replay's newest. */
   send(unit: U): void {
     const now = performance.now()
     if (this.replaces(now)) this.letWaitingGo()
