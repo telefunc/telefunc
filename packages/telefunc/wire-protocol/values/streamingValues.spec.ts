@@ -10,7 +10,12 @@ import type { ChannelBase } from '../channel/channel.js'
 import type { StreamSource } from './types.js'
 import { serializeTelefunctionArguments } from '../../client/remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { ClientChannel } from '../channel/client/ClientChannel.js'
-import { MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
+import { MAX_CHANNELS_PER_CONNECTION, STREAM_TRANSPORT, type StreamTransport } from '../constants.js'
+import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
+import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
+import { createRequestContext } from '../../node/server/context/requestContext.js'
+import { getServerConfig } from '../../node/server/serverConfig.js'
+import { parseResponse } from './client/response/parse.js'
 
 test('a returned Promise that rejects before its first pull rejects that pull, unhandled never', async () => {
   const unhandled: unknown[] = []
@@ -212,4 +217,77 @@ describe('a stream argument on a connection', () => {
     expect(source.stream.locked).toBe(false)
     expect(await firstChunk(source.stream)).toEqual(new Uint8Array([42]))
   })
+})
+
+describe('an uploaded File returned', () => {
+  /** Uploads a File of `[1, 2, 3, 4, 5]` to a telefunction that returns `answer(file)`, and gives what the page gets. */
+  async function roundTrip(answer: (uploaded: File) => unknown, streamTransport: StreamTransport) {
+    const callContext = { telefuncFilePath: '/pages/spec/upload.telefunc.ts', telefunctionName: 'upload' }
+    const file = new File([new Uint8Array([1, 2, 3, 4, 5])], 'a.bin', { type: 'application/octet-stream' })
+    const { httpRequestBody } = serializeTelefunctionArguments({
+      ...callContext,
+      telefunctionArgs: [file],
+      channel: { transports: ['sse'] },
+      abortController: new AbortController(),
+      extensionRequestTypes: [],
+      telefuncUrl: 'http://localhost/_telefunc',
+    })
+    const request = new Request('http://localhost/_telefunc', {
+      method: 'POST',
+      body: httpRequestBody,
+      headers: { 'x-telefunc-request': 'bin' },
+    })
+    const requestContext = createRequestContext(request)
+    const parsed = await parseHttpRequest({
+      request,
+      clientGone: request.signal,
+      requestContext,
+      logMalformedRequests: false,
+      serverConfig: getServerConfig(),
+    })
+    if (parsed.isMalformedRequest || parsed.isSseRequest) throw new Error('expected a telefunction request')
+    const resolved = parsed.resolveRequest((() => undefined) as never)
+    if (resolved.isMalformedRequest) throw new Error('expected a resolved request')
+    const result = serializeTelefunctionResult({
+      ...callContext,
+      telefunctionReturn: answer(resolved.telefunctionArgs[0] as File),
+      telefunctionAborted: false,
+      context: {},
+      requestContext,
+      streamTransport,
+      useNodeStream: false,
+      serverConfig: { log: { shieldErrors: { dev: false, prod: false } } },
+    })
+    if (result.type !== 'streaming') throw new Error('expected a streaming response')
+    const contentType =
+      streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
+    const response = new Response(result.body as ReadableStream<Uint8Array<ArrayBuffer>>, {
+      headers: { 'content-type': contentType },
+    })
+    const { ret } = (await parseResponse(
+      response,
+      { ...callContext, abortController: new AbortController(), requestCloseHandlers: [], extensionResponseTypes: [] },
+      { transports: ['sse'], telefuncUrl: 'http://localhost/_telefunc' },
+    )) as { ret: unknown }
+    return ret
+  }
+
+  for (const streamTransport of [STREAM_TRANSPORT.BINARY_INLINE, STREAM_TRANSPORT.SSE_INLINE]) {
+    test(`as a slice arrives as a Blob of its range (${streamTransport})`, async () => {
+      const sliced = await roundTrip((uploaded) => uploaded.slice(1, 4, 'text/plain'), streamTransport)
+      expect(sliced).toBeInstanceOf(Blob)
+      expect(sliced).not.toBeInstanceOf(File)
+      const blob = sliced as Blob
+      expect([blob.size, blob.type]).toEqual([3, 'text/plain'])
+      expect(await blob.bytes()).toEqual(new Uint8Array([2, 3, 4]))
+    })
+
+    test(`whole arrives as the File (${streamTransport})`, async () => {
+      const whole = await roundTrip((uploaded) => uploaded, streamTransport)
+      expect(whole).toBeInstanceOf(File)
+      const file = whole as File
+      expect([file.name, file.size]).toEqual(['a.bin', 5])
+      expect(await file.bytes()).toEqual(new Uint8Array([1, 2, 3, 4, 5]))
+    })
+  }
 })

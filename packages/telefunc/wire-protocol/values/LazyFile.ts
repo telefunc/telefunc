@@ -10,7 +10,7 @@ import { textDecoder, concatAll } from '../wire/envelope.js'
 const LAZY_BLOB_BRAND = Symbol.for('telefunc.LazyBlob')
 const LAZY_FILE_BRAND = Symbol.for('telefunc.LazyFile')
 
-function isLazyBlob(value: unknown): value is LazyBlob {
+function isLazyBlob(value: unknown): value is Blob {
   return isObject(value) && value[LAZY_BLOB_BRAND] === true
 }
 
@@ -24,6 +24,7 @@ type GetStream = () => ReadableStream<Uint8Array<ArrayBuffer>>
 
 /** Shared Blob implementation — subclasses only provide `stream()`. */
 abstract class BaseStreamBlob implements Blob {
+  readonly [LAZY_BLOB_BRAND] = true
   abstract readonly size: number
   abstract readonly type: string
   abstract stream(): ReadableStream<Uint8Array<ArrayBuffer>>
@@ -80,7 +81,6 @@ function sliceIndex(index: number, size: number): number {
 class LazyBlob extends BaseStreamBlob {
   readonly size: number
   readonly type: string
-  readonly [LAZY_BLOB_BRAND] = true
 
   private getStream: GetStream
   private consumed = false

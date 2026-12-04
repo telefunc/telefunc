@@ -7,7 +7,7 @@ import { isLazyBlob } from '../../LazyFile.js'
 
 const blobReplacer: StreamingReplacerType<BlobResponseContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_BLOB,
-  // A Blob the call was passed is a `LazyBlob`.
+  // A Blob the call was passed, and a slice of one, carries the `LazyBlob` brand.
   detect: (value): value is Blob => value instanceof Blob || isLazyBlob(value),
   replace: (value, context) => {
     const {
