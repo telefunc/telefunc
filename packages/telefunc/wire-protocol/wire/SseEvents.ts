@@ -38,6 +38,8 @@ class SseEvents {
         this.partial = []
       }
       start = nl + 1
+      // A proxy may end lines with CRLF, which the format allows.
+      if (line.endsWith('\r')) line = line.slice(0, -1)
       if (line.startsWith('data: ')) {
         this.data = line.slice(6)
         carried = true
