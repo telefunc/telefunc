@@ -1,6 +1,7 @@
 export { GcRegistry, getGcRegistry }
 
 import { getGlobalObject } from './getGlobalObject.js'
+import { isCloudflareWorkers } from './isCloudflareWorkers.js'
 import { unrefTimer } from './unrefTimer.js'
 
 type CloseFn = () => void | Promise<void>
@@ -29,12 +30,14 @@ type Entry = {
  * timer when idle.
  */
 class GcRegistry {
-  private finalReg: FinalizationRegistry<Entry>
+  private finalReg: FinalizationRegistry<Entry> | null
   private entries = new Set<Entry>()
   private scanTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly periodicScanMs = 5000) {
-    this.finalReg = new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
+    // Cloudflare Workers run a cleanup callback outside of any request, where it can't do the I/O a close does: there,
+    // the scan alone cleans up (https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-finalizationregistry-and-weakref).
+    this.finalReg = isCloudflareWorkers() ? null : new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
   }
 
   /** Returns what forgets `target` without closing it, once nothing is left for `close` to do. */
@@ -43,7 +46,7 @@ class GcRegistry {
     this.entries.add(entry)
     // Pass `entry` as both held value and unregister token so we can deregister
     // from inside fireCleanup without keeping a separate token map.
-    this.finalReg.register(target, entry, entry)
+    this.finalReg?.register(target, entry, entry)
     if (!this.scanTimer) this.scanTimer = unrefTimer(setInterval(() => this.scan(), this.periodicScanMs))
     return () => this.forget(entry)
   }
@@ -74,7 +77,7 @@ class GcRegistry {
     if (entry.cleaned) return
     entry.cleaned = true
     this.entries.delete(entry)
-    this.finalReg.unregister(entry)
+    this.finalReg?.unregister(entry)
     this.stopScanIfIdle()
   }
 
