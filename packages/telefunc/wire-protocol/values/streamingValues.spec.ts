@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { promiseReplacer } from './server/response/promise.js'
 import { fileReplacer } from './server/response/file.js'
 import { ChannelStreamSource } from './ChannelStreamSource.js'
@@ -8,6 +8,9 @@ import { download, getFileDownloadInternal } from './download.js'
 import { FileDownload } from './client/response/DownloadClasses.js'
 import type { ChannelBase } from '../channel/channel.js'
 import type { StreamSource } from './types.js'
+import { serializeTelefunctionArguments } from '../../client/remoteTelefunctionCall/serializeTelefunctionArguments.js'
+import { ClientChannel } from '../channel/client/ClientChannel.js'
+import { MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
 
 test('a returned Promise that rejects before its first pull rejects that pull, unhandled never', async () => {
   const unhandled: unknown[] = []
@@ -112,5 +115,48 @@ describe('a download whose save picker the user dismissed', () => {
     const dl = new FileDownload({ name: 'a.txt', type: 'text/plain', lastModified: 0, size: 3, __index: 0 }, source)
     await expect(dl.saveToDisk()).rejects.toBe(dismissed)
     expect(new Uint8Array(await (await dl.saveToMemory()).arrayBuffer())).toEqual(bytes)
+  })
+})
+
+describe('a stream argument on a connection', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** A connection of a server that never answers, holding `channels` channels. */
+  function connectionOf(channels: number) {
+    vi.stubGlobal('fetch', () => new Promise<never>(() => {}))
+    const connectionKey = crypto.randomUUID()
+    const connection = { telefuncUrl: 'http://test.local/_telefunc', transports: ['sse' as const], connectionKey }
+    for (let i = 0; i < channels; i++) new ClientChannel({ channelId: crypto.randomUUID(), connection })
+    const call = (stream: ReadableStream<Uint8Array>, key = connectionKey) =>
+      serializeTelefunctionArguments({
+        telefuncFilePath: '/pages/spec/upload.telefunc.ts',
+        telefunctionName: 'upload',
+        telefunctionArgs: [stream],
+        channel: { transports: ['sse'] },
+        abortController: new AbortController(),
+        extensionRequestTypes: [],
+        connectionKey: key,
+        telefuncUrl: 'http://test.local/_telefunc',
+      })
+    const openChannel = () => new ClientChannel({ channelId: crypto.randomUUID(), connection })
+    return { call, openChannel }
+  }
+
+  test('that has no room for its channel leaves the stream unread for another connection', () => {
+    const { call } = connectionOf(MAX_CHANNELS_PER_CONNECTION)
+    const stream = new ReadableStream<Uint8Array>()
+    expect(() => call(stream)).toThrow('open another with `connectionKey`')
+    expect(stream.locked).toBe(false)
+    expect(() => call(stream, crypto.randomUUID())).not.toThrow()
+  })
+
+  test('that is locked opens no channel', () => {
+    const { call, openChannel } = connectionOf(MAX_CHANNELS_PER_CONNECTION - 1)
+    const stream = new ReadableStream<Uint8Array>()
+    stream.getReader()
+    expect(() => call(stream)).toThrow('must be unlocked')
+    expect(() => openChannel()).not.toThrow()
   })
 })

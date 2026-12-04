@@ -9,6 +9,8 @@ const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContrac
   prefix: SERIALIZER_PREFIX_STREAM,
   detect: (value) => value instanceof ReadableStream,
   replace: (value, context) => {
+    // Before its channel opens: a stream that can't be read opens none.
+    assertUsage(!value.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')
     const { metadata, close, abort } = context.sendStream(() => readableStreamReplacer.createProducer(value))
     return { metadata, close, abort }
   },

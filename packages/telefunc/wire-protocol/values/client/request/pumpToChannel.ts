@@ -15,9 +15,9 @@ const NO_DETAIL = textEncoder.encode('{}')
  * metadata the request carries, with `close()` and `abort()` for the request's lifetime.
  */
 function pumpClientProducerToChannel(createProducer: () => StreamingProducer, connection: ConnectionOptions) {
-  // Its reader first: a stream that can't be read opens no channel.
-  const producer = createProducer()
+  // Its channel first: a connection with no room for it leaves the stream unread, for a call on another one.
   const channel = new ClientChannel({ channelId: randomUuid(), connection })
+  const producer = createProducer()
   void pumpToChannel(channel, producer, {
     errorPayload: () => NO_DETAIL,
     reconnectWindow: () => channel._connection.reconnectWindow(),
