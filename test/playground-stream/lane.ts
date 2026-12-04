@@ -145,11 +145,6 @@ function runServer(lane: LaneView) {
           log.logSource === 'stderr' &&
           log.logText.includes('[Bug] You stumbled upon a Vike bug') &&
           log.logText.includes('at logHttpResponse')) ||
-        // The lockfile's workerd predates wrangler.jsonc's compatibility date, the docs', and runs on its own latest.
-        (lane.runtime === 'cloudflare' &&
-          log.logText.includes(
-            'The latest compatibility date supported by the installed Cloudflare Workers Runtime',
-          )) ||
         // channel/e2e-test.ts's corrupted ACK_RES test triggers an intentional pageerror; Vite dev forwards it to stderr when HMR connects in time.
         (lane.isDev &&
           log.logSource === 'stderr' &&
