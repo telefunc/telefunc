@@ -1,7 +1,7 @@
 // What one WebSocket's sender hands its socket, message by message.
 
 import { expect, test } from 'vitest'
-import { WIRE_GATHER_BYTES } from '../constants.js'
+import { WIRE_GATHER_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
 import { encode } from './frame.js'
 import { HEADER } from './header.js'
 import { SocketSender } from './SocketSender.js'
@@ -25,4 +25,19 @@ test('a frame of the gather size goes alone, the receipts carried before and aft
   await Promise.resolve()
   expect(messages).toEqual([before, data, after])
   expect(messages[1]).toBe(data)
+})
+
+test('a frame the room cuts into pieces keeps the copies they leave within the copy room', () => {
+  const copied: number[] = []
+  const sender = new SocketSender({
+    socket: { send: () => {} },
+    owner: { onRoom: () => {}, copyRoom: () => 1_500, copied: (bytes) => copied.push(bytes) },
+    pingInterval: 5_000,
+    gathersData: true,
+  })
+  // 2 kB of the cold window left, for a 5 kB frame, far smaller than one that goes whole.
+  sender.path.handed(WIRE_SEND_AHEAD_MIN_BYTES - 2_000)
+  sender.send(encode.binary(1, new Uint8Array(5_000 - HEADER), 1))
+  // A piece of 1500 bytes behind its 11-byte header.
+  expect(copied).toEqual([1_511])
 })

@@ -174,7 +174,9 @@ class SocketSender implements WireQueue {
   private serve(lane: number, { turn, whole }: Sizes, onCopyCap: () => void): Turn {
     let handed = 0
     for (;;) {
-      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, whole, onCopyCap) - handed
+      // A unit goes in pieces where it passes the largest whole frame, the room, or the turn while another lane waits.
+      const cutAbove = Math.min(whole, this.mux.size > 1 ? turn - handed : Number.POSITIVE_INFINITY)
+      const room = (unit: Uint8Array<ArrayBuffer>) => this.roomFor(unit, cutAbove, handed, onCopyCap) - handed
       const handing = this.mux.take(lane, room, { turn: turn - handed, whole, pieces: handed === 0 })
       if (handing === null) return handed > 0 ? 'went' : 'passed'
       const { head, body } = handing
@@ -187,11 +189,12 @@ class SocketSender implements WireQueue {
     }
   }
 
-  /** The room for `unit`: the path's, capped by the copy room where handing it leaves a copy with the socket, as a piece
-   *  of a frame larger than `whole` does. */
-  private roomFor(unit: Uint8Array<ArrayBuffer>, whole: number, onCopyCap: () => void): number {
+  /** The room for `unit`, `handed` bytes into a turn: the path's, capped by the copy room where handing it leaves a copy
+   *  with the socket, as a piece of a frame larger than `cutAbove` or the path's room does. */
+  private roomFor(unit: Uint8Array<ArrayBuffer>, cutAbove: number, handed: number, onCopyCap: () => void): number {
     const room = this.path.room()
-    if (!this.copies(unit.byteLength > whole && !isPublishBody(unit[0]))) return room
+    const cut = unit.byteLength > Math.min(cutAbove, room - handed)
+    if (!this.copies(cut && !isPublishBody(unit[0]))) return room
     const copyRoom = this.owner.copyRoom?.() ?? Number.POSITIVE_INFINITY
     if (copyRoom < room) {
       onCopyCap()
