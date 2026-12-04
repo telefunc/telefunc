@@ -6,7 +6,7 @@ import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
-import { TAG } from '../wire/tags.js'
+import { TAG, WIRE_ERROR_CODE } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
 import { getBroadcastAdapter, _resetBroadcastAdapterForTesting, DefaultBroadcastAdapter } from './broadcastAdapter.js'
 import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
@@ -189,6 +189,41 @@ describe('keyed in-process broadcast', () => {
     )
 
     expect(frames).toHaveLength(1)
+  })
+
+  it('a page reattaching for an end its replay had no room to keep gets END_NOT_KEPT', () => {
+    const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:end-not-kept' })
+    broadcast._registerChannel(getChannelMux())
+    broadcast.abort()
+
+    const frames: ChannelFrame[] = []
+    broadcast._attachPeer(
+      new IndexedPeer({
+        sender: {
+          sendPublish() {},
+          send(frame) {
+            frames.push(decode(frame) as ChannelFrame)
+          },
+          carry() {},
+          bufferedAmount: () => 0,
+          ingress: new Ingress({ sendReceipt() {} }),
+          path: new PathEstimate(),
+          lossyTakes: () => true,
+          wakeOnRoom() {},
+          demand() {},
+          waitingPublishes: () => 0,
+          dropUngiven: () => 0,
+          dropWaitingPublishes() {},
+          dropWaitingFrom() {},
+        },
+        index: 7,
+        replay: new ServerReplay(new MemoryAccount()),
+      }),
+      {},
+      true,
+    )
+
+    expect(frames).toMatchObject([{ tag: TAG.ERROR, reason: WIRE_ERROR_CODE.END_NOT_KEPT }])
   })
 
   it('buffers keyed publishes that arrive before a sibling has registered yet', () => {

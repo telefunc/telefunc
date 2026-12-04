@@ -539,12 +539,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
     if (held) for (const body of held) if (wantsBody(this.pageWant, body)) peer.sendPublish(body)
   }
 
-  override _attachPeer(peer: IndexedPeer, state: AttachState): void {
+  override _attachPeer(peer: IndexedPeer, state: AttachState, endMissing = false): void {
     const publishes = this.publishes
     if (publishes.status === 'abort-owed' && this._phase === 'ended') publishes.peer = peer
     // A reconnect's want can send new publishes directly to its new peer.
     if (publishes.status === 'disconnected') this.publishes = { status: 'attached' }
-    super._attachPeer(peer, state)
+    super._attachPeer(peer, state, endMissing)
     this.endIfOverflowed()
   }
 
