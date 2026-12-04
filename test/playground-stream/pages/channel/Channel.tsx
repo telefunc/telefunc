@@ -1941,6 +1941,7 @@ function ChannelDemo() {
           {(
             [
               ['unawaited', 6000],
+              ['unawaited', 3000],
               ['awaited', 6000],
               ['acks', 18000],
             ] as const

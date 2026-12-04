@@ -1252,13 +1252,15 @@ function testChannel(lane: LaneView) {
     )
   })
 
-  test('channel: 6,000 text messages of 16 KiB the server sends in one loop without awaiting all reach a page that reads', async () => {
+  // Cloudflare's `maxMemory`, 64 MiB, holds 4,096 of them.
+  const unawaited = lane.runtime === 'cloudflare' ? 3000 : 6000
+  test('channel: text messages of 16 KiB the server sends in one loop without awaiting, within maxMemory, all reach a page that reads', async () => {
     await navigate(`${getServerUrl()}/channel`)
-    await page.click('#channel-test-text-burst-unawaited-6000')
+    await page.click(`#channel-test-text-burst-unawaited-${unawaited}`)
     await autoRetry(
       async () => {
         const burst = (await getResult<ChannelState>('#channel-state')).textBurst!
-        expect(burst.received).toBe(6000)
+        expect(burst.received).toBe(unawaited)
         expect(burst.inOrder).toBe(true)
         expect(burst.closeErr).toBe(null)
       },
@@ -1287,7 +1289,8 @@ function testChannel(lane: LaneView) {
       async () => {
         const burst = (await getResult<ChannelState>('#channel-state')).textBurst!
         expect(burst.closeErr).toBe(null)
-        expect(burst.received).greaterThan(3000)
+        // Cloudflare's `maxMemory`, 64 MiB, holds 1,024 of them.
+        expect(burst.received).greaterThan(lane.runtime === 'cloudflare' ? 500 : 3000)
         expect(burst.received).lessThan(18000)
         expect(burst.inOrder).toBe(true)
         const ss = await serverState()
