@@ -167,7 +167,7 @@ class MemoryAccount {
   fits(bytes: number): boolean {
     const maxMemory = maxMemoryOf()
     return (
-      memory.waiting.length === 0 &&
+      noneWaitForBudget() &&
       this.held + bytes <= holdsAtMost() &&
       memory.total + bytes <= Math.min(shedTarget(maxMemory), heldAtMost(maxMemory, memory.reserved))
     )
@@ -185,12 +185,12 @@ class MemoryAccount {
   }
 
   /** Whether a send of `bytes` is admitted now, is refused, or is to wait for room (`waitForRoom`), its bytes reserved.
-   *  Sends wait in the order they were made, so one made while others wait waits too. One is refused where it is past
-   *  what one account may hold when it holds nothing, or where `maxMemory` has no room left for it with what is held and
-   *  what waits. */
+   *  Sends waiting on `maxMemory` go in order, so one made while any waits on it waits too; one past its own channel's
+   *  limit holds back no other channel. One is refused where it is past what one account may hold when it holds
+   *  nothing, or where `maxMemory` has no room left for it with what is held and what waits. */
   admitSend(bytes: number): 'now' | 'refused' | 'wait' {
     if (bytes > holdsAtMost()) return 'refused'
-    if (memory.waiting.length === 0 && this.admit(bytes)) return 'now'
+    if (noneWaitForBudget() && this.admit(bytes)) return 'now'
     return hasRoomFor(bytes) ? 'wait' : 'refused'
   }
 
@@ -353,6 +353,17 @@ function waitingRoom(maxMemory: number): number {
 /** The most bytes held, where `reserved` waits: `maxMemory` less the room for waiting sends, or less what waits. */
 function heldAtMost(maxMemory: number, reserved: number): number {
   return maxMemory - Math.max(waitingRoom(maxMemory), reserved)
+}
+
+/** Whether no send in line waits on `maxMemory`: one past its channel's limit waits for its own page, and holds back
+ *  no other channel. */
+function noneWaitForBudget(): boolean {
+  if (memory.waiting.length === 0) return true
+  const perAccount = holdsAtMost()
+  for (const wait of memory.waiting) {
+    if (wait.inLine && wait.account.heldBytes + wait.reserved <= perAccount) return false
+  }
+  return true
 }
 
 /** Room freed: the sends in line that fit go, first in line first. One the cap holds back keeps its bytes in reserve, so
