@@ -7,7 +7,7 @@ import { LazyBlob, LazyFile } from './LazyFile.js'
 import { download, getFileDownloadInternal } from './download.js'
 import { FileDownload } from './client/response/DownloadClasses.js'
 import type { ChannelBase } from '../channel/channel.js'
-import type { StreamSource } from './types.js'
+import type { ClientReplacerContext, ReplacerType, StreamSource } from './types.js'
 import { serializeTelefunctionArguments } from '../../client/remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { ClientChannel } from '../channel/client/ClientChannel.js'
 import { MAX_CHANNELS_PER_CONNECTION, STREAM_TRANSPORT, type StreamTransport } from '../constants.js'
@@ -129,6 +129,7 @@ describe('a download whose save picker the user dismissed', () => {
 describe('a stream argument on a connection', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   /** A connection of a server that never answers, holding `channels` channels. */
@@ -137,14 +138,19 @@ describe('a stream argument on a connection', () => {
     const connectionKey = crypto.randomUUID()
     const connection = { telefuncUrl: 'http://test.local/_telefunc', transports: ['sse' as const], connectionKey }
     for (let i = 0; i < channels; i++) new ClientChannel({ channelId: crypto.randomUUID(), connection })
-    const call = (args: unknown[], key = connectionKey, abortController = new AbortController()) =>
+    const call = (
+      args: unknown[],
+      key = connectionKey,
+      abortController = new AbortController(),
+      extensionRequestTypes: ReplacerType<any, ClientReplacerContext>[] = [],
+    ) =>
       serializeTelefunctionArguments(
         {
           telefuncFilePath: '/pages/spec/upload.telefunc.ts',
           telefunctionName: 'upload',
           channel: { transports: ['sse'] },
           abortController,
-          extensionRequestTypes: [],
+          extensionRequestTypes,
           connectionKey: key,
           telefuncUrl: 'http://test.local/_telefunc',
         },
@@ -235,6 +241,27 @@ describe('a stream argument on a connection', () => {
     }
     expect(stream.deref()).toBe(undefined)
     expect(added()).toEqual([])
+  })
+
+  test('followed by an extension value whose producer fails to start ends both channels, the stream cancelled once', async () => {
+    const { call } = connectionOf(0)
+    const aborts = vi.spyOn(ClientChannel.prototype, 'abort')
+    const source = sourceOf(42)
+    const unreadable = {}
+    const extension: ReplacerType<any, ClientReplacerContext> = {
+      prefix: '!TelefuncSpecUnreadable:',
+      detect: (value): value is typeof unreadable => value === unreadable,
+      replace: (_value, context) =>
+        context.sendStream(() => {
+          throw new Error('its source is locked')
+        }),
+    }
+    expect(() => call([source.stream, unreadable], undefined, undefined, [extension])).toThrow(
+      /upload\(\).*its source is locked/,
+    )
+    expect(new Set(aborts.mock.contexts).size).toBe(2)
+    await vi.waitFor(() => expect(source.cancels).toBe(1))
+    expect(source.stream.locked).toBe(false)
   })
 
   test('given twice fails before reading it', async () => {

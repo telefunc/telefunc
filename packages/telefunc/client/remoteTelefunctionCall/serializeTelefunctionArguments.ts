@@ -98,14 +98,12 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   )
   let dataMainSerialized: string
   try {
-    dataMainSerialized = serialize(dataMain, callContext, replacer)
+    dataMainSerialized = serialize(dataMain, callContext, replacer, startPumps)
   } catch (err) {
-    // The call won't be made: the channels of the values serialized before the failure end, and no stream was read.
+    // The call won't be made: the channels of the values serialized before the failure end, cancelling what they read.
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
-  // Only now that nothing can refuse the call does it read the app's streams.
-  for (const start of startPumps) start()
   for (const { value, close, abort } of replacedValues) {
     // Track the user's actual value — when they drop all references to it, close.
     // (Unlike the response side, we don't create a value here; the user already
@@ -120,10 +118,17 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
-function serialize(dataMain: Record<string, unknown>, callContext: CallContext, replacer?: Replacer): string {
+function serialize(
+  dataMain: Record<string, unknown>,
+  callContext: CallContext,
+  replacer: Replacer,
+  startPumps: (() => void)[],
+): string {
   let serialized: string
   try {
     serialized = stringify(dataMain, { forbidReactElements: true, replacer })
+    // Only once nothing else can refuse the call does it read the app's streams: a producer failing to start fails it.
+    for (const start of startPumps) start()
   } catch (err) {
     assert(hasProp(err, 'message', 'string'))
     assertUsage(
