@@ -456,6 +456,10 @@ class SseTransport implements UpgradeSource {
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
         asking,
+        // The request read all that waited: what waits for the drain went.
+        onTaken: () => {
+          if (this.streamRequest.tag === 'active') this.settleDrained()
+        },
       }),
     }
     this.streamRequest = { tag: 'probing', upload }
@@ -1116,7 +1120,9 @@ class SseTransport implements UpgradeSource {
 
   drained(): Promise<void> {
     if (!this.hasWire()) return Promise.resolve()
-    if (!this.flushing && this.outbox.length === 0 && this.held.length === 0) return Promise.resolve()
+    const { streamRequest } = this
+    const uploading = streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.size > 0
+    if (!this.flushing && this.outbox.length === 0 && this.held.length === 0 && !uploading) return Promise.resolve()
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
@@ -1152,6 +1158,8 @@ class SseTransport implements UpgradeSource {
     else if (state.tag === 'probing' || state.tag === 'acknowledged') state.upload.abort.abort()
     else return
     this.streamRequest = { tag: 'idle' }
+    // What waited on the upload went with it, or with its barrier.
+    if (state.tag === 'active') this.settleDrained()
   }
 }
 
