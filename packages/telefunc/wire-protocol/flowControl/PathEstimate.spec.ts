@@ -130,6 +130,17 @@ describe('with no rate measured', () => {
     expect(path.takeDueMark(16, 'data')).toBe(null)
   })
 
+  test('a blocked caller on free receipts waits on its unanswered mark so slow-start stays open', () => {
+    const path = new PathEstimate(0)
+    path.handed(WIRE_MARK_MIN_BYTES)
+    const passive = reqOf(path.takeDueMark(0, null))
+    expect(passive.demand).toBe(null)
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES - WIRE_MARK_MIN_BYTES)
+    expect(path.takeDueMark(0, 'data')).toBe(null)
+    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, passive.mark, 10), 20)
+    expect(path.measured).toBe(false)
+  })
+
   test("a pair across a path that stood empty isn't a rate", () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)
