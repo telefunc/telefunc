@@ -61,8 +61,11 @@ test('a producer at the link rate behind a 250 ms backlog skips to its newest va
     vi.advanceTimersByTime(10)
     send()
   }
+  vi.advanceTimersByTime(10)
   expect(delivered.length).toBeLessThan(25 + 200)
+  // The newest value arrives, and those of the last second within 10 ms of their send.
   const late = delivered.filter(({ id }) => id >= 25 + 100)
+  expect(late.at(-1)?.id).toBe(25 + 200 - 1)
   expect(Math.max(...late.map(({ lag }) => lag))).toBeLessThanOrEqual(10)
 })
 

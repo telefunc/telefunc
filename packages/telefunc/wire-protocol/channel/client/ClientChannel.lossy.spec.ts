@@ -158,6 +158,8 @@ test('a page sending as fast as its link carries behind a 250 ms burst skips to 
     ...Array.from({ length: 250 }, (_, i) => 20 + i * 20),
   ])
   const late = ws.delivered.filter(({ sentAt }) => sentAt - start >= 4_000)
+  // The newest value arrives, and those of the last second within 250 ms of their send.
+  expect(late.at(-1)?.sentAt).toBe(start + 5_000)
   expect(Math.max(...late.map(({ sentAt, at }) => at - sentAt))).toBeLessThan(250)
 })
 
