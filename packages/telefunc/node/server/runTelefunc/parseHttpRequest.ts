@@ -15,7 +15,8 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire
 import type { RequestContext } from '../context/requestContext.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { carryChannel } from './carryChannel.js'
-import { getGcRegistry } from '../../../utils/GcRegistry.js'
+import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
+import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
@@ -45,6 +46,8 @@ type RunContext = {
    *  consumers read it, as `request` has no body then. Other runtimes only ever pass `request`. */
   readable?: Readable
   clientGone: AbortSignal
+  /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
+  gcRegistry?: GcRegistry
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
@@ -122,6 +125,8 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   if (envelope.isMalformedRequest) return envelope
   const parsedWants = parseWants(envelope.raw, runContext)
   if (parsedWants.isMalformedRequest) return parsedWants
+  // A Worker request's timers end with it, and its I/O belongs to it: without a Durable Object's, it needs its own.
+  const gcRegistry = runContext.gcRegistry ?? (isCloudflareWorkers() ? new GcRegistry() : getGcRegistry())
 
   return {
     telefuncFilePath: envelope.telefuncFilePath,
@@ -156,12 +161,11 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
             // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
             // underlying channel/stream closes and the client releases the original.
             const wrapper = wrapProxy(value)
-            // Holder-side GC tracking of revived request stubs (callback channels, streams). One shared
-            // instance: it's a passive FinalizationRegistry, and its scan timer runs only while stubs are
-            // tracked (see GcRegistry) — so it keeps nothing alive and doesn't block hibernation when idle.
-            // It must NOT be created per-request: a per-request closure hung on the (rooted) request context
-            // pins that request's `envelope.args` via the V8 scope chain, so the stub is never collected.
-            const forget = getGcRegistry().register(wrapper, close)
+            // Holder-side GC tracking of revived request stubs (callback channels, streams). Its scan timer runs
+            // only while stubs are tracked (see GcRegistry), so it doesn't block hibernation when idle. No closure
+            // made here may be hung on the (rooted) request context: it would pin `envelope.args` via the V8 scope
+            // chain, so the stub would never be collected.
+            const forget = gcRegistry.register(wrapper, close)
             requestContext.onClose(forget)
             requestContext.onCallFailed(close)
             requestContext.responseAbort.onAbort(abort)

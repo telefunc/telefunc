@@ -1,4 +1,4 @@
-export { serve, serveNode, telefunc }
+export { serve, serveDurableObject, serveNode, telefunc }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
+import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
 
 type HttpRequestResolved = {
@@ -23,6 +24,8 @@ type HttpRequestResolved = {
   context?: Telefunc.Context
   /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
+  /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
+  gcRegistry?: GcRegistry
 }
 
 type HttpRequest =
@@ -66,8 +69,18 @@ async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
   return runRequest(httpRequest)
 }
 
-async function runRequest(httpRequest: HttpRequest, response?: Writable): Promise<HttpResponse> {
-  const httpRequestResolved = resolveHttpRequest(httpRequest, response)
+/** `serve()` in a Cloudflare Durable Object, whose own `gcRegistry` cleans up the values its calls are passed. */
+async function serveDurableObject(httpRequest: HttpRequest, gcRegistry: GcRegistry): Promise<HttpResponse> {
+  assertHttpRequest(httpRequest, 1)
+  assertRequestSignalFlag()
+  return runRequest(httpRequest, { gcRegistry })
+}
+
+async function runRequest(
+  httpRequest: HttpRequest,
+  { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
+): Promise<HttpResponse> {
+  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
@@ -111,7 +124,7 @@ async function serveNode(
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
-  const httpResponse = await runRequest(httpRequest, res)
+  const httpResponse = await runRequest(httpRequest, { response: res })
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)

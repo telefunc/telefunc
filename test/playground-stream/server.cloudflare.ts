@@ -44,7 +44,7 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    mountTestControl(this.app)
+    mountTestControl(this.app, this)
     this.app.all('/_telefunc', async (c) => {
       const tested = await onTelefuncRequest(c)
       if (tested instanceof Response) return tested

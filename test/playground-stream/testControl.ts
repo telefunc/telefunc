@@ -36,7 +36,8 @@ const control = ((globalThis as Record<symbol, unknown>)[Symbol.for('playground-
   serverId: null,
 } satisfies TestControl) as TestControl
 
-function mountTestControl(app: Hono) {
+/** `gcRegistryOwner`: on Cloudflare, the Durable Object whose GcRegistry the calls use. */
+function mountTestControl(app: Hono, gcRegistryOwner?: object) {
   app.get('/api/cleanup-state', async (c) => c.json(await getCleanupStateSnapshot()))
   app.post('/api/cleanup-state/reset', async (c) => {
     await resetCleanupState()
@@ -56,9 +57,9 @@ function mountTestControl(app: Hono) {
       gc()
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    return c.json(gcTrackedAnswer())
+    return c.json(gcTrackedAnswer(gcRegistryOwner))
   })
-  app.get('/api/gc/tracked', (c) => c.json(gcTrackedAnswer()))
+  app.get('/api/gc/tracked', (c) => c.json(gcTrackedAnswer(gcRegistryOwner)))
   app.get('/api/memory', (c) => {
     const { heapUsed, arrayBuffers } = process.memoryUsage()
     return c.json({ heapUsed, arrayBuffers })
@@ -113,8 +114,8 @@ function mountTestControl(app: Hono) {
   })
 }
 
-function gcTrackedAnswer() {
-  return { ok: true, tracked: gcTracked(), serverId: (control.serverId ??= crypto.randomUUID()) }
+function gcTrackedAnswer(gcRegistryOwner: object | undefined) {
+  return { ok: true, tracked: gcTracked(gcRegistryOwner), serverId: (control.serverId ??= crypto.randomUUID()) }
 }
 
 /** Tracks the connection of the page's SSE wire, and holds or refuses the SSE POST a test asked for: then returns its
