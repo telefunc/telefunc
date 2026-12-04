@@ -1,4 +1,4 @@
-export { Channel, ServerChannel }
+export { Channel, ServerChannel, assertFitsPage, passesPage }
 
 const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
 
@@ -86,11 +86,10 @@ import type {
 } from '../../wire/frame.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 
-/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
-/** Throws where a message of `bytes` makes a frame larger than a page reads: the page ends the wire it arrives on, and
- *  the replay would send it again on the next. */
-function assertFitsPage(bytes: number): void {
-  const frameBytes = bytes + MESSAGE_FRAME_OVERHEAD_MAX_BYTES
+/** Throws where a message of `bytes`, in a frame that adds at most `overhead`, makes a frame larger than a page reads:
+ *  the page ends the wire it arrives on, and the replay would send it again on the next. */
+function assertFitsPage(bytes: number, overhead = MESSAGE_FRAME_OVERHEAD_MAX_BYTES): void {
+  const frameBytes = bytes + overhead
   assertUsage(
     frameBytes <= WIRE_MAX_RAW_FRAME_BYTES,
     `Channel message too large: ${frameBytes} bytes encoded, a page accepts ${WIRE_MAX_RAW_FRAME_BYTES} at most`,
@@ -98,11 +97,12 @@ function assertFitsPage(bytes: number): void {
 }
 
 /** Whether `text` makes a frame larger than a page reads; text that fits at 3 UTF-8 bytes a UTF-16 unit isn't measured. */
-function passesPage(text: string): boolean {
-  if (text.length * 3 + MESSAGE_FRAME_OVERHEAD_MAX_BYTES <= WIRE_MAX_RAW_FRAME_BYTES) return false
-  return utf8ByteLength(text) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES > WIRE_MAX_RAW_FRAME_BYTES
+function passesPage(text: string, overhead = MESSAGE_FRAME_OVERHEAD_MAX_BYTES): boolean {
+  if (text.length * 3 + overhead <= WIRE_MAX_RAW_FRAME_BYTES) return false
+  return utf8ByteLength(text) + overhead > WIRE_MAX_RAW_FRAME_BYTES
 }
 
+/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
 function parsePeerText(text: string): unknown {
   try {
     return parse(text)

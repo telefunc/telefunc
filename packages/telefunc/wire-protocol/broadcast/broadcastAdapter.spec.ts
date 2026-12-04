@@ -4,7 +4,7 @@ import { Broadcast, ServerBroadcast } from '../channel/server/ServerBroadcast.js
 import { ServerReplay } from '../channel/server/ServerReplay.js'
 import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
+import { CHANNEL_HOLD_MAX_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
@@ -297,6 +297,32 @@ describe('binary in-process broadcast', () => {
     expect(text).toEqual([{ text: 'just text' }])
     expect(bin).toHaveLength(1)
     expect(Array.from(bin[0]!)).toEqual([1, 2, 3])
+  })
+})
+
+describe('a publish larger than a page reads', () => {
+  it('throws before any subscriber gets it, text or binary, and one that fits goes on', () => {
+    const key = 'room:too-large'
+    const sender = new ServerBroadcast({ key })
+    const receiver = new ServerBroadcast({ key })
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
+    const received: number[] = []
+    receiver.subscribeBinary((data) => received.push(data.byteLength))
+    receiver.subscribe(() => received.push(-1))
+
+    // A publish's frame adds at most 59 bytes: 7 of header and 52 of info. Text gains its 2 JSON quotes.
+    const tooLarge = new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 58)
+    const tooLong = 'x'.repeat(WIRE_MAX_RAW_FRAME_BYTES - 60)
+    const message = `Channel message too large: ${WIRE_MAX_RAW_FRAME_BYTES + 1} bytes encoded`
+    expect(() => sender.publishBinary(tooLarge)).toThrow(message)
+    expect(() => sender.publish(tooLong)).toThrow(message)
+    expect(() => Broadcast.publishBinary(key, tooLarge)).toThrow(message)
+    expect(() => Broadcast.publish(key, tooLong)).toThrow(message)
+    expect(received).toEqual([])
+
+    sender.publishBinary(new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 59))
+    expect(received).toEqual([WIRE_MAX_RAW_FRAME_BYTES - 59])
   })
 })
 

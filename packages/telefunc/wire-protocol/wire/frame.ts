@@ -4,6 +4,7 @@ export {
   RECEIPT_ROW_BYTES,
   encode,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
+  PUBLISH_FRAME_OVERHEAD_MAX_BYTES,
   isOneFrame,
   messageFrames,
   writeMessageFrame,
@@ -84,6 +85,9 @@ const DEMAND_ROW_BYTES = 3
 const ACK_RES_PREFIX = 9
 /** The most a frame adds to a channel message or its ack answer: an ACK_RES's header and prefix. */
 const MESSAGE_FRAME_OVERHEAD_MAX_BYTES = HEADER + ACK_RES_PREFIX
+/** The most a frame adds to a publish: its header and a text publish's info, whose two numbers take at most 25
+ *  characters each in their shortest decimal, and its two separators. */
+const PUBLISH_FRAME_OVERHEAD_MAX_BYTES = HEADER + 2 * 25 + 2
 
 /** A closed channel of the page's: the last seq the page has of what the server sent on it. */
 type PingEntry = { ix: number; lastSeq: number }

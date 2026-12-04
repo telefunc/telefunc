@@ -13,7 +13,7 @@ import type {
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { Outcome, makePublishInfo, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
 import { broadcastMessages } from '../channelMessages.js'
-import { ServerChannel } from './ServerChannel.js'
+import { ServerChannel, assertFitsPage, passesPage } from './ServerChannel.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { getBroadcastAdapter } from '../../broadcast/broadcastAdapter.js'
 import type {
@@ -29,11 +29,12 @@ import { toError } from '../../../utils/toError.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { channelMemory, MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { ACK_STATUS, encode, type AckResultStatus } from '../../wire/frame.js'
+import { ACK_STATUS, PUBLISH_FRAME_OVERHEAD_MAX_BYTES, encode, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { ChannelDataFrame } from '../../wire/frame.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
@@ -700,10 +701,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   private publishBroadcast(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
+    assertPublishFitsPage(serialized)
     return receiptOf(this.key, this.broadcastAdapter().publish(this.key, serialized))
   }
 
   private publishBinaryBroadcast(data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
+    assertPublishFitsPage(data)
     return receiptOf(this.key, this.broadcastAdapter().publishBinary(this.key, data))
   }
 
@@ -794,6 +797,14 @@ function bodyOf<T>(
   return body
 }
 
+/** Throws where a publish makes a frame larger than a page reads, before an adapter or a subscriber takes it. */
+function assertPublishFitsPage(data: string | Uint8Array): void {
+  if (typeof data !== 'string') return assertFitsPage(data.byteLength, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
+  if (passesPage(data, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)) {
+    assertFitsPage(utf8ByteLength(data), PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
+  }
+}
+
 /** Adds the broadcast key to the adapter's receipt. */
 function receiptOf(
   key: string,
@@ -816,6 +827,7 @@ const Broadcast = {
   publish<U = unknown>(key: string, data: ChannelData<U>): ChannelPublishAck | Promise<ChannelPublishAck> {
     const adapter = getBroadcastAdapter()
     const serialized = stringifyValue(data, 'publish')
+    assertPublishFitsPage(serialized)
     return receiptOf(key, adapter.publish(key, serialized))
   },
   /** Receives publishes to the key. `opened` resolves when the backend registers the subscription or it is removed.
@@ -834,6 +846,7 @@ const Broadcast = {
   },
   publishBinary(key: string, data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     const adapter = getBroadcastAdapter()
+    assertPublishFitsPage(data)
     return receiptOf(key, adapter.publishBinary(key, data))
   },
   /** As `subscribe()`, for binary publishes. */
