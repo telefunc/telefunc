@@ -1,6 +1,7 @@
 // What a wire's mux hands an SSE event stream, which counts each frame by its event's bytes.
 
 import { expect, test } from 'vitest'
+import { WIRE_PIECE_MIN_BYTES } from '../constants.js'
 import { WireMux } from './WireMux.js'
 import { eventBytes, eventFrameBytes } from './PathEstimate.js'
 import { encode } from '../wire/frame.js'
@@ -39,4 +40,16 @@ test('what waits of a frame under way counts as the event of its rest', () => {
   mux.take(1, () => 3500, { turn: Number.POSITIVE_INFINITY, whole: Number.POSITIVE_INFINITY, pieces: true })
   // 392 bytes left: 8 + ceil(4 × 392 / 3).
   expect(mux.waitingBytes).toBe(531)
+})
+
+test('a turn at its floor, while another lane waits, still hands the smallest piece', () => {
+  const mux = eventsMux()
+  mux.push(encode.text(2, 'y'.repeat(2993), 1))
+  const handing = mux.take(1, () => Number.POSITIVE_INFINITY, {
+    turn: WIRE_PIECE_MIN_BYTES,
+    whole: WIRE_PIECE_MIN_BYTES,
+    pieces: true,
+  })
+  if (handing === null || handing.whole) throw new Error('expected a piece')
+  expect(handing.n).toBe(WIRE_PIECE_MIN_BYTES)
 })

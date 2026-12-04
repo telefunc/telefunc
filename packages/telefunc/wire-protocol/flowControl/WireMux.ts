@@ -3,6 +3,7 @@ export type { BufferedWireQueue, Handing, Turn, WireQueue }
 
 import { Fifo } from '../../utils/Fifo.js'
 import { assert } from '../../utils/assert.js'
+import { WIRE_PIECE_MIN_BYTES } from '../constants.js'
 import type { Receipt } from '../wire/frame.js'
 import type { PathEstimate } from './PathEstimate.js'
 import { readU16 } from '../wire/header.js'
@@ -104,7 +105,8 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
 
   /** What lane `lane`'s head hands now: whole where it fits `room` (what it may have, its `unit` the body where it has
    *  one), `turn` while another lane waits, and `whole`, all as `sizeOf` counts; else, with `pieces`, a piece that
-   *  fits. Null where it has none it may hand. A head that went whole, or whose last piece went, is off the lane. */
+   *  fits, a turn and `whole` allowing at least the smallest. Null where it has none it may hand. A head that went
+   *  whole, or whose last piece went, is off the lane. */
   take(
     lane: number,
     room: (unit: Uint8Array<ArrayBuffer>) => number,
@@ -127,8 +129,10 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
       if (body !== undefined) this.shift(lane)
       return { whole: true, head, body }
     }
-    // A piece carries its descriptor ahead of the slice, in the same room.
-    const n = pieces ? sliceBytes(unit.byteLength - cut, this.bytesIn(fits) - PIECE_HEADER_BYTES) : 0
+    // A piece carries its descriptor ahead of the slice, in the same room; a turn at its floor takes the smallest.
+    const minPiece = this.sizeOf(WIRE_PIECE_MIN_BYTES + PIECE_HEADER_BYTES)
+    const pieceFits = Math.min(room(unit), Math.max(share, minPiece), Math.max(whole, minPiece))
+    const n = pieces ? sliceBytes(unit.byteLength - cut, this.bytesIn(pieceFits) - PIECE_HEADER_BYTES) : 0
     if (n === 0) return null
     if (cut + n < unit.byteLength) this.cuts.set(lane, cut + n)
     else {
