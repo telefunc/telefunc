@@ -11,7 +11,14 @@ import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
-import { Demands, Ingress, recordBytes, type IngressOwner, type PathEstimate } from '../../flowControl/PathEstimate.js'
+import {
+  Demands,
+  Ingress,
+  eventBytes,
+  recordBytes,
+  type IngressOwner,
+  type PathEstimate,
+} from '../../flowControl/PathEstimate.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
@@ -255,7 +262,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
    *  it, and the path takes it (`PathEstimate.takesLossy`). */
   lossyTakes(ix: number, bytes: number): boolean {
     if (this.state !== 'open' || this.owed || this.queue.waitingPublishes(ix) > 0) return false
-    return this.path.takesLossy(bytes, performance.now())
+    // As its path counts the frame: a WebSocket's bytes, or its SSE event's.
+    return this.path.takesLossy(this.mode.kind === 'socket' ? bytes : eventBytes(bytes), performance.now())
   }
 
   /** The wire closed: drops what is sent from now on and the wakes it holds, and stops its sender. `ends: 'first'`, at an end the server

@@ -1,4 +1,4 @@
-export { PathEstimate, Ingress, Demands, countsFrontier, eventBytes, recordBytes }
+export { PathEstimate, Ingress, Demands, countsFrontier, eventBytes, eventFrameBytes, recordBytes }
 export type { IngressOwner, Sizes }
 
 import {
@@ -35,6 +35,11 @@ function countsFrontier(frame: Uint8Array): boolean {
 /** An SSE event's bytes for a record of `bytes`, base64url unpadded. */
 function eventBytes(bytes: number): number {
   return 8 + Math.ceil((4 * bytes) / 3)
+}
+
+/** The most bytes of a record an SSE event of `size` carries: `eventBytes`' inverse. */
+function eventFrameBytes(size: number): number {
+  return Math.max(0, Math.floor((3 * (size - 8)) / 4))
 }
 
 /** An upload record's bytes for a frame of `bytes`, its u32 length ahead of it. */

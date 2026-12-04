@@ -453,6 +453,7 @@ class SseTransport implements UpgradeSource {
         path: this.link.path,
         ...recordWriter(body),
         unitBytes: recordBytes,
+        frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
         asking,
       }),

@@ -8,7 +8,7 @@ import { encodeSseEvent, sseEvent } from '../../wire/SseEvents.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
 import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { PathEstimate, eventBytes } from '../../flowControl/PathEstimate.js'
+import { PathEstimate, eventBytes, eventFrameBytes } from '../../flowControl/PathEstimate.js'
 import { assert } from '../../../utils/assert.js'
 
 /** The events a pass hands go to the stream in chunks of whole events of at most a slice of their frames' bytes, a
@@ -65,6 +65,7 @@ class EventStream implements BufferedWireQueue {
       },
       flush: () => this.pushEvents(),
       unitBytes: eventBytes,
+      frameBytes: eventFrameBytes,
       pingInterval: () => pingInterval,
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
       onTaken: () => {

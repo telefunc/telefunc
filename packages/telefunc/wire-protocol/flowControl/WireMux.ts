@@ -54,8 +54,10 @@ type Handing<Unit> =
 
 type WireMuxOptions<Unit> = {
   frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
-  /** What a waiting frame of `bytes` adds to `bytes`. */
+  /** What a frame of `bytes` takes on its carrier, which the room, a turn and the largest whole frame count in. */
   sizeOf?: (bytes: number) => number
+  /** The most bytes of a frame that take `size` on its carrier: `sizeOf`'s inverse. */
+  bytesIn?: (size: number) => number
 }
 
 /** What one direction of a wire holds back till its turn: a lane per channel, the lanes taking turns, so that no
@@ -70,24 +72,39 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   private readonly cuts = new Map<number, number>()
   private readonly frameOf: (unit: Unit) => Uint8Array<ArrayBuffer>
   private readonly sizeOf: (bytes: number) => number
+  private readonly bytesIn: (size: number) => number
   /** What waits, as `sizeOf` counts it. */
   bytes = 0
 
-  constructor({ frameOf, sizeOf = (bytes) => bytes }: WireMuxOptions<Unit>) {
+  constructor({ frameOf, sizeOf = (bytes) => bytes, bytesIn = (size) => size }: WireMuxOptions<Unit>) {
     this.frameOf = frameOf
     this.sizeOf = sizeOf
+    this.bytesIn = bytesIn
   }
 
   /** What waits, as `sizeOf` counts it, less what of the heads under way went. */
   get waitingBytes(): number {
-    let cut = 0
-    for (const bytes of this.cuts.values()) cut += bytes
-    return this.bytes - cut
+    let went = 0
+    for (const [lane, cut] of this.cuts) {
+      const { byteLength } = this.cutUnit(lane)
+      went += this.sizeOf(byteLength) - this.sizeOf(byteLength - cut)
+    }
+    return this.bytes - went
+  }
+
+  /** The frame lane `lane`'s head cuts: a PUBLISH_TO's body, else the head itself. */
+  private cutUnit(lane: number): Uint8Array<ArrayBuffer> {
+    const units = this.lanes.get(lane)
+    const head = units?.peek()
+    assert(units !== undefined && head !== undefined)
+    const headFrame = this.frameOf(head)
+    const body = headFrame[0] === TAG.PUBLISH_TO ? units.at(1) : undefined
+    return body === undefined ? headFrame : this.frameOf(body)
   }
 
   /** What lane `lane`'s head hands now: whole where it fits `room` (what it may have, its `unit` the body where it has
-   *  one), `turn` while another lane waits, and `whole`; else, with `pieces`, a piece that fits. Null where it has none
-   *  it may hand. A head that went whole, or whose last piece went, is off the lane. */
+   *  one), `turn` while another lane waits, and `whole`, all as `sizeOf` counts; else, with `pieces`, a piece that
+   *  fits. Null where it has none it may hand. A head that went whole, or whose last piece went, is off the lane. */
   take(
     lane: number,
     room: (unit: Uint8Array<ArrayBuffer>) => number,
@@ -102,15 +119,15 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     if (headFrame[0] === TAG.PUBLISH_TO && body === undefined) return null
     const unit = this.frameOf(body ?? head)
     const cut = this.cuts.get(lane) ?? 0
-    const allows = room(unit)
-    const bytes = unit.byteLength + (body === undefined ? 0 : headFrame.byteLength)
     const share = this.lanes.size > 1 ? turn : Number.POSITIVE_INFINITY
-    if (cut === 0 && bytes <= Math.min(allows, share, whole)) {
+    const fits = Math.min(room(unit), share, whole)
+    const size = this.sizeOf(unit.byteLength) + (body === undefined ? 0 : this.sizeOf(headFrame.byteLength))
+    if (cut === 0 && size <= fits) {
       this.shift(lane)
       if (body !== undefined) this.shift(lane)
       return { whole: true, head, body }
     }
-    const n = pieces ? sliceBytes(unit.byteLength - cut, Math.min(allows, share, whole)) : 0
+    const n = pieces ? sliceBytes(unit.byteLength - cut, this.bytesIn(fits)) : 0
     if (n === 0) return null
     if (cut + n < unit.byteLength) this.cuts.set(lane, cut + n)
     else {

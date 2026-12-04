@@ -16,6 +16,8 @@ type StreamSenderOptions = {
   flush: () => boolean
   /** The bytes a frame of `bytes` takes on the stream. */
   unitBytes: (bytes: number) => number
+  /** The most bytes of a frame that take `size` on the stream: `unitBytes`' inverse. */
+  frameBytes: (size: number) => number
   /** The wire's ping interval now, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
   pingInterval: () => number
   /** Whether the stream asks for more as the sender starts. */
@@ -42,7 +44,7 @@ class StreamSender {
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
 
-  constructor({ path, write, flush, unitBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
+  constructor({ path, write, flush, unitBytes, frameBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
     this.path = path
     this.write = write
     this.flush = flush
@@ -50,7 +52,11 @@ class StreamSender {
     this.pingInterval = pingInterval
     this.asking = asking
     this.onTaken = onTaken
-    this.waiting = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame, sizeOf: unitBytes })
+    this.waiting = new WireMux({
+      frameOf: (frame: Uint8Array<ArrayBuffer>) => frame,
+      sizeOf: unitBytes,
+      bytesIn: frameBytes,
+    })
   }
 
   /** Sends `frame`: the wire's own as the stream asks, data as its lane, the stream and the path's room allow. A
