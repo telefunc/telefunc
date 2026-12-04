@@ -86,7 +86,8 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
       bytes,
       go: () => {
         const answer = this.publishNewest(encodeFrame, kept)
-        for (const each of [...this.skipped.splice(0), receipt]) answer.then(each.resolve, each.reject)
+        for (const each of this.skipped.splice(0)) each.resolve(answer)
+        receipt.resolve(answer)
       },
       keep: () => (kept = keep(kept)),
       skipped: () => this.skipped.push(receipt),
