@@ -11,6 +11,7 @@ import { toError } from '../../../utils/toError.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { OrderedStubs } from './OrderedStubs.js'
 import { Outcome } from '../../channel/channel.js'
+import { channelMemory } from '../../channel/server/channelMemory.js'
 import type {
   BroadcastBinaryOnMessage,
   BroadcastDelivery,
@@ -101,9 +102,7 @@ class CloudflareBucketPublishBuffer {
     data: string | Uint8Array,
     send: (data: string | Uint8Array) => Promise<BroadcastPublishResult>,
   ): Promise<BroadcastPublishResult> {
-    let bytes: number
-    if (typeof data === 'string') bytes = utf8ByteLength(data)
-    else bytes = data.byteLength
+    const bytes = channelMemory.heldFrameBytes(typeof data === 'string' ? utf8ByteLength(data) : data.byteLength)
     return new Promise((resolve, reject) => {
       const pending = { resolve, reject }
       if (!this.admit(bytes, pending)) return

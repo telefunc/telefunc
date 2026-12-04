@@ -349,6 +349,38 @@ describe('cloudflare broadcast routing', () => {
     expect(publishTargets).toEqual(['telefunc:broadcast:authority:room:test'])
   })
 
+  it('holds at most 4096 empty publishes while a presence is written: each counts 512 bytes of 2 MiB', async () => {
+    const transport = createTransport(1)
+    const kv = createMockKV()
+    let releaseKVPut = () => {}
+    const kvPutReady = new Promise<void>((resolve) => {
+      releaseKVPut = resolve
+    })
+    const put = kv.put.bind(kv)
+    kv.put = async (...args: Parameters<KVNamespace['put']>) => {
+      await kvPutReady
+      return put(...args)
+    }
+    transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
+    transport.attachKV(kv)
+    transport.attachIsolateInfo('weur')
+
+    transport.runInObject('telefunc-shard-weur-0', () => transport.subscribeBinary('room:cold', () => {}))
+    const outcomes: string[] = []
+    for (let index = 0; index <= 4096; index++) {
+      transport.publishBinary('room:cold', new Uint8Array()).then(
+        () => outcomes.push('sent'),
+        () => outcomes.push('evicted'),
+      )
+    }
+    await flushMicrotasks()
+    expect(outcomes).toEqual(['evicted'])
+
+    releaseKVPut()
+    await flushCoordinatorTurn()
+    expect(outcomes.filter((outcome) => outcome === 'sent')).toHaveLength(4096)
+  })
+
   it('does not deliver locally before ordered publish setup completes', async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
