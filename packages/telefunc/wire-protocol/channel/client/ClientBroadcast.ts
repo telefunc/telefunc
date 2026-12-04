@@ -46,7 +46,7 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   publish(data: ChannelData<T>): Promise<ChannelPublishAck> {
     if (this.stopped) throw this.lifecycle.sendRefusal()
     const text = stringifyValue(data, 'publish')
-    const ret = this.sendPublish(encode.publishAckReq, text, HEADER + utf8ByteLength(text), (same) => same)
+    const ret = this.sendPublish(encode.publishAckReq, text, (same) => same)
     ret.catch(() => {})
     return ret
   }
@@ -61,29 +61,23 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
 
   publishBinary(data: Uint8Array): Promise<ChannelPublishAck> {
     if (this.stopped) throw this.lifecycle.sendRefusal()
-    const ret = this.sendPublish(
-      encode.publishBinaryAckReq,
-      data,
-      HEADER + data.byteLength,
-      (bytes) => new Uint8Array(bytes),
-    )
+    const ret = this.sendPublish(encode.publishBinaryAckReq, data, (bytes) => new Uint8Array(bytes))
     ret.catch(() => {})
     return ret
   }
 
-  /** On a lossy broadcast, a publish of a frame of `bytes` waits for its path as a lossy send does, and one that takes
-   *  the place of others gets their receipt; `keep` copies its data where it waits. */
-  private sendPublish<D>(
+  /** On a lossy broadcast, a publish waits for its path as a lossy send does, and one that takes the place of others
+   *  gets their receipt; `keep` copies its data where it waits. */
+  private sendPublish<D extends string | Uint8Array>(
     encodeFrame: SequencedEncoder<D>,
     data: D,
-    bytes: number,
     keep: (data: D) => D,
   ): Promise<ChannelPublishAck> {
     if (!this.lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
     const receipt = createDeferred<ChannelPublishAck>()
     let kept = data
     this.sendLossy({
-      bytes,
+      bytes: HEADER + (typeof data === 'string' ? utf8ByteLength(data) : data.byteLength),
       go: () => {
         const answer = this.publishNewest(encodeFrame, kept)
         for (const each of this.skipped.splice(0)) each.resolve(answer)
