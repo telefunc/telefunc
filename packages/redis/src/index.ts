@@ -74,6 +74,7 @@ class RedisTransport implements BroadcastTransport {
     this.prefix = options.prefix ?? DEFAULT_PREFIX
     this.publisher.defineCommand(PUBLISH_CMD, { numberOfKeys: 2, lua: PUBLISH_LUA })
     this.subscriber.on('messageBuffer', this.onMessage)
+    this.subscriber.on('error', this.onSubscriberError)
   }
 
   async send(key: string, payload: string): Promise<{ seq: number; timestamp: number }> {
@@ -156,6 +157,12 @@ class RedisTransport implements BroadcastTransport {
   private releaseWaiters(): void {
     const oldest = this.subscribing.values().next().value?.order ?? Number.POSITIVE_INFINITY
     while (this.waiters.length > 0 && this.waiters[0]!.upTo < oldest) this.waiters.shift()!.resolve()
+  }
+
+  // The subscriber is a connection of the client's own: its errors go to the client's 'error' listeners.
+  private readonly onSubscriberError = (err: unknown): void => {
+    if (this.publisher.listenerCount('error') > 0) this.publisher.emit('error', err)
+    else console.error('[@telefunc/redis] Redis subscriber connection error:', err)
   }
 
   private readonly onMessage = (channelBytes: Uint8Array, frame: Uint8Array): void => {
