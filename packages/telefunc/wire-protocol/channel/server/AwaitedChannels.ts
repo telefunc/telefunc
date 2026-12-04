@@ -7,6 +7,7 @@ import type { RefusalCause } from '../endCause.js'
 import type { WireEntry } from './ChannelMux.js'
 import type { RecvBacklog } from './RecvBacklog.js'
 import { assert } from '../../../utils/assert.js'
+import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 type HeldFrame = { frame: ChannelFrame; bytes: number }
 
@@ -172,13 +173,15 @@ class RegistrationWaits {
     let waiting = this.byId.get(awaited.channelId)
     if (waiting === undefined) this.byId.set(awaited.channelId, (waiting = new Set()))
     waiting.add(awaited)
-    status.timer = setTimeout(() => {
-      const stopped = this.stop(awaited)
-      // Each way out of the wait stops this timer first.
-      assert(stopped)
-      if (status.result.tag === 'refused') return
-      awaited.entry.state.awaited.expire(awaited)
-    }, ttlMs)
+    status.timer = unrefTimer(
+      setTimeout(() => {
+        const stopped = this.stop(awaited)
+        // Each way out of the wait stops this timer first.
+        assert(stopped)
+        if (status.result.tag === 'refused') return
+        awaited.entry.state.awaited.expire(awaited)
+      }, ttlMs),
+    )
   }
 
   /** Returns whether registration must refuse the given channel. */

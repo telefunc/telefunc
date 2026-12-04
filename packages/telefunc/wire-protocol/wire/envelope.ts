@@ -132,6 +132,9 @@ type SseRequestMetadata = {
   kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
 }
 
+/** A page's connId is a UUID: anything far longer is no page's. */
+const CONN_ID_MAX_LENGTH = 128
+
 /** On the wire, a kind other than `batch` is its name set to `true`. */
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
 
@@ -178,7 +181,10 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
   assertProtocol(isObject(value), 'SSE request metadata is not an object')
   const { connId } = value
-  assertProtocol(typeof connId === 'string' && connId.length > 0, 'SSE request connId')
+  assertProtocol(
+    typeof connId === 'string' && connId.length > 0 && connId.length <= CONN_ID_MAX_LENGTH,
+    'SSE request connId',
+  )
   let kind: SseRequestMetadata['kind'] = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
     if (value[flag] !== true) continue

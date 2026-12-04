@@ -67,6 +67,7 @@ import {
 } from './publishInfo.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder, textEncoder } from './envelope.js'
+import { MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
 
 const PING_ENTRY_BYTES = 6
 const PONG_ENTRY_BYTES = 7
@@ -607,9 +608,16 @@ function decode(frame: Uint8Array): DecodedFrame {
       if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
       const tail = payload.length - 4
       assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
+      assertProtocol(tail / DEMAND_ROW_BYTES <= MAX_CHANNELS_PER_CONNECTION, 'RECEIPT_REQ over the channel cap')
       const rows: Demand['rows'] = []
+      const seen = new Set<number>()
       for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
-        rows.push({ ix: readU16(payload, offset), axes: payload[offset + 2] as number })
+        const ix = readU16(payload, offset)
+        const axes = payload[offset + 2] as number
+        assertProtocol(!seen.has(ix), 'RECEIPT_REQ names a channel twice')
+        assertProtocol(axes >= 1 && axes <= 3, `RECEIPT_REQ axes ${axes}`)
+        seen.add(ix)
+        rows.push({ ix, axes })
       }
       return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows } }
     }

@@ -145,6 +145,8 @@ type WireState = {
   recvChain: Promise<unknown> | null
   /** A message can complete at most one RECONCILE or BARRIER. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
+  /** Whether a PING of this message acknowledged the session's channels: the message's other PINGs don't again. */
+  messagePinged: boolean
   recvBacklog: RecvBacklog
   awaited: AwaitedChannels
   /** Channels attaching in this turn, before its session holds them: what they send counts in the headroom too. */
@@ -203,6 +205,11 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Exposed for transport-level race timers (SSE's `waitForWire`). */
   get connectTtl(): number {
     return this.options.connectTtl
+  }
+
+  /** The largest frame a page may send, whole or in pieces: the runtime's limit on one message, where it has one. */
+  get maxFrameBytes(): number {
+    return getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
   }
 
   /** Bounds how long SSE can read a request body after its wire closes. */
@@ -283,6 +290,7 @@ class ChannelMux implements UpgradeStagesOwner {
         pongedAt: performance.now(),
         recvChain: null,
         messageReconcile: null,
+        messagePinged: false,
         recvBacklog,
         awaited: new AwaitedChannels({ backlog: recvBacklog, waits: this.registrationWaits }),
         attaching,
@@ -322,7 +330,7 @@ class ChannelMux implements UpgradeStagesOwner {
           reconnectTimeout: this.options.reconnectTimeout,
           idleTimeout: this.options.idleTimeout,
           pingInterval: this.options.pingInterval,
-          maxFrameBytes: getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES,
+          maxFrameBytes: this.maxFrameBytes,
           creditWindow: this.options.creditWindow,
           sseFlushThrottle: this.options.sseFlushThrottle,
           ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
@@ -420,6 +428,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return Promise.resolve(null)
     entry.state.messageReconcile = null
+    entry.state.messagePinged = false
     // One read: every frame of the message arrived with it.
     entry.sender.ingress.arrived(performance.now())
     const arrival = counted ? 'read' : 'uncounted'
@@ -491,9 +500,9 @@ class ChannelMux implements UpgradeStagesOwner {
     this.answerArrival(entry, now)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
+    assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
-    const cap = getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
-    assertProtocol(piece.total <= cap, 'PIECE of a frame over the cap')
+    assertProtocol(piece.total <= this.maxFrameBytes, 'PIECE of a frame over the cap')
     const { fragments } = state
     const heldBefore = fragments.held
     const assembled = fragments.add(piece, piece.piece)
@@ -523,9 +532,9 @@ class ChannelMux implements UpgradeStagesOwner {
    *  channel's window ends, else the session. */
   private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
     const tag = readTag(rawFrame)
-    const maxFrameBytes = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : WIRE_MAX_RAW_FRAME_BYTES
+    const cap = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : this.maxFrameBytes
     const byteLength = rawFrame.byteLength
-    if (byteLength > maxFrameBytes) {
+    if (byteLength > cap) {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
     }
     const { state } = entry
@@ -675,7 +684,10 @@ class ChannelMux implements UpgradeStagesOwner {
     assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
     this.resetPingTimer(entry)
     // The session's channels acknowledge what arrived, so the page's replay lets it go.
-    for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
+    if (!entry.state.messagePinged) {
+      entry.state.messagePinged = true
+      for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
+    }
     if (ended.length === 0 || entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
     // What it names, the page sent before it: answered once the frames ahead of it had their turn.
     this.pong(entry, [])

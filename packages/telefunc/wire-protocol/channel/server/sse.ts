@@ -6,12 +6,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getServerConfig } from '../../../node/server/serverConfig.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
-import {
-  CHANNEL_TRANSPORT,
-  SSE_METADATA_MAX_BYTES,
-  STATUS_CODE_WIRE_VERSION,
-  WIRE_MAX_RAW_FRAME_BYTES,
-} from '../../constants.js'
+import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
@@ -93,14 +88,19 @@ class SseServerTransport {
     let keepReader = false
     try {
       let metadata: SseRequestMetadata
+      // Its metadata comes within `connectTtl`, or the request is let go as one cut short: Bun keeps no deadline of its
+      // own on an SSE request (`serve/bun.ts`).
+      const deadline = unrefTimer(setTimeout(() => reader.letGo(), this.mux.connectTtl))
       try {
         const rawMetadata = await reader.readFrame(SSE_METADATA_MAX_BYTES)
-        if (rawMetadata === null) return refuse(REFUSED.noBody)
+        if (rawMetadata === null) return refuse(reader.truncation().by === 'body' ? REFUSED.noBody : REFUSED.truncated)
         metadata = parseMetadata(textDecoder.decode(rawMetadata))
       } catch (err) {
         if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
         if (err instanceof ProtocolViolationError || err instanceof OversizeFrameError) return refuse(REFUSED.metadata)
         throw err
+      } finally {
+        clearTimeout(deadline)
       }
       const response = await this.dispatch(metadata, reader, useNodeStream, request)
       keepReader = metadata.kind === 'streamResponse' && response.statusCode === 200
@@ -121,11 +121,11 @@ class SseServerTransport {
         case 'streamResponse':
           return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
         case 'streamRequest':
-          return await this.handleStreamRequestPost(connId, reader)
+          return await this.handleStreamRequestPost(connId, reader, request.signal)
         case 'close':
           return this.handleClosePost(connId)
         case 'batch':
-          return await this.handleBatchPost(connId, reader)
+          return await this.handleBatchPost(connId, reader, request.signal)
       }
     } catch (err) {
       // A body that ends mid-frame is the client's: refused, quietly. Anything else is our bug — rethrow so the request
@@ -179,8 +179,12 @@ class SseServerTransport {
 
   /** Long-lived client→server upload POST. The body streams for the wire's lifetime, so every
    *  frame is dispatched fire-and-forget — awaiting one would stall the read loop behind it. */
-  private async handleStreamRequestPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
-    const wire = await this.resolveWire(connId)
+  private async handleStreamRequestPost(
+    connId: string,
+    reader: FrameReader,
+    signal: AbortSignal,
+  ): Promise<SseChannelHttpResponse> {
+    const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     // The open-ack is the client's duplex probe (ACK ⇒ its upload bytes reached the server) and must
     // not wait on reconcile settlement, or a slow attach would falsely demote a healthy duplex wire to
@@ -218,8 +222,12 @@ class SseServerTransport {
   /** Short-lived outbox batch POST. A RECONCILE's RECONCILED goes as it is answered, ahead of what the frames behind it
    *  send: those are what the page carries with it, which it doesn't replay. Tracked in `pendingDispatches` so
    *  `runStreamResponse` won't send its own reconciled mid-batch. */
-  private async handleBatchPost(connId: string, reader: FrameReader): Promise<SseChannelHttpResponse> {
-    const wire = await this.resolveWire(connId)
+  private async handleBatchPost(
+    connId: string,
+    reader: FrameReader,
+    signal: AbortSignal,
+  ): Promise<SseChannelHttpResponse> {
+    const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
     const drain = this.drain(wire, reader, (outcome) => {
@@ -330,7 +338,7 @@ class SseServerTransport {
    *  rest of the body. */
   private async nextFrame(wire: SseWire, reader: FrameReader): Promise<Uint8Array<ArrayBuffer> | null> {
     try {
-      return await reader.readFrame(WIRE_MAX_RAW_FRAME_BYTES, HEADER)
+      return await reader.readFrame(this.mux.maxFrameBytes, HEADER)
     } catch (err) {
       if (!(err instanceof StreamTruncatedError) || !wire.closed) throw err
       await reader.discardRest('server')
@@ -338,11 +346,11 @@ class SseServerTransport {
     }
   }
 
-  private async resolveWire(connId: string): Promise<SseWire | null> {
+  private async resolveWire(connId: string, signal: AbortSignal): Promise<SseWire | null> {
     const wire = this.mux.getWireByConnId<SseWire>(connId)
     if (wire) return wire
-    if (this.closedWires.has(connId)) return null
-    return await this.waitForWire(connId)
+    if (this.closedWires.has(connId) || signal.aborted) return null
+    return await this.waitForWire(connId, signal)
   }
 
   private rememberClosed({ connId }: SseWire, hold: SessionHold | null): void {
@@ -350,9 +358,9 @@ class SseServerTransport {
     unrefTimer(setTimeout(() => this.closedWires.delete(connId), this.mux.connectTtl))
   }
 
-  /** As `RegistrationWaits.stop`: the timeout path must remove the
+  /** As `RegistrationWaits.stop`: the timeout path, and the request's abort, must remove the
    *  waiter and (when last) the map entry, or abandoned data POSTs leak an entry forever. */
-  private waitForWire(connId: string): Promise<SseWire | null> {
+  private waitForWire(connId: string, signal: AbortSignal): Promise<SseWire | null> {
     return new Promise<SseWire | null>((resolve) => {
       let settled = false
       let timer: ReturnType<typeof setTimeout>
@@ -369,11 +377,14 @@ class SseServerTransport {
           this.pendingWires.delete(connId)
         }
         clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
         resolve(wire)
       }
       const waiter = (wire: SseWire | null): void => settle(wire)
+      const onAbort = (): void => settle(null)
       pending.add(waiter)
-      timer = setTimeout(() => settle(null), this.mux.connectTtl)
+      signal.addEventListener('abort', onAbort, { once: true })
+      timer = unrefTimer(setTimeout(() => settle(null), this.mux.connectTtl))
     })
   }
 

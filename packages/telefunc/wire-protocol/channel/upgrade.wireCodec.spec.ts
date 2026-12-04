@@ -44,6 +44,17 @@ test('a BARRIER with every channel a connection may hold under the longest id is
   expect(decodeClientFrame(encoded, WIRE_MAX_CTRL_FRAME_BYTES)).toEqual({ tag: TAG.BARRIER, payload: max })
 })
 
+test("a RECEIPT_REQ names each channel once, no more than a connection's, each on a credit axis", () => {
+  const rows = (length: number, axes = 3) => Array.from({ length }, (_, ix) => ({ ix, axes }))
+  const receiptReq = (demandRows: { ix: number; axes: number }[]) =>
+    decodeClientFrame(encode.receiptReq(1, { roundUs: 0, rows: demandRows }), WIRE_MAX_CTRL_FRAME_BYTES)
+  expect(receiptReq(rows(MAX_CHANNELS_PER_CONNECTION))).toMatchObject({ tag: TAG.RECEIPT_REQ })
+  expect(() => receiptReq(rows(MAX_CHANNELS_PER_CONNECTION + 1))).toThrow(ProtocolViolationError)
+  expect(() => receiptReq([...rows(1), ...rows(1)])).toThrow(ProtocolViolationError)
+  expect(() => receiptReq(rows(1, 0))).toThrow(ProtocolViolationError)
+  expect(() => receiptReq(rows(1, 4))).toThrow(ProtocolViolationError)
+})
+
 describe('decodeClientFrame — hostile schemas', () => {
   const badReconcile: [string, Record<string, unknown>][] = [
     ['no sessionId', { open: goodOpen }],
