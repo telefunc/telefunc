@@ -16,6 +16,9 @@ import { serializeTelefunctionResult } from '../../node/server/runTelefunc/seria
 import { createRequestContext } from '../../node/server/context/requestContext.js'
 import { getServerConfig } from '../../node/server/serverConfig.js'
 import { parseResponse } from './client/response/parse.js'
+import { getGcRegistry } from '../../utils/GcRegistry.js'
+
+const hasGc = typeof (globalThis as { gc?: () => void }).gc === 'function'
 
 test('a returned Promise that rejects before its first pull rejects that pull, unhandled never', async () => {
   const unhandled: unknown[] = []
@@ -207,6 +210,29 @@ describe('a stream argument on a connection', () => {
     expect(streams.map((stream) => stream.locked)).toEqual([true, true])
     abortController.abort()
     await vi.waitFor(() => expect(sources.map((source) => source.cancels)).toEqual([1, 1]))
+  })
+
+  // Needs real GC, so it runs only under `node --expose-gc` and skips otherwise.
+  test.skipIf(!hasGc)('that the app drops is collected once its call ends, with its cleanup', async () => {
+    const { call } = connectionOf(0)
+    const entries = (getGcRegistry() as unknown as { entries: Set<object> }).entries
+    const earlier = new Set(entries)
+    const added = () => [...entries].filter((entry) => !earlier.has(entry))
+    // Calls and aborts inside a sync frame, so that only the WeakRef outlives it.
+    const stream = (() => {
+      const abortController = new AbortController()
+      const { stream } = sourceOf(42)
+      call([stream], undefined, abortController)
+      abortController.abort()
+      return new WeakRef(stream)
+    })()
+    expect(added()).toHaveLength(1)
+    for (let i = 0; i < 8; i++) {
+      ;(globalThis as { gc?: () => void }).gc!()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(stream.deref()).toBe(undefined)
+    expect(added()).toEqual([])
   })
 
   test('given twice fails before reading it', async () => {

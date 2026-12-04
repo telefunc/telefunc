@@ -18,13 +18,20 @@ function pumpClientProducerToChannel(createProducer: () => StreamingProducer, co
   // Its channel first: a connection with no room for it leaves the stream unread, for a call on another one.
   const channel = new ClientChannel({ channelId: randomUuid(), connection })
   return {
-    metadata: { channelId: channel.id },
+    ...channelLifetime(channel),
     start() {
       void pumpToChannel(channel, createProducer(), {
         errorPayload: () => NO_DETAIL,
         reconnectWindow: () => channel._connection.reconnectWindow(),
       })
     },
+  }
+}
+
+// Out of the producer's scope: the GC registry holds `close()`, which would otherwise keep the app's stream alive.
+function channelLifetime(channel: ClientChannel) {
+  return {
+    metadata: { channelId: channel.id },
     async close() {
       await channel.close()
     },
