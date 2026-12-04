@@ -34,6 +34,8 @@ type CallContext = {
   telefuncUrl: string
 }
 
+type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+
 type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
@@ -62,7 +64,9 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
   const abortSignal = callContext.abortController.signal
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
-  const aborts: ((abortError: AbortError) => void)[] = []
+  const replacedValues: Replaced[] = []
+  const streams = new Set<ReadableStream>()
+  const startPumps: (() => void)[] = []
 
   const replacer = createRequestReplacer(
     {
@@ -75,31 +79,20 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        const { start, ...stream } = pumpClientProducerToChannel(createProducer, connection)
+        startPumps.push(start)
+        return stream
       },
     },
     function onReplaced(replaced) {
-      {
-        // Track the user's actual value — when they drop all references to it, close.
-        // (Unlike the response side, we don't create a value here; the user already
-        //  holds the original, so it serves as its own GC anchor.)
-        const { value, close } = replaced
-        assert(isObjectOrFunction(value))
-        getGcRegistry().register(value, close)
-      }
-
-      {
-        const { close, abort } = replaced
-        aborts.push(abort)
-        abortSignal.addEventListener(
-          'abort',
-          () => {
-            abort(makeAbortError(undefined, callContext))
-          },
-          { once: true },
-        )
-        requestCloseHandlers.push(close)
-      }
+      replacedValues.push(replaced)
+      const { value } = replaced
+      if (!(value instanceof ReadableStream)) return
+      assertUsage(
+        !streams.has(value),
+        'A ReadableStream is given twice to one telefunction call, which can read it only once: give it once.',
+      )
+      streams.add(value)
     },
     callContext.extensionRequestTypes,
   )
@@ -107,9 +100,26 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    // The call won't be made: the channels of the values serialized before the failure end.
-    for (const abort of aborts) abort(makeAbortError(undefined, callContext))
+    // The call won't be made: the channels of the values serialized before the failure end, and no stream was read.
+    for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
+  }
+  // Only now that nothing can refuse the call does it read the app's streams.
+  for (const start of startPumps) start()
+  for (const { value, close, abort } of replacedValues) {
+    // Track the user's actual value — when they drop all references to it, close.
+    // (Unlike the response side, we don't create a value here; the user already
+    //  holds the original, so it serves as its own GC anchor.)
+    assert(isObjectOrFunction(value))
+    getGcRegistry().register(value, close)
+    abortSignal.addEventListener(
+      'abort',
+      () => {
+        abort(makeAbortError(undefined, callContext))
+      },
+      { once: true },
+    )
+    requestCloseHandlers.push(close)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }

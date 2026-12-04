@@ -129,13 +129,13 @@ describe('a stream argument on a connection', () => {
     const connectionKey = crypto.randomUUID()
     const connection = { telefuncUrl: 'http://test.local/_telefunc', transports: ['sse' as const], connectionKey }
     for (let i = 0; i < channels; i++) new ClientChannel({ channelId: crypto.randomUUID(), connection })
-    const call = (stream: ReadableStream<Uint8Array>, key = connectionKey) =>
+    const call = (args: unknown[], key = connectionKey, abortController = new AbortController()) =>
       serializeTelefunctionArguments({
         telefuncFilePath: '/pages/spec/upload.telefunc.ts',
         telefunctionName: 'upload',
-        telefunctionArgs: [stream],
+        telefunctionArgs: args,
         channel: { transports: ['sse'] },
-        abortController: new AbortController(),
+        abortController,
         extensionRequestTypes: [],
         connectionKey: key,
         telefuncUrl: 'http://test.local/_telefunc',
@@ -144,19 +144,72 @@ describe('a stream argument on a connection', () => {
     return { call, openChannel }
   }
 
+  /** A stream whose first chunk is `[byte]`, counting the cancels its source gets. */
+  function sourceOf(byte: number) {
+    const source = {
+      cancels: 0,
+      stream: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([byte]))
+        },
+        cancel() {
+          source.cancels++
+        },
+      }),
+    }
+    return source
+  }
+
+  const firstChunk = async (stream: ReadableStream<Uint8Array>) => (await stream.getReader().read()).value
+
   test('that has no room for its channel leaves the stream unread for another connection', () => {
     const { call } = connectionOf(MAX_CHANNELS_PER_CONNECTION)
     const stream = new ReadableStream<Uint8Array>()
-    expect(() => call(stream)).toThrow('open another with `connectionKey`')
+    expect(() => call([stream])).toThrow('open another with `connectionKey`')
     expect(stream.locked).toBe(false)
-    expect(() => call(stream, crypto.randomUUID())).not.toThrow()
+    expect(() => call([stream], crypto.randomUUID())).not.toThrow()
   })
 
   test('that is locked opens no channel', () => {
     const { call, openChannel } = connectionOf(MAX_CHANNELS_PER_CONNECTION - 1)
     const stream = new ReadableStream<Uint8Array>()
     stream.getReader()
-    expect(() => call(stream)).toThrow('must be unlocked')
+    expect(() => call([stream])).toThrow('must be unlocked')
     expect(() => openChannel()).not.toThrow()
+  })
+
+  test('before a locked one leaves the earlier stream unread', async () => {
+    const { call } = connectionOf(0)
+    const earlier = sourceOf(42)
+    const locked = new ReadableStream<Uint8Array>()
+    locked.getReader()
+    expect(() => call([earlier.stream, locked])).toThrow('must be unlocked')
+    expect(earlier.cancels).toBe(0)
+    expect(earlier.stream.locked).toBe(false)
+    expect(await firstChunk(earlier.stream)).toEqual(new Uint8Array([42]))
+  })
+
+  test('with room for one channel of two leaves both streams unread for another connection', async () => {
+    const { call } = connectionOf(MAX_CHANNELS_PER_CONNECTION - 1)
+    const sources = [sourceOf(42), sourceOf(99)]
+    const streams = sources.map((source) => source.stream)
+    expect(() => call(streams)).toThrow('open another with `connectionKey`')
+    expect(sources.map((source) => source.cancels)).toEqual([0, 0])
+    expect(streams.map((stream) => stream.locked)).toEqual([false, false])
+    // On another connection the call goes, and aborting it cancels the streams it reads.
+    const abortController = new AbortController()
+    expect(() => call(streams, crypto.randomUUID(), abortController)).not.toThrow()
+    expect(streams.map((stream) => stream.locked)).toEqual([true, true])
+    abortController.abort()
+    await vi.waitFor(() => expect(sources.map((source) => source.cancels)).toEqual([1, 1]))
+  })
+
+  test('given twice fails before reading it', async () => {
+    const { call } = connectionOf(0)
+    const source = sourceOf(42)
+    expect(() => call([source.stream, source.stream])).toThrow('given twice')
+    expect(source.cancels).toBe(0)
+    expect(source.stream.locked).toBe(false)
+    expect(await firstChunk(source.stream)).toEqual(new Uint8Array([42]))
   })
 })
