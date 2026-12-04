@@ -77,7 +77,7 @@ That's it: adding <Link href="#local-vs-global-keys">the `global:` prefix</Link>
 
 > Without the `global:` prefix, a key behaves as usual: only the current tab refetches. See <Link href="#local-vs-global-keys" />.
 
-Changes that don't come from a mutation, such as a cron job, can be pushed from the server with <Link href="#server-side-invalidation">`invalidate()`</Link>:
+Changes that don't come from a mutation, such as a cron job, can be pushed from the server <Link href="#server-side-invalidation">with `invalidate()`</Link>:
 
 ```ts
 // server/cron.ts
