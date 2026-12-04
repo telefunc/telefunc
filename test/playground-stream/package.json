@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "^1.49.0",
-    "@cloudflare/workers-types": "^4.20260305.1",
+    "@cloudflare/workers-types": "^5.20260730.1",
     "@tailwindcss/vite": "^4.2.1",
     "@tanstack/ai": "^0.13.0",
     "@tanstack/ai-react": "^0.7.7",
