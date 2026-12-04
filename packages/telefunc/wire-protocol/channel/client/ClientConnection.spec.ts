@@ -290,7 +290,8 @@ function uploadingTransport() {
     owner,
   })
   const acknowledgeUpload = () => downstream?.enqueue(encodeSseEvent(encode.streamRequestOpenAck()))
-  return { transport, opened: opened.promise, upload: upload.promise, acknowledgeUpload }
+  const closeDownstream = () => downstream?.close()
+  return { transport, opened: opened.promise, upload: upload.promise, acknowledgeUpload, closeDownstream }
 }
 
 test('a drain waited for before or after the upload takes the outbox waits for the frames the upload still holds', async () => {
@@ -330,6 +331,24 @@ test('a drain waited for ends with its wire, as what waits goes on the next one'
     expect(drain.settled).toBe(false)
     transport.cancelAttempt()
     await vi.waitFor(() => expect(drain.settled).toBe(true))
+  } finally {
+    transport.dispose()
+  }
+})
+
+test('a drain waited for ends as the downstream ends', async () => {
+  const { transport, opened, closeDownstream } = uploadingTransport()
+  try {
+    transport.start()
+    await opened
+    transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(5_000), 1) })
+    const drain = trackSettled(transport.drained())
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(drain.settled).toBe(false)
+    closeDownstream()
+    await vi.waitFor(() => expect(transport.hasWire()).toBe(false))
+    await Promise.resolve()
+    expect(drain.settled).toBe(true)
   } finally {
     transport.dispose()
   }

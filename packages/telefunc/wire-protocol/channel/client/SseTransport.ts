@@ -534,6 +534,7 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     abortController.abort()
     this.openState = IDLE
+    this.settleDrained()
     this.owner.onTransportClosed(this, answer)
   }
 
@@ -569,6 +570,7 @@ class SseTransport implements UpgradeSource {
       if (this.transportAbort === abortController) {
         this.closeStreamRequest()
         this.openState = IDLE
+        this.settleDrained()
         // Abort any outstanding batch so the next wire can send its outbox.
         abortController.abort()
       }
