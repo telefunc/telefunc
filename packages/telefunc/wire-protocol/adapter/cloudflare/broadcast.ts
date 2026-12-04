@@ -263,8 +263,10 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
   private readonly binarySubs = new Map<string, Map<BroadcastBinaryOnMessage, string>>()
   /** Each request a Durable Object received, with its name: a wire it opens is that Durable Object's. */
   private readonly requestOwners = new WeakMap<Request, string>()
-  /** The stub to each key's authority of this synchronous run, which is one Durable Object's: its publishes in one run
-   *  stay in order. Later runs may be another's, so they get their own. */
+  /** Each Durable Object's publishes to each key's authority, which reach it in the order it made them. */
+  private readonly authorityCalls = new OrderedStubs<TelefuncBroadcastStub>()
+  /** Where it isn't known whose code runs (`runInObject`), the stub to each key's authority of this synchronous run, which
+   *  is one Durable Object's: its publishes in one run stay in order. Later runs may be another's, so they get their own. */
   private readonly authorityStubsOfThisRun = new Map<string, TelefuncBroadcastStub>()
   /** The Durable Object whose code runs (`runInObject`); null on a Worker without AsyncLocalStorage. */
   private readonly runningObject: AsyncLocalStorage<string> | null
@@ -507,7 +509,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       const request: BroadcastPublishRequest = { key, locationBucket }
       if (typeof value === 'string') request.serialized = value
       else request.binaryData = value
-      return unwrapRpcResult(this.getAuthorityStub(key, locationBucket).telefuncBroadcastPublish(request))
+      return unwrapRpcResult(this.callAuthority(key, locationBucket, (stub) => stub.telefuncBroadcastPublish(request)))
     }
     if (member && (member.setupsInFlight > 0 || member.pendingPublishes.flushing)) {
       return member.pendingPublishes.push(data, send)
@@ -650,11 +652,24 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     return `${this.baseInstanceName}:broadcast:${locationBucket}:${bucketShardOrdinal}`
   }
 
-  private getAuthorityStub(key: string, locationHint?: DurableObjectLocationHint): TelefuncBroadcastStub {
+  /** Calls `key`'s authority. A Durable Object's calls share a stub while one is in flight, as all of a Durable Object's
+   *  requests run in one I/O context, and Cloudflare delivers one stub's calls in call order. */
+  private callAuthority<T>(
+    key: string,
+    locationHint: DurableObjectLocationHint,
+    invoke: (stub: TelefuncBroadcastStub) => Promise<T>,
+  ): Promise<T> {
+    const open = () => this.getBoundStub(`${this.baseInstanceName}:broadcast:authority:${key}`, locationHint)
+    const sender = this.runningObject?.getStore()
+    if (sender === undefined) return invoke(this.authorityStubOfThisRun(key, open))
+    return this.authorityCalls.call(JSON.stringify([sender, key]), open, invoke)
+  }
+
+  private authorityStubOfThisRun(key: string, open: () => TelefuncBroadcastStub): TelefuncBroadcastStub {
     let stub = this.authorityStubsOfThisRun.get(key)
     if (!stub) {
       if (this.authorityStubsOfThisRun.size === 0) queueMicrotask(() => this.authorityStubsOfThisRun.clear())
-      stub = this.getBoundStub(`${this.baseInstanceName}:broadcast:authority:${key}`, locationHint)
+      stub = open()
       this.authorityStubsOfThisRun.set(key, stub)
     }
     return stub

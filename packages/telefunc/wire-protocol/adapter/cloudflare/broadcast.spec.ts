@@ -558,6 +558,41 @@ describe('cloudflare broadcast routing', () => {
     ])
   })
 
+  it("a Durable Object's publishes to a key reach its authority through one stub while one is in flight", async () => {
+    const transport = createTransport(1)
+    const calls: string[] = []
+    let stubs = 0
+    const pending: (() => void)[] = []
+    transport.attachBinding(
+      {
+        idFromName: (name: string) => ({ name }),
+        get() {
+          const stub = ++stubs
+          return {
+            telefuncBroadcastPublish({ serialized }: { serialized: string }) {
+              calls.push(`stub ${stub}: ${serialized}`)
+              return new Promise((resolve) => pending.push(() => resolve({ seq: calls.length, timestamp: 1 })))
+            },
+          }
+        },
+      } as unknown as DurableObjectNamespace,
+      'TelefuncDurableObject',
+    )
+    transport.attachKV(createMockKV())
+    transport.attachIsolateInfo('weur')
+
+    const published = transport.runInObject('telefunc-shard-weur-0', async () => {
+      const first = transport.publish('room:order', 'first')
+      await flushMicrotasks()
+      const second = transport.publish('room:order', 'second')
+      for (const release of pending) release()
+      return Promise.all([first, second])
+    })
+    await published
+
+    expect(calls).toEqual(['stub 1: first', 'stub 1: second'])
+  })
+
   it('asserts when isolate info is not attached before subscribe', () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kv = createMockKV()
