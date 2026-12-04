@@ -42,8 +42,10 @@ type GcResult = {
   pageEvents: string[]
 }
 
-/** The page's, as an app keeps one to cancel what it started: never aborted. */
-const pageCalls = new AbortController()
+/** The page's, as an app keeps one to cancel what it started: never aborted. Made at its first use: Cloudflare refuses
+ *  one in a module's global scope, which the page's server rendering evaluates. */
+let pageCalls: AbortController | undefined
+const pageSignal = () => (pageCalls ??= new AbortController()).signal
 
 /** Each case makes its call, uses what it gave or got as an app would, never closes it, and returns what it let go of. */
 const cases: Record<string, (fired: (event: string) => void) => Promise<object[]>> = {
@@ -144,12 +146,12 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
   observable: async () => [await onGcObservable()],
   'signal-stream-arg': async () => {
     const stream = new Blob(['chunk']).stream()
-    await withContext(onGcSignalStreamArg, { signal: pageCalls.signal })(stream)
+    await withContext(onGcSignalStreamArg, { signal: pageSignal() })(stream)
     return [stream]
   },
   'signal-stream-arg-blob': async () => {
     const stream = new Blob(['chunk']).stream()
-    const blob = await withContext(onGcSignalStreamArgBlob, { signal: pageCalls.signal })(stream)
+    const blob = await withContext(onGcSignalStreamArgBlob, { signal: pageSignal() })(stream)
     return [stream, blob]
   },
 }
