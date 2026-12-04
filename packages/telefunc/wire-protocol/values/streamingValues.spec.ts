@@ -24,6 +24,15 @@ test('a returned Promise that rejects before its first pull rejects that pull, u
   }
 })
 
+test('a returned thenable runs once', async () => {
+  let runs = 0
+  const lazy = { then: (resolve: (value: number) => void) => resolve(++runs) }
+  const producer = promiseReplacer.createProducer(lazy as unknown as Promise<number>)
+  const { value } = await producer.next()
+  expect(runs).toBe(1)
+  expect(value).toEqual(new TextEncoder().encode('1'))
+})
+
 describe('a cancelled channel stream', () => {
   const sourceOf = () => {
     let deliver: (frame: Uint8Array) => unknown = () => {}
