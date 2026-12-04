@@ -15,6 +15,9 @@ export default {
       port: 24679,
     },
   },
+  // On every interface, as the Node, Bun and Deno servers listen: a test loads the page from an address other than
+  // localhost.
+  preview: onCloudflare ? { host: true } : undefined,
   plugins: [
     react(),
     vike(),
