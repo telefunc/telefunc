@@ -46,6 +46,14 @@ function testRedisReconnect() {
     })
   })
 
+  test("broadcast: a publish through a client with ioredis' keyPrefix, on a key starting with '}', reaches its subscriber", async () => {
+    await navigate(`${getServerUrl()}/publish`)
+    await page.click('#test-redis-key-prefix')
+    await autoRetry(async () => {
+      expect(await getResult('#redis-key-prefix-result')).deep.equal({ seq: 1, received: ['hello'] })
+    })
+  })
+
   test('broadcast: binary frames published from one reused buffer while Redis reconnects arrive as published', async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-reconnect')
