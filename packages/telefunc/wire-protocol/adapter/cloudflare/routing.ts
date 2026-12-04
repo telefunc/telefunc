@@ -4,7 +4,7 @@ export {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
   TELEFUNC_SHARD_HEADER,
   assertLocationFallbackIsScaled,
-  getBucketCoordinatorScale,
+  relayCount,
   getDeterministicKeyBucketIndex,
   readForwardedTarget,
   readLocationBucket,
@@ -184,15 +184,9 @@ function getScaleCountForBucket(scale: CloudflareScale | undefined, locationBuck
   return 0
 }
 
-/**
- * Derives coordinator count from session count for one location bucket.
- * Coordinators are intentionally fewer than session shards because they aggregate cross-shard fanout work.
- */
-function getBucketCoordinatorScale(scale: CloudflareScale | undefined, locationBucket: LocationBucket): number {
-  const sessionScale = getBucketScale(scale, locationBucket)
-  assert(
-    sessionScale > 0,
-    `Cloudflare bucket coordinator scale does not define any shards for location bucket "${locationBucket}".`,
-  )
-  return Math.ceil(sessionScale / 2)
+/** Relays only aggregate traffic in a bucket that can hold several session DOs. */
+function relayCount(scale: CloudflareScale | undefined, locationBucket: LocationBucket): number {
+  const sessions = getBucketScale(scale, locationBucket)
+  if (sessions <= 1) return 0
+  return Math.ceil(sessions / 2)
 }

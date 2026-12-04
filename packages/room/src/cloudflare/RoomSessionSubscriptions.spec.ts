@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { decodeRoomRecord } from '../server/lanes/lanes.js'
+import { testLinks } from '../test/cloudflareLinks.fixture.js'
 import {
   LEASE_RENEW_EVERY_MS as ROUTE_RENEW_EVERY_MS,
   type BackendReceiver,
@@ -6,7 +8,6 @@ import {
   type TelefuncExtensionNamespace,
 } from 'telefunc/__internal'
 import { RoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
-import { CloudflareRoomDriver } from './CloudflareRoomDriver.js'
 import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { LaneId } from '../backend/contract.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
@@ -26,6 +27,7 @@ function setup(
     grant?: Promise<number> | Array<number | Error | Promise<number>>
     /** The answers to the session's commits. */
     commit?: Array<Error | Promise<never>>
+    remove?: Promise<'removed'>
   },
   lane: LaneId = { kind: 'semantic' },
   registeredBy?: 'operation',
@@ -55,13 +57,14 @@ function setup(
       return Array.isArray(grant) ? answer(grant) : (grant ?? Promise.resolve(1))
     },
     runJoinWithInbox: (args) => {
-      carried.push(args[1])
+      expect(args[1]).toBeInstanceOf(Uint8Array)
+      carried.push(decodeRoomRecord(args[1] as Uint8Array))
       if (typeof args[2] === 'object' && args[2] !== null && 'order' in args[2]) carriedOrders.push(args[2].order)
       return answer(answers.carry ?? [])
     },
     registerRoute: () => (calls.register++, registeredAt.push(Date.now() - startedAt), answer(answers.register)),
     renewRoutes: () => (calls.renew++, answer(answers.renew).then((renewal) => [renewal])),
-    unsubscribeRoute: (args) => (removed.push(args[0]), Promise.resolve('removed')),
+    unsubscribeRoute: (args) => (removed.push(args[0]), answers.remove ?? Promise.resolve('removed')),
     commitLane: () => answer(answers.commit ?? []),
   }
   const namespace: TelefuncExtensionNamespace = {
@@ -76,13 +79,14 @@ function setup(
       }
     },
   }
+  const stopDeliveries = vi.fn<() => void>()
   const member: CloudflareMember = {
+    links: testLinks(namespace),
     bucket: 'weur',
     hostKey: 'host',
-    subscribeLocal: () => () => {},
+    subscribeLocal: () => stopDeliveries,
   }
-  const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
-  const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member, driver })
+  const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
   const receiver: BackendReceiver = { deliver() {} }
   const attempt = subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane, registeredBy }, receiver)
   const states: string[] = []
@@ -94,10 +98,7 @@ function setup(
   /** Another lane of the room, on the same ordered stub. */
   const subscribe = (other: LaneId) => subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane: other }, receiver)
   /** A commit of the session's to the room, through its ordered stub, as the driver's `commitLane` sends it. */
-  const commit = () =>
-    subscriptions
-      .callAuthority('room', (stub) => stub.commitLane('room', 'inc', { kind: 'semantic' }, new Uint8Array()))
-      .catch(() => {})
+  const commit = () => subscriptions.commitLane(['room', 'inc', { kind: 'semantic' }, new Uint8Array()]).catch(() => {})
   /** The session's attempt on `lane`, as its driver finds it. */
   const attemptOn = () => {
     const found = subscriptions.attemptOf('room', 'inc', lane)
@@ -106,6 +107,7 @@ function setup(
   }
   return {
     attempt,
+    stopDeliveries,
     calls,
     grants,
     carried,
@@ -141,6 +143,25 @@ afterEach(() => {
 })
 
 describe('a Cloudflare Room lane', () => {
+  it.each([{ kind: 'control' }, { kind: 'inbox', member: 'receiver' }, { kind: 'semantic' }] as const)(
+    'retires the local receiver for %j before the authority confirms removal',
+    async (lane) => {
+      const removal = Promise.withResolvers<'removed'>()
+      const { attempt, removed, stopDeliveries } = setup(
+        { register: ['registered'], renew: [], remove: removal.promise },
+        lane,
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      const unsubscribed = attempt.unsubscribe()
+      expect(stopDeliveries).toHaveBeenCalledExactlyOnceWith()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(removed).toHaveLength(1)
+      expect(await Promise.race([unsubscribed, 'pending'])).toBe('pending')
+      removal.resolve('removed')
+      await unsubscribed
+    },
+  )
+
   it('whose renewal the room never answers is lost once the renewal is given up, before its 90 s lease could have lapsed, and registers its route again', async () => {
     const { calls, states } = setup({ register: ['registered', 'registered'], renew: [new Promise<never>(() => {})] })
     await vi.advanceTimersByTimeAsync(0)
@@ -314,9 +335,13 @@ describe('a call of a Cloudflare Room lane to its room', () => {
         telefuncDurableObjectCall: (_extension, method, args) => calls[method]?.(args) ?? Promise.resolve(),
       }),
     }
-    const member: CloudflareMember = { bucket: 'weur', hostKey: 'host', subscribeLocal: () => () => {} }
-    const driver = new CloudflareRoomDriver({ getNamespace: () => namespace, locationFallback: 'weur' })
-    const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member, driver })
+    const member: CloudflareMember = {
+      links: testLinks(namespace),
+      bucket: 'weur',
+      hostKey: 'host',
+      subscribeLocal: () => () => {},
+    }
+    const subscriptions = new RoomSessionSubscriptions({ sessionId: 'session', member })
     const subscribe = () =>
       subscriptions.subscribe({ roomId: 'room', inc: 'inc', lane: { kind: 'semantic' } }, { deliver() {} })
     const first = subscribe()

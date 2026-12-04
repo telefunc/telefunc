@@ -162,7 +162,7 @@ class RoomWrites {
         const admitted = this.replica.admitTrack(from, lane.track)
         if (admitted !== null) await admitted
         const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-        const opts = { retain: frame.retain, owner: from, required: hostedMembers(from) }
+        const opts = { retain: frame.retain, lossy: frame.lossy, owner: from, required: hostedMembers(from) }
         const committing = commitLane(store, target, framed, opts)
         sent()
         return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }

@@ -2,6 +2,8 @@
   "scripts": {
     "dev": "rm -rf ./node_modules/.vite && vike dev",
     "build": "vike build",
+    "test:links": "node links/run.mjs",
+    "bench:links": "node links/benchmark.mjs",
     "preview": "vike build && vike preview",
     "deploy": "vike build && wrangler deploy",
     "cf-typegen": "wrangler types"

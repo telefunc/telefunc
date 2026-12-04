@@ -293,8 +293,15 @@ Publish frames as `Uint8Array` and subscribe to the tracks you show.
 // Video.js
 // Environment: client
 
-encodeCamera((frame, isKeyframe) => {
-  me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
+import { RoomError } from '@telefunc/room/client'
+
+encodeCamera(async (frame, isKeyframe) => {
+  try {
+    await me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
+  } catch (error) {
+    if (error instanceof RoomError && error.code === 'PUBLISH_DROPPED') return
+    console.error(error)
+  }
 })
 
 room.subscribeBinary((frame, { from, meta }) => {
@@ -528,6 +535,7 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 | `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
 | `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
 | `MESSAGE_LOST` | A private message couldn't reach its recipient. |
+| `PUBLISH_DROPPED` | A lossy publish was dropped before the room could commit it. |
 | `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
 | `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
 | `DM_NO_LISTENER` | The recipient stopped listening. |
