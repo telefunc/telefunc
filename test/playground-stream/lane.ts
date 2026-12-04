@@ -134,6 +134,10 @@ function runServer(lane: LaneView) {
         log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED') ||
         // A test dropped an SSE stream's connection (wire-sockets.ts).
         log.logText.includes('ERR_INCOMPLETE_CHUNKED_ENCODING') ||
+        // workerd's log of a connection that closed while it wrote to it, as a page that left its SSE stream's does.
+        (lane.runtime === 'cloudflare' &&
+          log.logText.includes('kj/async-io-unix.c++') &&
+          log.logText.includes('disconnected: ::write(fd, buffer.begin(), buffer.size()): Broken pipe')) ||
         log.logText.includes('Failed to load resource: the server responded with a status of 403') ||
         // upgrade-e2e-test.ts's upgrade from another site's page.
         log.logText.includes('A WebSocket upgrade from https://another-site.example was refused') ||
