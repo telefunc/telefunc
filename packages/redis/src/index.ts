@@ -34,7 +34,8 @@ const DEFAULT_PREFIX = 'tf:'
 const HEADER_BYTES = 16
 const U32_RANGE = 0x1_0000_0000
 
-/** KEYS[1]=seq counter, KEYS[2]=broadcast channel, ARGV[1]=payload bytes; returns [seq,ts]. */
+/** KEYS[1]=seq counter, ARGV[1]=broadcast channel, ARGV[2]=payload bytes; returns [seq,ts]. A channel is no key, so
+ *  neither a Cluster slot nor ioredis' `keyPrefix` applies to it, as to the SUBSCRIBE listening on it. */
 const PUBLISH_LUA = `
 local seq = redis.call('INCR', KEYS[1])
 local t = redis.call('TIME')
@@ -44,7 +45,7 @@ local seq_lo = seq - seq_hi * 4294967296
 local ts_hi = math.floor(ts / 4294967296)
 local ts_lo = ts - ts_hi * 4294967296
 local header = struct.pack('>I4I4I4I4', seq_hi, seq_lo, ts_hi, ts_lo)
-redis.call('PUBLISH', KEYS[2], header .. ARGV[1])
+redis.call('PUBLISH', ARGV[1], header .. ARGV[2])
 return {seq, ts}
 `.trim()
 
@@ -72,7 +73,7 @@ class RedisTransport implements BroadcastTransport {
     this.publisher = options.redis
     this.subscriber = options.redis.duplicate()
     this.prefix = options.prefix ?? DEFAULT_PREFIX
-    this.publisher.defineCommand(PUBLISH_CMD, { numberOfKeys: 2, lua: PUBLISH_LUA })
+    this.publisher.defineCommand(PUBLISH_CMD, { numberOfKeys: 1, lua: PUBLISH_LUA })
     this.subscriber.on('messageBuffer', this.onMessage)
     this.subscriber.on('error', this.onSubscriberError)
   }
@@ -215,8 +216,7 @@ class RedisTransport implements BroadcastTransport {
 
   // ── Key naming (private) ──────────────────────────────────────────────
   //
-  // `{<key>}` braces force seq counter and broadcast channel onto the same Redis
-  // Cluster hash slot, so the publish Lua script can touch both keys atomically.
+  // Names stay as deployed: a key's seq goes on from its counter, and running instances share its channels.
 
   private seqKey(key: string): string {
     return `${this.prefix}seq:{${key}}`

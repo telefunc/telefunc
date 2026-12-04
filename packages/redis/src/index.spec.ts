@@ -13,6 +13,9 @@ class FakeIoredis {
   /** Mocked clock so tests can assert deterministic ts. */
   private clockMs = 1_700_000_000_000
 
+  /** `keyPrefix`: as ioredis', prefixed to a command's keys and to no channel. */
+  constructor(private readonly keyPrefix = '') {}
+
   setClock(ms: number): void {
     this.clockMs = ms
   }
@@ -23,10 +26,17 @@ class FakeIoredis {
     return this
   }
 
-  defineCommand(name: string, _def: { numberOfKeys: number; lua: string }): void {
+  defineCommand(name: string, { numberOfKeys }: { numberOfKeys: number; lua: string }): void {
     ;(this as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)[name] = (
       ...args: unknown[]
-    ): Promise<unknown> => Promise.resolve(this.runPublishScript(args))
+    ): Promise<unknown> => {
+      const keys = args.slice(0, numberOfKeys).map((key) => this.keyPrefix + String(key))
+      // As Redis Cluster: a script's keys share one slot, hashed from their `{tag}`, or whole where it is empty.
+      if (new Set(keys.map(slotInput)).size > 1) {
+        return Promise.reject(new Error("CROSSSLOT Keys in request don't hash to the same slot"))
+      }
+      return Promise.resolve(this.runPublishScript([...keys, ...args.slice(numberOfKeys)]))
+    }
   }
 
   async subscribe(..._channels: string[]): Promise<number> {
@@ -60,6 +70,12 @@ class FakeIoredis {
   }
 }
 
+function slotInput(key: string): string {
+  const open = key.indexOf('{')
+  const close = key.indexOf('}', open + 1)
+  return open !== -1 && close > open + 1 ? key.slice(open + 1, close) : key
+}
+
 function encodeFrame(seq: number, ts: number, payload: Uint8Array): Uint8Array {
   const HEADER = 16
   const out = new Uint8Array(HEADER + payload.byteLength)
@@ -78,8 +94,8 @@ function encodeFrame(seq: number, ts: number, payload: Uint8Array): Uint8Array {
 // Spec
 // ───────────────────────────────────────────────────────────────────────────
 
-function newAdapter() {
-  const fake = new FakeIoredis()
+function newAdapter(keyPrefix?: string) {
+  const fake = new FakeIoredis(keyPrefix)
   const adapter = new DefaultBroadcastAdapter(new RedisTransport({ redis: fake as unknown as Redis }))
   return { fake, adapter }
 }
@@ -124,6 +140,19 @@ describe('Redis adapter — live delivery', () => {
       { payload: 'msg-1', seq: 1, timestamp: 1_700_000_002_000 },
       { payload: 'msg-2', seq: 2, timestamp: 1_700_000_002_000 },
     ])
+  })
+
+  it.each([
+    ['a key that makes an empty Redis Cluster hash tag', '}room', undefined],
+    ["a client with ioredis' keyPrefix", 'room:prefixed', 'app:'],
+  ])('delivers on %s', async (_case, key, keyPrefix) => {
+    const { adapter } = newAdapter(keyPrefix)
+
+    const received: string[] = []
+    adapter.subscribe(key, (payload) => received.push(payload))
+    await adapter.publish(key, 'hello')
+
+    expect(received).toEqual(['hello'])
   })
 })
 
