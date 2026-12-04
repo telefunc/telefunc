@@ -117,11 +117,13 @@ function testStreamToServer(lane: LaneView) {
     })
   })
 
+  // A channel message holds 64 MiB at most, 32 MiB on Cloudflare, where a channel holds 64 MiB.
+  const largeChunkMib = lane.runtime === 'cloudflare' ? 40 : 65
   test('stream-to-server: a chunk larger than a channel message arrives whole', async () => {
     await navigate(`${getServerUrl()}/stream-to-server`)
-    await page.click('#test-one-large-chunk')
+    await page.click(`#test-one-large-chunk-${largeChunkMib}`)
     await autoRetry(async () => {
-      expect(await getResult('#stream-result')).deep.equal({ totalBytes: 65 * 1024 * 1024 })
+      expect(await getResult('#stream-result')).deep.equal({ totalBytes: largeChunkMib * 1024 * 1024 })
     })
   })
 

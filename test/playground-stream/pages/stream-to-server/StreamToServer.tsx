@@ -222,26 +222,29 @@ function StreamToServer() {
       </button>
       <h2>Uploads that end unusually</h2>
 
-      <button
-        id="test-one-large-chunk"
-        onClick={async () => {
-          setResult('')
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array(65 * 1024 * 1024))
-              controller.close()
-            },
-          })
-          try {
-            const { totalBytes } = await onCollect(stream)
-            setResult(JSON.stringify({ totalBytes }))
-          } catch (err: any) {
-            setResult(JSON.stringify({ error: err?.message ?? 'unknown' }))
-          }
-        }}
-      >
-        One 65 MiB chunk
-      </button>
+      {[65, 40].map((mib) => (
+        <button
+          key={mib}
+          id={`test-one-large-chunk-${mib}`}
+          onClick={async () => {
+            setResult('')
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(mib * 1024 * 1024))
+                controller.close()
+              },
+            })
+            try {
+              const { totalBytes } = await onCollect(stream)
+              setResult(JSON.stringify({ totalBytes }))
+            } catch (err: any) {
+              setResult(JSON.stringify({ error: err?.message ?? 'unknown' }))
+            }
+          }}
+        >
+          One {mib} MiB chunk
+        </button>
+      ))}
 
       <button
         id="test-ingest-failing-source"
