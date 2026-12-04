@@ -386,7 +386,7 @@ broadcast.subscribe((n) => showToast(n))
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen` / `onClose` / `close` / `abort` since there's no instance to manage.
 
-> Where only the newest message matters, such as a price, use `new BroadcastChannel({ key, lossy: true })`: its client then skips to the newest message when it falls behind.
+> Where only the newest message matters, such as a price, use `new BroadcastChannel({ key, lossy: true })`: its client then skips to the newest message when it falls behind. A `publish()` on that client also takes the place of its earlier publishes still waiting to be sent, which then resolve with its receipt.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`

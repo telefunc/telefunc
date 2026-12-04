@@ -771,7 +771,8 @@ type BroadcastChannel<T = unknown> = {
 type BroadcastChannelOptions = {
   key: string
   /** Drops older queued messages for a slow subscriber to make room for newer ones. The channel closes with
-   * `ChannelOverflowError` if even the newest message cannot fit.
+   * `ChannelOverflowError` if even the newest message cannot fit. On the client, a publish also takes the place of
+   * its earlier publishes still waiting to be sent, which then resolve with its receipt.
    * https://telefunc.com/channel#broadcastchannel-methods
    * @default false
    */
