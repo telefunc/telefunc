@@ -20,6 +20,7 @@ function testAbort(lane: LaneView) {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
@@ -40,6 +41,7 @@ function testAbort(lane: LaneView) {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
@@ -60,6 +62,7 @@ function testAbort(lane: LaneView) {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
@@ -82,6 +85,7 @@ function testAbort(lane: LaneView) {
       expect(result.readDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowStream).toBe('cleaned-up')
@@ -102,6 +106,7 @@ function testAbort(lane: LaneView) {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowStream).toBe('cleaned-up')
@@ -128,9 +133,7 @@ function testAbort(lane: LaneView) {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
-    // Not on Cloudflare: its local runtime's entry Worker, which miniflare puts before the app's, doesn't pass the page's
-    // disconnect on, so the telefunction runs to its end.
-    if (lane.runtime === 'cloudflare') return
+    if (!lane.seesHttpDisconnect) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.slowNormal).toBe('cleaned-up')

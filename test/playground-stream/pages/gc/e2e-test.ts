@@ -60,8 +60,13 @@ const cases: Case[] = [
   },
 ]
 
+/** The cases whose value is in the response's body on an inline lane: the server hears the page let go only as that
+ *  body's cancel. */
+const inBody = ['generator', 'stream', 'file-download', 'blob-download', 'pending-promise']
+
 function testGc(lane: LaneView) {
   for (const { name, title, server, page: pageEvents = [], targets = 1 } of cases) {
+    const serverEvents = inBody.includes(name) && !lane.seesStreamCancel ? [] : server
     test(`gc: ${title}, which the page lets go of without close(), is collected and cleaned up on both ends`, async () => {
       await navigate(`${getServerUrl()}/gc`)
       await resetServerState()
@@ -82,7 +87,7 @@ function testGc(lane: LaneView) {
           expect(result.tracked).toBe(result.baseline)
           expect(result.pageEvents).deep.equal(pageEvents)
           const state = await serverState()
-          expect(server.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
+          expect(serverEvents.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
           // Under Docker, the page's sticky cookie takes both samples to its own server of three.
           expect(after.serverId).toBe(before.serverId)
           expect(after.tracked).at.most(before.tracked)

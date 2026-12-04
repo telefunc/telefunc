@@ -489,6 +489,7 @@ function testStreaming(lane: LaneView) {
       expect(result.nextCall).deep.equal([1, 2, 3, 4, 5])
     })
     // The page's cancel returned the generator: its `finally` ran.
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       expect((await serverState()).generatorFinallyThrowsRan).toBe('true')
     })

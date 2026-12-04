@@ -59,6 +59,13 @@ type LaneView = Readonly<
     redis: boolean
     /** Broadcasts stay in the server's memory: no Redis, and not on Cloudflare, where Durable Objects carry them. */
     inMemoryBroadcast: boolean
+    /** The server learns at once that the page dropped an HTTP request it was answering. Not on Cloudflare's local
+     *  runtime: miniflare puts an entry Worker of its own before the app's, and behind it the Durable Object that answers
+     *  learns of the disconnect only when it next wakes, or not at all. */
+    seesHttpDisconnect: boolean
+    /** The server learns at once that the page cancelled a stream it returned: a channel says so in a message, HTTP
+     *  needs `seesHttpDisconnect`. */
+    seesStreamCancel: boolean
   }
 >
 
@@ -74,6 +81,8 @@ function runLane(lane: Lane): void {
     canCutWire: lane.server === 'preview' && runtime === 'node',
     redis,
     inMemoryBroadcast: !redis && runtime !== 'cloudflare',
+    seesHttpDisconnect: runtime !== 'cloudflare',
+    seesStreamCancel: lane.stream === 'channel' || runtime !== 'cloudflare',
   }
   // Every key is set or deleted: the lanes of a CI group run one after another in one process.
   const env = {

@@ -16,6 +16,8 @@ function carriesReconciled(message: Buffer): boolean {
 function testClose(lane: LaneView) {
   const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
+    // Only a channel wakes a generator the server never learns the page left.
+    if (wakeOn !== 'channel' && !lane.seesStreamCancel) continue
     test(`close: idle generator releases its subscription via ${wakeOn}`, async () => {
       await navigate(`${getServerUrl()}/close`)
       await resetServerState()
@@ -48,6 +50,7 @@ function testClose(lane: LaneView) {
         await page.click('#test-idle-gen-close-channel')
       }
 
+      if (!lane.seesStreamCancel) return
       await autoRetry(async () => {
         const state = await serverState()
         expect(state.idleGenOnClose).toBe('1')
