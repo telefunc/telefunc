@@ -15,6 +15,8 @@ type Case = {
   server: string[]
   /** What the page records. */
   page?: string[]
+  /** How many values the page lets go of. */
+  targets?: number
 }
 
 const cases: Case[] = [
@@ -39,20 +41,31 @@ const cases: Case[] = [
   { name: 'function', title: 'a returned function called once', server: ['contextOnClose'] },
   { name: 'file-download', title: 'a returned FileDownload never saved', server: ['cancel', 'contextOnClose'] },
   { name: 'blob-download', title: 'a returned BlobDownload never saved', server: ['cancel', 'contextOnClose'] },
-  { name: 'pending-promise', title: 'a returned Promise still pending', server: ['contextOnClose'] },
-  { name: 'promise', title: 'a returned Promise the page awaited', server: ['contextOnClose'] },
+  { name: 'pending-promise', title: 'a returned Promise still pending', server: ['contextOnClose'], targets: 2 },
+  { name: 'promise', title: 'a returned Promise the page awaited', server: ['contextOnClose'], targets: 2 },
   { name: 'file', title: 'a returned File', server: ['contextOnClose'] },
   { name: 'blob', title: 'a returned Blob', server: ['contextOnClose'] },
   { name: 'subject', title: 'a returned Subject', server: ['contextOnClose'] },
   { name: 'observable', title: 'a returned Observable', server: ['contextOnClose'] },
+  {
+    name: 'signal-stream-arg',
+    title: 'a ReadableStream argument the server read to its end, of a call whose AbortSignal the page keeps',
+    server: ['contextOnClose'],
+  },
+  {
+    name: 'signal-stream-arg-blob',
+    title: 'a ReadableStream argument the server answered with a Blob, of a call whose AbortSignal the page keeps',
+    server: ['contextOnClose'],
+    targets: 2,
+  },
 ]
 
 function testGc(lane: LaneView) {
-  for (const { name, title, server, page: pageEvents = [] } of cases) {
+  for (const { name, title, server, page: pageEvents = [], targets = 1 } of cases) {
     test(`gc: ${title}, which the page lets go of without close(), is collected and cleaned up on both ends`, async () => {
       await navigate(`${getServerUrl()}/gc`)
       await resetServerState()
-      const trackedBefore = await forceServerGc(lane)
+      const before = await forceServerGc(lane)
       await page.click(`#gc-${name}`)
       await autoRetry(async () => {
         expect((await getResult<GcResult | null>('#gc-result'))?.ready).toBe(true)
@@ -61,17 +74,18 @@ function testGc(lane: LaneView) {
       await autoRetry(
         async () => {
           // Collecting on one end can be what lets the other end's value go.
-          const tracked = await forceServerGc(lane)
+          const after = await forceServerGc(lane)
           await cdp.send('HeapProfiler.collectGarbage')
           await page.click('#gc-check')
           const result = await getResult<GcResult>('#gc-result')
-          expect(result.collected).deep.equal(result.collected.map(() => true))
+          expect(result.collected).deep.equal(Array(targets).fill(true))
           expect(result.tracked).toBe(result.baseline)
           expect(result.pageEvents).deep.equal(pageEvents)
           const state = await serverState()
           expect(server.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
-          // Docker runs two servers.
-          if (!lane.inDocker) expect(tracked).at.most(trackedBefore)
+          // Under Docker, the page's sticky cookie takes both samples to its own server of three.
+          expect(after.serverId).toBe(before.serverId)
+          expect(after.tracked).at.most(before.tracked)
         },
         { timeout: 10_000 },
       )

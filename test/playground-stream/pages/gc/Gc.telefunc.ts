@@ -21,6 +21,8 @@ export {
   onGcBlob,
   onGcSubject,
   onGcObservable,
+  onGcSignalStreamArg,
+  onGcSignalStreamArgBlob,
 }
 
 import { BroadcastChannel, Channel, download, getContext } from 'telefunc'
@@ -80,6 +82,16 @@ async function onGcSubjectArg(subject: Subject<string>) {
 async function onGcObservableArg(observable: Observable<string>) {
   recordContextClose('observable-arg')
   return firstValueFrom(observable)
+}
+
+async function onGcSignalStreamArg(stream: ReadableStream<Uint8Array>) {
+  recordContextClose('signal-stream-arg')
+  return (await new Response(stream).arrayBuffer()).byteLength
+}
+
+async function onGcSignalStreamArgBlob(stream: ReadableStream<Uint8Array>) {
+  recordContextClose('signal-stream-arg-blob')
+  return new Response(stream).blob()
 }
 
 // Each takes a value and never reads it.

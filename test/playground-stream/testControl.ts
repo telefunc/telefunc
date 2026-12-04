@@ -23,6 +23,8 @@ type TestControl = {
   /** The Node server, for a test that closes all its connections. */
   nodeServer: HttpServer | undefined
   heldSsePosts: (() => void)[]
+  /** This process's, which tells a test the server it reached from those behind Docker's load balancer. */
+  serverId: string
 }
 const control = ((globalThis as Record<symbol, unknown>)[Symbol.for('playground-stream:testControl')] ??= {
   stallClock: null,
@@ -30,6 +32,7 @@ const control = ((globalThis as Record<symbol, unknown>)[Symbol.for('playground-
   nextWebSocket: null,
   nodeServer: undefined,
   heldSsePosts: [],
+  serverId: crypto.randomUUID(),
 } satisfies TestControl) as TestControl
 
 function mountTestControl(app: Hono) {
@@ -51,7 +54,7 @@ function mountTestControl(app: Hono) {
       gc()
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    return c.json({ ok: true, tracked: gcTracked() })
+    return c.json({ ok: true, tracked: gcTracked(), serverId: control.serverId })
   })
   app.get('/api/memory', (c) => {
     const { heapUsed, arrayBuffers } = process.memoryUsage()

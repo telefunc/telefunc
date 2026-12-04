@@ -3,6 +3,7 @@ export type { GcResult }
 
 import React, { useEffect, useRef, useState } from 'react'
 import { Subject, of } from 'rxjs'
+import { withContext } from 'telefunc/client'
 import {
   onGcStreamArg,
   onGcFileArg,
@@ -26,6 +27,8 @@ import {
   onGcBlob,
   onGcSubject,
   onGcObservable,
+  onGcSignalStreamArg,
+  onGcSignalStreamArgBlob,
 } from './Gc.telefunc'
 import { gcTracked } from '../../gc-tracked'
 
@@ -38,6 +41,9 @@ type GcResult = {
   collected: boolean[]
   pageEvents: string[]
 }
+
+/** The page's, as an app keeps one to cancel what it started: never aborted. */
+const pageCalls = new AbortController()
 
 /** Each case makes its call, uses what it gave or got as an app would, never closes it, and returns what it let go of. */
 const cases: Record<string, (fired: (event: string) => void) => Promise<object[]>> = {
@@ -64,8 +70,13 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
   'subject-arg': async () => {
     const subject = new Subject<string>()
     const received = onGcSubjectArg(subject)
-    // A Subject sends only to who subscribed, and the server's subscription reaches the page after the call does.
-    while (!subject.observed) await new Promise((resolve) => setTimeout(resolve, 10))
+    // A Subject sends only to who subscribed, and the server's subscription reaches the page after the call does, if
+    // the call doesn't fail first.
+    let failed = false
+    received.catch(() => {
+      failed = true
+    })
+    while (!subject.observed && !failed) await new Promise((resolve) => setTimeout(resolve, 10))
     subject.next('value')
     await received
     return [subject]
@@ -131,6 +142,16 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
   blob: async () => [await onGcBlob()],
   subject: async () => [await onGcSubject()],
   observable: async () => [await onGcObservable()],
+  'signal-stream-arg': async () => {
+    const stream = new Blob(['chunk']).stream()
+    await withContext(onGcSignalStreamArg, { signal: pageCalls.signal })(stream)
+    return [stream]
+  },
+  'signal-stream-arg-blob': async () => {
+    const stream = new Blob(['chunk']).stream()
+    const blob = await withContext(onGcSignalStreamArgBlob, { signal: pageCalls.signal })(stream)
+    return [stream, blob]
+  },
 }
 
 function Gc() {
@@ -140,6 +161,7 @@ function Gc() {
   // Only `WeakRef`s outlive a case.
   const letGo = useRef<WeakRef<object>[]>([])
   const baseline = useRef(0)
+  /** The events of the case that ran last: each run records into its own. */
   const pageEvents = useRef<string[]>([])
 
   const check = () =>
@@ -160,7 +182,9 @@ function Gc() {
           id={`gc-${name}`}
           onClick={async () => {
             baseline.current = gcTracked()
-            letGo.current = (await run((event) => pageEvents.current.push(event))).map((value) => new WeakRef(value))
+            const events: string[] = []
+            pageEvents.current = events
+            letGo.current = (await run((event) => events.push(event))).map((value) => new WeakRef(value))
             check()
           }}
         >
