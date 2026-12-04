@@ -184,16 +184,17 @@ class PathEstimate {
     for (const mark of this.marks) if (mark.end >= end) mark.end -= units
   }
 
-  /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` before a rate is measured an
-   *  ask, which its receiver answers at once, unless an ask is unanswered: only a receipt grows the room then, and a
-   *  mark's may wait for a batch POST. Where `blocked` once measured, by data that waits for room an ask, or by a lossy
-   *  value a mark: either unless one is unanswered, as only a receipt frees room. Otherwise, after a lossy value that a
-   *  mark follows, at once; else once enough went unmarked: where a receipt is free, a feedback gap apart, but for the
-   *  second of a busy run still under way, so that a train is timed at both its ends, and once a quarter of a measured
-   *  send-ahead went unmarked, so that a burst written at once frees its room as it drains; where it costs a request,
-   *  once half the send-ahead is in flight, a feedback floor apart. */
+  /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` with bytes in flight before
+   *  a rate is measured an ask, which its receiver answers at once, unless an ask is unanswered: only a receipt grows
+   *  the room then, and a mark's may wait for a batch POST. Where `blocked` once measured, by data that waits for room
+   *  an ask, or by a lossy value a mark: either unless one is unanswered, as only a receipt frees room. Otherwise,
+   *  after a lossy value that a mark follows, at once; else once enough went unmarked: where a receipt is free, a
+   *  feedback gap apart, but for the second of a busy run still under way, so that a train is timed at both its ends,
+   *  and once a quarter of a measured send-ahead went unmarked, so that a burst written at once frees its room as it
+   *  drains; where it costs a request, once half the send-ahead is in flight, a feedback floor apart. */
   takeDueMark(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
     if (blocked !== null && !this.measured) {
+      if (this.flight === 0) return null
       const asked = this.marks.some((mark) => mark.asks && mark.end > this.took)
       return asked ? null : this.mark(now, { roundUs: this.roundUs, rows: [] })
     }

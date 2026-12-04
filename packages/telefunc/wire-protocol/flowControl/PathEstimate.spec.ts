@@ -120,6 +120,16 @@ describe('with no rate measured', () => {
     expect(path.takeDueMark(at + 16, 'lossy')).toBe(null)
   })
 
+  test('a blocked caller with nothing in flight asks for nothing', () => {
+    const path = new PathEstimate(855)
+    path.handed(1000)
+    const mark = reqOf(path.mark(0)).mark
+    path.receipt(receiptOf(1000, mark, 4), 8)
+    expect(path.measured).toBe(false)
+    expect(path.takeDueMark(8, 'lossy')).toBe(null)
+    expect(path.takeDueMark(16, 'data')).toBe(null)
+  })
+
   test("a pair across a path that stood empty isn't a rate", () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)
