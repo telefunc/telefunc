@@ -211,6 +211,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         go: () => this.handLossy(encode.text, serialized),
       })
     }
+    // A frame too large throws before the lossy sends waiting go.
+    if (this.lossySends.held !== null) this.connection.assertFits(this, HEADER + utf8ByteLength(serialized))
     this.lossySends.flush()
     const needsAck = opts?.ack ?? this.ack
     // Ack-bearing sends bypass credit accounting — the caller's `await` on the ack
@@ -249,6 +251,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         keep: () => (kept = new Uint8Array(kept)),
       })
     }
+    if (this.lossySends.held !== null) this.connection.assertFits(this, HEADER + data.byteLength)
     this.lossySends.flush()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
     if (opts?.ack === true) {
