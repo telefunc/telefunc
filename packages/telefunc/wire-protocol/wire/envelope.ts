@@ -60,21 +60,16 @@ function writeU32(bytes: Uint8Array, at: number, n: number): void {
   bytes[at + 3] = n
 }
 
-/** Reads the big-endian u32 at `at`, as `writeU32` writes it. */
-function readU32(bytes: Uint8Array, at: number): number {
+/** Reads the big-endian u32 at `offset`, as `writeU32` writes it. */
+function decodeU32(bytes: Uint8Array, offset = 0): number {
+  assert(offset + U32_SIZE <= bytes.length)
   return (
-    (((bytes[at] as number) << 24) |
-      ((bytes[at + 1] as number) << 16) |
-      ((bytes[at + 2] as number) << 8) |
-      (bytes[at + 3] as number)) >>>
+    (((bytes[offset] as number) << 24) |
+      ((bytes[offset + 1] as number) << 16) |
+      ((bytes[offset + 2] as number) << 8) |
+      (bytes[offset + 3] as number)) >>>
     0
   )
-}
-
-function decodeU32(bytes: Uint8Array): number {
-  const [b0, b1, b2, b3] = bytes
-  assert(b0 !== undefined && b1 !== undefined && b2 !== undefined && b3 !== undefined)
-  return ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0
 }
 
 function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
@@ -228,7 +223,8 @@ function decodeIndexedFrame(frameBody: Uint8Array<ArrayBuffer>): {
   index: number
   payload: Uint8Array<ArrayBuffer>
 } {
-  return { tag: frameBody[0]!, index: readU32(frameBody, 1), payload: frameBody.subarray(INDEX_BYTES) }
+  assertProtocol(frameBody.length >= INDEX_BYTES, 'inline stream frame shorter than its tag and index')
+  return { tag: frameBody[0]!, index: decodeU32(frameBody, 1), payload: frameBody.subarray(INDEX_BYTES) }
 }
 
 /** A decoded indexed frame's `payload` in a buffer the app may transfer: copied unless its buffer holds nothing but

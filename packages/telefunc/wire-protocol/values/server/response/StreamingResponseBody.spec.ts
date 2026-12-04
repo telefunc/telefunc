@@ -3,7 +3,7 @@ import { serializeTelefunctionResult } from '../../../../node/server/runTelefunc
 import { createRequestContext } from '../../../../node/server/context/requestContext.js'
 import { parseResponse } from '../../client/response/parse.js'
 import { STREAM_TRANSPORT } from '../../../constants.js'
-import { decodeIndexedFrame, decodeU32 } from '../../../wire/envelope.js'
+import { decodeIndexedFrame, decodeU32, encodeIndexedFrame } from '../../../wire/envelope.js'
 import { PUMP_TAG } from '../../sendChunks.js'
 
 const MiB = 1024 * 1024
@@ -60,6 +60,16 @@ test("another stream's chunk goes between the parts of a large chunk", async () 
   }
   expect(frames.slice(0, 2)).toEqual(['0:PART', '1:DATA'])
   expect(frames.filter((frame) => frame.startsWith('0:'))).toEqual(['0:PART', '0:PART', '0:PART', '0:DATA', '0:END'])
+})
+
+test('an indexed frame reads its whole u32 index, and one shorter than its header is refused', () => {
+  const frame = encodeIndexedFrame(0x01_02_03_04, PUMP_TAG.DATA, new Uint8Array([9]))
+  expect(decodeIndexedFrame(frame.slice(4))).toEqual({
+    tag: PUMP_TAG.DATA,
+    index: 0x01_02_03_04,
+    payload: new Uint8Array([9]),
+  })
+  expect(() => decodeIndexedFrame(frame.slice(4, 8))).toThrow('shorter than its tag and index')
 })
 
 function streamOf(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
