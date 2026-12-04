@@ -107,6 +107,8 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
 type StreamingProducer = {
   next(): Promise<IteratorResult<Uint8Array<ArrayBuffer>, unknown>>
   cancel(reason?: unknown): void
+  /** Lets go of its source unread, for the app to read or cancel. */
+  release?(): void
 }
 
 type StreamingValueServer = {

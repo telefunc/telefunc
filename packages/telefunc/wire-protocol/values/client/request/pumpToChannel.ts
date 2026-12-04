@@ -9,7 +9,8 @@ import { channelLifetime } from './channelLifetime.js'
 
 const NO_DETAIL = textEncoder.encode('{}')
 
-/** Opens a ClientChannel for a producer, pumps its chunks to the server, and returns its metadata and lifetime handles. */
+/** Opens a ClientChannel for a producer, pumps its chunks to the server, and returns its metadata and lifetime handles,
+ *  with `unsend()` for a call that won't be sent. */
 function pumpClientProducerToChannel(createProducer: () => StreamingProducer, connection: ConnectionOptions) {
   // Open the channel first so a full connection rejects before locking the stream.
   const channel = new ClientChannel({ channelId: randomUuid(), connection })
@@ -24,5 +25,12 @@ function pumpClientProducerToChannel(createProducer: () => StreamingProducer, co
     errorPayload: () => NO_DETAIL,
     reconnectWindow: () => channel._connection.reconnectWindow(),
   })
-  return channelLifetime(channel)
+  return {
+    ...channelLifetime(channel),
+    /** Before its channel opened, the pump read nothing: the app gets its stream back as it gave it. */
+    unsend() {
+      producer.release?.()
+      channel.abort()
+    },
+  }
 }
