@@ -27,6 +27,9 @@ export default {
         config: { vars: process.env.CHANNEL_CONFIG ? { CHANNEL_CONFIG: process.env.CHANNEL_CONFIG } : {} },
         // Where the test process collects the server's garbage and reads its heap.
         inspectorPort: WORKERD_INSPECTOR_PORT,
+        // In memory: workerd runs every Durable Object in one process locally, and while one stores to disk, the others
+        // get no events.
+        persistState: false,
       }),
       cloudflareServerEntry(),
     ],
