@@ -496,8 +496,9 @@ class SseTransport implements UpgradeSource {
     this.stopHeldWait()
     const waiting = this.takeOutbox().concat(this.carried.splice(0))
     const { upload } = state
-    this.streamRequest = { tag: 'active', upload }
+    // Active once the upload holds them all: its sender, emptied partway, would otherwise tell a drain the rest went.
     for (const entry of waiting) upload.sender.send(entry.frame)
+    this.streamRequest = { tag: 'active', upload }
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
@@ -1119,14 +1120,20 @@ class SseTransport implements UpgradeSource {
   }
 
   drained(): Promise<void> {
-    if (!this.hasWire()) return Promise.resolve()
-    const { streamRequest } = this
-    const uploading = streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.size > 0
-    if (!this.flushing && this.outbox.length === 0 && this.held.length === 0 && !uploading) return Promise.resolve()
+    if (this.isDrained()) return Promise.resolve()
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
+  /** Nothing waits to go on the wire, or no wire is left for it to go on. */
+  private isDrained(): boolean {
+    if (!this.hasWire()) return true
+    const { streamRequest } = this
+    const uploading = streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.size > 0
+    return !this.flushing && this.outbox.length === 0 && this.held.length === 0 && !uploading
+  }
+
   private settleDrained(): void {
+    if (!this.isDrained()) return
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
