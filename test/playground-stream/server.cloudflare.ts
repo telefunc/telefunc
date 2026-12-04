@@ -23,6 +23,10 @@ config.shield = true
 // A lane reaching a channel limit sets it low, e.g. `{"maxMemory":2097152}`.
 if (process.env.CHANNEL_CONFIG) Object.assign(config.channel, JSON.parse(process.env.CHANNEL_CONFIG))
 
+addEventListener('unhandledrejection', (event) => {
+  cleanupState[`unhandledRejection:${String(event.reason)}`] = 'reported'
+})
+
 onBug((err) => {
   cleanupState[`bug:${err instanceof Error ? err.message : String(err)}`] = 'reported'
 })
