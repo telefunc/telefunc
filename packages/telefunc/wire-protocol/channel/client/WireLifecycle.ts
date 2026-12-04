@@ -377,6 +377,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   onTransportHeadroom(transport: ClientChannelTransport): void {
     if (transport !== this.transport) return
+    this.sendQueue.wakeLossy()
     if (!this.sendsOpen && !this.liveWire) return
     this.sendQueue.sendRunnable()
     this.startTtlIfIdle()

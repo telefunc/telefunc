@@ -18,6 +18,8 @@ import { broadcastMessages } from '../channelMessages.js'
 import { ChannelClosedError } from '../channelErrors.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { ClientChannel, type ClientChannelOptions } from './ClientChannel.js'
 import { assert } from '../../../utils/assert.js'
 
@@ -27,10 +29,12 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   declare readonly key: string
   private readonly broadcastListeners = new Listeners<BroadcastListener<T>>()
   private readonly broadcastBinaryListeners = new Listeners<BroadcastBinaryListener>()
-  /** A newer publish replaces this page's own that no wire has taken yet: see `replaceNewestLossy`. */
+  /** A newer publish replaces this page's own that no wire has taken yet: see `sendPublish`. */
   private readonly lossy: boolean
   /** The receipt of this page's newest lossy publish, which one that takes its place gets too. */
   private newestReceipt: Promise<ChannelPublishAck> | null = null
+  /** This page's lossy publishes a newer one took the place of before they went: the next that goes answers them. */
+  private readonly skipped: Deferred<ChannelPublishAck>[] = []
 
   constructor(options: ClientBroadcastOptions) {
     super(options)
@@ -41,7 +45,8 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
 
   publish(data: ChannelData<T>): Promise<ChannelPublishAck> {
     if (this.stopped) throw this.lifecycle.sendRefusal()
-    const ret = this.sendPublish(encode.publishAckReq, stringifyValue(data, 'publish'))
+    const text = stringifyValue(data, 'publish')
+    const ret = this.sendPublish(encode.publishAckReq, text, HEADER + utf8ByteLength(text), (same) => same)
     ret.catch(() => {})
     return ret
   }
@@ -56,14 +61,42 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
 
   publishBinary(data: Uint8Array): Promise<ChannelPublishAck> {
     if (this.stopped) throw this.lifecycle.sendRefusal()
-    const ret = this.sendPublish(encode.publishBinaryAckReq, data)
+    const ret = this.sendPublish(
+      encode.publishBinaryAckReq,
+      data,
+      HEADER + data.byteLength,
+      (bytes) => new Uint8Array(bytes),
+    )
     ret.catch(() => {})
     return ret
   }
 
-  /** On a lossy broadcast, a publish that takes the place of one still waiting gets that one's receipt. */
-  private sendPublish<D>(encodeFrame: SequencedEncoder<D>, data: D): Promise<ChannelPublishAck> {
+  /** On a lossy broadcast, a publish of a frame of `bytes` waits for its path as a lossy send does, and one that takes
+   *  the place of others gets their receipt; `keep` copies its data where it waits. */
+  private sendPublish<D>(
+    encodeFrame: SequencedEncoder<D>,
+    data: D,
+    bytes: number,
+    keep: (data: D) => D,
+  ): Promise<ChannelPublishAck> {
     if (!this.lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
+    const receipt = createDeferred<ChannelPublishAck>()
+    let kept = data
+    this.sendLossy({
+      bytes,
+      go: () => {
+        const answer = this.publishNewest(encodeFrame, kept)
+        for (const each of [...this.skipped.splice(0), receipt]) answer.then(each.resolve, each.reject)
+      },
+      keep: () => (kept = keep(kept)),
+      skipped: () => this.skipped.push(receipt),
+    })
+    return receipt.promise
+  }
+
+  /** Puts a publish in the place of this page's newest lossy one while that waits on the wire, so that one's receipt
+   *  answers it, or sends it. */
+  private publishNewest<D>(encodeFrame: SequencedEncoder<D>, data: D): Promise<ChannelPublishAck> {
     const newest = this.newestReceipt
     if (newest !== null && this.replaceNewestLossy(encodeFrame, data) !== null) return newest
     const { seq, receipt } = this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data)
@@ -118,7 +151,9 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   override _finalize(err: Error | undefined): void {
     super._finalize(err)
     // What waits gets the end: one its close callbacks removed too.
-    this._attach.failWants(err ?? new ChannelClosedError())
+    const end = err ?? new ChannelClosedError()
+    for (const { reject } of this.skipped.splice(0)) reject(end)
+    this._attach.failWants(end)
     this.broadcastListeners.clear()
     this.broadcastBinaryListeners.clear()
   }

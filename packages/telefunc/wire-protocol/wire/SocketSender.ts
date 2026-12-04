@@ -90,6 +90,12 @@ class SocketSender implements WireQueue {
     return !this.mux.lane(ix)?.length || this.path.room() - ahead - this.waitingBytes > 0
   }
 
+  /** Whether channel `ix`'s next lossy value, of `bytes`, goes now: nothing of the channel waits, and the path takes it
+   *  (`PathEstimate.takesLossy`). */
+  takesLossy(ix: number, bytes: number): boolean {
+    return !this.mux.lane(ix)?.length && this.path.takesLossy(bytes, performance.now())
+  }
+
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {

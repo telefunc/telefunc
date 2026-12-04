@@ -900,6 +900,16 @@ class SseTransport implements UpgradeSource {
     return streamRequest.upload.sender.takes(ix, ahead)
   }
 
+  takesLossy(ix: number, bytes: number): boolean {
+    const { streamRequest } = this
+    if (streamRequest.tag !== 'active') return this.headroom() > 0
+    return streamRequest.upload.sender.takesLossy(ix, bytes)
+  }
+
+  waitsForRoom(): void {
+    if (this.streamRequest.tag === 'active') this.streamRequest.upload.sender.waitsForRoom()
+  }
+
   /** The data a batch POST takes now: a POST's worth past what is out and queued. */
   private headroom(): number {
     return this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes

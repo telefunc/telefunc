@@ -361,6 +361,15 @@ class WsTransport implements UpgradeTarget {
     return this.pageSocketNow.sender.takes(ix, ahead)
   }
 
+  takesLossy(ix: number, bytes: number): boolean {
+    assert(this.pageSocketNow)
+    return this.pageSocketNow.sender.takesLossy(ix, bytes)
+  }
+
+  waitsForRoom(): void {
+    this.pageSocketNow?.sender.waitsForRoom()
+  }
+
   private get pageSocketNow(): PageSocket | null {
     return this.socket.tag === 'idle' ? null : this.socket.socket
   }

@@ -71,6 +71,12 @@ class StreamSender {
     return !this.waiting.lane(ix)?.length || this.path.room() - ahead - this.waiting.waitingBytes > 0
   }
 
+  /** Whether channel `ix`'s next lossy value, a frame of `bytes`, goes now: nothing of the channel waits, and the path
+   *  takes it (`PathEstimate.takesLossy`). */
+  takesLossy(ix: number, bytes: number): boolean {
+    return !this.waiting.lane(ix)?.length && this.path.takesLossy(this.unitBytes(bytes), performance.now())
+  }
+
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {

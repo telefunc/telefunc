@@ -24,6 +24,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { FrameAt, SendQueue } from './SendQueue.js'
 import type { ChannelAttach } from './ChannelAttach.js'
 import type { WireLink } from './WireLink.js'
+import type { LossyPath } from '../LossyStream.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
 type OutboundFrameKind = 'reconcile' | 'control' | Urgency | 'ack' | 'data' | 'heartbeat'
@@ -70,8 +71,10 @@ interface MuxConnection {
   /** Puts a newer frame in the place of the channel's frame `seq` while that still waits to go and is the channel's last,
    *  and returns the bytes it adds over that one: null once it went, or once the channel sent a frame after it. */
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
-  /** Throws where `data`, encoded by `encodeFrame`, is larger than the server accepts, as its send would. */
-  assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void
+  /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would. */
+  assertFits(channel: MuxChannel, bytes: number): void
+  /** The path `channel`'s lossy sends take, null while they can't go on a wire now (`LossyStream`). */
+  lossyPath(channel: MuxChannel): LossyPath | null
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
   /** `inPlaceOf`: a lossy send's seq, which the ABORT takes the place of where that still waits and is the channel's
    *  last, so it never goes. */
@@ -135,6 +138,11 @@ type ClientChannelTransport = {
   /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
    *  Other frames go at once. */
   takes(ix: number, ahead?: number): boolean
+  /** Whether channel `ix`'s next lossy value, a frame of `bytes`, goes now: nothing of the channel waits in it, and its
+   *  path takes it (`PathEstimate.takesLossy`); in batch POSTs, where a POST has room. */
+  takesLossy(ix: number, bytes: number): boolean
+  /** A lossy value waits for its path's room: a mark goes now unless one is in flight, as only a receipt frees room. */
+  waitsForRoom(): void
   /** Bytes of the frames it was handed that haven't gone out to the network. */
   bufferedAmount(): number
   abandonActiveTransport(): void
@@ -248,8 +256,12 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return this.sendQueue.replaceWaiting(channel, seq, ({ ix }, at) => encodeFrame(ix, data, at))
   }
 
-  assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void {
-    this.sendQueue.assertFits(channel, ({ ix }, seq) => encodeFrame(ix, data, seq))
+  assertFits(channel: MuxChannel, bytes: number): void {
+    this.sendQueue.assertFits(channel, bytes)
+  }
+
+  lossyPath(channel: MuxChannel): LossyPath | null {
+    return this.sendQueue.lossyPath(channel)
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {

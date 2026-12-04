@@ -1,8 +1,9 @@
-export { LossyStream }
+export { LossyStream, RoomWakes }
 export type { LossyHost, LossyPath }
 
 import { Fifo } from '../../utils/Fifo.js'
 import { assert } from '../../utils/assert.js'
+import { unrefTimer } from '../../utils/unrefTimer.js'
 
 /** The wire a channel's lossy values go on, as its sender sees the path. */
 interface LossyPath {
@@ -82,14 +83,15 @@ class LossyStream<U> {
     this.mayGo()
   }
 
-  /** The path or the credit took more: what waits goes while the path takes it. */
+  /** The path or the credit took more: what waits goes while the path takes it, all of it where the page left the path. */
   mayGo(): void {
     const path = this.host.path()
-    for (let oldest = this.mailbox.peek(); oldest !== undefined && path !== null; oldest = this.mailbox.peek()) {
+    if (path === null) return this.flush()
+    for (let oldest = this.mailbox.peek(); oldest !== undefined; oldest = this.mailbox.peek()) {
       if (this.host.outOfCredit() || !path.takes(oldest.bytes)) break
       this.commitOldest()
     }
-    if (this.mailbox.length > 0 && path !== null) path.wakeOnRoom(this.wake)
+    if (this.mailbox.length > 0) path.wakeOnRoom(this.wake)
   }
 
   private readonly wake = (): void => this.mayGo()
@@ -123,5 +125,41 @@ class LossyStream<U> {
     this.mailboxBytes -= value.bytes
     if (this.mailbox.length === 0) this.busySince = null
     return value.unit
+  }
+}
+
+/** The lossy streams waiting for a wire's path to take more (`LossyPath.wakeOnRoom`): each is woken once, as the path
+ *  took more or its lossy pace lets the next value go, however often it asked. */
+class RoomWakes {
+  private readonly wakes = new Set<() => void>()
+  /** Wakes them once the path's lossy pace lets the next go. */
+  private paceTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Wakes `wake` with the others, or once `paceMs` passed where more than 0. Returns whether it waited already. */
+  add(wake: () => void, paceMs: number): boolean {
+    if (this.wakes.has(wake)) return true
+    this.wakes.add(wake)
+    if (paceMs > 0 && this.paceTimer === null) this.paceTimer = unrefTimer(setTimeout(this.paceEnded, paceMs))
+    return false
+  }
+
+  /** The path took more: wakes those waiting. */
+  wakeAll(): void {
+    if (this.wakes.size === 0) return
+    const wakes = [...this.wakes]
+    this.wakes.clear()
+    for (const wake of wakes) wake()
+  }
+
+  /** None is woken any more. */
+  clear(): void {
+    this.wakes.clear()
+    if (this.paceTimer !== null) clearTimeout(this.paceTimer)
+    this.paceTimer = null
+  }
+
+  private readonly paceEnded = (): void => {
+    this.paceTimer = null
+    this.wakeAll()
   }
 }

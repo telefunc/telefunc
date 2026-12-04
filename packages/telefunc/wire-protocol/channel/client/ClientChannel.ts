@@ -57,6 +57,13 @@ import { channelMessages } from '../channelMessages.js'
 import { forListener, listenerAnswer } from '../listenerAnswer.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { HEADER } from '../../wire/header.js'
+import { LossyStream, type LossyHost } from '../LossyStream.js'
+
+/** A lossy send in its channel's mailbox: its frame's bytes, what sends it once its path takes it and whether that ran,
+ *  and what runs where a newer one takes its place first. */
+type LossySend = { bytes: number; go: () => void; went: boolean; skipped: () => void }
 
 /** The server ran out of room to hold an acknowledged send or its answer. */
 const ACK_REFUSED_TEXT = 'Send refused: the server holds the most for this channel, or config.channel.maxMemory'
@@ -111,8 +118,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   readonly _attach: ChannelAttach
   /** The newest lossy send can be replaced if it is still queued. */
   protected newestLossySeq: number | undefined
-  /** The latest lossy send held until the server grants more credit. */
-  private heldLossy: (() => void) | null = null
+  /** Its lossy sends, kept in a mailbox until the wire's path has room for them. */
+  private readonly lossySends = new LossyStream<LossySend>(this.lossyHost())
 
   constructor({
     channelId,
@@ -199,9 +206,12 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     const serialized = stringifyValue(data, 'send')
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-      return this.sendNewest(encode.text, serialized, (text) => text)
+      return this.sendLossy({
+        bytes: HEADER + utf8ByteLength(serialized),
+        go: () => this.handLossy(encode.text, serialized),
+      })
     }
-    this.flushLossy()
+    this.lossySends.flush()
     const needsAck = opts?.ack ?? this.ack
     // Ack-bearing sends bypass credit accounting — the caller's `await` on the ack
     // Promise already serializes the next send, so credit would add nothing.
@@ -232,10 +242,14 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (this.stopped) throw this.lifecycle.sendRefusal()
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-      // A held send keeps a copy: the caller may write into its bytes once `sendBinary` returned.
-      return this.sendNewest(encode.binary, data, (bytes) => new Uint8Array(bytes))
+      let kept = data
+      return this.sendLossy({
+        bytes: HEADER + data.byteLength,
+        go: () => this.handLossy(encode.binary, kept),
+        keep: () => (kept = new Uint8Array(kept)),
+      })
     }
-    this.flushLossy()
+    this.lossySends.flush()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
     if (opts?.ack === true) {
       return this.sendAckReq<unknown, Uint8Array>(encode.binaryAckReq, data).receipt
@@ -290,7 +304,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _stopSending(): void {
-    this.flushLossy()
+    this.lossySends.flush()
   }
 
   abort(): void
@@ -306,7 +320,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  `toJSON`, ended it already. */
   private abortWith(reason: AbortReason, message?: string): void {
     this.lifecycle.endWith(createAbortError(reason.value, message), () => {
-      // Drop the newest lossy send if it is still queued.
+      // Drop the lossy sends that wait, and the newest that went if it is still queued.
+      this.lossySends.dispose()
       this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
     })
   }
@@ -322,7 +337,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** @internal */
   _onGrant({ byteLimit, msgLimit }: GrantRow): void {
     this.sendCredit.onPeerGrant(byteLimit, msgLimit)
-    this.lossyMayGo()
+    this.lossySends.mayGo()
   }
 
   /** @internal */
@@ -511,17 +526,38 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return seq === undefined ? null : this.connection.replaceWaiting(this, seq, encodeFrame, data)
   }
 
-  /** Replaces a queued lossy send, or keeps only the newest value while waiting for credit. */
-  private sendNewest<D>(encodeFrame: SequencedEncoder<D>, data: D, keep: (data: D) => D): void {
-    if (this.sendCredit.isOutOfCredit()) {
-      // Validate the new value before replacing the one already held.
-      this.connection.assertFits(this, encodeFrame, data)
-      const kept = keep(data)
-      this.heldLossy = () => this.handLossy(encodeFrame, kept)
-      return
+  /** Sends a lossy value, a frame of `bytes`, once its path takes it (`LossyStream`): `go` sends it, unless a newer one
+   *  takes its place first, which `skipped` is told. `keep` runs where it still waits as this returns: its caller may
+   *  write into its bytes from then on. */
+  protected sendLossy({
+    bytes,
+    go,
+    keep,
+    skipped = () => {},
+  }: { bytes: number; go: () => void; keep?: () => void; skipped?: () => void }): void {
+    // A value too large throws before it takes the place of those waiting.
+    this.connection.assertFits(this, bytes)
+    const send: LossySend = { bytes, go, went: false, skipped }
+    this.lossySends.send(send)
+    if (!send.went) keep?.()
+  }
+
+  private lossyHost(): LossyHost<LossySend> {
+    return {
+      path: () => this.connection.lossyPath(this),
+      hand: (send) => {
+        send.went = true
+        send.go()
+      },
+      hold: () => {},
+      letGo: (send) => {
+        if (!send.went) send.skipped()
+      },
+      // The newest that went and still waits on the wire takes the next in its place (`replaceNewestLossy`).
+      dropReplaceable: () => {},
+      outOfCredit: () => this.sendCredit.isOutOfCredit(),
+      bytes: ({ bytes }) => bytes,
     }
-    this.heldLossy = null
-    this.handLossy(encodeFrame, data)
   }
 
   private handLossy<D>(encodeFrame: SequencedEncoder<D>, data: D): void {
@@ -533,19 +569,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     const sent = this.connection.sendSequenced(this, 'data', encodeFrame, data)
     this.sendCredit.count(sent?.byteLength ?? 0)
     this.newestLossySeq = sent?.seq
-  }
-
-  /** Send the lossy value held for credit before the next reliable frame. */
-  private flushLossy(): void {
-    const send = this.heldLossy
-    if (send === null) return
-    this.heldLossy = null
-    send()
-  }
-
-  /** Send the held lossy value when the server grants enough credit. */
-  private lossyMayGo(): void {
-    if (this.heldLossy !== null && !this.sendCredit.isOutOfCredit()) this.flushLossy()
   }
 
   /** Registers the acknowledgement before handing the frame to the transport. */
@@ -569,7 +592,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _finalize(err: Error | undefined): void {
-    this.heldLossy = null
+    this.lossySends.dispose()
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)

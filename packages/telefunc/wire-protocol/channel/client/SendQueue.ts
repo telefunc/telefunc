@@ -6,6 +6,7 @@ import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import { TAG } from '../../wire/tags.js'
 import { WireMux } from '../../flowControl/WireMux.js'
+import { RoomWakes, type LossyPath } from '../LossyStream.js'
 
 type BufferedFrame = {
   frame: Uint8Array<ArrayBuffer>
@@ -55,6 +56,8 @@ class SendQueue {
   private readonly waiting = new WireMux({ frameOf: (held: HeldFrame) => held.frame })
   /** The sequenced frames handed to the transport, across the connection's channels: the order a replay keeps. */
   private handed = 0
+  /** The channels' lossy values waiting for the wire's path to take more (`LossyStream`). */
+  private readonly lossyWakes = new RoomWakes()
 
   constructor({ owner, channels }: SendQueueOptions) {
     this.owner = owner
@@ -120,11 +123,36 @@ class SendQueue {
     this.owner.transport.sendFrame({ kind, frame })
   }
 
-  /** Throws where the frame `frameAt` makes at `channel`'s next seq is larger than the server accepts, as its send
-   *  would: for a send held before it takes a seq, as a frame's header has the same size at any seq. */
-  assertFits(channel: MuxChannel, frameAt: FrameAt): void {
+  /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would: for a send
+   *  held before it takes a seq. */
+  assertFits(channel: MuxChannel, bytes: number): void {
+    const maxFrameBytes = this.owner.maxFrameBytesOf(channel)
+    assertUsage(
+      bytes <= maxFrameBytes,
+      `Channel message too large: ${bytes} bytes encoded, the server accepts ${maxFrameBytes} at most`,
+    )
+  }
+
+  /** The path `channel`'s lossy values take: null while they can't go on a wire now, for want of one, while sends are
+   *  held back, or till the server attaches the channel. */
+  lossyPath(channel: MuxChannel): LossyPath | null {
     const record = this.channels.of(channel)
-    if (record !== undefined) this.fitting(channel, frameAt(record, record.replay.seq + 1))
+    const { transport } = this.owner
+    if (record === undefined || !transport.hasWire() || !this.canSendImmediately(record)) return null
+    const { ix } = record
+    const { path } = transport.link
+    return {
+      takes: (bytes) => this.waiting.lane(ix) === undefined && transport.takesLossy(ix, bytes),
+      fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
+      wakeOnRoom: (wake) => {
+        if (!this.lossyWakes.add(wake, path.lossyWaitMs(performance.now()))) transport.waitsForRoom()
+      },
+    }
+  }
+
+  /** The wire's path took more, or the wire changed: the lossy values waiting may go, or go to the buffer. */
+  wakeLossy(): void {
+    this.lossyWakes.wakeAll()
   }
 
   /** Replace the most recent frame if it is still queued. */
@@ -176,11 +204,7 @@ class SendQueue {
   /** `frame`, where it is no larger than the server accepts from `channel`: the server ends any wire a larger frame
    *  arrives on, and the replay would send it again on the next one. */
   private fitting(channel: MuxChannel, frame: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
-    const maxFrameBytes = this.owner.maxFrameBytesOf(channel)
-    assertUsage(
-      frame.byteLength <= maxFrameBytes,
-      `Channel message too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`,
-    )
+    this.assertFits(channel, frame.byteLength)
     return frame
   }
 
@@ -283,6 +307,7 @@ class SendQueue {
     this.sendBuffer = []
     this.awaitedPrefix = 0
     this.waiting.clear()
+    this.lossyWakes.clear()
   }
 
   /** Whether the page is behind by `entry`, the wire's path falling behind it (`PathEstimate.fallsBehind`): a page with
@@ -345,8 +370,10 @@ class SendQueue {
     return record !== undefined && !record.awaited && !this.owner.takesLive(record)
   }
 
-  /** Moves what waits for the transport back to the front of the buffer, each channel's in order. */
+  /** Moves what waits for the transport back to the front of the buffer, each channel's in order. The lossy values
+   *  waiting for the path go first, as the wire they waited for may be gone. */
   requeueWaiting(): void {
+    this.wakeLossy()
     if (this.waiting.size === 0) return
     this.sendBuffer = [...this.waiting.clear(), ...this.sendBuffer]
     this.awaitedPrefix = 0

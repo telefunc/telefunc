@@ -14,8 +14,8 @@ import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../
 import { Demands, Ingress, recordBytes, type IngressOwner, type PathEstimate } from '../../flowControl/PathEstimate.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
+import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
-import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 type WireSenderOptions = {
   wire: Wire
@@ -43,9 +43,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
   private readonly copies = new Fifo<{ end: number; bytes: number }>()
   /** What waits for the path to take more: lossy values (`LossyStream`). */
-  private readonly roomWakes = new Set<() => void>()
-  /** Wakes them once the path's lossy pace lets the next go. */
-  private paceTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
@@ -126,25 +124,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** `SocketSenderOwner`: the path took more. */
   onRoom(): void {
-    if (this.roomWakes.size === 0) return
-    const wakes = [...this.roomWakes]
-    this.roomWakes.clear()
-    for (const wake of wakes) wake()
+    this.roomWakes.wakeAll()
   }
 
   wakeOnRoom(wake: () => void): void {
-    if (this.state === 'closed' || this.roomWakes.has(wake)) return
-    this.roomWakes.add(wake)
+    if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.waitsForRoom()
     else mode.queue.waitsForRoom()
-    const paced = this.path.lossyWaitMs(performance.now())
-    if (paced > 0 && this.paceTimer === null) this.paceTimer = unrefTimer(setTimeout(this.paceEnded, paced))
-  }
-
-  private readonly paceEnded = (): void => {
-    this.paceTimer = null
-    this.onRoom()
   }
 
   /** Channel `ix`'s credit ran out on `axes`. */
@@ -282,8 +269,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.owed = false
     this.held.clear()
     this.roomWakes.clear()
-    if (this.paceTimer !== null) clearTimeout(this.paceTimer)
-    this.paceTimer = null
     if (this.mode.kind === 'socket') this.mode.sender.close()
     this.releaseCopies(Number.POSITIVE_INFINITY)
     this.releaseMemory()
