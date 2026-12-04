@@ -3,10 +3,12 @@ export { fileReplacer }
 import type { StreamingReplacerType, FileResponseContract, ServerReplacerContext } from '../../types.js'
 import { SERIALIZER_PREFIX_FILE } from '../../../constants.js'
 import { createStreamProducer } from '../../createStreamProducer.js'
+import { isLazyFile } from '../../LazyFile.js'
 
 const fileReplacer: StreamingReplacerType<FileResponseContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_FILE,
-  detect: (value): value is File => value instanceof File,
+  // A File the call was passed is a `LazyFile`.
+  detect: (value): value is File => value instanceof File || isLazyFile(value),
   replace: (value, context) => {
     const {
       metadata: streamMetadata,

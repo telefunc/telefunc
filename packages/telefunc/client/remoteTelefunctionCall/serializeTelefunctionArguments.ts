@@ -17,6 +17,7 @@ import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wi
 import { CloseHandler } from '../close.js'
 import { getGcRegistry } from '../../utils/GcRegistry.js'
 import { randomUuid } from '../../utils/randomUuid.js'
+import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
   telefuncFilePath: string
@@ -61,6 +62,7 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
   const abortSignal = callContext.abortController.signal
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
+  const aborts: ((abortError: AbortError) => void)[] = []
 
   const replacer = createRequestReplacer(
     {
@@ -88,6 +90,7 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
 
       {
         const { close, abort } = replaced
+        aborts.push(abort)
         abortSignal.addEventListener(
           'abort',
           () => {
@@ -100,7 +103,14 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
     },
     callContext.extensionRequestTypes,
   )
-  const dataMainSerialized = serialize(dataMain, callContext, replacer)
+  let dataMainSerialized: string
+  try {
+    dataMainSerialized = serialize(dataMain, callContext, replacer)
+  } catch (err) {
+    // The call won't be made: the channels of the values serialized before the failure end.
+    for (const abort of aborts) abort(makeAbortError(undefined, callContext))
+    throw err
+  }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }
 }

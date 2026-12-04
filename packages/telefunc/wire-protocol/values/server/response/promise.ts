@@ -14,6 +14,8 @@ const promiseReplacer: StreamingReplacerType<PromiseContract, ServerReplacerCont
     return { metadata, close, abort }
   },
   createProducer: (value) => {
+    // Its rejection is the first pull's to throw, which can come after a channel attaches: never an unhandled one.
+    Promise.resolve(value).catch(() => {})
     let settled = false
     return {
       async next() {

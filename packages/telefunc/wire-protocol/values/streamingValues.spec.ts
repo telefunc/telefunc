@@ -1,0 +1,107 @@
+import { afterEach, describe, expect, test } from 'vitest'
+import { promiseReplacer } from './server/response/promise.js'
+import { fileReplacer } from './server/response/file.js'
+import { ChannelStreamSource } from './ChannelStreamSource.js'
+import { PUMP_TAG } from './sendChunks.js'
+import { LazyBlob, LazyFile } from './LazyFile.js'
+import { download, getFileDownloadInternal } from './download.js'
+import { FileDownload } from './client/response/DownloadClasses.js'
+import type { ChannelBase } from '../channel/channel.js'
+import type { StreamSource } from './types.js'
+
+test('a returned Promise that rejects before its first pull rejects that pull, unhandled never', async () => {
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const error = new Error('rejected early')
+    const producer = promiseReplacer.createProducer(Promise.reject(error))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(unhandled).toEqual([])
+    await expect(producer.next()).rejects.toBe(error)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+describe('a cancelled channel stream', () => {
+  const sourceOf = () => {
+    let deliver: (frame: Uint8Array) => unknown = () => {}
+    const channel = {
+      listenBinary(callback: (frame: Uint8Array) => unknown) {
+        deliver = callback
+      },
+      onClose() {},
+      close() {},
+    } as unknown as ChannelBase
+    return { source: new ChannelStreamSource(channel), deliver: () => deliver(new Uint8Array([PUMP_TAG.DATA, 1])) }
+  }
+
+  test('lets go of what it queued and of what comes after', async () => {
+    const { source, deliver } = sourceOf()
+    const consumed = [deliver(), deliver()]
+    source.cancel()
+    await Promise.all(consumed)
+    expect(deliver()).toBe(undefined)
+    expect(await source.readNextChunk()).toBe(null)
+  })
+
+  test('ends the read waiting on it', async () => {
+    const { source } = sourceOf()
+    const read = source.readNextChunk()
+    source.cancel()
+    expect(await read).toBe(null)
+  })
+})
+
+describe('a slice of a streaming Blob', () => {
+  const blobOf = (chunks: number[][]) =>
+    new LazyBlob(
+      chunks.flat().length,
+      '',
+      () =>
+        new ReadableStream({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk))
+            controller.close()
+          },
+        }),
+    )
+
+  test('reads past the chunks before it', async () => {
+    const slice = blobOf([[1, 2], [3, 4], [5]]).slice(2, 4)
+    const bytes = await Promise.race([
+      slice.bytes(),
+      new Promise((resolve) => setTimeout(() => resolve('stalled'), 100)),
+    ])
+    expect(bytes).toEqual(new Uint8Array([3, 4]))
+  })
+
+  test('reads none of its parent where empty', async () => {
+    const blob = blobOf([[1, 2]])
+    expect(await blob.slice(1, 1).bytes()).toEqual(new Uint8Array([]))
+    expect(await blob.bytes()).toEqual(new Uint8Array([1, 2]))
+  })
+})
+
+test('a File the call was passed goes back as itself, and as a download with its name', () => {
+  const uploaded = new LazyFile(1, 'text/plain', 'a.txt', 1234, () => new ReadableStream())
+  expect(fileReplacer.detect(uploaded)).toBe(true)
+  expect(getFileDownloadInternal(download(uploaded))).toMatchObject({ name: 'a.txt', lastModified: 1234 })
+})
+
+describe('a download whose save picker the user dismissed', () => {
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window
+  })
+
+  test('can be saved again', async () => {
+    const dismissed = new Error('The user aborted a request.')
+    ;(globalThis as { window?: unknown }).window = { showSaveFilePicker: () => Promise.reject(dismissed) }
+    const bytes = new Uint8Array([1, 2, 3])
+    const source = { bytes: async () => bytes, stream: () => new Response(bytes).body } as unknown as StreamSource
+    const dl = new FileDownload({ name: 'a.txt', type: 'text/plain', lastModified: 0, size: 3, __index: 0 }, source)
+    await expect(dl.saveToDisk()).rejects.toBe(dismissed)
+    expect(new Uint8Array(await (await dl.saveToMemory()).arrayBuffer())).toEqual(bytes)
+  })
+})

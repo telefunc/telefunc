@@ -120,13 +120,9 @@ async function reviveResponse(
     function handOut(revived) {
       const { value, abort, close, onEnd } = revived
       allCloseHandlers.push(close)
-      callContext.abortController.signal.addEventListener(
-        'abort',
-        () => {
-          abort(makeAbortError(undefined, callContext))
-        },
-        { once: true },
-      )
+      const { signal } = callContext.abortController
+      const onAbort = () => abort(makeAbortError(undefined, callContext))
+      signal.addEventListener('abort', onAbort, { once: true })
 
       if (value instanceof PendingValue) {
         // Suppress unhandled-rejection noise if `parse()` throws before the pending values are awaited.
@@ -139,7 +135,10 @@ async function reviveResponse(
       const wrapper = wrapProxy(value)
       const forget = getGcRegistry().register(wrapper, close)
       // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
-      onEnd?.(forget)
+      onEnd?.(() => {
+        forget()
+        signal.removeEventListener('abort', onAbort)
+      })
       closeHandlers.set(wrapper, close)
       // This is what the user gets
       return wrapper

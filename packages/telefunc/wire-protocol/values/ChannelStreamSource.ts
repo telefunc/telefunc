@@ -55,6 +55,8 @@ class ChannelStreamSource implements StreamSource {
     this.memory = memory
 
     channel.listenBinary((frame) => {
+      // A cancelled reader takes nothing more: what arrives is let go of as it comes.
+      if (this.cancelled) return
       return new Promise<void>((resolve) => {
         this.queue.push({ frame: frame as Uint8Array<ArrayBuffer>, onConsumed: resolve })
         this.wakeReader()
@@ -88,8 +90,10 @@ class ChannelStreamSource implements StreamSource {
       highWaterMark: 0,
     })
 
+  /** Lets go of what the queue holds, so the channel's memory and credit return now rather than at its close. */
   readonly cancel = (): void => {
     this.cancelled = true
+    for (let entry = this.queue.shift(); entry !== undefined; entry = this.queue.shift()) entry.onConsumed()
     this.channel.close()
     this.wakeReader()
   }
@@ -119,7 +123,7 @@ class ChannelStreamSource implements StreamSource {
   /** The stream's next data frame, a chunk or a part of one: null at its end, and an error frame throws. */
   private async readNextFrame(): Promise<Uint8Array<ArrayBuffer> | null> {
     while (this.queue.length === 0) {
-      if (this.end.tag === 'ended') return null
+      if (this.cancelled || this.end.tag === 'ended') return null
       if (this.end.tag === 'closed') return this.endOfClosed(this.end.error)
       await new Promise<void>((r) => {
         this.wake = r

@@ -105,6 +105,11 @@ class LazyBlob extends BaseStreamBlob {
     this.consumed = true
   }
 
+  /** Gives back a consumption that read nothing, so the blob can be read again. */
+  protected markUnconsumed(): void {
+    this.consumed = false
+  }
+
   stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     this.markConsumed()
     return this.getStream()
@@ -128,6 +133,8 @@ class SlicedBlob extends BaseStreamBlob {
   }
 
   stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    // An empty slice reads none of its parent, which stays readable.
+    if (this.size === 0) return new ReadableStream({ start: (controller) => controller.close() })
     let parentReader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     let pos = 0
     const start = this.start
@@ -136,21 +143,20 @@ class SlicedBlob extends BaseStreamBlob {
       start: () => {
         parentReader = this.parent.stream().getReader()
       },
+      // A chunk wholly before the slice enqueues nothing, so the pull reads on till one that does, or the end.
       pull: async (controller) => {
-        const { done, value } = await parentReader.read()
-        if (done) {
-          controller.close()
-          return
-        }
-        const from = Math.max(start - pos, 0)
-        const to = Math.min(end - pos, value.byteLength)
-        pos += value.byteLength
-        if (to > from) {
-          controller.enqueue(value.subarray(from, to))
-        }
-        if (pos >= end) {
-          controller.close()
-          await parentReader.cancel()
+        while (true) {
+          const { done, value } = await parentReader.read()
+          if (done) return controller.close()
+          const from = Math.max(start - pos, 0)
+          const to = Math.min(end - pos, value.byteLength)
+          pos += value.byteLength
+          if (to > from) controller.enqueue(value.subarray(from, to))
+          if (pos >= end) {
+            controller.close()
+            return parentReader.cancel()
+          }
+          if (to > from) return
         }
       },
       cancel: async () => {
