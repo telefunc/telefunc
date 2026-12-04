@@ -116,14 +116,10 @@ function testSlowLink(lane: LaneView) {
         const upToMs = lane.transports.includes('sse') ? 14_000 : 4000
         expect(behind.pingMs).lessThan(upToMs)
         expect(behind.publishesAhead).toBe(1)
-        // The abort comes behind the three publishes made before it, as the close does.
-        expect(behind).deep.include({
-          closed: 'clean',
-          received: 5,
-          closeErr: 'none',
-          abortReceived: 3,
-          abortErr: 'Abort',
-        })
+        // The abort comes behind the three publishes made before it, as the close does. Not on Cloudflare: a publish
+        // goes to the key's Durable Object and back, and the abort, in the same turn, ends the channel first.
+        expect(behind).deep.include({ closed: 'clean', received: 5, closeErr: 'none', abortErr: 'Abort' })
+        if (lane.runtime !== 'cloudflare') expect(behind.abortReceived).toBe(3)
       },
     )
   })
