@@ -21,6 +21,13 @@ type FrameCounts = { received: number }
 /** A wire version no server of this repo runs. */
 const OLD_WIRE_VERSION = 0
 
+/** What the test gets of `status` answering a WebSocket upgrade: Cloudflare's local preview closes the connection of an
+ *  upgrade the Worker answers without a WebSocket.
+ *  TODO: remove once https://github.com/cloudflare/workers-sdk/pull/17213 is released with a stable miniflare. */
+function upgradeAnswer(lane: LaneView, status: number | 'no answer'): number | 'no answer' {
+  return lane.runtime === 'cloudflare' ? 'no answer' : status
+}
+
 function testUpgrade(lane: LaneView) {
   const { isDev, transports } = lane
   const expectsUpgrade = lane.channel === 'upgrade'
@@ -28,7 +35,7 @@ function testUpgrade(lane: LaneView) {
 
   if (transports.includes('ws'))
     test("a WebSocket upgrade from a page of another site is refused, and one from the server's own origin opens", async () => {
-      expect(await upgradeStatus('https://another-site.example')).toBe(403)
+      expect(await upgradeStatus('https://another-site.example')).toBe(upgradeAnswer(lane, 403))
       expect(await upgradeStatus(new URL(getServerUrl()).origin)).toBe(101)
     })
   if (transports.includes('ws'))
@@ -48,7 +55,9 @@ function testUpgrade(lane: LaneView) {
       // answered as the app answers a path that isn't Telefunc's.
       const appsAnswer = await rawRequestStatus(['GET /no-such-page HTTP/1.1', `Host: ${host}`])
       expect(appsAnswer).not.toBe('no answer')
-      expect(await rawRequestStatus(['GET /_telefunc/other HTTP/1.1', `Host: ${host}`, ...handshake])).toBe(appsAnswer)
+      expect(await rawRequestStatus(['GET /_telefunc/other HTTP/1.1', `Host: ${host}`, ...handshake])).toBe(
+        upgradeAnswer(lane, appsAnswer),
+      )
       // In development Vike answers both with 500, as the playground has no error page, and logs that on stderr.
       if (isDev)
         await autoRetry(async () => {
@@ -284,7 +293,7 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
         `${'s'.repeat(8000)}://x`,
         ...Array.from({ length: 30 }, (_, i) => `https://forged-${i}.example`),
       ]
-      for (const origin of origins) expect(await upgradeStatus(origin)).toBe(403)
+      for (const origin of origins) expect(await upgradeStatus(origin)).toBe(upgradeAnswer(lane, 403))
       await autoRetry(async () => {
         expectLog(/WebSocket upgrades from more than 20 origins were refused/, {
           filter: (log) => log.logSource === 'stderr',
