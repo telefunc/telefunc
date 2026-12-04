@@ -74,8 +74,8 @@ function testPublish(lane: LaneView) {
     )
   })
 
-  // In memory only: a publish to Redis awaits the broker, so the burst doesn't go in one task there.
-  if (!lane.redis) {
+  // In memory only: a publish to Redis or a Durable Object awaits it, so the burst doesn't go in one task there.
+  if (lane.inMemoryBroadcast) {
     test('broadcast: a slow server messages() loop over a burst published and closed in one task ends with ChannelOverflowError', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-burst-then-close')

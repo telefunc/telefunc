@@ -55,7 +55,8 @@ type LaneView = Readonly<
      *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve, Deno.serve and Cloudflare Workers hand a
      *  request no socket, and Docker's servers are behind Caddy. */
     canCutWire: boolean
-    /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set. */
+    /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set, except on Cloudflare,
+     *  where Durable Objects carry them. */
     redis: boolean
     /** Broadcasts stay in the server's memory: no Redis, and not on Cloudflare, where Durable Objects carry them. */
     inMemoryBroadcast: boolean
@@ -71,7 +72,7 @@ type LaneView = Readonly<
 
 function runLane(lane: Lane): void {
   const runtime = lane.runtime ?? 'node'
-  const redis = lane.server === 'docker' || Boolean(process.env.REDIS_URL)
+  const redis = lane.server === 'docker' || (runtime !== 'cloudflare' && Boolean(process.env.REDIS_URL))
   const view: LaneView = {
     ...lane,
     isDev: lane.server === 'dev',
