@@ -20,7 +20,10 @@ type ChannelCallContext = {
   transports?: ChannelTransports
   /** Cache key — calls sharing it share a `ClientConnection`; distinct keys are isolated. */
   connectionKey?: string
-  /** How long (ms) to keep the underlying transport alive after all channels close. Default: 60 000. Pass 0 to dispose immediately. */
+  /** Milliseconds to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
+   * https://telefunc.com/withContext
+   * @default 60000
+   */
   idleTimeout?: number
 }
 
@@ -40,13 +43,8 @@ type ClientCallContext = {
   extensions?: Record<string, Record<string, unknown>>
 }
 
-/** Wrap a telefunc function with per-call context (signal, headers).
- *
- *  ```ts
- *  import { withContext } from 'telefunc/client'
- *  const call = withContext(onLoadTodoItem, { signal, headers: { Priority: 'u=0' } })
- *  const res = await call(id)
- *  ```
+/** Wraps a telefunction with per-call context such as an abort signal, headers, or transport settings.
+ * https://telefunc.com/withContext
  */
 function withContext<F extends (...args: any[]) => any>(telefunc: F, context: ClientCallContext): F {
   const idleTimeout = context.channel?.idleTimeout
@@ -63,8 +61,7 @@ function withContext<F extends (...args: any[]) => any>(telefunc: F, context: Cl
   }) as F
 }
 
-// Global because the caller may wrap the telefunc in a closure — e.g. `() => onGetPosts()` —
-// and there's no way to thread context through an arbitrary wrapper to the generated stub.
+// A closure such as `() => onGetPosts()` may call the generated stub without forwarding context.
 function getPendingContext(): ClientCallContext | null {
   const ctx = globalObject.pendingContext
   globalObject.pendingContext = null

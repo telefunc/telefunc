@@ -167,26 +167,9 @@ export default {
 
 > On Cloudflare the `context` is set in a separate function from the request handler. (Because the `context` function runs in a Durable Object, whereas the request handler doesn't.)
 
-> On Cloudflare `new Telefunc` also takes `bindingName`, `kvBindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
+> On Cloudflare `new Telefunc` also takes `bindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
 
-Add to your `wrangler.jsonc`:
-
-```jsonc
-{
-  "compatibility_date": "2026-11-17",
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
-  },
-  "kv_namespaces": [
-    { "binding": "TelefuncKV", "id": "your-kv-namespace-id" }
-  ],
-  "migrations": [
-    { "tag": "v1", "new_classes": ["TelefuncDurableObject"] }
-  ]
-}
-```
+In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See the <Link href="/stream/cloudflare#setup">Cloudflare setup</Link>.
 
 > See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
 
@@ -202,7 +185,7 @@ Add to your `wrangler.jsonc`:
 | Method | Runtime | Description |
 |---|---|---|
 | `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime — see <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server. Idempotent (calling it multiple times is safe). (The Node.js adapter auto-detects your HTTP server from the request socket.)|
+| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server. With `{ req, res }`, the adapter finds the server on `req.socket`. With `{ request }`, call `installWebSocket(server)`. You can call it more than once.|
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
 

@@ -1,7 +1,9 @@
 export { testAbort }
 
+import { connect } from 'node:net'
+import { once } from 'node:events'
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { resetCleanupState, getCleanupState, navigate, getResult, serverRuntime } from '../../e2e-utils'
+import { resetCleanupState, getCleanupState, navigate, getResult, serverRuntime, sleep } from '../../e2e-utils'
 
 function testAbort() {
   // ── Generator abort mechanisms ──────────────────────────────────────
@@ -136,6 +138,26 @@ function testAbort() {
   })
 
   // ── Upload abort ────────────────────────────────────────────────────
+
+  if (serverRuntime() === 'node' && process.env.TELEFUNC_NATIVE === '1' && process.env.NO_HTTPS)
+    test('abort: a text call whose client leaves in the middle of its body prints nothing on the server', async () => {
+      await resetCleanupState()
+      const { hostname, port } = new URL(getServerUrl())
+      const socket = connect(Number(port), hostname)
+      try {
+        await once(socket, 'connect')
+        socket.write(
+          'POST /_telefunc HTTP/1.1\r\nHost: localhost\r\nx-telefunc-request: txt\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\n{"file":',
+        )
+        await sleep(500)
+      } finally {
+        socket.destroy()
+      }
+      await autoRetry(async () => {
+        const state = await getCleanupState()
+        expect(state['bug:The client disconnected before the end of the request body']).toBe('reported')
+      })
+    })
 
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
   // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.

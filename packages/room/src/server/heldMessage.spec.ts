@@ -1,0 +1,198 @@
+import { getEventListeners } from 'node:events'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { config } from 'telefunc'
+import { ChannelOverflowError } from 'telefunc/client'
+import { MemoryAccount } from 'telefunc/__internal'
+import { createRequestContext } from '../../../telefunc/dist/node/server/context/requestContext.js'
+import { serializeTelefunctionResult } from '../../../telefunc/dist/node/server/runTelefunc/serializeTelefunctionResult.js'
+import { getGlobalObject } from '../../../telefunc/dist/utils/getGlobalObject.js'
+import { getChannelMux } from '../../../telefunc/dist/wire-protocol/channel/server/ChannelMux.js'
+import { ServerBroadcastEnd } from '../../../telefunc/dist/wire-protocol/channel/server/ServerBroadcastEnd.js'
+import { IndexedPeer } from '../../../telefunc/dist/wire-protocol/channel/server/ServerReplay.js'
+import { decode, encode, type ChannelFrame } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
+import { ServerChannel } from '../../../telefunc/dist/wire-protocol/channel/server/ServerChannel.js'
+import { Room } from '../index.js'
+
+config.channel = { maxMemory: '2m', maxChannelMemory: '2m' }
+
+it('releases eight 250 KB DMs sent to Room members before they are returned to a page', async () => {
+  const ledger = getGlobalObject('channelMemory.ts', { total: 0, accounts: new Set() })
+  const mux = getChannelMux()
+  const room = await Room.getOrCreate('held-dm')
+  onTestFinished(async () => {
+    await Room.close(room.id)
+  })
+  const alice = await room.join({ meta: { name: 'alice' } })
+  const message = 'X'.repeat(250_000)
+
+  for (let i = 0; i < 8; i++) {
+    const bob = await room.join({ meta: { name: 'bob-' + i } })
+    await alice.send(bob, message)
+    const request = new Request('http://localhost/_telefunc?session=s' + i, { method: 'POST' })
+    serializeTelefunctionResult({
+      telefunctionName: 'onJoin',
+      telefuncFilePath: '/test.telefunc.ts',
+      context: {},
+      requestContext: createRequestContext(request),
+      streamTransport: 'binary-inline',
+      useNodeStream: false,
+      serverConfig: { log: { shieldErrors: { dev: false, prod: false } } },
+      telefunctionReturn: bob,
+      telefunctionAborted: false,
+    })
+    const end = [...mux['channels'].values()].at(-1)?.channel
+    if (!(end instanceof ServerBroadcastEnd)) throw new Error('Expected a Room participant channel')
+    try {
+      const body = end.newestUnhanded
+      const replay = end._replayBuffer
+      if (!body || !replay) throw new Error('Expected a DM held for first attach')
+      expect(body.refs).toBe(1)
+      expect(ledger.total).toBe(body.heldBytes)
+
+      attachPage(end)
+      expect(replay.getAfter(0).includes(body.frame)).toBe(true)
+      end._dispatchFrame(decode(encode.window(0, 1024 * 1024, replay.seq)) as ChannelFrame)
+      expect(body.refs).toBe(0)
+      expect(end._memory.heldBytes).toBe(0)
+      expect(ledger.total).toBe(0)
+      expect(end.isClosed).toBe(false)
+    } finally {
+      end._onPeerGone(new Error('Page left'))
+    }
+    expect(ledger.total).toBe(0)
+    expect(ledger.accounts.size).toBe(0)
+  }
+
+  const channel = new ServerChannel()
+  channel._registerChannel()
+  try {
+    const send = channel.send('x'.repeat(400_000))
+    attachPage(channel)
+    await expect(send).resolves.toBeUndefined()
+  } finally {
+    channel._onPeerGone(new Error('Page left'))
+  }
+  expect(ledger.total).toBe(0)
+  expect(ledger.accounts.size).toBe(0)
+})
+
+it('releases the room message iterator after an abort or a throw with no value', async () => {
+  const room = await Room.create('message-cancellation')
+  onTestFinished(() => Room.close(room.id))
+  const controller = new AbortController()
+  const aborted = room.messages({ signal: controller.signal })
+  const read = aborted.next()
+  controller.abort(new Error('stopped'))
+  await expect(read).rejects.toThrow('stopped')
+  await expect(aborted.next()).resolves.toEqual({ done: true, value: undefined })
+
+  const thrown = room.messages()
+  const waiting = thrown.next()
+  await expect(thrown.throw?.(undefined)).rejects.toBeUndefined()
+  await expect(waiting).resolves.toEqual({ done: true, value: undefined })
+  await expect(thrown.next()).resolves.toEqual({ done: true, value: undefined })
+})
+
+it('bounds four concurrent room message iterators by the shared channel memory cap', async () => {
+  const ledger = getGlobalObject('channelMemory.ts', { total: 0, accounts: new Set() })
+  const room = await Room.create('held-room-messages')
+  const readers = Array.from({ length: 4 }, () => room.messages())
+  onTestFinished(async () => {
+    for (const reader of readers) await reader.return?.()
+    await Room.close(room.id)
+  })
+  const started = readers.map((reader) => reader.next())
+  await Room.publish(room.id, 'first')
+  await Promise.all(started)
+  await Room.publish(room.id, 'X'.repeat(750_000))
+  await Room.publish(room.id, 'Y'.repeat(750_000))
+  expect(ledger.total).toBeLessThanOrEqual(2 * 1024 * 1024)
+  const results = await Promise.allSettled(readers.map((reader) => reader.next()))
+  expect(results.some((result) => result.status === 'rejected' && result.reason instanceof ChannelOverflowError)).toBe(
+    true,
+  )
+  for (const reader of readers) await reader.return?.()
+  expect(ledger.total).toBe(0)
+})
+
+it('counts unread messages from closed rooms against the shared channel memory cap', async () => {
+  const ledger = getGlobalObject('channelMemory.ts', { total: 0, accounts: new Set() })
+  const first = await Room.create('closed-messages-first')
+  const second = await Room.create('closed-messages-second')
+  const controller = new AbortController()
+  const reader = first.messages({ signal: controller.signal })
+  const other = second.messages()
+  onTestFinished(async () => {
+    await reader.return?.()
+    await other.return?.()
+    await Room.close(first.id)
+    await Room.close(second.id)
+  })
+
+  const started = reader.next()
+  await Room.publish(first.id, 'first')
+  await started
+  const payload = 'X'.repeat(1_500_000)
+  await Room.publish(first.id, payload)
+  expect(ledger.total).toBe(1_500_066)
+
+  await Room.close(first.id)
+  expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+  controller.abort()
+  const otherStarted = other.next()
+  await Room.publish(second.id, 'first')
+  await otherStarted
+  await Room.publish(second.id, 'Y'.repeat(1_500_000))
+  await Room.close(second.id)
+  expect(ledger.total).toBe(1_500_066)
+  await expect(other.next()).rejects.toBeInstanceOf(ChannelOverflowError)
+
+  await expect(reader.next()).resolves.toMatchObject({ done: false, value: { type: 'text', data: payload } })
+  expect(ledger.total).toBe(0)
+  await expect(reader.next()).resolves.toEqual({ done: true, value: undefined })
+})
+
+it('releases the memory account of an empty Room iterator on close', async () => {
+  const room = await Room.create('closed-messages-empty')
+  const reader = room.messages()
+  onTestFinished(async () => {
+    await reader.return?.()
+    await Room.close(room.id)
+  })
+  const started = reader.next()
+  await Room.publish(room.id, 'first')
+  await started
+
+  const release = vi.spyOn(MemoryAccount.prototype, 'release')
+  try {
+    await Room.close(room.id)
+    expect(release).toHaveBeenCalledOnce()
+  } finally {
+    release.mockRestore()
+  }
+  await expect(reader.next()).resolves.toEqual({ done: true, value: undefined })
+})
+
+function attachPage(channel: ServerChannel): void {
+  const replay = channel._replayBuffer
+  if (!replay) throw new Error('Expected a replay for the registered channel')
+  const peer = new IndexedPeer({
+    sender: {
+      send() {},
+      sendPublish() {},
+      carry() {},
+      bufferedAmount: () => 0,
+      behindAfter: () => Infinity,
+      deliveredBefore: () => 0,
+      terminate() {},
+      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+      waitingPublishes: () => 0,
+      dropWaitingPublishes() {},
+      dropUngiven: () => 0,
+      dropWaitingFrom() {},
+    },
+    index: 0,
+    replay,
+  })
+  channel._attachPeer(peer)
+}

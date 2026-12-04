@@ -1,5 +1,6 @@
-export { GcRegistry }
+export { GcRegistry, getGcRegistry }
 
+import { getGlobalObject } from './getGlobalObject.js'
 import { unrefTimer } from './unrefTimer.js'
 
 type CloseFn = () => void | Promise<void>
@@ -34,6 +35,10 @@ class GcRegistry {
 
   constructor(private readonly periodicScanMs = 5000) {
     this.finalReg = new FinalizationRegistry<Entry>((entry) => this.fireCleanup(entry))
+    // A page leaving for good closes its channels on pagehide. Forgetting entries stops the scan timer.
+    globalThis.addEventListener?.('pagehide', (event) => {
+      if (!event.persisted) for (const entry of this.entries) this.forget(entry)
+    })
   }
 
   /** Returns what forgets `target` without closing it, once nothing is left for `close` to do. */
@@ -79,4 +84,9 @@ class GcRegistry {
       this.scanTimer = null
     }
   }
+}
+
+/** The realm's one registry, which every copy of Telefunc in the same JavaScript realm shares. */
+function getGcRegistry(): GcRegistry {
+  return getGlobalObject('utils/GcRegistry.ts', () => ({ gcRegistry: new GcRegistry() })).gcRegistry
 }
