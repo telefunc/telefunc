@@ -130,6 +130,18 @@ describe('with no rate measured', () => {
     expect(path.takeDueMark(16, 'data')).toBe(null)
   })
 
+  test('a lossy value that waits asks even when feedbackFloor is 0 (equal throttle and idle delay)', () => {
+    const path = new PathEstimate(0)
+    let at = 0
+    for (; path.takesLossy(5504, at); at += 16) {
+      path.handed(5504)
+      path.takeDueMark(at, null)
+    }
+    const ask = reqOf(path.takeDueMark(at, 'lossy'))
+    expect(ask.demand).toEqual({ roundUs: 0, rows: [] })
+    expect(path.takeDueMark(at + 16, 'lossy')).toBe(null)
+  })
+
   test('a blocked caller on free receipts waits on its unanswered mark so slow-start stays open', () => {
     const path = new PathEstimate(0)
     path.handed(WIRE_MARK_MIN_BYTES)
