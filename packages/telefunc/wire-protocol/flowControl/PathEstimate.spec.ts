@@ -280,6 +280,90 @@ describe("a demand's round", () => {
   })
 })
 
+describe('lossy values', () => {
+  /** A path of 8 KiB/ms and an 8 ms base round trip, then a mark at 10 ms that its reader read 20 ms late, at 34 ms, and
+   *  whose receipt came back at 38 ms as fast as the first: a forward delay of the reader's own, nothing on the way back. */
+  function pathReadLate() {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
+    path.handed(100)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES + 100, reqOf(path.mark(10)).mark, 34), 38)
+    return path
+  }
+
+  test("fall behind past a round trip and the slack, which a reader's own delay doesn't lengthen", () => {
+    const path = pathReadLate()
+    expect(path.fallsBehind(1, 0, 307)).toBe(false)
+    expect(path.fallsBehind(1, 0, 309)).toBe(true)
+  })
+
+  test("have a round trip's worth in flight, which a reader's own delay doesn't widen", () => {
+    const path = pathReadLate()
+    // 8 KiB/ms past a gain of a quarter over an 8 ms round trip: 80 KiB.
+    path.handed(80 * 1024 + 1)
+    expect(path.takesLossy(1, 40)).toBe(false)
+  })
+
+  test('go at the full gain on a path that stood empty past half the window', () => {
+    const path = pathReadLate()
+    vi.advanceTimersByTime(6_000)
+    expect(path.takesLossy(8192, 6_000)).toBe(true)
+    // 8 KiB at 8 KiB/ms past a gain of a quarter.
+    expect(path.lossyWaitMs(6_000)).toBeCloseTo(0.8, 6)
+  })
+})
+
+describe('a long-lived path', () => {
+  /** A path of an 8 ms round trip, after two marks 5 s apart at each of `starts`, to a peer whose clock reads `peerMs`. */
+  function pathAfterPairs(starts: number[], peerMs: (at: number) => number) {
+    const path = new PathEstimate()
+    for (const start of starts) {
+      for (const at of [start, start + 5_000]) {
+        vi.setSystemTime(at)
+        path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+        const mark = reqOf(at === 0 ? path.takeDueMark(at, 'data') : path.mark(at)).mark
+        path.receipt(receiptOf(path.sent, mark, peerMs(at + 4) >>> 0), at + 8)
+      }
+    }
+    return path
+  }
+
+  test("reads its peer's clock on past half its span", () => {
+    // Every hundredth of the 24.9 days of half the u32 span, to a peer whose clock wraps within the fiftieth pair: the
+    // hundredth straddles half the span since the first.
+    const step = Math.floor(2 ** 31 / 100)
+    const path = pathAfterPairs(
+      Array.from({ length: 102 }, (_, i) => i * step),
+      (at) => at - (50 * step + 2_500),
+    )
+    expect(path.baseRtt).toBe(8)
+    expect(path.roundUs).toBe(8_000)
+  })
+
+  test("follows its peer's clock as it drifts", () => {
+    // Every hour for two days, to a peer whose clock fell 50 ppm behind by each pair: 8.6 s by the last.
+    const hours = Array.from({ length: 48 }, (_, i) => i * 3_600_000)
+    const path = pathAfterPairs(hours, (at) => at - Math.round(Math.floor(at / 3_600_000) * 3_600_000 * 50e-6))
+    expect(path.baseRtt).toBe(8)
+    expect(path.roundUs).toBe(8_000)
+  })
+
+  test('measures anew a busy run after it stood quiet past the window', () => {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
+    path.rests(false)
+    vi.advanceTimersByTime(9_000)
+    expect(path.measured).toBe(true)
+    vi.advanceTimersByTime(2_000)
+    expect(path.measured).toBe(false)
+    path.handed(1)
+    expect(path.measured).toBe(false)
+    expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES - 1)
+  })
+})
+
 describe('what a RECEIPT may say', () => {
   test('one of more than was sent ends the wire', () => {
     const path = new PathEstimate()

@@ -86,14 +86,14 @@ class PathEstimate {
   /** Data waited for room since the last mark: the rate up to the next is the path's, not only what the sender had. */
   private held = false
   /** In bytes per ms, the fastest clean rate of the last busy rounds; 0 until two marks of one interval measure it. A
-   *  quiet path keeps it: only slower busy rounds displace it. */
+   *  quiet path keeps it: only slower busy rounds displace it, or a busy run that measures anew (`measured`). */
   private capacity = 0
   private readonly rounds: number[] = []
   private slower = 0
   /** The last busy round of less than a mark's worth measured past a gain over the capacity. */
   private jumped = false
-  /** The round trips of the last `LOSSY_RTT_WINDOW_MS` that no later one undercuts, least first. */
-  private readonly rtts: { rtt: number; at: number }[] = []
+  /** The round trips of the last `LOSSY_RTT_WINDOW_MS`. */
+  private readonly rtts = new RecentLeast()
   /** When a round trip last came within a queue's slack of the least. */
   private quietAt = Number.NEGATIVE_INFINITY
   /** When the pace lets the next lossy value go. */
@@ -107,12 +107,15 @@ class PathEstimate {
   /** In ms, how late the receipts came lately on their way back, past its least: what a grant waits on its way to this
    *  side, a page's busy main thread among it. Part of `gap`. */
   private backGap = 0
-  /** Each leg's least, offset by the clocks': the forward leg's excess over it is the queue ahead of this side's data,
-   *  the way back's what a receipt waited on its way, a page's POST outbox among it. */
-  private forwardLeast = Number.POSITIVE_INFINITY
-  private backLeast = Number.POSITIVE_INFINITY
-  private firstSent = 0
-  private firstArrived: number | null = null
+  /** Each leg's least of the last `LOSSY_RTT_WINDOW_MS`, offset by the clocks': the forward leg's excess over it is the
+   *  queue ahead of this side's data, the way back's what a receipt waited on its way, a page's POST outbox among it. A
+   *  peer clock that drifts, and a route that changed, show within the window. */
+  private readonly forwardLeast = new RecentLeast()
+  private readonly backLeast = new RecentLeast()
+  /** The peer's clock as its last timing read it: its u32 ms, and that on a clock of this path's that doesn't wrap. */
+  private peerClock: { ms: number; at: number } | null = null
+  /** When a receipt last timed a mark. */
+  private heardAt = Number.NEGATIVE_INFINITY
   /** How many receipts in a row saw a forward queue. */
   private queued = 0
 
@@ -129,12 +132,13 @@ class PathEstimate {
   /** In ms, the least round trip of the last `LOSSY_RTT_WINDOW_MS`, the receiver's hold and the way back's queue taken
    *  out: a path that slowed shows its new one within the window. */
   get baseRtt(): number {
-    return this.rtts[0]?.rtt ?? Number.POSITIVE_INFINITY
+    return this.rtts.least
   }
 
-  /** Whether a rate is measured. */
+  /** Whether a rate is measured, and still stands: a path that stood empty past `LOSSY_RTT_WINDOW_MS` with no receipt
+   *  timing it may have changed meanwhile, so its next busy run measures it anew from the cold window. */
   get measured(): boolean {
-    return this.capacity > 0
+    return this.capacity > 0 && !(this.from === null && this.flight === 0 && this.quietSince(performance.now()))
   }
 
   /** In bytes per ms, what the path carries now: its capacity, less a quarter while a forward queue stands. */
@@ -156,6 +160,7 @@ class PathEstimate {
     if (this.from === null && this.sent === this.took) {
       this.busy = this.nextMark
       this.tookAtEmpty = this.took
+      if (this.quietSince(performance.now())) this.forget()
     }
     this.from ??= { sent: this.sent, at: performance.now() }
     this.sent += units
@@ -249,26 +254,22 @@ class PathEstimate {
   private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number, spreads: boolean): void {
     const hold = (writtenMs - arrivedMs) >>> 0
     if (hold >= SEQ_SPAN / 2) return
-    // Each leg on both clocks, from the first mark timed: its least is where nothing waited on it.
-    if (this.firstArrived === null) {
-      this.firstArrived = arrivedMs
-      this.firstSent = mark.at
-    }
-    const forward = ((arrivedMs - this.firstArrived) | 0) - (mark.at - this.firstSent)
-    const back = at - this.firstSent - ((writtenMs - this.firstArrived) | 0)
-    if (forward < this.forwardLeast) this.forwardLeast = forward
-    if (back < this.backLeast) this.backLeast = back
+    this.heardAt = at
+    // Each leg on both clocks: its least is where nothing waited on it.
+    const arrived = this.peerAt(arrivedMs)
+    const forward = arrived - mark.at
+    const back = at - (arrived + hold)
+    this.forwardLeast.add(forward, at)
+    this.backLeast.add(back, at)
     // The forward leg and the least way back: a receipt that waited on its way says nothing of the path's.
-    const rtt = Math.max(CLOCK_MS, forward + this.backLeast)
-    while ((this.rtts[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.rtts.shift()
-    while ((this.rtts.at(-1)?.rtt ?? 0) >= rtt) this.rtts.pop()
-    this.rtts.push({ rtt, at })
-    const excess = forward - this.forwardLeast
+    const rtt = Math.max(CLOCK_MS, forward + this.backLeast.least)
+    this.rtts.add(rtt, at)
+    const excess = forward - this.forwardLeast.least
     const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
     // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
     const queues = excess > slack && spreads
     this.queued = queues ? this.queued + 1 : 0
-    const behind = back - this.backLeast
+    const behind = back - this.backLeast.least
     const late = hold + behind + (queues ? 0 : excess)
     this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     this.backGap = this.backGap === 0 ? behind : 0.875 * this.backGap + 0.125 * behind
@@ -280,6 +281,35 @@ class PathEstimate {
       each.from = null
       if (each === mark) break
     }
+  }
+
+  /** The peer's u32 `ms` on a clock that doesn't wrap, read on from its last timing: a wire that hears none for weeks
+   *  has ended long before, so two come well within half its span of each other. */
+  private peerAt(ms: number): number {
+    const at = this.peerClock === null ? 0 : this.peerClock.at + ((ms - this.peerClock.ms) | 0)
+    this.peerClock = { ms, at }
+    return at
+  }
+
+  /** Whether no receipt timed a mark since `LOSSY_RTT_WINDOW_MS` before `now`. */
+  private quietSince(now: number): boolean {
+    return now - this.heardAt > LOSSY_RTT_WINDOW_MS
+  }
+
+  /** Forgets what the receipts measured: the rate, the round trips, the peer's clock and the gaps. */
+  private forget(): void {
+    this.capacity = 0
+    this.rounds.length = 0
+    this.slower = 0
+    this.jumped = false
+    this.rtts.clear()
+    this.forwardLeast.clear()
+    this.backLeast.clear()
+    this.peerClock = null
+    this.gap = 0
+    this.backGap = 0
+    this.queued = 0
+    this.lossyAt = 0
   }
 
   /** A busy round of `bytes` measured `rate`: the fastest of the last rounds stands, till as many slower ones in a row.
@@ -330,6 +360,12 @@ class PathEstimate {
     return Math.max(this.gap, this.feedbackFloor)
   }
 
+  /** In ms, how late a receipt comes on its way back past its least, and at least the feedback's floor: the gap a lossy
+   *  value allows for, which a reader late on its own data, a forward delay, doesn't widen. */
+  private get feedbackGap(): number {
+    return Math.max(this.backGap, this.feedbackFloor)
+  }
+
   /** Whether a lossy value of `bytes` goes now: alone on the path, or within a round trip's worth of room once its pace
    *  let the last go, so newer values wait here, where they can take its place, rather than behind it on the path. One
    *  that goes holds the pace for its time at the capacity, past it while the path shows no queue, under it to drain
@@ -338,9 +374,12 @@ class PathEstimate {
     const flight = this.sent - this.took
     if (!this.measured || !Number.isFinite(this.baseRtt))
       return flight === 0 || this.room() > 0 ? this.sendsLossy(now) : this.holdsLossy()
+    // An empty path holds no queue of this side's.
+    if (flight === 0) this.quietAt = now
     const rate = this.capacity * (now - this.quietAt < LOSSY_RTT_WINDOW_MS / 2 ? LOSSY_GAIN : LOSSY_DRAIN_GAIN)
     const paced = now < this.lossyAt && flight >= this.capacity * this.baseRtt
-    if (flight > 0 && (paced || rate * this.baseRtt + this.capacity * this.ackGap <= flight)) return this.holdsLossy()
+    if (flight > 0 && (paced || rate * this.baseRtt + this.capacity * this.feedbackGap <= flight))
+      return this.holdsLossy()
     this.lossyAt = Math.max(this.lossyAt, now) + bytes / rate
     return this.sendsLossy(now)
   }
@@ -369,9 +408,30 @@ class PathEstimate {
    *  less than the slack (plus the feedback's gap while no queue stands, so batched receipts don't look like a stall). */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
     const round = Number.isFinite(this.baseRtt) ? this.baseRtt : 0
-    if (now - oldestAt > round + this.ackGap + LOSSY_CONFIRM_SLACK_MS) return true
-    const budget = this.queued > 0 ? LOSSY_CONFIRM_SLACK_MS : this.ackGap + LOSSY_CONFIRM_SLACK_MS
+    const { feedbackGap } = this
+    if (now - oldestAt > round + feedbackGap + LOSSY_CONFIRM_SLACK_MS) return true
+    const budget = this.queued > 0 ? LOSSY_CONFIRM_SLACK_MS : feedbackGap + LOSSY_CONFIRM_SLACK_MS
     return this.measured && bytes / this.capacity >= budget
+  }
+}
+
+/** The least of the values of the last `LOSSY_RTT_WINDOW_MS`. */
+class RecentLeast {
+  /** The values of the window that no later one undercuts, least first. */
+  private readonly values: { value: number; at: number }[] = []
+
+  get least(): number {
+    return this.values[0]?.value ?? Number.POSITIVE_INFINITY
+  }
+
+  add(value: number, at: number): void {
+    while ((this.values[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.values.shift()
+    while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
+    this.values.push({ value, at })
+  }
+
+  clear(): void {
+    this.values.length = 0
   }
 }
 
