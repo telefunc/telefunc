@@ -7,24 +7,22 @@ import { randomUuid } from '../../../../utils/randomUuid.js'
 import { pumpToChannel } from '../../sendChunks.js'
 import { channelLifetime } from './channelLifetime.js'
 
-/** What a failed source tells the server: its stream errors rather than ends as complete, and no detail of the page's
- *  error crosses. */
 const NO_DETAIL = textEncoder.encode('{}')
 
-/**
- * Opens a channel of its own for a single producer, whose chunks `start()` pumps to the server, and returns the
- * channel's id as the metadata the request carries, with `close()` and `abort()` for the request's lifetime.
- */
+/** Opens a ClientChannel for a producer, pumps its chunks to the server, and returns its metadata and lifetime handles. */
 function pumpClientProducerToChannel(createProducer: () => StreamingProducer, connection: ConnectionOptions) {
-  // Its channel first: a connection with no room for it leaves the stream unread, for a call on another one.
+  // Open the channel first so a full connection rejects before locking the stream.
   const channel = new ClientChannel({ channelId: randomUuid(), connection })
-  return {
-    ...channelLifetime(channel),
-    start() {
-      void pumpToChannel(channel, createProducer(), {
-        errorPayload: () => NO_DETAIL,
-        reconnectWindow: () => channel._connection.reconnectWindow(),
-      })
-    },
+  let producer: StreamingProducer
+  try {
+    producer = createProducer()
+  } catch (err) {
+    channel.abort()
+    throw err
   }
+  void pumpToChannel(channel, producer, {
+    errorPayload: () => NO_DETAIL,
+    reconnectWindow: () => channel._connection.reconnectWindow(),
+  })
+  return channelLifetime(channel)
 }

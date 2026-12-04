@@ -65,8 +65,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
-  const streams = new Set<ReadableStream>()
-  const startPumps: (() => void)[] = []
 
   const replacer = createRequestReplacer(
     {
@@ -79,28 +77,17 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        const { start, ...stream } = pumpClientProducerToChannel(createProducer, connection)
-        startPumps.push(start)
-        return stream
+        return pumpClientProducerToChannel(createProducer, connection)
       },
     },
-    function onReplaced(replaced) {
-      replacedValues.push(replaced)
-      const { value } = replaced
-      if (!(value instanceof ReadableStream)) return
-      assertUsage(
-        !streams.has(value),
-        'A ReadableStream is given twice to one telefunction call, which can read it only once: give it once.',
-      )
-      streams.add(value)
-    },
+    (replaced) => replacedValues.push(replaced),
     callContext.extensionRequestTypes,
   )
   let dataMainSerialized: string
   try {
-    dataMainSerialized = serialize(dataMain, callContext, replacer, startPumps)
+    dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    // The call won't be made: the channels of the values serialized before the failure end, cancelling what they read.
+    // The call won't be made: abort channels created for arguments serialized before the failure.
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
@@ -118,17 +105,10 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
-function serialize(
-  dataMain: Record<string, unknown>,
-  callContext: CallContext,
-  replacer: Replacer,
-  startPumps: (() => void)[],
-): string {
+function serialize(dataMain: Record<string, unknown>, callContext: CallContext, replacer: Replacer): string {
   let serialized: string
   try {
     serialized = stringify(dataMain, { forbidReactElements: true, replacer })
-    // Only once nothing else can refuse the call does it read the app's streams: a producer failing to start fails it.
-    for (const start of startPumps) start()
   } catch (err) {
     assert(hasProp(err, 'message', 'string'))
     assertUsage(
