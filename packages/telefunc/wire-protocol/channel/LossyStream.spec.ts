@@ -1,7 +1,7 @@
 // A channel's lossy sends on a link that carries one value each 10 ms, on a controlled clock.
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { LossyStream, type LossyPath } from './LossyStream.js'
+import { LossyStream, RoomWakes, type LossyPath } from './LossyStream.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
@@ -64,4 +64,35 @@ test('a producer at the link rate behind a 250 ms backlog skips to its newest va
   expect(delivered.length).toBeLessThan(25 + 200)
   const late = delivered.filter(({ id }) => id >= 25 + 100)
   expect(Math.max(...late.map(({ lag }) => lag))).toBeLessThanOrEqual(10)
+})
+
+test('streams waiting on one path take its room in turns', () => {
+  const wakes = new RoomWakes()
+  let room = 0
+  const delivered: string[] = []
+  const path: LossyPath = {
+    takes: () => room > 0 && room-- > 0,
+    fallsBehind: () => false,
+    wakeOnRoom: (wake) => void wakes.add(wake, 0),
+  }
+  const streamOf = (name: string) =>
+    new LossyStream<number>({
+      path: () => path,
+      hand: () => delivered.push(name),
+      hold: () => {},
+      letGo: () => {},
+      dropReplaceable: () => {},
+      outOfCredit: () => false,
+      bytes: () => 1,
+    })
+  // A stream with a standing backlog, which sends again after each turn, and one with a value that waits behind it.
+  const backlogged = streamOf('backlogged')
+  for (let i = 0; i < 5; i++) backlogged.send(i)
+  streamOf('waiting').send(0)
+  for (let i = 0; i < 3; i++) {
+    room = 1
+    wakes.wakeAll()
+    backlogged.send(5 + i)
+  }
+  expect(delivered).toEqual(['backlogged', 'waiting', 'backlogged'])
 })

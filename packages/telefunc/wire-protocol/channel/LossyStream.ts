@@ -12,9 +12,9 @@ interface LossyPath {
   takes(bytes: number): boolean
   /** Whether values of `bytes`, some waiting since `oldestAt`, fall behind the path (`PathEstimate.fallsBehind`). */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean
-  /** Asks for `wake` once the path may take more: the wire calls it once however often it was asked, and a closed wire
-   *  never does. */
-  wakeOnRoom(wake: () => void): void
+  /** Asks for `wake` once the path may take more, which says whether a value went: the wire calls it once however often
+   *  it was asked, and a closed wire never does. */
+  wakeOnRoom(wake: () => boolean): void
 }
 
 /** What a channel gives the stream of its lossy sends. `U` is one send: a broadcast's publish body, or a channel's own
@@ -94,7 +94,20 @@ class LossyStream<U> {
     if (this.mailbox.length > 0) path.wakeOnRoom(this.wake)
   }
 
-  private readonly wake = (): void => this.mayGo()
+  /** Its path took more: its oldest value goes where the path takes it, a value a turn, so that each stream waiting on
+   *  the path gets its turn (`RoomWakes`). Returns whether one went. */
+  private readonly wake = (): boolean => {
+    const path = this.host.path()
+    if (path === null) {
+      this.flush()
+      return false
+    }
+    const oldest = this.mailbox.peek()
+    const goes = oldest !== undefined && !this.host.outOfCredit() && path.takes(oldest.bytes)
+    if (goes) this.commitOldest()
+    if (this.mailbox.length > 0) path.wakeOnRoom(this.wake)
+    return goes
+  }
 
   /** Commits every value it holds, oldest first: a reliable send of the channel follows them, or its wire goes. */
   flush(): void {
@@ -131,24 +144,29 @@ class LossyStream<U> {
 /** The lossy streams waiting for a wire's path to take more (`LossyPath.wakeOnRoom`): each is woken once, as the path
  *  took more or its lossy pace lets the next value go, however often it asked. */
 class RoomWakes {
-  private readonly wakes = new Set<() => void>()
+  /** In turn order; each says whether a value went (`LossyPath.wakeOnRoom`). */
+  private readonly wakes = new Set<() => boolean | void>()
   /** Wakes them once the path's lossy pace lets the next go. */
   private paceTimer: ReturnType<typeof setTimeout> | null = null
 
   /** Wakes `wake` with the others, or once `paceMs` passed where more than 0. Returns whether it waited already. */
-  add(wake: () => void, paceMs: number): boolean {
+  add(wake: () => boolean | void, paceMs: number): boolean {
     if (this.wakes.has(wake)) return true
     this.wakes.add(wake)
     if (paceMs > 0 && this.paceTimer === null) this.paceTimer = unrefTimer(setTimeout(this.paceEnded, paceMs))
     return false
   }
 
-  /** The path took more: wakes those waiting. */
+  /** The path took more: those waiting take turns, a value each, till a round in which none went. One that took a
+   *  value goes behind those that didn't, so that a stream with a standing backlog takes no other's turn. */
   wakeAll(): void {
-    if (this.wakes.size === 0) return
-    const wakes = [...this.wakes]
-    this.wakes.clear()
-    for (const wake of wakes) wake()
+    for (let went = true; went && this.wakes.size > 0; ) {
+      const wakes = [...this.wakes]
+      this.wakes.clear()
+      const took = wakes.filter((wake) => wake() === true)
+      for (const wake of took) if (this.wakes.delete(wake)) this.wakes.add(wake)
+      went = took.length > 0
+    }
   }
 
   /** None is woken any more. */
