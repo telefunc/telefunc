@@ -7,7 +7,7 @@ import { PublishBody } from './channelMemory.js'
 import type { ServerReplay } from './ServerReplay.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import type { WireQueue } from '../../flowControl/WireMux.js'
-import type { Ingress, PathEstimate } from '../../flowControl/PathEstimate.js'
+import type { Ingress } from '../../flowControl/PathEstimate.js'
 
 interface PeerSender extends WireQueue {
   send(frame: Uint8Array): void
@@ -18,10 +18,10 @@ interface PeerSender extends WireQueue {
   bufferedAmount(): number | undefined
   /** What the page owes the sender: its channels' grants ride its RECEIPTs. */
   readonly ingress: Ingress
-  /** What the sender knows of its path to the page. */
-  readonly path: PathEstimate
   /** Whether channel `ix`'s next lossy value goes on the wire now (see `LossyStream`). */
   lossyTakes(ix: number, bytes: number): boolean
+  /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path (see `LossyStream`). */
+  lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean
   /** Calls `wake` once the path took more. */
   wakeOnRoom(wake: () => void): void
   /** Channel `ix`'s credit ran out on `axes`: its next RECEIPT_REQ says so. */

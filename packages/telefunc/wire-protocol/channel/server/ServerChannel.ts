@@ -459,10 +459,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const peer = this.attached?.peer
     if (!peer) return null
     const { sender, index } = peer
-    const { path } = sender
     return {
       takes: (bytes) => sender.lossyTakes(index, bytes),
-      fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
+      fallsBehind: (bytes, oldestAt, now) => sender.lossyFallsBehind(bytes, oldestAt, now),
       wakeOnRoom: (wake) => sender.wakeOnRoom(wake),
     }
   }

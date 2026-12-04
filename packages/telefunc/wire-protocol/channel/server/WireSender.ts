@@ -262,8 +262,18 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
    *  it, and the path takes it (`PathEstimate.takesLossy`). */
   lossyTakes(ix: number, bytes: number): boolean {
     if (this.state !== 'open' || this.owed || this.queue.waitingPublishes(ix) > 0) return false
-    // As its path counts the frame: a WebSocket's bytes, or its SSE event's.
-    return this.path.takesLossy(this.mode.kind === 'socket' ? bytes : eventBytes(bytes), performance.now())
+    return this.path.takesLossy(this.pathBytes(bytes), performance.now())
+  }
+
+  /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path
+   *  (`PathEstimate.fallsBehind`). */
+  lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean {
+    return this.path.fallsBehind(this.pathBytes(bytes), oldestAt, now)
+  }
+
+  /** The bytes its path counts for frames of `bytes`: a WebSocket's, or their SSE events'. */
+  private pathBytes(bytes: number): number {
+    return this.mode.kind === 'socket' ? bytes : eventBytes(bytes)
   }
 
   /** The wire closed: drops what is sent from now on and the wakes it holds, and stops its sender. `ends: 'first'`, at an end the server

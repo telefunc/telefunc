@@ -14,7 +14,7 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 /** The adapter's subscription as the function that stops it. */
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
-import { Ingress, PathEstimate } from '../flowControl/PathEstimate.js'
+import { Ingress } from '../flowControl/PathEstimate.js'
 import { getChannelMux } from '../channel/server/ChannelMux.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()
@@ -173,8 +173,8 @@ describe('keyed in-process broadcast', () => {
           carry() {},
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
-          path: new PathEstimate(),
           lossyTakes: () => true,
+          lossyFallsBehind: () => false,
           wakeOnRoom() {},
           demand() {},
           waitingPublishes: () => 0,
@@ -207,8 +207,8 @@ describe('keyed in-process broadcast', () => {
           carry() {},
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
-          path: new PathEstimate(),
           lossyTakes: () => true,
+          lossyFallsBehind: () => false,
           wakeOnRoom() {},
           demand() {},
           waitingPublishes: () => 0,
@@ -730,8 +730,8 @@ describe('Broadcast shield validation', () => {
           carry() {},
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
-          path: new PathEstimate(),
           lossyTakes: () => true,
+          lossyFallsBehind: () => false,
           wakeOnRoom() {},
           demand() {},
           waitingPublishes: () => 0,
@@ -775,8 +775,8 @@ describe('Broadcast shield validation', () => {
           carry() {},
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
-          path: new PathEstimate(),
           lossyTakes: () => true,
+          lossyFallsBehind: () => false,
           wakeOnRoom() {},
           demand() {},
           waitingPublishes: () => 0,
