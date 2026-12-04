@@ -194,9 +194,9 @@ async function onBroadcastAnswerOrder() {
   return seen
 }
 
-/** A listener that answers every message on its own key until stop() or a refused publish; returns once it answered, or
- *  10 s pass. */
-async function onBroadcastSelfAnswer() {
+/** A listener that answers every message on its own key, `paceMs` after it, until stop() or a refused publish; returns
+ *  once it answered, or 10 s pass. */
+async function onBroadcastSelfAnswer(paceMs: number) {
   const key = `room:self-answer:${crypto.randomUUID()}`
   let answers = 0
   // A store like Redis delivers a message to local subscribers once it comes back through the store.
@@ -205,7 +205,9 @@ async function onBroadcastSelfAnswer() {
     answers++
     answered.resolve()
     // Past the answer bound the publish is rejected, and the listener stops.
-    Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    const answer = () => Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    if (paceMs === 0) answer()
+    else setTimeout(answer, paceMs)
   })
   void Broadcast.publish(key, 0)
   await within10s(answered.promise)
