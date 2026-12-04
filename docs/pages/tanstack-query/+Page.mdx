@@ -3,28 +3,22 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-Live queries for [TanStack Query](https://tanstack.com/query) — invalidate a query key on the server, and every connected client with a matching query refetches automatically.
+Live queries with [TanStack Query](https://tanstack.com/query) and <Link href="/stream">Telefunc Stream</Link>:
+- Let TanStack Query invalidate queries.
+- Let Telefunc propagate invalidations to all connected clients.
+
+Invalidate a query key, and every connected client with a matching query automatically refetches it.
+
+This gives you real-time UI syncing "for free": no boilerplate code needed — Telefunc handles all the low-level mechanisms for you (e.g. WebSocket reconnection).
+
+> It's powered by <Link href="/stream">Telefunc Stream</Link> under the hood.
 
 <PoweredByTelefuncStream pkg="tanstack-query" />
 
-For example, a to-do list per user, kept in sync across all the user's tabs and devices:
 
-```ts
-// components/TodoList.telefunc.ts
-// Environment: server
+## Example
 
-import { getContext } from 'telefunc'
-
-export async function onLoad() {
-  const { user } = getContext()
-  return await Todo.findMany({ authorId: user.id })
-}
-
-export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  await Todo.create({ text, authorId: user.id })
-}
-```
+For example, a to-do list kept in sync across all the user's tabs and devices:
 
 ```tsx
 // components/TodoList.tsx
@@ -34,16 +28,19 @@ import { useQuery, useMutation } from '@tanstack/react-query'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 function TodoList({ userId }: { userId: string }) {
+  // 👉 The `global:*` prefix makes the query live across all connected clients
+  const queryKey = ['global:todos', `user:${userId}`] // [!code highlight]
+
   const { data: todos } = useQuery({
-    // The global: prefix makes the query live across all connected clients
-    queryKey: ['global:todos', `user:${userId}`],
+    // 👉 Using the query key here
+    queryKey, // [!code highlight]
     queryFn: () => onLoad(),
   })
 
   const newTodo = useMutation({
     mutationFn: (text: string) => onNewTodo(text),
-    // After onNewTodo() succeeds, every client showing this user's list refetches it
-    meta: { invalidates: [['global:todos', `user:${userId}`]] },
+    // 👉 After onNewTodo() succeeds, every client using the same query key refetches it
+    meta: { invalidates: [queryFn] }, // [!code highlight]
   })
 
   return (
@@ -57,13 +54,32 @@ function TodoList({ userId }: { userId: string }) {
 }
 ```
 
-When a user adds a to-do, the list updates in all of that user's tabs and devices, while other users' lists don't refetch. There's no polling and no WebSocket code to write.
+That's it: adding <Link href="#local-vs-global-keys">the `global:` prefix</Link> and <Link href="#mutations">`meta.invalidates`</Link> is all it takes to enable a UI with real-time syncing.
 
-> The query key only decides which clients refetch. Which to-dos are returned is decided on the server: `onLoad()` reads the logged-in user with <Link href="/getContext">`getContext()`</Link>.
+> `onLoad()` and `onNewTodo()` are just normal telefunctions:
+>
+> ```ts
+> // components/TodoList.telefunc.ts
+> // Environment: server
+>
+> import { getContext } from 'telefunc'
+>
+> export async function onLoad() {
+>   const { user } = getContext()
+>   return await Todo.findMany({ authorId: user.id })
+> }
+>
+> export async function onNewTodo(text: string) {
+>   const { user } = getContext()
+>   await Todo.create({ text, authorId: user.id })
+> }
+> ```
+
+> The `global:` query key only decides which clients refetch. The permission (which to-dos are returned) is decided on the server: `onLoad()` reads the logged-in user with <Link href="/getContext">`getContext()`</Link>.
 
 > Without the `global:` prefix, a key behaves as usual: only the current tab refetches. See <Link href="#local-vs-global-keys" />.
 
-Changes that don't come from a mutation, such as a cron job, can be pushed from the server with `invalidate()`:
+Changes that don't come from a mutation, such as a cron job, can be pushed from the server with <Link href="#server-side-invalidation">`invalidate()`</Link>:
 
 ```ts
 // server/cron.ts
@@ -79,7 +95,6 @@ cron.schedule('0 0 * * *', async () => {
 })
 ```
 
-The only setup is wrapping your `QueryClient` with <Link href="#install">`withTelefunc()`</Link>.
 
 ## Install
 
