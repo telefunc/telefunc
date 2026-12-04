@@ -40,7 +40,7 @@ type OutboundFrame = {
 interface MuxChannel {
   readonly id: string
   readonly isClosed: boolean
-  /** The largest frame the server accepts from this channel on a WebSocket. */
+  /** The largest frame the server accepts from this channel, on any wire. */
   readonly _maxFrameBytes: number
   /** The channel is open on the transport's wire. */
   _onTransportOpen(): void

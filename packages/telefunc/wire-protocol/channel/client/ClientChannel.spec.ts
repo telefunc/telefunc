@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { ClientChannel } from './ClientChannel.js'
 import { ClientBroadcast } from './ClientBroadcast.js'
 import { ChannelClosedError } from '../channelErrors.js'
+import { HEADER } from '../../wire/header.js'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -42,4 +43,18 @@ test('a publish whose value aborts the broadcast as it serializes rejects, as no
   const broadcast = new ClientBroadcast(silentServer())
   const published = broadcast.publish(abortingValue(broadcast))
   await expect(settledSoon(published)).rejects.toThrow(ChannelClosedError)
+})
+
+test("a page on SSE alone refuses a frame past the server's limit, as the server would end its wire", () => {
+  // Cloudflare's limit on one message.
+  const limit = 33_554_432
+  const channel = new ClientChannel({ ...silentServer(), maxFrameBytes: limit })
+  const tooLarge = new Uint8Array(limit - HEADER + 1)
+  const refusal = `the server accepts ${limit} at most`
+  expect(() => channel.sendBinary(tooLarge)).toThrow(refusal)
+  expect(() => channel.sendBinary(tooLarge, { lossy: true })).toThrow(refusal)
+  const fitting = new Uint8Array(limit - HEADER)
+  expect(() => channel.sendBinary(fitting, { lossy: true })).not.toThrow()
+  expect(() => channel.sendBinary(tooLarge, { lossy: true })).toThrow(refusal)
+  expect(() => channel.sendBinary(fitting)).not.toThrow()
 })

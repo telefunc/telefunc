@@ -214,7 +214,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private idleTimeoutMs: number
   /** The largest credit window, each way, from the last RECONCILED. */
   private creditWindow: number | null = null
-  /** The largest frame the server accepts on a WebSocket, from the last RECONCILED. */
+  /** The largest frame the server accepts, from the last RECONCILED. */
   private maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
   constructor({ owner, telefuncUrl, options }: WireLifecycleOptions) {
     this.owner = owner
@@ -226,9 +226,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](telefuncUrl, options, this)
   }
 
-  /** The largest frame the server accepts from `channel`; on a WebSocket, a runtime's lower limit wins. */
+  /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
   maxFrameBytesOf(channel: MuxChannel): number {
-    if (!this.allowsWebSocket) return WIRE_MAX_RAW_FRAME_BYTES
     return Math.min(channel._maxFrameBytes, this.maxFrameBytes)
   }
 

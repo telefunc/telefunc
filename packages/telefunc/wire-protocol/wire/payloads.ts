@@ -123,7 +123,7 @@ type ReconciledPayload = {
   reconnectTimeout: number
   idleTimeout: number
   pingInterval: number
-  /** The largest frame the server takes on a WebSocket. */
+  /** The largest frame the server takes, on any wire. */
   maxFrameBytes: number
   /** The largest credit window, each way. */
   creditWindow: number
