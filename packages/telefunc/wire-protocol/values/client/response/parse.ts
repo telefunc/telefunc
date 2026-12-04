@@ -12,7 +12,7 @@ import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { makeAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { abortOnSignal } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
@@ -120,9 +120,7 @@ async function reviveResponse(
     function handOut(revived) {
       const { value, abort, close, onEnd } = revived
       allCloseHandlers.push(close)
-      const { signal } = callContext.abortController
-      const onAbort = () => abort(makeAbortError(undefined, callContext))
-      signal.addEventListener('abort', onAbort, { once: true })
+      const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
 
       if (value instanceof PendingValue) {
         // Suppress unhandled-rejection noise if `parse()` throws before the pending values are awaited.
@@ -137,7 +135,7 @@ async function reviveResponse(
       // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
       onEnd?.(() => {
         forget()
-        signal.removeEventListener('abort', onAbort)
+        forgetAbort()
       })
       closeHandlers.set(wrapper, close)
       // This is what the user gets

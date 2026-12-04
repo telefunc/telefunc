@@ -11,7 +11,7 @@ import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.
 import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { makeAbortError } from './errors.js'
+import { abortOnSignal, makeAbortError } from './errors.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
@@ -22,7 +22,6 @@ import type { AbortError } from '../../shared/Abort.js'
 type CallContext = {
   telefuncFilePath: string
   telefunctionName: string
-  telefunctionArgs: unknown[]
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
   abortController: AbortController
@@ -41,11 +40,12 @@ type SerializeResult = {
   requestCloseHandlers: CloseHandler[]
 }
 
-function serializeTelefunctionArguments(callContext: CallContext): SerializeResult {
+/** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
+function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
   const dataMain: Record<string, unknown> = {
     file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
-    args: callContext.telefunctionArgs,
+    args: telefunctionArgs,
   }
 
   if (callContext.stream?.transport) {
@@ -112,13 +112,7 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
     getGcRegistry().register(value, close)
-    abortSignal.addEventListener(
-      'abort',
-      () => {
-        abort(makeAbortError(undefined, callContext))
-      },
-      { once: true },
-    )
+    abortOnSignal(abortSignal, abort, callContext)
     requestCloseHandlers.push(close)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized

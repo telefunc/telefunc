@@ -138,16 +138,18 @@ describe('a stream argument on a connection', () => {
     const connection = { telefuncUrl: 'http://test.local/_telefunc', transports: ['sse' as const], connectionKey }
     for (let i = 0; i < channels; i++) new ClientChannel({ channelId: crypto.randomUUID(), connection })
     const call = (args: unknown[], key = connectionKey, abortController = new AbortController()) =>
-      serializeTelefunctionArguments({
-        telefuncFilePath: '/pages/spec/upload.telefunc.ts',
-        telefunctionName: 'upload',
-        telefunctionArgs: args,
-        channel: { transports: ['sse'] },
-        abortController,
-        extensionRequestTypes: [],
-        connectionKey: key,
-        telefuncUrl: 'http://test.local/_telefunc',
-      })
+      serializeTelefunctionArguments(
+        {
+          telefuncFilePath: '/pages/spec/upload.telefunc.ts',
+          telefunctionName: 'upload',
+          channel: { transports: ['sse'] },
+          abortController,
+          extensionRequestTypes: [],
+          connectionKey: key,
+          telefuncUrl: 'http://test.local/_telefunc',
+        },
+        args,
+      )
     const openChannel = () => new ClientChannel({ channelId: crypto.randomUUID(), connection })
     return { call, openChannel }
   }
@@ -250,14 +252,16 @@ describe('an uploaded File returned', () => {
   async function roundTrip(answer: (uploaded: File) => unknown, streamTransport: StreamTransport) {
     const callContext = { telefuncFilePath: '/pages/spec/upload.telefunc.ts', telefunctionName: 'upload' }
     const file = new File([new Uint8Array([1, 2, 3, 4, 5])], 'a.bin', { type: 'application/octet-stream' })
-    const { httpRequestBody } = serializeTelefunctionArguments({
-      ...callContext,
-      telefunctionArgs: [file],
-      channel: { transports: ['sse'] },
-      abortController: new AbortController(),
-      extensionRequestTypes: [],
-      telefuncUrl: 'http://localhost/_telefunc',
-    })
+    const { httpRequestBody } = serializeTelefunctionArguments(
+      {
+        ...callContext,
+        channel: { transports: ['sse'] },
+        abortController: new AbortController(),
+        extensionRequestTypes: [],
+        telefuncUrl: 'http://localhost/_telefunc',
+      },
+      [file],
+    )
     const request = new Request('http://localhost/_telefunc', {
       method: 'POST',
       body: httpRequestBody,

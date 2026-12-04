@@ -24,7 +24,6 @@ function remoteTelefunctionCall(
   objectAssign(callContext, {
     telefuncFilePath,
     telefunctionName,
-    telefunctionArgs,
   })
 
   const clientConfig = resolveClientConfig()
@@ -71,7 +70,7 @@ function remoteTelefunctionCall(
   const abortController = createAbortController(callClientContext?.signal)
   objectAssign(callContext, { abortController })
 
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext)
+  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, telefunctionArgs)
   objectAssign(callContext, { httpRequestBody, requestCloseHandlers })
 
   const telefunctionReturnPromise = makeHttpRequest(callContext)
