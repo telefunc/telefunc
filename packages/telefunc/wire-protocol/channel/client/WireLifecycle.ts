@@ -59,6 +59,8 @@ type TransportEnd =
   /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
   | { kind: 'sse-routed-away'; reason: string }
 
+type WireRefusal = Extract<TransportEnd, { kind: 'session-ended' | 'frame-refused' }>
+
 /** What a transport tells its connection, and the reconcile batch it asks for when its wire opens. */
 interface TransportOwner {
   /** `startedAt`: when the socket or request that opened started. */
@@ -67,6 +69,7 @@ interface TransportOwner {
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
   onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
+  onAbandonedRefusal(end: WireRefusal): void
   /** A request carrying `frames` was refused with `answer`. Whether the connection is to be established again, so that
    *  its RECONCILED says what the server has: false only where every channel whose data it refused ended. */
   onTransportRefused(frames: Uint8Array<ArrayBuffer>[], answer: string): boolean
@@ -558,16 +561,16 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.dropWire(transport)
   }
 
+  /** A terminal server frame can end a session or channel even on a retired wire. */
+  onAbandonedRefusal(end: WireRefusal): void {
+    if (!this.closed) this.applyWireRefusal(end)
+  }
+
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
     if (transport === this.transport) this.sendQueue.onWireDisconnected()
     transport.detachHeartbeat()
-    // A terminal server frame can end the session or channel even on a retired wire.
-    if (end.kind === 'session-ended') {
-      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
-      return
-    }
-    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
+    if (this.applyWireRefusal(end)) return
     // Ignore transport failures on retired wires, except during an unfinished handoff.
     if (transport !== this.transport) {
       if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
@@ -615,6 +618,16 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     this.leaveWsWhereSse()
   }
 
+  /** Applies a server refusal, returning true if it ended the session. */
+  private applyWireRefusal(end: TransportEnd): boolean {
+    if (end.kind === 'session-ended') {
+      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
+      return true
+    }
+    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
+    return false
+  }
+
   /** End the refused channel, drop its queued frames and tell the server in the next RECONCILE. */
   private endRefusedChannel({ channel, cause }: { channel: number; cause: number }): void {
     const record = this.channels.get(channel)
@@ -634,7 +647,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
       return
     }
     this.transport.abandonActiveTransport()
-    this.transport.dispose()
+    this.transport.dispose('switch')
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.telefuncUrl, this.connectionOptions, this)
     this.handleTransportLoss(err, false)
   }
@@ -643,7 +656,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
   private leaveWsWhereSse(): void {
     if (!this.connectionOptions.transports.includes(CHANNEL_TRANSPORT.SSE)) return
     if (this.unopenedInARow !== null) this.unopenedInARow = 0
-    this.transport.dispose()
+    this.transport.dispose('switch')
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.telefuncUrl, this.connectionOptions, this)
   }
 
@@ -754,7 +767,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
-    const to = new WsTransport({ telefuncUrl: this.telefuncUrl, owner: this })
+    const to = newWsTransport(this.telefuncUrl, this.connectionOptions, this)
     const end = await this.upgrade.run(
       from,
       to,
@@ -822,7 +835,7 @@ class WireLifecycle implements TransportOwner, SendQueueOwner, LivenessOwner, Up
     const abandoned = this.upgrade.abandon()
     this.transport.detachHeartbeat()
     this.transport.abandonActiveTransport()
-    this.transport.dispose()
+    this.transport.dispose('switch')
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.telefuncUrl, this.connectionOptions, this)
     this.handleTransportLoss(null)
     if (abandoned === null) return
@@ -1090,9 +1103,16 @@ const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
   (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
-  [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
+  [CHANNEL_TRANSPORT.WS]: newWsTransport,
   [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
     new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
+}
+
+function newWsTransport(telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle): WsTransport {
+  const uploadRequests = options.transports.includes(CHANNEL_TRANSPORT.SSE)
+    ? { fetchImpl: options.fetchImpl, userHeaders: options.headers }
+    : null
+  return new WsTransport({ telefuncUrl, uploadRequests, owner })
 }
 
 /** Convert a wire error code into the channel close error. */

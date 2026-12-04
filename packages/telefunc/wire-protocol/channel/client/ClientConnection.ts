@@ -171,7 +171,8 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  dispose(): void
+  /** `'switch'` where the connection goes on over another transport: its server keeps the session. */
+  dispose(mode?: 'leave' | 'switch'): void
 }
 
 // One per page, however many copies of Telefunc it loaded: each would otherwise open its own connections.

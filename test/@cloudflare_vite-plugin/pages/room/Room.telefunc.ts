@@ -1,6 +1,7 @@
 export {
   onRoomRoundTrip,
   onOrderChannels,
+  onUplinkCounts,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -34,6 +35,7 @@ import { Room, type LeaveCause } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
+import { webSocketUplinkCounts } from './webSocketUplinkCounts'
 
 async function onRoomRoundTrip() {
   const id = `telefunction-${crypto.randomUUID()}`
@@ -54,6 +56,10 @@ async function onOrderChannels(id: string) {
   const room = await Room.getOrCreate<Record<string, never>, { name: string }, Numbered>(`order:${id}`)
   Room.guard(room, { anyoneCanJoin: true })
   return { channel: new BroadcastChannel<Numbered>({ key: `order:${id}` }), room }
+}
+
+async function onUplinkCounts() {
+  return { ...webSocketUplinkCounts }
 }
 
 async function onJoinRoom(id: string) {

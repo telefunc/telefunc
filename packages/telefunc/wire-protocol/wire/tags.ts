@@ -15,7 +15,7 @@ export type { ReplayKind, WireErrorCode }
 import { assert } from '../../utils/assert.js'
 
 // Tag layout — sparse ranges so range checks classify:
-//   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH and a WebSocket's PING, PONG and ANNOUNCE)
+//   0x01–0x0f  wire-level control (no ix; seq 0 except on LENGTH, STREAM_REQUEST_OPEN_ACK, and a WebSocket's PING, PONG and ANNOUNCE)
 //   0x10–0x2f  data plane (carries seq, payload varies)
 //   0x30–      per-channel control (carries ix; seq 0 except on the four closing frames), and past the full wire-level
 //              range, PIECES_ACK_REQ (no ix)
@@ -30,15 +30,13 @@ const TAG = {
   PING: 0x01 as const,
   /** Server → client heartbeat: a `PongEntry` per channel the PING names; on a WebSocket, its seq is what it took. */
   PONG: 0x02 as const,
-  /** Server → client on old transport after upgrade drain: signals last frame on this transport. */
+  /** The last frame on the old SSE downlink or on a WebSocket switching its uplink to streaming uploads. */
   FIN: 0x03 as const,
   /** Client → server on every (re)connect, and as channels open. JSON payload (`ReconcilePayload`). */
   RECONCILE: 0x04 as const,
   /** Server → client after reconcile. JSON payload (`ReconciledPayload`). */
   RECONCILED: 0x05 as const,
-  /** Server → client wire-probe ack. Sent over the SSE downstream after the long-lived
-   *  client→server stream-request POST's metadata has been parsed: what the page writes on that POST from then on
-   *  reaches the server as it is sent. Until it comes, the page sends in batch POSTs. */
+  /** Server → client: an upload's metadata arrived. Its seq is the WebSocket upload index, or 0 on SSE. */
   STREAM_REQUEST_OPEN_ACK: 0x06 as const,
   PREPARE: 0x07 as const,
   READY: 0x08 as const,

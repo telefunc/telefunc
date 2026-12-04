@@ -51,6 +51,8 @@ type WireSenderOptions = {
   /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
    *  owner ends the wire's session. */
   onPastBacklog: () => void
+  /** The transport threw as it was handed a message of a wire that takes pieces: the owner ends the wire. */
+  onSendError: (err: unknown) => void
 }
 
 /** A wire's headroom and the receiver that acknowledges what the wire took, on a wire that takes pieces. */
@@ -105,12 +107,14 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     heldChannels,
     attaching,
     onPastBacklog,
+    onSendError,
   }: WireSenderOptions) {
     this.owner = owner
     this.wire = wire
     this.transport = transport
     if (transport.wholeMessages) {
-      const headroom = new ServerHeadroom({ socket: new TransportSocket({ transport, wire }), pingInterval })
+      const socket = new TransportSocket({ transport, wire, onSendError })
+      const headroom = new ServerHeadroom({ socket, pingInterval })
       this.mode = {
         kind: 'pieced',
         pieces: { headroom, receiver: new ServerPieceReceiver({ owner: this }) },
@@ -215,6 +219,10 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
     for (const frame of this.held) this.hand(frame)
     this.held.length = 0
     this.heldBytes = 0
+  }
+
+  get isOpen(): boolean {
+    return this.state === 'open'
   }
 
   waitingPublishes(ix: number): number {
@@ -416,14 +424,25 @@ class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
 class TransportSocket implements PieceSocket {
   private readonly transport: ServerTransport<unknown>
   private readonly wire: Wire
+  private readonly onSendError: (err: unknown) => void
+  /** A send threw: the socket takes nothing more. */
+  private failed = false
 
-  constructor({ transport, wire }: { transport: ServerTransport<unknown>; wire: Wire }) {
+  constructor({ transport, wire, onSendError }: Pick<WireSenderOptions, 'transport' | 'wire' | 'onSendError'>) {
     this.transport = transport
     this.wire = wire
+    this.onSendError = onSendError
   }
 
+  /** Tells a failed send after the turn: a close within it would leave the copies its sender goes on counting. */
   send(message: Uint8Array<ArrayBuffer>): void {
-    this.transport.sendNow(this.wire, message)
+    if (this.failed) return
+    try {
+      this.transport.sendNow(this.wire, message)
+    } catch (err) {
+      this.failed = true
+      queueMicrotask(() => this.onSendError(err))
+    }
   }
 
   get bufferedAmount(): number {

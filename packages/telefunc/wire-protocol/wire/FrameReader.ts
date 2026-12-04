@@ -1,9 +1,10 @@
-export { FrameReader, OversizeFrameError, ReadableChunks, StreamTruncatedError }
+export { FrameReader, OversizeFrameError, ReadableChunks, StreamTruncatedError, letGoAfter }
 export type { ChunkSource }
 
 import type { Readable } from 'node:stream'
 import { markErrorClass } from '../../shared/markErrorClass.js'
 import { assert } from '../../utils/assert.js'
+import { unrefTimer } from '../../utils/unrefTimer.js'
 import { concatAll, decodeU32 } from './envelope.js'
 import { releaseOrCancel } from '../../workarounds/workerdReaderReleaseLock.js'
 
@@ -81,6 +82,19 @@ class FrameReader {
       // Read as a Node `Readable` is, which bypasses Node's webstreams `dequeueValue` overhead: that is why we accept
       // `Readable` at all — `serve/node.ts` passes its `IncomingMessage` through to skip the `Readable.toWeb` round-trip.
       this.source = new ReadableChunks(source)
+    }
+  }
+
+  get stopReason(): 'open' | 'eof' | 'error' | 'released' {
+    switch (this.stopError?.by) {
+      case 'body':
+        return 'eof'
+      case 'client':
+        return 'error'
+      case 'server':
+        return 'released'
+      default:
+        return 'open'
     }
   }
 
@@ -229,6 +243,15 @@ class FrameReader {
     }
     return this.readExact(n)
   }
+}
+
+function letGoAfter(bodies: Iterable<{ discardRest(by: 'server'): Promise<void>; letGo(): void }>, ms: number): void {
+  for (const body of bodies) body.discardRest('server').catch(() => {})
+  unrefTimer(
+    setTimeout(() => {
+      for (const body of bodies) body.letGo()
+    }, ms),
+  )
 }
 
 const DONE: IteratorReturnResult<undefined> = { done: true, value: undefined }

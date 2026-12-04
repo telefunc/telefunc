@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onRoomRoundTrip,
   onOrderChannels,
+  onUplinkCounts,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -94,6 +95,15 @@ function Page() {
         return 'published'
       })}
       {card('order-received', async () => order.current)}
+      {card('uplink-counts', () => onUplinkCounts())}
+      {card('uplink-publish', async () => {
+        if (channels.current === null) throw new Error('Test: order-subscribe comes first')
+        const { channel } = channels.current
+        const from = param('page')
+        for (let n = 1; n < 1000; n++) void channel.publish({ from, n })
+        await channel.publish({ from, n: 1000 })
+        return 'published'
+      })}
       {card('join', () => onJoinRoom(param('id')))}
       {card('subscribe-then-publish', () => onSubscribeThenPublish())}
       {card('listen', () => onListen(param('id'), param('page')))}
