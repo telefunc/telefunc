@@ -107,6 +107,19 @@ describe('with no rate measured', () => {
     expect(path.rate).toBe(WIRE_SEND_AHEAD_MIN_BYTES / 8)
   })
 
+  test('a lossy value that waits asks, however many marks behind the values before it wait for a batch POST', () => {
+    const path = new PathEstimate(855)
+    // Values of 5.5 KiB each 16 ms, a mark behind each deep in the send-ahead, till the send-ahead is out.
+    let at = 0
+    for (; path.takesLossy(5504, at); at += 16) {
+      path.handed(5504)
+      path.takeDueMark(at, null)
+    }
+    const ask = reqOf(path.takeDueMark(at, 'lossy'))
+    expect(ask.demand).toEqual({ roundUs: 0, rows: [] })
+    expect(path.takeDueMark(at + 16, 'lossy')).toBe(null)
+  })
+
   test("a pair across a path that stood empty isn't a rate", () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)
@@ -303,6 +316,16 @@ describe('lossy values', () => {
     // 8 KiB/ms past a gain of a quarter over an 8 ms round trip: 80 KiB.
     path.handed(80 * 1024 + 1)
     expect(path.takesLossy(1, 40)).toBe(false)
+  })
+
+  test('go once their pace is within a ms of its end, as a timer waiting it out may wake that early', () => {
+    const path = pathReadLate()
+    // A round trip's worth in flight, so the pace holds the next value: 20 KiB at 10 KiB/ms lets it go at 42 ms.
+    path.handed(64 * 1024)
+    expect(path.takesLossy(20 * 1024, 40)).toBe(true)
+    expect(path.takesLossy(20 * 1024, 40.9)).toBe(false)
+    expect(path.lossyWaitMs(40.9)).toBeGreaterThan(1)
+    expect(path.takesLossy(20 * 1024, 41.5)).toBe(true)
   })
 
   test('go at the full gain on a path that stood empty past half the window', () => {

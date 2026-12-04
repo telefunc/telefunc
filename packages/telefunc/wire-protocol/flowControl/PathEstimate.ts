@@ -48,9 +48,9 @@ function recordBytes(bytes: number): number {
 }
 
 /** A RECEIPT_REQ handed to the carrier: where it stands among the bytes sent, when it went, the busy run it went in,
- *  whether data waited for room since the mark before it, and for an ask till a receipt reads past it, where and when
- *  its busy run began. */
-type Mark = { id: number; end: number; at: number; busy: number; held: boolean; from: Start | null }
+ *  whether data waited for room since the mark before it, whether it asks, and for an ask till a receipt reads past it,
+ *  where and when its busy run began. */
+type Mark = { id: number; end: number; at: number; busy: number; held: boolean; asks: boolean; from: Start | null }
 /** Where among the bytes sent, and when, the passes since the last that ended with nothing waiting began. */
 type Start = { sent: number; at: number }
 /** How a sender cuts what it hands (`PathEstimate.sizes`). */
@@ -184,14 +184,19 @@ class PathEstimate {
     for (const mark of this.marks) if (mark.end >= end) mark.end -= units
   }
 
-  /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` by data that waits for room an
-   *  ask, which its receiver answers at once, or by a lossy value a mark: either unless one is unanswered, as only a
-   *  receipt frees room. Otherwise, after a lossy value that a mark follows, at once; else once enough went unmarked:
-   *  where a receipt is free, a feedback gap apart, but for the second of a busy run still under way, so that a train
-   *  is timed at both its ends, and once a quarter of a measured send-ahead went unmarked, so that a burst written at
-   *  once frees its room as it drains; where it costs a request, once half the send-ahead is in flight, a feedback
-   *  floor apart. */
+  /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` before a rate is measured an
+   *  ask, which its receiver answers at once, unless an ask is unanswered: only a receipt grows the room then, and a
+   *  mark's may wait for a batch POST. Where `blocked` once measured, by data that waits for room an ask, or by a lossy
+   *  value a mark: either unless one is unanswered, as only a receipt frees room. Otherwise, after a lossy value that a
+   *  mark follows, at once; else once enough went unmarked: where a receipt is free, a feedback gap apart, but for the
+   *  second of a busy run still under way, so that a train is timed at both its ends, and once a quarter of a measured
+   *  send-ahead went unmarked, so that a burst written at once frees its room as it drains; where it costs a request,
+   *  once half the send-ahead is in flight, a feedback floor apart. */
   takeDueMark(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
+    if (blocked !== null && !this.measured) {
+      const asked = this.marks.some((mark) => mark.asks && mark.end > this.took)
+      return asked ? null : this.mark(now, { roundUs: this.roundUs, rows: [] })
+    }
     const unmarked = this.sent - this.markedUpTo
     if (unmarked === 0) return null
     if (blocked !== null && (this.marks.at(-1)?.end ?? 0) > this.took) return null
@@ -212,7 +217,7 @@ class PathEstimate {
     const id = this.nextMark
     this.nextMark = this.nextMark === 0xffffffff ? 1 : this.nextMark + 1
     const from = demand?.rows.length === 0 ? this.from : null
-    this.marks.push({ id, end: this.sent, at: now, busy: this.busy, held: this.held, from })
+    this.marks.push({ id, end: this.sent, at: now, busy: this.busy, held: this.held, asks: demand !== null, from })
     this.held = false
     if (this.marks.length > MARKS_KEPT) this.marks.shift()
     this.lastMarkAt = now
@@ -378,14 +383,15 @@ class PathEstimate {
     // An empty path holds no queue of this side's.
     if (flight === 0) this.quietAt = now
     const rate = this.capacity * (now - this.quietAt < LOSSY_RTT_WINDOW_MS / 2 ? LOSSY_GAIN : LOSSY_DRAIN_GAIN)
-    const paced = now < this.lossyAt && flight >= this.capacity * this.baseRtt
+    // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
+    const paced = now < this.lossyAt - CLOCK_MS && flight >= this.capacity * this.baseRtt
     if (flight > 0 && (paced || rate * this.baseRtt + this.capacity * this.feedbackGap <= flight))
       return this.holdsLossy()
     this.lossyAt = Math.max(this.lossyAt, now) + bytes / rate
     return this.sendsLossy(now)
   }
 
-  /** In ms, how long until the pace lets the next lossy value go, 0 if it does now. */
+  /** In ms, how long until the pace ends, 0 once it has: the next lossy value may go a clock's span before. */
   lossyWaitMs(now: number): number {
     return Math.max(0, this.lossyAt - now)
   }
