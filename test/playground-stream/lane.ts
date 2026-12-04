@@ -57,11 +57,14 @@ type LaneView = Readonly<
     canCutWire: boolean
     /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set. */
     redis: boolean
+    /** Broadcasts stay in the server's memory: no Redis, and not on Cloudflare, where Durable Objects carry them. */
+    inMemoryBroadcast: boolean
   }
 >
 
 function runLane(lane: Lane): void {
   const runtime = lane.runtime ?? 'node'
+  const redis = lane.server === 'docker' || Boolean(process.env.REDIS_URL)
   const view: LaneView = {
     ...lane,
     isDev: lane.server === 'dev',
@@ -69,7 +72,8 @@ function runLane(lane: Lane): void {
     runtime,
     transports: lane.channel === 'upgrade' ? ['sse', 'ws'] : [lane.channel],
     canCutWire: lane.server === 'preview' && runtime === 'node',
-    redis: lane.server === 'docker' || Boolean(process.env.REDIS_URL),
+    redis,
+    inMemoryBroadcast: !redis && runtime !== 'cloudflare',
   }
   // Every key is set or deleted: the lanes of a CI group run one after another in one process.
   const env = {

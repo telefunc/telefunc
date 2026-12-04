@@ -95,8 +95,8 @@ function testPublish(lane: LaneView) {
     })
   })
 
-  // The in-memory adapter: these lanes publish through Redis.
-  if (!lane.redis) {
+  // The in-memory adapter.
+  if (lane.inMemoryBroadcast) {
     test('broadcast: in memory, a loop of publishes a listener answers delivers in it, a listener publishing 125 MiB delivers it all, one publishing 375 MiB holds at most 320 MiB and rejects the rest, one 8 MiB message alone goes through, four producers awaiting each publish deliver all of theirs, a timer publishing 4,096 a tick leaves none waiting at the next, and listeners answering each other deliver within the publish they answer, holding no later publish back', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-in-memory-publishes')
@@ -373,8 +373,8 @@ function testPublish(lane: LaneView) {
     })
   })
 
-  // The in-memory backend's queue: Redis delivers to the subscribers a key has once a message comes back from it.
-  if (!lane.redis) {
+  // The in-memory backend's queue: Redis and Cloudflare deliver to the subscribers a key has once a message comes back.
+  if (lane.inMemoryBroadcast) {
     test('broadcast: a subscriber that comes while publishes queue gets only what is published after it, and the queued publishes take the next seqs, the same in their receipts and their delivery, text and binary alike', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-join-while-queued')
