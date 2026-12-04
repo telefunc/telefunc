@@ -10,6 +10,7 @@ import type { TelefuncId } from '../../../../shared/TelefuncId.js'
 import { createPushSink } from '../../../../utils/pushReadable.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { assert } from '../../../../utils/assert.js'
+import { PUMP_TAG, STREAM_CHUNK_PART_BYTES } from '../../sendChunks.js'
 
 const EMPTY = new Uint8Array(0)
 
@@ -21,7 +22,9 @@ type Settled =
  * Stream the inline response body: framed metadata + multiplexed streaming values.
  *
  * Wire shape:
- *   `[u32 metadata_len][metadata_bytes] (([u32 frame_len][u8 index][payload])* | error_frame) [u32 terminator]`
+ *   `[u32 metadata_len][metadata_bytes] (([u32 frame_len][u8 tag][u32 index][payload])* | error_frame) [u32 terminator]`
+ *   - tag: as on a stream's channel (`PUMP_TAG`): a chunk, a part of a chunk larger than `STREAM_CHUNK_PART_BYTES`
+ *     whose rest follows after other streams' frames, or the stream's end.
  *   - terminator: `0x00000000` on success.
  *   - error frame: `0xFFFFFFFF [u32 payload_len][payload]` instead of terminator.
  *
@@ -136,14 +139,20 @@ function buildInlineResponseBody(runContext: {
       if (!next.ok) throw next.err
       const { entry, result } = next
       if (result.done) {
-        // An empty payload marks the end of this index.
-        await emit(encodeFrame(encodeIndexedFrame(entry.index, EMPTY)))
+        await emit(encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.END, EMPTY)))
         open--
         continue
       }
-      if (result.value.byteLength > 0) {
-        await emit(encodeFrame(encodeIndexedFrame(entry.index, result.value)))
+      const chunk = result.value
+      if (chunk.byteLength > STREAM_CHUNK_PART_BYTES) {
+        await emit(
+          encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.PART, chunk.subarray(0, STREAM_CHUNK_PART_BYTES))),
+        )
+        // The rest goes behind what the other streams settled meanwhile.
+        settled.push({ ok: true, entry, result: { done: false, value: chunk.subarray(STREAM_CHUNK_PART_BYTES) } })
+        continue
       }
+      await emit(encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.DATA, chunk)))
       if (!producersStopped) void pullNext(entry)
     }
   }

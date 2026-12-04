@@ -60,6 +60,17 @@ function writeU32(bytes: Uint8Array, at: number, n: number): void {
   bytes[at + 3] = n
 }
 
+/** Reads the big-endian u32 at `at`, as `writeU32` writes it. */
+function readU32(bytes: Uint8Array, at: number): number {
+  return (
+    (((bytes[at] as number) << 24) |
+      ((bytes[at + 1] as number) << 16) |
+      ((bytes[at + 2] as number) << 8) |
+      (bytes[at + 3] as number)) >>>
+    0
+  )
+}
+
 function decodeU32(bytes: Uint8Array): number {
   const [b0, b1, b2, b3] = bytes
   assert(b0 !== undefined && b1 !== undefined && b2 !== undefined && b3 !== undefined)
@@ -195,26 +206,29 @@ function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
 }
 
 // ===== Indexed frame (streaming multiplexing) =====
-// Wire format: [u32 body_len][u8 index][payload]
-// body_len covers the index byte + payload (excludes the u32 length prefix itself)
+// Wire format: [u32 body_len][u8 tag][u32 index][payload]
+// body_len covers the tag, the index and the payload (excludes the u32 length prefix itself)
 
-const INDEX_BYTES = 1 // u8 stream index
+const INDEX_BYTES = 1 + U32_SIZE // u8 tag, u32 stream index
 
-function encodeIndexedFrame(index: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
+/** `tag`: what the payload is of its stream, as on a stream's channel (`PUMP_TAG`): a chunk, a part of one, or its end. */
+function encodeIndexedFrame(index: number, tag: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const bodyLen = INDEX_BYTES + payload.byteLength
   const frame = new Uint8Array(U32_SIZE + bodyLen)
   writeU32(frame, 0, bodyLen)
-  frame[U32_SIZE] = index
+  frame[U32_SIZE] = tag
+  writeU32(frame, U32_SIZE + 1, index)
   frame.set(payload, U32_SIZE + INDEX_BYTES)
   return frame
 }
 
 /** Decode the body of an indexed frame (after the 4-byte length prefix has been read). */
 function decodeIndexedFrame(frameBody: Uint8Array<ArrayBuffer>): {
+  tag: number
   index: number
   payload: Uint8Array<ArrayBuffer>
 } {
-  return { index: frameBody[0]!, payload: frameBody.subarray(INDEX_BYTES) }
+  return { tag: frameBody[0]!, index: readU32(frameBody, 1), payload: frameBody.subarray(INDEX_BYTES) }
 }
 
 /** A decoded indexed frame's `payload` in a buffer the app may transfer: copied unless its buffer holds nothing but

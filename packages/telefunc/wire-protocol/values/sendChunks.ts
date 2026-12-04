@@ -1,4 +1,4 @@
-export { pumpToChannel, PUMP_TAG }
+export { pumpToChannel, PUMP_TAG, STREAM_CHUNK_PART_BYTES }
 
 import { concat } from '../wire/envelope.js'
 import { createStopRace } from '../../utils/createStopRace.js'

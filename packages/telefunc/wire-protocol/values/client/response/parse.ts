@@ -23,7 +23,8 @@ import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
 import { throwStreamError } from '../../streamError.js'
-import { textDecoder, ownIndexedPayload } from '../../../wire/envelope.js'
+import { textDecoder, ownIndexedPayload, concatAll } from '../../../wire/envelope.js'
+import { PUMP_TAG } from '../../sendChunks.js'
 
 // ===== Types =====
 
@@ -195,6 +196,8 @@ class FrameDemuxer {
   private streamReader: InlineStreamReader
   private telefunctionName: string
   private pending = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
+  /** The parts of each index's chunk not yet whole: its consumer gets the chunk whole, as from a stream's channel. */
+  private parts = new Map<number, Uint8Array<ArrayBuffer>[]>()
   private indexWaiters = new Map<number, Deferred<Uint8Array<ArrayBuffer> | null>>()
   private reading = false
   /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
@@ -225,6 +228,7 @@ class FrameDemuxer {
     // Drop buffered frames for this index. A finished one isn't counted as cancelled too: counted twice, it would cancel
     // the body under a stream still being read.
     this.pending.delete(index)
+    this.parts.delete(index)
     if (this.doneIndices.has(index)) return
     this.cancelledIndices.add(index)
     // Resolve any pending waiter with null (stream ended for this consumer)
@@ -302,7 +306,7 @@ class FrameDemuxer {
       while (this.indexWaiters.size > 0) {
         const frame = await this.streamReader.readNextFrame()
         if (frame === null) return this.endAll()
-        if (this.dispatch(frame.index, frame.payload)) return this.warnIfStillStalledLater()
+        if (this.dispatch(frame)) return this.warnIfStillStalledLater()
       }
     } catch (err) {
       this.failWaiters(err)
@@ -319,12 +323,17 @@ class FrameDemuxer {
   }
 
   /** Hands a frame to its index's waiter or buffer; returns whether reading stops till that index's consumer drains. */
-  private dispatch(index: number, payload: Uint8Array<ArrayBuffer>): boolean {
+  private dispatch({ tag, index, payload }: { tag: number; index: number; payload: Uint8Array<ArrayBuffer> }): boolean {
     // Drop frames for cancelled indices
     if (this.cancelledIndices.has(index)) return false
+    if (tag === PUMP_TAG.PART) {
+      const parts = this.parts.get(index)
+      if (parts) parts.push(payload)
+      else this.parts.set(index, [payload])
+      return false
+    }
     const waiter = this.indexWaiters.get(index)
-    // Empty payload = per-index "done" signal
-    if (payload.length === 0) {
+    if (tag === PUMP_TAG.END) {
       this.doneIndices.add(index)
       this.cancelUpstreamIfAllTerminal()
       if (waiter) {
@@ -332,6 +341,12 @@ class FrameDemuxer {
         waiter.resolve(null)
       }
       return false
+    }
+    const parts = this.parts.get(index)
+    if (parts) {
+      this.parts.delete(index)
+      parts.push(payload)
+      payload = concatAll(parts)
     }
     // Direct dispatch — no buffering, no delay
     if (waiter) {

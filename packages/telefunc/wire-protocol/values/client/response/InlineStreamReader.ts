@@ -48,8 +48,8 @@ class InlineStreamReader {
   }
 
   /** Read the next indexed frame from the wire.
-   *  Returns { index, payload } or null on terminator. Throws on error frames. */
-  async readNextFrame(): Promise<{ index: number; payload: Uint8Array<ArrayBuffer> } | null> {
+   *  Returns { tag, index, payload } or null on terminator. Throws on error frames. */
+  async readNextFrame(): Promise<{ tag: number; index: number; payload: Uint8Array<ArrayBuffer> } | null> {
     const len = await this.readU32()
     if (len === CANCELLED || len === 0) return null
     if (len === STREAMING_ERROR_FRAME_MARKER) {
