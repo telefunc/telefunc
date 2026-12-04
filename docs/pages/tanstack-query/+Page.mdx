@@ -125,6 +125,8 @@ That's it.
 > - All options and APIs continue to work as before
 > - Any TanStack Query adapter works: React, Vue, Svelte, Solid
 
+> If your server runs as more than one process (e.g. several server instances, or a cron job in its own process), install a broadcast transport such as <Link href="/redis"><code>@telefunc/redis</code></Link> so that invalidations reach the clients of every process, see <Link href="/stream/scale#broadcast" />.
+
 
 ## Local vs global keys
 
