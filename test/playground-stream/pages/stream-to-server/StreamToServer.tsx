@@ -235,8 +235,8 @@ function StreamToServer() {
               },
             })
             try {
-              const { totalBytes } = await onCollect(stream)
-              setResult(JSON.stringify({ totalBytes }))
+              const { totalBytes, chunkCount } = await onCollect(stream)
+              setResult(JSON.stringify({ totalBytes, chunkCount }))
             } catch (err: any) {
               setResult(JSON.stringify({ error: err?.message ?? 'unknown' }))
             }

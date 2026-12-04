@@ -123,7 +123,7 @@ function testStreamToServer(lane: LaneView) {
     await navigate(`${getServerUrl()}/stream-to-server`)
     await page.click(`#test-one-large-chunk-${largeChunkMib}`)
     await autoRetry(async () => {
-      expect(await getResult('#stream-result')).deep.equal({ totalBytes: largeChunkMib * 1024 * 1024 })
+      expect(await getResult('#stream-result')).deep.equal({ totalBytes: largeChunkMib * 1024 * 1024, chunkCount: 1 })
     })
   })
 
