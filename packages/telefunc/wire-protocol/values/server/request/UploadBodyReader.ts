@@ -4,7 +4,7 @@ import type { Readable } from 'node:stream'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { FrameReader, type StreamTruncatedError } from '../../../wire/FrameReader.js'
-import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
+import { ProtocolViolationError, assertProtocol } from '../../../wire/protocolViolation.js'
 
 /** Reads a framed metadata envelope followed by files in their declared order. */
 class UploadBodyReader {
@@ -66,6 +66,8 @@ class UploadBodyReader {
 
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */
   registerFile(index: number, size: number): () => ReadableStream<Uint8Array<ArrayBuffer>> {
+    assertProtocol(isByteCount(index) && !this.fileSizes.has(index), `file index ${index}`)
+    assertProtocol(isByteCount(size), `file ${index} size ${size}`)
     this.fileSizes.set(index, size)
     return () => this.fileStream(index)
   }
@@ -185,6 +187,10 @@ class UploadBodyReader {
     this.positionChanged = null
     change?.resolve()
   }
+}
+
+function isByteCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
 }
 
 class FileRead {

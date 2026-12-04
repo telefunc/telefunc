@@ -19,8 +19,13 @@ import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
-import { isStreamTransport, type StreamTransport } from '../../../wire-protocol/constants.js'
-import { isCallWant, type CallWant } from '../../../wire-protocol/wire/payloads.js'
+import {
+  MAX_CHANNELS_PER_CONNECTION,
+  isStreamTransport,
+  type StreamTransport,
+} from '../../../wire-protocol/constants.js'
+import { isCallWant, isChannelId, type CallWant } from '../../../wire-protocol/wire/payloads.js'
+import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { handleSseChannelRequest, type SseChannelHttpResponse } from '../../../wire-protocol/channel/server/sse.js'
 import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
 import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from '../shield.js'
@@ -93,7 +98,11 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   }
 
   // Body + base reviver context (file handling differs between binary and text; channels are the same).
+  // A call carries no more channels than its page's connection holds.
+  let channels = 0
   const createChannel = <ClientToServer, ServerToClient>(opts: { id: string; ack?: boolean }) => {
+    assertProtocol(isChannelId(opts.id) && opts.id !== '', 'channel id')
+    assertProtocol(++channels <= MAX_CHANNELS_PER_CONNECTION, 'call over the channel cap')
     const channel = new ServerChannel<ClientToServer, ServerToClient>(opts)
     carryChannel(channel, requestContext)
     return channel
@@ -134,30 +143,37 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
         telefuncFilePath: resolvedEnvelope.telefuncFilePath,
         shieldErrors: runContext.serverConfig.log.shieldErrors,
       }
-      resolveDeferredRevivals(
-        resolvedEnvelope.args,
-        deferreds,
-        (segments) => ({
-          ...baseContext,
-          validators: buildShieldValidators(shields[toPathKey(segments)] ?? {}, shieldCtx),
-        }),
-        ({ value, close, abort }) => {
-          assert(isObjectOrFunction(value))
-          // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
-          // underlying channel/stream closes and the client releases the original.
-          const wrapper = wrapProxy(value)
-          // Holder-side GC tracking of revived request stubs (callback channels, streams). One shared
-          // instance: it's a passive FinalizationRegistry, and its scan timer runs only while stubs are
-          // tracked (see GcRegistry) — so it keeps nothing alive and doesn't block hibernation when idle.
-          // It must NOT be created per-request: a per-request closure hung on the (rooted) request context
-          // pins that request's `envelope.args` via the V8 scope chain, so the stub is never collected.
-          const forget = getGcRegistry().register(wrapper, close)
-          requestContext.onClose(forget)
-          requestContext.onCallFailed(close)
-          requestContext.responseAbort.onAbort(abort)
-          return wrapper
-        },
-      )
+      try {
+        resolveDeferredRevivals(
+          resolvedEnvelope.args,
+          deferreds,
+          (segments) => ({
+            ...baseContext,
+            validators: buildShieldValidators(shields[toPathKey(segments)] ?? {}, shieldCtx),
+          }),
+          ({ value, close, abort }) => {
+            assert(isObjectOrFunction(value))
+            // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
+            // underlying channel/stream closes and the client releases the original.
+            const wrapper = wrapProxy(value)
+            // Holder-side GC tracking of revived request stubs (callback channels, streams). One shared
+            // instance: it's a passive FinalizationRegistry, and its scan timer runs only while stubs are
+            // tracked (see GcRegistry) — so it keeps nothing alive and doesn't block hibernation when idle.
+            // It must NOT be created per-request: a per-request closure hung on the (rooted) request context
+            // pins that request's `envelope.args` via the V8 scope chain, so the stub is never collected.
+            const forget = getGcRegistry().register(wrapper, close)
+            requestContext.onClose(forget)
+            requestContext.onCallFailed(close)
+            requestContext.responseAbort.onAbort(abort)
+            return wrapper
+          },
+        )
+      } catch (err) {
+        // The call's failure closes the values revived before this one.
+        if (!(err instanceof ProtocolViolationError)) throw err
+        logParseException(err, runContext)
+        return { isMalformedRequest: true }
+      }
       return {
         isMalformedRequest: false,
         telefunctionArgs: resolvedEnvelope.args,
@@ -228,17 +244,10 @@ async function readBody(
   return {
     isMalformedRequest: false,
     text,
-    registerFile: () => noBinaryFrameStream,
-  }
-}
-
-/** A text request carries no files: a value that names one gets a stream that fails. */
-function noBinaryFrameStream(): ReadableStream<Uint8Array<ArrayBuffer>> {
-  return new ReadableStream({
-    start(controller) {
-      controller.error(new Error('No binary frame'))
+    registerFile: (index) => {
+      throw new ProtocolViolationError(`a text call names file ${index}`)
     },
-  })
+  }
 }
 
 type Envelope =

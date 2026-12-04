@@ -221,6 +221,8 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Makes a channel available for the client to attach. */
   registerChannel(channel: ServerChannel<any, any>, request?: Request): void {
+    const registered = this.channels.get(channel.id)
+    assertProtocol(registered === undefined || registered.channel === channel, `channel ${channel.id} is taken`)
     // Track the channel before attaching any waiter because `onOpen` can close it.
     channel._registerChannel(this, request)
     const session = request && getSessionToken(request)

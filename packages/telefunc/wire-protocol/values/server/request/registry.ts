@@ -12,6 +12,7 @@ import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
 import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { set } from '../../../../utils/set.js'
+import { assertProtocol } from '../../../wire/protocolViolation.js'
 assertIsNotBrowser()
 
 /** File before Blob — File extends Blob, so must be checked first. */
@@ -37,8 +38,9 @@ function createRequestReviver(extensionTypes: ReviverType<TypeContract, ServerRe
   const reviver: Reviver = (path, value, parser) => {
     for (const type of allTypes) {
       if (!value.startsWith(type.prefix)) continue
+      assertProtocol(path[0] === 'args', `a value outside the call's arguments: ${path.join('.')}`)
       const metadata = parser(value.slice(type.prefix.length))
-      assert(isObject(metadata))
+      assertProtocol(isObject(metadata), `${type.prefix} metadata is not an object`)
       const entry: DeferredRevival = { type, metadata, path }
       deferreds.push(entry)
       return { replacement: entry, resolved: true }
