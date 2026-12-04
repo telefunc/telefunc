@@ -1,0 +1,81 @@
+export { testGc }
+
+import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { navigate, getResult } from '../../e2e-utils'
+import { forceServerGc, resetServerState, serverState } from '../../control'
+import { newCDPSession } from '../../../utils'
+import type { LaneView } from '../../lane'
+import type { GcResult } from './Gc'
+
+type Case = {
+  /** The page's button, `#gc-<name>`, and the server's records, `gc_<name>_<event>`. */
+  name: string
+  title: string
+  /** What the server records once it let go too. */
+  server: string[]
+  /** What the page records. */
+  page?: string[]
+}
+
+const cases: Case[] = [
+  { name: 'stream-arg', title: 'a ReadableStream argument the server read to its end', server: ['contextOnClose'] },
+  { name: 'file-arg', title: 'a File argument the server read', server: ['contextOnClose'] },
+  { name: 'blob-arg', title: 'a Blob argument the server read', server: ['contextOnClose'] },
+  { name: 'function-arg', title: 'a function argument the server called', server: ['contextOnClose'] },
+  { name: 'subject-arg', title: 'a Subject argument the server took a value from', server: ['contextOnClose'] },
+  { name: 'observable-arg', title: 'an Observable argument the server took a value from', server: ['contextOnClose'] },
+  {
+    name: 'ignored-stream-arg',
+    title: 'a ReadableStream argument the server never read, which the page sees cancelled',
+    server: ['contextOnClose'],
+    page: ['cancel'],
+  },
+  { name: 'ignored-file-arg', title: 'a File argument the server never read', server: ['contextOnClose'] },
+  { name: 'ignored-blob-arg', title: 'a Blob argument the server never read', server: ['contextOnClose'] },
+  { name: 'generator', title: 'a returned AsyncGenerator read once', server: ['finally', 'contextOnClose'] },
+  { name: 'stream', title: 'a returned ReadableStream read once', server: ['cancel', 'contextOnClose'] },
+  { name: 'channel', title: 'a returned Channel', server: ['onClose', 'contextOnClose'] },
+  { name: 'broadcast', title: 'a returned BroadcastChannel', server: ['onClose', 'contextOnClose'] },
+  { name: 'function', title: 'a returned function called once', server: ['contextOnClose'] },
+  { name: 'file-download', title: 'a returned FileDownload never saved', server: ['cancel', 'contextOnClose'] },
+  { name: 'blob-download', title: 'a returned BlobDownload never saved', server: ['cancel', 'contextOnClose'] },
+  { name: 'pending-promise', title: 'a returned Promise still pending', server: ['contextOnClose'] },
+  { name: 'promise', title: 'a returned Promise the page awaited', server: ['contextOnClose'] },
+  { name: 'file', title: 'a returned File', server: ['contextOnClose'] },
+  { name: 'blob', title: 'a returned Blob', server: ['contextOnClose'] },
+  { name: 'subject', title: 'a returned Subject', server: ['contextOnClose'] },
+  { name: 'observable', title: 'a returned Observable', server: ['contextOnClose'] },
+]
+
+function testGc(lane: LaneView) {
+  for (const { name, title, server, page: pageEvents = [] } of cases) {
+    test(`gc: ${title}, which the page lets go of without close(), is collected and cleaned up on both ends`, async () => {
+      await navigate(`${getServerUrl()}/gc`)
+      await resetServerState()
+      const trackedBefore = await forceServerGc(lane)
+      await page.click(`#gc-${name}`)
+      await autoRetry(async () => {
+        expect((await getResult<GcResult | null>('#gc-result'))?.ready).toBe(true)
+      })
+      const cdp = await newCDPSession()
+      await autoRetry(
+        async () => {
+          // Collecting on one end can be what lets the other end's value go.
+          const tracked = await forceServerGc(lane)
+          await cdp.send('HeapProfiler.collectGarbage')
+          await page.click('#gc-check')
+          const result = await getResult<GcResult>('#gc-result')
+          expect(result.collected).deep.equal(result.collected.map(() => true))
+          expect(result.tracked).toBe(result.baseline)
+          expect(result.pageEvents).deep.equal(pageEvents)
+          const state = await serverState()
+          expect(server.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
+          // Docker runs two servers.
+          if (!lane.inDocker) expect(tracked).at.most(trackedBefore)
+        },
+        { timeout: 10_000 },
+      )
+      await cdp.detach()
+    })
+  }
+}

@@ -50,9 +50,10 @@ async function resetServerState() {
   await callServer('/api/cleanup-state/reset')
 }
 
-/** Forces a full GC on the page's server, so GC-driven cleanup is deterministic in tests. */
-async function forceServerGc(lane: LaneView) {
-  await callServer('/api/gc', { fromPage: lane.inDocker })
+/** Forces a full GC on the page's server, so GC-driven cleanup is deterministic in tests. Returns how many values its
+ *  GcRegistry still waits on. */
+async function forceServerGc(lane: LaneView): Promise<number> {
+  return (await callServer<{ tracked: number }>('/api/gc', { fromPage: lane.inDocker })).tracked
 }
 
 /** The page's server's memory after a full GC, in bytes. */

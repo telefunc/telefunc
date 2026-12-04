@@ -20,6 +20,7 @@ import { testRxjs } from './pages/rxjs/e2e-test'
 import { testPublish } from './pages/publish/e2e-test'
 import { testRedisReconnect } from './pages/publish/redis-e2e-test'
 import { testRefIdentity } from './pages/ref-identity/e2e-test'
+import { testGc } from './pages/gc/e2e-test'
 import { testUpgrade } from './pages/channel/upgrade-e2e-test'
 import { testWire, testUploadAfterNetworkLoss, testUploadSessionEnd } from './pages/channel/wire-e2e-test'
 import { testSlowLink } from './pages/channel/slow-link-e2e-test'
@@ -216,6 +217,8 @@ function fullSuite(lane: LaneView) {
   if (lane.redis) testRedisReconnect()
 
   testRefIdentity()
+
+  testGc(lane)
 
   if (inDocker && lane.channel === 'sse') {
     testUploadRefusal()

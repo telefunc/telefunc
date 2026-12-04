@@ -8,6 +8,7 @@ import { resetCleanupState, getCleanupStateSnapshot } from './cleanup-state'
 import { trackWireSocket, untrackWireSocket, cutWireSockets } from './wire-sockets'
 import { runServerAction } from './server-actions'
 import { StallClock } from './stalls'
+import { gcTracked } from './gc-tracked'
 
 type TestControl = {
   /** The slow-link cards' clock of this process's stalls (stalls.ts), one at a time. */
@@ -50,7 +51,7 @@ function mountTestControl(app: Hono) {
       gc()
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    return c.json({ ok: true })
+    return c.json({ ok: true, tracked: gcTracked() })
   })
   app.get('/api/memory', (c) => {
     const { heapUsed, arrayBuffers } = process.memoryUsage()
