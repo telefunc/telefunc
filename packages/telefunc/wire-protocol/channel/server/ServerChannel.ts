@@ -44,7 +44,7 @@ import { NetworkError } from '../../../shared/NetworkError.js'
 import { channelMessages } from '../channelMessages.js'
 import { forListener, listenerAnswer } from '../listenerAnswer.js'
 import { isPromise } from '../../../utils/isPromise.js'
-import { TIMER_DELAY_MAX_MS, UPGRADE_MAX_ID_BYTES } from '../../constants.js'
+import { TIMER_DELAY_MAX_MS, UPGRADE_MAX_ID_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { normalizeCloseTimeout } from '../normalizeCloseTimeout.js'
 import { ChannelLifecycle, type ChannelLifecycleOwner, type EndingFrame } from '../ChannelLifecycle.js'
 import { creditWindowOf, type CreditOwner } from '../../flowControl/credit.js'
@@ -66,6 +66,7 @@ import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import {
   ACK_STATUS,
+  MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   encode,
   isCloseOutcomeFrame,
   isSequencedFrame,
@@ -86,6 +87,22 @@ import type {
 import type { AttachState, Want } from '../../wire/payloads.js'
 
 /** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
+/** Throws where a message of `bytes` makes a frame larger than a page reads: the page ends the wire it arrives on, and
+ *  the replay would send it again on the next. */
+function assertFitsPage(bytes: number): void {
+  const frameBytes = bytes + MESSAGE_FRAME_OVERHEAD_MAX_BYTES
+  assertUsage(
+    frameBytes <= WIRE_MAX_RAW_FRAME_BYTES,
+    `Channel message too large: ${frameBytes} bytes encoded, a page accepts ${WIRE_MAX_RAW_FRAME_BYTES} at most`,
+  )
+}
+
+/** Whether `text` makes a frame larger than a page reads; text that fits at 3 UTF-8 bytes a UTF-16 unit isn't measured. */
+function passesPage(text: string): boolean {
+  if (text.length * 3 + MESSAGE_FRAME_OVERHEAD_MAX_BYTES <= WIRE_MAX_RAW_FRAME_BYTES) return false
+  return utf8ByteLength(text) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES > WIRE_MAX_RAW_FRAME_BYTES
+}
+
 function parsePeerText(text: string): unknown {
   try {
     return parse(text)
@@ -307,9 +324,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
       const serialized = stringifyValue(data, 'send')
-      return this.sendLossy(TAG.TEXT, serialized, utf8ByteLength(serialized))
+      const bytes = utf8ByteLength(serialized)
+      assertFitsPage(bytes)
+      return this.sendLossy(TAG.TEXT, serialized, bytes)
     }
     const serialized = stringifyValue(data, 'send')
+    if (passesPage(serialized)) assertFitsPage(utf8ByteLength(serialized))
     const needsAck = opts?.ack ?? this.ack
     if (this.sendAdmission.tag === 'available') {
       // A UTF-16 unit takes at most 3 UTF-8 bytes, so text that fits even at that is admitted unmeasured.
@@ -360,6 +380,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   _sendBinary(data: Uint8Array, opts?: { ack?: boolean; lossy?: boolean }): void | Promise<unknown> | Promise<void> {
     if (this._phase !== 'open') throw this.lifecycle.sendRefusal()
+    assertFitsPage(data.byteLength)
     if (opts?.lossy) {
       assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
       return this.sendLossy(TAG.BINARY, data, data.byteLength)
@@ -1160,6 +1181,11 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  refusal doesn't fit, the channel ends. Past the channel's end the page's send settles with that, so it isn't sent. */
   protected sendAckRes(ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
     if (this._phase === 'ended') return
+    // The page ends any wire a larger frame arrives on, so its awaiting send gets an error answer instead.
+    if (passesPage(result)) {
+      result = `Channel ack answer too large: ${utf8ByteLength(result) + MESSAGE_FRAME_OVERHEAD_MAX_BYTES} bytes encoded, a page accepts ${WIRE_MAX_RAW_FRAME_BYTES} at most`
+      status = ACK_STATUS.ERROR
+    }
     const room = this.answering.get(ackedSeq)
     if (room !== undefined) {
       this.answering.delete(ackedSeq)
