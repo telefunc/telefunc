@@ -108,13 +108,12 @@ function wireSubject(
   const validateNext = validators?.get('next')
   let isProcessingRemote = false
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
-  let closing = false
-  let remoteSub: Subscription | null = null
+  const wire: WireState = { closing: false, remoteSub: null }
   let localSubscriberCount = 0
 
   const remoteSubscribe = () => {
-    if (remoteSub) return
-    remoteSub = subject.subscribe({
+    if (wire.remoteSub) return
+    wire.remoteSub = subject.subscribe({
       next(v) {
         if (channel.isClosed || isProcessingRemote) return
         channel.send({ t: MSG.NEXT, v })
@@ -138,8 +137,8 @@ function wireSubject(
   }
 
   const remoteUnsubscribe = () => {
-    remoteSub?.unsubscribe()
-    remoteSub = null
+    wire.remoteSub?.unsubscribe()
+    wire.remoteSub = null
   }
 
   const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
@@ -166,7 +165,7 @@ function wireSubject(
   }
 
   channel.listen((msg) => {
-    if (closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
+    if (wire.closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
     isProcessingRemote = true
     try {
       switch (msg.t) {
@@ -204,16 +203,7 @@ function wireSubject(
     remoteUnsubscribe()
   })
 
-  return {
-    async close() {
-      closing = true
-      remoteUnsubscribe()
-      await channel.close()
-    },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
-    },
-  }
+  return wireLifetime(channel, wire)
 }
 
 // === Observable wiring ===
@@ -230,7 +220,7 @@ function wireSourceObservable(
 ) {
   const subscriptions = new Map<number, Subscription>()
   /** From the call of `close()` on, no value goes and no subscription starts. */
-  let closing = false
+  const wire: WireState = { closing: false }
 
   const unsubAll = () => {
     for (const sub of subscriptions.values()) sub.unsubscribe()
@@ -240,7 +230,7 @@ function wireSourceObservable(
   channel.listen((msg) => {
     switch (msg.t) {
       case OBS_MSG.SUBSCRIBE: {
-        if (closing) break
+        if (wire.closing) break
         const id = msg.id
         const sub = observable.subscribe({
           next(v) {
@@ -277,15 +267,7 @@ function wireSourceObservable(
     unsubAll()
   })
 
-  return {
-    async close() {
-      closing = true
-      await channel.close()
-    },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
-    },
-  }
+  return wireLifetime(channel, wire)
 }
 
 /**
@@ -305,12 +287,12 @@ function wireProxyObservable(
   let nextId = 0
   /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach each
    *  subscriber. */
-  let closing = false
+  const wire: WireState = { closing: false }
 
   channel.listen((msg) => {
     const sub = subscribers.get(msg.id)
     if (!sub) return
-    if (closing && msg.t === OBS_MSG.NEXT) return
+    if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
       case OBS_MSG.NEXT:
         // Shield fail = silent drop (validator auto-logs). Same rationale as wireSubject:
@@ -355,14 +337,27 @@ function wireProxyObservable(
     }
   })
 
+  return { observable, ...wireLifetime(channel, wire) }
+}
+
+type WireState = {
+  closing: boolean
+  /** A Subject's subscription that forwards its values to the remote side. */
+  remoteSub?: Subscription | null
+}
+
+// Out of the wired value's scope: the GC registry holds `close()` until the value is collected, which a `close()` that
+// kept the value would prevent.
+function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
   return {
-    observable,
     async close() {
-      closing = true
+      wire.closing = true
+      wire.remoteSub?.unsubscribe()
+      wire.remoteSub = null
       await channel.close()
     },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
+    abort(abortError: { abortValue: unknown }) {
+      channel.abort(abortError.abortValue)
     },
   }
 }
