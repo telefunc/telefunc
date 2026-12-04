@@ -19,8 +19,9 @@ export {
   releaseHeldSsePosts,
 }
 
-import { page, getServerUrl } from '@brillout/test-e2e'
+import { page, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { LaneView } from './lane'
+import { collectGarbage, heapUsage } from './workerd-inspector'
 
 /** Calls the server's test route `path` and returns its JSON answer; throws unless the server answers OK. From the
  *  test process, which reaches the server also while the page is offline or its link is what's being tested; or, with
@@ -53,12 +54,19 @@ async function resetServerState() {
 /** Forces a full GC on the page's server, so GC-driven cleanup is deterministic in tests. Returns how many values its
  *  GcRegistry still waits on, and which server it is. */
 async function forceServerGc(lane: LaneView): Promise<{ tracked: number; serverId: string }> {
-  return callServer('/api/gc', { fromPage: lane.inDocker })
+  if (lane.runtime !== 'cloudflare') return callServer('/api/gc', { fromPage: lane.inDocker })
+  // As `/api/gc` collects where the server can.
+  for (let i = 0; i < 5; i++) {
+    await collectGarbage()
+    await sleep(20)
+  }
+  return callServer('/api/gc/tracked', { method: 'GET' })
 }
 
 /** The page's server's memory after a full GC, in bytes. */
 async function serverMemory(lane: LaneView): Promise<{ heapUsed: number; arrayBuffers: number }> {
   await forceServerGc(lane)
+  if (lane.runtime === 'cloudflare') return heapUsage()
   return callServer('/api/memory', { method: 'GET', fromPage: lane.inDocker })
 }
 

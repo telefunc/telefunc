@@ -1,8 +1,13 @@
 import telefunc from 'telefunc/vite'
 import react from '@vitejs/plugin-react'
 import vike from 'vike/plugin'
-import type { UserConfig } from 'vite'
+import type { Plugin, UserConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
+import { cloudflare } from '@cloudflare/vite-plugin'
+import { WORKERD_INSPECTOR_PORT } from './workerd-inspector'
+
+// `pnpm preview:cloudflare` serves the build on Cloudflare Workers.
+const onCloudflare = process.env.CLOUDFLARE === '1'
 
 export default {
   server: {
@@ -10,9 +15,36 @@ export default {
       port: 24679,
     },
   },
-  plugins: [react(), vike(), telefunc(), tailwindcss()],
+  plugins: [
+    react(),
+    vike(),
+    telefunc(),
+    tailwindcss(),
+    onCloudflare && [
+      cloudflare({
+        // TO-DO/eventually: remove this line depending on the outcome of https://github.com/cloudflare/workers-sdk/issues/10120
+        viteEnvironment: { name: 'ssr' },
+        config: { vars: process.env.CHANNEL_CONFIG ? { CHANNEL_CONFIG: process.env.CHANNEL_CONFIG } : {} },
+        // Where the test process collects the server's garbage and reads its heap.
+        inspectorPort: WORKERD_INSPECTOR_PORT,
+      }),
+      cloudflareServerEntry(),
+    ],
+  ],
   build: {
     outDir: `${__dirname}/../../test/playground-stream/dist/nested`,
     minify: false,
   },
 } satisfies UserConfig
+
+/** Vike's server entry is +server.ts, which serves Node, Bun and Deno: on Cloudflare, server.cloudflare.ts serves instead. */
+function cloudflareServerEntry(): Plugin {
+  return {
+    name: 'playground-stream:cloudflare-server-entry',
+    enforce: 'pre',
+    load: {
+      filter: { id: /\/\+server\.ts$/ },
+      handler: () => "export * from './server.cloudflare'\nexport { default } from './server.cloudflare'",
+    },
+  }
+}

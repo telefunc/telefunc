@@ -23,8 +23,9 @@ type TestControl = {
   /** The Node server, for a test that closes all its connections. */
   nodeServer: HttpServer | undefined
   heldSsePosts: (() => void)[]
-  /** This process's, which tells a test the server it reached from those behind Docker's load balancer. */
-  serverId: string
+  /** This process's, which tells a test the server it reached from those behind Docker's load balancer. Drawn at its
+   *  first use: Cloudflare refuses random values in a module's global scope. */
+  serverId: string | null
 }
 const control = ((globalThis as Record<symbol, unknown>)[Symbol.for('playground-stream:testControl')] ??= {
   stallClock: null,
@@ -32,7 +33,7 @@ const control = ((globalThis as Record<symbol, unknown>)[Symbol.for('playground-
   nextWebSocket: null,
   nodeServer: undefined,
   heldSsePosts: [],
-  serverId: crypto.randomUUID(),
+  serverId: null,
 } satisfies TestControl) as TestControl
 
 function mountTestControl(app: Hono) {
@@ -44,7 +45,8 @@ function mountTestControl(app: Hono) {
 
   // Forces server-side GC so tests can deterministically exercise GC-driven cleanup (e.g. a
   // dropped passed-callback's stub being reclaimed → its channel closing → context.onClose firing).
-  // Requires the server to run with `--expose-gc` (see this playground's dev/preview scripts).
+  // Requires the server to run with `--expose-gc` (see this playground's dev/preview scripts). On Cloudflare, whose
+  // workerd has no `gc()`, the test process collects (workerd-inspector.ts), then reads `/api/gc/tracked`.
   app.post('/api/gc', async (c) => {
     // Bun has no --expose-gc: it collects with Bun.gc(true).
     const { gc: exposedGc, Bun: bun } = globalThis as { gc?: () => void; Bun?: { gc(force: boolean): void } }
@@ -54,8 +56,9 @@ function mountTestControl(app: Hono) {
       gc()
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    return c.json({ ok: true, tracked: gcTracked(), serverId: control.serverId })
+    return c.json(gcTrackedAnswer())
   })
+  app.get('/api/gc/tracked', (c) => c.json(gcTrackedAnswer()))
   app.get('/api/memory', (c) => {
     const { heapUsed, arrayBuffers } = process.memoryUsage()
     return c.json({ heapUsed, arrayBuffers })
@@ -108,6 +111,10 @@ function mountTestControl(app: Hono) {
     for (const release of control.heldSsePosts.splice(0)) release()
     return c.json({ released })
   })
+}
+
+function gcTrackedAnswer() {
+  return { ok: true, tracked: gcTracked(), serverId: (control.serverId ??= crypto.randomUUID()) }
 }
 
 /** Tracks the connection of the page's SSE wire, and holds or refuses the SSE POST a test asked for: then returns its

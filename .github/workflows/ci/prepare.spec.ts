@@ -137,6 +137,15 @@ describe('prepare()', () => {
               ".test-preview.channel.bun.test.ts",
               ".test-preview.channel.deno.test.ts",
             ],
+            "Cloudflare, SSE": [
+              ".test-preview.binary-inline.sse.cloudflare.test.ts",
+              ".test-preview.channel.sse.cloudflare.test.ts",
+            ],
+            "Cloudflare, WebSocket": [
+              ".test-preview.binary-inline.upgrade.cloudflare.test.ts",
+              ".test-preview.sse-inline.ws.cloudflare.test.ts",
+              ".test-preview.channel.ws.cloudflare.test.ts",
+            ],
             "Docker": [
               ".test-docker.binary-inline.sse.test.ts",
               ".test-docker.binary-inline.ws.test.ts",
@@ -378,6 +387,46 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-preview.sse-inline.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.binary-inline.sse.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.binary-inline.upgrade.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.channel.sse.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.channel.ws.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.sse-inline.ws.cloudflare.test.ts",
             },
           ],
         },

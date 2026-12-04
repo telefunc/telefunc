@@ -86,6 +86,15 @@ function getCiJobs() {
           '.test-preview.channel-max-memory.ws.test.ts',
         ],
         'Bun and Deno': ['.test-preview.channel.bun.test.ts', '.test-preview.channel.deno.test.ts'],
+        'Cloudflare, SSE': [
+          '.test-preview.binary-inline.sse.cloudflare.test.ts',
+          '.test-preview.channel.sse.cloudflare.test.ts',
+        ],
+        'Cloudflare, WebSocket': [
+          '.test-preview.binary-inline.upgrade.cloudflare.test.ts',
+          '.test-preview.sse-inline.ws.cloudflare.test.ts',
+          '.test-preview.channel.ws.cloudflare.test.ts',
+        ],
         Docker: ['.test-docker.binary-inline.sse.test.ts', '.test-docker.binary-inline.ws.test.ts'],
       },
     },

@@ -31,7 +31,7 @@ import { testUploadRefusal } from './pages/channel/upload-refusal-e2e-test'
 type Lane = {
   server: 'dev' | 'preview' | 'docker'
   /** Preview only. Default: `'node'`. */
-  runtime?: 'node' | 'bun' | 'deno'
+  runtime?: 'node' | 'bun' | 'deno' | 'cloudflare'
   /** How `/_telefunc` is served on Node preview: `'web'` (`serve({ request })`), `'req-res'` (`serve({ req, res })`) or
    *  `'readable'` (`serve({ readable })`). Default: `'web'`. */
   adapter?: 'web' | 'req-res' | 'readable'
@@ -49,11 +49,11 @@ type LaneView = Readonly<
   Lane & {
     isDev: boolean
     inDocker: boolean
-    runtime: 'node' | 'bun' | 'deno'
+    runtime: 'node' | 'bun' | 'deno' | 'cloudflare'
     transports: ChannelTransport[]
     /** The test can make the server drop the page's connections (`cutWire()`, `dropNextWebSocket()`, held SSE POSTs):
-     *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve and Deno.serve hand a request no socket,
-     *  and Docker's servers are behind Caddy. */
+     *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve, Deno.serve and Cloudflare Workers hand a
+     *  request no socket, and Docker's servers are behind Caddy. */
     canCutWire: boolean
     /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set. */
     redis: boolean
@@ -145,6 +145,11 @@ function runServer(lane: LaneView) {
           log.logSource === 'stderr' &&
           log.logText.includes('[Bug] You stumbled upon a Vike bug') &&
           log.logText.includes('at logHttpResponse')) ||
+        // The lockfile's workerd predates wrangler.jsonc's compatibility date, the docs', and runs on its own latest.
+        (lane.runtime === 'cloudflare' &&
+          log.logText.includes(
+            'The latest compatibility date supported by the installed Cloudflare Workers Runtime',
+          )) ||
         // channel/e2e-test.ts's corrupted ACK_RES test triggers an intentional pageerror; Vite dev forwards it to stderr when HMR connects in time.
         (lane.isDev &&
           log.logSource === 'stderr' &&
