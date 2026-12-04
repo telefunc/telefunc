@@ -40,7 +40,7 @@ function TodoList({ userId }: { userId: string }) {
   const newTodo = useMutation({
     mutationFn: (text: string) => onNewTodo(text),
     // 👉 After onNewTodo() succeeds, every client using the same query key refetches it
-    meta: { invalidates: [queryFn] }, // [!code highlight]
+    meta: { invalidates: [queryKey] }, // [!code highlight]
   })
 
   return (
