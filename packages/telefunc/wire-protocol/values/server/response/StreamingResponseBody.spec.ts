@@ -24,6 +24,25 @@ describe.each([STREAM_TRANSPORT.BINARY_INLINE, STREAM_TRANSPORT.SSE_INLINE])('in
     expect(chunks.map((chunk) => chunk.byteLength)).toEqual([0, big.byteLength])
     expect(chunks[1]?.every((byte) => byte === 7)).toBe(true)
   })
+
+  test('a stream left unread stops the response at 1 MiB until it is read', async () => {
+    const { ret, pulled } = await twoUnreadDownloads(transport)
+    const second = readAll(ret[1])
+    expect(await settlesSoon(second)).toBe(false)
+    expect(pulled()).toBeLessThan(1.5 * MiB)
+    const first = readAll(ret[0])
+    expect((await first).map((chunk) => chunk.byteLength)).toEqual([5 * MiB + 1])
+    expect((await second).map((chunk) => chunk.byteLength)).toEqual([2 * MiB + 1])
+  })
+
+  test('a stream left unread stops the response at 1 MiB until it is cancelled', async () => {
+    const { ret, pulled } = await twoUnreadDownloads(transport)
+    const second = readAll(ret[1])
+    expect(await settlesSoon(second)).toBe(false)
+    expect(pulled()).toBeLessThan(1.5 * MiB)
+    await ret[0].cancel()
+    expect((await second).map((chunk) => chunk.byteLength)).toEqual([2 * MiB + 1])
+  })
 })
 
 test("another stream's chunk goes between the parts of a large chunk", async () => {
@@ -77,12 +96,44 @@ function serialize(
   return result.body as ReadableStream<Uint8Array<ArrayBuffer>>
 }
 
+async function twoUnreadDownloads(streamTransport: (typeof STREAM_TRANSPORT)[keyof typeof STREAM_TRANSPORT]) {
+  let pulled = 0
+  const body = serialize(
+    [streamOf([new Uint8Array(5 * MiB + 1)]), streamOf([new Uint8Array(2 * MiB + 1)])],
+    streamTransport,
+  )
+  const reader = body.getReader()
+  const counted = new ReadableStream<Uint8Array<ArrayBuffer>>(
+    {
+      async pull(controller) {
+        const { done, value } = await reader.read()
+        if (done) return controller.close()
+        pulled += value.byteLength
+        controller.enqueue(value)
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  )
+  const ret = (await roundTrip([], streamTransport, counted)) as [
+    ReadableStream<Uint8Array>,
+    ReadableStream<Uint8Array>,
+  ]
+  return { ret, pulled: () => pulled }
+}
+
+async function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
+  const pending = new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 100))
+  return (await Promise.race([promise.catch(() => {}), pending])) !== 'pending'
+}
+
 async function roundTrip(
   telefunctionReturn: unknown,
   streamTransport: (typeof STREAM_TRANSPORT)[keyof typeof STREAM_TRANSPORT],
+  body = serialize(telefunctionReturn, streamTransport),
 ): Promise<unknown> {
   const contentType = streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
-  const response = new Response(serialize(telefunctionReturn, streamTransport), {
+  const response = new Response(body, {
     headers: { 'content-type': contentType },
   })
   const parsed = (await parseResponse(
