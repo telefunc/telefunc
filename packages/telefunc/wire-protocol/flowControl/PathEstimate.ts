@@ -97,8 +97,6 @@ class PathEstimate {
   private slower = 0
   /** The last busy round of less than a mark's worth measured past a gain over the capacity. */
   private jumped = false
-  /** The round trips of the last `LOSSY_RTT_WINDOW_MS`. */
-  private readonly rtts = new RecentLeast()
   /** When a round trip last came within a queue's slack of the least. */
   private quietAt = Number.NEGATIVE_INFINITY
   /** When the pace lets the next lossy value go. */
@@ -135,9 +133,9 @@ class PathEstimate {
   }
 
   /** In ms, the least round trip of the last `LOSSY_RTT_WINDOW_MS`, the receiver's hold and the way back's queue taken
-   *  out: a path that slowed shows its new one within the window. */
+   *  out: each leg's least of the window, so a path that slowed shows its new one within the window. */
   get baseRtt(): number {
-    return this.rtts.least
+    return Math.max(CLOCK_MS, this.forwardLeast.least + this.backLeast.least)
   }
 
   /** Whether a rate is measured, and still stands: a path that stood empty past `LOSSY_RTT_WINDOW_MS` with no receipt
@@ -268,7 +266,6 @@ class PathEstimate {
     this.backLeast.add(back, at)
     // The forward leg and the least way back: a receipt that waited on its way says nothing of the path's.
     const rtt = Math.max(CLOCK_MS, forward + this.backLeast.least)
-    this.rtts.add(rtt, at)
     const excess = forward - this.forwardLeast.least
     const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
     // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
@@ -307,7 +304,6 @@ class PathEstimate {
     this.rounds.length = 0
     this.slower = 0
     this.jumped = false
-    this.rtts.clear()
     this.forwardLeast.clear()
     this.backLeast.clear()
     this.peerClock = null

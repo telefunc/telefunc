@@ -349,6 +349,28 @@ describe('a long-lived path', () => {
     expect(path.roundUs).toBe(8_000)
   })
 
+  test('takes a longer way back as its base round trip within the window', () => {
+    // A mark each 50 ms, 10 ms each way, till the way back takes 110 ms from 1 s on.
+    const path = new PathEstimate()
+    const receipts: { at: number; receipt: Receipt }[] = []
+    let prior: number | null = null
+    for (let at = 0; at <= 11_050; at += 50) {
+      for (let next = receipts[0]; next !== undefined && next.at <= at; next = receipts[0]) {
+        receipts.shift()
+        path.receipt(next.receipt, next.at)
+      }
+      path.handed(16 * 1024)
+      const mark = reqOf(at === 0 ? path.takeDueMark(at, 'data') : path.mark(at)).mark
+      const span = prior === null ? null : { mark: prior, us: 50_000 }
+      receipts.push({ at: at + (at < 1_000 ? 20 : 120), receipt: receiptOf(path.sent, mark, at + 10, span) })
+      prior = mark
+    }
+    // The last receipt of a 10 ms way back came at 970 ms: the window holds none of it past 10 970 ms.
+    expect(path.baseRtt).toBe(120)
+    // A value waiting 380 ms is within its 120 ms round trip and the 300 ms slack.
+    expect(path.fallsBehind(100, 11_620, 12_000)).toBe(false)
+  })
+
   test('measures anew a busy run after it stood quiet past the window', () => {
     const path = new PathEstimate()
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
