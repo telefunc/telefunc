@@ -79,6 +79,8 @@ class ReceiveCredit {
     this.fitted = true
     this.byteWindowCap = window
     this.byteWindowNow = Math.min(this.byteWindowNow, this.byteWindowCap)
+    // Till its first grant goes or a frame arrives, the peer counts on the initial window, which it caps the same way.
+    if (!this.wired && this.receivedBytes === 0) this.grantedBytes = Math.min(this.grantedBytes, window)
   }
 
   /** Counts a frame that arrived. */

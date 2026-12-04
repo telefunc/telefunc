@@ -119,6 +119,15 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
   })
 })
 
+describe('ReceiveCredit — window cap', () => {
+  it('grants no more than a window capped below the initial one, from its first grant', () => {
+    const owner: CreditOwner = { grant() {}, demand() {} }
+    const receive = new ReceiveCredit({ owner, selfTime: new SelfTime() })
+    receive.capWindow(1024 * 1024)
+    expect(receive.limits().byteLimit).toBe(1024 * 1024)
+  })
+})
+
 describe('ReceiveCredit — demand', () => {
   // 1 MiB consumed in the sender's 10 ms round trip: three rounds of it are 3 MiB.
   it('grows a window to what three rounds consume, and grants it at once', () => {
