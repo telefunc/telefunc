@@ -164,6 +164,9 @@ importers:
       telefunc:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
 
   examples/cloudflare-workers:
     dependencies:
@@ -182,6 +185,9 @@ importers:
       wrangler:
         specifier: ^4.28.0
         version: 4.31.0(@cloudflare/workers-types@4.20260615.1)
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
 
   examples/next:
     dependencies:

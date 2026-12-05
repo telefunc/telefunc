@@ -1,16 +1,10 @@
-import { shield } from 'telefunc'
 import { data } from './data'
 import { UserId } from './User'
 
 export { TodoModel }
-export { TodoItemShield }
 export type { TodoItem }
 
-const t = shield.type
-const TodoItemShield = {
-  text: t.string,
-}
-type TodoItem = typeof TodoItemShield
+type TodoItem = { text: string }
 
 class TodoModel {
   static add(userId: UserId, todoItemNew: TodoItem) {

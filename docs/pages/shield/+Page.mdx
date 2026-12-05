@@ -12,14 +12,15 @@ telefunctions are public and need protection.)
 export { onNewTodo }
 
 import { shield } from 'telefunc'
-const t = shield.type
+import { z } from 'zod'
 
-shield(onNewTodo, [t.string])
-async function onNewTodo(text) {
+const onNewTodo = shield(z.string(), async (text) => {
   // `text` is guaranteed to be a `string`: if `onNewTodo(42)` is called then Telefunc
   // throws an error that `text` should be a `string` (instead of a `number`)
-}
+})
 ```
+
+You pass `shield()` one schema per argument, then the telefunction. Any [Standard Schema](https://standardschema.dev) library works, such as [Zod](https://zod.dev), [Valibot](https://valibot.dev) or [ArkType](https://arktype.io).
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
@@ -60,97 +61,99 @@ If you define `shield()` manually (instead of using Telefunc's automatic `shield
 
 ```ts ts-only
 import { shield } from 'telefunc'
+import { z } from 'zod'
 
-export const onNewTodo = shield(
-  [shield.type.string],
-  async function (text) {
-    // ✅ TypeScript knows that `text` is of type `string`
-  }
-)
-```
-
-Note that the following doesn't work:
-
-```ts ts-only
-import { shield } from 'telefunc'
-
-shield(onNewTodo, [shield.type.string])
-// TypeScript cannot infer the type of named functions by design.
-export async function onNewTodo(text) {
-  // ❌ TypeScript doesn't know that `text` is of type `string`
-}
+export const onNewTodo = shield(z.string(), async (text) => {
+  // ✅ TypeScript knows that `text` is of type `string`
+})
 ```
 
 
 ## Common types
 
-Examples showcasing the most common `shield()` types:
+Examples showcasing the most common `shield()` schemas:
 
 ```js
 // TodoList.telefunc.js
 // Environment: server
 
 import { shield } from 'telefunc'
-const t = shield.type
+import { z } from 'zod'
 
-shield(onTextChange, [t.number, t.string])
-async function onTextChange(id, text) {
+export const onTextChange = shield(z.number(), z.string(), async (id, text) => {
   // typeof id === 'number'
   // typeof text === 'string'
-}
+})
 
-shield(onCompletedToggle, [{ id: t.number, isCompleted: t.boolean }])
-async function onCompletedToggle({ id, isCompleted }) {
+export const onCompletedToggle = shield({ id: z.number(), isCompleted: z.boolean() }, async ({ id, isCompleted }) => {
   // typeof id === 'number'
   // typeof isCompleted === 'boolean'
-}
+})
 
-shield(onTagListChange, [t.array(t.string)])
-async function onTagListChange(tagList) {
+export const onTagListChange = shield(z.array(z.string()), async (tagList) => {
   // tagList.every(tagName => typeof tagName === 'string')
-}
+})
 
-shield(onNewMilestone, [{
-  name: t.string,
-  deadline: t.nullable(t.date),
-  ownerId: t.optional(t.number)
-}])
-async function onNewMilestone({ name, deadline, ownerId }) {
-  // typeof name === 'string'
-  // deadline === null || deadline.constructor === Date
-  // ownerId === undefined || typeof ownerId === 'number'
-}
+export const onNewMilestone = shield(
+  {
+    name: z.string(),
+    deadline: z.date().nullable(),
+    ownerId: z.number().optional()
+  },
+  async ({ name, deadline, ownerId }) => {
+    // typeof name === 'string'
+    // deadline === null || deadline.constructor === Date
+    // ownerId === undefined || typeof ownerId === 'number'
+  }
+)
 
-shield(onStatusChange, [t.or(
-  t.const('DONE'),
-  t.const('PROGRESS'),
-  t.const('POSTPONED')
-)])
-async function onStatusChange(status) {
+export const onStatusChange = shield(z.enum(['DONE', 'PROGRESS', 'POSTPONED']), async (status) => {
   // status === 'DONE' || status === 'PROGRESS' || status === 'POSTPONED'
-}
+})
 ```
 
+> A plain `{ field: schema }` object passes the telefunction only the fields it declares.
 
-## All types
 
-List of `shield()` types:
+## Parsed values
 
-`const t = shield.type` | TypeScript | JavaScript
--|-|-
-`t.string` | `string` | `typeof value === 'string'`
-`t.number` | `number` | `typeof value === 'number'`
-`t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
-`t.date` | `Date` | `value.constructor === Date`
-`t.array(T)` | `T[]` | `value.every(element => isT(element))`
-`t.object(T)` | `Record<string, T>` | `Object.values(value).every(v => isT(v))`
-`{ k1: T1, k2: T2, ... }` | <code>{'{ k1: T1, k2: T2, ... }'}</code> | <code>isT1(value.k1) && isT2(value.k2) && ...</code>
-`t.or(T1, T2, ...)` | <code>T1 &#x7c; T2 &#x7c; ...</code> | <code>isT1(value) &#x7c;&#x7c; isT2(value) &#x7c;&#x7c; ...</code>
-`t.tuple(T1, T2, ...)` | `[T1, T2, ...]` | `isT1(value[0]) && isT2(value[1]) && ...`
-`t.const(val)` | `val as const` | `value === val`
-`t.optional(T)` | <code>T &#x7c; undefined</code> | <code>isT(value) &#x7c;&#x7c; value === undefined</code>
-`t.nullable(T)` | <code>T &#x7c; null</code> | <code>isT(value) &#x7c;&#x7c; value === null</code>
-`t.any` | `any` | `true`
+The telefunction receives the values your schemas return, so a schema can also clean up an argument:
+
+```js
+// CreateTodo.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+export const onNewTodo = shield(
+  { text: z.string().trim(), priority: z.enum(['low', 'high']).default('low') },
+  async ({ text, priority }) => {
+    // onNewTodo({ text: '  Buy milk ' }) passes { text: 'Buy milk', priority: 'low' }
+  }
+)
+```
+
+> The same goes for a call from your server code: `await onNewTodo({ text: '  Buy milk ' })` also validates and parses the argument.
+
+
+## Files
+
+Use `isFile()` and `isBlob()` to check a file or a blob that the client sends:
+
+```js
+// Upload.telefunc.js
+// Environment: server
+
+import { shield, isFile } from 'telefunc'
+import { z } from 'zod'
+
+export const onUpload = shield(z.custom(isFile), async (file) => {
+  // file.name, file.size, await file.text(), ...
+})
+```
+
+> A schema can check a file's `name`, `type` and `size`. Read its content in the telefunction, which can read it once.
 
 
 ## See also
