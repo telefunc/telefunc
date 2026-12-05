@@ -15,7 +15,7 @@ import type { Catalog } from './catalog.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 
 const globalObject = getGlobalObject<{
-  serverProductionEntry?: Promise<unknown>
+  serverProductionEntry?: { imported: Promise<void>; ready: Promise<void> }
 }>('viteCatalog.ts', {})
 
 // Vite's import.meta.glob() returns promises
@@ -48,9 +48,17 @@ function globCatalog(telefuncFilesGlob: GlobFiles, source: string): Catalog {
 /** The settings the build wrote (such as `config.telefuncUrl`) arrive with the server entry; in a dev server outside
  *  Vite's process, with Vite's virtual entry. */
 async function configReady(): Promise<void> {
-  if (getViteDevServer() || config.telefuncFiles) return
-  globalObject.serverProductionEntry ??= importServerEntry().catch(handleError)
-  await globalObject.serverProductionEntry
+  await getServerProductionEntry()?.ready
+}
+
+/** `ready` logs a failed import and resolves; `imported` rejects with its error, which a telefunction call answers. */
+function getServerProductionEntry() {
+  if (getViteDevServer() || config.telefuncFiles) return null
+  if (!globalObject.serverProductionEntry) {
+    const imported = importServerEntry()
+    globalObject.serverProductionEntry = { imported, ready: imported.catch(handleError) }
+  }
+  return globalObject.serverProductionEntry
 }
 
 async function importServerEntry(): Promise<void> {
@@ -68,14 +76,7 @@ async function importServerEntry(): Promise<void> {
 
 async function viteCatalogSource() {
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
-    // We don't directly use import() because:
-    // - Avoid Cloudflare Workers (without @cloudflare/vite-plugin) to try to bundle `import('virtual:id')`.
-    // - Using import() seems to lead to a Vite HMR bug:
-    //   ```js
-    //   assert(false)
-    //   // This line breaks the HMR of regular (runnable) apps, even though (as per the assert() above) it's never run. It seems to be a Vite bug: handleHotUpdate() receives an empty `modules` list.
-    //   import('virtual:vike:global-entry:server')
-    //   ```
+    // Telefunc's Vite plugin rewrites this to `import()`: bundlers without it never see the virtual module ID
     const moduleExports = await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
     return { moduleExports, viteProvider: 'Vite with `import()`' as const }
   }
@@ -84,7 +85,7 @@ async function viteCatalogSource() {
     const moduleExports = await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
     return { moduleExports, viteProvider: 'Vite with `ssrLoadModule()`' as const }
   }
-  await configReady()
+  await getServerProductionEntry()?.imported
   const moduleExports = await loadTelefuncFilesWithImportBuild()
   if (moduleExports === null) return null
   assertProd()
