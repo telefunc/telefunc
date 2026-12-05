@@ -13,7 +13,7 @@ import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
-import { normalizeHeaders } from '../utils/nodeReadableToWebRequest.js'
+import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'

@@ -5,7 +5,7 @@ import {
   DriverAttempt,
   createDeferred,
   getOrCreate,
-  HELD_SEND_OVERHEAD_BYTES,
+  heldFrameBytes,
   MemoryAccount,
   unrefTimer,
   type Deferred,
@@ -771,7 +771,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   private holdEarly(frame: LaneFrame): void {
     if (this.earlyOverflow) return this.dropped(frame)
     const memory = (this.earlyMemory ??= new MemoryAccount())
-    const bytes = frame.payload.byteLength + frame.lane.length * 2 + HELD_SEND_OVERHEAD_BYTES
+    const bytes = heldFrameBytes(frame.payload.byteLength + frame.lane.length * 2)
     if (!memory.tryHold(bytes)) {
       this.earlyOverflow = true
       for (const queued of this.takeEarly()) this.dropped(queued)

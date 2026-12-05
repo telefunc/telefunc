@@ -1,29 +1,28 @@
+import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
-import { ClientConnection } from '../client/ClientConnection.js'
-import { fakeMuxChannel } from '../client/fakeMuxChannel.fixture.js'
-import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_PART, WIRE_VERSION } from '../../constants.js'
+import { WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
 import { config } from '../../../node/server/serverConfig.js'
-import { NetworkError } from '../../../shared/NetworkError.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
-import { getChannelMux } from './ChannelMux.js'
-import { ServerChannel } from './ServerChannel.js'
 import { handleSseChannelRequest } from './sse.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
 
-function post(body: BodyInit) {
+function postRequest(body?: BodyInit) {
   const url = `http://test.local/_telefunc?wire=${WIRE_VERSION}`
   // Node's Request takes `duplex`, which the DOM's RequestInit doesn't name.
   const init = { method: 'POST', body, duplex: 'half' }
-  return handleSseChannelRequest(new Request(url, init), undefined)
+  return new Request(url, init)
+}
+
+function post(body: BodyInit) {
+  return handleSseChannelRequest(postRequest(body), undefined)
 }
 
 function opening(connId: string, open: ReconcileOpenEntry[] = []) {
@@ -39,81 +38,6 @@ async function openWire(body: BodyInit) {
   assert(events instanceof ReadableStream)
   return events
 }
-
-test('a batch POST whose wire closed before its frames ran is refused', async () => {
-  const connId = crypto.randomUUID()
-  const opened = await openWire(opening(connId))
-
-  // The batch's metadata arrives at once, its frame only once the handler reads for it.
-  const reading = createDeferred<ReadableStreamDefaultController<Uint8Array>>()
-  let reads = 0
-  const body = new ReadableStream<Uint8Array>(
-    {
-      pull: (controller) => {
-        if (++reads === 1) controller.enqueue(encodeSseRequestMetadata({ connId }))
-        else reading.resolve(controller)
-      },
-    },
-    { highWaterMark: 0 },
-  )
-  const answer = post(body)
-  const controller = await reading.promise
-
-  // The page's event stream is cancelled, closing the wire, while the batch's frame is on its way.
-  await opened.cancel()
-  const ping = encode.ping([])
-  controller.enqueue(encodeU32(ping.byteLength))
-  controller.enqueue(ping)
-  controller.close()
-
-  expect((await answer).statusCode).toBe(400)
-})
-
-test('a frame lost on an active SSE upload replays before a send made while reconnecting', async () => {
-  const server = new ServerChannel<(value: number) => void, never>()
-  const received: number[] = []
-  server.listen((value) => void received.push(value))
-  getChannelMux().registerChannel(server)
-  const client = fakeMuxChannel({ id: server.id })
-  const resumeReconnect = createDeferred()
-  let uploadDropped = false
-  const fetchImpl: typeof fetch = async (_url, init) => {
-    assert(init?.body)
-    if (uploadDropped) await resumeReconnect.promise
-    else if (init.body instanceof ReadableStream) {
-      const cut = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-        transform(chunk, controller) {
-          if (chunk[0] === TAG.TEXT) return controller.terminate()
-          controller.enqueue(chunk)
-        },
-      })
-      await post(init.body.pipeThrough(cut, { signal: init.signal ?? undefined }))
-      uploadDropped = true
-      throw new Error('upload connection dropped')
-    }
-    const result = await post(init.body)
-    assert(typeof result.body === 'string' || result.body instanceof ReadableStream)
-    return new Response(result.body, { status: result.statusCode, headers: { 'Content-Type': result.contentType } })
-  }
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', client, {
-    transports: ['sse'],
-    fetchImpl,
-    connectionKey: server.id,
-    idleTimeout: 0,
-  })
-  try {
-    await server.opened
-    connection.sendSequenced(client, 'data', encode.text, '1')
-    await vi.waitFor(() => expect(uploadDropped).toBe(true))
-    expect(received).toEqual([])
-    connection.sendSequenced(client, 'data', encode.text, '2')
-    resumeReconnect.resolve()
-    await vi.waitFor(() => expect(received).toEqual([1, 2]), { timeout: 3000 })
-  } finally {
-    connection.unregister(client)
-    server.abort()
-  }
-})
 
 test('a page whose upload POST is read only after server code held the event loop past the ping deadline keeps its wire', async () => {
   const connId = crypto.randomUUID()
@@ -219,47 +143,64 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
 })
 
-test.each(['truncated', 'cancelled'])('an SSE batch isolates payloads with a %s stream chunk', async (ending) => {
-  const channel = new ServerChannel()
-  const streamChannel = new ServerChannel()
-  const binary = createDeferred<Uint8Array>()
-  channel.listenBinary((data) => binary.resolve(data))
-  const source = streamChannel._receiveStream()
+test('an open with the connId of an open wire is refused, lets go of its body, and leaves that wire open', async () => {
   const connId = crypto.randomUUID()
-  const open = [channel, streamChannel].map((channel, ix) => {
-    getChannelMux().registerChannel(channel)
-    return { id: channel.id, ix, lastSeq: 0, initial: true as const }
+  const opened = (await openWire(opening(connId))).getReader()
+  expect((await opened.read()).done).toBe(false)
+
+  const web = postRequest(opening(connId))
+  const node = new PassThrough()
+  node.write(new Uint8Array(await opening(connId).arrayBuffer()))
+  const listeners = () => ['readable', 'end'].map((event) => node.listenerCount(event))
+  const before = listeners()
+  const refused = [
+    (await handleSseChannelRequest(web, undefined)).statusCode,
+    (await handleSseChannelRequest(postRequest(), node)).statusCode,
+  ]
+
+  expect({ refused, webLocked: web.body?.locked, nodeListeners: listeners() }).toEqual({
+    refused: [400, 400],
+    webLocked: false,
+    nodeListeners: before,
   })
-  const reply = (await openWire(opening(connId, open))).getReader()
-  try {
-    await reply.read()
-    const data = new Uint8Array([1, 2, 3, 4, 5])
-    const frames = [
-      encode.text(0, JSON.stringify('a'.repeat(60_000)), 1),
-      encode.binary(0, data, 2),
-      encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_PART, 1]), 1),
-    ]
-    if (ending === 'truncated') frames.push(encode.binary(1, new Uint8Array([CHANNEL_PUMP_TAG_END]), 2))
-    // Send the whole batch as one body chunk so the binary payload is a view into the batch.
-    const body = await encodeSseRequest({ connId }, frames).arrayBuffer()
-    expect((await post(body)).statusCode).toBe(200)
-    const received = await binary.promise
-    expect(received).toEqual(data)
-    expect(received.buffer.byteLength).toBe(data.byteLength)
-    const reading = source.readNextChunk()
-    if (ending === 'truncated') {
-      await expect(reading).rejects.toBeInstanceOf(NetworkError)
-      return
+  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  await opened.cancel()
+})
+
+test('a request that opens no stream lets go of its body once answered', async () => {
+  const answers: object[] = []
+  for (const viaNode of [false, true]) {
+    const connId = crypto.randomUUID()
+    const opened = (await openWire(opening(connId))).getReader()
+    expect((await opened.read()).done).toBe(false)
+    for (const body of [
+      encodeSseRequest({ connId, close: true }),
+      // A batch for the wire the close just ended.
+      encodeSseRequest({ connId }, [encode.ping([])]),
+      new Blob([encodeU32(2), '{}']),
+    ]) {
+      const bytes = new Uint8Array(await body.arrayBuffer())
+      if (viaNode) {
+        const node = new PassThrough()
+        node.write(bytes)
+        const { statusCode } = await handleSseChannelRequest(postRequest(), node)
+        answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
+      } else {
+        const web = postRequest(bytes)
+        const { statusCode } = await handleSseChannelRequest(web, undefined)
+        answers.push({ statusCode, locked: web.body?.locked })
+      }
     }
-    // Let the pending read consume the queued part before cancelling.
-    await Promise.resolve()
-    source.cancel()
-    const close = [encode.closeAck(1, 1, 2), encode.closeDone(1, 1, 3)]
-    const [closed] = await Promise.all([post(encodeSseRequest({ connId }, close)), expect(reading).resolves.toBeNull()])
-    expect(closed.statusCode).toBe(200)
-  } finally {
-    channel.abort()
-    streamChannel.abort()
-    await reply.cancel()
+    await opened.cancel()
   }
+  const web = { locked: false }
+  const node = { readable: 0, end: 0 }
+  expect(answers).toEqual([
+    { statusCode: 200, ...web },
+    { statusCode: 400, ...web },
+    { statusCode: 400, ...web },
+    { statusCode: 200, ...node },
+    { statusCode: 400, ...node },
+    { statusCode: 400, ...node },
+  ])
 })

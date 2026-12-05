@@ -87,7 +87,7 @@ vi.mock('../../../node/server/serverConfig.js', () => ({
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
-  serve: mocks.telefuncMock,
+  serveDurableObject: mocks.telefuncMock,
 }))
 
 vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
@@ -109,6 +109,7 @@ import type { BroadcastPublishRequest } from './broadcastRpc.js'
 import type { BroadcastDelivery } from './extensions.js'
 import { assert } from '../../../utils/assert.js'
 import { durableObjectState, webSocket } from '../../test/cloudflareRuntime.js'
+import { GcRegistry } from '../../../utils/GcRegistry.js'
 
 function createBinding() {
   const fetch = vi.fn(async (request: Request) => new Response(request.headers.get('x-telefunc-shard') ?? 'missing'))
@@ -271,10 +272,10 @@ describe('cloudflare adapter entrypoint', () => {
         headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
       }),
     )
-    expect(mocks.telefuncMock).toHaveBeenCalledWith({
-      request: expect.any(Request),
-      context: { userId: 'user-1' },
-    })
+    expect(mocks.telefuncMock).toHaveBeenCalledWith(
+      { request: expect.any(Request), context: { userId: 'user-1' } },
+      expect.any(GcRegistry),
+    )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
     const [transport] = mocks.transportInstances
     const [member] = transport?.members ?? []

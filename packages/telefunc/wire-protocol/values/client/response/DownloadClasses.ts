@@ -29,7 +29,10 @@ class FileDownload extends LazyFile {
 
   constructor(metadata: FileDownloadMetadata, source: StreamSource) {
     super(metadata.size ?? 0, metadata.type, metadata.name, metadata.lastModified, source.stream)
-    this.core = new DownloadCore(source, metadata.size, this.name, this.type, () => this.markConsumed())
+    this.core = new DownloadCore(source, metadata.size, this.name, this.type, {
+      take: () => this.markConsumed(),
+      giveBack: () => this.markUnconsumed(),
+    })
   }
 
   get loaded(): number {
@@ -73,7 +76,10 @@ class BlobDownload extends LazyBlob {
 
   constructor(metadata: BlobDownloadMetadata, source: StreamSource) {
     super(metadata.size ?? 0, metadata.type, source.stream)
-    this.core = new DownloadCore(source, metadata.size, '', this.type, () => this.markConsumed())
+    this.core = new DownloadCore(source, metadata.size, '', this.type, {
+      take: () => this.markConsumed(),
+      giveBack: () => this.markUnconsumed(),
+    })
   }
 
   get loaded(): number {
@@ -112,6 +118,9 @@ class BlobDownload extends LazyBlob {
 
 // ─── Shared download semantics ─────────────────────────────────────────────────────
 
+/** The download's one read: taken as a read starts, given back where it set up nothing to read into. */
+type Consumption = { take: () => void; giveBack: () => void }
+
 /** Holds the state, source, and methods shared by FileDownload and BlobDownload —
  *  everything except `saveToMemory` (return type differs) and the brand. */
 class DownloadCore {
@@ -121,13 +130,13 @@ class DownloadCore {
   private readonly source: StreamSource
   private readonly name: string
   private readonly type: string
-  private readonly markConsumed: () => void
+  private readonly consumption: Consumption
 
-  constructor(source: StreamSource, total: number | undefined, name: string, type: string, markConsumed: () => void) {
+  constructor(source: StreamSource, total: number | undefined, name: string, type: string, consumption: Consumption) {
     this.source = source
     this.name = name
     this.type = type
-    this.markConsumed = markConsumed
+    this.consumption = consumption
     this.total = total
   }
 
@@ -148,19 +157,19 @@ class DownloadCore {
   /** Returns the underlying source's instrumented stream — fires progress + errors on
    *  cancel/truncation. Inherited `bytes`/`text`/`arrayBuffer` flow through this. */
   stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
-    this.markConsumed()
+    this.consumption.take()
     return this.source.stream({ expectedSize: this.total, onChunk: this.onChunk })
   }
 
   async saveToDisk(opts: { mode?: 'picker' | 'memory' | 'opfs' } = {}): Promise<File> {
-    this.markConsumed()
     const showPicker = getShowSaveFilePicker()
     const mode = opts.mode ?? (showPicker ? 'picker' : 'memory')
     if (mode === 'picker') {
       assertUsage(showPicker, 'saveToDisk({ mode: "picker" }) requires window.showSaveFilePicker')
-      const handle = await openPickerHandle(showPicker, this.name, this.type)
-      return this.pipeAndGetFile(handle)
+      this.consumption.take()
+      return this.pipeAndGetFile(() => openPickerHandle(showPicker, this.name, this.type))
     }
+    this.consumption.take()
     if (mode === 'opfs') {
       return this.streamToOpfsThenTrigger()
     }
@@ -171,18 +180,25 @@ class DownloadCore {
   }
 
   async saveToOpfs(path?: string): Promise<File> {
-    this.markConsumed()
+    this.consumption.take()
     const finalPath = path ?? `__telefunc_opfs/${randomUuid()}${this.name ? `-${this.name}` : ''}`
-    const handle = await openOpfsHandle(finalPath)
-    return this.pipeAndGetFile(handle)
+    return this.pipeAndGetFile(() => openOpfsHandle(finalPath))
   }
 
-  /** Pipes the source's instrumented stream to a writable file handle, returns the
-   *  resulting disk-backed `File`. `pipeTo` auto-aborts the writable if the source errors
-   *  (consumer-cancel mid-flight or size mismatch — the source's `stream(opts)` errors
-   *  the stream) so no partial file is left on disk. */
-  private async pipeAndGetFile(handle: FileSystemFileHandle): Promise<File> {
-    const writable = await handle.createWritable()
+  /** Pipes the source's instrumented stream to the writable of the file handle `openHandle` gives, returns the
+   *  resulting disk-backed `File`. Where no writable comes, as when the user dismisses the picker, the read is given
+   *  back. `pipeTo` auto-aborts the writable if the source errors (consumer-cancel mid-flight or size mismatch — the
+   *  source's `stream(opts)` errors the stream) so no partial file is left on disk. */
+  private async pipeAndGetFile(openHandle: () => Promise<FileSystemFileHandle>): Promise<File> {
+    let handle: FileSystemFileHandle
+    let writable: FileSystemWritableFileStream
+    try {
+      handle = await openHandle()
+      writable = await handle.createWritable()
+    } catch (err) {
+      this.consumption.giveBack()
+      throw err
+    }
     await this.source.stream({ expectedSize: this.total, onChunk: this.onChunk }).pipeTo(writable)
     return handle.getFile()
   }
@@ -199,10 +215,9 @@ class DownloadCore {
   private async streamToOpfsThenTrigger(): Promise<File> {
     const filename = this.name
     const tempName = `${randomUuid()}-${filename || 'download'}`
-    const handle = await openOpfsHandle(`${TEMP_DIR}/${tempName}`)
     let file: File
     try {
-      file = await this.pipeAndGetFile(handle)
+      file = await this.pipeAndGetFile(() => openOpfsHandle(`${TEMP_DIR}/${tempName}`))
     } catch (err) {
       // Pipe failed (cancel/truncate/source error) — getFileHandle already created an empty
       // entry on disk; remove it so we don't leak. Fire-and-forget; the original error wins.

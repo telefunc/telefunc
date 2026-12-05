@@ -51,7 +51,7 @@ function telefunc(): TelefuncServe {
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
-      const sse = request.method === 'GET' || request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
+      const sse = request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
       if (sse) server.timeout(request, 0)
       const httpResponse = await serve(context ? { request, context } : { request })
       const response = toResponse(httpResponse)

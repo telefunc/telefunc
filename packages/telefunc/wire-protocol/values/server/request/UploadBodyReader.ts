@@ -4,11 +4,14 @@ import type { Readable } from 'node:stream'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { FrameReader, type StreamTruncatedError } from '../../../wire/FrameReader.js'
-import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
+import { ProtocolViolationError, assertProtocol } from '../../../wire/protocolViolation.js'
 
 /** Reads a framed metadata envelope followed by files in their declared order. */
 class UploadBodyReader {
   private readonly frames: FrameReader
+  /** Aborts once the client is gone. */
+  private readonly clientGone: AbortSignal
+  private readonly unwatchClient: () => void
   private readonly fileSizes = new Map<number, number>()
   /** Files with a stream, including cancelled files whose bytes a later pull still has to skip. */
   private readonly files = new Map<number, FileRead>()
@@ -19,15 +22,17 @@ class UploadBodyReader {
   private left: number | undefined
   /** The file whose pull owns the body position, including while it skips earlier files. */
   private holder: FileRead | null = null
-  /** Wakes waiting pulls when the position is released or an earlier file closes, cancels, or unlocks. */
+  /** Wakes waiting pulls when the position is released or an earlier file closes or cancels. */
   private positionChanged: Deferred<void> | null = null
 
-  constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable) {
+  constructor(source: ReadableStream<Uint8Array<ArrayBuffer>> | Readable, clientGone: AbortSignal) {
     this.frames = new FrameReader(source)
-  }
-
-  set onEnd(callback: (() => void) | undefined) {
-    this.frames.onEnd = callback
+    this.clientGone = clientGone
+    const leftByClient = () => this.leftByClient(clientGone.reason)
+    if (clientGone.aborted) leftByClient()
+    else clientGone.addEventListener('abort', leftByClient, { once: true })
+    this.unwatchClient = () => clientGone.removeEventListener('abort', leftByClient)
+    this.frames.onEnd = this.unwatchClient
   }
 
   readFrame(maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -43,33 +48,41 @@ class UploadBodyReader {
     this.failOpenFiles()
   }
 
-  leftByClient(reason: unknown): void {
+  /** Reads off what's left once its request closes, so the host can reuse the connection. */
+  async discardRest(): Promise<void> {
+    try {
+      const draining = this.frames.discardRest(this.clientGone.aborted ? 'client' : 'server')
+      this.failOpenFiles()
+      await draining
+    } finally {
+      this.unwatchClient()
+    }
+  }
+
+  private leftByClient(reason: unknown): void {
     this.frames.leftByClient(reason)
     if (this.frames.truncation().by !== 'body') this.failOpenFiles()
   }
 
-  discardRest(by: 'client' | 'server'): Promise<void> {
-    const draining = this.frames.discardRest(by)
-    this.failOpenFiles()
-    return draining
-  }
-
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */
   registerFile(index: number, size: number): () => ReadableStream<Uint8Array<ArrayBuffer>> {
+    assertProtocol(isByteCount(index) && !this.fileSizes.has(index), `file index ${index}`)
+    assertProtocol(isByteCount(size), `file ${index} size ${size}`)
     this.fileSizes.set(index, size)
     return () => this.fileStream(index)
   }
 
   /** A later pull waits for a locked earlier file. It discards earlier files without a reader. */
   private fileStream(index: number): ReadableStream<Uint8Array<ArrayBuffer>> {
-    const file = new FileRead(index, this.pullFile, this.cancelFile, () => this.wake())
+    const file = new FileRead(index, this.pullFile, this.cancelFile)
     if (this.filesClosed) file.fail(this.frames.truncation())
     else this.files.set(index, file)
     return file.stream
   }
 
   private readonly pullFile = async (file: FileRead): Promise<void> => {
-    if (file.over) return
+    // A stream pulls only while open: closing, failing or cancelling it ends its pulls.
+    assert(!file.over)
     if (this.holder === null && this.next === file.index) this.holder = file
     else {
       try {
@@ -176,17 +189,16 @@ class UploadBodyReader {
   }
 }
 
+function isByteCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
 class FileRead {
   readonly index: number
   readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>
   private controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>> | null = null
 
-  constructor(
-    index: number,
-    pull: (file: FileRead) => Promise<void>,
-    cancel: (file: FileRead) => void,
-    onReaderReleased: () => void,
-  ) {
+  constructor(index: number, pull: (file: FileRead) => Promise<void>, cancel: (file: FileRead) => void) {
     this.index = index
     this.stream = new ReadableStream<Uint8Array<ArrayBuffer>>(
       {
@@ -196,20 +208,6 @@ class FileRead {
       },
       { highWaterMark: 0 },
     )
-    const stream = this.stream
-    Object.defineProperty(stream, 'getReader', {
-      configurable: true,
-      writable: true,
-      value(this: typeof stream, ...args: Parameters<typeof stream.getReader>) {
-        const reader = ReadableStream.prototype.getReader.apply(this, args)
-        if (this === stream) {
-          void reader.closed.catch(() => {
-            if (!stream.locked) onReaderReleased()
-          })
-        }
-        return reader
-      },
-    })
   }
 
   get over(): boolean {
@@ -217,7 +215,8 @@ class FileRead {
   }
 
   enqueue(chunk: Uint8Array<ArrayBuffer>): void {
-    this.controller?.enqueue(chunk)
+    assert(this.controller !== null)
+    this.controller.enqueue(chunk)
   }
 
   cancel(): void {

@@ -10,7 +10,7 @@ import { textDecoder, concatAll } from '../wire/envelope.js'
 const LAZY_BLOB_BRAND = Symbol.for('telefunc.LazyBlob')
 const LAZY_FILE_BRAND = Symbol.for('telefunc.LazyFile')
 
-function isLazyBlob(value: unknown): value is LazyBlob {
+function isLazyBlob(value: unknown): value is Blob {
   return isObject(value) && value[LAZY_BLOB_BRAND] === true
 }
 
@@ -24,6 +24,7 @@ type GetStream = () => ReadableStream<Uint8Array<ArrayBuffer>>
 
 /** Shared Blob implementation — subclasses only provide `stream()`. */
 abstract class BaseStreamBlob implements Blob {
+  readonly [LAZY_BLOB_BRAND] = true
   abstract readonly size: number
   abstract readonly type: string
   abstract stream(): ReadableStream<Uint8Array<ArrayBuffer>>
@@ -33,8 +34,7 @@ abstract class BaseStreamBlob implements Blob {
   }
 
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    const stream = this.stream()
-    const reader = stream.getReader()
+    const reader = this.stream().getReader()
     const chunks: Uint8Array<ArrayBuffer>[] = []
     while (true) {
       const { done, value } = await reader.read()
@@ -48,10 +48,9 @@ abstract class BaseStreamBlob implements Blob {
     return textDecoder.decode(await this.bytes())
   }
 
-  slice(start?: number, end?: number, contentType?: string): Blob {
-    const size = this.size
-    const relStart = start === undefined ? 0 : start < 0 ? Math.max(size + start, 0) : Math.min(start, size)
-    const relEnd = end === undefined ? size : end < 0 ? Math.max(size + end, 0) : Math.min(end, size)
+  slice(start = 0, end = this.size, contentType?: string): Blob {
+    const relStart = sliceIndex(start, this.size)
+    const relEnd = sliceIndex(end, this.size)
     const sliceSize = Math.max(relEnd - relStart, 0)
     return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
   }
@@ -59,6 +58,16 @@ abstract class BaseStreamBlob implements Blob {
   get [Symbol.toStringTag](): string {
     return 'Blob'
   }
+}
+
+/** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: converted as WebIDL's `[Clamp] long long` (NaN is
+ *  0, a half rounds to the even integer), then counted from the end where below 0. */
+function sliceIndex(index: number, size: number): number {
+  let whole = Math.round(index)
+  if (Number.isNaN(whole)) return 0
+  // `Math.round` takes a half up: where that lands on an odd integer, the even one is below it.
+  if (whole - index === 0.5 && whole % 2 !== 0) whole--
+  return whole < 0 ? Math.max(size + whole, 0) : Math.min(whole, size)
 }
 
 /**
@@ -72,7 +81,6 @@ abstract class BaseStreamBlob implements Blob {
 class LazyBlob extends BaseStreamBlob {
   readonly size: number
   readonly type: string
-  readonly [LAZY_BLOB_BRAND] = true
 
   private getStream: GetStream
   private consumed = false
@@ -95,6 +103,11 @@ class LazyBlob extends BaseStreamBlob {
   protected markConsumed(): void {
     assertUsage(!this.consumed, 'Stream has already been consumed — each streaming Blob/File can only be read once.')
     this.consumed = true
+  }
+
+  /** Gives back a consumption that read nothing, so the blob can be read again. */
+  protected markUnconsumed(): void {
+    this.consumed = false
   }
 
   stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
@@ -120,6 +133,8 @@ class SlicedBlob extends BaseStreamBlob {
   }
 
   stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    // An empty slice reads none of its parent, which stays readable.
+    if (this.size === 0) return new ReadableStream({ start: (controller) => controller.close() })
     let parentReader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     let pos = 0
     const start = this.start
@@ -128,21 +143,20 @@ class SlicedBlob extends BaseStreamBlob {
       start: () => {
         parentReader = this.parent.stream().getReader()
       },
+      // A chunk wholly before the slice enqueues nothing, so the pull reads on till one that does, or the end.
       pull: async (controller) => {
-        const { done, value } = await parentReader.read()
-        if (done) {
-          controller.close()
-          return
-        }
-        const from = Math.max(start - pos, 0)
-        const to = Math.min(end - pos, value.byteLength)
-        pos += value.byteLength
-        if (to > from) {
-          controller.enqueue(value.subarray(from, to))
-        }
-        if (pos >= end) {
-          controller.close()
-          await parentReader.cancel()
+        while (true) {
+          const { done, value } = await parentReader.read()
+          if (done) return controller.close()
+          const from = Math.max(start - pos, 0)
+          const to = Math.min(end - pos, value.byteLength)
+          pos += value.byteLength
+          if (to > from) controller.enqueue(value.subarray(from, to))
+          if (pos >= end) {
+            controller.close()
+            return parentReader.cancel()
+          }
+          if (to > from) return
         }
       },
       cancel: async () => {

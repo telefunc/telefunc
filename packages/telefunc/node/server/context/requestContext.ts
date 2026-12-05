@@ -7,6 +7,7 @@ import type { AbortError } from '../Abort.js'
 import { handleCallbackBug } from '../runTelefunc/validateTelefunctionError.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
+import { assert } from '../../../utils/assert.js'
 
 const REQUEST_CONTEXT: unique symbol = Symbol.for('telefunc.requestContext')
 
@@ -60,7 +61,6 @@ function createRequestContext(request: Request): RequestContext {
   const failedCallbacks: Array<() => void> = []
   let failed = false
   const fireFailed = () => {
-    if (failed) return
     failed = true
     for (const cb of failedCallbacks) {
       try {
@@ -131,7 +131,7 @@ function createRequestContext(request: Request): RequestContext {
       pendingCount++
       let released = false
       return () => {
-        if (released) return
+        assert(!released)
         released = true
         releasePending()
       }

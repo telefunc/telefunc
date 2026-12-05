@@ -1,9 +1,11 @@
 export { SeqQueue }
 
-/** Entries in seq order that leave at the ends, or from among the newest: a slot left at the oldest end holds nothing,
- *  and the slots go once they are as many as the live ones, which keeps a drop amortised O(1) per entry. Indices count
- *  from the oldest live entry. An entry is never `undefined`, which marks a slot left. */
-class SeqQueue<T extends {}> {
+import { assert } from '../../utils/assert.js'
+
+/** Entries in seq order that leave only at the ends: a slot left at the oldest end holds nothing, and the slots go once
+ *  they are as many as the live ones, which keeps a drop amortised O(1) per entry. Indices count from the oldest live
+ *  entry. */
+class SeqQueue<T> {
   // Seqs in an array of their own, so a scan by seq reads only numbers.
   private seqs: number[] = []
   private items: (T | undefined)[] = []
@@ -15,13 +17,13 @@ class SeqQueue<T extends {}> {
 
   seqAt(i: number): number {
     const seq = this.seqs[this.head + i]
-    if (seq === undefined) throw outOfRange(i, this.length)
+    assert(seq !== undefined)
     return seq
   }
 
   at(i: number): T {
     const item = this.items[this.head + i]
-    if (item === undefined) throw outOfRange(i, this.length)
+    assert(item !== undefined)
     return item
   }
 
@@ -57,18 +59,9 @@ class SeqQueue<T extends {}> {
   }
 
   pop(): T {
-    const item = this.items.pop()
-    if (item === undefined) throw new RangeError('The queue holds no entry to take')
     this.seqs.pop()
-    if (this.head >= this.items.length) this.clear()
-    return item
-  }
-
-  /** Takes out the entry at `i`. */
-  removeAt(i: number): T {
-    const item = this.at(i)
-    this.seqs.splice(this.head + i, 1)
-    this.items.splice(this.head + i, 1)
+    const item = this.items.pop()
+    assert(item !== undefined)
     if (this.head >= this.items.length) this.clear()
     return item
   }
@@ -78,9 +71,4 @@ class SeqQueue<T extends {}> {
     this.items.length = 0
     this.head = 0
   }
-}
-
-/** A read past the queue's live entries: a bug of its caller. */
-function outOfRange(i: number, length: number): Error {
-  return new RangeError(`The queue has no entry ${i}: it holds ${length}`)
 }

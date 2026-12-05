@@ -2,7 +2,10 @@ export { testUploadRefusal, cardOf }
 export type { UploadRefused }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getCleanupState } from '../../e2e-utils'
+import { navigate } from '../../e2e-utils'
+import { serverState } from '../../control'
+import { WIRE_MAX_RAW_FRAME_BYTES } from '../../../../packages/telefunc/wire-protocol/constants'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
 type UploadRefused = {
   refused: { channelId: string; close: string }
@@ -17,9 +20,9 @@ async function cardOf(target: typeof page): Promise<UploadRefused | null> {
   return state.uploadRefused
 }
 
-/** The bytes of the wire that the page's fetch wrapper needs (packages/telefunc/wire-protocol/wire/tags.ts and
- *  constants.ts): a frame is `[u8 tag][u16 LE channel][u32 LE seq][payload]`, sent on the upload after its u32 BE length. */
-const WIRE = { textTag: 0x10, closeTag: 0x30, maxFrameBytes: 64 * 1024 * 1024 }
+/** The bytes of the wire that the page's fetch wrapper needs: the upload is records, each a u32 BE length and then
+ *  its bytes, and a frame is `[u8 tag][u16 LE channel][u32 LE seq][payload]`. */
+const WIRE = { textTag: TAG.TEXT, closeTag: TAG.CLOSE, maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES }
 
 type Injection = { uploads: number; injected: boolean }
 declare global {
@@ -28,7 +31,7 @@ declare global {
   }
 }
 
-/** In the page: each streaming upload gets, after the frame of the text `"refused"`, the length of a frame over the
+/** In the page: each streaming upload gets, after the record of the text `"refused"`, the length of a frame over the
  *  server's limit and that frame's header, as a page that breaks the rule would send it. `window.uploadInjection`
  *  counts the uploads and says whether the frame went. */
 function injectOverLimitFrame(wire: typeof WIRE) {
@@ -39,22 +42,36 @@ function injectOverLimitFrame(wire: typeof WIRE) {
     const body = init?.body
     if (!(body instanceof ReadableStream)) return fetchPage(input, init)
     injection.uploads++
+    // A chunk holds a pass's records and may end inside one: its start waits here for its end.
+    let held = new Uint8Array(0)
     const injecting = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        controller.enqueue(chunk)
-        if (injection.injected || chunk[0] !== wire.textTag || chunk.length < 7) return
-        if (!new TextDecoder().decode(chunk.subarray(7)).includes(JSON.stringify('refused'))) return
-        const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-        const length = new Uint8Array(4)
-        new DataView(length.buffer).setUint32(0, wire.maxFrameBytes + 1)
-        const header = new Uint8Array(7)
-        const headerView = new DataView(header.buffer)
-        header[0] = wire.closeTag
-        headerView.setUint16(1, view.getUint16(1, true), true)
-        headerView.setUint32(3, view.getUint32(3, true) + 1, true)
-        controller.enqueue(length)
-        controller.enqueue(header)
-        injection.injected = true
+        if (injection.injected) return controller.enqueue(chunk)
+        const bytes = new Uint8Array(held.byteLength + chunk.byteLength)
+        bytes.set(held)
+        bytes.set(chunk, held.byteLength)
+        const view = new DataView(bytes.buffer)
+        let at = 0
+        while (at + 4 <= bytes.byteLength && at + 4 + view.getUint32(at) <= bytes.byteLength) {
+          const frame = bytes.subarray(at + 4, at + 4 + view.getUint32(at))
+          at += 4 + frame.byteLength
+          if (frame[0] !== wire.textTag || frame.byteLength < 7) continue
+          if (!new TextDecoder().decode(frame.subarray(7)).includes(JSON.stringify('refused'))) continue
+          const frameView = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+          const record = new Uint8Array(4 + 7)
+          const recordView = new DataView(record.buffer)
+          recordView.setUint32(0, wire.maxFrameBytes + 1)
+          record[4] = wire.closeTag
+          recordView.setUint16(5, frameView.getUint16(1, true), true)
+          recordView.setUint32(7, frameView.getUint32(3, true) + 1, true)
+          controller.enqueue(bytes.slice(0, at))
+          controller.enqueue(record)
+          if (at < bytes.byteLength) controller.enqueue(bytes.slice(at))
+          injection.injected = true
+          return
+        }
+        if (at > 0) controller.enqueue(bytes.slice(0, at))
+        held = bytes.slice(at)
       },
     })
     return fetchPage(input, { ...init, body: body.pipeThrough(injecting) })
@@ -91,7 +108,7 @@ function testUploadRefusal() {
         const uploadRefused = await cardOf(own)
         if (uploadRefused === null) throw new Error('no channels')
         expect(uploadRefused.kept).deep.equal({ channelId: uploadRefused.kept.channelId, sent: 3, close: 'open' })
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(JSON.parse(ss[`wireUpload_${uploadRefused.kept.channelId}`] ?? 'null')).deep.equal({
           text: 3,
           binary: 0,

@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config, getChannelConfig } from '../../../node/server/serverConfig.js'
 import { getChannelMux } from './ChannelMux.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
-import { decodeChannelFrame } from '../../wire/decode.fixture.js'
 import { Broadcast, ServerBroadcast } from './ServerBroadcast.js'
 import { MemoryAccount, PublishBody } from './channelMemory.js'
 import { binaryData } from '../broadcastPayload.js'
 import { ServerBroadcastEnd } from './ServerBroadcastEnd.js'
-import { IndexedPeer, ServerReplay } from './ServerReplay.js'
+import { IndexedPeer, type PeerSender } from './IndexedPeer.js'
+import type { ServerReplay } from './ServerReplay.js'
+import { Ingress } from '../../flowControl/PathEstimate.js'
 import { disposeBackend } from '../../backend/install.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
@@ -41,29 +41,9 @@ it('holds no more than maxChannelMemory for a page that is away, lossy publishes
 function awayEnd(): ServerBroadcastEnd {
   const end = new ServerBroadcastEnd()
   end.setOwner({ _onPagePublish() {}, _onPagePublishBinary() {} })
-  end._registerChannel()
-  const peer = new IndexedPeer({
-    sender: {
-      send() {},
-      carry() {},
-      bufferedAmount: () => 0,
-      behindAfter: () => -1,
-      deliveredBefore: () => 0,
-      terminate() {},
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
-      sendPublish(index, seq, body) {
-        this.send(encode.publishTo(index, seq))
-        this.send(body)
-      },
-      waitingPublishes: () => Number.POSITIVE_INFINITY,
-      dropWaitingPublishes() {},
-      dropUngiven: () => 0,
-      dropWaitingFrom() {},
-    },
-    index: 7,
-    replay: replayOf(end),
-  })
-  end._attachPeer(peer)
+  end._registerChannel(getChannelMux())
+  const peer = new IndexedPeer({ sender: fakeSender(false, Number.POSITIVE_INFINITY), index: 7, replay: replayOf(end) })
+  end._attachPeer(peer, {})
   end._onPeerDisconnect(peer, 60_000)
   return end
 }
@@ -73,24 +53,24 @@ function awayEnd(): ServerBroadcastEnd {
 // was behind or away. A page that keeps up hands each publish to its wire at once, where it waits for the page's
 // confirmation.
 const PAGES = {
-  'keeps up': { behindAfter: Number.POSITIVE_INFINITY, waiting: 0, goesAway: false },
-  'keeps up, then goes away': { behindAfter: Number.POSITIVE_INFINITY, waiting: 0, goesAway: true },
-  'is behind': { behindAfter: -1, waiting: Number.POSITIVE_INFINITY, goesAway: false },
-  'is behind, then goes away': { behindAfter: -1, waiting: Number.POSITIVE_INFINITY, goesAway: true },
-  'is away': { behindAfter: -1, waiting: Number.POSITIVE_INFINITY, goesAway: false },
+  'keeps up': { keepsUp: true, waiting: 0, goesAway: false },
+  'keeps up, then goes away': { keepsUp: true, waiting: 0, goesAway: true },
+  'is behind': { keepsUp: false, waiting: Number.POSITIVE_INFINITY, goesAway: false },
+  'is behind, then goes away': { keepsUp: false, waiting: Number.POSITIVE_INFINITY, goesAway: true },
+  'is away': { keepsUp: false, waiting: Number.POSITIVE_INFINITY, goesAway: false },
 }
 const STREAMS = [null, 'a', 'b'] as const
 
-describe.each(Object.entries(PAGES))('to a page that %s', (page, { behindAfter, waiting, goesAway }) => {
+describe.each(Object.entries(PAGES))('to a page that %s', (page, { keepsUp, waiting, goesAway }) => {
   it.each(Array.from({ length: 300 }, (_, seed) => seed + 1))('delivers what the rule says, seed %i', (seed) => {
     const random = mulberry32(seed)
     const publishes = Array.from({ length: 1 + Math.floor(random() * 30) }, (_, i) => {
       const stream = STREAMS[Math.floor(random() * STREAMS.length)] ?? null
       return { id: i + 1, stream, lossy: stream !== null && random() < 0.6 }
     })
-    const { end, peer } = pageEnd(behindAfter, waiting)
+    const { end, peer } = pageEnd(keepsUp, waiting)
     const awayAt = page === 'is away' ? 0 : goesAway ? Math.floor(random() * publishes.length) : publishes.length
-    const replacingAt = behindAfter < 0 ? 0 : awayAt
+    const replacingAt = keepsUp ? awayAt : 0
     for (const [i, { id, stream, lossy }] of publishes.entries()) {
       if (i === awayAt) end._onPeerDisconnect(peer, 60_000)
       end.deliver(PublishBody.from(String(id), { seq: id, timestamp: id }, stream, lossy))
@@ -120,40 +100,44 @@ describe.each(Object.entries(PAGES))('to a page that %s', (page, { behindAfter, 
   })
 })
 
-/** An attached page's end whose page is behind once a publish waits longer than `behindAfter` for its confirmation, with
+/** An attached page's end whose path takes its lossy publishes at once where it `keepsUp`, else falls behind, with
  *  `waiting` of its newest publishes not yet taken by its wire. */
-function pageEnd(behindAfter: number, waiting: number, broadcast?: ServerBroadcast<string>) {
-  const end = broadcast?._end ?? new ServerBroadcastEnd()
-  if (!broadcast) end.setOwner({ _onPagePublish() {}, _onPagePublishBinary() {} })
-  const peer = attachPage(end, behindAfter, waiting)
+function pageEnd(keepsUp: boolean, waiting: number) {
+  const end = new ServerBroadcastEnd()
+  end.setOwner({ _onPagePublish() {}, _onPagePublishBinary() {} })
+  const peer = attachPage(end, keepsUp, waiting)
   return { end, peer }
 }
 
-function attachPage(end: ServerChannel, behindAfter: number, waiting = 0): IndexedPeer {
-  end._registerChannel()
-  const peer = new IndexedPeer({
-    sender: {
-      send() {},
-      carry() {},
-      bufferedAmount: () => 0,
-      behindAfter: () => behindAfter,
-      deliveredBefore: () => 0,
-      terminate() {},
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
-      sendPublish(index, seq, body) {
-        this.send(encode.publishTo(index, seq))
-        this.send(body)
-      },
-      waitingPublishes: () => waiting,
-      dropWaitingPublishes() {},
-      dropUngiven: () => 0,
-      dropWaitingFrom() {},
-    },
-    index: 7,
-    replay: replayOf(end),
-  })
+function attachPage(end: ServerChannel, keepsUp: boolean, waiting = 0): IndexedPeer {
+  if (end._replayBuffer === null) end._registerChannel(getChannelMux())
+  const peer = new IndexedPeer({ sender: fakeSender(keepsUp, waiting), index: 7, replay: replayOf(end) })
   end._attachPeer(peer, { want: { version: 1, text: true, binary: true } })
   return peer
+}
+
+/** A wire whose path takes a lossy publish at once where the page `keepsUp`, and else falls behind, with `waiting` of
+ *  its newest publishes not yet taken by its socket. */
+function fakeSender(keepsUp: boolean, waiting: number): PeerSender {
+  return {
+    send() {},
+    carry() {},
+    bufferedAmount: () => 0,
+    ingress: new Ingress({ sendReceipt() {} }),
+    lossyTakes: () => keepsUp,
+    lossyFallsBehind: () => !keepsUp,
+    wakeOnRoom() {},
+    demand() {},
+    terminate() {},
+    sendPublish(index, seq, body) {
+      this.send(encode.publishTo(index, seq))
+      this.send(body)
+    },
+    waitingPublishes: () => waiting,
+    dropWaitingPublishes() {},
+    dropUngiven: () => 0,
+    dropWaitingFrom() {},
+  }
 }
 
 /** The ids of the publishes a reconnect of `end`'s page would get, in order. */
@@ -201,56 +185,6 @@ it('a call without a session token applies no want to any channel, though the br
   end.abort()
 })
 
-it('partial confirmation and dropping a stale lossy publish keep the newest route and timing', () => {
-  vi.useFakeTimers({ toFake: ['performance'] })
-  const holder = new MemoryAccount()
-  const replay = new ServerReplay(holder)
-  const bodies = [1, 3, 4, 5, 6].map(
-    (seq) => new PublishBody(encode.publishBinary(Uint8Array.of(seq), { seq, timestamp: 1 }), 'cursor', true),
-  )
-  const push = (index: number, body: PublishBody | undefined) => {
-    if (body === undefined) throw new Error('missing test publish')
-    replay.pushPublish(replay.nextSeq(), index, body)
-  }
-  try {
-    push(7, bodies[0])
-    vi.advanceTimersByTime(50)
-    replay.acknowledge(1)
-    expect(replay.leastConfirmMs).toBe(50)
-
-    const textSeq = replay.nextSeq()
-    replay.push(textSeq, encode.text(7, '"plain"', textSeq))
-    push(300, bodies[1])
-    vi.advanceTimersByTime(1)
-    push(301, bodies[2])
-    vi.advanceTimersByTime(1)
-    push(302, bodies[3])
-    vi.advanceTimersByTime(1)
-    push(303, bodies[4])
-    vi.advanceTimersByTime(53)
-
-    replay.acknowledge(4, 3)
-    // The extra 24-byte publish and 14-byte text frame took 2 ms beyond the baseline after subtracting the hold.
-    expect(replay.confirmRate).toBe(19)
-    // The 24-byte baseline publish took about 1.26 ms at that rate.
-    expect(replay.leastConfirmMs).toBeCloseTo(48.74)
-    replay.dropStaleLossy(2)
-    const [route, body] = replay.getAfter(4)
-    if (route === undefined) throw new Error('missing route')
-    expect(decode(route)).toMatchObject({ tag: TAG.PUBLISH_TO, index: 303, seq: 6 })
-    expect(body).toBe(bodies[4]?.frame)
-    expect(bodies.map((publish) => publish.refs)).toEqual([0, 0, 0, 0, 1])
-    expect(replay.unconfirmedSince).toBe(53)
-
-    replay.acknowledge(6)
-    expect(replay.isEmpty).toBe(true)
-    expect(holder.heldBytes).toBe(0)
-  } finally {
-    replay.dispose()
-    vi.useRealTimers()
-  }
-})
-
 const ledger = getGlobalObject('channelMemory.ts', { total: 0, maxMemory: 0, reserved: 0, accounts: new Set() })
 
 it('registers each pending hold of a shared publish and leaves unlisted releases off the ledger', () => {
@@ -280,7 +214,8 @@ it('registers each pending hold of a shared publish and leaves unlisted releases
     expect(body.refs).toBe(3)
     expect(replaced.refs).toBe(0)
     expect(pending.heldBytes).toBe(2 * body.heldBytes)
-    expect(ledger.total).toBe(total + body.heldBytes + 2 * PublishBody.recordBytes)
+    // Each listed page holds its own head of the body, which the ledger counted once.
+    expect(ledger.total).toBe(total + body.heldBytes + 2 * body.holdCost)
     expect(accounts.size).toBe(accountCount + 2)
   } finally {
     pending.letGo(body)
@@ -298,10 +233,10 @@ it.each(['before first attach', 'while disconnected'])(
   'drops unhanded lossy publishes on abort %s and delivers the rest before ABORT',
   (state) => {
     const end = new ServerBroadcast({ key: 'abort-away' })._end
-    end._registerChannel()
+    end._registerChannel(getChannelMux())
     const replay = replayOf(end)
     if (state === 'while disconnected') {
-      const peer = attachPage(end, Infinity)
+      const peer = attachPage(end, true)
       end._onPeerDisconnect(peer, 60_000)
     }
     onTestFinished(() => end._release())
@@ -323,176 +258,8 @@ it.each(['before first attach', 'while disconnected'])(
     expect(bodies.map((body) => body.refs)).toEqual([1, 1, 1, 1, 0, 1])
     expect(end._memory.heldBytes).toBe(bodies.filter((_, i) => i !== 4).reduce((sum, body) => sum + body.heldBytes, 0))
 
-    attachPage(end, Infinity)
+    attachPage(end, true)
     expect(replayedIds(end)).toEqual([1, 2, 3, 4, 6])
     expect(replay.getAfter(0).map(decode).at(-1)?.tag).toBe(TAG.ABORT)
   },
 )
-
-function useSmallMemory(reserved = 0) {
-  const { maxMemory: previousMax, reserved: previousReserved } = ledger
-  ledger.maxMemory = 2 * 1024 * 1024
-  ledger.reserved = reserved
-  vi.useFakeTimers({ toFake: ['performance'] })
-  onTestFinished(() => {
-    ledger.maxMemory = previousMax
-    ledger.reserved = previousReserved
-    vi.useRealTimers()
-  })
-}
-
-it('sends a lossy publish that fits while a small reliable publish is unconfirmed', async () => {
-  useSmallMemory()
-  const key = crypto.randomUUID()
-  const broadcast = new ServerBroadcast<string>({ key })
-  const { end } = pageEnd(600, 0, broadcast)
-  try {
-    await Broadcast.publishBinary(key, new Uint8Array(10))
-    await Broadcast.publishBinary(key, new Uint8Array(1152 * 1024), { lossy: true })
-    const sizes = replayOf(end)
-      .getAfter(0)
-      .map(decode)
-      .flatMap((frame) => (frame.tag === TAG.PUBLISH_BINARY ? [binaryData(frame.data).byteLength] : []))
-    expect(sizes).toEqual([10, 1152 * 1024])
-  } finally {
-    end.abort()
-    end._release()
-  }
-})
-
-it('replaces both handed and waiting lossy bodies under the memory cap', async () => {
-  useSmallMemory()
-  const key = crypto.randomUUID()
-  const broadcast = new ServerBroadcast<string>({ key })
-  const { end, peer } = pageEnd(600, 0, broadcast)
-  const replay = replayOf(end)
-  try {
-    await Broadcast.publishBinary(key, new Uint8Array(10))
-    await Broadcast.publishBinary(key, new Uint8Array(1152 * 1024).fill(1), { lossy: true })
-    const handed = replay.seq
-    for (const value of [2, 3, 4, 5])
-      await Broadcast.publishBinary(key, new Uint8Array(1152 * 1024).fill(value), { lossy: true })
-    expect(end.isClosed).toBe(false)
-    expect(end._memory.heldBytes).toBeLessThan(2 * 1024 * 1024)
-    const dropped = replay
-      .getAfter(0)
-      .map(decode)
-      .filter((frame) => frame.tag === TAG.PUBLISH_BINARY)
-    expect(dropped.map((frame) => binaryData(frame.data)[0])).toEqual([0])
-
-    end._dispatchFrame(decodeChannelFrame(encode.window(peer.index, 0, handed)))
-    const remaining = replay
-      .getAfter(0)
-      .map(decode)
-      .filter((frame) => frame.tag === TAG.PUBLISH_BINARY)
-    expect(remaining.map((frame) => binaryData(frame.data)[0])).toEqual([5])
-    end._dispatchFrame(decodeChannelFrame(encode.window(peer.index, 0, replay.seq)))
-    expect(end._memory.heldBytes).toBe(0)
-  } finally {
-    end.abort()
-    end._release()
-  }
-})
-
-it('a 1:1 channel with wire credit can replace a lossy send held for the 2 MiB server budget', async () => {
-  useSmallMemory()
-  const end = new ServerChannel()
-  const peer = attachPage(end, 600)
-  const replay = replayOf(end)
-  const confirm = () => end._dispatchFrame(decodeChannelFrame(encode.window(peer.index, 16 * 1024 * 1024, replay.seq)))
-  try {
-    confirm()
-    await end.sendBinary(new Uint8Array(16 * 1024), { lossy: true })
-    vi.advanceTimersByTime(2)
-    confirm()
-    await end.sendBinary(new Uint8Array(256 * 1024), { lossy: true })
-    await end.sendBinary(new Uint8Array(256 * 1024), { lossy: true })
-    vi.advanceTimersByTime(4)
-    confirm()
-    expect(replay.confirmRate).toBeGreaterThan(100_000)
-
-    const payload = new Uint8Array(256 * 1024)
-    for (let id = 1; id <= 20; id++) {
-      payload[0] = id
-      await end.sendBinary(payload, { lossy: true })
-    }
-    payload[0] = 0
-    vi.advanceTimersByTime(4)
-    confirm()
-    const delivered = replay
-      .getAfter(0)
-      .map(decode)
-      .flatMap((frame) => (frame.tag === TAG.BINARY ? [frame.data[0]] : []))
-    expect(delivered).toEqual([20])
-    expect(end._phase).toBe('open')
-  } finally {
-    if (end._phase === 'open') end.abort()
-    end._release()
-  }
-})
-
-for (const kind of ['text', 'binary'] as const) {
-  for (const publishes of ['plain', 'lossy'] as const) {
-    it(`on a WebSocket, a ${publishes} ${kind} publish after a subscriber's close() near the budget costs it nothing it was owed`, async () => {
-      const key = crypto.randomUUID()
-      const broadcast = new ServerBroadcast<string>({ key })
-      const end = broadcast._end
-      end._registerChannel()
-      onTestFinished(() => {
-        if (!end.isClosed) end.abort()
-        end._release()
-      })
-      const headroom = new ServerHeadroom({ socket: { send() {}, bufferedAmount: 0 }, pingInterval: 5_000 })
-      onTestFinished(() => headroom.close())
-      const replay = replayOf(end)
-      const peer = new IndexedPeer({
-        sender: {
-          send: (frame: Uint8Array<ArrayBuffer>) => headroom.send(frame),
-          sendPublish(index, seq, body) {
-            this.send(encode.publishTo(index, seq))
-            this.send(body)
-          },
-          carry() {},
-          behindAfter: () => Infinity,
-          deliveredBefore: () => 0,
-          bufferedAmount: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
-          terminate() {},
-          waitingPublishes: (index) => headroom.waitingPublishes(index),
-          dropWaitingPublishes: (index, seqs) => headroom.dropWaitingPublishes(index, seqs),
-          dropWaitingFrom: (index, mode) => headroom.dropWaitingFrom(index, mode),
-          dropUngiven: (index) => headroom.dropUngiven(index),
-        },
-        index: 0,
-        replay,
-      })
-      end._attachPeer(peer, { want: { version: 1, text: kind === 'text', binary: kind === 'binary' } })
-      const lossy = publishes === 'lossy'
-      const publish = (name: string, bytes: number) => {
-        const value = name + 'x'.repeat(bytes)
-        return kind === 'text'
-          ? Broadcast.publish(key, value, { lossy })
-          : Broadcast.publishBinary(key, new TextEncoder().encode(value), { lossy })
-      }
-      for (const name of ['p1', 'p2', 'p3']) await publish(name, 600_000)
-      const closing = broadcast.close()
-      const after = lossy ? 900_000 : 600_000
-      const filler = new MemoryAccount()
-      filler.hold((getChannelConfig().maxMemory * 7) / 8 - ledger.total - after / 2)
-      try {
-        await publish('p4', after)
-        const owed = replay.getAfter(0).map(decode)
-        const delivered = owed.flatMap((frame) =>
-          frame.tag === TAG.PUBLISH || frame.tag === TAG.PUBLISH_BINARY ? [frame.info.seq] : [],
-        )
-        expect(delivered).toEqual(lossy ? [1, 3] : [1, 2, 3])
-        expect(owed.at(-1)?.tag).toBe(TAG.CLOSE)
-        end._dispatchFrame(decodeChannelFrame(encode.closeAck(0, replay.seq, 1)))
-        end._dispatchFrame(decodeChannelFrame(encode.closeDone(0, replay.seq, 2)))
-        await expect(closing).resolves.toBeNull()
-      } finally {
-        filler.release()
-      }
-    })
-  }
-}

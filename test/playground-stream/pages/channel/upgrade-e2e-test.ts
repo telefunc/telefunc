@@ -10,17 +10,10 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  resetCleanupState,
-  serverRuntime,
-  dropNextWebSocket,
-  holdNextWebSocket,
-} from '../../e2e-utils'
-import { parseChannelTransports } from '../../channelTransports'
-import { testLossyCreditUpgrade } from './lossy-credit-e2e-test'
+import { navigate, getResult } from '../../e2e-utils'
+import { serverState, resetServerState, dropNextWebSocket, swallowNextWebSocketAnswer } from '../../control'
+import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
 import { rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }
@@ -28,14 +21,21 @@ type FrameCounts = { received: number }
 /** A wire version no server of this repo runs. */
 const OLD_WIRE_VERSION = 0
 
-function testUpgrade(isDev: boolean) {
-  const transports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
-  const expectsUpgrade = transports.length > 1 && transports[transports.length - 1] === 'ws'
-  const isSseOnly = transports.length === 1 && transports[0] === 'sse'
+/** What the test gets of `status` answering a WebSocket upgrade: Cloudflare's local preview closes the connection of an
+ *  upgrade the Worker answers without a WebSocket.
+ *  TODO: remove once https://github.com/cloudflare/workers-sdk/pull/17213 is released with a stable miniflare. */
+function upgradeAnswer(lane: LaneView, status: number | 'no answer'): number | 'no answer' {
+  return lane.runtime === 'cloudflare' ? 'no answer' : status
+}
+
+function testUpgrade(lane: LaneView) {
+  const { isDev, transports } = lane
+  const expectsUpgrade = lane.channel === 'upgrade'
+  const isSseOnly = lane.channel === 'sse'
 
   if (transports.includes('ws'))
     test("a WebSocket upgrade from a page of another site is refused, and one from the server's own origin opens", async () => {
-      expect(await upgradeStatus('https://another-site.example')).toBe(403)
+      expect(await upgradeStatus('https://another-site.example')).toBe(upgradeAnswer(lane, 403))
       expect(await upgradeStatus(new URL(getServerUrl()).origin)).toBe(101)
     })
   if (transports.includes('ws'))
@@ -48,23 +48,24 @@ function testUpgrade(isDev: boolean) {
       ]
       // On Node only: on Bun and Deno this app's static files middleware (srvx's) parses the request's URL before
       // Telefunc's `fetch()` sees it, and answers 500 itself.
-      if (serverRuntime() === 'node')
+      if (lane.runtime === 'node')
         expect(await rawRequestStatus(['GET /_telefunc HTTP/1.1', 'Host: a b', ...handshake])).toBe(400)
       const { host } = new URL(getServerUrl())
       // On every runtime: a WebSocket handshake to a path that only begins like Telefunc's is the app's own request,
       // answered as the app answers a path that isn't Telefunc's.
       const appsAnswer = await rawRequestStatus(['GET /no-such-page HTTP/1.1', `Host: ${host}`])
       expect(appsAnswer).not.toBe('no answer')
-      expect(await rawRequestStatus(['GET /_telefunc/other HTTP/1.1', `Host: ${host}`, ...handshake])).toBe(appsAnswer)
+      expect(await rawRequestStatus(['GET /_telefunc/other HTTP/1.1', `Host: ${host}`, ...handshake])).toBe(
+        upgradeAnswer(lane, appsAnswer),
+      )
       // In development Vike answers both with 500, as the playground has no error page, and logs that on stderr.
       if (isDev)
         await autoRetry(async () => {
           expectLog(/No error page found|HTTP response ← \/(no-such-page|_telefunc\/other) 500/)
         })
     })
-  testOtherWireVersionAndOrigins()
-  // Only the Node server holds or drops an upgrade (+server.ts), which `pnpm dev` doesn't serve.
-  if (transports.includes('ws') && !isDev && serverRuntime() === 'node') testWebSocketUnanswered()
+  testOtherWireVersionAndOrigins(lane)
+  if (transports.includes('ws') && lane.canCutWire) testWebSocketUnanswered()
   // ws-only (['ws']): no SSE to start from, so data-on-WS is normal and asserting it would be vacuous
   // — the existing channel suite already covers pure-WS delivery. Run only the upgrade path + control.
   if (!expectsUpgrade && !isSseOnly) return
@@ -86,12 +87,12 @@ function testUpgrade(isDev: boolean) {
     }
     page.on('websocket', onWebSocket)
     try {
-      await resetCleanupState()
+      await resetServerState()
       await navigate(`${getServerUrl()}/channel`)
 
       await page.click('#channel-connect')
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.connected).toBe(true)
         expect(state.welcomeReceived).toBe(true)
       })
@@ -99,7 +100,7 @@ function testUpgrade(isDev: boolean) {
       await page.click('#channel-test-upstream-open')
       let channelId: string | null = null
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.upstreamReconnectChannelId).not.toBe(null)
         channelId = state.upstreamReconnectChannelId
       })
@@ -119,23 +120,23 @@ function testUpgrade(isDev: boolean) {
           expect(carrier).not.toBe(undefined)
         })
         const receivedBefore = carrier!.received
-        const tickBefore = (await getResult<UpgradeChannelState>('#channel-state')).tickCount
+        const tickBefore = (await getResult<ChannelState>('#channel-state')).tickCount
         await autoRetry(async () => {
-          const state = await getResult<UpgradeChannelState>('#channel-state')
+          const state = await getResult<ChannelState>('#channel-state')
           expect(state.tickCount).greaterThan(tickBefore)
           expect(carrier!.received).greaterThan(receivedBefore)
         })
       }
 
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe(String(UPSTREAM_SENDS))
         expect(ss[`upstream_${channelId}_lastSeq`]).toBe(String(UPSTREAM_SENDS))
         expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
       })
 
       await autoRetry(async () => {
-        const state = await getResult<UpgradeChannelState>('#channel-state')
+        const state = await getResult<ChannelState>('#channel-state')
         expect(state.tickCount).toBe(state.lastTickServerCount)
         expect(state.tickWentBackward).toBe(false)
         expect(state.multiCh1IsMonotonic).toBe(true)
@@ -155,8 +156,6 @@ function testUpgrade(isDev: boolean) {
   })
 
   if (!expectsUpgrade) return
-
-  if (!isDev) testLossyCreditUpgrade()
 
   // The server moves a page's publishes to the WebSocket at the barrier, and the page takes that wire over once the
   // barrier's POST answers. Holding that answer lands a publish between the two, whole or with its body's end after.
@@ -259,23 +258,9 @@ declare global {
 const bytesOf = (message: string | Buffer) =>
   typeof message === 'string' ? Buffer.from(message) : Buffer.from(message)
 
-type UpgradeChannelState = {
-  connected: boolean
-  welcomeReceived: boolean
-  tickCount: number
-  lastTickServerCount: number | null
-  tickWentBackward: boolean
-  binaryRoundTripOk: boolean | null
-  binaryByteCount: number | null
-  multiCh1IsMonotonic: boolean | null
-  multiCh2IsMonotonic: boolean | null
-  upstreamReconnectChannelId: string | null
-  acrossFlip: { received: number[] } | null
-}
-
 /** What a page on another wire version is told, and the refusals of forged or odd Origin headers. */
-function testOtherWireVersionAndOrigins() {
-  const transports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
+function testOtherWireVersionAndOrigins(lane: LaneView) {
+  const { transports } = lane
   if (transports.includes('ws'))
     test('a page on another wire version is told to reload: its WebSocket opens, then closes with the code a page reloads on', async () => {
       const url = new URL(`/_telefunc?wire=${OLD_WIRE_VERSION}`, getServerUrl())
@@ -308,7 +293,7 @@ function testOtherWireVersionAndOrigins() {
         `${'s'.repeat(8000)}://x`,
         ...Array.from({ length: 30 }, (_, i) => `https://forged-${i}.example`),
       ]
-      for (const origin of origins) expect(await upgradeStatus(origin)).toBe(403)
+      for (const origin of origins) expect(await upgradeStatus(origin)).toBe(upgradeAnswer(lane, 403))
       await autoRetry(async () => {
         expectLog(/WebSocket upgrades from more than 20 origins were refused/, {
           filter: (log) => log.logSource === 'stderr',
@@ -330,7 +315,7 @@ function testOtherWireVersionAndOrigins() {
 /** A page with ['ws', 'sse'] whose WebSocket upgrade gets no answer, or is dropped before it opens. */
 function testWebSocketUnanswered() {
   for (const [what, arm] of [
-    ['gets no answer, as behind a proxy that black-holes WebSockets,', holdNextWebSocket],
+    ["gets no answer, as behind a proxy that loses the server's answer,", swallowNextWebSocketAnswer],
     ['is dropped before it opens', dropNextWebSocket],
   ] as const)
     test(`a page with ['ws', 'sse'] whose WebSocket upgrade ${what} opens its channel over SSE, and every message arrives once`, async () => {
@@ -348,7 +333,7 @@ function testWebSocketUnanswered() {
         const sent = ['one', 'two', 'three']
         for (const msg of sent) expect(await page.evaluate((msg) => window.sendCounted!(msg), msg)).toBe(`ack:${msg}`)
         expect(sseOpens).toBe(1)
-        expect(JSON.parse((await getCleanupState())[`counted_${opened.id}`] ?? '[]')).deep.equal(sent)
+        expect(JSON.parse((await serverState())[`counted_${opened.id}`] ?? '[]')).deep.equal(sent)
       } finally {
         page.off('request', onRequest)
       }

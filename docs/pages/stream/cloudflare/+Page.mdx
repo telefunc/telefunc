@@ -1,8 +1,6 @@
 import { Link, Warning } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../../components'
 
-**Environment**: server.
-
 <TelefuncStreamBeta />
 
 Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare Workers](https://www.cloudflare.com/products/workers/).
@@ -119,6 +117,10 @@ See: <Link href="/Telefunc" />.
 ## Session affinity
 
 Telefunc routes each client's channels to its [Durable Object](https://developers.cloudflare.com/durable-objects/) automatically. Session Durable Objects stay active while channels are open, and Cloudflare bills for that time.
+
+The client sends a session token with every request, as the `session` query parameter. Telefunc routes all requests with the same token to the same Durable Object, in the region nearest to the client.
+
+That Durable Object names its region in its responses' `x-telefunc-home` header, and the client then sends it as the `home` query parameter, so its requests reach the same Durable Object from any region.
 
 <Warning>
 

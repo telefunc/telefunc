@@ -10,7 +10,6 @@ export {
   markSwallowed,
 }
 export type {
-  WireChannel,
   ObservableMetadata,
   SubjectMetadata,
   ObservableContract,
@@ -19,7 +18,7 @@ export type {
   ObservableMessage,
 }
 
-import type { TypeContract, ShieldValidators } from 'telefunc'
+import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import type { Subject, Subscriber } from 'rxjs'
 import { Observable, type Subscription } from 'rxjs'
@@ -48,16 +47,6 @@ type SubjectMetadata = {
 
 type ObservableContract = TypeContract<Observable<unknown>, Observable<unknown>, ObservableMetadata>
 type SubjectContract = TypeContract<Subject<unknown>, Subject<unknown>, SubjectMetadata>
-
-/** What the wiring uses of a channel: a `ChannelBase` that sends and receives `T` is one. */
-type WireChannel<T> = {
-  readonly isClosed: boolean
-  send(data: T): Promise<void>
-  listen(callback: (data: T) => void): unknown
-  onClose(callback: (err: Error | null) => void): unknown
-  close(): Promise<unknown>
-  abort(abortValue?: unknown, message?: string): void
-}
 
 // === Subject protocol ===
 
@@ -109,19 +98,22 @@ type ObservableMessage =
  *   the caller's responsibility (reviver/replacer) because only they know
  *   whether the Subject is safe to terminate (per-request vs potentially shared).
  */
-function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMessage>, validators?: ShieldValidators) {
+function wireSubject(
+  subject: Subject<unknown>,
+  channel: ChannelBase<SubjectMessage, SubjectMessage>,
+  validators?: ShieldValidators,
+) {
   // Only populated on the server side — see subjectReplacer/subjectReviver in server.ts.
   // Client side passes `undefined` since the server's emissions are trusted.
   const validateNext = validators?.get('next')
   let isProcessingRemote = false
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
-  let closing = false
-  let remoteSub: Subscription | null = null
+  const wire: WireState = { closing: false, remoteSub: null }
   let localSubscriberCount = 0
 
   const remoteSubscribe = () => {
-    if (remoteSub) return
-    remoteSub = subject.subscribe({
+    if (wire.remoteSub) return
+    wire.remoteSub = subject.subscribe({
       next(v) {
         if (channel.isClosed || isProcessingRemote) return
         channel.send({ t: MSG.NEXT, v })
@@ -145,8 +137,8 @@ function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMess
   }
 
   const remoteUnsubscribe = () => {
-    remoteSub?.unsubscribe()
-    remoteSub = null
+    wire.remoteSub?.unsubscribe()
+    wire.remoteSub = null
   }
 
   const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
@@ -173,7 +165,7 @@ function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMess
   }
 
   channel.listen((msg) => {
-    if (closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
+    if (wire.closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
     isProcessingRemote = true
     try {
       switch (msg.t) {
@@ -211,16 +203,7 @@ function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMess
     remoteUnsubscribe()
   })
 
-  return {
-    async close() {
-      closing = true
-      remoteUnsubscribe()
-      await channel.close()
-    },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
-    },
-  }
+  return wireLifetime(channel, wire)
 }
 
 // === Observable wiring ===
@@ -231,10 +214,13 @@ function wireSubject(subject: Subject<unknown>, channel: WireChannel<SubjectMess
  * Listens for multiplexed subscription requests. Each OBS_MSG.SUBSCRIBE
  * creates a fresh observable.subscribe() — matching rxjs per-subscription semantics.
  */
-function wireSourceObservable(observable: Observable<unknown>, channel: WireChannel<ObservableMessage>) {
+function wireSourceObservable(
+  observable: Observable<unknown>,
+  channel: ChannelBase<ObservableMessage, ObservableMessage>,
+) {
   const subscriptions = new Map<number, Subscription>()
   /** From the call of `close()` on, no value goes and no subscription starts. */
-  let closing = false
+  const wire: WireState = { closing: false }
 
   const unsubAll = () => {
     for (const sub of subscriptions.values()) sub.unsubscribe()
@@ -244,11 +230,11 @@ function wireSourceObservable(observable: Observable<unknown>, channel: WireChan
   channel.listen((msg) => {
     switch (msg.t) {
       case OBS_MSG.SUBSCRIBE: {
-        if (closing) break
+        if (wire.closing) break
         const id = msg.id
         const sub = observable.subscribe({
           next(v) {
-            if (closing || channel.isClosed) return
+            if (channel.isClosed) return
             channel.send({ t: OBS_MSG.NEXT, id, v })
           },
           error(v) {
@@ -281,15 +267,7 @@ function wireSourceObservable(observable: Observable<unknown>, channel: WireChan
     unsubAll()
   })
 
-  return {
-    async close() {
-      closing = true
-      await channel.close()
-    },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
-    },
-  }
+  return wireLifetime(channel, wire)
 }
 
 /**
@@ -298,7 +276,10 @@ function wireSourceObservable(observable: Observable<unknown>, channel: WireChan
  * Each subscribe() sends OBS_MSG.SUBSCRIBE with a unique id, triggering a fresh
  * server-side subscription. Messages are routed by id.
  */
-function wireProxyObservable(channel: WireChannel<ObservableMessage>, validators?: ShieldValidators) {
+function wireProxyObservable(
+  channel: ChannelBase<ObservableMessage, ObservableMessage>,
+  validators?: ShieldValidators,
+) {
   // Only populated on the server side when an Observable arrives as a telefunc arg.
   // Client side leaves `undefined` — server-emitted values are trusted.
   const validateNext = validators?.get('next')
@@ -306,12 +287,12 @@ function wireProxyObservable(channel: WireChannel<ObservableMessage>, validators
   let nextId = 0
   /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach each
    *  subscriber. */
-  let closing = false
+  const wire: WireState = { closing: false }
 
   channel.listen((msg) => {
     const sub = subscribers.get(msg.id)
     if (!sub) return
-    if (closing && msg.t === OBS_MSG.NEXT) return
+    if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
       case OBS_MSG.NEXT:
         // Shield fail = silent drop (validator auto-logs). Same rationale as wireSubject:
@@ -356,14 +337,27 @@ function wireProxyObservable(channel: WireChannel<ObservableMessage>, validators
     }
   })
 
+  return { observable, ...wireLifetime(channel, wire) }
+}
+
+type WireState = {
+  closing: boolean
+  /** A Subject's subscription that forwards its values to the remote side. */
+  remoteSub?: Subscription | null
+}
+
+// Out of the wired value's scope: the GC registry holds `close()` until the value is collected, which a `close()` that
+// kept the value would prevent.
+function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
   return {
-    observable,
     async close() {
-      closing = true
+      wire.closing = true
+      wire.remoteSub?.unsubscribe()
+      wire.remoteSub = null
       await channel.close()
     },
-    abort(abortValue?: unknown) {
-      channel.abort(abortValue)
+    abort(abortError: { abortValue: unknown }) {
+      channel.abort(abortError.abortValue)
     },
   }
 }

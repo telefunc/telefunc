@@ -19,7 +19,7 @@ class Fifo<T> {
 
   /** The item `index` places from the oldest. */
   at(index: number): T | undefined {
-    return this.head + index < this.items.length ? this.items[this.head + index] : undefined
+    return this.items[this.head + index]
   }
 
   *[Symbol.iterator](): Iterator<T> {

@@ -22,16 +22,10 @@ function getCiJobs() {
     os: 'windows-latest',
     node_version: '26',
   }
-  // The oldest Node.js major Telefunc supports, at its latest release.
+  // The oldest Node.js Telefunc supports.
   const ubuntuOldest = {
     os: 'ubuntu-latest',
     node_version: '22',
-  }
-  // The lowest Node.js that `engines` allows: before 22.21 Node has no `shouldUpgradeCallback`, and Telefunc's WebSocket
-  // answers a request with `Upgrade` that isn't Telefunc's itself.
-  const ubuntuLowest = {
-    os: 'ubuntu-latest',
-    node_version: '22.0.0',
   }
   const setups = [ubuntu, win]
   const setupModern = [ubuntu]
@@ -41,7 +35,7 @@ function getCiJobs() {
     {
       name: 'Vitest',
       command: 'pnpm run test:units',
-      setups: [ubuntu, ubuntuOldest, ubuntuLowest],
+      setups: [ubuntu, ubuntuOldest],
     },
 
     // TypeScript
@@ -71,8 +65,61 @@ function getCiJobs() {
       name: 'Playground Stream',
       // Tests use bash-only syntax (`fuser`, `rm -rf`, `2>/dev/null`) and the docker test needs Linux containers => Ubuntu-only
       setups: setupModern,
-      // Fans out one CI runner per `.test-*.test.ts` so the suite runs in parallel instead of sequentially
-      splitFiles: true,
+      // One CI job per group, its files one after another, each with its own server
+      groups: {
+        'dev, SSE': [
+          '.test-dev.binary-inline.sse.test.ts',
+          '.test-dev.channel.sse.test.ts',
+          '.test-dev.sse-inline.sse.test.ts',
+        ],
+        'dev, WebSocket': [
+          '.test-dev.binary-inline.upgrade.test.ts',
+          '.test-dev.channel.ws.test.ts',
+          '.test-dev.sse-inline.ws.test.ts',
+        ],
+        'binary-inline, SSE and Node adapters': [
+          '.test-preview.binary-inline.sse.test.ts',
+          '.test-preview.binary-inline.node.test.ts',
+          '.test-preview.binary-inline.readable.test.ts',
+        ],
+        'binary-inline, upgrade': ['.test-preview.binary-inline.upgrade.test.ts'],
+        'sse-inline, SSE': ['.test-preview.sse-inline.sse.test.ts'],
+        'sse-inline, WebSocket': ['.test-preview.sse-inline.ws.test.ts'],
+        'channel, SSE': [
+          '.test-preview.channel.sse.test.ts',
+          '.test-preview.channel-short-reconnect.sse.test.ts',
+          '.test-preview.channel-slow-post.sse.test.ts',
+          '.test-preview.channel-max-memory.sse.test.ts',
+        ],
+        'channel, WebSocket': [
+          '.test-preview.channel.ws.test.ts',
+          '.test-preview.channel-short-reconnect.ws.test.ts',
+          '.test-preview.channel-slow-ping.ws.test.ts',
+          '.test-preview.channel-max-memory.ws.test.ts',
+        ],
+        'Bun and Deno': [
+          '.test-preview.channel.bun.test.ts',
+          '.test-preview.channel.deno.test.ts',
+          '.test-preview.room.bun.test.ts',
+          '.test-preview.room.deno.test.ts',
+        ],
+        'Room and publish': [
+          '.test-preview.room-redis.ws.test.ts',
+          '.test-preview.room-timeouts.ws.test.ts',
+          '.test-preview.publish.ws.test.ts',
+        ],
+        'Cloudflare, SSE': [
+          '.test-preview.binary-inline.sse.cloudflare.test.ts',
+          '.test-preview.channel.sse.cloudflare.test.ts',
+        ],
+        'Cloudflare, WebSocket': [
+          '.test-preview.binary-inline.upgrade.cloudflare.test.ts',
+          '.test-preview.sse-inline.ws.cloudflare.test.ts',
+          '.test-preview.channel.ws.cloudflare.test.ts',
+        ],
+        Docker: ['.test-docker.binary-inline.sse.test.ts', '.test-docker.binary-inline.ws.test.ts'],
+        'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
+      },
     },
     {
       name: 'React Native',

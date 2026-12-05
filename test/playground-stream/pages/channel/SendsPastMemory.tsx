@@ -2,7 +2,7 @@ export { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPas
 
 import React from 'react'
 import { onChannelAcksWaiting, onChannelsQueuedBeforeReturn } from './Channel.telefunc'
-import { onHello, onKeptUpload, onUnreadSends } from './SmallPendingExtra.telefunc'
+import { onHello, onKeptUpload, onUnreadSends } from './MaxMemory.telefunc'
 import { openChannel } from './openChannel'
 import { nameOf } from '../../../checked'
 

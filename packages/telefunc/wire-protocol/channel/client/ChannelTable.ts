@@ -32,9 +32,6 @@ type ChannelRecord = {
   readonly replay: ReplayBuffer
   /** The newest seq the server sent on it. */
   lastSeq: number
-  /** Each stream's lossy frame that a newer one may take the place of while it waits to go, by its seq: made at the
-   *  channel's first lossy frame. */
-  replaceable: Map<string, number> | null
   /** An initial channel a RECONCILED left out, till its ATTACH_RESULT: what it queues waits, so its replay goes first. */
   awaited: boolean
   /** The last time a request carrying what it sent was refused: on `wire`, through `throughSeq`. */
@@ -91,7 +88,9 @@ class ChannelTable {
   /** The channels a RECONCILE on the wire that has the session names: the closed, then the undeclared, so the server
    *  lets go of what the closed kept before a new one's `onOpen()` may need it. */
   changed(): Set<ChannelRecord> {
-    return new Set([...this.closed, ...this.undeclared])
+    const changed = new Set(this.closed)
+    for (const record of this.undeclared) changed.add(record)
+    return changed
   }
 
   isUndeclared(ix: number): boolean {
@@ -132,8 +131,7 @@ class ChannelTable {
 
   /** The server has what the page sent on channel `ix` through `lastSeq`, which its replay lets go. */
   serverHasThrough(ix: number, lastSeq: number): void {
-    const record = this.records.get(ix)
-    if (record !== undefined) this.acknowledged(record, lastSeq)
+    this.records.get(ix)?.replay.acknowledge(lastSeq)
   }
 
   /** Whether a RECONCILE lists it as `initial`: the server hasn't attached it yet. */
@@ -151,7 +149,6 @@ class ChannelTable {
       replay,
       lastSeq: 0,
       awaited: false,
-      replaceable: null,
       refused: null,
     }
     this.records.set(ix, record)
@@ -173,18 +170,10 @@ class ChannelTable {
   }
 
   /** A closed channel the server attached has what the page sent on it through `lastSeq`. */
-  serverHas(record: ChannelRecord, state: ClosedState, lastSeq: number): void {
+  serverHas({ replay }: ChannelRecord, state: ClosedState, lastSeq: number): void {
     state.initial = false
-    this.acknowledged(record, lastSeq)
-    if (lastSeq >= record.replay.seq) state.delivered = true
-  }
-
-  /** The server has every frame of `record`'s channel through `lastSeq`: none of them waits, so none is replaced. */
-  private acknowledged(record: ChannelRecord, lastSeq: number): void {
-    record.replay.acknowledge(lastSeq)
-    const { replaceable } = record
-    if (replaceable === null) return
-    for (const [stream, seq] of replaceable) if (seq <= lastSeq) replaceable.delete(stream)
+    replay.acknowledge(lastSeq)
+    if (lastSeq >= replay.seq) state.delivered = true
   }
 
   /** The server ended the closed channel: none of what the page sent on it goes again. */

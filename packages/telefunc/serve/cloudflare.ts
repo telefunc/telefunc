@@ -9,7 +9,8 @@ import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
-import { serve } from '../node/server/telefunc.js'
+import { serveDurableObject } from '../node/server/telefunc.js'
+import { GcRegistry } from '../utils/GcRegistry.js'
 import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
@@ -157,6 +158,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     private readonly extensionDurableObject: (name: string) => CloudflareExtensionDurableObject
     /** The extension this Durable Object's storage is known to hold. */
     private storedExtension: string | undefined
+    /** Its own: a cleanup can do I/O only for the Durable Object that registered it. */
+    private readonly gcRegistry = new GcRegistry()
 
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
       super(ctx, env)
@@ -188,7 +191,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const response = await serve(context ? { request, context } : { request })
+        const response = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(response, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
@@ -282,8 +285,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      const url = readRequestUrl(request.url)
-      if (url?.pathname !== getTelefuncUrl()) return undefined
+      // A Fetch `Request` has an absolute URL without credentials.
+      const url = new URL(request.url)
+      if (url.pathname !== getTelefuncUrl()) return undefined
       const config = getServerConfig()
 
       const binding = telefuncNamespace(env)

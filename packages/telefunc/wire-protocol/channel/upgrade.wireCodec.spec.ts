@@ -36,23 +36,19 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ...extra,
 })
 
-test('a WINDOW saturates the hold time at 16 bits', () => {
-  expect(decode(encode.window(0, 1_024, 0, 70_000))).toMatchObject({ heldMs: 0xffff })
-})
-
 test('a WANT with subscription parts fits in a WebSocket message alone or followed by another frame', () => {
   const want = { version: 1, text: false, binary: true, parts: { tracks: ['cursor'] } }
   const subscribe = encode.want(2, want)
-  const signal = encode.msgWindow(2, 4)
-  const message = new Uint8Array(lengthBytes(TAG.WANT) + subscribe.byteLength + signal.byteLength)
+  const next = encode.close(2, 100, 5)
+  const message = new Uint8Array(lengthBytes(TAG.WANT) + subscribe.byteLength + next.byteLength)
   const at = writeMessageFrame(message, 0, subscribe, true)
-  writeMessageFrame(message, at, signal, false)
+  writeMessageFrame(message, at, next, false)
 
   const wanted = { tag: TAG.WANT, index: 2, want }
   expect(isOneFrame(subscribe)).toBe(true)
   expect(clientFrame(subscribe)).toEqual(wanted)
   expect(isOneFrame(message)).toBe(false)
-  expect([...messageFrames(message)].map(clientFrame)).toEqual([wanted, { tag: TAG.MSG_WINDOW, index: 2, count: 4 }])
+  expect([...messageFrames(message)].map(clientFrame)).toEqual([wanted, clientFrame(next)])
 })
 
 test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {
@@ -62,7 +58,6 @@ test('a BARRIER with every channel a connection may hold under the longest id is
     lastSeq: Number.MAX_SAFE_INTEGER,
     initial: true as const,
     want: { version: 0xffffffff, text: false, binary: false },
-    probe: 0xffffffff,
   }))
   // Its ids at the length Telefunc issues them (`crypto.randomUUID()`'s), the longest the server takes.
   const max: BarrierPayload = { sessionId: 'x'.repeat(36), upgradeId: 'y'.repeat(36), open }
@@ -70,6 +65,17 @@ test('a BARRIER with every channel a connection may hold under the longest id is
   // The byte cap is derived from the entry caps precisely so this frame is admissible: a cap
   // that refuses the largest legal barrier would fail every client that hit the entry cap.
   expect(decodeClientFrame(encoded, WIRE_MAX_CTRL_FRAME_BYTES)).toEqual({ tag: TAG.BARRIER, payload: max })
+})
+
+test("a RECEIPT_REQ names each channel once, no more than a connection's, each on a credit axis", () => {
+  const rows = (length: number, axes = 3) => Array.from({ length }, (_, ix) => ({ ix, axes }))
+  const receiptReq = (demandRows: { ix: number; axes: number }[]) =>
+    decodeClientFrame(encode.receiptReq(1, { roundUs: 0, rows: demandRows }), WIRE_MAX_CTRL_FRAME_BYTES)
+  expect(receiptReq(rows(MAX_CHANNELS_PER_CONNECTION))).toMatchObject({ tag: TAG.RECEIPT_REQ })
+  expect(() => receiptReq(rows(MAX_CHANNELS_PER_CONNECTION + 1))).toThrow(ProtocolViolationError)
+  expect(() => receiptReq([...rows(1), ...rows(1)])).toThrow(ProtocolViolationError)
+  expect(() => receiptReq(rows(1, 0))).toThrow(ProtocolViolationError)
+  expect(() => receiptReq(rows(1, 4))).toThrow(ProtocolViolationError)
 })
 
 describe('decodeClientFrame — hostile schemas', () => {
@@ -189,10 +195,11 @@ describe('decodeClientFrame — direction', () => {
     ['CLOSE_ACK', encode.closeAck(0, 1, 1)],
     ['ABORT', encode.abort(0, JSON.stringify('nope'), 1)],
     ['ERROR', encode.error(0, WIRE_ERROR_CODE.LOST, 1)],
-    ['WINDOW', encode.window(0, 1_024, 7)],
-    ['MSG_WINDOW', encode.msgWindow(0, 8)],
-    ['BDP_PING', encode.bdpPing(0, 1)],
-    ['BDP_PING_ACK', encode.bdpPingAck(0, 1, 0, 50)],
+    [
+      'RECEIPT',
+      encode.receipt({ frontier: 7, timing: null, rows: [{ ix: 0, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }] }),
+    ],
+    ['RECEIPT_REQ', encode.receiptReq(1, { roundUs: 50_000, rows: [{ ix: 0, axes: 1 }] })],
     ['WANT', encode.want(0, { version: 1, text: true, binary: false })],
   ]
   test.each(clientLegal)('control: a client-sent %s passes', (_name, frame) => {

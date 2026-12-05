@@ -2,7 +2,8 @@ export { testVideoChat }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
-import { canCutWire, cutWire } from '../../e2e-utils'
+import { cutWire } from '../../control'
+import type { LaneView } from '../../lane'
 import { present } from '../../../checked'
 
 type Tally = { draws: Record<string, Record<string, number>>; decodeErrors: number }
@@ -14,7 +15,7 @@ declare global {
   }
 }
 
-function testVideoChat() {
+function testVideoChat(lane: LaneView) {
   test('video chat: alone in the call, Remote says it’s waiting for someone', async () => {
     await openPage(page, ['Alice'])
     await join(page, 'Alice', 'Join as Alice')
@@ -96,7 +97,7 @@ function testVideoChat() {
     await otherTab.close()
   })
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('video chat: while the other side’s page can’t be reached, you see them reconnecting', async () => {
       await openPage(page, ['Alice'])
       await join(page, 'Alice', 'Join as Alice')

@@ -30,7 +30,6 @@ function pageRoom(members: Record<string, number> = {}) {
     },
     _publishUnreported: unexpectedPublish,
     _publishBinaryUnreported: unexpectedPublish,
-    _confirmSoon: () => {},
     _setSubscribed: () => {},
     _setWantParts: () => {},
     onOpen: () => () => {},

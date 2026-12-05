@@ -5,7 +5,7 @@ import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
 import { createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
-import { getAdapterMaxFrameBytes, getServerExtensionTypes, reconnectWindow } from '../serverConfig.js'
+import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -16,8 +16,7 @@ import { buildShieldValidators, type ShieldValidators, type ValueShields, type S
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
 import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
-import { textEncoder } from '../../../wire-protocol/wire/envelope.js'
-import { uint8ArrayToBase64url } from '../../../wire-protocol/wire/base64url.js'
+import { encodeSseEvent } from '../../../wire-protocol/wire/SseEvents.js'
 import type {
   ServerReplacerContext,
   StreamingProducer,
@@ -80,7 +79,7 @@ type ResponseValuesRun = TelefuncId & {
 /** A channel the response carries, or one a returned stream is pumped through. */
 type Staged =
   | { channel: ServerChannel<any, any>; producer?: undefined }
-  | { channel: ServerChannel<never, never>; producer: StreamingProducer }
+  | { channel: ServerChannel; producer: StreamingProducer }
 
 /** What one response carries beside its text: the channels and streams its values were replaced with. They're staged
  *  as the response is serialized and started by `finish` once it is sure to go; a response that fails, or whose page
@@ -154,15 +153,11 @@ class ResponseValues {
       body: buildInlineResponseBody({
         metadataSerialized: text,
         producers: this.inline,
-        telefuncId: { telefunctionName: run.telefunctionName, telefuncFilePath: run.telefuncFilePath },
-        context: run.context,
+        telefuncId: run,
         abortSignal: requestContext.abortSignal,
         responseAbort: requestContext.responseAbort,
         onComplete: requestContext.trackPending(),
-        encodeFrame:
-          run.streamTransport === STREAM_TRANSPORT.SSE_INLINE
-            ? (frame) => textEncoder.encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`)
-            : (frame) => frame,
+        encodeFrame: run.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? encodeSseEvent : (frame) => frame,
         useNodeStream: run.useNodeStream,
       }),
       streamTransport: run.streamTransport,
@@ -171,8 +166,10 @@ class ResponseValues {
 
   private start({ channel, producer }: Staged): void {
     const { requestContext } = this.run
-    if (producer)
-      return pumpProducerToChannel(channel, producer, this.run, reconnectWindow, requestContext.trackPending())
+    if (producer) {
+      void pumpProducerToChannel(channel, producer, this.run, requestContext.trackPending())
+      return
+    }
     channel._validators = this.validatorsOf(channel)
     carryChannel(channel, requestContext)
   }
@@ -210,7 +207,7 @@ class ResponseValues {
       },
     }
     if (this.run.streamTransport === STREAM_TRANSPORT.CHANNEL) {
-      const channel = new ServerChannel<never, never>()
+      const channel = new ServerChannel()
       this.stage({ channel, producer })
       return { metadata: { channelId: channel.id }, ...stream }
     }
@@ -239,11 +236,11 @@ function getResponseChannel(value: unknown): ServerChannel | undefined {
   if (ServerBroadcast.isServerBroadcast(value)) return value._end
 }
 
-/** The pumps pull and cancel a generator or stream the telefunction returned with its request's context. */
+/** The pumps pull and cancel a generator or stream the telefunction returned in its request's context: each pull may
+ *  resume the app's code, which only a context restored around the call reaches where there is no `AsyncLocalStorage`. */
 function producerInContext(producer: StreamingProducer, context: Context): StreamingProducer {
-  let chunks: StreamingProducer['chunks'] | undefined
   return {
-    chunks: { next: () => restoreContext(context, () => (chunks ??= producer.chunks).next()) },
+    next: () => restoreContext(context, () => producer.next()),
     cancel: (reason) => restoreContext(context, () => producer.cancel(reason)),
   }
 }
