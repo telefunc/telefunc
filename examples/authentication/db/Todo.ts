@@ -1,9 +1,12 @@
+import { z } from 'zod'
 import { data } from './data'
 import { UserId } from './User'
 
 export { TodoModel }
+export { TodoItemSchema }
 export type { TodoItem }
 
+const TodoItemSchema = { text: z.string() }
 type TodoItem = { text: string }
 
 class TodoModel {

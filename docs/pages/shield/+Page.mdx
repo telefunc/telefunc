@@ -5,6 +5,12 @@ import { Link } from '@brillout/docpress'
 You use `shield()` to guarantee the type of telefunction arguments. (As explained in <Link href="/RPC" />,
 telefunctions are public and need protection.)
 
+You write the schemas with any [Standard Schema](https://standardschema.dev) library, such as [Zod](https://zod.dev) 3.24 or above, [Valibot](https://valibot.dev) or [ArkType](https://arktype.io). The examples on this page use Zod:
+
+```bash
+npm install zod
+```
+
 ```js
 // CreateTodo.telefunc.js
 // Environment: server
@@ -20,7 +26,7 @@ const onNewTodo = shield(z.string(), async (text) => {
 })
 ```
 
-You pass `shield()` one schema per argument, then the telefunction. Any [Standard Schema](https://standardschema.dev) library works, such as [Zod](https://zod.dev), [Valibot](https://valibot.dev) or [ArkType](https://arktype.io).
+You pass `shield()` one schema per argument, then the telefunction.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
@@ -36,23 +42,23 @@ In other words: telefunction argument types are automatically validated at runti
 
 // No need to define a shield() when using TypeScript: Telefunc automatically generates
 // it. For example here, Telefunc automatically aborts the telefunction call if the
-// argument is `hello({ name: 42 })` and throws an error that `name` should be a `number`.
+// argument is `hello({ name: 42 })` and throws an error that `name` should be a `string`.
 export async function hello({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
 ```
 
-With Telefunc, not only can you seamlessly re-use types across your frontend and backend code, but you also get automatic type-safety at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
+Your frontend and backend share the telefunction's types, and Telefunc checks them at runtime. With a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), the types reach from the database to the frontend.
 
-> Telefunc guarantees that **every** value arriving at the server is validated — not just a telefunction's top-level arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
+> The generated `shield()` also validates the values the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
 
 > For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
 > Telefunc only generates `shield()` upon building your app for production.
 > You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
 
-> Telefunc's automatic `shield()` generation only works for stacks that transpile server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
+> Telefunc generates `shield()` for the `.telefunc.ts` files that its <Link href="/vite-plugin">Vite plugin</Link> or <Link href="/webpack-plugin">webpack plugin</Link> transforms (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
 >
-> For stacks that don't transpile server-side code (e.g. React Native and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
+> Otherwise, you need to define `shield()` manually, see <Link href="#typescript-manual" />: for example with React Native, Parcel, or telefunctions you pass as `serve({ telefunctions })` (see <Link href="/install#without-transformer" />).
 
 
 ## TypeScript - Manual
