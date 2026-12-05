@@ -1,6 +1,8 @@
 export { Listeners }
 export type { Registration }
 
+import { assert } from './assert.js'
+
 /** One `add()`: its `listener` is null once it is removed. */
 type Entry<T> = { listener: T | null }
 type Registration<T> = Readonly<Entry<T>>
@@ -53,7 +55,10 @@ class Listeners<T> {
   }
 
   list(): readonly Registration<T>[] {
-    return (this.snapshot ??= [...(this.registrations?.values() ?? NO_LISTENERS)])
+    if (this.snapshot !== undefined) return this.snapshot
+    // Only a change of `registrations` clears the snapshot.
+    assert(this.registrations !== null)
+    return (this.snapshot = [...this.registrations.values()])
   }
 }
 

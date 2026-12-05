@@ -8,8 +8,12 @@ import { WIRE_ERROR_CODE } from '../wire/tags.js'
 import { ChannelClosedError, ChannelOverflowError } from './channelErrors.js'
 
 /** Why a channel ended, as both ends of it say so: `code` is what an `ERROR` frame and a refusal carry on the wire,
- *  `error` what the channel ends with, given the page's `reconnectTimeout`. */
-type EndCause = { readonly code: number; readonly error: (reconnectTimeoutMs: number) => Error }
+ *  `error` what the channel ends with, given the page's `reconnectTimeout`; `reason` and `scope`, of a cause a `frames`
+ *  refusal names, the sentence it carries and what it ends. */
+type EndCause = {
+  readonly code: number
+  readonly error: (reconnectTimeoutMs: number) => Error
+} & ({ readonly reason: string; readonly scope: RefusalScope } | { readonly reason?: never; readonly scope?: never })
 
 /** Every cause a channel can end for that crosses from one end to the other, by name. Each code is one cause on both
  *  ends, so a page and a server agree on a channel's error from the code alone. */
@@ -18,6 +22,8 @@ const END_CAUSE = {
    *  or the server can't hold even a refusal of its ack requests. */
   overflow: {
     code: WIRE_ERROR_CODE.OVERFLOW,
+    reason: 'The channel exceeded what the server holds for it.',
+    scope: 'channel',
     error: () =>
       new ChannelOverflowError(
         `Channel closed: messages the client hadn't received or the server was still handling exceeded config.channel.maxChannelMemory (${CHANNEL_HOLD_MAX_BYTES / 2 ** 20} MiB by default) or the shared config.channel.maxMemory budget. Read messages faster, send less or await each send and publish(), or raise the budget that was exceeded. For broadcasts that can drop older queued messages to make room for newer ones, use \`lossy: true\`.`,
@@ -73,14 +79,6 @@ const END_CAUSE = {
     ChannelOverflowError,
     'The page sent more on its connection than the server holds while it works on what came before.',
   ),
-  /** Its page's connection made the server hold more than its share of `maxMemory` beyond what its channels hold (the
-   *  answers to what the page sent, the copies of what the server sent it), as its page didn't take it: every channel of
-   *  the session ends. */
-  sendBudget: sessionCause(
-    WIRE_ERROR_CODE.SEND_BUDGET,
-    ChannelOverflowError,
-    "The page didn't take what the server sent on its connection, and the server held more for it than its share of config.channel.maxMemory.",
-  ),
   /** A reconnect needed its channel's end, which the server had no room to keep. */
   endNotKept: {
     code: WIRE_ERROR_CODE.END_NOT_KEPT,
@@ -93,28 +91,18 @@ const END_CAUSE = {
 } as const satisfies Record<string, EndCause>
 
 /** The causes of a frame of one channel the server can't take, which end that channel. */
-type FrameRefusalCause = 'frameOverLimit' | 'frameRefused'
+type FrameRefusalCause = 'frameOverLimit' | 'frameRefused' | 'overflow'
 /** The causes that end every channel of the page's session, the page's connection with them. */
-type SessionCause = 'unreadable' | 'receiveBudget' | 'sendBudget'
+type SessionCause = 'unreadable' | 'receiveBudget'
 /** The causes a `frames` refusal names. */
 type RefusalCause = FrameRefusalCause | SessionCause
-type RefusalEndCause = (typeof END_CAUSE)[RefusalCause]
+type RefusalEndCause = Extract<EndCause, { scope: RefusalScope }>
 /** What a `frames` refusal's cause ends: the channel it names, or the page's session, naming none. */
 type RefusalScope = 'channel' | 'session'
 
 const causeOfCode: ReadonlyMap<number, EndCause> = new Map(Object.values(END_CAUSE).map((cause) => [cause.code, cause]))
 // Two causes on one code would end a channel with one cause's error on one end and the other's on the other.
 assert(causeOfCode.size === Object.keys(END_CAUSE).length)
-
-const refusalCauseOfCode: ReadonlyMap<number, RefusalEndCause> = new Map(
-  [
-    END_CAUSE.frameOverLimit,
-    END_CAUSE.frameRefused,
-    END_CAUSE.unreadable,
-    END_CAUSE.receiveBudget,
-    END_CAUSE.sendBudget,
-  ].map((cause) => [cause.code, cause]),
-)
 
 /** The cause `code` names; undefined for one this copy of Telefunc doesn't know. */
 function endCauseOf(code: number): EndCause | undefined {
@@ -123,7 +111,8 @@ function endCauseOf(code: number): EndCause | undefined {
 
 /** The cause of a `frames` refusal `code` names, with its scope; undefined for a code no refusal names. */
 function refusalCauseOf(code: number): RefusalEndCause | undefined {
-  return refusalCauseOfCode.get(code)
+  const cause = causeOfCode.get(code)
+  return cause && cause.scope !== undefined ? cause : undefined
 }
 
 /** A frame the server can't take for `reason`, the sentence its refusal carries. */

@@ -1,4 +1,5 @@
 export { Publish }
+export type { ShieldState }
 
 import { prepareBroadcastApi } from './broadcastApiProbe'
 import { close } from 'telefunc/client'
@@ -34,7 +35,7 @@ import {
   onRedisAllowsEveryKey,
   onPublishTo,
 } from './Publish.telefunc'
-import { parseChannelTransports } from '../../channelTransports'
+import { parseChannelTransports } from '../../laneEnv'
 
 type ShieldState = {
   validReceiptKey: string | null
@@ -600,16 +601,19 @@ function Publish() {
         Listener answers a message
       </button>
 
-      <button
-        id="test-broadcast-self-answer"
-        onClick={async () => {
-          setResult('')
-          const { stop } = await onBroadcastSelfAnswer()
-          setResult(JSON.stringify({ answers: await stop() }))
-        }}
-      >
-        A listener answers its own key
-      </button>
+      {[0, 10].map((paceMs) => (
+        <button
+          key={paceMs}
+          id={`test-broadcast-self-answer-${paceMs}`}
+          onClick={async () => {
+            setResult('')
+            const { stop } = await onBroadcastSelfAnswer(paceMs)
+            setResult(JSON.stringify({ answers: await stop() }))
+          }}
+        >
+          A listener answers its own key, {paceMs} ms later
+        </button>
+      ))}
 
       <h2>Static Publish Receipts</h2>
 

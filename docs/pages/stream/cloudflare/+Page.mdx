@@ -1,7 +1,5 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link, Warning, Advanced } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../../components'
-
-**Environment**: server.
 
 <TelefuncStreamBeta />
 
@@ -36,7 +34,7 @@ export default {
 // wrangler.jsonc
 {
   "compatibility_date": "2026-11-17",
-  // nodejs_als (or nodejs_compat): server code that subscribes to a broadcast needs it.
+  // Required for server-side Broadcast.subscribe()
   "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
@@ -59,7 +57,7 @@ export default {
 > - **Durable Objects** provide stateful compute: each channel lives on a Durable Object, which holds the connection and its state.
 > - **KV** provides shared storage: it's how a broadcast finds the Durable Objects, in every region, that have subscribers.
 >
-> Both bindings are required whenever you use `telefunc/cloudflare`. If your app doesn't use `Channel`, `BroadcastChannel`, or cross-instance `Broadcast`, you can skip both bindings and use <Link href="/serve"><code>serve()</code></Link>.
+> Both bindings are required whenever you use `telefunc/cloudflare`. If your app doesn't use `Channel`, `BroadcastChannel`, or cross-instance `Broadcast`, there's no state to keep — you can skip both bindings and use <Link href="/serve"><code>serve()</code></Link> instead.
 >
 > See <Link href="#architecture" /> for implementation details.
 
@@ -103,9 +101,13 @@ Each region runs its own Durable Objects so that channel state stays close to us
 
 Every telefunction call and channel message from a client must reach the **same Durable Object** — otherwise that client's channel state would be unavailable.
 
+The client sends a session token with every request, as the `session` query parameter. Telefunc routes all requests with the same token to the same Durable Object, in the region nearest to the client.
+
+That Durable Object names its region in its responses' `x-telefunc-home` header, and the client then sends it as the `home` query parameter, so its requests reach the same Durable Object from any region.
+
 <Warning>
 
-**CDN / reverse proxy** — keep the `session` and `home` query parameters and the `x-telefunc-home` response header, so that requests reach the Durable Object that holds the client's channels. For a cross-origin client, expose `x-telefunc-home` with `Access-Control-Expose-Headers`.
+**CDN / reverse proxy** — make sure the `session` and `home` query parameters aren't stripped from requests, nor the `x-telefunc-home` header from responses (a cross-origin server exposes it with `Access-Control-Expose-Headers`). Without the token, each request would be routed to a random Durable Object and channel state would be lost.
 
 </Warning>
 
@@ -135,9 +137,40 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 
 <Link href="/channel#broadcast">Broadcasts</Link> fan out across all regions automatically.
 
+### How it works
+
+<Advanced>
+
+You can skip this section — it's Telefunc's internal fan-out, not anything you configure.
+
+</Advanced>
+
+```
+Publisher (Durable Object)
+  → Authority DO (one per key — assigns sequence numbers)
+    → Coordinators (one per active region)
+      → Durable Objects (deliver to local subscribers)
+```
+
+1. The publisher forwards the message to an **authority** Durable Object for the key.
+2. The authority assigns a monotonic sequence number, reads active presence from KV, and forwards to each region with subscribers.
+3. Each region's coordinator fans out to the Durable Objects in that region.
+4. Each Durable Object delivers to its local subscribers.
+
 ### Ordering
 
-<Link href="/channel#broadcast">Broadcast</Link> publishes for a given `key` go through a single authority, so subscribers receive messages in order with a <Link href="/channel#broadcast">monotonic `seq`</Link>.
+<Link href="/channel#broadcast">Broadcast</Link> publishes for a given `key` go through a single authority, so subscribers receive messages in order with a <Link href="/channel#broadcast">monotonic `seq`</Link>. A Durable Object's publishes get their `seq` in call order when they are made in one synchronous run or awaited one by one. Any others get it in the order they reach the authority.
+
+### Presence
+
+Telefunc uses KV to track which Durable Objects have active subscribers:
+
+| Setting | Value |
+|---|---|
+| TTL | 90 seconds |
+| Refresh | every 30 seconds |
+
+A KV record is created on subscribe and deleted on unsubscribe. If a Durable Object is evicted (e.g. during a deployment), the record expires after 90 seconds and the region is excluded from fan-out.
 
 
 ## Delivery guarantees
@@ -147,20 +180,20 @@ Only specified regions get Durable Objects. Requests from unspecified regions fa
 | Guarantee | Details |
 |---|---|
 | Ordering | Messages are delivered in order. |
-| Buffering | Unconfirmed messages count against <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB shared by default). The server releases them when the client confirms receipt. |
-| Replay | On reconnect, the server resends retained reliable messages and the client ignores duplicates. |
+| Buffering | Messages are buffered within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default). |
+| Replay | Both sides keep a replay buffer. On reconnect, missing messages are replayed and duplicates are ignored. |
 | Acknowledgements | `send(data, { ack: true })` resolves when the other side processes the message. |
-| Loss | If the disconnection lasts longer than `config.channel.reconnectTimeout`, the channel closes with <Link href="/channel#errors">`NetworkError`</Link>. |
+| Loss | If the disconnection lasts longer than `config.channel.reconnectTimeout`, or one side missed more messages than the replay buffer holds, the channel closes with <Link href="/channel#errors">`NetworkError`</Link>. |
 
 ### Broadcast messages (`publish` / `subscribe`)
 
 | Guarantee | Details |
 |---|---|
-| Ordering | Publishes for a given key are serialized and delivered in order. |
-| Delivery | A publish waits for delivery to the Durable Objects Telefunc found in KV. Those objects forward it to their clients. |
-| Presence lag | A new subscriber may miss publishes from other locations until KV shows its presence record there, which [can take 60 seconds or more](https://developers.cloudflare.com/kv/concepts/how-kv-works/). |
+| Ordering | Publishes for a given key are serialized and delivered in `seq` order, which is call order for a Durable Object's publishes made in one synchronous run or awaited one by one. |
+| Delivery | `publish()` resolves after all Durable Objects whose KV presence record the publish found have received the message. Delivery to clients then happens over the channel connection. |
+| Presence lag | A new subscriber's presence reaches the key's authority through KV, which [can take 60 seconds or more](https://developers.cloudflare.com/kv/concepts/how-kv-works/) to show a write in other locations. A presence write KV refuses is retried at the next refresh, within 30 s. Publishes made meanwhile can miss the subscriber. |
 
-> Durable Objects buffer and replay reliable broadcasts like channel messages. When a `lossy` subscriber falls behind, Telefunc drops older queued messages to make room for newer ones. The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
+> Once a broadcast message reaches a Durable Object, it has the same buffering and replay guarantees as regular channel messages.
 
 
 ## Configuration
@@ -184,14 +217,15 @@ See also: <Link href="/Telefunc" />.
 >
 > Channel state is in-memory JavaScript. If the Durable Object hibernates, that state is gone. Telefunc keeps the Durable Object alive while channels are open.
 
-The Durable Object can hibernate once all channels are closed and no clients remain connected. To hibernate sooner, lower `reconnectTimeout`: a disconnected client then has less time to reconnect.
+The Durable Object can hibernate once all channels are closed, no clients remain connected, and both the reconnect and idle windows have expired.
 
 ```ts
 import { config } from 'telefunc'
 
-// Shorter window = hibernate sooner, less disconnect tolerance
+// Shorter windows = hibernate sooner, less disconnect tolerance
 config.channel = {
   reconnectTimeout: 5_000,
+  idleTimeout: 5_000,
   pingInterval: 2_000
 }
 ```

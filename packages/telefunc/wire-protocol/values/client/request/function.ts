@@ -12,17 +12,10 @@ const functionType: ChannelCarriedType<FunctionContract> = {
     const channelId = randomUuid()
     return {
       metadata: { channelId },
-      open({ ClientChannel }, connection) {
+      open({ ClientChannel, channelLifetime }, connection) {
         const channel = new ClientChannel<unknown, readonly unknown[]>({ channelId, ack: true, connection })
         channel.listen((args) => fn(...args))
-        return {
-          async close() {
-            await channel.close()
-          },
-          abort() {
-            channel.abort()
-          },
-        }
+        return channelLifetime(channel)
       },
       release() {},
     }

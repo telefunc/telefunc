@@ -7,9 +7,11 @@ import { KNOWN_BROADCAST_BUCKETS, getBucketCoordinatorScale, getDeterministicKey
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { toError } from '../../../utils/toError.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { OrderedStubs } from './OrderedStubs.js'
 import { Outcome } from '../../channel/channel.js'
+import { channelMemory } from '../../channel/server/channelMemory.js'
 import type {
   BroadcastBinaryOnMessage,
   BroadcastDelivery,
@@ -100,9 +102,7 @@ class CloudflareBucketPublishBuffer {
     data: string | Uint8Array,
     send: (data: string | Uint8Array) => Promise<BroadcastPublishResult>,
   ): Promise<BroadcastPublishResult> {
-    let bytes: number
-    if (typeof data === 'string') bytes = utf8ByteLength(data)
-    else bytes = data.byteLength
+    const bytes = channelMemory.heldFrameBytes(typeof data === 'string' ? utf8ByteLength(data) : data.byteLength)
     return new Promise((resolve, reject) => {
       const pending = { resolve, reject }
       if (!this.admit(bytes, pending)) return
@@ -129,7 +129,7 @@ class CloudflareBucketPublishBuffer {
           const ack = await entry.send()
           entry.pending.resolve(ack)
         } catch (err) {
-          entry.pending.reject(err instanceof Error ? err : new Error(String(err)))
+          entry.pending.reject(toError(err))
         }
       }
     } finally {
@@ -155,7 +155,8 @@ class CloudflareBucketPublishBuffer {
   private evict(): void {
     while (this.totalBytes > this.maxBytes) {
       const entry = this.entries.shift()
-      if (entry === undefined) return
+      // `totalBytes` counts the entries that wait.
+      assert(entry !== undefined)
       entry.pending.reject(
         new Error('Keyed publish was evicted from the Cloudflare bucket buffer before bucket setup completed'),
       )
@@ -164,16 +165,22 @@ class CloudflareBucketPublishBuffer {
   }
 }
 
+/** A Durable Object with subscribers on a key here, and its presence. */
+type OwnerPresence = {
+  subscribers: number
+  /** On this owner's Durable Object, whose eviction would stop a shared timer. */
+  readonly refreshTimer: ReturnType<typeof setInterval>
+  /** Set while KV hasn't written the presence: being written, its subscribers are in effect once it is; refused, they
+   *  never are, nor any it gets until a refresh writes it or it has none left. */
+  unwritten: Outcome | undefined
+}
+
 class MemberBucketState {
   readonly pendingPublishes = new CloudflareBucketPublishBuffer(PUBLISH_HOLD_BYTES)
   /** Presences being written: publishes from here wait for them, so their own subscribers get them. */
   setupsInFlight = 0
-  /** Each Durable Object with subscribers on the key here, with how many: each has a presence of its own. */
-  readonly owners = new Map<string, number>()
-  /** Each owner's presence KV hasn't written, by owner: being written, its subscribers are in effect once it is; refused,
-   *  they never are, nor any it gets until a refresh writes it or it has none left. */
-  readonly unwritten = new Map<string, Outcome>()
-  readonly refreshTimers = new Map<string, ReturnType<typeof setInterval>>()
+  /** Each Durable Object with subscribers on the key here: each has a presence of its own. */
+  readonly owners = new Map<string, OwnerPresence>()
 }
 
 // ---------------------------------------------------------------------------
@@ -255,8 +262,10 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
   private readonly binarySubs = new Map<string, Map<BroadcastBinaryOnMessage, string>>()
   /** Each request a Durable Object received, with its name: a wire it opens is that Durable Object's. */
   private readonly requestOwners = new WeakMap<Request, string>()
-  /** The stub to each key's authority of this synchronous run, which is one Durable Object's: its publishes in one run
-   *  stay in order. Later runs may be another's, so they get their own. */
+  /** Each Durable Object's publishes to each key's authority, which reach it in the order it made them. */
+  private readonly authorityCalls = new OrderedStubs<TelefuncBroadcastStub>()
+  /** Where it isn't known whose code runs (`runInObject`), the stub to each key's authority of this synchronous run, which
+   *  is one Durable Object's: its publishes in one run stay in order. Later runs may be another's, so they get their own. */
   private readonly authorityStubsOfThisRun = new Map<string, TelefuncBroadcastStub>()
   /** The Durable Object whose code runs (`runInObject`); null on a Worker without AsyncLocalStorage. */
   private readonly runningObject: AsyncLocalStorage<string> | null
@@ -324,11 +333,10 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
 
   /** Writes `owner`'s presence again; once KV takes it, a refusal of that presence is no longer its subscribers'
    *  outcome. One its owner got after leaving and coming back meanwhile is a presence the write didn't make. */
-  private async refreshPresence(key: string, memberState: MemberBucketState, owner: string): Promise<void> {
-    const unwritten = memberState.unwritten.get(owner)
+  private async refreshPresence(key: string, owner: string, presence: OwnerPresence): Promise<void> {
+    const { unwritten } = presence
     const wrote = await this.warnRefusedPresence(key, this.writePresence(key, owner))
-    if (wrote && unwritten?.failure && memberState.unwritten.get(owner) === unwritten)
-      memberState.unwritten.delete(owner)
+    if (wrote && unwritten?.failure && presence.unwritten === unwritten) presence.unwritten = undefined
   }
 
   private writePresence(key: string, owner: string): Promise<void> {
@@ -454,6 +462,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       subsByKey.set(key, subs)
     }
     // A function subscribed again keeps its one entry and its one presence count, and either unsubscribe removes it.
+    const entryOwner = subs.get(onMessage) ?? owner
     if (!subs.has(onMessage)) {
       subs.set(onMessage, owner)
       this.ensurePresence(key, owner)
@@ -466,7 +475,12 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       if (current.size === 0) subsByKey.delete(key)
       this.releasePresence(key, entryOwner)
     }
-    return { unsubscribe, opened: this.memberStates.get(key)?.unwritten.get(owner) }
+    // Its entry holds a presence count of its owner's, which `ensurePresence` set up.
+    const member = this.memberStates.get(key)
+    assert(member)
+    const presence = member.owners.get(entryOwner)
+    assert(presence)
+    return { unsubscribe, opened: presence.unwritten }
   }
 
   // --- BroadcastAdapter interface ---
@@ -494,7 +508,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       const request: BroadcastPublishRequest = { key, locationBucket }
       if (typeof value === 'string') request.serialized = value
       else request.binaryData = value
-      return unwrapRpcResult(this.getAuthorityStub(key, locationBucket).telefuncBroadcastPublish(request))
+      return unwrapRpcResult(this.callAuthority(key, locationBucket, (stub) => stub.telefuncBroadcastPublish(request)))
     }
     if (member && (member.setupsInFlight > 0 || member.pendingPublishes.flushing)) {
       return member.pendingPublishes.push(data, send)
@@ -579,22 +593,20 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
       memberState = new MemberBucketState()
       this.memberStates.set(key, memberState)
     }
-    const count = memberState.owners.get(owner) ?? 0
-    memberState.owners.set(owner, count + 1)
-    if (count === 0) void this.initializePresence(key, memberState, owner)
+    const presence = memberState.owners.get(owner)
+    if (presence) presence.subscribers++
+    else void this.initializePresence(key, memberState, owner)
   }
 
   private releasePresence(key: string, owner: string): void {
     const memberState = this.memberStates.get(key)
     // Its subscriber was still there, so the key's state is too.
     assert(memberState)
-    const count = memberState.owners.get(owner)! - 1
-    if (count > 0) memberState.owners.set(owner, count)
-    else {
-      clearInterval(memberState.refreshTimers.get(owner))
-      memberState.refreshTimers.delete(owner)
+    const presence = memberState.owners.get(owner)
+    assert(presence)
+    if (--presence.subscribers === 0) {
+      clearInterval(presence.refreshTimer)
       memberState.owners.delete(owner)
-      memberState.unwritten.delete(owner)
       void this.deletePresence(key, owner)
     }
     this.teardownPresenceIfEmpty(key)
@@ -613,19 +625,19 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
 
   private async initializePresence(key: string, memberState: MemberBucketState, owner: string): Promise<void> {
     memberState.setupsInFlight++
-    // The timer belongs to this owner's Durable Object, whose eviction would stop a shared timer.
-    memberState.refreshTimers.set(
-      owner,
-      setInterval(() => void this.refreshPresence(key, memberState, owner), PRESENCE_REFRESH_INTERVAL_MS),
-    )
-    const written = this.writePresence(key, owner)
     const unwritten = new Outcome()
+    const presence: OwnerPresence = {
+      subscribers: 1,
+      refreshTimer: setInterval(() => void this.refreshPresence(key, owner, presence), PRESENCE_REFRESH_INTERVAL_MS),
+      unwritten,
+    }
+    memberState.owners.set(owner, presence)
+    const written = this.writePresence(key, owner)
     void unwritten.follow(written)
-    memberState.unwritten.set(owner, unwritten)
     const wrote = await this.warnRefusedPresence(key, written)
     memberState.setupsInFlight--
     // A refused write stays its owner's outcome until the refresh below writes it.
-    if (wrote && memberState.unwritten.get(owner) === unwritten) memberState.unwritten.delete(owner)
+    if (wrote && presence.unwritten === unwritten) presence.unwritten = undefined
     if (memberState.setupsInFlight > 0) return
 
     await memberState.pendingPublishes.flush()
@@ -639,11 +651,24 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     return `${this.baseInstanceName}:broadcast:${locationBucket}:${bucketShardOrdinal}`
   }
 
-  private getAuthorityStub(key: string, locationHint?: DurableObjectLocationHint): TelefuncBroadcastStub {
+  /** Calls `key`'s authority. A Durable Object's calls share a stub while one is in flight, as all of a Durable Object's
+   *  requests run in one I/O context, and Cloudflare delivers one stub's calls in call order. */
+  private callAuthority<T>(
+    key: string,
+    locationHint: DurableObjectLocationHint,
+    invoke: (stub: TelefuncBroadcastStub) => Promise<T>,
+  ): Promise<T> {
+    const open = () => this.getBoundStub(`${this.baseInstanceName}:broadcast:authority:${key}`, locationHint)
+    const sender = this.runningObject?.getStore()
+    if (sender === undefined) return invoke(this.authorityStubOfThisRun(key, open))
+    return this.authorityCalls.call(JSON.stringify([sender, key]), open, invoke)
+  }
+
+  private authorityStubOfThisRun(key: string, open: () => TelefuncBroadcastStub): TelefuncBroadcastStub {
     let stub = this.authorityStubsOfThisRun.get(key)
     if (!stub) {
       if (this.authorityStubsOfThisRun.size === 0) queueMicrotask(() => this.authorityStubsOfThisRun.clear())
-      stub = this.getBoundStub(`${this.baseInstanceName}:broadcast:authority:${key}`, locationHint)
+      stub = open()
       this.authorityStubsOfThisRun.set(key, stub)
     }
     return stub

@@ -6,6 +6,7 @@ import {
   onRedisSubscribeFailure,
   onPublishBesideRefusedSubscribe,
   onPublishAcrossSeqBoundary,
+  onPublishWithKeyPrefix,
 } from './RedisReconnect.telefunc'
 
 function RedisReconnect() {
@@ -13,6 +14,7 @@ function RedisReconnect() {
   const [beside, setBeside] = useState<unknown>(null)
   const [firstBytes, setFirstBytes] = useState<number[]>([])
   const [seqBoundary, setSeqBoundary] = useState<unknown>(null)
+  const [keyPrefix, setKeyPrefix] = useState<unknown>(null)
   // A broadcast the page drops closes once garbage-collected.
   const roomRef = useRef<Awaited<ReturnType<typeof onBinaryBroadcastAcrossReconnect>> | null>(null)
 
@@ -41,6 +43,14 @@ function RedisReconnect() {
         onClick={async () => setSeqBoundary(await onPublishAcrossSeqBoundary())}
       >
         Publish across a key's 2^32nd sequence number in Redis
+      </button>
+      <pre id="redis-key-prefix-result">{JSON.stringify(keyPrefix)}</pre>
+      <button
+        type="button"
+        id="test-redis-key-prefix"
+        onClick={async () => setKeyPrefix(await onPublishWithKeyPrefix())}
+      >
+        Publish through a client with a keyPrefix, on a key starting with a closing brace
       </button>
       <h2>Binary Publish Across a Redis Reconnect</h2>
       <pre id="redis-reconnect-result">{JSON.stringify(firstBytes)}</pre>

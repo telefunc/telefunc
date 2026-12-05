@@ -1,26 +1,19 @@
 export { parseResponse }
 
 import { assert } from '../../../../utils/assert.js'
-import { hasProp } from '../../../../utils/hasProp.js'
 import { isObject } from '../../../../utils/isObject.js'
+import { hasProp } from '../../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import {
-  abortable,
-  makeAbortError,
-  throwAbortError,
-  throwBugError,
-  throwIfAborted,
-} from '../../../../client/remoteTelefunctionCall/errors.js'
+import { abortable, abortOnSignal, throwIfAborted } from '../../../../client/remoteTelefunctionCall/errors.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
 import type { FrameDemuxer } from './FrameDemuxer.js'
 import { isPendingValue, resolvePendingValues, type PendingValue } from './PendingValue.js'
 import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
 import { getGcRegistry } from '../../../../utils/GcRegistry.js'
-import { STREAMING_ERROR_TYPE } from '../../../constants.js'
 import { textDecoder } from '../../../wire/envelope.js'
 import { ResponseValues } from './registry.js'
 import { loadFeatures, loadedFeatures, loadedFeature } from '../loadFeatures.js'
@@ -86,11 +79,7 @@ async function parseStreamedResponse(
     // The reader cancels the body on the call's abort from here on.
     throwIfAborted(callContext)
     streamReader = new streams.InlineStreamReader(body.getReader(), callContext, isSse)
-    const metaLen = await streamReader.readU32()
-    const metaBytes = await streamReader.readExact(metaLen)
-    // An abort during the reads let go of the body: what they returned is no metadata.
-    throwIfAborted(callContext)
-    const metaText = textDecoder.decode(metaBytes)
+    const metaText = textDecoder.decode(await streamReader.readMetadata())
     return await reviveResponse(metaText, callContext, connection, streamReader)
   } catch (err) {
     if (streamReader) streamReader.cancel()
@@ -109,13 +98,6 @@ async function reviveResponse(
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
-
-  const throwStreamError = (errorPayload: Record<string, unknown>): never => {
-    if (errorPayload.type === STREAMING_ERROR_TYPE.ABORT && hasProp(errorPayload, 'abortValue')) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, errorPayload.abortValue)
-    }
-    throwBugError()
-  }
 
   const pendingValues: PendingValue<unknown>[] = []
   const responseCloseHandlers: CloseHandler[] = []
@@ -141,11 +123,13 @@ async function reviveResponse(
       })
     },
     receiveStream(metadata) {
-      if (metadata.channelId !== undefined) {
-        const { ClientChannel, ChannelStreamSource } = loadedFeature('channels')
+      if (hasProp(metadata, 'channelId')) {
+        assert(hasProp(metadata, 'channelId', 'string'))
+        const { ClientChannel, ChannelStreamSource, throwStreamError } = loadedFeature('channels')
         const channel = new ClientChannel({ channelId: metadata.channelId, connection })
-        return ChannelStreamSource.create(channel, { throwError: throwStreamError })
+        return new ChannelStreamSource(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
       }
+      assert(hasProp(metadata, '__index', 'number'))
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
       const { streams } = loadedFeatures()
       assert(streams)
@@ -157,17 +141,12 @@ async function reviveResponse(
   function handOut(revived: ReturnType<ReviverType['revive']>) {
     const { value, abort, close, onEnd } = revived
     responseCloseHandlers.push(close)
-    callContext.abortController.signal.addEventListener(
-      'abort',
-      () => {
-        abort(makeAbortError(undefined, callContext))
-      },
-      { once: true },
-    )
+    const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
 
     if (isPendingValue(value)) {
-      // Suppress unhandled-rejection noise if `parse()` throws before the pending values are awaited.
-      value.promise.catch(() => {})
+      // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
+      //  `parse()` throws before the pending values are awaited.)
+      value.promise.then(forgetAbort, forgetAbort)
       pendingValues.push(value)
       return value
     }
@@ -176,7 +155,10 @@ async function reviveResponse(
     const wrapper = wrapProxy(value)
     const forget = getGcRegistry().register(wrapper, close)
     // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
-    onEnd?.(forget)
+    onEnd?.(() => {
+      forget()
+      forgetAbort()
+    })
     closeHandlers.set(wrapper, close)
     // This is what the user gets
     return wrapper

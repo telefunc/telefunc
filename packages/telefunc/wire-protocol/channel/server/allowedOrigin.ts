@@ -5,6 +5,9 @@ export type { AllowedOrigin }
  *  and nothing it would drop: no space or control character. One trailing `/` is taken, as an address bar shows a site. */
 const ORIGIN_AS_WRITTEN = /^[a-z][a-z\d+.-]*:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu
 
+/** A `file:` URL, its scheme in any case. */
+const FILE_URL = /^file:/i
+
 /** Why an entry that isn't written as an origin can't be one. */
 const NOT_AN_ORIGIN =
   "an entry is an origin as a browser sends it, a scheme and a host with no path, such as 'https://app.example.com', where a leading '*.' stands for any one subdomain label, as in 'https://*.example.com'"
@@ -30,14 +33,14 @@ function originOf(url: URL): string | null {
 }
 
 /** The entry as an origin (`'https://app.example.com'`, `'capacitor://localhost'`), where a leading `*.` label stands
- *  for any one subdomain label on `http` and `https` (`'https://*.example.com'`), in the form a browser sends: a host
- *  written as a person writes it (`'https://bücher.example'`) is compared as the URL parser gives it
- *  (`https://xn--bcher-kva.example`). Otherwise why it can't be one. The `x.` stand-in asks the URL parser whether a
- *  host with one label in the `*`'s place is valid, which is the wildcard's own question. */
+ *  for any one subdomain label on `http` and `https` (`'https://*.example.com'`), in the form a browser sends: a
+ *  Unicode host (`'https://bücher.example'`) is compared in its ASCII form (`https://xn--bcher-kva.example`).
+ *  Otherwise why it can't be one. The `x.` stand-in asks the URL parser whether a host with one label in the `*`'s
+ *  place is valid, which is the wildcard's own question. */
 function parseAllowedOrigin(entry: string): AllowedOrigin | string {
   if (entry === 'null')
     return "a page that has no origin sends `null`, and any site can make its page send it, as a sandboxed frame does, so it can't be allowed"
-  if (/^file:/i.test(entry))
+  if (FILE_URL.test(entry))
     return "a page opened from a file has no origin of its own, as the URL standard leaves it opaque, and one entry would stand for every local file, so it can't be allowed"
   const anySubdomain = entry.includes('://*.')
   const concrete = anySubdomain ? entry.replace('://*.', '://x.') : entry

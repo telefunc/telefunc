@@ -14,21 +14,21 @@ config.channel = {
   reconnectTimeout: 60_000,  // Hold channels open after disconnect (ms)
   pingInterval: 5_000,       // Client ping interval (ms)
   connectTtl: 15_000,        // Wait for client to connect to new channel (ms)
-  allowedOrigins: [],        // Origins of other sites' pages that may open a WebSocket
-  maxMemory: '1g',           // Shared channel buffer budget (bytes or '512m')
-  maxChannelMemory: '320m',  // Per-channel send and backlog budget (bytes or '512m')
+  allowedOrigins: [],        // Extra origins allowed to open a WebSocket
+  maxMemory: '1g',           // Shared buffer budget (example; default: 25% of RAM, 64 MiB on Cloudflare)
+  maxChannelMemory: '320m',  // Per-channel buffer budget within maxMemory (bytes or e.g. '320m')
 }
 ```
 
 > This is the **server-side** `config.channel` — a separate object from the **client-side** <Link href="/transport"><code>config.channel.transports</code></Link> (`telefunc/client`).
 
-> `maxMemory` is the server's shared budget for channel buffers, including unconfirmed messages and messages still being handled by listeners. It defaults to a quarter of the memory the process reports (1 GiB fallback, 64 MiB on Cloudflare). Within `maxMemory`, each channel's send and backlog budget is set by `maxChannelMemory` (320 MiB by default). In-flight messages can exceed the per-channel budget until the client confirms receipt. Transport buffers can add to memory usage. See <Link href="/channel#errors" />.
+> `maxMemory` defaults to 25% of available process memory (`64 MiB` on Cloudflare), shared across all open channels. `maxChannelMemory` caps a single channel (`'320m'` by default). When a channel's buffer is full, `send()` waits for room; calling `send()` again without awaiting it, or sending a single message larger than the budget, rejects with `ChannelOverflowError` and leaves the channel open.
 
 > **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
-> - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout` (how long the server holds a channel open while a client is gone).
-> - `ChannelOverflowError` → `await` your `send()`s; if it closed the channel, recreate it or rejoin, see <Link href="/channel#errors" />.
+> - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout`.
+> - `ChannelOverflowError` → `await` your `send()` calls for backpressure, or raise `maxChannelMemory` / `maxMemory` for larger messages.
 > - Want to use less memory → lower `maxMemory`.
-> - WebSocket for pages on another origin than your server → see <Link href="/transport#websocket" />.
+> - Cross-origin WebSocket clients → see <Link href="/transport#websocket" />.
 
 <ConfigWhereServer />
 

@@ -105,8 +105,8 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
 // ===== Producer =====
 
 type StreamingProducer = {
-  chunks: AsyncIterator<Uint8Array<ArrayBuffer>>
-  cancel: (reason?: unknown) => void
+  next(): Promise<IteratorResult<Uint8Array<ArrayBuffer>, unknown>>
+  cancel(reason?: unknown): void
 }
 
 type StreamingValueServer = {

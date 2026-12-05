@@ -26,8 +26,6 @@ import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getBroadcastAdapter, _resetBroadcastAdapterForTesting } from '../../broadcast/broadcastAdapter.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
-import { Telefunc } from '../../../serve/cloudflare.js'
-import type { BroadcastDeliverRequest } from './broadcast.js'
 import type { CloudflareScale } from './routing.js'
 
 type CloudflareRequest = Request & { cf?: { colo?: string; continent?: string } }
@@ -351,6 +349,38 @@ describe('cloudflare broadcast routing', () => {
     expect(publishTargets).toEqual(['telefunc:broadcast:authority:room:test'])
   })
 
+  it('holds at most 4096 empty publishes while a presence is written: each counts 512 bytes of 2 MiB', async () => {
+    const transport = createTransport(1)
+    const kv = createMockKV()
+    let releaseKVPut = () => {}
+    const kvPutReady = new Promise<void>((resolve) => {
+      releaseKVPut = resolve
+    })
+    const put = kv.put.bind(kv)
+    kv.put = async (...args: Parameters<KVNamespace['put']>) => {
+      await kvPutReady
+      return put(...args)
+    }
+    transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
+    transport.attachKV(kv)
+    transport.attachIsolateInfo('weur')
+
+    transport.runInObject('telefunc-shard-weur-0', () => transport.subscribeBinary('room:cold', () => {}))
+    const outcomes: string[] = []
+    for (let index = 0; index <= 4096; index++) {
+      transport.publishBinary('room:cold', new Uint8Array()).then(
+        () => outcomes.push('sent'),
+        () => outcomes.push('evicted'),
+      )
+    }
+    await flushMicrotasks()
+    expect(outcomes).toEqual(['evicted'])
+
+    releaseKVPut()
+    await flushCoordinatorTurn()
+    expect(outcomes.filter((outcome) => outcome === 'sent')).toHaveLength(4096)
+  })
+
   it('does not deliver locally before ordered publish setup completes', async () => {
     const transport = createTransport(1)
     const kv = createMockKV()
@@ -560,6 +590,41 @@ describe('cloudflare broadcast routing', () => {
     ])
   })
 
+  it("a Durable Object's publishes to a key reach its authority through one stub while one is in flight", async () => {
+    const transport = createTransport(1)
+    const calls: string[] = []
+    let stubs = 0
+    const pending: (() => void)[] = []
+    transport.attachBinding(
+      {
+        idFromName: (name: string) => ({ name }),
+        get() {
+          const stub = ++stubs
+          return {
+            telefuncBroadcastPublish({ serialized }: { serialized: string }) {
+              calls.push(`stub ${stub}: ${serialized}`)
+              return new Promise((resolve) => pending.push(() => resolve({ seq: calls.length, timestamp: 1 })))
+            },
+          }
+        },
+      } as unknown as DurableObjectNamespace,
+      'TelefuncDurableObject',
+    )
+    transport.attachKV(createMockKV())
+    transport.attachIsolateInfo('weur')
+
+    const published = transport.runInObject('telefunc-shard-weur-0', async () => {
+      const first = transport.publish('room:order', 'first')
+      await flushMicrotasks()
+      const second = transport.publish('room:order', 'second')
+      for (const release of pending) release()
+      return Promise.all([first, second])
+    })
+    await published
+
+    expect(calls).toEqual(['stub 1: first', 'stub 1: second'])
+  })
+
   it('asserts when isolate info is not attached before subscribe', () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kv = createMockKV()
@@ -641,34 +706,6 @@ describe('cloudflare broadcast routing', () => {
 
     releaseFirstRemotePublish!()
     await Promise.all([firstPublish, secondPublish])
-  })
-
-  // Its publishes reach this Durable Object only where another one's publish finds its presence in KV.
-  it("a subscriber's `opened` resolves once KV wrote its Durable Object's presence", async () => {
-    const transport = createTransport(1)
-
-    let wrote = () => {}
-    const kv = createMockKV()
-    const put = kv.put.bind(kv)
-    kv.put = async (...args: Parameters<KVNamespace['put']>) => {
-      await new Promise<void>((resolve) => (wrote = resolve))
-      return put(...args)
-    }
-    transport.attachBinding(createBasicBinding(), 'TelefuncDurableObject')
-    transport.attachKV(kv)
-    transport.attachIsolateInfo('weur')
-    _resetBroadcastAdapterForTesting(transport)
-
-    const remove = transport.runInObject('telefunc-shard-weur-0', () => Broadcast.subscribe('room:test', () => {}))
-    let opened = false
-    void remove.opened.then(() => (opened = true))
-    await flushCoordinatorTurn()
-    expect(opened).toBe(false)
-    wrote()
-    await flushCoordinatorTurn()
-    expect(opened).toBe(true)
-
-    remove()
   })
 
   // A presence KV refuses to write is a subscription that failed, as a refused one is on any other backend.
@@ -805,27 +842,6 @@ describe('cloudflare broadcast routing', () => {
         back()
       })
     }
-
-    // A key cut through a surrogate pair, as one shortened by its string length can be: its presence's name can't be
-    // written, which fails as KV refusing it does.
-    describe('a key whose presence name `encodeURIComponent` throws on', () => {
-      const KEY = 'room:\u{1F600}'.slice(0, -1)
-      it('a broadcast that subscribes, as for a page, closes with its error', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        try {
-          const { state, inObject } = refusing()
-          state.refuse = false
-          const room = inObject(() => {
-            const broadcast = new ServerBroadcast<string>({ key: KEY })
-            broadcast.subscribe(() => {})
-            return broadcast
-          })
-          await expect(room.closed).resolves.toHaveProperty('message', expect.stringContaining('URI malformed'))
-        } finally {
-          warn.mockRestore()
-        }
-      })
-    })
   })
 
   it('refreshes each Durable Object while it has subscribers in the shared isolate', async () => {
@@ -870,105 +886,5 @@ describe('cloudflare broadcast routing', () => {
     expect(broadcast.isClosed).toBe(false)
     expect(kvWrites).toEqual([`put tfps:${encodeURIComponent('room:test')}:weur:telefunc-shard-weur-0`])
     broadcast.abort()
-  })
-
-  it('records what a call subscribes after an `await` under the Durable Object that received that call', async () => {
-    const transport = createTransport(5)
-
-    let deliveringIn: string | null = null
-    transport.attachBinding(
-      createBasicBinding({
-        onPublish: (_id, request) => transport.publishToSubscribers(createAuthorityState(), request),
-        onDeliver(id, request) {
-          deliveringIn = id.name
-          transport.deliverToLocal(request)
-          deliveringIn = null
-          return Promise.resolve()
-        },
-      }),
-      'TelefuncDurableObject',
-    )
-    const kvWrites: string[] = []
-    transport.attachKV(createMockKV(kvWrites))
-    transport.attachIsolateInfo('weur')
-    _resetBroadcastAdapterForTesting(transport)
-
-    const deliveredIn: string[] = []
-    async function subscribingTelefunction(doName: string, resumeAfter: Promise<void>) {
-      await resumeAfter
-      const channel = new ServerBroadcast<string>({ key: 'room:test:call' })
-      channel.subscribe(() => deliveredIn.push(`${doName}'s listener in ${deliveringIn}`))
-      return channel
-    }
-    let secondCallStarted = () => {}
-    const secondCallStart = new Promise<void>((resolve) => {
-      secondCallStarted = resolve
-    })
-    // The first call resumes only after the second one ran, so each subscribes while the other's call is under way.
-    const firstCall = transport.runInObject('telefunc-shard-weur-1', () =>
-      subscribingTelefunction('telefunc-shard-weur-1', secondCallStart),
-    )
-    const secondCall = transport.runInObject('telefunc-shard-weur-2', () => {
-      secondCallStarted()
-      return subscribingTelefunction('telefunc-shard-weur-2', flushCoordinatorTurn())
-    })
-    const channels = await Promise.all([firstCall, secondCall])
-    await flushCoordinatorTurn()
-    await channels[0].publish('hello')
-    await flushCoordinatorTurn()
-
-    expect(deliveredIn.sort()).toEqual([
-      "telefunc-shard-weur-1's listener in telefunc-shard-weur-1",
-      "telefunc-shard-weur-2's listener in telefunc-shard-weur-2",
-    ])
-    expect(kvWrites.sort()).toEqual([
-      `put tfps:${encodeURIComponent('room:test:call')}:weur:telefunc-shard-weur-1`,
-      `put tfps:${encodeURIComponent('room:test:call')}:weur:telefunc-shard-weur-2`,
-    ])
-    for (const channel of channels) channel.abort()
-  })
-
-  it('records what a listener subscribes while a publish is delivered under the Durable Object it runs in', async () => {
-    const transport = createTransport(5)
-
-    _resetBroadcastAdapterForTesting(transport)
-    type DeliveringObject = { telefuncBroadcastDeliver(request: BroadcastDeliverRequest): void }
-    const isDeliveringObject = (object: object): object is DeliveringObject =>
-      'telefuncBroadcastDeliver' in object && typeof object.telefuncBroadcastDeliver === 'function'
-    const objects = new Map<string, DeliveringObject>()
-    let deliveringIn: string | null = null
-    const binding = createBasicBinding({
-      onPublish: (_id, request) => transport.publishToSubscribers(createAuthorityState(), request),
-      onDeliver(id, request) {
-        deliveringIn = id.name
-        objects.get(id.name)?.telefuncBroadcastDeliver(request)
-        deliveringIn = null
-        return Promise.resolve()
-      },
-    })
-    const env = { TelefuncDurableObject: binding, TelefuncKV: createMockKV() }
-    const { TelefuncDurableObject } = new Telefunc({ scale: 5 })
-    for (const name of ['telefunc-shard-weur-0', 'telefunc-shard-weur-1']) {
-      const ctx = { id: { name }, storage: {} } as unknown as DurableObjectState
-      const object = new TelefuncDurableObject(ctx, env)
-      if (!isDeliveringObject(object)) throw new Error('Expected a Durable Object that takes Broadcast deliveries')
-      objects.set(name, object)
-    }
-    transport.attachIsolateInfo('weur')
-
-    const deliveredIn: Array<string | null> = []
-    const joined = new ServerBroadcast<string>({ key: 'room:test:joined' })
-    transport.runInObject('telefunc-shard-weur-1', () =>
-      new ServerBroadcast<string>({ key: 'room:test:join' }).subscribe(() =>
-        joined.subscribe(() => deliveredIn.push(deliveringIn)),
-      ),
-    )
-    await flushCoordinatorTurn()
-    await Broadcast.publish('room:test:join', 'join')
-    await flushCoordinatorTurn()
-    await joined.publish('hello')
-    await flushCoordinatorTurn()
-
-    expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
   })
 })

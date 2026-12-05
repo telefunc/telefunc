@@ -1,10 +1,10 @@
 export { remoteTelefunctionCall }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
+import { throwAbortError, throwIfAborted } from './remoteTelefunctionCall/errors.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveClientConfig } from './clientConfig.js'
 import { assertUsage } from '../utils/assert.js'
-import { throwIfAborted } from './remoteTelefunctionCall/errors.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { objectAssign } from '../utils/objectAssign.js'
 import { setAbortController } from './abort.js'
@@ -25,7 +25,6 @@ function remoteTelefunctionCall(
   objectAssign(callContext, {
     telefuncFilePath,
     telefunctionName,
-    telefunctionArgs,
   })
 
   const clientConfig = resolveClientConfig()
@@ -72,17 +71,31 @@ function remoteTelefunctionCall(
   const abortController = createAbortController(callClientContext?.signal)
   objectAssign(callContext, { abortController })
 
-  // The arguments are serialized at the call's invocation, where a serialization error throws.
-  const request = serializeTelefunctionArguments(callContext)
-  objectAssign(callContext, request)
-  const telefunctionReturnPromise = request.prepareChannels
-    ? sendOnceChannelsPrepared(request.prepareChannels, callContext)
-    : makeHttpRequest(callContext)
+  let telefunctionReturnPromise: Promise<unknown>
+  if (abortController.signal.aborted) {
+    // Aborted before it's made, the call reads none of its arguments.
+    telefunctionReturnPromise = rejectAborted(telefunctionName, telefuncFilePath)
+  } else {
+    // The arguments are serialized at the call's invocation, where a serialization error throws.
+    const { httpRequestBody, requestCloseHandlers, prepareChannels } = serializeTelefunctionArguments(
+      callContext,
+      telefunctionArgs,
+    )
+    objectAssign(callContext, { httpRequestBody, requestCloseHandlers })
+    telefunctionReturnPromise = prepareChannels
+      ? sendOnceChannelsPrepared(prepareChannels, callContext)
+      : makeHttpRequest(callContext)
+  }
 
   setAbortController(telefunctionReturnPromise, abortController)
   addAsyncGeneratorInterface(telefunctionReturnPromise, abortController)
 
   return telefunctionReturnPromise
+}
+
+/** Fails as `makeHttpRequest()` fails a call whose request its abort cut. */
+async function rejectAborted(telefunctionName: string, telefuncFilePath: string): Promise<never> {
+  throwAbortError(telefunctionName, telefuncFilePath, undefined)
 }
 
 /** A cold call sends what its invocation serialized once its claimed values' channels are prepared. */

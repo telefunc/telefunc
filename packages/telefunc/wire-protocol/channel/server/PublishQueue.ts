@@ -8,9 +8,6 @@ class PublishQueue {
   private readonly bodies: (PublishBody | undefined)[] = []
   private readonly seqs: number[] = []
   private readonly indexes: number[] = []
-  private readonly sentAt: number[] = []
-  private readonly confirmed: number[] = []
-  private readonly alone: boolean[] = []
   private head = 0
 
   get length(): number {
@@ -35,22 +32,6 @@ class PublishQueue {
     return index
   }
 
-  timeAt(i: number): number {
-    const time = this.sentAt[this.head + i]
-    assert(time !== undefined)
-    return time
-  }
-
-  confirmedBefore(i: number): number {
-    const confirmed = this.confirmed[this.head + i]
-    assert(confirmed !== undefined)
-    return confirmed
-  }
-
-  wasAlone(i: number): boolean {
-    return this.alone[this.head + i] === true
-  }
-
   indexAfter(seq: number): number {
     const seqs = this.seqs
     let i = this.head
@@ -59,13 +40,10 @@ class PublishQueue {
     return i - this.head
   }
 
-  push(seq: number, index: number, body: PublishBody, at: number, alone: boolean, confirmedBefore: number): void {
+  push(seq: number, index: number, body: PublishBody): void {
     this.bodies.push(body)
     this.seqs.push(seq)
     this.indexes.push(index)
-    this.sentAt.push(at)
-    this.alone.push(alone)
-    this.confirmed.push(confirmedBefore)
   }
 
   dropOldest(count: number): void {
@@ -76,9 +54,6 @@ class PublishQueue {
       discardPrefix(this.bodies, head)
       discardPrefix(this.seqs, head)
       discardPrefix(this.indexes, head)
-      discardPrefix(this.sentAt, head)
-      discardPrefix(this.alone, head)
-      discardPrefix(this.confirmed, head)
       this.head = 0
       return
     }
@@ -96,9 +71,6 @@ class PublishQueue {
     this.bodies.splice(start, waiting - 1)
     this.seqs.splice(start, waiting - 1)
     this.indexes.splice(start, waiting - 1)
-    this.sentAt.splice(start, waiting - 1)
-    this.alone.splice(start, waiting - 1)
-    this.confirmed.splice(start, waiting - 1)
     return dropped
   }
 
@@ -109,9 +81,6 @@ class PublishQueue {
     else {
       this.seqs.pop()
       this.indexes.pop()
-      this.sentAt.pop()
-      this.alone.pop()
-      this.confirmed.pop()
     }
     return body
   }
@@ -120,9 +89,6 @@ class PublishQueue {
     this.bodies.length = 0
     this.seqs.length = 0
     this.indexes.length = 0
-    this.sentAt.length = 0
-    this.alone.length = 0
-    this.confirmed.length = 0
     this.head = 0
   }
 }

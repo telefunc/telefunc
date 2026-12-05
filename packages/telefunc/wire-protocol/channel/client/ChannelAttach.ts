@@ -4,22 +4,18 @@ import type { AttachState, Want } from '../../wire/payloads.js'
 import type { Outcome } from '../channel.js'
 import type { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import type { SendCredit } from '../../flowControl/SendCredit.js'
-import type { Uplink } from '../../flowControl/client/Uplink.js'
 
 type ChannelAttachOptions = {
-  channel: { readonly isClosed: boolean }
   sendCredit: SendCredit
   receiveCredit: ReceiveCredit
 }
 
 /** What a page channel declares each time it attaches, as its connection drives it across wires: its credits and a
- *  broadcast's want, which its RECONCILE entry carries, the replay buffers' caps, and a wire turning to batch POSTs or
- *  joining an upgrade. */
+ *  broadcast's want, which its RECONCILE entry carries, and the credit windows' cap. */
 class ChannelAttach {
-  private readonly channel: { readonly isClosed: boolean }
   readonly sendCredit: SendCredit
   readonly receiveCredit: ReceiveCredit
-  /** A broadcast's want, which its entry declares beside its probe; replaced, never changed, so an entry keeps the want
+  /** A broadcast's want, which its entry declares; replaced, never changed, so an entry keeps the want
    *  it was built with. */
   private want: Readonly<Want> | null = null
   /** The newest version of the want the server confirmed is in effect. */
@@ -27,21 +23,14 @@ class ChannelAttach {
   /** The listeners waiting for a version the server hasn't confirmed yet, each with that version. */
   private readonly confirming = new Map<Outcome, number>()
 
-  constructor({ channel, sendCredit, receiveCredit }: ChannelAttachOptions) {
-    this.channel = channel
+  constructor({ sendCredit, receiveCredit }: ChannelAttachOptions) {
     this.sendCredit = sendCredit
     this.receiveCredit = receiveCredit
   }
 
-  /** The channel's entry in the RECONCILE sent each time it attaches to `uplink`'s wire: a probe of a path it hasn't
-   *  measured, and a broadcast's want. A page of broadcasts alone measures its round trip so: how long a frame may wait
-   *  before the page counts as behind (`behindAfter`) needs it. */
-  state(uplink: Uplink): AttachState {
-    const probe = this.receiveCredit.probeAttach(uplink.roundTrips)
-    return {
-      ...(this.want !== null && { want: this.want }),
-      ...(probe !== undefined && { probe }),
-    }
+  /** The channel's entry in the RECONCILE sent each time it attaches: a broadcast's want. */
+  state(): AttachState {
+    return this.want === null ? {} : { want: this.want }
   }
 
   /** A broadcast declares its want on every (re)attach: a WANT written to a dead wire isn't replayed. */
@@ -93,17 +82,5 @@ class ChannelAttach {
   capWindows(window: number): void {
     this.receiveCredit.capWindow(window)
     this.sendCredit.capWindow(window)
-  }
-
-  /** The wire's streaming upload failed after the channel opened, so its frames now go in batch POSTs. */
-  onBatched(): void {
-    if (!this.channel.isClosed) this.receiveCredit.useBatchTransportInitial()
-  }
-
-  /** The upgrade joined: the channel is on the WebSocket and has already received the frames the join held. */
-  onUpgradeJoined(): void {
-    if (this.channel.isClosed) return
-    this.receiveCredit.undoBatchTransportInitial()
-    this.receiveCredit.restartRound()
   }
 }

@@ -1,7 +1,9 @@
 export { responseTypes }
 export { ClientChannel } from '../../channel/client/ClientChannel.js'
 export { ChannelStreamSource } from '../ChannelStreamSource.js'
-export { pumpProducerToChannel } from './request/pumpToChannel.js'
+export { pumpClientProducerToChannel } from './request/pumpToChannel.js'
+export { channelLifetime } from './request/channelLifetime.js'
+export { throwStreamError } from '../streamError.js'
 
 import type { FeatureResponseTypes } from './response/registry.js'
 import { channelReviver } from './response/channel.js'

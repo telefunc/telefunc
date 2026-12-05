@@ -1,19 +1,23 @@
-export { testWire, testWireSlowPing, testWireShortReconnect, testUploadSessionEnd, testUploadAfterNetworkLoss }
+export {
+  testWire,
+  testWireSlowPing,
+  testWireShortReconnect,
+  testUploadSessionEnd,
+  testUploadAfterNetworkLoss,
+  SLOW_PING,
+}
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { startFaultyLink } from '../../faulty-link'
 import type { Response, WebSocket } from 'playwright-chromium'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
+import { navigate, getResult, countConnections, defined, withRoute, goAwayForGood } from '../../e2e-utils'
 import {
-  navigate,
-  getResult,
-  getCleanupState,
+  serverState,
   runServerAction,
   cutWire,
-  canCutWire,
-  countConnections,
   dropNextWebSocket,
   forceServerGc,
   holdNextSsePost,
@@ -22,42 +26,32 @@ import {
   heldSsePosts,
   refuseNextSsePost,
   releaseHeldSsePosts,
-  sleep,
-  defined,
-  withRoute,
-} from '../../e2e-utils'
+} from '../../control'
 import { cardOf } from './upload-refusal-e2e-test'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
+import { testPostCount } from './post-count-e2e-test'
 import { newCDPSession, sendRefusedWarning, sessionEndedByUnreadable, withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../channelTransports'
-
-type Tally = { text: number; binary: number; inOrder: boolean }
-type WireState = {
-  resume: { channelId: string; received: Tally } | null
-  end: { channelId: string; received: string[]; close: string | null } | null
-  large: number | null
-  many: { closed: number; next: string } | null
-  held: { run: string; first: number; closed: number } | null
-  release: { channelId: string; close: string } | null
-  upload: { channelId: string; sent: number } | null
-}
+import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
+import type { WireState } from './Wire'
+import type { TallyState } from './wire-messages'
 
 // The end card's channel sends these before the server ends it.
 const sentBefore = ['m0', 'm1', 'm2']
 
 // Preview only: dev serves `/_telefunc` from Vite's middleware, where the server can't drop the page's connections.
-function testWire(isDev: boolean) {
-  if (isDev) return
+function testWire(lane: LaneView) {
+  if (lane.isDev) return
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: 256 messages of 16 KiB each way, text and binary, each send awaited, all arrive once and in order though the server drops the connection halfway through each direction', async () => {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#wire-resume')
-      const all: Tally = { text: 256, binary: 256, inOrder: true }
+      const all: TallyState = { text: 256, binary: 256, inOrder: true }
       await autoRetry(async () => {
         const { resume } = await getResult<WireState>('#wire-state')
         expect(resume?.received).deep.equal(all)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(JSON.parse(ss[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
         const cuts: number[] = JSON.parse(ss[`wireResume_${resume!.channelId}_cut`]!)
         expect(cuts.length).toBe(2)
@@ -65,24 +59,24 @@ function testWire(isDev: boolean) {
       })
     })
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: a burst of 200 MiB the server sends without awaiting all arrives in order though the connection drops early in it', async () => {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#channel-test-binary-burst-unawaited-200')
       await autoRetry(async () => {
-        expect(await page.evaluate(() => (window as any).__burstReceived)).greaterThanOrEqual(1)
+        expect(await page.evaluate(() => window.burstReceived)).greaterThanOrEqual(1)
       })
       await cutWire()
       await autoRetry(
         async () => {
-          const { binaryBurst } = await getResult<{ binaryBurst: unknown }>('#channel-state')
+          const { binaryBurst } = await getResult<ChannelState>('#channel-state')
           expect(binaryBurst).deep.include({ received: 200, inOrder: true, closeErr: null })
         },
         { timeout: 60_000 },
       )
     })
 
-  for (const kind of canCutWire() ? (['text', 'binary'] as const) : []) {
+  for (const kind of lane.canCutWire ? (['text', 'binary'] as const) : []) {
     test(`channel: all that maxMemory lets through of a ${kind} burst nobody awaits, 5 messages of up to 64 MiB, arrives once the page is back from being offline`, async () => {
       const channelId = await burstWhileOffline(`${kind}-5`)
       await autoRetry(
@@ -91,7 +85,7 @@ function testWire(isDev: boolean) {
         },
         { timeout: 60_000 },
       )
-      expect((await getCleanupState())[`wireBurst_${channelId}`]).toBe(undefined)
+      expect((await serverState())[`wireBurst_${channelId}`]).toBe(undefined)
     })
 
     // 2 MiB and five of 64 MiB: the 6th is past the 320 MiB one channel holds till the page confirms the first.
@@ -103,7 +97,7 @@ function testWire(isDev: boolean) {
         },
         { timeout: 60_000 },
       )
-      expect((await getCleanupState())[`wireBurst_${channelId}`]).toBe(undefined)
+      expect((await serverState())[`wireBurst_${channelId}`]).toBe(undefined)
       const { held, heldWithWaiting, maxMemory } = await memoryPeakOf(channelId)
       // Five held, the 6th waiting with them.
       expect(held).greaterThanOrEqual((2 + 4 * 64) * 1024 * 1024 - 5 * 1024)
@@ -117,7 +111,7 @@ function testWire(isDev: boolean) {
     { by: 'server', dropped: 'before' },
     { by: 'page', dropped: 'after' },
   ] as const
-  for (const { by, dropped } of canCutWire() ? ends : []) {
+  for (const { by, dropped } of lane.canCutWire ? ends : []) {
     const when = dropped === 'after' ? 'on the connection, which then drops,' : 'once the connection dropped,'
     const end = async (channelId: string, action: 'close' | 'abort') => {
       await page.context().setOffline(true)
@@ -135,7 +129,7 @@ function testWire(isDev: boolean) {
       await autoRetry(async () => {
         const state = await getResult<WireState>('#wire-state')
         expect(state.end?.received).deep.equal(received('onClose:none'))
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe('none')
         expect(by === 'server' ? ss[`wireEnd_${channelId}_close`] : state.end?.close).toBe('clean')
       })
@@ -148,13 +142,13 @@ function testWire(isDev: boolean) {
       await autoRetry(async () => {
         const state = await getResult<WireState>('#wire-state')
         expect(state.end!.received).deep.equal(received(`onClose:${ended}`))
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe(ended)
       })
     })
   }
 
-  if (canCutWire())
+  if (lane.canCutWire)
     test('channel: a channel the page closes while offline, its close() timing out, ends gracefully on the server once the page is back', async () => {
       const channelId = await openEnd()
       await page.context().setOffline(true)
@@ -166,7 +160,7 @@ function testWire(isDev: boolean) {
       await cutWire()
       await page.context().setOffline(false)
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireEnd_${channelId}_onClose`]).toBe('none')
       })
     })
@@ -175,12 +169,12 @@ function testWire(isDev: boolean) {
     const channelId = await openEnd()
     await page.click('#wire-end-abort-call')
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`wireEnd_${channelId}_onClose`]).toBe('abort:undefined')
     })
   })
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws') {
+  if (lane.channel === 'ws') {
     // MAX_CHANNELS_PER_CONNECTION
     const maxChannels = 4_096
     const connect = async () => {
@@ -228,14 +222,14 @@ function testWire(isDev: boolean) {
     }
 
     test('channel: a channel a call returns while the WebSocket is dead without a word opens on both ends once the page notices', async () => {
-      const proxy = await startBlackHoleProxy(getServerUrl())
+      const proxy = await startFaultyLink(getServerUrl())
       try {
         await navigate(`${proxy.url}/channel`)
         await page.click('#wire-end-open')
         let firstId = ''
         await autoRetry(async () => {
           const { end } = await getResult<WireState>('#wire-state')
-          expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+          expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
           firstId = end!.channelId
         })
         expect(proxy.blackHoleWebSockets()).toBe(1)
@@ -243,7 +237,7 @@ function testWire(isDev: boolean) {
         await autoRetry(async () => {
           const { end } = await getResult<WireState>('#wire-state')
           expect(end!.channelId).not.toBe(firstId)
-          const ss = await getCleanupState()
+          const ss = await serverState()
           expect(ss[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
           expect(ss[`wireEnd_${end!.channelId}_onClose`]).toBe(undefined)
           expect(end!.received).deep.equal([])
@@ -301,9 +295,10 @@ function testWire(isDev: boolean) {
         new DataView(f.buffer).setUint32(3, seq, true)
         return f
       }
-      const LENGTH = 0x0d
-      const text = frame(0x10, 1, 10)
-      const window = frame(0x34, 0, 15)
+      const LENGTH = TAG.LENGTH
+      const text = frame(TAG.TEXT, 1, 10)
+      // A WANT's tag fixes its 12 bytes.
+      const fixed = frame(TAG.WANT, 0, 12)
       const message = (...frames: Uint8Array[]) => {
         const m = new Uint8Array(frames.reduce((n, f) => n + f.byteLength, 0))
         let at = 0
@@ -317,7 +312,7 @@ function testWire(isDev: boolean) {
         'last in its message': message(frame(LENGTH, 10)),
         'past its message': message(frame(LENGTH, 1000), text, text),
         'shorter than a header': message(frame(LENGTH, 3), text, text),
-        'ahead of a frame of fixed size': message(frame(LENGTH, 15), window, text),
+        'ahead of a frame of fixed size': message(frame(LENGTH, 12), fixed, text),
         'ahead of a LENGTH': message(frame(LENGTH, 17), frame(LENGTH, 10), text, text),
       }
       const healthy = await connect()
@@ -345,14 +340,14 @@ function testWire(isDev: boolean) {
       await page.click('#wire-end-open')
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
-        expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+        expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
         expect(end!.received).deep.equal([])
       })
     })
 
-    if (canCutWire())
+    if (lane.canCutWire)
       test('channel: a channel whose reconnect the network takes and never answers gets what the server sends on another WebSocket', async () => {
-        const proxy = await startBlackHoleProxy(getServerUrl())
+        const proxy = await startFaultyLink(getServerUrl())
         try {
           await navigate(`${proxy.url}/channel`)
           await page.click('#wire-end-open')
@@ -360,7 +355,7 @@ function testWire(isDev: boolean) {
           await autoRetry(async () => {
             const { end } = await getResult<WireState>('#wire-state')
             if (!end) throw new Error('no end card yet')
-            expect((await getCleanupState())[`wireEnd_${end.channelId}_onOpen`]).toBe('true')
+            expect((await serverState())[`wireEnd_${end.channelId}_onOpen`]).toBe('true')
             channelId = end.channelId
           })
           // Chrome holds a WebSocket whose upgrade gets no answer for 240 s before it gives up.
@@ -379,7 +374,7 @@ function testWire(isDev: boolean) {
       })
   }
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse,ws') {
+  if (lane.channel === 'upgrade') {
     test('channel: a 1 MB message the server sends at 1 Mbit/s as the page upgrades from SSE to WebSocket arrives, and the page moves to the WebSocket without opening another SSE stream', async () => {
       await navigate(`${getServerUrl()}/channel`)
       let sseStreams = 0
@@ -428,9 +423,9 @@ function testWire(isDev: boolean) {
       // Well within reconnectTimeout (60 s), which the server waits for a page that is away.
       await autoRetry(
         async () => {
-          await forceServerGc()
+          await forceServerGc(lane)
           await runServerAction(`wireRelease_${channelId}`)
-          expect((await getCleanupState())[`wireRelease_${channelId}`]).toBe('released')
+          expect((await serverState())[`wireRelease_${channelId}`]).toBe('released')
         },
         { timeout: 10_000 },
       )
@@ -447,7 +442,7 @@ function testWire(isDev: boolean) {
     })
     // At most the one it opened for them: a page that upgrades opens its WebSocket beside its first SSE stream.
     const opened = connections.stop()
-    if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).length === 1) {
+    if (lane.channel !== 'upgrade') {
       expect(opened).lessThanOrEqual(1)
     }
   })
@@ -459,7 +454,7 @@ function testWire(isDev: boolean) {
       async () => {
         const { held } = await getResult<WireState>('#wire-state')
         expect(held && { first: held.first, closed: held.closed }).deep.equal({ first: 1_100, closed: 1_100 })
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`wireHeld_${held!.run}`]).toBe('1100')
         expect(ss[`wireHeldKept_${held!.run}`]).toBe('100')
       },
@@ -467,32 +462,33 @@ function testWire(isDev: boolean) {
     )
   })
 
-  if (canCutWire() && ['sse', 'ws'].includes(parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join()))
-    testWireFrozenPage()
+  if (lane.canCutWire && lane.channel !== 'upgrade') testWireFrozenPage()
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse') {
-    testWireProxyAnswers()
-    test("channel: a message sent with an SSE wire's first batch, which the server held until the connection dropped, arrives once and before the next", async () => {
-      await navigate(`${getServerUrl()}/channel`)
-      await holdNextSseWire()
-      await page.click('#wire-upload-open')
-      await autoRetry(async () => {
-        expect(await heldSsePosts()).toBe(1)
-      })
-      await cutWire()
-      await page.click('#wire-upload-send')
-      await autoRetry(async () => {
-        const { upload } = await getResult<WireState>('#wire-state')
-        expect(upload!.sent).toBe(2)
-        const ss = await getCleanupState()
-        expect(JSON.parse(ss[`wireUpload_${upload!.channelId}`] ?? 'null')).deep.equal({
-          text: 2,
-          binary: 0,
-          inOrder: true,
+  if (lane.channel === 'sse') {
+    testWireProxyAnswers(lane)
+    testPostCount(lane)
+    if (lane.canCutWire)
+      test("channel: a message sent with an SSE wire's first batch, which the server held until the connection dropped, arrives once and before the next", async () => {
+        await navigate(`${getServerUrl()}/channel`)
+        await holdNextSseWire()
+        await page.click('#wire-upload-open')
+        await autoRetry(async () => {
+          expect(await heldSsePosts()).toBe(1)
         })
+        await cutWire()
+        await page.click('#wire-upload-send')
+        await autoRetry(async () => {
+          const { upload } = await getResult<WireState>('#wire-state')
+          expect(upload!.sent).toBe(2)
+          const ss = await serverState()
+          expect(JSON.parse(ss[`wireUpload_${upload!.channelId}`] ?? 'null')).deep.equal({
+            text: 2,
+            binary: 0,
+            inOrder: true,
+          })
+        })
+        await releaseHeldSsePosts()
       })
-      await releaseHeldSsePosts()
-    })
 
     for (const post of ['refuses', 'reads late'] as const) {
       test(`channel: messages the page sends in an SSE POST the server ${post} arrive once and in order`, async () => {
@@ -500,13 +496,12 @@ function testWire(isDev: boolean) {
         await page.click('#channel-test-upstream-open')
         let channelId = ''
         await autoRetry(async () => {
-          channelId = (await getResult<{ upstreamReconnectChannelId: string | null }>('#channel-state'))
-            .upstreamReconnectChannelId!
+          channelId = (await getResult<ChannelState>('#channel-state')).upstreamReconnectChannelId!
           expect(channelId).not.toBe(null)
         })
         await page.click('#channel-test-upstream-send')
         await autoRetry(async () => {
-          expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('1')
+          expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('1')
         })
         if (post === 'refuses') await refuseNextSsePost()
         else await holdNextSsePost()
@@ -515,7 +510,7 @@ function testWire(isDev: boolean) {
           // The page gives a POST up 30 s after it went out, if no ping round trip failed first.
           await autoRetry(
             async () => {
-              expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('4')
+              expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('4')
             },
             { timeout: 40_000 },
           )
@@ -523,7 +518,7 @@ function testWire(isDev: boolean) {
         }
         await page.click('#channel-test-upstream-send')
         await autoRetry(async () => {
-          const ss = await getCleanupState()
+          const ss = await serverState()
           expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
           expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
           expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -531,76 +526,82 @@ function testWire(isDev: boolean) {
       })
     }
 
-    test("channel: messages the page sends while the server holds its SSE open past the page's 10 s deadline arrive once and in order on the wire the page opens next", async () => {
-      await navigate(`${getServerUrl()}/channel`)
-      await page.click('#channel-test-upstream-open')
-      let channelId = ''
-      await autoRetry(async () => {
-        channelId = (await getResult<{ upstreamReconnectChannelId: string | null }>('#channel-state'))
-          .upstreamReconnectChannelId!
-        expect(channelId).not.toBe(null)
+    if (lane.canCutWire)
+      test("channel: messages the page sends while the server holds its SSE open past the page's 10 s deadline arrive once and in order on the wire the page opens next", async () => {
+        await navigate(`${getServerUrl()}/channel`)
+        await page.click('#channel-test-upstream-open')
+        let channelId = ''
+        await autoRetry(async () => {
+          channelId = (await getResult<ChannelState>('#channel-state')).upstreamReconnectChannelId!
+          expect(channelId).not.toBe(null)
+        })
+        await page.click('#channel-test-upstream-send')
+        await autoRetry(async () => {
+          expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('1')
+        })
+        await holdNextSseOpen()
+        await cutWire()
+        await autoRetry(async () => {
+          expect(await heldSsePosts()).toBe(1)
+        })
+        for (let i = 0; i < 3; i++) await page.click('#channel-test-upstream-send')
+        await autoRetry(
+          async () => {
+            expect((await serverState())[`upstream_${channelId}_receivedCount`]).toBe('4')
+          },
+          { timeout: 40_000 },
+        )
+        // The held open is answered now, after the page moved on: it changes nothing.
+        expect(await releaseHeldSsePosts()).toBe(1)
+        await page.click('#channel-test-upstream-send')
+        await autoRetry(async () => {
+          const ss = await serverState()
+          expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
+          expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
+          expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
+        })
       })
-      await page.click('#channel-test-upstream-send')
-      await autoRetry(async () => {
-        expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('1')
-      })
-      await holdNextSseOpen()
-      await cutWire()
-      await autoRetry(async () => {
-        expect(await heldSsePosts()).toBe(1)
-      })
-      for (let i = 0; i < 3; i++) await page.click('#channel-test-upstream-send')
-      await autoRetry(
-        async () => {
-          expect((await getCleanupState())[`upstream_${channelId}_receivedCount`]).toBe('4')
-        },
-        { timeout: 40_000 },
-      )
-      // The held open is answered now, after the page moved on: it changes nothing.
-      expect(await releaseHeldSsePosts()).toBe(1)
-      await page.click('#channel-test-upstream-send')
-      await autoRetry(async () => {
-        const ss = await getCleanupState()
-        expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
-        expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
-        expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
-      })
-    })
   }
 }
 
 // What a proxy in front of the server answers the page's SSE requests with.
-function testWireProxyAnswers() {
+function testWireProxyAnswers(lane: LaneView) {
   const telefuncRequests = '**/_telefunc**'
 
-  test('channel: an SSE reopen a proxy answers with 503 and Retry-After: 2 goes again no sooner than 2 s later, and the channel delivers', async () => {
-    const channelId = await openEnd()
-    let refusedAt = 0
-    const opensAfter: number[] = []
-    await withRoute(
-      telefuncRequests,
-      async (route) => {
-        if (route.request().headers().accept !== 'text/event-stream') return route.fallback()
-        if (!refusedAt) {
-          refusedAt = Date.now()
-          return route.fulfill({ status: 503, headers: { 'Retry-After': '2' }, contentType: 'text/html', body: 'Busy' })
-        }
-        opensAfter.push(Date.now() - refusedAt)
-        return route.fallback()
-      },
-      async () => {
-        await cutWire()
-        await autoRetry(() => expect(opensAfter.length).not.toBe(0), { timeout: 20_000 })
-        expect(opensAfter[0]! >= 2_000).toBe(true)
-        await runServerAction(`wireEnd_${channelId}_close`)
-        await autoRetry(async () => {
-          const { end } = await getResult<WireState>('#wire-state')
-          expect(end!.received).deep.equal([...sentBefore, 'onClose:none'])
-        })
-        expectLog('the server responded with a status of 503', { filter: (log) => log.logSource === 'Browser Error' })
-      },
-    )
-  })
+  if (lane.canCutWire)
+    test('channel: an SSE reopen a proxy answers with 503 and Retry-After: 2 goes again no sooner than 2 s later, and the channel delivers', async () => {
+      const channelId = await openEnd()
+      let refusedAt = 0
+      const opensAfter: number[] = []
+      await withRoute(
+        telefuncRequests,
+        async (route) => {
+          if (route.request().headers().accept !== 'text/event-stream') return route.fallback()
+          if (!refusedAt) {
+            refusedAt = Date.now()
+            return route.fulfill({
+              status: 503,
+              headers: { 'Retry-After': '2' },
+              contentType: 'text/html',
+              body: 'Busy',
+            })
+          }
+          opensAfter.push(Date.now() - refusedAt)
+          return route.fallback()
+        },
+        async () => {
+          await cutWire()
+          await autoRetry(() => expect(opensAfter.length).not.toBe(0), { timeout: 20_000 })
+          expect(opensAfter[0]! >= 2_000).toBe(true)
+          await runServerAction(`wireEnd_${channelId}_close`)
+          await autoRetry(async () => {
+            const { end } = await getResult<WireState>('#wire-state')
+            expect(end!.received).deep.equal([...sentBefore, 'onClose:none'])
+          })
+          expectLog('the server responded with a status of 503', { filter: (log) => log.logSource === 'Browser Error' })
+        },
+      )
+    })
 
   test('channel: behind a proxy that answers SSE POSTs over 64 KiB with 413, 256 messages of 16 KiB each way all arrive once and in order', async () => {
     let refused = 0
@@ -616,12 +617,12 @@ function testWireProxyAnswers() {
       async () => {
         await navigate(`${getServerUrl()}/channel`)
         await page.click('#wire-resume')
-        const all: Tally = { text: 256, binary: 256, inOrder: true }
+        const all: TallyState = { text: 256, binary: 256, inOrder: true }
         await autoRetry(
           async () => {
             const { resume } = await getResult<WireState>('#wire-state')
             expect(resume?.received).deep.equal(all)
-            expect(JSON.parse((await getCleanupState())[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
+            expect(JSON.parse((await serverState())[`wireResume_${resume!.channelId}`]!)).deep.equal(all)
           },
           { timeout: 30_000 },
         )
@@ -640,9 +641,7 @@ function testWireFrozenPage() {
     await page.click('#wire-upload-open')
     const tallyOf = async () => {
       const { upload } = await getResult<WireState>('#wire-state')
-      return JSON.parse(
-        (await getCleanupState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null',
-      )
+      return JSON.parse((await serverState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null')
     }
     await autoRetry(async () => expect(await tallyOf()).deep.equal({ text: 1, binary: 0, inOrder: true }))
     const cdp = await newCDPSession()
@@ -670,22 +669,25 @@ async function openEnd(): Promise<string> {
     const { end } = await getResult<WireState>('#wire-state')
     expect(end).not.toBe(null)
     channelId = end!.channelId
-    expect((await getCleanupState())[`wireEnd_${channelId}_onOpen`]).toBe('true')
+    expect((await serverState())[`wireEnd_${channelId}_onOpen`]).toBe('true')
   })
   return channelId
 }
 
+/** The `config.channel.pingInterval` of the lane that runs `testWireSlowPing()`. */
+const SLOW_PING = 7_000
+
 // A server pinging every 7 s outlives, by its 14 s ping deadline, a WebSocket the page gives up at its 10 s RECONCILE deadline.
 function testWireSlowPing() {
   test("channel: a channel keeps delivering after two drops in a row, the first reconnect's answer lost, once the server closes that dead WebSocket", async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     try {
       await navigate(`${proxy.url}/channel`)
       await page.click('#wire-end-open')
       let channelId = ''
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
-        expect((await getCleanupState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
+        expect((await serverState())[`wireEnd_${end!.channelId}_onOpen`]).toBe('true')
         channelId = end!.channelId
       })
       // The reconnect's RECONCILED never reaches the page, which gives that WebSocket up and reconnects again.
@@ -698,7 +700,7 @@ function testWireSlowPing() {
       await autoRetry(async () => {
         const { end } = await getResult<WireState>('#wire-state')
         expect(end!.received).deep.equal([...sentBefore, 'onClose:none'])
-        expect((await getCleanupState())[`wireEnd_${channelId}_close`]).toBe('clean')
+        expect((await serverState())[`wireEnd_${channelId}_close`]).toBe('clean')
       })
     } finally {
       await proxy.close()
@@ -706,39 +708,11 @@ function testWireSlowPing() {
   })
 }
 
-// Run by the lane whose server waits 2 s for a page that is away.
+// Run by the lane whose server waits `SHORT_RECONNECT` for a page that is away.
 function testWireShortReconnect() {
-  const startHeldDownload = async (button: string, ready: (id: string, state: Record<string, string>) => void) => {
-    await navigate(`${getServerUrl()}/file-download`)
-    await page.click(button)
-    let id = ''
-    await autoRetry(
-      async () => {
-        ;({ id } = await getResult<{ id: string }>('#download-result'))
-        ready(id, await getCleanupState())
-      },
-      { timeout: 30_000 },
-    )
-    return id
-  }
-  const goAway = async () => {
-    await page.context().setOffline(true)
-    await cutWire()
-  }
-  const expectServerRuns = async () => {
-    const state = await getCleanupState()
-    expect(Object.keys(state).filter((key) => key.startsWith('unhandledRejection:'))).deep.equal([])
-    await page.context().setOffline(false)
-    await navigate(`${getServerUrl()}/file-download`)
-    await page.click('#test-file-eager')
-    await autoRetry(async () => {
-      expect((await getResult<{ name: string }>('#download-result')).name).toBe('eager.txt')
-    })
-  }
-
   test('channel: a channel the page closes as its connection goes for good ends on the page with ChannelCloseUnknownError', async () => {
     await openEnd()
-    await goAway()
+    await goAwayForGood()
     await page.click('#wire-end-close')
     await autoRetry(
       async () => {
@@ -749,35 +723,6 @@ function testWireShortReconnect() {
       { timeout: 60_000 },
     )
     await page.context().setOffline(false)
-  })
-
-  test('file download: a page that goes away for good while the server waits to send it more ends the download, and the server keeps running', async () => {
-    let sent: string | undefined
-    const id = await startHeldDownload('#test-nobody-reads', (id, state) => {
-      const before = sent
-      sent = state[`downloadNobodyReads_${id}_sent`]
-      expect(sent).not.toBe(undefined)
-      expect(sent).toBe(before)
-    })
-    await goAway()
-    await autoRetry(async () => {
-      expect((await getCleanupState())[`downloadNobodyReads_${id}_cancelled`]).toBe('true')
-    })
-    // A rejection nothing handles comes just after.
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-    await expectServerRuns()
-  })
-
-  test('file download: a source that fails while its page is away, which then goes for good, leaves the server running', async () => {
-    const id = await startHeldDownload('#test-fails-when-told', (id, state) => {
-      expect(state[`downloadFailsWhenTold_${id}_reading`]).toBe('true')
-    })
-    await goAway()
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    await runServerAction(`downloadFailsWhenTold_${id}`)
-    // Past the 2 s the server waits for the page.
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
-    await expectServerRuns()
   })
 }
 
@@ -923,14 +868,14 @@ function testUploadAfterNetworkLoss() {
     const browser = page.context().browser()
     if (browser === null) throw new Error('no browser')
     const context = await browser.newContext({ ignoreHTTPSErrors: true })
-    // The network goes as the page's first upload goes out, and comes back half a second later, as a phone leaving
-    // Wi-Fi: the upload fails to fetch, and so does what the page sends meanwhile, which loses it the wire.
+    // The network goes as the page's first upload goes out, and comes back a second later, as a phone leaving Wi-Fi:
+    // the upload fails to fetch, and so does the page's first PING, half a ping interval later, which loses it the wire.
     let networkLost = false
     await context.exposeBinding('beforeUpload', async () => {
       if (networkLost) return
       networkLost = true
       await context.setOffline(true)
-      setTimeout(() => void context.setOffline(false), 500)
+      setTimeout(() => void context.setOffline(false), 1_000)
     })
     try {
       const own = await context.newPage()

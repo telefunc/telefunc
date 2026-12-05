@@ -5,42 +5,49 @@ import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, SequencedEncoder } from '../../wire/frame.js'
 import { PublishBody } from './channelMemory.js'
 import type { ServerReplay } from './ServerReplay.js'
-import type { SendWait } from '../../flowControl/SendWaits.js'
 import type { Urgency } from '../../flowControl/credit.js'
-import type { WireQueue } from '../../flowControl/server/waitingPublishes.js'
+import type { WireQueue } from '../../flowControl/WireMux.js'
+import type { Ingress } from '../../flowControl/PathEstimate.js'
 
 interface PeerSender extends WireQueue {
-  /** How long a lossy page on the wire may leave a publish unconfirmed before it counts as behind, where a confirmation
-   *  takes at least `roundTrip` ms: `Infinity` before one was measured. */
-  behindAfter(roundTrip: number): number
   send(frame: Uint8Array): void
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
-  /** Sends `frame` in the next message the wire sends, where it can carry one (see `PieceSender.carry`). */
+  /** Sends `frame` in the next message the wire sends, where it can carry one (see `SocketSender.carry`). */
   carry(frame: Uint8Array): void
   /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
   bufferedAmount(): number | undefined
-  /** The wait the wire reports for the frames that go at once (see `SocketWait`). */
-  sendWait(): SendWait
-  /** The bytes the wire delivered in the `ms` before the frame it's handling arrived. */
-  deliveredBefore(ms: number): number
+  /** What the page owes the sender: its channels' grants ride its RECEIPTs. */
+  readonly ingress: Ingress
+  /** Whether channel `ix`'s next lossy value goes on the wire now (see `LossyStream`). */
+  lossyTakes(ix: number, bytes: number): boolean
+  /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path (see `LossyStream`). */
+  lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean
+  /** Calls `wake` once the path took more. */
+  wakeOnRoom(wake: () => void): void
+  /** Channel `ix`'s credit ran out on `axes`: its next RECEIPT_REQ says so. */
+  demand(ix: number, axes: number): void
 }
 
 type IndexedPeerOptions = {
   sender: PeerSender
   index: number
   replay: ServerReplay
+  /** The request that opened the wire. */
+  request?: Request
 }
 
 /** Encodes a channel's frames with its index; a sequenced one joins the replay buffer as it goes to the wire. */
 class IndexedPeer {
   readonly sender: PeerSender
   readonly index: number
+  readonly request: Request | undefined
   private replay: ServerReplay
 
-  constructor({ sender, index, replay }: IndexedPeerOptions) {
+  constructor({ sender, index, replay, request }: IndexedPeerOptions) {
     this.sender = sender
     this.index = index
     this.replay = replay
+    this.request = request
   }
 
   /** Encodes `data` by `encodeFrame` at the next seq; `onQueued` gets its seq before the wire has it. Returns the bytes
@@ -91,21 +98,21 @@ class IndexedPeer {
     this.commit(seq, encode.closeDone(this.index, lastSeq, seq))
   }
 
-  /** `lastSeq`: the last seq the server has of what the page sent on the channel. */
-  sendByteLimit(limit: number, lastSeq: number, urgency: Urgency): void {
-    this.sendLimit(encode.window(this.index, limit, lastSeq), urgency)
+  /** The channel owes the page its grant, which `limits` reads as the wire's RECEIPT goes; `lastSeq` is the last seq
+   *  the server has of what the page sent on it. */
+  grant(limits: () => { byteLimit: number; msgLimit: number; lastSeq: number }, urgency: Urgency): void {
+    const ix = this.index
+    this.sender.ingress.grant(ix, () => ({ ix, ...limits() }), urgency)
   }
 
-  sendMessageLimit(limit: number, urgency: Urgency): void {
-    this.sendLimit(encode.msgWindow(this.index, limit), urgency)
+  /** The channel's credit ran out on `axes`: the wire's next RECEIPT_REQ says so. */
+  demand(axes: number): void {
+    this.sender.demand(this.index, axes)
   }
 
-  sendBdpPing(probe: number): void {
-    this.sender.send(encode.bdpPing(this.index, probe))
-  }
-
-  sendBdpPingAck(probe: number, backlog: number, pathRtt: number): void {
-    this.sender.send(encode.bdpPingAck(this.index, probe, backlog, pathRtt))
+  /** The channel left the wire: it owes no grant on it. */
+  forget(): void {
+    this.sender.ingress.forget(this.index)
   }
 
   sendWanted(version: number): void {
@@ -154,11 +161,6 @@ class IndexedPeer {
     const dropped = this.replay.dropNewestPublishes(count)
     if (dropped.units > 0) this.sender.dropWaitingPublishes(this.index, waiting - dropped.units)
     return dropped
-  }
-
-  private sendLimit(frame: Uint8Array, urgency: Urgency): void {
-    if (urgency === 'acknowledgement') this.sender.carry(frame)
-    else this.sender.send(frame)
   }
 
   private sendBehindHead(seq: number, body: PublishBody): void {

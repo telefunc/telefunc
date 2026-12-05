@@ -1,10 +1,17 @@
 export { readAnswer, asksLater, endOfWire, telefuncEndOf }
 export type { HttpAnswer }
 
-import { assert } from '../../../utils/assert.js'
-import { REFUSAL_MEDIA_TYPE, wireEnd } from '../../refusal.js'
-import { refusalCauseOf } from '../endCause.js'
+import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
 import type { TransportEnd } from './WireLifecycle.js'
+
+/** A MIME type's `type/subtype`, each an HTTP token, with the whitespace around it, up to its parameters. */
+const MIME_ESSENCE = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/
+
+/** The spaces and tabs at either end of a header value, which Fetch strips (unlike `trim()`, no other whitespace). */
+const OUTER_SPACES_AND_TABS = /^[\t ]+|[\t ]+$/g
+
+/** A `Retry-After` in seconds rather than a date. */
+const DELAY_SECONDS = /^\d+$/
 
 /** What the answer to a request of the page's SSE transport means. */
 type HttpAnswer =
@@ -32,7 +39,7 @@ function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAns
       ? response.ok
       : response.status === 200 && type?.essence === 'text/event-stream' && response.body !== null
   if (expected) return { tag: 'expected' }
-  if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type)
+  if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
   const { status } = response
   const answer = describeAnswer(response, status)
   const retryAfterMs = retryAfterMsOf(response)
@@ -54,27 +61,10 @@ function telefuncEndOf(answer: HttpAnswer | null | 'left'): TransportEnd | undef
  *  stream's last event: `refusal.ts`'s `wireEnd`). Undefined for anything the server doesn't write so, such as a reason
  *  cut short, and the wire ends as a loss, which the server's kept end answers at the page's reopen. */
 function endOfWire(value: string): TransportEnd | undefined {
-  const end = writtenEnd(parseMimeType(value))
+  const end = parseWireEnd(value)
   if (end === null) return undefined
   if (end.channel === undefined) return { kind: 'session-ended', cause: end.cause }
   return { kind: 'frame-refused', channel: end.channel, cause: end.cause }
-}
-
-/** The channel and the cause of a wire's end, accepted only when `wireEnd` writes it back exactly as it came. A
- *  session cause names no channel and a channel cause names one; anything else is null. */
-function writtenEnd(type: MimeType | null): { channel: number | undefined; cause: number } | null {
-  const code = decimalOf(type?.parameters.get('cause'))
-  const cause = code === null ? undefined : refusalCauseOf(code)
-  if (type === null || cause === undefined) return null
-  const named = type.parameters.get('channel')
-  const channel = named === undefined ? undefined : indexOf(named)
-  if (channel === null) return null
-  if (cause.scope === 'session') {
-    if (channel !== undefined) return null
-  } else {
-    if (channel === undefined) return null
-  }
-  return wireEnd({ kind: 'frames', channel, cause: cause.code }) === type.value ? { channel, cause: cause.code } : null
 }
 
 /** Whether a refusal asks the page to come back later rather than refusing what it sent (RFC 9110 sections 15.5.9 and
@@ -86,61 +76,24 @@ function asksLater(status: number): boolean {
 
 /** What Telefunc's own refusal says, by its `kind` (`refusal.ts`). A kind the page doesn't know, or none, ends SSE for
  *  this connection rather than loops, naming the status; so does `frames`, which only a wire's own end carries. */
-function readRefusal(status: number, type: MimeType): HttpAnswer {
-  const kind = type.parameters.get('kind')
-  const reason = type.parameters.get('reason') ?? `The server refused the request with ${status}.`
+function readRefusal(status: number, contentType: string): HttpAnswer {
+  const { kind, reason = `The server refused the request with ${status}.` } = parseRefusal(contentType)
   if (kind === 'reload') return { tag: 'otherWireVersion' }
   if (kind === 'retry') return { tag: 'retry', reason }
   if (kind === 'route') return { tag: 'route', reason }
   return { tag: 'route', reason: `${reason} (refused with ${status}, in words this page can't read)` }
 }
 
-/** A channel's index, a u16 as `wireEnd` writes it; null where `value` isn't one. */
-function indexOf(value: string): number | null {
-  return /^(?:0|[1-9]\d{0,4})$/.test(value) && Number(value) <= 0xffff ? Number(value) : null
-}
-
-/** A parameter's value read as a decimal number; null where it isn't one, or there is none. */
-function decimalOf(value: string | undefined): number | null {
-  return value !== undefined && /^\d+$/.test(value) ? Number(value) : null
-}
-
-/** The MIME type a response carries, as Fetch extracts it from its `Content-Type` values
- *  (https://fetch.spec.whatwg.org/#concept-header-extract-mime-type): the last that parses and isn't `*\/*` wins. Null
- *  where none does. */
-function mimeTypeOf(response: Response): MimeType | null {
-  let type: MimeType | null = null
+/** The `Content-Type` value a response's media type comes from, as Fetch extracts it
+ *  (https://fetch.spec.whatwg.org/#concept-header-extract-mime-type): the last that parses and isn't `*\/*`, with its
+ *  `essence`, `type/subtype` lowercased. Null where none does. */
+function mimeTypeOf(response: Response): { essence: string; value: string } | null {
+  let type: { essence: string; value: string } | null = null
   for (const value of splitHeaderValue(response.headers.get('content-type') ?? '')) {
-    const parsed = parseMimeType(value)
-    if (parsed !== null && parsed.essence !== '*/*') type = parsed
+    const essence = MIME_ESSENCE.exec(value)?.[1]
+    if (essence !== undefined && essence !== '*/*') type = { essence: essence.toLowerCase(), value }
   }
   return type
-}
-
-/** `essence`: `type/subtype`, lowercased (`text/event-stream; charset=utf-8` is `text/event-stream`). `parameters`: by
- *  name, lowercased, each the first of its name. `value`: the type as it came. */
-type MimeType = { essence: string; parameters: ReadonlyMap<string, string>; value: string }
-
-/** A MIME type, as MIME Sniffing parses one (https://mimesniff.spec.whatwg.org/#parse-a-mime-type); null where its
- *  type or subtype is empty or holds more than HTTP token code points. A parameter that doesn't parse is skipped, never
- *  failing the type. */
-function parseMimeType(value: string): MimeType | null {
-  const match = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+)\/([-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?=;|$)/.exec(value)
-  if (match === null) return null
-  const parameters = new Map<string, string>()
-  const parameter = /;[\t\n\r ]*([^;=]*)(?:=(?:"((?:\\[\s\S]?|[^"\\])*)(?:"[^;]*)?|([^;]*)))?/g
-  for (const [, rawName, quoted, unquoted] of value.slice(match[0].length).matchAll(parameter)) {
-    assert(rawName !== undefined)
-    const name = rawName.toLowerCase()
-    if (!/^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/.test(name) || parameters.has(name)) continue
-    if (quoted !== undefined) {
-      parameters.set(name, quoted.replace(/\\([\s\S])/g, '$1'))
-    } else {
-      const token = unquoted?.replace(/[\t\n\r ]+$/, '')
-      if (token) parameters.set(name, token)
-    }
-  }
-  return { essence: `${match[1]}/${match[2]}`.toLowerCase(), parameters, value }
 }
 
 /** A header's values: split at each comma outside a quoted string, each without the spaces and tabs around it
@@ -152,7 +105,7 @@ function splitHeaderValue(value: string): string[] {
   for (let i = 0; i < value.length; i++) {
     const char = value.charAt(i)
     if (!quoted && char === ',') {
-      values.push(current.replace(/^[\t ]+|[\t ]+$/g, ''))
+      values.push(current.replace(OUTER_SPACES_AND_TABS, ''))
       current = ''
       continue
     }
@@ -161,7 +114,7 @@ function splitHeaderValue(value: string): string[] {
     // Inside a quoted string, a backslash takes the character after it as it is.
     else if (quoted && char === '\\' && i + 1 < value.length) current += value.charAt(++i)
   }
-  values.push(current.replace(/^[\t ]+|[\t ]+$/g, ''))
+  values.push(current.replace(OUTER_SPACES_AND_TABS, ''))
   return values
 }
 
@@ -177,6 +130,6 @@ function describeAnswer(response: Response, status: number): string {
 function retryAfterMsOf(response: Response): number {
   const value = response.headers.get('retry-after')?.trim()
   if (!value) return 0
-  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  const ms = DELAY_SECONDS.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
   return Number.isFinite(ms) ? Math.max(0, ms) : 0
 }

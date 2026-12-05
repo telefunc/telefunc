@@ -2,12 +2,10 @@ export { ServerReplay }
 
 import { assert } from '../../../utils/assert.js'
 import { channelMemory, type MemoryAccount, type PublishBody } from './channelMemory.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
 import { PublishQueue } from './PublishQueue.js'
 import { SeqQueue } from '../SeqQueue.js'
-import { DrainRate } from '../../flowControl/DrainRate.js'
 
 /** When a channel's unconfirmed data was dated, at a loss of its page's wire. */
 type Stall = { since: number }
@@ -23,18 +21,7 @@ class ServerReplay {
   private pushedSeq = 0
   /** The seq of an end it sent without keeping it, `maxMemory` having no room for it; 0 once its page has it. */
   private unkeptEnd = 0
-  /** When its page last began moving to a wire: what it hadn't confirmed then is confirmed over that wire. */
-  private movedAt = 0
   private stallDate: Stall | null = null
-  /** The bytes its page confirmed, frames and publishes, and the publish bytes it holds unconfirmed. */
-  private confirmedBytes = 0
-  private heldPublishBytes = 0
-  /** The rate its page confirms at: a publish that went behind others measures what crossed ahead of it, over what its
-   *  confirmation took past the least. */
-  private readonly confirms = new DrainRate()
-  /** The quickest confirmation and the bytes it covered: a lone publish's sets them, any other's only lowers them. */
-  private leastConfirmAtMs = Number.POSITIVE_INFINITY
-  private leastConfirmBytes = 0
 
   constructor(account: MemoryAccount) {
     this.account = account
@@ -51,10 +38,11 @@ class ServerReplay {
 
   push(seq: number, frame: Uint8Array<ArrayBuffer>): void {
     this.pushed(seq)
-    const bytes = frame.byteLength + HELD_SEND_OVERHEAD_BYTES
+    const bytes = channelMemory.heldFrameBytes(frame.byteLength)
     // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
     const tag = frame[0]
-    if (tag !== undefined && isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
+    assert(tag !== undefined)
+    if (isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
       this.unkeptEnd = seq
       return
     }
@@ -69,17 +57,8 @@ class ServerReplay {
 
   pushPublish(seq: number, index: number, body: PublishBody): void {
     this.pushed(seq)
-    const alone = this.publishes.length === 0 && this.frames.length === 0
-    this.publishes.push(seq, index, body, performance.now(), alone, this.confirmedBytes)
-    this.heldPublishBytes += body.frame.byteLength
+    this.publishes.push(seq, index, body)
     this.account.hold(body)
-  }
-
-  /** The least a publish waits for its page's confirmation, its own transfer aside: `Infinity` before the first. */
-  get leastConfirmMs(): number {
-    if (!Number.isFinite(this.leastConfirmAtMs)) return Number.POSITIVE_INFINITY
-    const rate = this.confirms.rate
-    return rate > 0 ? Math.max(0, this.leastConfirmAtMs - this.leastConfirmBytes / rate) : this.leastConfirmAtMs
   }
 
   /** Since when its page hasn't confirmed what it holds, across the page's losses of its wire; null while the page
@@ -99,46 +78,15 @@ class ServerReplay {
   }
 
   /** The page has every frame through `lastSeq`, which a reconnect never asks for again: they go. */
-  acknowledge(lastSeq: number, heldMs = 0): void {
+  acknowledge(lastSeq: number): void {
     if (lastSeq >= this.unkeptEnd) this.unkeptEnd = 0
     const frames = this.frames.indexAfter(lastSeq)
-    for (let i = 0; i < frames; i++) {
-      this.confirmedBytes += this.frames.at(i).byteLength
-      this.letFrameGo(this.frames.at(i))
-    }
+    for (let i = 0; i < frames; i++) this.letFrameGo(this.frames.at(i))
     this.frames.dropOldest(frames)
     const publishes = this.publishes.indexAfter(lastSeq)
     if (frames > 0 || publishes > 0) this.stallDate = null
-    if (publishes === 0) return
-    // Only the oldest can be alone: the others were sent while it was unconfirmed.
-    const alone = this.publishes.wasAlone(0)
-    const newest = publishes - 1
-    const sentAt = this.publishes.timeAt(newest)
-    const confirmedBefore = this.publishes.confirmedBefore(newest)
-    const hold = heldMs > 0 && this.publishes.seqAt(newest) === lastSeq ? heldMs : 0
-    for (let i = 0; i < publishes; i++) {
-      const body = this.publishes.bodyAt(i)
-      this.confirmedBytes += body.frame.byteLength
-      this.letPublishGo(body)
-    }
+    for (let i = 0; i < publishes; i++) this.letPublishGo(this.publishes.bodyAt(i))
     this.publishes.dropOldest(publishes)
-    // Sent before the wire its confirmation came on: its page may have had it long before.
-    if (sentAt < this.movedAt) return
-    const confirmMs = Math.max(1, performance.now() - sentAt - hold)
-    const bytes = this.confirmedBytes - confirmedBefore
-    const lone = publishes === 1 && alone
-    // Both hold the round trip: past the quickest by half its bytes or more, what lies between is the rate.
-    if (
-      !lone &&
-      Number.isFinite(this.leastConfirmAtMs) &&
-      bytes - this.leastConfirmBytes >= this.leastConfirmBytes / 2 &&
-      confirmMs > this.leastConfirmAtMs
-    )
-      this.confirms.measured((bytes - this.leastConfirmBytes) / (confirmMs - this.leastConfirmAtMs))
-    if (lone || confirmMs < this.leastConfirmAtMs) {
-      this.leastConfirmAtMs = confirmMs
-      this.leastConfirmBytes = bytes
-    }
   }
 
   /** The frames after `afterSeq` in seq order, each publish's head and then its body. A channel's are all there, as
@@ -222,27 +170,6 @@ class ServerReplay {
     return waiting
   }
 
-  /** Its page began moving to a wire, or attached one: what it hasn't confirmed is confirmed over that wire. */
-  moving(): void {
-    this.movedAt = performance.now()
-  }
-
-  /** Since when the oldest publish its page hasn't confirmed waits for that: since it was sent, or since its page began
-   *  moving to the wire that confirms it. `undefined` with none. */
-  get unconfirmedSince(): number | undefined {
-    return this.publishes.length > 0 ? Math.max(this.publishes.timeAt(0), this.movedAt) : undefined
-  }
-
-  /** The publish bytes its page hasn't confirmed behind the oldest, which it may be taking now. */
-  get publishBytesBehindOldest(): number {
-    return this.publishes.length > 0 ? this.heldPublishBytes - this.publishes.bodyAt(0).frame.byteLength : 0
-  }
-
-  /** The rate its page confirms publishes at, in bytes per ms: 0 before a confirmation measured it. */
-  get confirmRate(): number {
-    return this.confirms.rate
-  }
-
   /** The body of the newest publish it holds. */
   newestPublish(): PublishBody | undefined {
     return this.publishes.length > 0 ? this.publishes.bodyAt(this.publishes.length - 1) : undefined
@@ -260,11 +187,10 @@ class ServerReplay {
   }
 
   private letFrameGo(frame: Uint8Array<ArrayBuffer>): void {
-    this.account.letGo(frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.letGo(channelMemory.heldFrameBytes(frame.byteLength))
   }
 
   private letPublishGo(body: PublishBody): void {
-    this.heldPublishBytes -= body.frame.byteLength
     this.account.letGo(body)
   }
 }

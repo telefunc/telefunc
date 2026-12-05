@@ -80,7 +80,7 @@ vi.mock('../../../node/server/serverConfig.js', () => ({
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
-  serve: mocks.telefuncMock,
+  serveDurableObject: mocks.telefuncMock,
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({
@@ -93,6 +93,7 @@ vi.mock('./broadcast.js', () => ({
 }))
 
 import { Telefunc } from '../../../serve/cloudflare.js'
+import { GcRegistry } from '../../../utils/GcRegistry.js'
 
 function createMockKV(): KVNamespace {
   const store = new Map<string, { value: string; expirationTtl?: number }>()
@@ -255,10 +256,10 @@ describe('cloudflare adapter entrypoint', () => {
         headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
       }),
     )
-    expect(mocks.telefuncMock).toHaveBeenCalledWith({
-      request: expect.any(Request),
-      context: { userId: 'user-1' },
-    })
+    expect(mocks.telefuncMock).toHaveBeenCalledWith(
+      { request: expect.any(Request), context: { userId: 'user-1' } },
+      expect.any(GcRegistry),
+    )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
     expect(mocks.transportInstances[0]?.attachIsolateInfo).toHaveBeenCalledWith('weur')
 

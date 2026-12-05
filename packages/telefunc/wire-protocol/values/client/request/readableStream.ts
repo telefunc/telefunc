@@ -3,7 +3,7 @@ export { readableStreamType }
 import type { ReadableStreamRequestContract } from '../../types.js'
 import type { ChannelCarriedType } from './registry.js'
 import { SERIALIZER_PREFIX_STREAM } from '../../../constants.js'
-import { producerOfStream } from '../../producerOfStream.js'
+import { createStreamProducer } from '../../createStreamProducer.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 
@@ -11,8 +11,9 @@ const readableStreamType: ChannelCarriedType<ReadableStreamRequestContract> = {
   prefix: SERIALIZER_PREFIX_STREAM,
   detect: (value) => value instanceof ReadableStream,
   claim(stream) {
-    // The call takes the stream's reader now: a locked stream throws here, and the app can't read what it passed.
-    const producer = producerOfStream(stream, (chunk) => {
+    // The call takes the stream's reader now, before its channel opens: the app can't read what it passed.
+    assertUsage(!stream.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')
+    const producer = createStreamProducer(stream, (chunk) => {
       try {
         assertUsage(chunk instanceof Uint8Array, 'Stream chunks given to a telefunction must be Uint8Array.')
       } catch (error) {
@@ -24,8 +25,8 @@ const readableStreamType: ChannelCarriedType<ReadableStreamRequestContract> = {
     const channelId = randomUuid()
     return {
       metadata: { channelId },
-      open: ({ ClientChannel, pumpProducerToChannel }, connection) =>
-        pumpProducerToChannel(producer, new ClientChannel({ channelId, connection })),
+      open: ({ ClientChannel, pumpClientProducerToChannel }, connection) =>
+        pumpClientProducerToChannel(() => producer, new ClientChannel({ channelId, connection })),
       release: (reason) => producer.cancel(reason),
     }
   },

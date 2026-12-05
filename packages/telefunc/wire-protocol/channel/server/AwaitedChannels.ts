@@ -1,14 +1,13 @@
 export { AwaitedChannels, RegistrationWaits }
-export type { AwaitedChannel, RecvBacklog }
+export type { AwaitedChannel }
 
 import { encode, type ChannelFrame } from '../../wire/frame.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
 import type { RefusalCause } from '../endCause.js'
 import type { WireEntry } from './ChannelMux.js'
+import type { RecvBacklog } from './RecvBacklog.js'
 import { assert } from '../../../utils/assert.js'
-
-/** Bytes and frames a wire has received and has yet to handle. */
-type RecvBacklog = { bytes: number; frames: number }
+import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 type HeldFrame = { frame: ChannelFrame; bytes: number }
 
@@ -85,8 +84,7 @@ class AwaitedChannels {
       assert(status.tag === 'waiting' && status.result.tag === 'pending')
       status.result.frames.push({ frame, bytes })
     }
-    this.backlog.bytes += bytes
-    this.backlog.frames++
+    this.backlog.add(awaited.open.ix, bytes, 1)
   }
 
   /** Drops the frames and keeps the refusal for registration, even if the wire closes. */
@@ -106,7 +104,7 @@ class AwaitedChannels {
     return this.drainHeld(awaited)
   }
 
-  private drainHeld({ status }: AwaitedChannel): HeldFrame[] {
+  private drainHeld({ status, open }: AwaitedChannel): HeldFrame[] {
     let frames: HeldFrame[]
     if (status.tag === 'attached') {
       frames = status.frames
@@ -117,8 +115,10 @@ class AwaitedChannels {
     } else {
       return NOTHING_HELD
     }
-    for (const { bytes } of frames) this.backlog.bytes -= bytes
-    this.backlog.frames -= frames.length
+    if (frames.length === 0) return NOTHING_HELD
+    let bytes = 0
+    for (const frame of frames) bytes += frame.bytes
+    this.backlog.add(open.ix, -bytes, -frames.length)
     return frames
   }
 
@@ -173,10 +173,15 @@ class RegistrationWaits {
     let waiting = this.byId.get(awaited.channelId)
     if (waiting === undefined) this.byId.set(awaited.channelId, (waiting = new Set()))
     waiting.add(awaited)
-    status.timer = setTimeout(() => {
-      if (!this.stop(awaited) || status.result.tag === 'refused') return
-      awaited.entry.state.awaited.expire(awaited)
-    }, ttlMs)
+    status.timer = unrefTimer(
+      setTimeout(() => {
+        const stopped = this.stop(awaited)
+        // Each way out of the wait stops this timer first.
+        assert(stopped)
+        if (status.result.tag === 'refused') return
+        awaited.entry.state.awaited.expire(awaited)
+      }, ttlMs),
+    )
   }
 
   /** Returns whether registration must refuse the given channel. */

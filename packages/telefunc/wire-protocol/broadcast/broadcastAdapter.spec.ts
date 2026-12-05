@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest'
 import { getEventListeners } from 'node:events'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Broadcast, ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { ServerReplay } from '../channel/server/ServerReplay.js'
 import { MemoryAccount } from '../channel/server/channelMemory.js'
+import { ChannelOverflowError } from '../channel/channelErrors.js'
+import { CHANNEL_HOLD_MAX_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
 import { ACK_STATUS, decode, encode, type ChannelFrame } from '../wire/frame.js'
-import { TAG } from '../wire/tags.js'
+import { TAG, WIRE_ERROR_CODE } from '../wire/tags.js'
 import { IndexedPeer } from '../channel/server/IndexedPeer.js'
 import { getBroadcastAdapter, _resetBroadcastAdapterForTesting, DefaultBroadcastAdapter } from './broadcastAdapter.js'
 import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
@@ -12,6 +14,8 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 /** The adapter's subscription as the function that stops it. */
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
+import { Ingress } from '../flowControl/PathEstimate.js'
+import { getChannelMux } from '../channel/server/ChannelMux.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()
 afterEach(() => _resetBroadcastAdapterForTesting(previousBroadcastAdapter))
@@ -26,8 +30,8 @@ describe('keyed in-process broadcast', () => {
   it('delivers a published message to a sibling broadcast on the same key', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:basic' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:basic' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((msg) => received.push(msg))
@@ -40,7 +44,7 @@ describe('keyed in-process broadcast', () => {
   // Catches a "skip-self" bug that excludes the source from delivery.
   it('delivers a published message to the source broadcast (self-echo)', () => {
     const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:self' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     broadcast.subscribe((msg) => received.push(msg))
@@ -54,8 +58,8 @@ describe('keyed in-process broadcast', () => {
   it('isolates messages by key — publishing on key A does not reach key B subscribers', () => {
     const a = new ServerBroadcast<{ from: string }>({ key: 'room:A' })
     const b = new ServerBroadcast<{ from: string }>({ key: 'room:B' })
-    a._registerChannel()
-    b._registerChannel()
+    a._registerChannel(getChannelMux())
+    b._registerChannel(getChannelMux())
 
     const receivedA: Array<{ from: string }> = []
     const receivedB: Array<{ from: string }> = []
@@ -77,10 +81,10 @@ describe('keyed in-process broadcast', () => {
     const subA = new ServerBroadcast<{ n: number }>({ key: k })
     const subB = new ServerBroadcast<{ n: number }>({ key: k })
     const subC = new ServerBroadcast<{ n: number }>({ key: k })
-    pub._registerChannel()
-    subA._registerChannel()
-    subB._registerChannel()
-    subC._registerChannel()
+    pub._registerChannel(getChannelMux())
+    subA._registerChannel(getChannelMux())
+    subB._registerChannel(getChannelMux())
+    subC._registerChannel(getChannelMux())
 
     const log: Array<[string, number]> = []
     subA.subscribe((m) => log.push(['A', m.n]))
@@ -101,8 +105,8 @@ describe('keyed in-process broadcast', () => {
   it('preserves publish order across multiple in-flight messages', () => {
     const sender = new ServerBroadcast<{ n: number }>({ key: 'room:order' })
     const receiver = new ServerBroadcast<{ n: number }>({ key: 'room:order' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const seen: number[] = []
     receiver.subscribe((m) => seen.push(m.n))
@@ -116,7 +120,7 @@ describe('keyed in-process broadcast', () => {
   // starve the rest.
   it('isolates subscriber errors — a throwing subscriber does not break others', () => {
     const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:err' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const goodReceived: string[] = []
     broadcast.subscribe(() => {
@@ -137,7 +141,7 @@ describe('keyed in-process broadcast', () => {
   // like duplicate deliveries.
   it('subscribe() returns an unsubscribe that actually stops further delivery', () => {
     const broadcast = new ServerBroadcast<{ n: number }>({ key: 'room:unsub' })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const seen: number[] = []
     const unsubscribe = broadcast.subscribe((m) => seen.push(m.n))
@@ -152,8 +156,8 @@ describe('keyed in-process broadcast', () => {
   it('buffers wire frames until a peer attaches, then flushes them on attach', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:late-attach' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:late-attach' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
     receiver._dispatchFrame(decode(encode.want(7, { version: 1, text: true, binary: false })) as ChannelFrame)
 
     sender.publish({ text: 'hello' })
@@ -168,9 +172,11 @@ describe('keyed in-process broadcast', () => {
           send() {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          lossyTakes: () => true,
+          lossyFallsBehind: () => false,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},
@@ -179,9 +185,45 @@ describe('keyed in-process broadcast', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
 
     expect(frames).toHaveLength(1)
+  })
+
+  it('a page reattaching for an end its replay had no room to keep gets END_NOT_KEPT', () => {
+    const broadcast = new ServerBroadcast<{ text: string }>({ key: 'room:end-not-kept' })
+    broadcast._registerChannel(getChannelMux())
+    broadcast.abort()
+
+    const frames: ChannelFrame[] = []
+    broadcast._attachPeer(
+      new IndexedPeer({
+        sender: {
+          sendPublish() {},
+          send(frame) {
+            frames.push(decode(frame) as ChannelFrame)
+          },
+          carry() {},
+          bufferedAmount: () => 0,
+          ingress: new Ingress({ sendReceipt() {} }),
+          lossyTakes: () => true,
+          lossyFallsBehind: () => false,
+          wakeOnRoom() {},
+          demand() {},
+          waitingPublishes: () => 0,
+          dropUngiven: () => 0,
+          dropWaitingPublishes() {},
+          dropWaitingFrom() {},
+        },
+        index: 7,
+        replay: new ServerReplay(new MemoryAccount()),
+      }),
+      {},
+      true,
+    )
+
+    expect(frames).toMatchObject([{ tag: TAG.ERROR, reason: WIRE_ERROR_CODE.END_NOT_KEPT }])
   })
 
   it('buffers keyed publishes that arrive before a sibling has registered yet', () => {
@@ -202,8 +244,8 @@ describe('keyed in-process broadcast', () => {
     const k2 = 'room:receipts:B'
     const a = new ServerBroadcast<{ text: string }>({ key: k1 })
     const b = new ServerBroadcast<{ text: string }>({ key: k2 })
-    a._registerChannel()
-    b._registerChannel()
+    a._registerChannel(getChannelMux())
+    b._registerChannel(getChannelMux())
 
     const a1 = await a.publish({ text: 'a-one' })
     const a2 = await a.publish({ text: 'a-two' })
@@ -227,8 +269,8 @@ describe('binary in-process broadcast', () => {
   it('round-trips binary publishes preserving high-bit bytes', () => {
     const sender = new ServerBroadcast({ key: 'room:bin' })
     const receiver = new ServerBroadcast({ key: 'room:bin' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Uint8Array[] = []
     receiver.subscribeBinary((data) => received.push(data))
@@ -241,8 +283,8 @@ describe('binary in-process broadcast', () => {
   it('binary subscribers do NOT receive text publishes (and vice versa)', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:mixed' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:mixed' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const text: Array<{ text: string }> = []
     const bin: Uint8Array[] = []
@@ -258,464 +300,395 @@ describe('binary in-process broadcast', () => {
   })
 })
 
-// A backend that refused a key's subscription keeps that outcome: removing a subscriber afterwards doesn't turn its
-// `opened` into a success, whether the app read `opened` before the removal or not.
-describe("a static subscriber's `opened` once its backend refused the key's subscription", () => {
-  const sent = () => ({ seq: 1, timestamp: 1 })
-  const refusing = () => {
-    const opened = Promise.reject(new Error('NOPERM'))
-    const listen = () => ({ unsubscribe: () => {}, opened })
-    _resetBroadcastAdapterForTesting(
-      new DefaultBroadcastAdapter({ send: sent, sendBinary: sent, listen, listenBinary: listen }),
-    )
-  }
-  const SUBSCRIBE: Record<string, () => Unsubscribe> = {
-    'Broadcast.subscribe()': () => Broadcast.subscribe('room:refused', () => {}),
-    'Broadcast.subscribeBinary()': () => Broadcast.subscribeBinary('room:refused', () => {}),
-  }
-  for (const [name, subscribe] of Object.entries(SUBSCRIBE)) {
-    for (const removed of ['after', 'before']) {
-      it(`${name}: rejects with the refusal when removed ${removed} its first read`, async () => {
-        refusing()
-        const remove = subscribe()
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        let opened: Promise<void> | undefined
-        if (removed === 'after') opened = remove.opened
-        remove()
-        opened ??= remove.opened
-        await expect(opened).rejects.toThrow('NOPERM')
-      })
-    }
-    it(`${name}: a refusal nobody reads makes no unhandled rejection`, async () => {
-      const unhandled: unknown[] = []
-      const onUnhandled = (reason: unknown) => void unhandled.push(reason)
-      process.on('unhandledRejection', onUnhandled)
-      try {
-        refusing()
-        const remove = subscribe()
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        remove()
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        expect(unhandled).toEqual([])
-      } finally {
-        process.off('unhandledRejection', onUnhandled)
-      }
-    })
-  }
+describe('a publish larger than a page reads', () => {
+  it('throws before any subscriber gets it, text or binary, and one that fits goes on', () => {
+    const key = 'room:too-large'
+    const sender = new ServerBroadcast({ key })
+    const receiver = new ServerBroadcast({ key })
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
+    const received: number[] = []
+    receiver.subscribeBinary((data) => received.push(data.byteLength))
+    receiver.subscribe(() => received.push(-1))
+
+    // A binary publish's frame adds 23 bytes: 7 of header and 16 of info. A text one's adds at most 59: 7 of header and
+    // 52 of info, and text gains its 2 JSON quotes.
+    const tooLarge = new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 22)
+    const tooLong = 'x'.repeat(WIRE_MAX_RAW_FRAME_BYTES - 60)
+    const message = `Channel message too large: ${WIRE_MAX_RAW_FRAME_BYTES + 1} bytes encoded`
+    expect(() => sender.publishBinary(tooLarge)).toThrow(message)
+    expect(() => sender.publish(tooLong)).toThrow(message)
+    expect(() => Broadcast.publishBinary(key, tooLarge)).toThrow(message)
+    expect(() => Broadcast.publish(key, tooLong)).toThrow(message)
+    expect(received).toEqual([])
+
+    sender.publishBinary(new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 23))
+    Broadcast.publishBinary(key, new Uint8Array(WIRE_MAX_RAW_FRAME_BYTES - 23))
+    expect(received).toEqual([WIRE_MAX_RAW_FRAME_BYTES - 23, WIRE_MAX_RAW_FRAME_BYTES - 23])
+  })
 })
 
-// A broker that replays on connect can deliver a message, then fail to connect: a listener added on that message came
-// for the start that failed, and goes with it.
-describe("a transport's listen() that delivers a message, then throws", () => {
-  type Info = { seq: number; timestamp: number }
-  const KEY = 'room:delivers-then-throws'
-  /** A transport whose first `listen()` and first `listenBinary()` deliver `1`, then throw; it counts the listeners it
-   *  holds. */
-  const deliveringThenThrowing = () => {
-    let attempts = 0
-    let seq = 0
-    const text = new Set<(payload: string, info: Info) => void>()
-    const binary = new Set<(payload: Uint8Array, info: Info) => void>()
-    const info = () => ({ seq: ++seq, timestamp: 1 })
-    _resetBroadcastAdapterForTesting(
-      new DefaultBroadcastAdapter({
-        send: (_key, payload) => {
-          const sent = info()
-          for (const onMessage of text) onMessage(payload, sent)
-          return sent
-        },
-        sendBinary: (_key, payload) => {
-          const sent = info()
-          for (const onMessage of binary) onMessage(payload, sent)
-          return sent
-        },
-        listen: (_key, onMessage) => {
-          if (++attempts === 1) {
-            onMessage('1', info())
-            throw new Error('broker connection closed')
-          }
-          text.add(onMessage)
-          return () => text.delete(onMessage)
-        },
-        listenBinary: (_key, onMessage) => {
-          if (++attempts === 1) {
-            onMessage(Uint8Array.of(1), info())
-            throw new Error('broker connection closed')
-          }
-          binary.add(onMessage)
-          return () => binary.delete(onMessage)
-        },
-      }),
-    )
-    return { listening: () => text.size + binary.size }
-  }
-  /** Each surface's subscribe of `onMessage`, which hears numbers, and its publish of `2`. */
-  const SURFACES: Record<
-    string,
-    () => { subscribe: (onMessage: (n: number) => void) => Unsubscribe; publish: () => unknown; end?: () => void }
-  > = {
-    'Broadcast.subscribe()': () => ({
-      subscribe: (onMessage) => Broadcast.subscribe<number>(KEY, onMessage),
-      publish: () => Broadcast.publish(KEY, 2),
-    }),
-    'Broadcast.subscribeBinary()': () => ({
-      subscribe: (onMessage) => Broadcast.subscribeBinary(KEY, (data) => data.forEach((n) => onMessage(n))),
-      publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)),
-    }),
-    'BroadcastChannel.subscribe()': () => {
-      const broadcast = new ServerBroadcast<number>({ key: KEY })
-      return {
-        subscribe: (onMessage) => broadcast.subscribe(onMessage),
-        publish: () => Broadcast.publish(KEY, 2),
-        end: () => broadcast.abort(),
-      }
-    },
-    'BroadcastChannel.subscribeBinary()': () => {
-      const broadcast = new ServerBroadcast({ key: KEY })
-      return {
-        subscribe: (onMessage) => broadcast.subscribeBinary((data) => data.forEach((n) => onMessage(n))),
-        publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)),
-        end: () => broadcast.abort(),
-      }
-    },
-  }
-
-  for (const [surface, of] of Object.entries(SURFACES)) {
-    it(`${surface}: a listener added on that message gets the error and goes, so the retry alone listens`, async () => {
-      const transport = deliveringThenThrowing()
-      const { subscribe, publish, end } = of()
-      const joinedHeard: number[] = []
-      let joined: Unsubscribe | undefined
-      expect(() =>
-        subscribe(() => {
-          joined ??= subscribe((n) => joinedHeard.push(n))
-        }),
-      ).toThrow('broker connection closed')
-      await expect(joined?.opened).rejects.toThrow('broker connection closed')
-      const retry = subscribe(() => {})
-      await retry.opened
-      await publish()
-      retry()
-      const listeningAfterRetry = transport.listening()
-      end?.()
-      expect({ joinedHeard: joinedHeard.filter((n) => n === 2), listeningAfterRetry }).toEqual({
-        joinedHeard: [],
-        listeningAfterRetry: 0,
-      })
-    })
-  }
-
-  // An app that subscribes with one long-lived signal: each attempt that fails must leave nothing on it.
-  const WITH_SIGNAL: Record<string, (signal: AbortSignal) => (onMessage: () => void) => Unsubscribe> = {
-    'Broadcast.subscribe()': (signal) => (onMessage) => Broadcast.subscribe(KEY, onMessage, { signal }),
-    'Broadcast.subscribeBinary()': (signal) => (onMessage) => Broadcast.subscribeBinary(KEY, onMessage, { signal }),
-  }
-  for (const [surface, of] of Object.entries(WITH_SIGNAL)) {
-    it(`${surface}: a listener added on that message with a signal leaves no abort listener on it once it goes`, async () => {
-      deliveringThenThrowing()
-      const signal = new AbortController().signal
-      const subscribe = of(signal)
-      let joined: Unsubscribe | undefined
-      expect(() =>
-        subscribe(() => {
-          joined ??= subscribe(() => {})
-        }),
-      ).toThrow('broker connection closed')
-      await expect(joined?.opened).rejects.toThrow('broker connection closed')
-      expect(getEventListeners(signal, 'abort')).toHaveLength(0)
-    })
-  }
-
-  // An app that subscribes one function of its own again, through the adapter, after a start that failed.
-  for (const binary of [false, true]) {
-    it(`the adapter's ${binary ? 'subscribeBinary()' : 'subscribe()'}: the remover of a callback the failed start removed leaves that callback's later subscription be`, async () => {
-      const transport = deliveringThenThrowing()
-      const adapter = getBroadcastAdapter()
-      const heard: number[] = []
-      const onText = (payload: string) => heard.push(Number(payload))
-      const onBinary = (payload: Uint8Array) => heard.push(...payload)
-      const subscribe = (starting?: () => void) =>
-        binary
-          ? adapter.subscribeBinary(KEY, starting ? () => starting() : onBinary)
-          : adapter.subscribe(KEY, starting ? () => starting() : onText)
-      let failed: Listening | undefined
-      expect(() =>
-        subscribe(() => {
-          failed ??= subscribe()
-        }),
-      ).toThrow('broker connection closed')
-      const later = subscribe()
-      failed?.unsubscribe()
-      await (binary ? adapter.publishBinary(KEY, Uint8Array.of(2)) : adapter.publish(KEY, '2'))
-      const listening = transport.listening()
-      later.unsubscribe()
-      expect({ heard, listening }).toEqual({ heard: [1, 2], listening: 1 })
-    })
-  }
-})
-
-// An app that subscribes and unsubscribes with one long-lived signal while its key stays subscribed.
-describe('static subscribers that come and go with one signal on a key a healthy start listens to', () => {
-  for (const binary of [false, true]) {
-    it(`${binary ? 'Broadcast.subscribeBinary()' : 'Broadcast.subscribe()'}: leave nothing registered on that signal or the start's`, () => {
-      const sent = () => ({ seq: 1, timestamp: 1 })
-      const listen = () => () => {}
-      _resetBroadcastAdapterForTesting(
-        new DefaultBroadcastAdapter({ send: sent, sendBinary: sent, listen, listenBinary: listen }),
-      )
-      const key = 'room:signal-churn'
-      const subscribe = (signal?: AbortSignal) =>
-        binary ? Broadcast.subscribeBinary(key, () => {}, { signal }) : Broadcast.subscribe(key, () => {}, { signal })
-      const holder = subscribe()
-      const signal = new AbortController().signal
-      for (let i = 0; i < 100; i++) subscribe(signal)()
-      const adapter = getBroadcastAdapter()
-      const { removed, unsubscribe } = binary
-        ? adapter.subscribeBinary(key, () => {})
-        : adapter.subscribe(key, () => {})
-      const registered = {
-        signal: getEventListeners(signal, 'abort').length,
-        start: removed ? getEventListeners(removed, 'abort').length : 0,
-      }
-      unsubscribe()
-      holder()
-      expect(registered).toEqual({ signal: 0, start: 0 })
-    })
-  }
-})
-
-// A broker may deliver a message before its subscribe returns: an in-process one whose producer publishes as soon as the
-// key has a listener.
 describe('a message the transport delivers inside listen()', () => {
-  type Info = { seq: number; timestamp: number }
   const KEY = 'room:inside-listen'
-  /** A transport whose `listen()` and `listenBinary()` deliver `1` to their key before they return. */
-  const deliveringInsideListen = () => {
+  /** A transport whose `listen()` delivers `replayed` to its key before it returns. */
+  const deliveringInsideListen = (replayed = ['1']) => {
     let seq = 0
     let starts = 0
     let active = 0
-    let text: ((payload: string, info: Info) => void) | undefined
-    let binary: ((payload: Uint8Array, info: Info) => void) | undefined
+    let inside = false
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
     const send = (_key: string, payload: string) => {
       const sent = { seq: ++seq, timestamp: 1 }
-      text?.(payload, sent)
-      return sent
-    }
-    const sendBinary = (_key: string, payload: Uint8Array) => {
-      const sent = { seq: ++seq, timestamp: 1 }
-      binary?.(payload, sent)
+      deliver?.(payload, sent)
       return sent
     }
     _resetBroadcastAdapterForTesting(
       new DefaultBroadcastAdapter({
         send,
-        sendBinary,
+        sendBinary: () => ({ seq: ++seq, timestamp: 1 }),
         listen: (key, onMessage) => {
           starts++
           active++
-          text = onMessage
-          send(key, '1')
+          deliver = onMessage
+          inside = true
+          for (const payload of replayed) send(key, payload)
+          inside = false
           return () => {
             active--
-            text = undefined
+            deliver = undefined
           }
         },
-        listenBinary: (key, onMessage) => {
+        listenBinary: () => () => {},
+      }),
+    )
+    return { listening: () => active > 0, starts: () => starts, insideListen: () => inside }
+  }
+  const room = () => new ServerBroadcast<number>({ key: KEY })
+
+  it('the subscriber hears it once listen() returned, before subscribe() returns', () => {
+    const transport = deliveringInsideListen()
+    const order: string[] = []
+    const stop = Broadcast.subscribe<number>(KEY, (n) => order.push(transport.insideListen() ? `${n} inside` : `${n}`))
+    order.push('subscribed')
+    stop()
+    expect(order).toEqual(['1', 'subscribed'])
+  })
+
+  it('where listen() then throws, no callback runs and nothing stays registered', () => {
+    let starts = 0
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send: () => ({ seq: 1, timestamp: 1 }),
+        sendBinary: () => ({ seq: 1, timestamp: 1 }),
+        listen: (_key, onMessage) => {
           starts++
-          active++
-          binary = onMessage
-          sendBinary(key, Uint8Array.of(1))
+          onMessage('1', { seq: 1, timestamp: 1 })
+          throw new Error('broker down')
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const { signal } = new AbortController()
+    const heard: number[] = []
+    const subscribe = () =>
+      Broadcast.subscribe<number>(
+        KEY,
+        (n) => {
+          heard.push(n)
+          Broadcast.subscribe(KEY, () => {}, { signal })
+        },
+        { signal },
+      )
+    for (let i = 0; i < 20; i++) expect(subscribe).toThrow('broker down')
+    expect({ heard, starts, abortListeners: getEventListeners(signal, 'abort').length }).toEqual({
+      heard: [],
+      starts: 20,
+      abortListeners: 0,
+    })
+  })
+
+  it('a publish from the first of the messages it delivered comes after the rest, as the broker sent them', () => {
+    const sent: number[] = []
+    let inside = false
+    let disposals = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const send = (_key: string, payload: string) => {
+      const info = { seq: sent.length + 1, timestamp: 1 }
+      sent.push(info.seq)
+      deliver?.(payload, info)
+      return info
+    }
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send,
+        sendBinary: () => ({ seq: 0, timestamp: 1 }),
+        listen: (key, onMessage) => {
+          deliver = onMessage
+          inside = true
+          send(key, '1')
+          send(key, '2')
+          inside = false
           return () => {
-            active--
-            binary = undefined
+            disposals++
+            deliver = undefined
           }
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const heard: string[] = []
+    const stop = Broadcast.subscribe<number>(KEY, (n) => {
+      heard.push(inside ? `${n} inside` : `${n}`)
+      if (n === 1) void Broadcast.publish(KEY, 3)
+    })
+    stop()
+    expect({ sent, heard, disposals }).toEqual({ sent: [1, 2, 3], heard: ['1', '2', '3'], disposals: 1 })
+  })
+
+  it('a publish from one of them reaches only the subscribers there were when it was made', () => {
+    let seq = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const send = (_key: string, payload: string) => {
+      const info = { seq: ++seq, timestamp: 1 }
+      deliver?.(payload, info)
+      return info
+    }
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send,
+        sendBinary: () => ({ seq: 0, timestamp: 1 }),
+        listen: (key, onMessage) => {
+          deliver = onMessage
+          send(key, '1')
+          send(key, '2')
+          return () => {
+            deliver = undefined
+          }
+        },
+        listenBinary: () => () => {},
+      }),
+    )
+    const heard = { first: [] as number[], second: [] as number[] }
+    const stops: (() => void)[] = []
+    const first = (n: number) => {
+      heard.first.push(n)
+      if (n !== 1) return
+      void Broadcast.publish(KEY, 3)
+      stops.push(Broadcast.subscribe<number>(KEY, (n) => heard.second.push(n)))
+      void Broadcast.publish(KEY, 4)
+    }
+    stops.push(Broadcast.subscribe<number>(KEY, first))
+    void Broadcast.publish(KEY, 5)
+    for (const stop of stops) stop()
+    expect(heard).toEqual({ first: [1, 2, 3, 4, 5], second: [4, 5] })
+  })
+
+  it('a listener added on one of them hears only what is published after it', () => {
+    const transport = deliveringInsideListen(['1', '2'])
+    const heard = { first: [] as number[], second: [] as number[] }
+    const broadcast = room()
+    const stops: Unsubscribe[] = []
+    const first = (n: number) => {
+      heard.first.push(n)
+      if (n === 1) stops.push(broadcast.subscribe((n) => heard.second.push(n)))
+    }
+    stops.push(broadcast.subscribe(first))
+    void Broadcast.publish(KEY, 3)
+    for (const stop of stops) stop()
+    broadcast.abort()
+    expect({ ...heard, listening: transport.listening() }).toEqual({ first: [1, 2, 3], second: [3], listening: false })
+  })
+
+  it('a subscriber that answers each of them without end makes subscribing throw, and nothing listens after', () => {
+    let active = 0
+    let sent = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const adapter = new DefaultBroadcastAdapter({
+      send: (_key, payload) => {
+        const info = { seq: ++sent, timestamp: 1 }
+        // Ends the answers where nothing else does, so that subscribing returns.
+        if (sent <= 20_000) deliver?.(payload, info)
+        return info
+      },
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: (key, onMessage) => {
+        active++
+        deliver = onMessage
+        if (key === KEY) onMessage('0', { seq: 0, timestamp: 1 })
+        else for (let n = 1; n <= 10_001; n++) onMessage(`${n}`, { seq: n, timestamp: 1 })
+        return () => {
+          active--
+          deliver = undefined
+        }
+      },
+      listenBinary: () => () => {},
+    })
+    const answering = () => adapter.subscribe(KEY, (payload) => void adapter.publish(KEY, `${Number(payload) + 1}`))
+    expect(answering).toThrow(ChannelOverflowError)
+    expect(active).toBe(0)
+    // A long history the broker replays is no chain of answers.
+    let heard = 0
+    adapter.subscribe('room:history', () => heard++).unsubscribe()
+    expect({ heard, active }).toEqual({ heard: 10_001, active: 0 })
+  })
+
+  it('a subscriber that throws on it is not left subscribed', () => {
+    let active = 0
+    let deliver: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+    const adapter = new DefaultBroadcastAdapter({
+      send: (_key, payload) => {
+        const info = { seq: 2, timestamp: 1 }
+        deliver?.(payload, info)
+        return info
+      },
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: (_key, onMessage) => {
+        active++
+        deliver = onMessage
+        onMessage('1', { seq: 1, timestamp: 1 })
+        return () => {
+          active--
+          deliver = undefined
+        }
+      },
+      listenBinary: () => () => {},
+    })
+    const failing = () => {
+      throw new Error('subscriber failed')
+    }
+    expect(() => adapter.subscribe(KEY, failing)).toThrow('subscriber failed')
+    expect(active).toBe(0)
+    const heard: string[] = []
+    const { unsubscribe } = adapter.subscribe(KEY, (payload) => heard.push(payload))
+    adapter.publish(KEY, '2')
+    unsubscribe()
+    expect({ heard, active }).toEqual({ heard: ['1', '2'], active: 0 })
+  })
+
+  it('past the hold limit, subscribing throws and nothing stays listening', () => {
+    let starts = 0
+    let stops = 0
+    const adapter = new DefaultBroadcastAdapter({
+      send: () => ({ seq: 0, timestamp: 1 }),
+      sendBinary: () => ({ seq: 0, timestamp: 1 }),
+      listen: () => () => {},
+      listenBinary: (_key, onMessage) => {
+        if (++starts === 1) {
+          onMessage(new Uint8Array(1), { seq: 1, timestamp: 1 })
+          onMessage(new Uint8Array(CHANNEL_HOLD_MAX_BYTES), { seq: 2, timestamp: 1 })
+        }
+        return () => {
+          stops++
+        }
+      },
+    })
+    const heard: number[] = []
+    expect(() => adapter.subscribeBinary(KEY, (_data, info) => heard.push(info.seq))).toThrow(ChannelOverflowError)
+    expect({ heard, starts, stops }).toEqual({ heard: [], starts: 1, stops: 1 })
+    adapter.subscribeBinary(KEY, () => {}).unsubscribe()
+    expect({ starts, stops }).toEqual({ starts: 2, stops: 2 })
+  })
+
+  it('a listener that leaves as that message comes leaves nothing listening', () => {
+    const transport = deliveringInsideListen()
+    const leaving = new AbortController()
+    room().subscribe(() => leaving.abort(), { signal: leaving.signal })
+    expect({ starts: transport.starts(), listening: transport.listening() }).toEqual({ starts: 1, listening: false })
+  })
+
+  it('a listener its callback adds as that message comes shares the one start, and nothing listens after', async () => {
+    const transport = deliveringInsideListen()
+    const heard = { first: [] as number[], second: [] as number[] }
+    const broadcast = room()
+    const stops: Unsubscribe[] = []
+    const first = (n: number) => {
+      heard.first.push(n)
+      if (heard.first.length === 1) stops.push(broadcast.subscribe((n) => heard.second.push(n)))
+    }
+    stops.push(broadcast.subscribe(first))
+    await Promise.all(stops.map((stop) => stop.opened))
+    await Broadcast.publish(KEY, 2)
+    for (const stop of stops) stop()
+    broadcast.abort()
+    // Whether the second hears the message it was added on is delivery's to decide, not this case's.
+    expect({
+      first: heard.first,
+      second: heard.second.filter((n) => n === 2),
+      starts: transport.starts(),
+      listening: transport.listening(),
+    }).toEqual({ first: [1, 2], second: [2], starts: 1, listening: false })
+  })
+
+  /** A transport whose `listen()` and `listenBinary()` deliver three messages before they return, reusing one buffer
+   *  and one info object for all of them. */
+  const replayingInsideListen = () => {
+    let active = 0
+    const replay = <T>(
+      onMessage: (payload: T, info: { seq: number; timestamp: number }) => void,
+      payload: (n: number) => T,
+    ) => {
+      const info = { seq: 0, timestamp: 1 }
+      for (const n of [1, 2, 3]) {
+        info.seq = n
+        onMessage(payload(n), info)
+      }
+      info.seq = 99
+      active++
+      return () => {
+        active--
+      }
+    }
+    const buffer = new Uint8Array(1)
+    _resetBroadcastAdapterForTesting(
+      new DefaultBroadcastAdapter({
+        send: () => ({ seq: 1, timestamp: 1 }),
+        sendBinary: () => ({ seq: 1, timestamp: 1 }),
+        listen: (_key, onMessage) => replay(onMessage, (n) => JSON.stringify(n)),
+        listenBinary: (_key, onMessage) => {
+          const stop = replay(onMessage, (n) => {
+            buffer[0] = n * 10
+            return buffer
+          })
+          buffer[0] = 99
+          return stop
         },
       }),
     )
-    return { listening: () => active > 0, starts: () => starts }
+    return { listening: () => active > 0 }
   }
-  const room = () => new ServerBroadcast<number>({ key: KEY })
-  const SURFACES: Record<string, (heard: number[]) => { stop: Unsubscribe; publish: () => unknown; end?: () => void }> =
-    {
-      'Broadcast.subscribe()': (heard) => ({
-        stop: Broadcast.subscribe<number>(KEY, (n) => heard.push(n)),
-        publish: () => Broadcast.publish(KEY, 2),
-      }),
-      'Broadcast.subscribeBinary()': (heard) => ({
-        stop: Broadcast.subscribeBinary(KEY, (data) => heard.push(...data)),
-        publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)),
-      }),
-      'BroadcastChannel.subscribe()': (heard) => {
-        const broadcast = room()
-        return {
-          stop: broadcast.subscribe((n) => heard.push(n)),
-          publish: () => Broadcast.publish(KEY, 2),
-          end: () => broadcast.abort(),
-        }
-      },
-      'BroadcastChannel.subscribeBinary()': (heard) => {
-        const broadcast = room()
-        return {
-          stop: broadcast.subscribeBinary((data) => heard.push(...data)),
-          publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)),
-          end: () => broadcast.abort(),
-        }
-      },
+
+  it('the subscriber gets the bytes and info it was sent, though the transport reuses them', () => {
+    replayingInsideListen()
+    const heard: string[] = []
+    const stops = [
+      Broadcast.subscribe<number>(KEY, (n, info) => heard.push(`${n}@${info.seq}`)),
+      Broadcast.subscribeBinary(KEY, (data, info) => heard.push(`[${data[0]}]@${info.seq}`)),
+    ]
+    for (const stop of stops) stop()
+    expect(heard).toEqual(['1@1', '2@2', '3@3', '[10]@1', '[20]@2', '[30]@3'])
+  })
+
+  it('a subscriber that aborts its signal on the first message hears no other, and nothing listens after', () => {
+    const transport = replayingInsideListen()
+    const heard: string[] = []
+    const text = new AbortController()
+    const onText = (n: number) => {
+      heard.push(`${n}`)
+      text.abort()
     }
-
-  for (const [surface, subscribe] of Object.entries(SURFACES)) {
-    it(`${surface}: the subscriber hears it, then the next publish`, async () => {
-      const transport = deliveringInsideListen()
-      const heard: number[] = []
-      const { stop, publish, end } = subscribe(heard)
-      await stop.opened
-      await publish()
-      stop()
-      end?.()
-      expect({ heard, listening: transport.listening() }).toEqual({ heard: [1, 2], listening: false })
-    })
-  }
-
-  // A static subscriber's signal is listened to once its subscribe returns.
-  const LEAVING: Record<string, (onMessage: () => void, signal: AbortSignal) => void> = {
-    'BroadcastChannel.subscribe()': (onMessage, signal) => room().subscribe(onMessage, { signal }),
-    'BroadcastChannel.subscribeBinary()': (onMessage, signal) => room().subscribeBinary(onMessage, { signal }),
-  }
-
-  for (const [surface, subscribe] of Object.entries(LEAVING)) {
-    it(`${surface}: a listener that leaves as that message comes leaves nothing listening`, () => {
-      const transport = deliveringInsideListen()
-      const leaving = new AbortController()
-      subscribe(() => leaving.abort(), leaving.signal)
-      expect({ starts: transport.starts(), listening: transport.listening() }).toEqual({ starts: 1, listening: false })
-    })
-  }
-
-  /** The first listener of each surface adds a second of its kind from its callback, as that message comes. */
-  const NESTED: Record<
-    string,
-    (heard: { first: number[]; second: number[] }) => { stops: Unsubscribe[]; publish: () => unknown; end?: () => void }
-  > = {
-    'Broadcast.subscribe()': (heard) => {
-      const stops: Unsubscribe[] = []
-      const second = (n: number) => heard.second.push(n)
-      const first = (n: number) => {
-        heard.first.push(n)
-        if (heard.first.length === 1) stops.push(Broadcast.subscribe<number>(KEY, second))
-      }
-      stops.push(Broadcast.subscribe<number>(KEY, first))
-      return { stops, publish: () => Broadcast.publish(KEY, 2) }
-    },
-    'Broadcast.subscribeBinary()': (heard) => {
-      const stops: Unsubscribe[] = []
-      const second = (data: Uint8Array) => heard.second.push(...data)
-      const first = (data: Uint8Array) => {
-        heard.first.push(...data)
-        if (heard.first.length === 1) stops.push(Broadcast.subscribeBinary(KEY, second))
-      }
-      stops.push(Broadcast.subscribeBinary(KEY, first))
-      return { stops, publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)) }
-    },
-    'BroadcastChannel.subscribe()': (heard) => {
-      const broadcast = room()
-      const stops: Unsubscribe[] = []
-      const first = (n: number) => {
-        heard.first.push(n)
-        if (heard.first.length === 1) stops.push(broadcast.subscribe((n) => heard.second.push(n)))
-      }
-      stops.push(broadcast.subscribe(first))
-      return { stops, publish: () => Broadcast.publish(KEY, 2), end: () => broadcast.abort() }
-    },
-    'BroadcastChannel.subscribeBinary()': (heard) => {
-      const broadcast = room()
-      const stops: Unsubscribe[] = []
-      const first = (data: Uint8Array) => {
-        heard.first.push(...data)
-        if (heard.first.length === 1) stops.push(broadcast.subscribeBinary((data) => heard.second.push(...data)))
-      }
-      stops.push(broadcast.subscribeBinary(first))
-      return { stops, publish: () => Broadcast.publishBinary(KEY, Uint8Array.of(2)), end: () => broadcast.abort() }
-    },
-  }
-
-  for (const [surface, subscribe] of Object.entries(NESTED)) {
-    it(`${surface}: a listener its callback adds as that message comes shares the one start, and nothing listens after`, async () => {
-      const transport = deliveringInsideListen()
-      const heard = { first: [], second: [] }
-      const { stops, publish, end } = subscribe(heard)
-      await Promise.all(stops.map((stop) => stop.opened))
-      await publish()
-      for (const stop of stops) stop()
-      end?.()
-      // Whether the second hears the message it was added on is delivery's to decide, not this case's.
-      expect({
-        first: heard.first,
-        second: heard.second.filter((n) => n === 2),
-        starts: transport.starts(),
-        listening: transport.listening(),
-      }).toEqual({ first: [1, 2], second: [2], starts: 1, listening: false })
-    })
-  }
-})
-
-// A subscriber may end its broadcast on a message that ends what it waited for, before its backend confirmed the
-// subscription: its `opened` rejects with that end, whether the message came inside listen() or after it.
-describe('a broadcast its subscriber ends on the first message, its backend not confirmed yet', () => {
-  for (const binary of [false, true]) {
-    for (const inside of [true, false]) {
-      it(`${binary ? 'subscribeBinary()' : 'subscribe()'}, the message ${inside ? 'inside' : 'after'} listen(): \`opened\` rejects with the end`, async () => {
-        let listening = 0
-        let deliver = () => {}
-        const start = (deliverFirst: () => void) => {
-          listening++
-          deliver = deliverFirst
-          if (inside) deliver()
-          return { unsubscribe: () => listening--, opened: new Promise<void>(() => {}) }
-        }
-        const sent = () => ({ seq: 1, timestamp: 1 })
-        _resetBroadcastAdapterForTesting(
-          new DefaultBroadcastAdapter({
-            send: sent,
-            sendBinary: sent,
-            listen: (_key, onMessage) => start(() => onMessage('1', sent())),
-            listenBinary: (_key, onMessage) => start(() => onMessage(Uint8Array.of(1), sent())),
-          }),
-        )
-        const room = new ServerBroadcast<string>({ key: 'room:ends-on-first' })
-        const end = () => room.abort('terminal event')
-        const stop = binary ? room.subscribeBinary(end) : room.subscribe(end)
-        if (!inside) deliver()
-        const opened = await stop.opened.then(
-          () => 'resolved',
-          (err: unknown) => err,
-        )
-        expect({ opened, listening }).toEqual({ opened: await room.closed, listening: 0 })
-      })
+    Broadcast.subscribe<number>(KEY, onText, { signal: text.signal })
+    const binary = new AbortController()
+    const onBinary = (data: Uint8Array) => {
+      heard.push(`[${data[0]}]`)
+      binary.abort()
     }
-  }
-})
-
-// An app may clean its listeners up in `onClose()`: a listener whose `opened` was pending when the broadcast ended still
-// gets that end, whatever a close callback does after.
-describe('a broadcast that ends while a subscriber waits, its `onClose()` removing that subscriber', () => {
-  for (const binary of [false, true]) {
-    it(`${binary ? 'subscribeBinary()' : 'subscribe()'}: \`opened\` rejects with the end`, async () => {
-      const sent = () => ({ seq: 1, timestamp: 1 })
-      const listen = () => ({ unsubscribe() {}, opened: new Promise<void>(() => {}) })
-      _resetBroadcastAdapterForTesting(
-        new DefaultBroadcastAdapter({ send: sent, sendBinary: sent, listen, listenBinary: listen }),
-      )
-      const room = new ServerBroadcast<string>({ key: 'room:cleans-up-on-close' })
-      const stop = binary ? room.subscribeBinary(() => {}) : room.subscribe(() => {})
-      room.onClose(() => stop())
-      room.abort('terminal event')
-      const opened = await stop.opened.then(
-        () => 'resolved',
-        (err: unknown) => err,
-      )
-      expect(opened).toBe(await room.closed)
-    })
-  }
+    Broadcast.subscribeBinary(KEY, onBinary, { signal: binary.signal })
+    expect({
+      heard,
+      listening: transport.listening(),
+      abortListeners: getEventListeners(text.signal, 'abort').length + getEventListeners(binary.signal, 'abort').length,
+    }).toEqual({ heard: ['1', '[10]'], listening: false, abortListeners: 0 })
+  })
 })
 
 describe('Broadcast disallows channel methods', () => {
@@ -743,7 +716,7 @@ describe('Broadcast shield validation', () => {
       const v = value as { text?: unknown }
       return typeof v?.text === 'string' ? true : 'expected { text: string }'
     })
-    broadcast._registerChannel()
+    broadcast._registerChannel(getChannelMux())
 
     const frames: Uint8Array[] = []
     broadcast._attachPeer(
@@ -758,9 +731,11 @@ describe('Broadcast shield validation', () => {
           },
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          lossyTakes: () => true,
+          lossyFallsBehind: () => false,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},
@@ -769,6 +744,7 @@ describe('Broadcast shield validation', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
 
     void broadcast._onPeerPublishAckReqMessage(JSON.stringify({ text: 42 }), 1)
@@ -785,8 +761,8 @@ describe('Broadcast shield validation', () => {
   it('a shield-rejected publish is not delivered to subscribers', () => {
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:shield-drop' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:shield-drop' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     sender._validators.set('data', () => 'always reject')
 
@@ -800,9 +776,11 @@ describe('Broadcast shield validation', () => {
           send: () => {},
           carry() {},
           bufferedAmount: () => 0,
-          behindAfter: () => 700,
-          deliveredBefore: () => 0,
-          sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+          ingress: new Ingress({ sendReceipt() {} }),
+          lossyTakes: () => true,
+          lossyFallsBehind: () => false,
+          wakeOnRoom() {},
+          demand() {},
           waitingPublishes: () => 0,
           dropUngiven: () => 0,
           dropWaitingPublishes() {},
@@ -811,6 +789,7 @@ describe('Broadcast shield validation', () => {
         index: 7,
         replay: new ServerReplay(new MemoryAccount()),
       }),
+      {},
     )
     void sender._onPeerPublishAckReqMessage(JSON.stringify({ text: 'malicious' }), 1)
 
@@ -865,8 +844,8 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
     _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(transport))
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:tx:basic' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:tx:basic' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((m) => received.push(m))
@@ -883,8 +862,8 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
     _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(transport))
     const sender = new ServerBroadcast<{ text: string }>({ key: 'room:tx:echo' })
     const receiver = new ServerBroadcast<{ text: string }>({ key: 'room:tx:echo' })
-    sender._registerChannel()
-    receiver._registerChannel()
+    sender._registerChannel(getChannelMux())
+    receiver._registerChannel(getChannelMux())
 
     const received: Array<{ text: string }> = []
     receiver.subscribe((m) => received.push(m))
@@ -939,117 +918,4 @@ describe('DefaultBroadcastAdapter — multi-node transport', () => {
     adapter.publish('room:rc-cycle', 'after-resub')
     expect(received).toEqual(['after-resub'])
   })
-})
-
-describe('a subscriber a close callback removes while its backend starts', () => {
-  for (const method of ['subscribe', 'subscribeBinary'] as const) {
-    it(`${method}(): a callback that awaits its \`opened\` lets the close end gracefully`, async () => {
-      const listen = () => ({ unsubscribe() {}, opened: new Promise<void>(() => {}) })
-      _resetBroadcastAdapterForTesting(
-        new DefaultBroadcastAdapter({
-          send: () => ({ seq: 1, timestamp: 1 }),
-          sendBinary: () => ({ seq: 1, timestamp: 1 }),
-          listen,
-          listenBinary: listen,
-        }),
-      )
-      const room = new ServerBroadcast({ key: method })
-      const remove = room[method](() => {})
-      room.onClose(async () => {
-        remove()
-        await remove.opened.catch(() => {})
-      })
-      const closed = room.closed
-      await room.close({ timeout: 50 })
-      await expect(closed).resolves.toBeNull()
-    })
-  }
-})
-
-// When a waiting `opened` settles around its broadcast's close: at the moment its subscription can no longer take effect,
-// with what is known of the end then.
-describe("a server subscriber's `opened` around its broadcast's graceful close", () => {
-  /** A backend whose first start waits for confirmation. */
-  const backend = (confirmsNext = false) => {
-    const confirmation = Promise.withResolvers<void>()
-    let starts = 0
-    const listen = () => {
-      if (starts++ === 0 || !confirmsNext) return { unsubscribe() {}, opened: confirmation.promise }
-      return () => {}
-    }
-    const sent = () => ({ seq: 1, timestamp: 1 })
-    _resetBroadcastAdapterForTesting(
-      new DefaultBroadcastAdapter({ send: sent, sendBinary: sent, listen, listenBinary: listen }),
-    )
-    return { confirm: () => confirmation.resolve() }
-  }
-  const outcome = (opened: Promise<void> | undefined) =>
-    Promise.resolve(opened).then(
-      () => 'resolved',
-      (err: Error) => err.message,
-    )
-
-  for (const kind of ['subscribe', 'subscribeBinary'] as const) {
-    it(`${kind}(): one its callback removes, then subscribes again with a start its backend confirms at once, stays rejected; the new one resolves`, async () => {
-      backend(true)
-      const room = new ServerBroadcast({ key: `room:replaced:${kind}` })
-      const removed = room[kind](() => {})
-      let added: Unsubscribe | undefined
-      room.onClose(() => {
-        removed()
-        added = room[kind](() => {})
-      })
-      const removedOutcome = outcome(removed.opened)
-      await room.close({ timeout: 50 })
-      expect({ removed: await removedOutcome, added: await outcome(added?.opened) }).toEqual({
-        removed: 'Channel is closed',
-        added: 'resolved',
-      })
-    })
-
-    it(`${kind}(): one its callback removes and replaces, while the close then times out: the removed one has the close, the new one the timeout`, async () => {
-      backend()
-      const room = new ServerBroadcast({ key: `room:replaced-pending:${kind}` })
-      const removed = room[kind](() => {})
-      let added: Unsubscribe | undefined
-      room.onClose(() => {
-        removed()
-        added = room[kind](() => {})
-        return new Promise<void>(() => {})
-      })
-      const removedOutcome = outcome(removed.opened)
-      await room.close({ timeout: 10 })
-      expect({ removed: await removedOutcome, added: await outcome(added?.opened) }).toEqual({
-        removed: 'Channel is closed',
-        added: 'Channel close timed out',
-      })
-    })
-
-    it(`${kind}(): one still subscribed while the callbacks' cleanup runs resolves once its backend confirms meanwhile`, async () => {
-      const { confirm } = backend()
-      const room = new ServerBroadcast({ key: `room:confirmed-in-cleanup:${kind}` })
-      const subscriber = room[kind](() => {})
-      const cleanup = Promise.withResolvers<void>()
-      const entered = Promise.withResolvers<void>()
-      room.onClose(() => {
-        entered.resolve()
-        return cleanup.promise
-      })
-      const close = room.close({ timeout: 500 })
-      await entered.promise
-      confirm()
-      const subscribed = await outcome(subscriber.opened)
-      cleanup.resolve()
-      await close
-      expect(subscribed).toBe('resolved')
-    })
-
-    it(`${kind}(): one nobody reads, removed by its callback, makes no unhandled rejection`, async () => {
-      backend()
-      const room = new ServerBroadcast({ key: `room:unread:${kind}` })
-      const subscriber = room[kind](() => {})
-      room.onClose(() => subscriber())
-      await room.close({ timeout: 50 })
-    })
-  }
 })

@@ -3,9 +3,10 @@ export {
   onRedisSubscribeFailure,
   onPublishBesideRefusedSubscribe,
   onPublishAcrossSeqBoundary,
+  onPublishWithKeyPrefix,
 }
 
-import { Broadcast, BroadcastChannel } from 'telefunc'
+import { Broadcast, BroadcastChannel, DefaultBroadcastAdapter } from 'telefunc'
 import { redis } from '../../redis'
 import { allowEveryChannel, refuseChannels } from './refuseChannels'
 
@@ -95,6 +96,34 @@ async function onPublishAcrossSeqBoundary() {
   } finally {
     unsubscribe()
     await redis.del(seqKey)
+  }
+}
+
+/** Subscribes and publishes through a client with ioredis' `keyPrefix`, on a key that makes an empty Redis Cluster
+ *  hash tag: the seq the publish returned, and what the subscriber received. */
+async function onPublishWithKeyPrefix() {
+  const { RedisTransport } = await import('@telefunc/redis')
+  if (!redis) throw new Error('The playground runs without Redis')
+  const user = `prefix-test-${crypto.randomUUID()}`
+  await redis.acl('SETUSER', user, 'on', '>test', '~*', '&*', '+@all')
+  // From here on, a failure still removes the user and its connections.
+  let unsubscribe = () => {}
+  try {
+    const prefixed = redis.duplicate({ username: user, password: 'test', keyPrefix: 'app:', retryStrategy: () => null })
+    const adapter = new DefaultBroadcastAdapter(new RedisTransport({ redis: prefixed }))
+    const key = `}room:${crypto.randomUUID()}`
+    const received: string[] = []
+    const listening = adapter.subscribe(key, (text) => received.push(text))
+    unsubscribe = listening.unsubscribe
+    await listening.opened?.promise
+    const { seq } = await adapter.publish(key, 'hello')
+    for (let i = 0; i < 25 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    await prefixed.del(`tf:seq:{${key}}`)
+    return { seq, received }
+  } finally {
+    unsubscribe()
+    // Also closes the client and the transport's subscriber connection, which run as `user`.
+    await redis.acl('DELUSER', user)
   }
 }
 

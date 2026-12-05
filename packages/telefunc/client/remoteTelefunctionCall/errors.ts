@@ -1,7 +1,7 @@
-export { throwAbortError, throwIfAborted, abortable, makeAbortError, throwBugError, makeBugError }
+export { throwAbortError, throwIfAborted, abortable, makeAbortError, abortOnSignal, throwBugError, makeBugError }
 
 import { createDeferred } from '../../utils/createDeferred.js'
-import { createAbortError } from '../../shared/Abort.js'
+import { createAbortError, type AbortError } from '../../shared/Abort.js'
 import { callOnAbortListeners } from './onAbort.js'
 import { STATUS_BODY_INTERNAL_SERVER_ERROR } from '../../shared/constants.js'
 
@@ -16,6 +16,18 @@ function throwAbortError(telefunctionName: string, telefuncFilePath: string, abo
   const err = makeAbortError(abortValue, { telefunctionName, telefuncFilePath })
   callOnAbortListeners(err)
   throw err
+}
+
+/** Calls `abort` with the call's Abort error once `signal` aborts, till the returned function is called. The listener
+ *  holds the call's name and file alone: a signal that outlives the call keeps nothing the call was passed. */
+function abortOnSignal(
+  signal: AbortSignal,
+  abort: (abortError: AbortError) => void,
+  { telefunctionName, telefuncFilePath }: { telefunctionName: string; telefuncFilePath: string },
+): () => void {
+  const onAbort = () => abort(makeAbortError(undefined, { telefunctionName, telefuncFilePath }))
+  signal.addEventListener('abort', onAbort, { once: true })
+  return () => signal.removeEventListener('abort', onAbort)
 }
 
 /** Where a call resumes after an `await`: an abort in between ends it there, before it starts anything more. */

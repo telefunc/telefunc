@@ -13,10 +13,10 @@ export type {
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
-import { CHANNEL_HOLD_MAX_BYTES, HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
+import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { Outcome } from '../channel/channel.js'
-import type { PublishBody } from '../channel/server/channelMemory.js'
+import { channelMemory, type PublishBody } from '../channel/server/channelMemory.js'
 import type { WirePublishInfo } from '../wire/publishInfo.js'
 
 /** Transport-level publish result. */
@@ -49,11 +49,18 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 type Listening = {
   unsubscribe: () => void
   opened: Outcome | undefined
-  /** Aborts where the start the subscriber came for threw, which removed it: nothing of it is to be released any more. */
-  removed?: AbortSignal
 }
 
 type QueuedPublish = { size: number; depth: number; deliver: () => void }
+
+/** A message the transport delivered while a key's first subscriber was added, waiting to be delivered. */
+type EarlyMessage<T> = {
+  payload: T
+  info: WirePublishInfo
+  size: number
+  depth: number
+  targets: { target: OnMessage<T>; deliver: Deliver<T> }[] | undefined
+}
 
 /** `wireRequest`: the request that opened the wire a subscribing page's messages go out on, where one did. */
 type BroadcastAdapter = {
@@ -92,7 +99,7 @@ type BroadcastTransport = {
   ): BroadcastUnsubscribe
 }
 
-/** How deep in-memory publishes in answer to answers may go. */
+/** How deep publishes in answer to answers may go, in memory or as a key's first subscriber is added. */
 const MAX_ANSWER_DEPTH = 10_000
 
 // ---------------------------------------------------------------------------
@@ -147,7 +154,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 
   /** Adds `onMessage` to `key`'s subscribers of one kind, and has the transport listen on `key` for the first. */
-  private register<T>(
+  private register<T extends string | Uint8Array>(
     subscriptions: Map<string, Set<OnMessage<T>>>,
     listenings: Map<string, Listening>,
     key: string,
@@ -157,30 +164,88 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
       deliver: (payload: T, info: WirePublishInfo) => void,
     ) => BroadcastUnsubscribe,
   ): Listening {
+    // The transport listens before the subscriber is added, so a listen() that throws leaves nothing registered. What it
+    // delivers waits, in order, until the subscriber is added and has had the messages before it.
+    const transport = this.transport
+    let listening = transport ? listenings.get(key) : undefined
+    let early: Fifo<EarlyMessage<T>> | undefined
+    let earlyBytes = 0
+    let earlyFailure: ChannelOverflowError | undefined
+    /** Whether `early` is being delivered, and how many answers deep the message being delivered is. */
+    let draining = false
+    let earlyDepth = 0
+    if (transport && !listening) {
+      early = new Fifo()
+      const started = listeningOf(
+        listen(transport, (payload, info) => {
+          if (!early) return this.deliverTo(subscriptions.get(key), payload, info)
+          if (earlyFailure) return
+          if (draining && earlyDepth === MAX_ANSWER_DEPTH) {
+            earlyFailure = endlessAnswersError()
+            early = new Fifo()
+            return
+          }
+          const size = channelMemory.heldFrameBytes(
+            typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength,
+          )
+          // One message alone goes through whatever its size.
+          if (earlyBytes > 0 && earlyBytes + size > CHANNEL_HOLD_MAX_BYTES) {
+            earlyFailure = earlyOverflowError()
+            early = new Fifo()
+            return
+          }
+          earlyBytes += size
+          // The transport may reuse its buffer or info object once onMessage returns.
+          early.push({
+            payload: typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
+            info: { seq: info.seq, timestamp: info.timestamp },
+            size,
+            depth: draining ? earlyDepth + 1 : 0,
+            // A publish made while the messages before it are delivered goes to the subscribers there were when it came.
+            targets: draining
+              ? [...(subscriptions.get(key) ?? [])].map((target) => ({ target, deliver: target.taken?.() ?? target }))
+              : undefined,
+          })
+        }),
+      )
+      if (earlyFailure) {
+        early = undefined
+        started.unsubscribe()
+        throw earlyFailure
+      }
+      listening = started
+      listenings.set(key, listening)
+    }
+
     const subs = subscriptions.get(key) ?? new Set<OnMessage<T>>()
     subscriptions.set(key, subs)
     subs.add(onMessage)
-
-    // On the set it joined: one a failed start discarded is left empty, so this does nothing to the key's next one.
     const unsubscribe = () => {
       if (!subs.delete(onMessage) || subs.size > 0) return
       subscriptions.delete(key)
       this.releaseUnsub(listenings, key)
       this.releaseSeq(key)
     }
-
-    // Registered before the transport listens, so a message it delivers inside listen() reaches this subscriber; where
-    // listen() throws, it is removed again with the key's other subscribers, leaving nothing registered.
-    const transport = this.transport
-    if (!transport) return { unsubscribe, opened: undefined }
-    const listening =
-      listenings.get(key) ??
-      startListening(listenings, subscriptions, key, () =>
-        listen(transport, (payload, info) => {
-          this.deliver(subscriptions, key, payload, info)
-        }),
-      )
-    return { unsubscribe, opened: listening.opened, removed: listening.removed }
+    if (early) {
+      draining = true
+      // What listen() delivered before it returned goes only to this subscriber, and to the listeners it has now.
+      const initialTargets = [{ target: onMessage, deliver: onMessage.taken?.() ?? onMessage }]
+      try {
+        for (let item = early.shift(); item !== undefined; item = early.shift()) {
+          earlyBytes -= item.size
+          earlyDepth = item.depth
+          const current = subscriptions.get(key)
+          this.deliverTo(stillSubscribed(item.targets ?? initialTargets, current), item.payload, item.info)
+          if (earlyFailure) throw earlyFailure
+        }
+      } catch (err) {
+        unsubscribe()
+        throw err
+      } finally {
+        early = undefined
+      }
+    }
+    return { unsubscribe, opened: listening?.opened }
   }
 
   // ── In-memory ──
@@ -218,7 +283,7 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   ): Promise<BroadcastPublishResult> {
     if (this.depth === MAX_ANSWER_DEPTH) return Promise.reject(endlessAnswersError())
     const isText = typeof data === 'string'
-    const size = (isText ? utf8ByteLength(data) : data.byteLength) + HELD_SEND_OVERHEAD_BYTES
+    const size = channelMemory.heldFrameBytes(isText ? utf8ByteLength(data) : data.byteLength)
     // One message alone goes through whatever its size.
     if (this.queuedBytes > 0 && this.queuedBytes + size > CHANNEL_HOLD_MAX_BYTES) {
       return Promise.reject(
@@ -276,11 +341,10 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
 
   // ── Shared ──
 
-  private deliver<T>(subs: Map<string, Set<Deliver<T>>>, key: string, data: T, info: WirePublishInfo): void {
-    const set = subs.get(key)
-    if (!set) return
+  private deliverTo<T>(targets: Iterable<Deliver<T>> | undefined, data: T, info: WirePublishInfo): void {
+    if (!targets) return
     const delivery: BroadcastDelivery = { body: undefined }
-    for (const onMessage of set) onMessage(data, info, delivery)
+    for (const onMessage of targets) onMessage(data, info, delivery)
   }
 
   private releaseSeq(key: string): void {
@@ -297,49 +361,25 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   }
 }
 
-/** The transport's one listener of `key`, in the one form of either `BroadcastUnsubscribe`: its `opened` is observed here
- *  once, for every subscriber of the key, so its first outcome is known to each, read or not. It holds the key's place in
- *  `listenings` while `listen()` runs, as a message delivered inside it may subscribe to the key, which joins this
- *  listener. Where `listen()` throws, the place is given back, and every subscriber of the key in `subscribers` came for
- *  this start: they are removed with it, and the ones that joined get its error. */
-function startListening(
-  listenings: Map<string, Listening>,
-  subscribers: Map<string, Set<unknown>>,
-  key: string,
-  listen: () => BroadcastUnsubscribe,
-): Listening {
+/** The transport's one listener of a key, in the one form of either `BroadcastUnsubscribe`: its `opened` is observed here
+ *  once, for every subscriber of the key, so its first outcome is known to each, read or not. */
+function listeningOf(started: BroadcastUnsubscribe): Listening {
+  if (typeof started === 'function') return { unsubscribe: started, opened: undefined }
   const opened = new Outcome()
-  const removed = new AbortController()
-  const listening: Listening = { unsubscribe: () => {}, opened, removed: removed.signal }
-  listenings.set(key, listening)
-  let started: BroadcastUnsubscribe
-  try {
-    started = listen()
-  } catch (err) {
-    listenings.delete(key)
-    subscribers.get(key)?.clear()
-    subscribers.delete(key)
-    removed.abort()
-    opened.settle(err instanceof Error ? err : new Error(String(err)))
-    throw err
-  }
-  // Nothing can roll the start back now: a subscriber that comes from here on gets no signal to hold.
-  listening.removed = undefined
-  if (typeof started === 'function') {
-    listening.unsubscribe = started
-    listening.opened = undefined
-    opened.settle(true)
-  } else {
-    listening.unsubscribe = started.unsubscribe
-    void opened.follow(started.opened)
-  }
-  return listening
+  void opened.follow(started.opened)
+  return { unsubscribe: started.unsubscribe, opened }
 }
 
 /** Each of `targets` that `subs` still holds when its turn comes: one that left while the publish waited, or during its
  *  delivery, gets none. */
 function* stillSubscribed<T, D>(publishedTo: { target: T; deliver: D }[], subs: Set<T> | undefined): Generator<D> {
   for (const { target, deliver } of publishedTo) if (subs?.has(target)) yield deliver
+}
+
+function earlyOverflowError(): ChannelOverflowError {
+  return new ChannelOverflowError(
+    `Subscribe rejected: messages the broadcast transport delivered while the subscription started exceeded ${CHANNEL_HOLD_MAX_BYTES} bytes; deliver less from listen()`,
+  )
 }
 
 function endlessAnswersError(): ChannelOverflowError {

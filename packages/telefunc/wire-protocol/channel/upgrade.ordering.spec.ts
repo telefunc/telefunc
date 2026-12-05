@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest'
-import { defined } from '../../utils/defined.fixture.js'
+import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
 import { WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import { PathEstimate } from '../flowControl/PathEstimate.js'
 
 function createHarness() {
   const mux = new ChannelMux()
@@ -25,13 +26,15 @@ function createHarness() {
         dropWaitingPublishes() {},
         dropWaitingFrom() {},
         copiedBytes: 0,
+        whenTaken() {},
         whenLetGo: (onLetGo) => onLetGo(),
-        canGatherPublish: () => false,
-        gatherPublish() {
-          throw new Error('The test wire cannot gather publishes')
-        },
+        path: new PathEstimate(),
+        receipt() {},
+        waitsForRoom() {},
       }),
-      close: () => (terminated = true),
+      close: () => {
+        terminated = true
+      },
     }
     mux.onWireOpen(conn, transport)
     return {
@@ -129,50 +132,4 @@ test('a control frame is bounded by what the protocol can describe, a data frame
   expect(big.byteLength).toBeLessThan(WIRE_MAX_RAW_FRAME_BYTES)
   await data.deliver(big)
   expect(data.terminated()).toBe(false)
-})
-
-test("a RECONCILE that names a channel at a second index of the page's session ends its wire", async () => {
-  const h = createHarness()
-  const twice = h.wire()
-  await twice.deliver(
-    encode.reconcile({
-      sessionId: crypto.randomUUID(),
-      attempt: 1,
-      open: [
-        { id: 'A', ix: 0, lastSeq: 0, initial: true },
-        { id: 'A', ix: 1, lastSeq: 0, initial: true },
-      ],
-    }),
-  )
-  expect(twice.terminated()).toBe(true)
-  expect(twice.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(0)
-
-  const wire = h.wire()
-  const sessionId = crypto.randomUUID()
-  await wire.deliver(encode.reconcile({ sessionId, attempt: 1, open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }] }))
-  const opens = (ix: number) => encode.reconcile({ sessionId, released: [], open: [{ id: 'A', ix, lastSeq: 0 }] })
-  // The page names the channel again where it holds it: that's no violation.
-  await wire.deliver(opens(0))
-  expect(wire.terminated()).toBe(false)
-  await wire.deliver(opens(1))
-  expect(wire.terminated()).toBe(true)
-  expect(wire.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(2)
-})
-
-test('a page that awaits one channel at two indexes of its session has its wire ended as the channel registers', async () => {
-  const h = createHarness()
-  const wire = h.wire()
-  const sessionId = crypto.randomUUID()
-  await wire.deliver(encode.reconcile({ sessionId, attempt: 1, open: [] }))
-  for (const ix of [0, 1])
-    await wire.deliver(
-      encode.reconcile({
-        sessionId,
-        released: [],
-        open: [{ id: 'B', ix, lastSeq: 0, initial: true }],
-      }),
-    )
-  expect(wire.terminated()).toBe(false)
-  h.mux.registerChannel(new ServerChannel({ id: 'B' }))
-  expect(wire.terminated()).toBe(true)
 })

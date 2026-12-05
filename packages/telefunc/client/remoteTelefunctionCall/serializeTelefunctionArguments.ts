@@ -7,20 +7,19 @@ import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
 import { createRequestReplacer, type Claim, type Replaced } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { loadFeatures, loadedFeatures, loadedFeature } from '../../wire-protocol/values/client/loadFeatures.js'
-import { randomUuid } from '../../utils/randomUuid.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { makeAbortError, throwIfAborted } from './errors.js'
+import { abortOnSignal, makeAbortError, throwIfAborted } from './errors.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
 import { getGcRegistry } from '../../utils/GcRegistry.js'
+import { randomUuid } from '../../utils/randomUuid.js'
 
 type CallContext = {
   telefuncFilePath: string
   telefunctionName: string
-  telefunctionArgs: unknown[]
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
   abortController: AbortController
@@ -42,12 +41,13 @@ type CallRequest = {
 }
 type Claimed = { value: unknown; claim: Claim }
 
-/** Serializes the call's arguments, once, at its invocation, into the body its request sends. */
-function serializeTelefunctionArguments(callContext: CallContext): CallRequest {
+/** Serializes the call's arguments, once, at its invocation, into the body its request sends. `telefunctionArgs` stay
+ *  out of `callContext`, which what the call returns may keep long after the call. */
+function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): CallRequest {
   const dataMain: Record<string, unknown> = {
     file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
-    args: callContext.telefunctionArgs,
+    args: telefunctionArgs,
   }
 
   if (callContext.stream?.transport) {
@@ -62,10 +62,11 @@ function serializeTelefunctionArguments(callContext: CallContext): CallRequest {
   const wants = loadedFeatures().broadcasts?.unconfirmedWants(callContext.telefuncUrl)
   if (wants) dataMain.wants = wants
 
-  const files: Blob[] = []
-  const request: CallRequest = { httpRequestBody: '', requestCloseHandlers: [] }
-  let claimed: Claimed[] | undefined
   const connection = getConnectionOptions(callContext)
+  const files: Blob[] = []
+  const replacedValues: Replaced[] = []
+  let claimed: Claimed[] | undefined
+
   const replacer = createRequestReplacer(
     {
       registerFile: (body) => files.push(body) - 1,
@@ -74,12 +75,12 @@ function serializeTelefunctionArguments(callContext: CallContext): CallRequest {
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        const { ClientChannel, pumpProducerToChannel } = loadedFeature('channels')
-        const channel = new ClientChannel({ channelId: randomUuid(), connection })
-        return { metadata: { channelId: channel.id }, ...pumpProducerToChannel(createProducer(), channel) }
+        const { ClientChannel, pumpClientProducerToChannel } = loadedFeature('channels')
+        // Open the channel first so a full connection rejects before locking the stream.
+        return pumpClientProducerToChannel(createProducer, new ClientChannel({ channelId: randomUuid(), connection }))
       },
     },
-    (replaced) => attach(request, callContext, replaced),
+    (replaced) => replacedValues.push(replaced),
     (value, claim) => {
       const { channels } = loadedFeatures()
       if (!channels) {
@@ -87,9 +88,9 @@ function serializeTelefunctionArguments(callContext: CallContext): CallRequest {
         claimed.push({ value, claim })
         return
       }
-      // Till it is attached, the call's own cleanup doesn't reach the claim.
+      // Till its channel opens, the call's own cleanup doesn't reach the claim.
       try {
-        attach(request, callContext, { value, ...claim.open(channels, connection) })
+        replacedValues.push({ value, ...claim.open(channels, connection) })
       } catch (err) {
         claim.release(err)
         throw err
@@ -97,13 +98,21 @@ function serializeTelefunctionArguments(callContext: CallContext): CallRequest {
     },
     callContext.extensionRequestTypes,
   )
+  let dataMainSerialized: string
   try {
-    const serialized = serialize(dataMain, callContext, replacer)
-    request.httpRequestBody = files.length > 0 ? encodeRequestEnvelope(serialized, files) : serialized
+    dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    cancelUnsentCall(callContext, claimed, err)
+    // The call won't be made: abort channels created for arguments serialized before the failure, and let go of what
+    // it claimed.
+    for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
+    claimed?.forEach(({ claim }) => claim.release(err))
     throw err
   }
+  const request: CallRequest = {
+    httpRequestBody: files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized,
+    requestCloseHandlers: [],
+  }
+  for (const replaced of replacedValues) attach(request, callContext, replaced)
   if (claimed) request.prepareChannels = channelsPreparation(claimed, request, connection, callContext)
   return request
 }
@@ -125,25 +134,18 @@ function channelsPreparation(
         attach(request, callContext, { value, ...claim.open(channels, connection) })
       }
     } catch (err) {
-      cancelUnsentCall(callContext, claimed, err)
+      // The call won't be sent: its abort ends what it opened, and it lets go of what it claimed.
+      callContext.abortController.abort()
+      for (const { claim } of claimed) claim.release(err)
       throw err
     }
   }
 }
 
-/** Undoes a call that ends before it is sent: what it replaced or opened, through its controller, and what it claimed. */
-function cancelUnsentCall(callContext: CallContext, claimed: Claimed[] | undefined, reason: unknown): void {
-  callContext.abortController.abort()
-  claimed?.forEach(({ claim }) => claim.release(reason))
-}
-
 /** Ties a value whose resources are live to its call: the call's abort aborts them, its end closes them, and so does
  *  the app dropping the value. */
 function attach(request: CallRequest, callContext: CallContext, { value, close, abort }: Replaced): void {
-  const { signal } = callContext.abortController
-  const onAbort = () => abort(makeAbortError(undefined, callContext))
-  if (signal.aborted) onAbort()
-  else signal.addEventListener('abort', onAbort, { once: true })
+  abortOnSignal(callContext.abortController.signal, abort, callContext)
   request.requestCloseHandlers.push(close)
 
   // The app's original value is the GC anchor.
@@ -152,7 +154,7 @@ function attach(request: CallRequest, callContext: CallContext, { value, close, 
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
-function serialize(dataMain: unknown, callContext: CallContext, replacer?: Replacer): string {
+function serialize(dataMain: Record<string, unknown>, callContext: CallContext, replacer: Replacer): string {
   let serialized: string
   try {
     serialized = stringify(dataMain, { forbidReactElements: true, replacer })

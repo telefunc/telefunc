@@ -1,10 +1,12 @@
-import { runPlayground } from './.testRun'
+import { runLane } from './lane'
+import { SHORT_RECONNECT } from './pages/channel/e2e-test'
 import { testWireShortReconnect } from './pages/channel/wire-e2e-test'
+import { testFileDownloadPageGone } from './pages/file-download/e2e-test'
 
-process.env.PUBLIC_ENV__STREAM_TRANSPORT = 'channel'
-process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS = JSON.stringify(['ws'])
-process.env.NO_HTTPS = 'true'
-process.env.CHANNEL_CONFIG = JSON.stringify({ reconnectTimeout: 2_000 })
-
-runPlayground('pnpm preview')
-testWireShortReconnect()
+runLane({
+  server: 'preview',
+  stream: 'channel',
+  channel: 'ws',
+  channelConfig: { reconnectTimeout: SHORT_RECONNECT },
+  suites: [testWireShortReconnect, testFileDownloadPageGone],
+})

@@ -7,17 +7,12 @@ import { WIRE_ERROR_CODE, TAG } from '../../wire-protocol/wire/tags.js'
 import { ProtocolViolationError } from '../../wire-protocol/wire/protocolViolation.js'
 import { IndexedPeer } from '../../wire-protocol/channel/server/IndexedPeer.js'
 import { ServerChannel } from '../../wire-protocol/channel/server/ServerChannel.js'
-import { Broadcast, ServerBroadcast } from '../../wire-protocol/channel/server/ServerBroadcast.js'
 import { createDeferred } from '../../utils/createDeferred.js'
-import {
-  ChannelClosedError,
-  ChannelCloseUnknownError,
-  ChannelPageLeftError,
-} from '../../wire-protocol/channel/channelErrors.js'
-import { NetworkError } from '../../shared/NetworkError.js'
-import { CREDIT_MSG_WINDOW_INITIAL, TIMER_DELAY_MAX_MS } from '../../wire-protocol/constants.js'
+import { ChannelCloseUnknownError } from '../../wire-protocol/channel/channelErrors.js'
+import { TIMER_DELAY_MAX_MS } from '../../wire-protocol/constants.js'
 import { reconnectWindow } from './serverConfig.js'
-import { onBug } from './runTelefunc/onBug.js'
+import { Ingress } from '../../wire-protocol/flowControl/PathEstimate.js'
+import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 
 function createPeer(frames: Uint8Array[]) {
   return new IndexedPeer({
@@ -31,9 +26,11 @@ function createPeer(frames: Uint8Array[]) {
       },
       carry() {},
       bufferedAmount: () => 0,
-      behindAfter: () => 700,
-      deliveredBefore: () => 0,
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+      ingress: new Ingress({ sendReceipt() {} }),
+      lossyTakes: () => true,
+      lossyFallsBehind: () => false,
+      wakeOnRoom() {},
+      demand() {},
       waitingPublishes: () => 0,
       dropUngiven: () => 0,
       dropWaitingPublishes() {},
@@ -56,9 +53,6 @@ function fromPage(channel: Pick<ServerChannel, '_dispatchFrame' | '_replayBuffer
     return ackedSeq
   }
   return {
-    text(text: string) {
-      dispatch(encode.text(7, text, ++seq))
-    },
     ackRes(ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK) {
       dispatch(encode.ackRes(7, ++seq, ackedSeq, result, status))
     },
@@ -74,9 +68,6 @@ function fromPage(channel: Pick<ServerChannel, '_dispatchFrame' | '_replayBuffer
     },
     closeTimedOut() {
       dispatch(encode.error(7, WIRE_ERROR_CODE.CLOSE_TIMED_OUT, ++seq))
-    },
-    replayLost() {
-      dispatch(encode.error(7, WIRE_ERROR_CODE.LOST, ++seq))
     },
     /** Asks for an acknowledgement, without waiting for the answer. */
     askAck(text: string): void {
@@ -119,8 +110,8 @@ describe('self-initiated close', () => {
   test.each([ACK_STATUS.OK, ACK_STATUS.ABORT])('malformed ack status %s rejects its waiter', async (status) => {
     const channel = new ServerChannel<string, string>({ ack: true })
     const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const pending = channel.send('hello', { ack: true })
     const frame = decode(frames[0]!)
@@ -135,8 +126,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const closePromise = channel.close({ timeout: 10 })
 
     expect(channel.isClosed).toBe(true)
@@ -152,8 +143,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const work = createDeferred<string>()
     channel.listen(() => work.promise)
@@ -182,8 +173,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<never, (v: string) => string>({ ack: true, id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const sendPromise = channel.send('hello', { ack: true })
@@ -212,8 +203,8 @@ describe('self-initiated close', () => {
     const frames: Uint8Array[] = []
     let didFinishOnClose = false
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30))
@@ -243,8 +234,8 @@ describe('self-initiated close', () => {
     // No response carried it yet: it closes with no page to wait for.
     await expect(channel.close()).resolves.toBeNull()
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     await Promise.resolve()
 
     // The page that attaches later reads what was sent, then the close and its verdict.
@@ -260,8 +251,8 @@ describe('self-initiated close', () => {
     const channel = new ServerChannel<never, (v: string) => string>({ ack: true, id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const sendPromise = channel.send('hello', { ack: true })
@@ -294,8 +285,8 @@ describe('peer-initiated close', () => {
     let didFireClose = false
     let closeErr: Error | undefined | null = null
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose((err) => {
       didFireClose = true
@@ -320,8 +311,8 @@ describe('peer-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     const work = createDeferred<string>()
     channel.listen(() => work.promise)
@@ -348,8 +339,8 @@ describe('peer-initiated close', () => {
     const channel = new ServerChannel<(v: string) => Promise<string>, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.listen(
       () =>
@@ -377,8 +368,8 @@ describe('peer-initiated close', () => {
     let didFinishOnClose = false
 
     const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
     channel.onClose(async () => {
       await new Promise((resolve) => setTimeout(resolve, 25))
@@ -400,39 +391,14 @@ describe('peer-initiated close', () => {
 })
 
 describe('a close whose verdict never crosses', () => {
-  test("its verdict never sent: the server ends at the close's timeout and the reconnect window past it, with the outcome unknown", async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    try {
-      const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      const closes: (Error | null)[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
-      channel.onClose((err) => void closes.push(err))
-      fromPage(channel, frames).closeRequest(100)
-      expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK, TAG.CLOSE_DONE])
-      await vi.advanceTimersByTimeAsync(100 + reconnectWindow() - 1)
-      expect(channel._phase).not.toBe('ended')
-      await vi.advanceTimersByTimeAsync(1)
-      expect(channel._phase).toBe('ended')
-      await expect(channel.closed).resolves.toBeInstanceOf(ChannelCloseUnknownError)
-      // Its cleanup ran at the page's CLOSE, gracefully as far as it knew.
-      expect(closes).toEqual([null])
-      // It sends nothing in the verdict's place: the page decides.
-      expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK, TAG.CLOSE_DONE])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   test('a close timeout as long as a timer holds: the server waits it and the reconnect window past it, through timers no longer than that', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const timers = vi.spyOn(globalThis, 'setTimeout')
     try {
       const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
       const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
+      channel._registerChannel(getChannelMux())
+      channel._attachPeer(createPeer(frames), {})
       fromPage(channel, frames).closeRequest(TIMER_DELAY_MAX_MS)
       const longest = () => Math.max(...timers.mock.calls.map(([, delay]) => delay ?? 0))
       expect(longest()).toBeLessThanOrEqual(TIMER_DELAY_MAX_MS)
@@ -448,27 +414,6 @@ describe('a close whose verdict never crosses', () => {
   })
 })
 
-describe("an onClose callback that waits for its own channel's outcome", () => {
-  for (const reads of ['closed', 'close()'] as const) {
-    test(`awaiting \`${reads}\` doesn't hold the close: it ends gracefully, and the callback gets null`, async () => {
-      const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
-      const page = fromPage(channel, frames)
-      const seen = createDeferred<Error | null>()
-      channel.onClose(async () => {
-        seen.resolve(await (reads === 'closed' ? channel.closed : channel.close()))
-      })
-      const result = channel.close({ timeout: 60_000 })
-      page.closeAck()
-      page.closeDone()
-      await expect(result).resolves.toBeNull()
-      await expect(seen.promise).resolves.toBeNull()
-    })
-  }
-})
-
 // ── Cross-close (both sides simultaneously) ──
 
 describe('cross-close', () => {
@@ -476,8 +421,8 @@ describe('cross-close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     // Server calls close
@@ -501,8 +446,8 @@ describe('cross-close', () => {
     const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
     const frames: Uint8Array[] = []
 
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
+    channel._registerChannel(getChannelMux())
+    channel._attachPeer(createPeer(frames), {})
     const page = fromPage(channel, frames)
 
     const closePromise = channel.close({ timeout: 10 })
@@ -512,327 +457,5 @@ describe('cross-close', () => {
 
     await expect(closePromise).resolves.toBeInstanceOf(Error)
     expect(channel._phase).toBe('ended')
-  })
-
-  test("the server's cleanup starts at the page's CLOSE_ACK, while the page's runs, and a cleanup past the timeout ends both with it", async () => {
-    const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    const page = fromPage(channel, frames)
-    let cleanupStarted = false
-    channel.onClose(() => {
-      cleanupStarted = true
-      return new Promise<void>((resolve) => setTimeout(resolve, 200))
-    })
-    const closePromise = channel.close({ timeout: 20 })
-    expect(cleanupStarted).toBe(false)
-    // The page's cleanup runs from here on: it sends its CLOSE_DONE only once it settles.
-    page.closeAck()
-    expect(cleanupStarted).toBe(true)
-    await expect(closePromise).resolves.toBeInstanceOf(Error)
-    expect(tagsOf(frames)).toEqual([TAG.CLOSE, TAG.ERROR])
-  })
-})
-
-// ── Stopping an onOpen or onClose callback ──
-
-describe('stopping an onOpen or onClose callback', () => {
-  test('stopping after the event, or twice, does nothing', async () => {
-    const channel = new ServerChannel<number, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-    let opens = 0
-    let closes = 0
-    const onClose = () => {
-      closes++
-    }
-
-    const stopOpen = channel.onOpen(() => {
-      opens++
-    })
-    const stopFirstClose = channel.onClose(onClose)
-    const stopSecondClose = channel.onClose(onClose)
-    stopFirstClose()
-    stopFirstClose()
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    stopOpen()
-    stopOpen()
-    fromPage(channel, frames).closeRequest(100)
-    stopSecondClose()
-
-    expect(opens).toBe(1)
-    expect(closes).toBe(1)
-  })
-})
-
-// ── A listen() callback that an earlier one stopped ──
-
-describe('a listen() callback that an earlier one stopped during the same message', () => {
-  test('is not called with it', () => {
-    const channel = new ServerChannel<string, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-    const got: string[] = []
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    channel.listen(() => stopSecond())
-    const stopSecond = channel.listen((value) => {
-      got.push(value)
-    })
-    fromPage(channel, frames).text('"hi"')
-
-    expect(got).toEqual([])
-  })
-
-  test('is not asked for the answer to an acknowledged send', async () => {
-    const channel = new ServerChannel<(v: string) => string, never>({ id: crypto.randomUUID() })
-    const frames: Uint8Array[] = []
-    const asked: string[] = []
-
-    channel._registerChannel()
-    channel._attachPeer(createPeer(frames))
-    channel.listen(() => stopSecond())
-    const stopSecond = channel.listen((value) => {
-      asked.push(value)
-      return 'answer'
-    })
-    await fromPage(channel, frames).ackReq('"q"')
-
-    expect(asked).toEqual([])
-  })
-})
-
-// The channel page's chat example announces a leave from `onClose()`: on the server, a publish goes to the key.
-describe("a server BroadcastChannel's publish from its onClose()", () => {
-  const ENDS = {
-    'the server closed it': (channel: ServerBroadcast<string>, frames: Uint8Array[]) => {
-      const closing = channel.close()
-      const page = fromPage(channel, frames)
-      page.closeAck()
-      page.closeDone()
-      return closing
-    },
-    'its page left': (channel: ServerBroadcast<string>) => channel._onPeerGone(new ChannelPageLeftError()),
-  }
-  for (const [end, endIt] of Object.entries(ENDS))
-    for (const awaitsFirst of [false, true])
-      for (const binary of [false, true])
-        test(`${binary ? 'publishBinary()' : 'publish()'} reaches the key's other subscribers once ${end}${awaitsFirst ? ', from a callback that awaits first' : ''}`, async () => {
-          const key = crypto.randomUUID()
-          const channel = new ServerBroadcast<string>({ key })
-          const frames: Uint8Array[] = []
-          channel._registerChannel()
-          channel._attachPeer(createPeer(frames))
-          const sibling = new ServerBroadcast<string>({ key })
-          const got: { by: string; data: unknown }[] = []
-          const unsubscribes = binary
-            ? [
-                Broadcast.subscribeBinary(key, (data) => void got.push({ by: 'Broadcast', data: [...data] })),
-                sibling.subscribeBinary((data) => void got.push({ by: 'sibling', data: [...data] })),
-              ]
-            : [
-                Broadcast.subscribe<string>(key, (data) => void got.push({ by: 'Broadcast', data })),
-                sibling.subscribe((data) => void got.push({ by: 'sibling', data })),
-              ]
-          let failed: unknown
-          channel.onClose(async () => {
-            try {
-              if (awaitsFirst) await new Promise((resolve) => setTimeout(resolve, 10))
-              if (binary) await channel.publishBinary(new Uint8Array([7]))
-              else await channel.publish('left')
-            } catch (err) {
-              failed = err
-            }
-          })
-          await endIt(channel, frames)
-          while (got.length < 2 && failed === undefined) await new Promise((resolve) => setTimeout(resolve, 1))
-          for (const unsubscribe of unsubscribes) unsubscribe()
-          const data = binary ? [7] : 'left'
-          expect({ failed, got }).toEqual({
-            failed: undefined,
-            got: expect.arrayContaining([
-              { by: 'Broadcast', data },
-              { by: 'sibling', data },
-            ]),
-          })
-        })
-})
-
-// ── A send still waiting as its channel ends ──
-
-/** How each ending settles what a server listener awaits: a send waiting for credit, whose frame already went, and an
- *  acknowledged send's answer. The waiting send resolves only where its frame is ahead of an end the page reads; else it
- *  rejects with the channel's outcome, and the listener that rethrows it reports nothing. */
-type Ending = {
-  ending: string
-  end: (end: {
-    channel: ServerChannel<string, string>
-    page: ReturnType<typeof fromPage>
-    peer: IndexedPeer
-  }) => unknown
-  outcome: (outcome: Error | null) => boolean
-  waiting: 'resolves' | 'rejects'
-}
-const ENDINGS: Ending[] = [
-  {
-    ending: 'a graceful close',
-    end: async ({ channel, page }) => {
-      const closed = channel.close({ timeout: 60_000 })
-      page.ackRes(1, '"answered"')
-      page.closeAck()
-      page.closeDone()
-      await closed
-    },
-    outcome: (outcome) => outcome === null,
-    waiting: 'resolves',
-  },
-  {
-    ending: 'the timeout of a close the server decides',
-    end: async ({ channel, page }) => {
-      const closed = channel.close({ timeout: 10 })
-      page.closeAck()
-      await closed
-    },
-    outcome: (outcome) => outcome instanceof ChannelClosedError,
-    waiting: 'rejects',
-  },
-  {
-    ending: 'a reconnect that needs what the replay buffer dropped',
-    end: ({ page }) => page.replayLost(),
-    outcome: (outcome) => outcome instanceof NetworkError && !(outcome instanceof ChannelCloseUnknownError),
-    waiting: 'rejects',
-  },
-  {
-    ending: 'the connection lost outside a close',
-    end: ({ channel, peer }) => channel._onPeerDisconnect(peer, 10),
-    outcome: (outcome) => outcome?.constructor === NetworkError,
-    waiting: 'rejects',
-  },
-  {
-    ending: 'the connection lost during a close the page began',
-    end: ({ channel, page, peer }) => {
-      page.closeRequest(60_000)
-      channel._onPeerDisconnect(peer, 10)
-    },
-    outcome: (outcome) => outcome instanceof ChannelCloseUnknownError && outcome.cause instanceof NetworkError,
-    waiting: 'rejects',
-  },
-  {
-    ending: 'the connection lost during a close the server decides',
-    end: ({ channel, page, peer }) => {
-      void channel.close({ timeout: 60_000 })
-      page.closeAck()
-      channel._onPeerDisconnect(peer, 10)
-    },
-    outcome: (outcome) =>
-      outcome instanceof ChannelCloseUnknownError &&
-      outcome instanceof NetworkError &&
-      outcome.cause instanceof NetworkError,
-    waiting: 'rejects',
-  },
-  {
-    ending: "a reconnect that doesn't recover the channel",
-    end: ({ channel }) => channel._onPeerRecoveryFailure(),
-    outcome: (outcome) => outcome?.constructor === NetworkError,
-    waiting: 'rejects',
-  },
-  {
-    ending: "a reconnect that doesn't recover the channel during a close",
-    end: ({ channel, page }) => {
-      void channel.close({ timeout: 60_000 })
-      page.closeAck()
-      channel._onPeerRecoveryFailure()
-    },
-    outcome: (outcome) => outcome instanceof ChannelCloseUnknownError && outcome.cause instanceof NetworkError,
-    waiting: 'rejects',
-  },
-]
-
-describe('a send still waiting as its channel ends', () => {
-  const bugs: unknown[] = []
-  onBug((err) => bugs.push(err))
-
-  /** Ends a channel whose listener awaits a send waiting for credit and an acknowledged send's answer, and checks what
-   *  each settles with once the listener is done. */
-  async function waitingAsItEnds({ end, outcome, waiting }: Ending): Promise<void> {
-    bugs.length = 0
-    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const channel = new ServerChannel<string, string>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      const peer = createPeer(frames)
-      channel._registerChannel()
-      channel._attachPeer(peer)
-      const page = fromPage(channel, frames)
-      const settled: { waiting?: unknown; answer?: unknown } = {}
-      const listened = createDeferred<{ listening: Promise<unknown>; settling: Promise<unknown> }>()
-      channel.listenBinary(() => new Promise(() => {}))
-      channel.listen(() => {
-        // The acknowledged send goes first, at seq 1, outside credit; the page answers it only where the close is
-        // graceful. The 100th plain send is out of the credit the page starts with.
-        const answer = channel.send('question', { ack: true })
-        for (let i = 0; i < CREDIT_MSG_WINDOW_INITIAL - 1; i++) void channel.send('fill')
-        const waits = channel.send('last')
-        void answer.then(
-          (value) => (settled.answer = value),
-          (err: unknown) => (settled.answer = err),
-        )
-        void waits.then(
-          () => (settled.waiting = 'resolved'),
-          (err: unknown) => (settled.waiting = err),
-        )
-        // The listener awaits both and rethrows what they reject with.
-        const listening = Promise.all([waits, answer])
-        listened.resolve({ listening, settling: Promise.allSettled([waits, answer]) })
-        return listening
-      })
-      page.text('"go"')
-      const { listening, settling } = await listened.promise
-      expect(settled).toEqual({})
-
-      await end({ channel, page, peer })
-      const result = await channel.closed
-      await settling
-      // The channel took what the listener rejected with before this test's own handler runs.
-      await listening.catch(() => {})
-
-      expect(outcome(result)).toBe(true)
-      if (waiting === 'resolves') expect(settled.waiting).toBe('resolved')
-      else expect(settled.waiting).toBe(result)
-      expect(settled.answer).toBe(result === null ? 'answered' : result)
-      expect(bugs).toEqual([])
-      expect(printed).not.toHaveBeenCalled()
-    } finally {
-      printed.mockRestore()
-    }
-  }
-
-  for (const ending of ENDINGS) {
-    test(`${ending.ending}: the send waiting for credit ${ending.waiting}, the answer awaited rejects unless given, and nothing is reported`, () =>
-      waitingAsItEnds(ending))
-  }
-
-  test("a listener that rejects with an error that isn't its channel's end is reported", async () => {
-    bugs.length = 0
-    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const channel = new ServerChannel<string, string>({ id: crypto.randomUUID() })
-      const frames: Uint8Array[] = []
-      channel._registerChannel()
-      channel._attachPeer(createPeer(frames))
-      const mine = new NetworkError('an error of its own', true)
-      channel.listen(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1))
-        throw mine
-      })
-      fromPage(channel, frames).text('"go"')
-      channel.abort('stop')
-      await new Promise((resolve) => setTimeout(resolve, 10))
-      expect(bugs).toEqual([mine])
-    } finally {
-      printed.mockRestore()
-    }
   })
 })

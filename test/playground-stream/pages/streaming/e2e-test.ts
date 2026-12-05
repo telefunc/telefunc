@@ -2,16 +2,9 @@ export { testStreaming, testStreamingRequestContext }
 
 import { readFileSync } from 'node:fs'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  resetCleanupState,
-  getCleanupState,
-  forceServerGc,
-  serverHeapUsed,
-  navigate,
-  getResult,
-  expectServerError,
-  withRoute,
-} from '../../e2e-utils'
+import { navigate, getResult, expectServerError, withRoute } from '../../e2e-utils'
+import { resetServerState, serverState, serverMemory } from '../../control'
+import type { LaneView } from '../../lane'
 
 const stallWarning = 'read all of the streams a call returned concurrently'
 
@@ -28,8 +21,9 @@ function testStreamingRequestContext() {
   })
 }
 
-function testStreaming(isDev: boolean, inDocker = false) {
-  if (!isDev) {
+function testStreaming(lane: LaneView) {
+  const { inDocker } = lane
+  if (!lane.isDev) {
     test("streaming: a call whose streams code can't load rejects with ConnectionError, and the next call loads it", async () => {
       await navigate(`${getServerUrl()}/streaming`)
       const manifest: Record<string, { file: string }> = JSON.parse(
@@ -138,7 +132,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
   })
 
   test('streaming: two generators multiplexed', async () => {
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-two-generators')
     await autoRetry(async () => {
       const result = await getResult('#streaming-result')
@@ -146,13 +140,13 @@ function testStreaming(isDev: boolean, inDocker = false) {
       expect(result.second).deep.equal([10, 20, 30])
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.twoGeneratorsClosed).not.toBe('')
     })
   })
 
   test('streaming: stream + generator multiplexed', async () => {
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-stream-and-generator')
     await autoRetry(async () => {
       const result = await getResult('#streaming-result')
@@ -160,13 +154,13 @@ function testStreaming(isDev: boolean, inDocker = false) {
       expect(result.values).deep.equal([1])
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.streamAndGeneratorClosed).not.toBe('')
     })
   })
 
   test('streaming: multiple promises multiplexed', async () => {
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-multiple-promises')
     // Fast promise should resolve first
     await autoRetry(async () => {
@@ -185,7 +179,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
     })
     // onClose fires after all streams complete
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.multiplePromisesClosed).not.toBe('')
     })
   })
@@ -214,7 +208,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
   })
 
   test('streaming: cancel generator + promise — chunks arrive incrementally', async () => {
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-mixed-endless-cancel')
 
@@ -240,7 +234,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
 
     // After all consumers done, onClose should fire
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.mixedEndless).toBe('cleaned-up')
       expect(state.mixedEndlessClosed).not.toBe('')
     })
@@ -257,7 +251,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
   })
 
   test('streaming: abort(res) on multiplexed return object', async () => {
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-abort-multiplexed')
     await autoRetry(async () => {
       const result = await getResult('#streaming-result')
@@ -268,7 +262,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
       expect(result.genValues).lengthOf(2)
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.mixedEndless).toBe('cleaned-up')
       expect(state.mixedEndlessClosed).not.toBe('')
     })
@@ -362,7 +356,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     // Half-duplex: browser withholds the response until upload completes,
     // so progress updates arrive simultaneously on the client side.
     // When full duplex is supported, client duration will exceed server duration
@@ -390,7 +384,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
     })
   }
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     test('streaming: an unread returned stream past 1 MiB stops the other, until it is read too', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-unread-stream-stops-the-other')
@@ -454,15 +448,14 @@ function testStreaming(isDev: boolean, inDocker = false) {
           fileBytes: [7],
           streamBytes: 32 * 1024 * 1024,
         })
-        expect(Number((await getCleanupState()).fileBesideStreamPulls)).at.most(64)
+        expect(Number((await serverState()).fileBesideStreamPulls)).at.most(64)
       })
     })
   }
 
   test("streaming: a long-lived returned stream doesn't grow the server's heap with each chunk", async () => {
     await navigate(`${getServerUrl()}/streaming`)
-    await forceServerGc()
-    const before = await serverHeapUsed()
+    const before = (await serverMemory(lane)).heapUsed
     await page.click('#test-many-tiny-chunks')
     await autoRetry(async () => expect((await getResult('#streaming-result')).chunks).toBe(200_000), {
       timeout: 60_000,
@@ -470,8 +463,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
     // What the page hasn't acknowledged yet stays held, a moment over SSE, so what counts is where it settles.
     await autoRetry(
       async () => {
-        await forceServerGc()
-        expect((await serverHeapUsed()) - before).lessThan(16 * 1024 * 1024)
+        expect((await serverMemory(lane)).heapUsed - before).lessThan(16 * 1024 * 1024)
       },
       { timeout: 10_000 },
     )
@@ -487,7 +479,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT !== 'channel') {
+  if (lane.stream !== 'channel') {
     test('streaming: a returned stream of one 256 MiB chunk reaches the page whole', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-one-large-returned-chunk')
@@ -511,7 +503,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
         key = (await getResult('#streaming-result')).key
       })
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state[`endless_${key}`]).toBe('cancelled')
       })
     })
@@ -519,7 +511,7 @@ function testStreaming(isDev: boolean, inDocker = false) {
 
   test('streaming: cancelling a returned stream that failed, or a generator whose finally throws, leaves the server answering', async () => {
     await navigate(`${getServerUrl()}/streaming`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-cancel-failed-streams')
     await autoRetry(async () => {
       const result = await getResult('#streaming-result')
@@ -528,12 +520,13 @@ function testStreaming(isDev: boolean, inDocker = false) {
       expect(result.nextCall).deep.equal([1, 2, 3, 4, 5])
     })
     // The page's cancel returned the generator: its `finally` ran.
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      expect((await getCleanupState()).generatorFinallyThrowsRan).toBe('true')
+      expect((await serverState()).generatorFinallyThrowsRan).toBe('true')
     })
   })
 
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel') {
+  if (lane.stream === 'channel') {
     test('streaming: channel values arrive whole across parts and preserve empty response chunks', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-values-larger-than-a-part')
@@ -565,13 +558,13 @@ function testStreaming(isDev: boolean, inDocker = false) {
 
   test('streaming: a call whose stream is returned beside a value that fails to serialize rejects as a bug, and the stream is cancelled', async () => {
     await navigate(`${getServerUrl()}/streaming`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-stream-then-circular')
     await autoRetry(async () => {
       expect((await getResult('#streaming-result')).error).toContain('Internal Server Error')
     })
     await autoRetry(async () => {
-      expect((await getCleanupState()).streamThenCircularCancelled).toBe('true')
+      expect((await serverState()).streamThenCircularCancelled).toBe('true')
     })
     expectServerError('Cannot serialize value returned by telefunction onStreamThenCircular()', inDocker)
   })

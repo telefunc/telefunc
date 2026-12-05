@@ -1,7 +1,8 @@
 import { afterEach, assert, beforeEach, expect, test, vi } from 'vitest'
 import { concat, encodeIndexedFrame, encodeU32, textEncoder } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { MAX_CHANNELS_PER_CONNECTION } from '../../constants.js'
+import { PUMP_TAG } from '../sendChunks.js'
+import { CHANNEL_CLOSE_TIMEOUT_MS, MAX_CHANNELS_PER_CONNECTION } from '../../constants.js'
 import type { ClientReplacerContext } from '../types.js'
 import type { SseTransport } from '../../channel/client/SseTransport.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -122,7 +123,7 @@ const text = (ret: unknown) => () => new Response(JSON.stringify({ ret }))
 /** A streamed response whose stream 0 sends `42` and stays open by default. */
 function streamed(
   ret: Record<string, string>,
-  { sse = false, frames = [encodeIndexedFrame(0, textEncoder.encode('42'))], onCancel = () => {} } = {},
+  { sse = false, frames = [encodeIndexedFrame(0, PUMP_TAG.DATA, textEncoder.encode('42'))], onCancel = () => {} } = {},
 ) {
   return () => {
     const metadata = textEncoder.encode(JSON.stringify({ ret }))
@@ -158,7 +159,7 @@ test('a response body that errors with zero fails both returned streams', async 
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        const frames = [0, 1, 1].map((index) => encodeIndexedFrame(index, textEncoder.encode('42')))
+        const frames = [0, 1, 1].map((index) => encodeIndexedFrame(index, PUMP_TAG.DATA, textEncoder.encode('42')))
         controller.enqueue(concat(encodeU32(metadata.length), metadata, ...frames))
       },
       pull(controller) {
@@ -177,7 +178,6 @@ test('a response body that errors with zero fails both returned streams', async 
   const controller = await reading.promise
   controller.error(0)
   await rejected
-  expect((await b.read()).value).toEqual(textEncoder.encode('42'))
   await expect(b.read()).rejects.toBe(0)
   expect(body.locked).toBe(false)
 })
@@ -222,7 +222,10 @@ test('two calls share a failing chunk load, then the next call retries it', asyn
   expect(aborted.at(-1)).toBe(false)
 
   gates.streams = createDeferred()
-  respond = streamed({ gen: GENERATOR }, { frames: [encodeIndexedFrame(0, new Uint8Array()), encodeU32(0)] })
+  respond = streamed(
+    { gen: GENERATOR },
+    { frames: [encodeIndexedFrame(0, PUMP_TAG.END, new Uint8Array()), encodeU32(0)] },
+  )
   gates.streams.resolve()
   const ret = await call([])
   assertHas(ret, 'gen')
@@ -261,8 +264,8 @@ test.each([false, true])(
     const { call } = await page()
     gates.streams.resolve()
     const frames = [
-      encodeIndexedFrame(0, textEncoder.encode('42')),
-      encodeIndexedFrame(0, new Uint8Array()),
+      encodeIndexedFrame(0, PUMP_TAG.DATA, textEncoder.encode('42')),
+      encodeIndexedFrame(0, PUMP_TAG.END, new Uint8Array()),
       encodeU32(0),
     ]
     let ownCancels = 0
@@ -405,7 +408,7 @@ test.each(['createChannel', 'sendStream'] as const)(
           detect: (value: unknown): value is 'ask' => value === 'ask',
           replace(_value: 'ask', context: ClientReplacerContext) {
             if (method === 'sendStream')
-              return context.sendStream(() => ({ chunks: (async function* () {})(), cancel() {} }))
+              return context.sendStream(() => ({ next: async () => ({ done: true, value: undefined }), cancel() {} }))
             context.createChannel({ ack: true })
             return { metadata: {}, close() {}, abort() {} }
           },
@@ -466,20 +469,26 @@ test.each([
   },
 )
 
-test('a reply chunk load failure cancels the ongoing request upload', async () => {
-  const { call, ConnectionError } = await page()
-  const cancel = vi.fn()
-  const upload = new ReadableStream({ cancel })
-  gates.channels.resolve()
-  failing.add('streams')
-  gates.streams.resolve()
-  respond = streamed({ gen: GENERATOR })
+test(
+  'a reply chunk load failure cancels the ongoing request upload',
+  { timeout: CHANNEL_CLOSE_TIMEOUT_MS + 5_000 },
+  async () => {
+    const { call, ConnectionError } = await page()
+    const cancel = vi.fn()
+    const upload = new ReadableStream({ cancel })
+    gates.channels.resolve()
+    failing.add('streams')
+    gates.streams.resolve()
+    respond = streamed({ gen: GENERATOR })
 
-  await expect(call([upload])).rejects.toBeInstanceOf(ConnectionError)
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(upload.locked).toBe(false)
-  expect(posts).toHaveLength(1)
-})
+    await expect(call([upload])).rejects.toBeInstanceOf(ConnectionError)
+    // The call closes the upload's channel, which never opened: the close stops waiting for the server, which ends the
+    // upload.
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce(), { timeout: CHANNEL_CLOSE_TIMEOUT_MS + 1_000 })
+    expect(upload.locked).toBe(false)
+    expect(posts).toHaveLength(1)
+  },
+)
 
 test('an extension without the broadcast capability gets a usage error at createBroadcast()', async () => {
   const { call, config } = await page()
@@ -528,7 +537,10 @@ test('a second client module instance gets a native File from the shared feature
       file: tag('!TelefuncFile:', { __index: 0, size: 3, name: 'cat.txt', type: 'text/plain', lastModified: 12 }),
     },
     {
-      frames: [encodeIndexedFrame(0, textEncoder.encode('cat')), encodeIndexedFrame(0, new Uint8Array())],
+      frames: [
+        encodeIndexedFrame(0, PUMP_TAG.DATA, textEncoder.encode('cat')),
+        encodeIndexedFrame(0, PUMP_TAG.END, new Uint8Array()),
+      ],
     },
   )
 

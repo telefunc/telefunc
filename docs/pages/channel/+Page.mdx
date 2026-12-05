@@ -181,7 +181,7 @@ On the server, `send()` sends `ServerMessage`. On the client, `send()` sends `Cl
 const channel = new Channel<ClientToServer, ServerToClient>({ ack: true })
 
 // Every send() returns a Promise with the listener's return value
-const ack = await channel.send({ type: 'status', text: 'OK' })
+const ack = await channel.send({ type: 'system', text: 'OK' })
 ```
 
 #### Per-send
@@ -243,7 +243,7 @@ channel.send({ type: 'ping' }) // no await needed
 
 ## `Broadcast`
 
-`Broadcast` is a keyed pub/sub **bus**: a message published to a `key` goes out to the subscribers of that `key` — server-side subscribers (via `Broadcast.subscribe()`) and clients bridged into the `key` (via <Link href="#new-broadcastchannel">`new BroadcastChannel()`</Link>). Publishers and subscribers are decoupled; all they share is the `key` string. It's the fan-out layer that `new BroadcastChannel()` is built on.
+`Broadcast` is a keyed pub/sub **bus**: a message published to a `key` reaches every subscriber of that `key` — server-side subscribers (via `Broadcast.subscribe()`) and clients bridged into the `key` (via <Link href="#new-broadcastchannel">`new BroadcastChannel()`</Link>). Publishers and subscribers are decoupled; all they share is the `key` string. It's the fan-out layer that `new BroadcastChannel()` is built on.
 
 The static methods run purely on the server — no client, no handle, no lifecycle — and take the `key` as their first argument:
 
@@ -280,7 +280,7 @@ info.timestamp  // server timestamp (Unix epoch ms)
 
 > It creates a `Channel` to the one client that received it, and bridges that client onto a `Broadcast` key.
 >
-> Return it from a telefunction and the receiving client can `publish()` / `subscribe()` on the key — the server fans each message out to the members subscribed to the key, client-side and server-side. For a client that falls behind, see `lossy` and <Link href="#errors" /> below.
+> Return it from a telefunction and the receiving client can `publish()` / `subscribe()` on the key — every message reaches every member of the group (both client-side and server-side).
 
 
 <Warning>
@@ -372,10 +372,10 @@ broadcast.subscribe((n) => showToast(n))
 
 | Method | Description |
 |---|---|
-| `publish(data)` | Publish to subscribers of the key, subject to the <Link href="#errors">limits below</Link>. Returns a receipt. |
-| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect, or once you remove it while the channel is open. |
-| `publishBinary(data)` | Publish raw binary to subscribers of the key. Returns a receipt. |
-| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function whose `opened` promise follows the same rules. |
+| `publish(data)` | Publish to every subscriber of the key. Returns a receipt. |
+| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function. |
+| `publishBinary(data)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
+| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function. |
 | `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
@@ -386,7 +386,7 @@ broadcast.subscribe((n) => showToast(n))
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen` / `onClose` / `close` / `abort` since there's no instance to manage.
 
-> For updates such as prices, use `new BroadcastChannel({ key, lossy: true })`. When a subscriber falls behind, Telefunc drops older queued messages to make room for newer ones. The channel closes with `ChannelOverflowError` if even the newest message cannot fit.
+> Where only the newest message matters (such as a live price), use `new BroadcastChannel({ key, lossy: true })`: slow clients skip to the newest message, and a client's newer `publish()` replaces earlier unsent ones.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -397,7 +397,7 @@ The difference is what a message is addressed to: a channel message is addressed
 
 A channel is a conversation, like a phone call: two fixed ends (the server and the one client that received the channel), private to them, ending when either side hangs up.
 
-A broadcast is an announcement, like a radio frequency: whoever tunes in to the `key` hears what is published to it, members come and go, and the `key` belongs to no one.
+A broadcast is an announcement, like a radio frequency: whoever tunes in to the `key` receives everything published to it, members come and go, and the `key` belongs to no one.
 
 Only the two ends of a channel can use it, while anything that knows a broadcast's `key` can join it. A channel ends when either side closes it, while a broadcast outlives any single member.
 
@@ -411,7 +411,7 @@ Only the two ends of a channel can use it, while anything that knows a broadcast
 |---|---|---|
 | Topology | One server ↔ one client | All members sharing a `key` (server and client) |
 | Methods | `send()` / `listen()` | `publish()` / `subscribe()` |
-| Delivery | The other end | Subscribers of the `key`, including the publisher if subscribed |
+| Delivery | The other end | Every subscriber of the `key`, including the publisher |
 | Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientMessageType, ServerMessageType>`</li><li>The server uses the `new Channel()` instance, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance</li></ul> |
 | Message return | The other end's reply (if `{ ack: true }`) | A receipt: `{ key, seq, timestamp }` |
 | `close()` | Closes the channel for both ends | Detaches this member; the group lives on |
@@ -425,10 +425,9 @@ Channels and broadcasts signal failure through these errors:
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | Connection lost beyond `reconnectTimeout`, replay evicted while offline, or, on the server, the user left the page | Closed | Auto-closed — recreate if needed |
+| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed more messages than the replay buffer holds | Closed | Auto-closed — recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelOverflowError` | A `send()` hit the server's memory limit | Open, unless the refusal itself cannot fit | Await each send. Recreate the channel if it closed. Before retrying an acknowledged send, account for any work the listener may already have done. |
-| `ChannelOverflowError` | Client messages outran the server's memory limit | Closed | Recreate the channel; `await` sends and finish `listen()` callbacks sooner |
+| `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
 
 > A graceful `close()` isn't an error (`onClose(err)` receives `null`).
@@ -440,9 +439,10 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts:
+If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts within `reconnectTimeout`:
 
-- On reconnect, Telefunc resends the reliable messages it kept for the other end, in order, including those buffered while the client was offline.
+- Messages sent while offline are buffered and delivered in order on reconnect (within the <Link href="/channel-config">memory budget</Link>; `lossy: true` sends may be skipped).
+- Messages lost in the disconnect are resent after reconnect while the replay buffer still holds them.
 - `onOpen()` fires only on initial open, `onClose()` only on permanent close.
 
 > Reconnection is automatic — you don't need to handle it in your application code.

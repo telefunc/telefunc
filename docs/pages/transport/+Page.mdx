@@ -89,7 +89,7 @@ All channels share a single multiplexed connection per server URL, so opening ma
 
 ### WebSocket
 
-By default, the server accepts WebSocket upgrades from pages on its public host. When the browser reports that the page is from another origin in `Sec-Fetch-Site`, the server requires that origin to be listed. To open a WebSocket from another host, list the page's origin. A page whose WebSocket is refused uses SSE if enabled.
+By default, the server accepts WebSocket connections only from same-origin pages (cross-origin pages with HTTP CORS configured still work over SSE). To allow WebSocket connections from another origin, list it in `config.channel.allowedOrigins`:
 
 ```ts
 // server.ts
@@ -97,13 +97,11 @@ By default, the server accepts WebSocket upgrades from pages on its public host.
 
 import { config } from 'telefunc'
 
-// The pages are served from app.example.com, the telefunctions from api.example.com
+// Pages are served from app.example.com, telefunctions from api.example.com
 config.channel.allowedOrigins = ['https://app.example.com']
 ```
 
-> A leading `*.` stands for any one subdomain, as in `'https://*.example.com'`.
->
-> If your reverse proxy terminates TLS or rewrites `Host`, configure the trusted edge proxy to overwrite any client-supplied `X-Forwarded-Host` and `X-Forwarded-Proto` with the public host and scheme, and configure additional trusted hops to preserve that first value.
+> A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
 
 
 

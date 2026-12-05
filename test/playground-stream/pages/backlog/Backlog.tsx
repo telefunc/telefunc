@@ -1,4 +1,5 @@
 export { Backlog }
+export type { BacklogState }
 
 import React, { useEffect, useRef, useState } from 'react'
 import { onBacklog } from './Backlog.telefunc'

@@ -1,6 +1,6 @@
 export { FrameDemuxer }
 
-import { assertWarning } from '../../../../utils/assert.js'
+import { assert, assertWarning } from '../../../../utils/assert.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
@@ -8,7 +8,8 @@ import type { StreamSource } from '../../types.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
-import { ownIndexedPayload } from '../../../wire/envelope.js'
+import { concatAll, ownIndexedPayload } from '../../../wire/envelope.js'
+import { PUMP_TAG } from '../../sendChunks.js'
 
 /** How long code may wait behind another stream's full buffer before the page warns. Handling a chunk takes far less, and
  *  the wait only counts while nothing is being read, so a slow network doesn't count. */
@@ -36,6 +37,8 @@ class FrameDemuxer {
   private streamReader: InlineStreamReader
   private telefunctionName: string
   private bufferedByIndex = new Map<number, { frames: Fifo<Uint8Array<ArrayBuffer>>; bytes: number }>()
+  /** The parts of each index's chunk not yet whole: its consumer gets the chunk whole, as from a stream's channel. */
+  private parts = new Map<number, { chunks: Uint8Array<ArrayBuffer>[]; bytes: number }>()
   private indexWaiters = new Map<number, Deferred<Uint8Array<ArrayBuffer> | null>>()
   private reading = false
   /** The index whose unread buffer stopped reading; reading only restarts once that consumer drains or cancels. */
@@ -66,6 +69,7 @@ class FrameDemuxer {
     // Drop buffered frames for this index. A finished one isn't counted as cancelled too: counted twice, it would cancel
     // the body under a stream still being read.
     this.bufferedByIndex.delete(index)
+    this.parts.delete(index)
     if (this.doneIndices.has(index)) return
     this.cancelledIndices.add(index)
     // Resolve any pending waiter with null (stream ended for this consumer)
@@ -94,7 +98,8 @@ class FrameDemuxer {
 
     const buffer = this.bufferedByIndex.get(index)
     const buffered = buffer?.frames.shift()
-    if (buffer && buffered) {
+    if (buffered !== undefined) {
+      assert(buffer)
       buffer.bytes -= buffered.byteLength
       this.resumeIfUnblocked(index)
       this.ensureReading()
@@ -105,6 +110,8 @@ class FrameDemuxer {
 
     const waiter = createDeferred<Uint8Array<ArrayBuffer> | null>()
     this.indexWaiters.set(index, waiter)
+    // Reading may have stopped on this index's unfinished chunk, which a waiting consumer assembles past the cap.
+    this.resumeIfUnblocked(index)
     this.ensureReading()
     return waiter.promise
   }
@@ -121,8 +128,15 @@ class FrameDemuxer {
     return {
       readNextChunk,
       bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts),
+      // Pulls only as the consumer reads, so a waiting index is one the app reads and an unread one counts toward the cap.
       stream: (opts) =>
-        createReadableChunkStream({ readNextChunk: readOwnedChunk, cancel, isCancelled, readOptions: opts }),
+        createReadableChunkStream({
+          readNextChunk: readOwnedChunk,
+          cancel,
+          isCancelled,
+          readOptions: opts,
+          highWaterMark: 0,
+        }),
       cancel,
       // Inline streams abort via HTTP body reader cancellation, which reading that has stopped doesn't see.
       abort: (abortError) => this.failWaiters(abortError),
@@ -142,7 +156,7 @@ class FrameDemuxer {
       while (this.indexWaiters.size > 0) {
         const frame = await this.streamReader.readNextFrame()
         if (frame === null) return this.endAll()
-        if (this.dispatch(frame.index, frame.payload)) return this.warnIfStillStalledLater()
+        if (this.dispatch(frame)) return this.warnIfStillStalledLater()
       }
     } catch (err) {
       this.streamReader.cancel()
@@ -155,18 +169,28 @@ class FrameDemuxer {
   /** The response ended: every waiting index ends too. */
   private endAll(): void {
     this.ended = true
+    this.parts.clear()
     this.streamReader.release()
     for (const [, w] of this.indexWaiters) w.resolve(null)
     this.indexWaiters.clear()
   }
 
   /** Hands a frame to its index's waiter or buffer; returns whether reading stops till that index's consumer drains. */
-  private dispatch(index: number, payload: Uint8Array<ArrayBuffer>): boolean {
+  private dispatch({ tag, index, payload }: { tag: number; index: number; payload: Uint8Array<ArrayBuffer> }): boolean {
     // Drop frames for cancelled indices
     if (this.cancelledIndices.has(index)) return false
+    if (tag === PUMP_TAG.PART) {
+      let parts = this.parts.get(index)
+      if (!parts) {
+        parts = { chunks: [], bytes: 0 }
+        this.parts.set(index, parts)
+      }
+      parts.chunks.push(payload)
+      parts.bytes += payload.byteLength
+      return this.pauseIfFull(index)
+    }
     const waiter = this.indexWaiters.get(index)
-    // Empty payload = per-index "done" signal
-    if (payload.length === 0) {
+    if (tag === PUMP_TAG.END) {
       this.doneIndices.add(index)
       this.endUpstreamIfAllTerminal()
       if (waiter) {
@@ -174,6 +198,12 @@ class FrameDemuxer {
         waiter.resolve(null)
       }
       return false
+    }
+    const parts = this.parts.get(index)
+    if (parts) {
+      this.parts.delete(index)
+      parts.chunks.push(payload)
+      payload = concatAll(parts.chunks)
     }
     // Direct dispatch — no buffering, no delay
     if (waiter) {
@@ -189,18 +219,29 @@ class FrameDemuxer {
     }
     buffer.frames.push(payload)
     buffer.bytes += payload.byteLength
-    // Per-index backpressure: once the call's values are handed out, stop reading when this index's buffer reaches 1 MiB.
-    if (!this.canStopReading || buffer.bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX) return false
+    return this.pauseIfFull(index)
+  }
+
+  /** Per-index backpressure, once the call's values are handed out: stops reading when an index no consumer waits on
+   *  holds 1 MiB unread, parts included. */
+  private pauseIfFull(index: number): boolean {
+    if (!this.canStopReading || !this.isFull(index)) return false
     this.pausedByIndex = index
     return true
   }
 
-  /** Lifts the pause once its index drained below the cap, unless an unfinished index's buffer is still full. */
+  private isFull(index: number): boolean {
+    if (this.doneIndices.has(index) || this.indexWaiters.has(index)) return false
+    const unread = (this.bufferedByIndex.get(index)?.bytes ?? 0) + (this.parts.get(index)?.bytes ?? 0)
+    return unread >= FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX
+  }
+
+  /** Lifts the pause once its index drained below the cap or is waited on, unless another index is still full. */
   private resumeIfUnblocked(index: number): void {
     if (this.pausedByIndex !== index) return
     this.pausedByIndex = null
-    for (const [other, { bytes }] of this.bufferedByIndex) {
-      if (bytes < FrameDemuxer.MAX_BUFFER_BYTES_PER_INDEX || this.doneIndices.has(other)) continue
+    for (const other of [...this.bufferedByIndex.keys(), ...this.parts.keys()]) {
+      if (!this.isFull(other)) continue
       this.pausedByIndex = other
       return
     }
@@ -209,6 +250,7 @@ class FrameDemuxer {
   private failWaiters(err: unknown): void {
     this.clearStallTimer()
     if (this.streamError === NO_STREAM_ERROR) this.streamError = err
+    this.parts.clear()
     for (const [, w] of this.indexWaiters) w.reject(err)
     this.indexWaiters.clear()
   }

@@ -1,11 +1,12 @@
 export { SendQueue }
 export type { FrameAt, SendQueueOwner }
 
-import { assertUsage } from '../../../utils/assert.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
-import { Fifo } from '../../../utils/Fifo.js'
 import { TAG } from '../../wire/tags.js'
+import { WireMux } from '../../flowControl/WireMux.js'
+import { RoomWakes, type LossyPath } from '../LossyStream.js'
 
 type BufferedFrame = {
   frame: Uint8Array<ArrayBuffer>
@@ -14,16 +15,12 @@ type BufferedFrame = {
   channelIx: number
   seq?: number
   waitingSince: number
-  receivedAt?: number
 }
 type HeldFrame = BufferedFrame & { seq: number }
+/** A channel's last frame while it waits: `forHeadroom` for the transport to take it, else held. */
+type QueuedLast = { record: ChannelRecord; entry: BufferedFrame; forHeadroom: boolean }
 /** Encode a frame with its channel index and sequence number. */
 type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
-
-/** Key credit reports by channel and frame type so newer reports can replace older ones. */
-function limitKey({ frame, channelIx }: BufferedFrame): number | null {
-  return frame[0] === TAG.WINDOW || frame[0] === TAG.MSG_WINDOW ? channelIx * 256 + frame[0] : null
-}
 
 /** The connection and transport that own the send queue. */
 interface SendQueueOwner {
@@ -54,37 +51,38 @@ class SendQueue {
   /** How many frames at the front of `sendBuffer` are known to be of channels the server awaits, which hold nothing
    *  back; any change to the buffer but a push, and an attachment's drain, starts it over. */
   private awaitedPrefix = 0
-  /** Sequenced frames waiting for transport capacity, in send order. */
-  private waitingForHeadroom = new Fifo<HeldFrame>()
-  private waitingForHeadroomBytes = 0
+  /** Sequenced frames waiting for the transport to take them, in a lane per channel: no channel's backlog holds up
+   *  another's. */
+  private readonly waiting = new WireMux({ frameOf: (held: HeldFrame) => held.frame })
   /** The sequenced frames handed to the transport, across the connection's channels: the order a replay keeps. */
   private handed = 0
+  /** The channels' lossy values waiting for the wire's path to take more (`LossyStream`). */
+  private readonly lossyWakes = new RoomWakes()
 
   constructor({ owner, channels }: SendQueueOptions) {
     this.owner = owner
     this.channels = channels
   }
 
-  /** Bytes of the frames waiting for the transport's headroom. */
+  /** Bytes of the frames waiting for the transport to take them. */
   get waitingBytes(): number {
-    return this.waitingForHeadroomBytes
+    return this.waiting.bytes
   }
 
   /** Nothing waits to go. */
   get idle(): boolean {
-    return this.sendBuffer.length === 0 && this.waitingForHeadroom.length === 0
+    return this.sendBuffer.length === 0 && this.waiting.size === 0
   }
 
-  /** Sends after the frames waiting for headroom; holds it while sends are held back or its channel isn't attached. */
+  /** Sends behind its channel's frames waiting for the transport; holds it while sends are held back or its channel
+   *  isn't attached. */
   send(record: ChannelRecord, seq: number, frame: Uint8Array<ArrayBuffer>, kind: OutboundFrameKind): void {
     if (!this.canSendImmediately(record)) {
       this.sendBuffer.push({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
       return
     }
-    // Send older frames first.
-    this.sendWaiting()
     const { transport } = this.owner
-    if (this.waitingForHeadroom.length === 0 && transport.headroom() > 0) {
+    if (this.waiting.lane(record.ix) === undefined && transport.takes(record.ix)) {
       record.replay.push(seq, frame, kind, ++this.handed)
       transport.sendFrame({ kind, frame })
       return
@@ -104,55 +102,64 @@ class SendQueue {
     const frame = this.fitting(channel, frameAt(record, record.replay.seq + 1))
     const seq = record.replay.nextSeq()
     onQueued?.(seq)
-    // Flush data that uses the remaining credit so the peer can grant more without waiting for a batch.
-    const goesNow = kind === 'data' && !channel._attach.sendCredit.leavesCredit(frame.byteLength)
-    this.send(record, seq, frame, goesNow ? 'control' : kind)
+    this.send(record, seq, frame, kind)
     return { seq, byteLength: frame.byteLength }
   }
 
-  /** Sends the frame `frameOf` makes for `channel` without a seq, or holds it as `send` does: a late WINDOW is still
-   *  right, its limit cumulative. A WINDOW goes with `receivedAt`, the arrival of the newest seq it names, if it is a
-   *  lossy value. False, sending nothing, once the channel sends nothing more. */
+  /** Sends the frame `frameOf` makes for `channel`, which is still registered, without a seq, or holds it as `send`
+   *  does. */
   sendUnsequenced(
     channel: MuxChannel,
     kind: OutboundFrameKind,
     frameOf: (record: ChannelRecord) => Uint8Array<ArrayBuffer>,
-    receivedAt?: number,
-  ): boolean {
+  ): void {
     const record = this.channels.of(channel)
-    if (record === undefined) return false
+    assert(record !== undefined)
     const frame = frameOf(record)
     if (!this.canSendImmediately(record)) {
-      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now(), receivedAt })
-      return true
+      this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
+      return
     }
-    this.owner.transport.sendFrame({ kind, frame, receivedAt })
-    return true
+    this.owner.transport.sendFrame({ kind, frame })
   }
 
-  /** Throws where the frame `frameAt` makes at `channel`'s next seq is larger than the server accepts, as its send
-   *  would: for a send held before it takes a seq, as a frame's header has the same size at any seq. */
-  assertFits(channel: MuxChannel, frameAt: FrameAt): void {
+  /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would: for a send
+   *  held before it takes a seq. */
+  assertFits(channel: MuxChannel, bytes: number): void {
+    const maxFrameBytes = this.owner.maxFrameBytesOf(channel)
+    assertUsage(
+      bytes <= maxFrameBytes,
+      `Channel message too large: ${bytes} bytes encoded, the server accepts ${maxFrameBytes} at most`,
+    )
+  }
+
+  /** The path `channel`'s lossy values take: null while they can't go on a wire now, for want of one, while sends are
+   *  held back, or till the server attaches the channel. */
+  lossyPath(channel: MuxChannel): LossyPath | null {
     const record = this.channels.of(channel)
-    if (record !== undefined) this.fitting(channel, frameAt(record, record.replay.seq + 1))
+    const { transport } = this.owner
+    if (record === undefined || !transport.hasWire() || !this.canSendImmediately(record)) return null
+    const { ix } = record
+    const { path } = transport.link
+    return {
+      takes: (bytes) => this.waiting.lane(ix) === undefined && transport.takesLossy(ix, bytes),
+      fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
+      wakeOnRoom: (wake) => {
+        if (!this.lossyWakes.add(wake, path.lossyWaitMs(performance.now()))) transport.waitsForRoom()
+      },
+    }
+  }
+
+  /** The wire's path took more, or the wire changed: the lossy values waiting may go, or go to the buffer. */
+  wakeLossy(): void {
+    this.lossyWakes.wakeAll()
   }
 
   /** Replace the most recent frame if it is still queued. */
   replaceHeld(channel: MuxChannel, seq: number, frameAt: FrameAt): boolean {
-    const record = this.channels.of(channel)
-    if (record === undefined || seq !== record.replay.seq) return false
-    const frame = frameAt(record, seq)
-    const { ix } = record
-    for (const entry of this.waitingForHeadroom) {
-      if (entry.channelIx !== ix || entry.seq !== seq) continue
-      this.waitingForHeadroomBytes += frame.byteLength - entry.frame.byteLength
-      entry.frame = frame
-      return true
-    }
-    const held = this.sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
-    if (held === undefined) return false
-    held.frame = frame
-    return true
+    const queued = this.queuedLast(channel, seq)
+    if (queued !== null) this.swap(queued, frameAt(queued.record, seq))
+    return queued !== null
   }
 
   /** Puts the frame `frameAt` makes in the place of `channel`'s frame `seq` while that waits, is the channel's last, and
@@ -160,53 +167,62 @@ class SendQueue {
    *  the channel sent a frame after it, which must not arrive ahead of what takes its place, or while the link keeps
    *  up. A page with no wire, and a channel no wire has opened yet, have no link to keep up with. */
   replaceWaiting(channel: MuxChannel, seq: number, frameAt: FrameAt): number | null {
+    const queued = this.queuedLast(channel, seq)
+    if (queued === null) return null
+    const { record, forHeadroom } = queued
+    const away = !forHeadroom && (this.owner.reconnecting || record.state.tag === 'pending')
+    // Behind by the channel's own oldest frame waiting: other channels' backlogs hold it up no more.
+    const oldest = forHeadroom
+      ? this.waiting.lane(record.ix)?.peek()
+      : this.sendBuffer.find((held) => held.channelIx === record.ix)
+    // `queuedLast` found the channel's frame queued there, so the oldest one is there too.
+    assert(oldest !== undefined)
+    if (!away && !this.isBehind(oldest)) return null
+    return this.swap(queued, this.fitting(channel, frameAt(record, seq)))
+  }
+
+  /** `channel`'s frame `seq` while it is the channel's last and still waits, for headroom or held. */
+  private queuedLast(channel: MuxChannel, seq: number): QueuedLast | null {
     const record = this.channels.of(channel)
     if (record === undefined || seq !== record.replay.seq) return null
-    const frame = this.fitting(channel, frameAt(record, seq))
-    const { ix } = record
-    for (const entry of this.waitingForHeadroom) {
-      if (entry.channelIx !== ix || entry.seq !== seq) continue
-      if (!this.isBehind(this.waitingForHeadroom.peek() ?? entry)) return null
-      const added = frame.byteLength - entry.frame.byteLength
-      this.waitingForHeadroomBytes += added
-      entry.frame = frame
-      return added
+    const isTheFrame = (entry: BufferedFrame) => entry.channelIx === record.ix && entry.seq === seq
+    for (const entry of this.waiting.lane(record.ix) ?? []) {
+      if (isTheFrame(entry)) return { record, entry, forHeadroom: true }
     }
-    const sendBuffer = this.sendBuffer
-    const held = sendBuffer.find((entry) => entry.channelIx === ix && entry.seq === seq)
-    if (held === undefined) return null
-    const away = this.owner.reconnecting || record.state.tag === 'pending'
-    if (!away && !this.isBehind(sendBuffer.find((entry) => entry.channelIx === ix) ?? held)) return null
-    const added = frame.byteLength - held.frame.byteLength
-    held.frame = frame
+    const entry = this.sendBuffer.find(isTheFrame)
+    return entry === undefined ? null : { record, entry, forHeadroom: false }
+  }
+
+  /** Puts `frame` in the place of the queued one, and returns the bytes it adds over that one. */
+  private swap({ entry, forHeadroom }: QueuedLast, frame: Uint8Array<ArrayBuffer>): number {
+    const added = frame.byteLength - entry.frame.byteLength
+    if (forHeadroom) this.waiting.bytes += added
+    entry.frame = frame
     return added
   }
 
   /** `frame`, where it is no larger than the server accepts from `channel`: the server ends any wire a larger frame
    *  arrives on, and the replay would send it again on the next one. */
   private fitting(channel: MuxChannel, frame: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
-    const maxFrameBytes = this.owner.maxFrameBytesOf(channel)
-    assertUsage(
-      frame.byteLength <= maxFrameBytes,
-      `Channel message too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`,
-    )
+    this.assertFits(channel, frame.byteLength)
     return frame
   }
 
-  /** Send queued frames in order while the transport has room. */
+  /** Sends waiting frames while the transport takes them, a frame of each channel in turn, each channel's in order. A
+   *  channel the server awaits, or whose next frame the transport doesn't take, passes its turn. A frame that ends the
+   *  wire ends the turns (`requeueWaiting`); one sent meanwhile joins its channel's lane. */
   sendWaiting(): void {
-    if (this.waitingForHeadroom.length === 0) return
     const { transport } = this.owner
-    let headroom = transport.headroom()
-    while (headroom > 0) {
-      const held = this.waitingForHeadroom.shift()
-      if (held === undefined) return
-      const { frame, kind, channelIx, seq } = held
-      this.waitingForHeadroomBytes -= frame.byteLength
-      headroom -= frame.byteLength
-      this.channels.get(channelIx)?.replay.push(seq, frame, kind, ++this.handed)
-      transport.sendFrame({ kind, frame, released: true })
-    }
+    this.waiting.turns((ix, lane) => {
+      const record = this.channels.get(ix)
+      const held = lane.peek()
+      assert(record !== undefined && held !== undefined)
+      if (record.awaited || !transport.takes(ix)) return 'passed'
+      this.waiting.shift(ix)
+      record.replay.push(held.seq, held.frame, held.kind, ++this.handed)
+      transport.sendFrame({ kind: held.kind, frame: held.frame, released: true })
+      return 'went'
+    })
   }
 
   /** Drain frames for channels that are not waiting for ATTACH_RESULT. */
@@ -225,38 +241,31 @@ class SendQueue {
   }
 
   /** Takes out what `releasable` channels held, in order: from a held frame of a channel no RECONCILE named yet, or one
-   *  a live wire doesn't take yet (`holdsBack`), every frame stays. Past the headroom, the sequenced frames join those
-   *  waiting for it. */
+   *  a live wire doesn't take yet (`holdsBack`), every frame stays. A sequenced frame the transport doesn't take with
+   *  those taken out before it, or whose channel has frames waiting, joins its channel's lane. */
   drain(releasable: (ix: number) => boolean): OutboundFrame[] {
     const frames: OutboundFrame[] = []
     const sendBuffer = this.sendBuffer
-    // Send only the newest WINDOW and MSG_WINDOW for each channel.
-    const newestLimit = new Map<number, BufferedFrame>()
-    for (const entry of sendBuffer) {
-      const key = limitKey(entry)
-      if (key !== null) newestLimit.set(key, entry)
-    }
-    let headroom = this.owner.transport.headroom()
+    const { transport } = this.owner
+    let ahead = 0
     let writeIx = 0
     let behind = false
     for (const entry of sendBuffer) {
-      const { frame, kind, channelIx, seq, receivedAt } = entry
+      const { frame, kind, channelIx, seq } = entry
       if (behind || !releasable(channelIx)) {
         behind ||= this.channels.isUndeclared(channelIx) || this.holdsBack(channelIx)
         sendBuffer[writeIx++] = entry
         continue
       }
-      const key = limitKey(entry)
-      if (key !== null && newestLimit.get(key) !== entry) continue
       if (seq !== undefined) {
-        if (headroom <= 0 || this.waitingForHeadroom.length > 0) {
+        if (this.waiting.lane(channelIx) !== undefined || !transport.takes(channelIx, ahead)) {
           this.waitForHeadroom({ ...entry, seq })
           continue
         }
-        headroom -= frame.byteLength
-        this.channels.get(channelIx)?.replay.push(seq, frame, kind, ++this.handed)
+        ahead += frame.byteLength
+        this.recordOf(channelIx).replay.push(seq, frame, kind, ++this.handed)
       }
-      frames.push({ kind, frame, released: true, receivedAt })
+      frames.push({ kind, frame, released: true })
     }
     sendBuffer.length = writeIx
     this.awaitedPrefix = 0
@@ -273,7 +282,7 @@ class SendQueue {
   queuedIxes(): Set<number> {
     const ixes = new Set<number>()
     for (const { channelIx } of this.sendBuffer) ixes.add(channelIx)
-    for (const { channelIx } of this.waitingForHeadroom) ixes.add(channelIx)
+    for (const { channelIx } of this.waiting) ixes.add(channelIx)
     return ixes
   }
 
@@ -290,63 +299,68 @@ class SendQueue {
       this.sendBuffer = this.sendBuffer.filter(({ channelIx }) => channelIx !== ix)
       this.awaitedPrefix = 0
     }
-    if (this.waitingForHeadroom.length > 0) {
-      this.waitingForHeadroom.remove(({ channelIx, frame }) => {
-        if (channelIx !== ix) return false
-        this.waitingForHeadroomBytes -= frame.byteLength
-        return true
-      })
-    }
+    this.waiting.dropFrom(ix, 'start')
     this.owner.transport.dropQueued(ix)
   }
 
   clear(): void {
     this.sendBuffer = []
     this.awaitedPrefix = 0
-    this.waitingForHeadroom = new Fifo()
-    this.waitingForHeadroomBytes = 0
+    this.waiting.clear()
+    this.lossyWakes.clear()
   }
 
-  private isBehind({ waitingSince }: BufferedFrame): boolean {
-    return performance.now() - waitingSince > this.owner.transport.behindAfter
+  /** Whether the page is behind by `entry`, the wire's path falling behind it (`PathEstimate.fallsBehind`): a page with
+   *  no wire is. */
+  private isBehind({ frame, waitingSince }: BufferedFrame): boolean {
+    const { transport } = this.owner
+    return !transport.hasWire() || transport.link.path.fallsBehind(frame.byteLength, waitingSince, performance.now())
   }
 
   private canSendImmediately(record: ChannelRecord): boolean {
     if (this.owner.sendsOpen) return !record.awaited
-    return this.owner.takesLive(record) && !this.holdsAhead()
+    return this.owner.takesLive(record) && !this.scanAwaitedPrefix()
   }
 
-  /** An awaited channel does not block later frames for other channels. */
-  private holdsAhead(): boolean {
+  /** Moves past the awaited channels' frames at the head of the buffer, which block no other channel's; true where
+   *  another frame waits ahead. */
+  private scanAwaitedPrefix(): boolean {
     const sendBuffer = this.sendBuffer
     for (; this.awaitedPrefix < sendBuffer.length; this.awaitedPrefix++) {
       const entry = sendBuffer[this.awaitedPrefix]
-      if (entry === undefined || this.channels.get(entry.channelIx)?.awaited !== true) return true
+      assert(entry !== undefined)
+      if (!this.recordOf(entry.channelIx).awaited) return true
     }
     return false
   }
 
-  private readonly isSendable = (ix: number): boolean => this.channels.get(ix)?.awaited !== true
+  private readonly isSendable = (ix: number): boolean => !this.recordOf(ix).awaited
 
   /** Whether channel `ix` can send a queued frame. */
   private readonly isRunnable = (ix: number): boolean => {
-    const record = this.channels.get(ix)
-    if (record === undefined || record.awaited) return false
+    const record = this.recordOf(ix)
+    if (record.awaited) return false
     return this.owner.sendsOpen || this.owner.takesLive(record)
+  }
+
+  /** The record of channel `ix`, which has frames queued: releasing a channel drops what it queued. */
+  private recordOf(ix: number): ChannelRecord {
+    const record = this.channels.get(ix)
+    assert(record !== undefined)
+    return record
   }
 
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once
    *  headroom returns. */
   sendRunnable(): void {
-    if (!this.owner.sendsOpen && !this.owner.liveWire) return
+    if (this.idle || (!this.owner.sendsOpen && !this.owner.liveWire)) return
     this.sendWaiting()
     const { transport } = this.owner
     for (const frame of this.drain(this.isRunnable)) transport.sendFrame(frame)
   }
 
   private waitForHeadroom(entry: HeldFrame): void {
-    this.waitingForHeadroom.push(entry)
-    this.waitingForHeadroomBytes += entry.frame.byteLength
+    this.waiting.push(entry, entry.channelIx)
   }
 
   /** Whether a frame blocks later frames during RECONCILE on an active wire. */
@@ -356,12 +370,12 @@ class SendQueue {
     return record !== undefined && !record.awaited && !this.owner.takesLive(record)
   }
 
-  /** Move headroom waiters to the front of the buffer when the wire stops accepting frames. */
-  onWireDisconnected(): void {
-    if (this.waitingForHeadroom.length === 0) return
-    this.sendBuffer = [...this.waitingForHeadroom, ...this.sendBuffer]
+  /** Moves what waits for the transport back to the front of the buffer, each channel's in order. The lossy values
+   *  waiting for the path go first, as the wire they waited for may be gone. */
+  requeueWaiting(): void {
+    this.wakeLossy()
+    if (this.waiting.size === 0) return
+    this.sendBuffer = [...this.waiting.clear(), ...this.sendBuffer]
     this.awaitedPrefix = 0
-    this.waitingForHeadroom = new Fifo()
-    this.waitingForHeadroomBytes = 0
   }
 }

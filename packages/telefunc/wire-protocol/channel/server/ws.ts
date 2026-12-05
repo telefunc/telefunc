@@ -12,6 +12,9 @@ import type { ServerTransport } from './ChannelMux.js'
 import { upgradeRefusal } from './upgradeOrigin.js'
 import { guardCrosswsHook, getCrosswsNamespace } from '../../../workarounds/crosswsHooks.js'
 
+/** A character that ends a URL's authority or marks credentials in it: a `Host` holding one names more than a host. */
+const NOT_IN_HOST = /[/\\?#@]/
+
 /** crossws's options for Telefunc's channels. `bufferedAmount` reads the socket's, which crossws reads as 0 where the
  *  socket has none: workerd's, whose adapter passes `() => undefined`. */
 function getTelefuncChannelOptions({
@@ -78,7 +81,7 @@ function getTelefuncChannelOptions({
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
       (peer, details: Parameters<Hooks['close']>[1]) =>
-        mux.onWireClosed(peer, details?.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
+        mux.onWireClosed(peer, details.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
       null,
       handleError,
     ),
@@ -97,8 +100,8 @@ function getTelefuncChannelOptions({
  *  where it has one) and nothing else, as a WebSocket handshake's must (RFC 6455, 4.2.1). Null otherwise, which is
  *  answered 400 (4.2.2). Never throws. */
 function readableHost(request: Request): string | null {
+  if (readRequestUrl(request.url) === null) return null
   const host = request.headers.get('host')
-  const readable =
-    readRequestUrl(request.url) !== null && host !== null && !/[/\\?#@]/.test(host) && URL.canParse(`http://${host}`)
-  return readable ? host : null
+  if (host === null || NOT_IN_HOST.test(host)) return null
+  return URL.canParse(`http://${host}`) ? host : null
 }
