@@ -1,6 +1,6 @@
 export { valueCatalog }
 export { assertTelefunctions }
-export type { Telefunctions }
+export type { Telefunctions, TelefunctionsOption }
 
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -9,6 +9,11 @@ import { isPlainObject } from '../../../utils/isPlainObject.js'
 import type { Catalog } from './catalog.js'
 
 type Telefunctions = Record<string, (...args: any[]) => unknown>
+
+type TelefunctionsOption = {
+  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+  telefunctions?: Telefunctions
+}
 
 const globalObject = getGlobalObject('valueCatalog.ts', {
   checked: new WeakSet<object>(),

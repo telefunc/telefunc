@@ -2,7 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/deno'
 import { serve } from '../node/server/telefunc.js'
-import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
+import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
@@ -19,23 +19,18 @@ type ServeInput = {
   context?: TelefuncNamespace.Context
 }
 
-type TelefuncOptions = {
-  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-  telefunctions?: Telefunctions
-}
-
 interface TelefuncServe {
   serve(input: ServeInput): Promise<Response | undefined>
 }
 
 interface Telefunc extends TelefuncServe {}
 class Telefunc {
-  constructor(options?: TelefuncOptions) {
+  constructor(options?: TelefunctionsOption) {
     return telefunc(options)
   }
 }
 
-function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
+function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
   if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   const { hooks, ...options } = getTelefuncChannelOptions({
     terminate: terminateDenoPeer,

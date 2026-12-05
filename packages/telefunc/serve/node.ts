@@ -6,7 +6,7 @@ import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
 import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
-import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
+import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -28,11 +28,6 @@ declare module 'crossws' {
 }
 
 type HttpServer = Server | Http2SecureServer
-
-type TelefuncOptions = {
-  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-  telefunctions?: Telefunctions
-}
 
 type HttpServerOrWrapper = HttpServer | { node?: { server?: HttpServer } }
 type NodeRequest = IncomingMessage & { originalUrl?: string }
@@ -65,14 +60,14 @@ const globalObject = getGlobalObject('serve/node.ts', {
 interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
   extends TelefuncServe<Req, Res> {}
 class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor(options?: TelefuncOptions) {
+  constructor(options?: TelefunctionsOption) {
     return telefunc<Req, Res>(options)
   }
 }
 
 function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
   telefunctions,
-}: TelefuncOptions = {}): TelefuncServe<Req, Res> {
+}: TelefunctionsOption = {}): TelefuncServe<Req, Res> {
   if (telefunctions !== undefined) assertTelefunctions(telefunctions)
 
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
