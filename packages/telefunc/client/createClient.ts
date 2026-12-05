@@ -5,8 +5,8 @@ import { remoteTelefunctionCall } from './remoteTelefunctionCall.js'
 import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
 import { randomUuid } from '../utils/randomUuid.js'
 
-// An async generator's call is iterated directly with `for await`.
-type Promisify<T> = T extends Promise<any> | AsyncIterable<any> ? T : Promise<T>
+// An async generator's call is iterated directly with `for await`, or awaited for the generator.
+type Promisify<T> = T extends Promise<any> ? T : T extends AsyncIterable<any> ? T & Promise<T> : Promise<T>
 
 type Client<Api> = {
   [K in keyof Api as K extends 'then' ? never : K]: Api[K] extends (...args: infer Args) => infer Return
@@ -21,6 +21,8 @@ type ClientOptions = {
 
 function createClient<Api extends Record<string, any>>(options: ClientOptions = {}): Client<Api> {
   const instanceConnectionKey = randomUuid()
+  // `useData()` caches a call by its `_key`: clients of different servers or default headers mustn't share it.
+  const keyPrefix = `${options.url ?? ''}:${headersKey(options.headers)}`
   const callers = new Map<string, Function>()
 
   return new Proxy({} as Client<Api>, {
@@ -47,8 +49,7 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
           }
           return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
         }
-        // `useData()` caches a call by its `_key`: clients of different servers mustn't share it.
-        Object.assign(caller, { _key: `${options.url ?? ''}:${prop}` })
+        Object.assign(caller, { _key: `${keyPrefix}:${prop}` })
         Object.defineProperty(caller, 'name', { value: prop })
         callers.set(prop, caller)
       }
@@ -66,4 +67,10 @@ function mergeHeaders(
   const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
   const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
   return { ...Object.fromEntries(kept), ...overrides }
+}
+
+/** The same headers give the same key in any case and order, on the server and in the browser. */
+function headersKey(headers: Record<string, string> = {}): string {
+  const lowercased = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
+  return JSON.stringify(lowercased, Object.keys(lowercased).sort())
 }

@@ -5,7 +5,7 @@ import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { config } from './serverConfig.js'
 import { Telefunc } from '../../serve/node.js'
-import { createClient } from '../../client/createClient.js'
+import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 
 const call = (body: unknown, telefunctions?: Record<string, (...args: any[]) => unknown>) =>
@@ -137,6 +137,15 @@ describe('createClient()', () => {
     const counted: number[] = []
     for await (const n of client.count()) counted.push(n)
     expect(counted).toEqual([1, 2])
+    const thenCounted = await client.count().then(async (numbers) => {
+      const values: number[] = []
+      for await (const n of numbers) values.push(n)
+      return values
+    })
+    expect(thenCounted).toEqual([1, 2])
+    const awaitCounted: number[] = []
+    for await (const n of await client.count()) awaitCounted.push(n)
+    expect(awaitCounted).toEqual([1, 2])
   })
 
   it("replaces a default header with a call's own, whatever their case", async () => {
@@ -149,12 +158,17 @@ describe('createClient()', () => {
     expect(requests[0]!.headers.get('x-base')).toBe('base')
   })
 
-  it('gives useData() a key per server and function', () => {
-    const a = createClient<{ identify: () => Promise<string> }>({ url: 'https://a.example/_telefunc' })
-    const b = createClient<{ identify: () => Promise<string> }>({ url: 'https://b.example/_telefunc' })
-    const keyOf = (fn: unknown) => (fn as { _key?: string })._key
-    expect(keyOf(a.identify)).toBe('https://a.example/_telefunc:identify')
-    expect(keyOf(b.identify)).toBe('https://b.example/_telefunc:identify')
-    expect(a.identify.name).toBe('identify')
+  it('gives useData() a key per server, default headers and function', () => {
+    type Api = { identify: () => Promise<string> }
+    const keyOf = (options: ClientOptions) => (createClient<Api>(options).identify as { _key?: string })._key
+    expect(keyOf({ url: 'https://a.example/_telefunc' })).toBe('https://a.example/_telefunc:{}:identify')
+    expect(keyOf({ url: 'https://b.example/_telefunc' })).toBe('https://b.example/_telefunc:{}:identify')
+    expect(keyOf({ headers: { 'X-Units': 'metric' } })).toBe(':{"x-units":"metric"}:identify')
+    expect(keyOf({ headers: { 'X-Units': 'imperial' } })).toBe(':{"x-units":"imperial"}:identify')
+    expect(keyOf({ headers: { 'x-units': 'metric' } })).toBe(':{"x-units":"metric"}:identify')
+    expect(keyOf({ headers: { 'X-Units': 'metric', 'Accept-Language': 'en' } })).toBe(
+      keyOf({ headers: { 'accept-language': 'en', 'x-units': 'metric' } }),
+    )
+    expect(createClient<Api>().identify.name).toBe('identify')
   })
 })
