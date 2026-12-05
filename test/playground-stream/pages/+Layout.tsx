@@ -16,6 +16,7 @@ const nav = [
   { href: '/stream-to-server', label: 'Stream→Server' },
   { href: '/publish', label: 'Publish' },
   { href: '/ref-identity', label: 'Ref Identity' },
+  { href: '/gc', label: 'GC' },
   { href: '/video-chat', label: 'Video Chat' },
   { href: '/live-query', label: 'Live Query' },
   { href: '/kitchen-sink', label: 'Kitchen Sink' },

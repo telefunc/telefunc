@@ -2,7 +2,7 @@ export { blobDownloadReplacer }
 
 import type { StreamingReplacerType, BlobDownloadResponseContract, ServerReplacerContext } from '../../types.js'
 import { SERIALIZER_PREFIX_BLOB_DOWNLOAD } from '../../../constants.js'
-import { createStreamProducer } from './createStreamProducer.js'
+import { createStreamProducer } from '../../createStreamProducer.js'
 import { isBlobDownload, getBlobDownloadInternal } from '../../download.js'
 
 const blobDownloadReplacer: StreamingReplacerType<BlobDownloadResponseContract, ServerReplacerContext> = {
