@@ -126,9 +126,27 @@ describe('shield()', () => {
         await thrown.next()
         expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'caught stop', done: false })
         expect(await thrown.next()).toEqual({ value: undefined, done: true })
+        {
+          await using disposed = counter('3')
+          expect(await disposed.next()).toEqual({ value: 1, done: false })
+        }
         await expect(counter(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
       }
-      expect(done).toHaveBeenCalledTimes(6)
+      expect(done).toHaveBeenCalledTimes(8)
+    })
+
+    it(`runs the async generator with the context of the call, whose arguments validate ${timing}`, async () => {
+      async function* greet(name: string) {
+        yield `${getContext<{ greeting: string }>().greeting} ${name}`
+      }
+      const native = shield(validation, async function* (name) {
+        yield `${getContext<{ greeting: string }>().greeting} ${name}`
+      })
+      const factory = shield(validation, (name) => greet(name))
+      for (const greeter of [native, factory]) {
+        const first = await provideTelefuncContext({ greeting: 'Hi' }, () => greeter('Ann').next())
+        expect(first).toEqual({ value: 'Hi Ann', done: false })
+      }
     })
   }
 

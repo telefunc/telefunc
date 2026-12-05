@@ -303,6 +303,12 @@ function walkSites(
   shieldsEscapedName: string,
   segments: string[] = [],
 ): void {
+  // An optional or defaulted value is shielded wherever it is given
+  const nonNullable = type.getNonNullableType()
+  if (nonNullable.compilerType !== type.compilerType) {
+    type = nonNullable
+    typeRef = `NonNullable<${typeRef}>`
+  }
   if (type.getCallSignatures().length > 0) {
     out.push({ segments, name: callableName, expr: callableExpr(typeRef) })
     return

@@ -364,6 +364,25 @@ export async function onPlain({ cb }: { cb: Callback }) {}`
     `)
   })
 
+  it('optional or defaulted callback in a shield() field map → compound path key "0.cb"', async () => {
+    const code = `import { shield } from '../../../server/shield.js'
+import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
+type Callback = (s: string) => Promise<number>
+declare const optionalCb: StandardSchemaV1<Callback | undefined>
+declare const defaultedCb: StandardSchemaV1<Callback | undefined, Callback>
+export const onOptional = shield({ cb: optionalCb }, async ({ cb }) => cb?.('a'))
+export const onDefaulted = shield({ cb: defaultedCb }, async ({ cb }) => cb('a'))`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __shieldType;
+      __applyShield(onOptional, [{ cb: __telefunc_t.optional(__telefunc_t.function) }]);
+      __applyArgumentShields(onOptional, { "0.cb": { return: [__telefunc_t.number] } });
+      __applyShield(onDefaulted, [{ cb: __telefunc_t.optional(__telefunc_t.function) }]);
+      __applyArgumentShields(onDefaulted, { "0.cb": { return: [__telefunc_t.number] } });
+      "
+    `)
+  })
+
   it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`

@@ -24,7 +24,7 @@ import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
-import { getRawContext, restoreContext } from './context/context.js'
+import { getRawContext, restoreContext, type Context } from './context/context.js'
 import {
   assertShieldArg,
   formatIssues,
@@ -157,7 +157,7 @@ function getShieldMeta(telefunction: Telefunction): ShieldMeta | undefined {
 function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
   const context = getRawContext()
   const result = validateAndCall()
-  addAsyncGeneratorInterface(result)
+  addAsyncGeneratorInterface(result, context)
   return result
 
   async function validateAndCall(): Promise<unknown> {
@@ -169,20 +169,29 @@ function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[])
   }
 }
 
-function addAsyncGeneratorInterface(result: Promise<unknown>) {
-  const generator = (async () => {
-    const returned = await result
-    assertUsage(isAsyncGenerator(returned), '`for await...of` can only be used on an async generator telefunction')
-    return returned
-  })()
-  // A caller that only awaits the result, or only iterates it, leaves the other branch unobserved
-  generator.catch(() => {})
+function addAsyncGeneratorInterface(result: Promise<unknown>, context: Context | null) {
+  let generatorPromise: Promise<AsyncGenerator<unknown>> | undefined
+  async function step<T>(advance: (gen: AsyncGenerator<unknown>) => Promise<T>): Promise<T> {
+    const gen = await (generatorPromise ??= getGenerator(result))
+    // We restore the caller's context because the generator's body runs in `next()`, like the pumps of a call from a client
+    return context ? restoreContext(context, () => advance(gen)) : advance(gen)
+  }
+  const return_ = (value?: unknown) => step((gen) => gen.return(value))
   objectAssign(result, {
-    next: async (...args: [] | [unknown]) => (await generator).next(...args),
-    return: async (value?: unknown) => (await generator).return(value),
-    throw: async (err?: unknown) => (await generator).throw(err),
+    next: (...args: [] | [unknown]) => step((gen) => gen.next(...args)),
+    return: return_,
+    throw: (err?: unknown) => step((gen) => gen.throw(err)),
+    [Symbol.asyncDispose]: async () => {
+      await return_(undefined)
+    },
     [Symbol.asyncIterator]: () => result,
   })
+}
+
+async function getGenerator(result: Promise<unknown>): Promise<AsyncGenerator<unknown>> {
+  const returned = await result
+  assertUsage(isAsyncGenerator(returned), '`for await...of` can only be used on an async generator telefunction')
+  return returned
 }
 
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
