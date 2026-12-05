@@ -6,10 +6,14 @@ import { withContext, getPendingContext, type ClientCallContext } from './withCo
 import { randomUuid } from '../utils/randomUuid.js'
 
 // An async generator's call is iterated directly with `for await`, or awaited for the generator.
-type Promisify<T> = T extends AsyncIterable<any> ? T & Promise<T> : Promise<T>
+type Promisify<T> = T extends Promise<any> ? T : T extends AsyncIterable<any> ? T & Promise<T> : Promise<T>
 
 type Client<Api> = {
-  [K in keyof Api as K extends 'then' ? never : K]: Api[K] extends (...args: any[]) => Promise<any>
+  // A method returning a promise keeps its generics and overloads, unless it has properties the client's callable lacks.
+  [K in keyof Api as K extends 'then' ? never : K]: [Api[K], keyof Api[K]] extends [
+    (...args: any[]) => Promise<any>,
+    never,
+  ]
     ? Api[K]
     : Api[K] extends (...args: infer Args) => infer Return
       ? (...args: Args) => Promisify<Return>
