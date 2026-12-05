@@ -84,17 +84,12 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     (value, claim) => {
       const { channels } = loadedFeatures()
       if (!channels) {
+        claim.take()
         claimed ??= []
         claimed.push({ value, claim })
         return
       }
-      // Till its channel opens, the call's own cleanup doesn't reach the claim.
-      try {
-        replacedValues.push({ value, ...claim.open(channels, connection) })
-      } catch (err) {
-        claim.release(err)
-        throw err
-      }
+      replacedValues.push({ value, ...claim.open(channels, connection) })
     },
     callContext.extensionRequestTypes,
   )

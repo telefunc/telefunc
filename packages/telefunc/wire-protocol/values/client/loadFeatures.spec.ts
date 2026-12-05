@@ -443,18 +443,20 @@ test('serialization failure at invocation cancels the upload an earlier argument
 })
 
 test.each([
-  ['cold', [1, 1, 1]],
-  ['warm', [1, 1, 0]],
+  ['cold', [1, 1, 1], { done: true, value: undefined }],
+  ['warm', [1, 0, 0], { done: false, value: Uint8Array.of(42) }],
 ] as const)(
-  "a %s call whose connection refuses an upload's channel sends nothing and cancels each upload it claimed",
-  async (mode, cancelCounts) => {
+  "a %s call whose connection refuses an upload's channel sends nothing and cancels each upload it took",
+  async (mode, cancelCounts, refusedRead) => {
     const { call, withContext } = await page()
     respond = text(1)
     gates.channels.resolve()
     if (mode === 'warm') await call([() => {}])
     posts = []
     const cancels = [vi.fn(), vi.fn(), vi.fn()]
-    const uploads = cancels.map((cancel) => new ReadableStream({ cancel }))
+    const uploads = cancels.map(
+      (cancel) => new ReadableStream({ start: (controller) => controller.enqueue(Uint8Array.of(42)), cancel }),
+    )
     // The first upload and the callbacks take every channel the connection has: the second upload's open is refused.
     const callbacks = Array.from({ length: MAX_CHANNELS_PER_CONNECTION - 1 }, () => () => {})
     const send = () =>
@@ -466,6 +468,8 @@ test.each([
     expect(posts).toEqual([])
     expect(cancels.map((cancel) => cancel.mock.calls.length)).toEqual(cancelCounts)
     expect(uploads.map((upload) => upload.locked)).toEqual([false, false, false])
+    // A warm call takes an upload only once its channel opens: the app can retry the refused one on another connection.
+    expect(await uploads[1]?.getReader().read()).toEqual(refusedRead)
   },
 )
 

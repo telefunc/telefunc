@@ -21,8 +21,11 @@ type ChannelCarriedType<C extends TypeContract = TypeContract> = {
 }
 type Claim = {
   metadata: { channelId: string }
+  /** Opens the value's channel, then takes the value: a connection that refuses the channel leaves it to the app. */
   open(channels: NonNullable<Features['channels']>, connection: ConnectionOptions): Omit<Replaced, 'value'>
-  /** The call ends unsent before the channel opened: lets go of what the claim took. */
+  /** Takes the value at once, for a channel that opens once the page loads channels' code. */
+  take(): void
+  /** The call ends unsent before the channel opened: lets go of what `take()` took. */
   release(reason: unknown): void
 }
 /** A value whose tag is written and whose resources are live: the call ties them to its own end. */
