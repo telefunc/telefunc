@@ -922,6 +922,29 @@ describe('an extension whose metadata holds a File', () => {
     },
   )
 
+  test('each of 1,024 Files is awaited once, its Photo reviving with it', async () => {
+    const { revived, extension } = recordingPhotoExtension()
+    const photos = Array.from({ length: 1024 }, (_, i) => new Photo(new File([`bytes ${i}`], `${i}.txt`), `${i}`))
+    const { then } = Promise.prototype
+    let subscriptions = 0
+    Promise.prototype.then = function (this: Promise<unknown>, ...args) {
+      subscriptions++
+      return then.apply(this, args)
+    } as typeof then
+    let ret: unknown
+    try {
+      ;({ ret } = await roundTrip(photos, extension))
+    } finally {
+      Promise.prototype.then = then
+    }
+
+    const last = (ret as Photo[])[1023]
+    assert(last?.file instanceof File)
+    expect(await last.file.text()).toBe('bytes 1023')
+    expect(revived).toHaveLength(1024)
+    expect(subscriptions).toBeLessThan(10 * 1024)
+  })
+
   test('once a reviver throws, every value revived for the call is closed, nested ones included', async () => {
     const { revived, closed, extension } = recordingPhotoExtension()
     const nested = new Photo(new Photo(new Photo(file, 'photo'), 'album'), 'gallery')

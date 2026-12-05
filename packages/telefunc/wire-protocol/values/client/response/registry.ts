@@ -8,6 +8,7 @@ import { isObject } from '../../../../utils/isObject.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
 import { isPendingValue, PendingValue } from './PendingValue.js'
+import { Fifo } from '../../../../utils/Fifo.js'
 import {
   SERIALIZER_PREFIX_STEM,
   SERIALIZER_PREFIX_GENERATOR,
@@ -51,6 +52,8 @@ type TagType =
   | { prefix: string; feature?: never; extension: ClientResponseType }
 /** `nested`: the tags its metadata holds. */
 type ResponseTag = { type: TagType; metadata: unknown; nested: ResponseTag[] }
+
+type Settled = { ok: true; tag: ResponseTag; value: unknown } | { ok: false; err: unknown }
 
 /** The serializer visits value strings, including those inside tag metadata, before any live value is created. */
 class ResponseValues {
@@ -103,50 +106,82 @@ class ResponseValues {
     loaded: Features,
     onResume: () => void,
   ): unknown {
-    if (!this.tags) return this.value
+    const { tags } = this
+    if (!tags) return this.value
     const replacements = new Map<object, unknown>()
     const downloading = new Map<ResponseTag, PendingValue<unknown>>()
     const isKnown = (tag: ResponseTag) => replacements.has(tag) && !isPendingValue(replacements.get(tag))
-    /** Revives the tags whose nested values are known, in order, and returns the others. A tag is stored after its
-     *  metadata, so nested values revive first and repeated wire tags share one value. */
-    const reviveKnown = (tags: Iterable<ResponseTag>): ResponseTag[] => {
-      const waiting: ResponseTag[] = []
-      for (const tag of tags) {
-        if (!tag.nested.every(isKnown)) {
-          waiting.push(tag)
-          continue
-        }
-        const { type } = tag
-        const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
-        assert(reviver)
-        const metadata = replaceParsedValues(tag.metadata, replacements)
-        assert(isObject(metadata))
-        const value = handOut(reviver.revive(metadata, context))
-        replacements.set(tag, value)
-        if (isPendingValue(value)) downloading.set(tag, value)
+    /** The tags each tag's value is awaited by, and how many values each of those still awaits. */
+    const dependents = new Map<ResponseTag, ResponseTag[]>()
+    const awaitedCount = new Map<ResponseTag, number>()
+    const reviveTag = (tag: ResponseTag) => {
+      const { type } = tag
+      const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
+      assert(reviver)
+      const metadata = replaceParsedValues(tag.metadata, replacements)
+      assert(isObject(metadata))
+      const value = handOut(reviver.revive(metadata, context))
+      replacements.set(tag, value)
+      if (isPendingValue(value)) downloading.set(tag, value)
+      else reviveDependents(tag)
+    }
+    const reviveDependents = (tag: ResponseTag) => {
+      for (const dependent of dependents.get(tag) ?? []) {
+        const count = awaitedCount.get(dependent)
+        assert(count)
+        awaitedCount.set(dependent, count - 1)
+        if (count === 1) reviveTag(dependent)
       }
-      return waiting
     }
 
-    let waiting = reviveKnown(this.tags.values())
+    // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
+    for (const tag of tags.values()) {
+      const awaited = tag.nested.filter((nested) => !isKnown(nested))
+      if (awaited.length === 0) {
+        reviveTag(tag)
+        continue
+      }
+      awaitedCount.set(tag, awaited.length)
+      for (const nested of awaited) {
+        const list = dependents.get(nested)
+        if (list) list.push(tag)
+        else dependents.set(nested, [tag])
+      }
+    }
     if (downloading.size === 0) return replaceParsedValues(this.value, replacements)
     // A waiting tag revives as soon as the files it holds download, and may start a download of its own.
     const reviveDownloaded = async () => {
-      const inflight = new Map<ResponseTag, Promise<readonly [ResponseTag, unknown]>>()
+      const settled = new Fifo<Settled>()
+      let wake = () => {}
+      const watch = async (tag: ResponseTag, file: PendingValue<unknown>) => {
+        try {
+          settled.push({ ok: true, tag, value: await file.promise })
+        } catch (err) {
+          settled.push({ ok: false, err })
+        }
+        wake()
+      }
+      let open = 0
       const watchDownloading = () => {
-        for (const [tag, file] of downloading) inflight.set(tag, (async () => [tag, await file.promise] as const)())
+        for (const [tag, file] of downloading) void watch(tag, file)
+        open += downloading.size
         downloading.clear()
       }
       watchDownloading()
-      while (inflight.size > 0) {
-        const [tag, file] = await Promise.race(inflight.values())
-        inflight.delete(tag)
-        replacements.set(tag, file)
+      while (open > 0) {
+        // A turn before each reviver: an abort the previous one queued stops it.
+        if (settled.length > 0) await Promise.resolve()
+        else await new Promise<void>((resolve) => (wake = resolve))
+        const next = settled.shift()
+        assert(next)
+        if (!next.ok) throw next.err
+        open--
+        replacements.set(next.tag, next.value)
         onResume()
-        waiting = reviveKnown(waiting)
+        reviveDependents(next.tag)
         watchDownloading()
       }
-      assert(waiting.length === 0)
+      assert(replacements.size === tags.size)
       return replaceParsedValues(this.value, replacements)
     }
     return new PendingValue(reviveDownloaded())
