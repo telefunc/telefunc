@@ -2,6 +2,8 @@ export { LazyBlob }
 export { LazyFile }
 export { isLazyBlob }
 export { isLazyFile }
+export { isBlob }
+export { isFile }
 
 import { isObject } from '../../utils/isObject.js'
 import { assertUsage } from '../../utils/assert.js'
@@ -16,6 +18,16 @@ function isLazyBlob(value: unknown): value is Blob {
 
 function isLazyFile(value: unknown): value is LazyFile {
   return isObject(value) && value[LAZY_FILE_BRAND] === true
+}
+
+/** Whether `value` is a `Blob`, such as one a telefunction receives from the client, see https://telefunc.com/shield */
+function isBlob(value: unknown): value is Blob {
+  return value instanceof Blob || isLazyBlob(value)
+}
+
+/** Whether `value` is a `File`, such as one a telefunction receives from the client, see https://telefunc.com/shield */
+function isFile(value: unknown): value is File {
+  return value instanceof File || isLazyFile(value)
 }
 
 // Caller builds the ReadableStream — including its `cancel` hook for upstream

@@ -18,6 +18,6 @@ type TelefuncServerExtension = {
   responseTypes?: ReplacerType<TypeContract, ServerReplacerContext>[]
   /** Custom reviver types for client→server deserialization (appended after built-in types). */
   requestTypes?: ReviverType<TypeContract, ServerReviverContext>[]
-  /** Custom shield type verifiers. Each entry registers a `shield.type[name]` validator. */
+  /** Custom shield type verifiers, for the shields generated from TypeScript types. */
   shieldTypes?: Record<string, (input: unknown) => boolean>
 }

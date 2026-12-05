@@ -1,0 +1,160 @@
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { shield } from '../shield.js'
+import { getContext, provideTelefuncContext } from '../context/getContext.js'
+import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import type { Telefunctions } from '../runTelefunc/valueCatalog.js'
+import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
+
+const addTodo = shield({ title: trimmed, priority }, async (todo) => todo)
+
+describe('shield()', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('passes the telefunction what the schemas parsed, on a call made on the server', async () => {
+    expect(await addTodo({ title: '  hi  ' })).toEqual({ title: 'hi', priority: 'low' })
+    const repeat = shield(delayedString, number, async (text, times) => text.repeat(times))
+    expect(await repeat('ab', 2)).toBe('abab')
+  })
+
+  it('rejects invalid arguments with a ShieldValidationError that says where', async () => {
+    await expect(addTodo({ title: 5 } as never)).rejects.toThrow(
+      new ShieldValidationError('0.title: Expected a string'),
+    )
+    const nested = shield(string, { user: { name: string } }, async () => {})
+    await expect(nested('a', { user: { name: 1 } } as never)).rejects.toThrow('1.user.name: Expected a string')
+    const empty = shield(
+      schema<string>(() => ({ issues: [] })),
+      async () => {},
+    )
+    await expect(empty('a')).rejects.toThrow('0: Validation failed')
+    const symbolPath = schema<string>(() => ({
+      issues: [{ message: 'Bad', path: [Symbol('a'), { key: Symbol('b') }] }],
+    }))
+    await expect(shield(symbolPath, async () => {})('a')).rejects.toThrow('0.Symbol(a).Symbol(b): Bad')
+  })
+
+  it('refuses more arguments than it has schemas, before any validator runs', async () => {
+    const validate = vi.fn(() => ({ value: 'a' }))
+    const greet = shield(schema<string>(validate), async () => {})
+    await expect((greet as (...args: unknown[]) => Promise<void>)('a', 'b')).rejects.toThrow(
+      'Expected at most 1 arguments, got 2',
+    )
+    expect(validate).not.toHaveBeenCalled()
+  })
+
+  it("rejects with a validator's own error, and leaves no unhandled rejection when two validators fail", async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    const rejecting = schema<string>(async () => {
+      throw new Error('Rejected')
+    })
+    const throwing = schema<string>(() => {
+      throw new Error('Thrown')
+    })
+    await expect(shield(rejecting, throwing, async () => {})('a', 'b')).rejects.toThrow('Thrown')
+    await expect(shield(rejecting, async () => {})('a')).rejects.toThrow('Rejected')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    process.off('unhandledRejection', unhandled)
+    expect(unhandled).not.toHaveBeenCalled()
+  })
+
+  it('takes only the declared fields of a plain object, as own properties', async () => {
+    const payload = JSON.parse('{"title":"x","admin":true,"__proto__":{"polluted":true},"constructor":{"a":1}}')
+    expect(await addTodo(payload)).toStrictEqual({ title: 'x', priority: 'low' })
+    expect(({} as Record<string, unknown>).polluted).toBe(undefined)
+    const prototypeNamed = shield({ ['__proto__']: string, constructor: optionalNumber }, async (value) => value)
+    const parsed = await prototypeNamed(JSON.parse('{"__proto__":"own"}'))
+    expect(Object.getOwnPropertyNames(parsed)).toEqual(['__proto__'])
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
+    for (const notPlain of [[], null, new Date(), new Map(), 'title']) {
+      await expect(addTodo(notPlain as never)).rejects.toThrow('0: Expected an object')
+    }
+  })
+
+  it('refuses what is no schema, at definition', () => {
+    // @ts-expect-error A telefunction without arguments needs no shield()
+    expect(() => shield(async () => {})).toThrow('Pass at least one schema')
+    // @ts-expect-error The telefunction is missing
+    expect(() => shield(string)).toThrow('The last argument should be the telefunction')
+    // @ts-expect-error `~standard.validate` is missing
+    expect(() => shield({ '~standard': { version: 1 } }, async () => {})).toThrow("isn't a Standard Schema V1")
+    expect(() => shield({ [Symbol('title')]: string }, async () => {})).toThrow('should have string keys only')
+    // @ts-expect-error A number is no schema
+    expect(() => shield({ title: 42 }, async () => {})).toThrow('argument 0.title should be a schema')
+  })
+
+  it("calls the telefunction with the caller's `this` and the context of the call", async () => {
+    const owner = {
+      prefix: '>',
+      greet: shield(delayedString, async function (this: { prefix: string }, name) {
+        return `${this.prefix}${name} ${getContext<{ user: string }>().user}`
+      }),
+    }
+    const contextOfValidator = schema<string>((value) => ({ value: `${value}:${getContext<{ user: string }>().user}` }))
+    const greetValidated = shield(contextOfValidator, async (name) => name)
+    expect(await provideTelefuncContext({ user: 'Alice' }, () => owner.greet('Bob'))).toBe('>Bob Alice')
+    expect(await provideTelefuncContext({ user: 'Alice' }, () => greetValidated('Bob'))).toBe('Bob:Alice')
+  })
+
+  for (const validation of [string, delayedString]) {
+    const timing = validation === string ? 'at once' : 'later'
+    it(`returns the async generator of the telefunction, whose arguments validate ${timing}`, async () => {
+      const done = vi.fn()
+      async function* count(n: number) {
+        try {
+          for (let i = 1; i <= n; i++) yield i
+        } catch (err) {
+          yield `caught ${(err as Error).message}`
+        } finally {
+          done()
+        }
+      }
+      const native = shield(validation, async function* (n) {
+        yield* count(Number(n))
+      })
+      const factory = shield(validation, (n) => count(Number(n)))
+      for (const counter of [native, factory]) {
+        const numbers: unknown[] = []
+        for await (const n of counter('3')) numbers.push(n)
+        expect(numbers).toEqual([1, 2, 3])
+        const returned = counter('3')
+        expect(await returned.next()).toEqual({ value: 1, done: false })
+        expect(await returned.return(undefined)).toEqual({ value: undefined, done: true })
+        const thrown = counter('3')
+        await thrown.next()
+        expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'caught stop', done: false })
+        expect(await thrown.next()).toEqual({ value: undefined, done: true })
+        await expect(counter(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
+      }
+      expect(done).toHaveBeenCalledTimes(6)
+    })
+  }
+
+  it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
+    shield(string, { title: trimmed, priority }, async (id, todo) => {
+      expectTypeOf(id).toEqualTypeOf<string>()
+      expectTypeOf(todo).toEqualTypeOf<{ title: string; priority: 'low' | 'high' }>()
+    })
+    expectTypeOf(addTodo).parameters.toEqualTypeOf<[{ title: string; priority?: 'low' | 'high' | undefined }]>()
+    expectTypeOf(addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
+    const list = shield(string, optionalNumber, async (_id, _limit) => [1])
+    expectTypeOf(list).parameters.toEqualTypeOf<[string, (number | undefined)?]>()
+    const thenable = shield(string, (_id): PromiseLike<number> => Promise.resolve(1))
+    expectTypeOf(thenable).returns.toEqualTypeOf<Promise<number>>()
+    const stream = shield(string, async function* (_id) {
+      yield 1
+    })
+    expectTypeOf(stream).returns.toEqualTypeOf<AsyncGenerator<number, void, any>>()
+    const telefunctions: Telefunctions = { addTodo, list, thenable, stream }
+    expect(Object.keys(telefunctions)).toHaveLength(4)
+    const schemas = [string, string]
+    // @ts-expect-error A spread array has no fixed length to check calls against
+    shield(...schemas, async () => {})
+    // @ts-expect-error A telefunction returns a promise or an async generator
+    shield(string, (id) => id)
+    // @ts-expect-error The parsed argument is a string
+    shield(string, async (_id: number) => {})
+  })
+})

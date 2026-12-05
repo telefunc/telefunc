@@ -1,28 +1,24 @@
 // Run this with `tsm` (https://www.npmjs.com/package/tsm)
 
-import { shield, shieldApply, shieldToHumandReadable } from '../shield.js'
+import { __applyShield, shieldApply, shieldToHumandReadable, shieldType } from '../shield.js'
 
-const t = shield.type
+const t = shieldType
 
 {
-  shield(telefunction, [t.string])
+  __applyShield(telefunction, [t.string])
   function telefunction(...[]: any) {}
   console.log(shieldApply(telefunction, ['a']))
 }
 
 {
-  shield(telefunction, [t.string, t.optional(t.number)])
+  __applyShield(telefunction, [t.string, t.optional(t.number)])
   function telefunction(...[]: any) {}
   console.log(shieldApply(telefunction, ['a', undefined, undefined]))
 }
 
 {
-  const telefunction = shield([t.string, t.optional(t.number)], (_a, _b) => {})
-  console.log(shieldApply(telefunction, ['a', 42, undefined]))
-}
-
-{
-  const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
+  __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
+  function telefunction(...[]: any) {}
   console.log(shieldApply(telefunction, [{ a: { b: { c: 42 } } }]))
 }
 

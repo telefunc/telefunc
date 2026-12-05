@@ -346,6 +346,24 @@ export function onMappedOpts(opts: Fields<{ cb: (s: string) => Promise<number> }
     `)
   })
 
+  it('callback in a shield() field map → compound path key "0.cb", as for the plain nested parameter', async () => {
+    const code = `import { shield } from '../../../server/shield.js'
+import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
+type Callback = (s: string) => Promise<number>
+declare const cb: StandardSchemaV1<Callback>
+export const onShielded = shield({ cb }, async ({ cb }) => cb('a'))
+export async function onPlain({ cb }: { cb: Callback }) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __shieldType;
+      __applyShield(onShielded, [{ cb: __telefunc_t.function }]);
+      __applyArgumentShields(onShielded, { "0.cb": { return: [__telefunc_t.number] } });
+      __applyShield(onPlain, [{ cb: __telefunc_t.function }]);
+      __applyArgumentShields(onPlain, { "0.cb": { return: [__telefunc_t.number] } });
+      "
+    `)
+  })
+
   it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`

@@ -1,4 +1,5 @@
 export { shield }
+export { getShieldMeta }
 export { __applyShield, shieldType }
 export { shieldIsMissing }
 export { shieldApply }
@@ -20,6 +21,19 @@ import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
+import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
+import { objectAssign } from '../../utils/objectAssign.js'
+import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { getRawContext, restoreContext } from './context/context.js'
+import {
+  assertShieldArg,
+  formatIssues,
+  isStandardSchema,
+  validateArguments,
+  type InferInputs,
+  type InferOutputs,
+  type ShieldArg,
+} from './shield/standardSchema.js'
 
 /** The subset of `config.log.shieldErrors` that gates server-side logging of shield failures. */
 type ShieldLogConfig = { dev: boolean; prod: boolean }
@@ -88,79 +102,97 @@ type ValueShields = WeakMap<object, ShieldMap>
 type ShieldMap = Record<string, unknown[]>
 
 const shieldKey = '__telefunc_shield'
+const shieldMetaKey = '__telefunc_shieldMeta'
 const isVerifierKey = '__telefunc_isVerifier'
 const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
 
-const shield: {
-  // `A` keeps the three type arguments that callers pass explicitly.
-  <
-    A extends unknown[],
-    TelefunctionArguments extends [...A],
-    Telefunction extends (...args: TelefunctionArguments) => unknown,
-  >(
-    telefunction: Telefunction,
-    telefunctionShield: [...TelefunctionArguments],
-  ): Telefunction
-  <
-    A extends unknown[],
-    TelefunctionArguments extends [...A],
-    Telefunction extends (...args: TelefunctionArguments) => unknown,
-  >(
-    telefunctionShield: [...TelefunctionArguments],
-    telefunction: Telefunction,
-  ): Telefunction
-  type: typeof shieldType
-} = function (arg1, arg2) {
-  let telefunction: Telefunction
-  let telefunctionShield: TelefunctionShield
-  if (isTelefunction(arg1)) {
-    assertShield(arg2, 'shield(telefunction, telefunctionShield)')
-    telefunction = arg1
-    telefunctionShield = arg2
-  } else if (isTelefunction(arg2)) {
-    assertShield(arg1, 'shield(telefunctionShield, telefunction)')
-    telefunction = arg2
-    telefunctionShield = arg1
-  } else {
-    assertUsage(false, '[shield(arg1, arg2)] Neither `arg1` nor `arg2` is a function, but one should be.')
+type ShieldMeta = { shieldArgs: readonly ShieldArg[]; handler: Function }
+
+type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
+/** What a shielded telefunction returns: a promise, or the async generator its handler returns. */
+type ShieldedReturn<Return> = Return extends AsyncGenerator<any, any, any> ? Return : Promise<Awaited<Return>>
+
+/**
+ * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...).
+ *
+ * The telefunction receives what the schemas parsed, whether a client or the server calls it.
+ *
+ * https://telefunc.com/shield
+ */
+function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], Return extends TelefunctionReturn>(
+  ...args: [
+    ...shieldArgs: ShieldArgs,
+    // A spread array of schemas, with no fixed length, has no parameter list to check calls against
+    handler: number extends ShieldArgs['length'] ? never : (...args: InferOutputs<ShieldArgs>) => Return,
+  ]
+): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+function shield(...args: unknown[]): Function {
+  const handler = args.pop()
+  assertUsage(
+    isCallable(handler) && !isStandardSchema(handler),
+    '[shield()] The last argument should be the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
+  )
+  assertUsage(
+    args.length > 0,
+    '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
+  )
+  args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
+  const shieldMeta: ShieldMeta = { shieldArgs: args as ShieldArg[], handler }
+  const telefunction = function (this: unknown, ...telefunctionArgs: unknown[]) {
+    return callShielded(shieldMeta, this, telefunctionArgs)
   }
-  installShield(telefunction, telefunctionShield)
+  Object.defineProperty(telefunction, 'name', { value: handler.name })
+  ;(telefunction as any)[shieldMetaKey] = shieldMeta
   return telefunction
+}
+
+function getShieldMeta(telefunction: Telefunction): ShieldMeta | undefined {
+  return (telefunction as any)[shieldMetaKey]
+}
+
+/** A call made on the server: the handler gets the parsed arguments, as for a call from a client. The result is a
+ *  promise that can also be iterated, so it works for a handler that returns a promise or an async generator. */
+function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
+  const context = getRawContext()
+  const result = validateAndCall()
+  addAsyncGeneratorInterface(result)
+  return result
+
+  async function validateAndCall(): Promise<unknown> {
+    const validated = await validateArguments(shieldMeta.shieldArgs, args)
+    if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
+    const callHandler = () => shieldMeta.handler.apply(thisArg, validated.value)
+    // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
+    return context ? restoreContext(context, callHandler) : callHandler()
+  }
+}
+
+function addAsyncGeneratorInterface(result: Promise<unknown>) {
+  const generator = (async () => {
+    const returned = await result
+    assertUsage(isAsyncGenerator(returned), '`for await...of` can only be used on an async generator telefunction')
+    return returned
+  })()
+  // A caller that only awaits the result, or only iterates it, leaves the other branch unobserved
+  generator.catch(() => {})
+  objectAssign(result, {
+    next: async (...args: [] | [unknown]) => (await generator).next(...args),
+    return: async (value?: unknown) => (await generator).return(value),
+    throw: async (err?: unknown) => (await generator).throw(err),
+    [Symbol.asyncIterator]: () => result,
+  })
 }
 
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
 function __applyShield(telefunction: Telefunction, telefunctionShield: unknown[]) {
-  // A shield() written by the user wins over the generated one
-  if (!shieldIsMissing(telefunction)) return
-  installShield(telefunction, telefunctionShield)
+  // The user's shield() validates the arguments
+  if (getShieldMeta(telefunction)) return
+  ;(telefunction as any)[shieldKey] = telefunctionShield
 }
 
 type Telefunction = Function
-
-function assertShield(
-  telefunctionShield: unknown,
-  shieldInvocation: 'shield(telefunction, telefunctionShield)' | 'shield(telefunctionShield, telefunction)',
-): asserts telefunctionShield is TelefunctionShield {
-  assertUsage(
-    Array.isArray(telefunctionShield) || isVerifierTuple(telefunctionShield),
-    [
-      `[${shieldInvocation.replace('telefunctionShield', 'args')}]`,
-      '`args` should be an array.',
-      `Example of correct usage: \`${shieldInvocation.replace('telefunctionShield', '[shield.type.string]')}\`.`,
-      `Example of wrong usage: \`${shieldInvocation.replace('telefunctionShield', 'shield.type.string')}\`.`,
-    ].join(' '),
-  )
-}
-
-function isTelefunction(thing: unknown): thing is Telefunction {
-  return isCallable(thing) && !isVerifier(thing)
-}
-
-function installShield(telefunction: Function, telefunctionShield: TelefunctionShield) {
-  ;(telefunction as any as Record<any, unknown>)[shieldKey as any] = telefunctionShield
-}
 
 function shieldIsMissing(telefunction: Telefunction): boolean {
   const telefunctionShield = getTelefunctionShield(telefunction)
@@ -205,7 +237,7 @@ function StringBetter(thing: unknown): string {
 function verifyOuter(verifier: unknown, args: unknown): true | string {
   assert(Array.isArray(args))
   if (Array.isArray(verifier)) {
-    verifier = shield.type.tuple(...verifier)
+    verifier = shieldType.tuple(...verifier)
     assert(isVerifierTuple(verifier))
   }
   if (isVerifierTuple(verifier)) {
@@ -226,23 +258,11 @@ function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): 
   }
 
   if (verifier === undefined) {
-    return (shield.type.const(undefined) as any as Verifier)(arg, breadcrumbs)
+    return (shieldType.const(undefined) as any as Verifier)(arg, breadcrumbs)
   }
 
-  const errorPrefix = `[shield()] Bad shield definition: ${breadcrumbs}`
-  const errorSuffix = `See https://telefunc.com/shield`
-  assertUsage(
-    !Array.isArray(verifier),
-    errorPrefix +
-      ' is a plain JavaScript array which is forbidden: use `shield.type.tuple()` instead of `[]`. ' +
-      errorSuffix,
-  )
-  assertUsage(
-    false,
-    `${errorPrefix} is \`${getTypeName(
-      verifier,
-    )}\` which is forbidden. Always use \`shield.type[x]\` or a plain JavaScript Object. ${errorSuffix}`,
-  )
+  // Generated shields hold only verifiers and plain objects
+  assert(false)
 }
 
 function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: string): true | string {
@@ -446,7 +466,6 @@ const shieldType = (() => {
     never: never_,
   }
 })()
-shield.type = shieldType
 
 function registerShieldType(name: string, verify: (input: unknown) => boolean) {
   const verifier = (input: unknown, breadcrumbs: string) =>
