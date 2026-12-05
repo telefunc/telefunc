@@ -1,4 +1,4 @@
-export { getSessionUrl, getWireUrl, setSessionHome }
+export { getSessionUrl, getWireUrl, pinnedUploadUrl, setSessionHome }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
@@ -20,6 +20,13 @@ function getSessionUrl(telefuncUrl: string): string {
 /** The session URL of a channel's wire, which names the wire's version. */
 function getWireUrl(telefuncUrl: string): string {
   return withParams(telefuncUrl, `${sessionParams(telefuncUrl)}&wire=${WIRE_VERSION}`)
+}
+
+function pinnedUploadUrl(wsUrl: string, serverHome: string | undefined): string {
+  const url = new URL(wsUrl)
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+  if (serverHome !== undefined) url.searchParams.set('home', serverHome)
+  return url.href
 }
 
 function sessionParams(telefuncUrl: string): string {

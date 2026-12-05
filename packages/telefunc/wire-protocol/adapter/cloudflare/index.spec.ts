@@ -243,6 +243,24 @@ describe('cloudflare adapter entrypoint', () => {
     expect(() => new Telefunc({ locationFallback: 'enam' })).toThrow('Install one backend per process')
   })
 
+  it('calls the context callback on a channel request', async () => {
+    const { env } = createBinding()
+    const context = vi.fn(async () => ({ userId: 'user-1' }))
+    const DurableClass = new Telefunc({ context }).TelefuncDurableObject
+    const instance = new DurableClass(durableObjectState('telefunc-shard-weur-1'), env) as InstanceType<
+      typeof DurableClass
+    > & { fetch(request: Request): Promise<Response> }
+    const request = new Request('https://telefunc.test/_telefunc', {
+      method: 'POST',
+      headers: { 'x-telefunc-request': 'sse' },
+    })
+
+    await instance.fetch(request)
+
+    expect(context).toHaveBeenCalledExactlyOnceWith(request, env)
+    expect(mocks.telefuncMock).toHaveBeenCalledWith({ request, context: { userId: 'user-1' } }, expect.any(GcRegistry))
+  })
+
   it('wires the durable object runtime and delegates fetch, websocket, and broadcast methods', async () => {
     const { binding, env } = createBinding()
     const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })

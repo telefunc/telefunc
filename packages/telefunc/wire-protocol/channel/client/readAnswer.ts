@@ -29,15 +29,14 @@ type HttpAnswer =
   /** Anything else: `answer` names its status and type, `retryAfterMs` is the wait its `Retry-After` asks for. */
   | { tag: 'refused'; status: number; answer: string; retryAfterMs: number }
 
-/** Every request of the SSE transport reads its answer here, so that a status means one thing wherever it comes: its
- *  open expects a 200 event stream, as a browser's EventSource does (HTML, "the EventSource interface"), and a POST an
- *  answer that is ok. */
-function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAnswer {
+/** `'event-stream'` requires HTTP 200 with an event stream body, `'ok'` accepts any 2xx, and `'200'` verifies an uplink receipt. */
+function readAnswer(response: Response, expects: 'event-stream' | 'ok' | '200'): HttpAnswer {
   const type = mimeTypeOf(response)
   const expected =
     expects === 'ok'
       ? response.ok
-      : response.status === 200 && type?.essence === 'text/event-stream' && response.body !== null
+      : response.status === 200 &&
+        (expects === '200' || (type?.essence === 'text/event-stream' && response.body !== null))
   if (expected) return { tag: 'expected' }
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
   const { status } = response

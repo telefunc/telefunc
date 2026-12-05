@@ -27,8 +27,8 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { getWireUrl } from './getSessionUrl.js'
+import { answerOf, postAndRead, postWire, type WireRequests } from './postWire.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -95,9 +95,7 @@ type SseTransportOptions = {
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly telefuncUrl: string
-  private readonly fetchImpl: typeof fetch
-  private readonly userHeaders: Record<string, string> | undefined
+  private readonly requests: WireRequests
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
@@ -154,9 +152,7 @@ class SseTransport implements UpgradeSource {
     | { tag: 'failed' } = { tag: 'idle' }
 
   constructor({ telefuncUrl, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.telefuncUrl = telefuncUrl
-    this.fetchImpl = fetchImpl
-    this.userHeaders = userHeaders
+    this.requests = { url: () => getWireUrl(telefuncUrl), fetchImpl, userHeaders }
     this.owner = owner
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
   }
@@ -173,9 +169,8 @@ class SseTransport implements UpgradeSource {
   /** Tells the server the wire closes for good. */
   private postClose(): void {
     // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-    void this.post(encodeSseRequest({ connId: this.connId, close: true }), undefined, { keepalive: true }).catch(
-      () => {},
-    )
+    const body = encodeSseRequest({ connId: this.connId, close: true })
+    void postWire(this.requests, body, undefined, { keepalive: true }).catch(() => {})
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
@@ -356,7 +351,7 @@ class SseTransport implements UpgradeSource {
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
     const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
-    const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
+    const ssePromise = postWire(this.requests, openBody, abortController.signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
 
@@ -442,7 +437,7 @@ class SseTransport implements UpgradeSource {
     // Metadata header first — the server classifies the POST by it; `streamRequest: true`
     // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
     const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
-    const fetch = this.postAndRead(body.readable, abort.signal, { duplex: 'half' })
+    const fetch = postAndRead(this.requests, body.readable, abort.signal, { duplex: 'half' })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
     // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
     const upload: StreamUpload = {
@@ -931,7 +926,7 @@ class SseTransport implements UpgradeSource {
     const deadline = setTimeout(abort, SSE_POST_FLOOR_MS + (body.size * 1000) / SSE_POST_MIN_BYTES_PER_S)
     wireSignal.addEventListener('abort', abort, { once: true })
     try {
-      return await this.postAndRead(body, post.signal)
+      return await postAndRead(this.requests, body, post.signal)
     } finally {
       clearTimeout(deadline)
       wireSignal.removeEventListener('abort', abort)
@@ -964,43 +959,12 @@ class SseTransport implements UpgradeSource {
     )
   }
 
-  /** Every request this transport makes. Its senders differ only in what they send and what
-   *  a failure means to them, so that is all they say. */
-  private post(
-    body: BodyInit,
-    signal: AbortSignal | undefined,
-    extra?: { accept?: string; duplex?: 'half'; keepalive?: true },
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      ...this.userHeaders,
-      'Content-Type': 'application/octet-stream',
-      [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
-    }
-    if (extra?.accept) headers.Accept = extra.accept
-    return this.fetchImpl(getMarkedRequestUrl(getWireUrl(this.telefuncUrl), REQUEST_KIND.SSE), {
-      method: 'POST',
-      headers,
-      body,
-      signal,
-      keepalive: extra?.keepalive,
-      // @ts-ignore duplex is not yet in TypeScript's RequestInit
-      duplex: extra?.duplex,
-    })
-  }
-
   /** The answer to a POST that went on `wire`, read; null where none came. `left` where the page left that wire
    *  meanwhile: an answer, however late, says nothing of the wire after it, so this is where it stops, before the size
    *  it would teach, the refusal it would count and the round trip it would sample. */
   private async answerOn(request: Promise<Response>, wire: AbortController): Promise<HttpAnswer | null | 'left'> {
     const answer = await answerOf(request)
     return wire === this.transportAbort ? answer : 'left'
-  }
-
-  /** Chrome reports a POST whose response is left unread as canceled. */
-  private async postAndRead(body: BodyInit, signal: AbortSignal, extra?: { duplex: 'half' }): Promise<Response> {
-    const response = await this.post(body, signal, extra)
-    await response.arrayBuffer()
-    return response
   }
 
   /** A PING that passes the POST out, alone. Its answer goes to the decision every POST's goes to: a refusal is counted
@@ -1010,7 +974,7 @@ class SseTransport implements UpgradeSource {
     const wire = this.transportAbort
     if (wire === null) return
     const answer = await this.answerOn(
-      this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
+      postAndRead(this.requests, encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
     )
     if (answer === 'left' || answer === null || answer.tag === 'expected') return
@@ -1028,7 +992,7 @@ class SseTransport implements UpgradeSource {
     const wire = this.transportAbort
     assert(wire)
     const answer = await this.answerOn(
-      this.postAndRead(encodeSseRequest({ connId: this.connId }, frames), wire.signal),
+      postAndRead(this.requests, encodeSseRequest({ connId: this.connId }, frames), wire.signal),
       wire,
     )
     const refusedBy = telefuncEndOf(answer)
@@ -1139,7 +1103,7 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(): void {
+  dispose(mode: 'leave' | 'switch' = 'leave'): void {
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
@@ -1150,6 +1114,7 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
     if (abortController) {
+      assert(mode === 'leave')
       this.postClose()
       abortController.abort()
     }
@@ -1251,15 +1216,6 @@ function createSseEventStreamReader(
   }
 
   return { cancel, readNextEntry }
-}
-
-/** The answer to `request`, read; null where none came. */
-async function answerOf(request: Promise<Response>): Promise<HttpAnswer | null> {
-  try {
-    return readAnswer(await request, 'ok')
-  } catch {
-    return null
-  }
 }
 
 /** Why a wire ends whose batch POST got `answer`: null where none came, a dropped connection. */

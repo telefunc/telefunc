@@ -44,6 +44,8 @@ type WireSenderOptions = {
   /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
    *  owner drops the wire. */
   onPastBacklog: () => void
+  /** The transport threw as it was handed a message of a WebSocket wire: the owner ends the wire. */
+  onSendError: (err: unknown) => void
 }
 
 /** Sends a wire's frames in call order, but for a RECONCILED, which goes ahead of what waits for it; has its owner end
@@ -82,13 +84,32 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ owner, wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+  constructor({
+    owner,
+    wire,
+    transport,
+    pingInterval,
+    heldChannels,
+    attaching,
+    onPastBacklog,
+    onSendError,
+  }: WireSenderOptions) {
     this.owner = owner
     this.wire = wire
     this.transport = transport
     if (transport.wholeMessages) {
+      let failed = false
       const socket = {
-        send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
+        // A failed send is told after the turn: a close within it would leave the copies its sender goes on counting.
+        send: (message: Uint8Array<ArrayBuffer>) => {
+          if (failed) return
+          try {
+            transport.sendNow(wire, message)
+          } catch (err) {
+            failed = true
+            queueMicrotask(() => onSendError(err))
+          }
+        },
         copiesOnSend: transport.copiesOnSend === true,
       }
       this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
@@ -212,6 +233,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
     this.roomWakes.wakeAll()
+  }
+
+  get isOpen(): boolean {
+    return this.state === 'open'
   }
 
   waitingPublishes(ix: number): number {
