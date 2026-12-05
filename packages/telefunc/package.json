@@ -37,9 +37,9 @@
       "default": "./dist/node/server/async_hooks.js"
     },
     "./client": {
+      "types": "./dist/client/index.d.ts",
       "worker": "./dist/node/client.js",
       "browser": "./dist/client/index.js",
-      "types": "./dist/client/index.d.ts",
       "default": "./dist/node/client.js"
     },
     "./react": {
