@@ -20,7 +20,6 @@ type Catalog = {
   keys(): string[]
 }
 
-/** `null` if nothing has the file `fileKey`. */
 async function getCatalog(runContext: {
   telefuncFilePath: string
   telefunctions: Telefunctions | undefined

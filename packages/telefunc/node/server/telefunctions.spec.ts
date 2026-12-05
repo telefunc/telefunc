@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
@@ -174,6 +174,19 @@ describe('createClient()', () => {
     expect(keyOf({ headers: { 'X-Units': 'metric', 'Accept-Language': 'en' } })).toBe(
       keyOf({ headers: { 'accept-language': 'en', 'x-units': 'metric' } }),
     )
+    expect(keyOf({ headers: { 'Accept-Language': 'en', 'accept-language': 'fr' } })).not.toBe(
+      keyOf({ headers: { 'accept-language': 'fr' } }),
+    )
+    const options = { headers: { 'accept-language': 'de' } }
+    const { identify } = createClient<Api>(options) as { identify: { _key?: string } }
+    const germanKey = identify._key
+    options.headers['accept-language'] = 'en'
+    expect(identify._key).not.toBe(germanKey)
     expect(createClient<Api>().identify.name).toBe('identify')
+  })
+
+  it("types a promise's own properties out of the call's result", () => {
+    type Api = { version: () => Promise<string> & { child: { pid: number } } }
+    expectTypeOf(createClient<Api>().version).returns.toEqualTypeOf<Promise<string>>()
   })
 })

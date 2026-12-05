@@ -6,24 +6,19 @@ import { withContext, getPendingContext, type ClientCallContext } from './withCo
 import { randomUuid } from '../utils/randomUuid.js'
 
 // An async generator's call is iterated directly with `for await`, or awaited for the generator.
-type Promisify<T> = T extends Promise<any>
-  ? T
-  : T extends PromiseLike<infer U>
-    ? Promise<U>
-    : T extends AsyncIterable<any>
-      ? T & Promise<T>
-      : Promise<T>
+type Promisify<T> = T extends AsyncIterable<any> ? T & Promise<T> : Promise<Awaited<T>>
+
+type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
+
+// A method returning a promise keeps its generics and overloads, unless it or its promise has properties the client's lack.
+type ClientMethod<F> = F extends (...args: infer Args) => infer Return
+  ? [F, keyof F | ExtraPromiseKeys<Return>] extends [(...args: any[]) => Promise<any>, never]
+    ? F
+    : (...args: Args) => Promisify<Return>
+  : never
 
 type Client<Api> = {
-  // A method returning a promise keeps its generics and overloads, unless it has properties the client's callable lacks.
-  [K in keyof Api as K extends 'then' ? never : K]: [Api[K], keyof Api[K]] extends [
-    (...args: any[]) => Promise<any>,
-    never,
-  ]
-    ? Api[K]
-    : Api[K] extends (...args: infer Args) => infer Return
-      ? (...args: Args) => Promisify<Return>
-      : never
+  [K in keyof Api as K extends 'then' ? never : K]: ClientMethod<Api[K]>
 }
 
 type ClientOptions = {
@@ -33,8 +28,6 @@ type ClientOptions = {
 
 function createClient<Api extends Record<string, any>>(options: ClientOptions = {}): Client<Api> {
   const instanceConnectionKey = randomUuid()
-  // `useData()` caches a call by its `_key`: clients of different servers or default headers mustn't share it.
-  const keyPrefix = `${options.url ?? ''}:${headersKey(options.headers)}`
   const callers = new Map<string, Function>()
 
   return new Proxy({} as Client<Api>, {
@@ -61,7 +54,11 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
           }
           return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
         }
-        Object.assign(caller, { _key: `${keyPrefix}:${prop}` })
+        // `useData()` caches a call by its `_key`: clients of different servers or default headers mustn't share it.
+        Object.defineProperty(caller, '_key', {
+          enumerable: true,
+          get: () => JSON.stringify([options.url ?? '', Array.from(new Headers(options.headers)), prop]),
+        })
         Object.defineProperty(caller, 'name', { value: prop })
         callers.set(prop, caller)
       }
@@ -79,10 +76,4 @@ function mergeHeaders(
   const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
   const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
   return { ...Object.fromEntries(kept), ...overrides }
-}
-
-/** The same headers give the same key in any case and order, on the server and in the browser. */
-function headersKey(headers: Record<string, string> = {}): string {
-  const lowercased = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
-  return JSON.stringify(lowercased, Object.keys(lowercased).sort())
 }
