@@ -224,6 +224,31 @@ describe('cloudflare adapter entrypoint', () => {
     expect(jurisdiction).toHaveBeenCalledWith('eu')
   })
 
+  it('computes the context only for telefunction calls, not for SSE requests', async () => {
+    const { binding } = createBinding()
+    const context = vi.fn(async () => ({ userId: 'user-1' }))
+    const DurableClass = new Telefunc({ context }).TelefuncDurableObject
+    const instance = new DurableClass(
+      { id: { name: 'telefunc-shard-weur-1' } } as DurableObjectState,
+      {
+        TelefuncDurableObject: binding,
+      } as unknown as Cloudflare.Env,
+    ) as unknown as { fetch(request: Request): Promise<Response> }
+    const request = (kind: string) =>
+      new Request('https://telefunc.test/_telefunc', { method: 'POST', headers: { 'x-telefunc-request': kind } })
+
+    await instance.fetch(request('sse'))
+    expect(context).not.toHaveBeenCalled()
+    expect(mocks.telefuncMock).toHaveBeenLastCalledWith({ request: expect.any(Request) }, expect.any(GcRegistry))
+
+    await instance.fetch(request('bin'))
+    expect(context).toHaveBeenCalledTimes(1)
+    expect(mocks.telefuncMock).toHaveBeenLastCalledWith(
+      { request: expect.any(Request), context: { userId: 'user-1' } },
+      expect.any(GcRegistry),
+    )
+  })
+
   it('wires the durable object runtime and delegates fetch, websocket, and broadcast methods', async () => {
     const { binding } = createBinding()
     const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })
@@ -253,7 +278,12 @@ describe('cloudflare adapter entrypoint', () => {
 
     const response = await instance.fetch(
       new Request('https://telefunc.test/_telefunc', {
-        headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
+        method: 'POST',
+        headers: {
+          'x-telefunc-request': 'txt',
+          'x-telefunc-shard': 'telefunc-shard-weur-1',
+          'x-telefunc-broadcast-bucket': 'weur',
+        },
       }),
     )
     expect(mocks.telefuncMock).toHaveBeenCalledWith(

@@ -26,15 +26,16 @@ import { Telefunc } from 'telefunc/node'
 const app = new Hono()
 const telefunc = new Telefunc()
 
-app.all('/_telefunc', async (c) => {
+app.use(async (c, next) => {
   const response = await telefunc.serve({
     request: c.req.raw,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await c.get('user')
-    }
+    })
   })
-  return response ?? c.notFound()
+  if (response) return response
+  await next()
 })
 
 const server = serve({ fetch: app.fetch, port: 3000 })
@@ -59,14 +60,14 @@ import { Telefunc } from 'telefunc/node'
 const app = express()
 const telefunc = new Telefunc()
 
-app.all('/_telefunc', async (req, res, next) => {
+app.use(async (req, res, next) => {
   const handled = await telefunc.serve({
     req,
     res,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await getUser(req)
-    }
+    })
   })
   if (!handled) next()
 })
@@ -99,9 +100,9 @@ Bun.serve({
       request,
       server,
       // Provide context, accessed via getContext()
-      context: {
+      context: async () => ({
         user: await getUser(request)
-      }
+      })
     })
     if (response) return response
 
@@ -125,9 +126,9 @@ Deno.serve({ port: 3000 }, async (request, info) => {
     request,
     info,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await getUser(request)
-    }
+    })
   })
   if (response) return response
 
@@ -198,6 +199,8 @@ Add to your `wrangler.jsonc`:
 
 
 :::
+
+> Telefunc calls the `context` function only for telefunction calls, so that other requests (pages, assets, WebSocket upgrades, stream connections) don't compute it. You can also pass a plain `context` object.
 
 > See also:
 > - <Link href="/getContext"/>

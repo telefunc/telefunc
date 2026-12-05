@@ -12,6 +12,9 @@ import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
+import { REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
+import { resolveServeContext } from '../../serve/shared.js'
+import type { ServeContext } from '../../serve/shared.js'
 import pc from '@brillout/picocolors'
 
 type HttpRequestResolved = {
@@ -115,12 +118,13 @@ function assertRequestSignalFlag(): void {
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  context?: Telefunc.Context,
+  serveContext?: ServeContext,
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
   if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
 
+  const context = await resolveServeContext(serveContext, req.method, req.headers[REQUEST_KIND_HEADER])
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)

@@ -9,7 +9,7 @@ import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js
 import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { isTelefunctionCall, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -27,7 +27,12 @@ import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
-import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
+import {
+  REQUEST_KIND,
+  REQUEST_KIND_HEADER,
+  getRequestKind,
+  namesWireVersion,
+} from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
@@ -142,7 +147,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
-        const context = getContext ? await getContext(request, this.env) : undefined
+        // SSE requests never call a telefunction: computing a context for them is wasted.
+        const isCall = isTelefunctionCall(request.method, request.headers.get(REQUEST_KIND_HEADER))
+        const context = getContext && isCall ? await getContext(request, this.env) : undefined
         const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
