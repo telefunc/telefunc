@@ -6,6 +6,7 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
+import { isObject } from '../../utils/isObject.js'
 import { PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
 import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
@@ -371,6 +372,10 @@ async function runTelefunc_(
     if (typeof context === 'function') {
       try {
         providedContext = await context()
+        assertUsage(
+          providedContext == null || isObject(providedContext),
+          '`serve({ context })`: `context()` should return an object, see https://telefunc.com/getContext',
+        )
       } catch (err) {
         throw new ContextError(err)
       }
@@ -443,7 +448,7 @@ async function runTelefunc_(
   }
 }
 
-/** Carries what the app's `context()` threw: `serve()` rejects with it, as with any error thrown before `serve()`. */
+/** Carries what the app's `context()` threw, or the usage error on what it returned: `serve()` rejects with it, as with any error thrown before `serve()`. */
 class ContextError {
   constructor(readonly cause: unknown) {}
 }

@@ -5,6 +5,7 @@ import { Telefunc } from './node.js'
 import { config } from '../node/server/serverConfig.js'
 import { getContext } from '../node/server/context/getContext.js'
 import { registerTelefunction } from '../node/server/runTelefunc/loadTelefuncFilesUsingRegistration.js'
+import { onBug } from '../node/server/runTelefunc/onBug.js'
 
 config.disableNamingConvention = true
 const whoami = vi.fn(async () => getContext<{ user?: string }>().user ?? null)
@@ -56,6 +57,23 @@ test('`serve({ request })` rejects with the error a `context` function throws', 
     throw error
   }
   await expect(telefunc.serve({ request: call(), context })).rejects.toBe(error)
+})
+
+test('`serve({ request })` rejects when a `context` function returns something other than an object', async () => {
+  const telefunc = new Telefunc()
+  const bug = vi.fn()
+  onBug(bug)
+  const calls = whoami.mock.calls.length
+  for (const value of ['alice', false, 42, () => ({ user: 'alice' })]) {
+    const context = async () => value as any
+    await expect(telefunc.serve({ request: call(), context })).rejects.toThrow(/Wrong Usage.*should return an object/)
+  }
+  expect(whoami).toHaveBeenCalledTimes(calls)
+  expect(bug).not.toHaveBeenCalled()
+  // Like no `context`: an empty one.
+  for (const value of [undefined, null]) {
+    expect(await readUser(await telefunc.serve({ request: call(), context: async () => value as any }))).toBe(null)
+  }
 })
 
 test('`serve({ req, res })` runs the telefunction with the context a function returns', async () => {
