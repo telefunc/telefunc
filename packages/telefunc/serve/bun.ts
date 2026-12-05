@@ -49,7 +49,7 @@ function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
       maxPayloadLength: WIRE_MAX_RAW_FRAME_BYTES,
     },
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
-      if (!(await isTelefuncRequest(request, telefunctions))) return undefined
+      if (!(await isTelefuncRequest(request))) return undefined
       const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
         if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })

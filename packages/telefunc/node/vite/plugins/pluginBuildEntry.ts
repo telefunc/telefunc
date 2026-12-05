@@ -1,5 +1,6 @@
 export { pluginBuildEntry }
 export { getServerProductionEntryCode }
+export { getTelefuncManifest }
 
 import { serverProductionEntryPlugin } from '@brillout/vite-plugin-server-entry/plugin'
 import type { Plugin } from 'vite'

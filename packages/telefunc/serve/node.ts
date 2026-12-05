@@ -79,7 +79,7 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
-      if (!(await isTelefuncRequest(input.request, telefunctions))) return undefined
+      if (!(await isTelefuncRequest(input.request))) return undefined
       const { request, context } = input
       const httpResponse = await serveTelefunc(
         context ? { request, context, telefunctions } : { request, telefunctions },
@@ -89,14 +89,14 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
 
     const { req, res, context } = input
     const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
-    if (server) installWebSocket(server, telefunctions)
+    if (server) installWebSocket(server)
     return serveNode(req, res, { context, telefunctions })
   }
 
-  return { installWebSocket: (server) => installWebSocket(server, telefunctions), serve }
+  return { installWebSocket, serve }
 }
 
-function installWebSocket(server: HttpServerOrWrapper, telefunctions: Telefunctions | undefined): void {
+function installWebSocket(server: HttpServerOrWrapper): void {
   const httpServer = (server as { node?: { server?: HttpServer } })?.node?.server ?? (server as HttpServer)
   assertUsage(
     typeof httpServer?.on === 'function',
@@ -113,7 +113,7 @@ function installWebSocket(server: HttpServerOrWrapper, telefunctions: Telefuncti
     // Counted before the check yields: an app's `once('upgrade')` listener may claim the socket and leave meanwhile.
     const isOnlyListener = httpServer.listenerCount('upgrade') === 1
     const url = readRequestUrl(req.url ?? '')
-    if (!url || !(await isTelefuncUrl(url.pathname, telefunctions))) {
+    if (!url || !(await isTelefuncUrl(url.pathname))) {
       if (isOnlyListener) rejectUnclaimedUpgrade(httpServer, socket)
       return
     }

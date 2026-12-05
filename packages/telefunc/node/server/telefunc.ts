@@ -127,7 +127,7 @@ async function serveNode(
 ): Promise<boolean> {
   const url = req.originalUrl || req.url
   const pathname = url && getRequestPathname(url)
-  if (!url || !pathname || !(await isTelefuncUrl(pathname, telefunctions))) return false
+  if (!url || !pathname || !(await isTelefuncUrl(pathname))) return false
   // Another request listener may answer while the check awaits.
   if (res.headersSent) return false
 

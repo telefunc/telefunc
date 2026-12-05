@@ -146,7 +146,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
-          if (!telefunctions) await configReady()
+          await configReady()
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -187,7 +187,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
-      if (!(await isTelefuncUrl(url.pathname, telefunctions))) return undefined
+      if (!(await isTelefuncUrl(url.pathname))) return undefined
       const config = getServerConfig()
 
       const binding = getBinding(env)

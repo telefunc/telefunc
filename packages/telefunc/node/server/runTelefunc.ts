@@ -305,8 +305,7 @@ async function runTelefunc_(
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
-  // An app passing its telefunctions has no server entry to wait for.
-  if (!telefunctions) await configReady()
+  await configReady()
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0

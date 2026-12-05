@@ -6,7 +6,7 @@ import { assert, assertWarning } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
-import { loadTelefuncFilesWithImportBuild } from './viteCatalog/loadBuildEntry.js'
+import { applyManifest, loadTelefuncFilesWithImportBuild } from './viteCatalog/loadBuildEntry.js'
 import { getViteDevServer } from '../globalContext.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { config } from '../serverConfig.js'
@@ -45,14 +45,21 @@ function globCatalog(telefuncFilesGlob: GlobFiles, source: string): Catalog {
   }
 }
 
-/** In production, the settings the build wrote (such as `config.telefuncUrl`) arrive with the server entry. */
+/** The settings the build wrote (such as `config.telefuncUrl`) arrive with the server entry; in a dev server outside
+ *  Vite's process, with Vite's virtual entry. */
 async function configReady(): Promise<void> {
-  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV || getViteDevServer() || config.telefuncFiles) return
+  if (getViteDevServer() || config.telefuncFiles) return
   globalObject.serverProductionEntry ??= importServerEntry().catch(handleError)
   await globalObject.serverProductionEntry
 }
 
 async function importServerEntry(): Promise<void> {
+  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
+    const moduleExports = await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
+    assert(hasProp(moduleExports, 'manifest', 'object'))
+    applyManifest(moduleExports.manifest)
+    return
+  }
   await importBundledEntry()
   if ((await loadTelefuncFilesWithImportBuild()) === null) {
     await importServerProductionEntry({ tolerateDoesNotExist: true })

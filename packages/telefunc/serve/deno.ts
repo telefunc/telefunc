@@ -45,7 +45,7 @@ function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
 
   return {
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
-      if (!(await isTelefuncRequest(request, telefunctions))) return undefined
+      if (!(await isTelefuncRequest(request))) return undefined
       const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
         if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
