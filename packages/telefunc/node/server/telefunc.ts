@@ -118,8 +118,8 @@ async function serveNode(
   res: ServerResponse,
   context?: Telefunc.Context,
 ): Promise<boolean> {
-  if (res.headersSent) return false
   await loadServerProductionEntry()
+  if (res.headersSent) return false
   const url = req.originalUrl || req.url
   if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
 
