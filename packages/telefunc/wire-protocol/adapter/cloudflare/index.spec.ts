@@ -83,6 +83,10 @@ vi.mock('../../../node/server/telefunc.js', () => ({
   serveDurableObject: mocks.telefuncMock,
 }))
 
+vi.mock('../../../node/server/runTelefunc/viteCatalog.js', () => ({
+  configReady: vi.fn(async () => {}),
+}))
+
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({
   installBroadcastAdapter: mocks.installBroadcastAdapter,
 }))

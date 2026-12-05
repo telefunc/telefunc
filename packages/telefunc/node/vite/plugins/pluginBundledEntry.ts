@@ -6,7 +6,7 @@ import { getMagicString } from '../../shared/getMagicString.js'
 import { DYNAMIC_IMPORT } from './non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
 import { getServerProductionEntryCode } from './pluginBuildEntry.js'
 
-// Imported by importBundledEntry() where Vite bundles Telefunc (loadTelefuncFilesUsingVite.ts)
+// Imported by importBundledEntry() where Vite bundles Telefunc (viteCatalog.ts)
 const IS_BUNDLED = 'globalThis.__TELEFUNC__IS_BUNDLED'
 const VIRTUAL_FILE_BUNDLED_ENTRY_ID = 'virtual:vite:telefunc:bundled-entry'
 const resolvedId = '\0' + VIRTUAL_FILE_BUNDLED_ENTRY_ID

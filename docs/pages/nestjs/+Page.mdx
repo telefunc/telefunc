@@ -1,0 +1,107 @@
+import { Link } from '@brillout/docpress'
+
+Using Telefunc with [NestJS](https://nestjs.com).
+
+A NestJS backend has no `.telefunc.js` files: you pass your telefunctions to `new Telefunc()`, and the client calls them with `createClient()`.
+
+## 1. Telefunctions
+
+```ts ts-only
+// src/api.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import type { OrdersService } from './orders.service'
+
+export function createApi(orders: OrdersService) {
+  return {
+    listOrders: () => orders.list(),
+    createOrder: shield([shield.type.string, shield.type.number], (sku: string, quantity: number) =>
+      orders.create(sku, quantity)
+    )
+  }
+}
+
+export type Api = ReturnType<typeof createApi>
+```
+
+> A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument: a call with arguments fails with a `ShieldValidationError`.
+
+## 2. Middleware
+
+```ts ts-only
+// src/telefunc.middleware.ts
+// Environment: server
+
+import { Injectable, type NestMiddleware } from '@nestjs/common'
+import type { NextFunction, Request, Response } from 'express'
+import { Telefunc } from 'telefunc/node'
+import { createApi } from './api'
+import { OrdersService } from './orders.service'
+
+@Injectable()
+export class TelefuncMiddleware implements NestMiddleware {
+  private readonly telefunc: Telefunc
+
+  constructor(orders: OrdersService) {
+    this.telefunc = new Telefunc({ telefunctions: createApi(orders) })
+  }
+
+  async use(req: Request, res: Response, next: NextFunction) {
+    const handled = await this.telefunc.serve({
+      req,
+      res,
+      // Provide context, accessed via getContext()
+      context: {
+        user: await getUser(req)
+      }
+    })
+    if (!handled) next()
+  }
+}
+```
+
+```ts ts-only
+// src/app.module.ts
+// Environment: server
+
+import { Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
+import { OrdersService } from './orders.service'
+import { TelefuncMiddleware } from './telefunc.middleware'
+
+@Module({ providers: [OrdersService] })
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(TelefuncMiddleware).forRoutes('_telefunc')
+  }
+}
+```
+
+## 3. Client
+
+```ts
+// client/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Api } from '../server/src/api'
+
+export const api = createClient<Api>({ url: 'http://localhost:3000/_telefunc' })
+```
+
+```ts
+// client/OrderForm.ts
+// Environment: client
+
+import { api } from './api'
+
+const order = await api.createOrder('product-xyz', 3)
+```
+
+> Besides `url`, `createClient()` takes `headers`, sent with each call. Without `url`, it calls <Link href="/telefuncUrl">`config.telefuncUrl`</Link>.
+
+## See also
+
+- <Link href="/Telefunc" />
+- <Link href="/shield" />
+- <Link href="/getContext" />

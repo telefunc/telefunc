@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stringify } from '@brillout/json-serializer/stringify'
+import { serve } from './telefunc.js'
+import { shield } from './shield.js'
+import { registerTelefunction } from './runTelefunc/registryCatalog.js'
+import { Telefunc } from '../../serve/node.js'
+import { createClient } from '../../client/createClient.js'
+
+const call = (body: unknown, telefunctions?: Record<string, (...args: any[]) => unknown>) =>
+  serve({
+    url: '/_telefunc',
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+    body: stringify(body),
+    telefunctions,
+  })
+
+describe('serve({ telefunctions })', () => {
+  const telefunctions = {
+    getTime: async () => 12345,
+    sum: shield([shield.type.number, shield.type.number], async (a: number, b: number) => a + b),
+  }
+
+  it('calls a telefunction without arguments', async () => {
+    const res = await call({ file: '', name: 'getTime', args: [] }, telefunctions)
+    expect(res.statusCode).toBe(200)
+    expect(await res.getBody()).toContain('12345')
+  })
+
+  it('refuses arguments to a telefunction without shield()', async () => {
+    expect((await call({ file: '', name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
+    expect(
+      (await call({ file: '', name: 'getTime', args: [BigInt('12345678901234567890')] }, telefunctions)).statusCode,
+    ).toBe(422)
+  })
+
+  it('validates arguments with shield()', async () => {
+    const res = await call({ file: '', name: 'sum', args: [2, 3] }, telefunctions)
+    expect(res.statusCode).toBe(200)
+    expect(await res.getBody()).toContain('5')
+    expect((await call({ file: '', name: 'sum', args: ['2', BigInt(3)] }, telefunctions)).statusCode).toBe(422)
+  })
+
+  it('answers 400 to what it was not passed', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const body of [
+      { file: '', name: 'constructor', args: [] },
+      { file: '', name: 'toString', args: [] },
+      { file: '', name: 'missing', args: [] },
+      { file: '', name: 'get:Time', args: [] },
+      { file: 'getTime', name: 'getTime', args: [] },
+      { file: '/pages/todo.telefunc.ts', name: 'getTime', args: [] },
+    ]) {
+      expect((await call(body, telefunctions)).statusCode).toBe(400)
+    }
+    expect((await call({ file: '', name: 'getTime', args: [] })).statusCode).toBe(400)
+    consoleError.mockRestore()
+  })
+
+  it('refuses what is not an object of functions', async () => {
+    const serveWith = (telefunctions: unknown) => call({ file: '', name: 'f', args: [] }, telefunctions as any)
+    await expect(serveWith([async () => {}])).rejects.toThrow('should be a plain object')
+    await expect(serveWith({ f: 'f' })).rejects.toThrow('`telefunctions.f` should be a function')
+    await expect(serveWith({ 'a:b': async () => {} })).rejects.toThrow("shouldn't contain `:`")
+    await expect(serveWith({ then: async () => {} })).rejects.toThrow('`then` is reserved')
+    expect(() => new Telefunc({ telefunctions: { f: 'f' } as any })).toThrow('`telefunctions.f` should be a function')
+  })
+
+  it('serves to each instance its own telefunctions, and never the registered ones', async () => {
+    registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
+    const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
+    const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
+    const request = (file: string) =>
+      new Request('http://localhost/_telefunc', {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: JSON.stringify({ file, name: 'hello', args: [] }),
+      })
+    expect(await (await a.serve({ request: request('') }))!.text()).toContain('"a"')
+    expect(await (await b.serve({ request: request('') }))!.text()).toContain('"b"')
+    expect(await (await a.serve({ request: request('/hello.telefunc.ts') }))!.text()).toContain('"registered"')
+    registerTelefunction('not a function' as any, 'hello', '/value.telefunc.ts')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await a.serve({ request: request('/value.telefunc.ts') }))!.status).toBe(400)
+    consoleError.mockRestore()
+  })
+})
+
+describe('createClient()', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('calls the telefunctions passed to serve()', async () => {
+    const api = {
+      greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
+    }
+    // The page's fetch() reaches serve() directly.
+    const fetch = async (url: URL, init: RequestInit) => {
+      const res = await serve({ request: new Request(url, init), telefunctions: api })
+      return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
+    }
+    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch })
+    const client = createClient<typeof api>({ url: '/_telefunc' })
+    expect((client as { then?: unknown }).then).toBe(undefined)
+    expect(await client.greet('Alice')).toBe('Hello Alice')
+  })
+})

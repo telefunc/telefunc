@@ -19,12 +19,11 @@ function setTelefuncLoaders({
   loadTelefuncFiles: LoadTelefuncFiles
   loadManifest: LoadManifest
 }) {
+  applyManifest(loadManifest())
   globalObject.loadTelefuncFiles = loadTelefuncFiles
-  setServerConfig(loadManifest)
 }
 
-function setServerConfig(loadManifest: LoadManifest) {
-  const manifest = loadManifest()
+function applyManifest(manifest: Record<string, unknown>) {
   assertManifest(manifest)
   applyManifestConfig(manifest.config)
 }

@@ -7,22 +7,52 @@ Telefunc can be used in any JavaScript environment without using a transformer b
 
 ## Without transformer
 
+You pass your telefunctions to <Link href="/Telefunc">`new Telefunc()`</Link>, and the client calls them with `createClient()`:
+
+```ts
+// server/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+
+export const telefunctions = {
+  onNewTodo: shield([shield.type.string], async (text: string) => {
+    await Todo.create({ text })
+  })
+}
+
+export type Telefunctions = typeof telefunctions
+```
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions'
+
+const telefunc = new Telefunc({ telefunctions })
+```
+
 ```ts
 // TodoList.ts
 // Environment: client
 
-import { defineTelefunction } from 'telefunc/client'
-import type { onNewTodo as onNewTodoType } from './TodoList.telefunc.ts'
-const onNewTodo = defineTelefunction<typeof onNewTodoType>('TodoList.telefunc.ts', 'onNewTodo')
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../server/telefunctions'
+
+const server = createClient<Telefunctions>()
 
 async function onClick(form) {
   const text = form.input.value
   // Exactly as usual, including TypeScript support
-  await onNewTodo({ text })
+  await server.onNewTodo(text)
 }
 ```
 
-> This feature is not implemented yet, reach out on GitHub if you need this.
+> A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument. The low-level <Link href="/serve">`serve()`</Link> takes `telefunctions` too.
+
+Example: <Link href="/nestjs" />.
 
 ## Vite plugin
 
