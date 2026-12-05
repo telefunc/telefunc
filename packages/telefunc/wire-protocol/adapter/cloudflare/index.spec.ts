@@ -226,7 +226,8 @@ describe('cloudflare adapter entrypoint', () => {
 
   it('wires the durable object runtime and delegates fetch, websocket, and broadcast methods', async () => {
     const { binding } = createBinding()
-    const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })
+    const getContext = vi.fn(async () => ({ userId: 'user-1' }))
+    const tf = new Telefunc({ context: getContext })
     const DurableClass = tf.TelefuncDurableObject
     const ctx = { id: { name: 'telefunc-shard-weur-1' } } as DurableObjectState
     const instance = new DurableClass(ctx, {
@@ -251,13 +252,25 @@ describe('cloudflare adapter entrypoint', () => {
     expect(upgradeResponse).toBeInstanceOf(Response)
     expect(mocks.crosswsAdapter.handleDurableUpgrade).toHaveBeenCalled()
 
-    const response = await instance.fetch(
-      new Request('https://telefunc.test/_telefunc', {
-        headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
-      }),
-    )
-    expect(mocks.telefuncMock).toHaveBeenCalledWith(
-      { request: expect.any(Request), context: { userId: 'user-1' } },
+    const env = { TelefuncDurableObject: binding }
+    const headers = { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' }
+    const post = (path: string, kind: string) =>
+      new Request(`https://telefunc.test${path}`, {
+        method: 'POST',
+        headers: { ...headers, 'x-telefunc-request': kind },
+        body: '{"name":"whoami"}',
+      })
+    // Only a telefunction call computes the context.
+    for (const request of [post('/_telefunc', 'sse'), post('/else', 'txt')]) {
+      await instance.fetch(request)
+      expect(mocks.telefuncMock).toHaveBeenLastCalledWith({ request }, expect.any(GcRegistry))
+    }
+    expect(getContext).not.toHaveBeenCalled()
+    const request = post('/_telefunc', 'txt')
+    const response = await instance.fetch(request)
+    expect(getContext).toHaveBeenCalledWith(request, env)
+    expect(mocks.telefuncMock).toHaveBeenLastCalledWith(
+      { request, context: { userId: 'user-1' } },
       expect.any(GcRegistry),
     )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')

@@ -6,7 +6,8 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
+import { isObject } from '../../utils/isObject.js'
+import { PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
 import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
@@ -35,8 +36,8 @@ import {
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
+import type { HttpRequestResolved } from './telefunc.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
-import type { GcRegistry } from '../../utils/GcRegistry.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -272,6 +273,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
+    if (err instanceof ContextError) throw err.cause
     handleTelefunctionBug(err)
     response = { ...serverError, err }
   } finally {
@@ -284,19 +286,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 }
 
 async function runTelefunc_(
-  {
-    request,
-    readable,
-    context,
-    clientGone,
-    gcRegistry,
-  }: {
-    request: Request
-    readable?: StreamReadableNode
-    context?: Telefunc.Context
-    clientGone: AbortSignal
-    gcRegistry?: GcRegistry
-  },
+  { request, readable, context, clientGone, gcRegistry, isResponseSent }: HttpRequestResolved,
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
@@ -320,12 +310,6 @@ async function runTelefunc_(
     objectAssign(runContext, { logMalformedRequests })
   }
 
-  objectAssign(runContext, {
-    context: {
-      [PROVIDED_CONTEXT]: context,
-      [REQUEST_CONTEXT]: requestContext,
-    },
-  })
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
@@ -380,6 +364,30 @@ async function runTelefunc_(
       })
       return { ...shieldValidationError }
     }
+  }
+
+  {
+    // A context object is used as it is: awaiting it would call a `then` method it has.
+    let providedContext = context
+    if (typeof context === 'function') {
+      try {
+        providedContext = await context()
+        assertUsage(
+          providedContext == null || isObject(providedContext),
+          '`serve({ context })`: `context()` should return an object, see https://telefunc.com/getContext',
+        )
+      } catch (err) {
+        throw new ContextError(err)
+      }
+      // Another handler answered while `context()` ran: the caller was told the call failed, so it doesn't run.
+      if (isResponseSent?.()) return { ...serverError }
+    }
+    objectAssign(runContext, {
+      context: {
+        [PROVIDED_CONTEXT]: providedContext,
+        [REQUEST_CONTEXT]: requestContext,
+      },
+    })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
@@ -438,4 +446,9 @@ async function runTelefunc_(
     headers: [],
     body: runContext.httpResponseBody,
   }
+}
+
+/** Carries what the app's `context()` threw, or the usage error on what it returned: `serve()` rejects with it, as with any error thrown before `serve()`. */
+class ContextError {
+  constructor(readonly cause: unknown) {}
 }
