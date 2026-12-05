@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest'
 
-import { decode, decodeClientFrame, encode } from '../wire/frame.js'
+import {
+  decode,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  lengthBytes,
+  messageFrames,
+  writeMessageFrame,
+} from '../wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
 import {
   WIRE_MAX_CTRL_FRAME_BYTES,
@@ -26,6 +34,21 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ssePostIdleFlushDelay: 7,
   transports: [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS],
   ...extra,
+})
+
+test('a WANT with subscription parts fits in a WebSocket message alone or followed by another frame', () => {
+  const want = { version: 1, text: false, binary: true, parts: { tracks: ['cursor'] } }
+  const subscribe = encode.want(2, want)
+  const next = encode.close(2, 100, 5)
+  const message = new Uint8Array(lengthBytes(TAG.WANT) + subscribe.byteLength + next.byteLength)
+  const at = writeMessageFrame(message, 0, subscribe, true)
+  writeMessageFrame(message, at, next, false)
+
+  const wanted = { tag: TAG.WANT, index: 2, want }
+  expect(isOneFrame(subscribe)).toBe(true)
+  expect(clientFrame(subscribe)).toEqual(wanted)
+  expect(isOneFrame(message)).toBe(false)
+  expect([...messageFrames(message)].map(clientFrame)).toEqual([wanted, clientFrame(next)])
 })
 
 test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {

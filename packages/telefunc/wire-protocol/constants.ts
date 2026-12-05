@@ -211,8 +211,8 @@ export const LOSSY_CONFIRM_SLACK_MS = 300
 /** How long a path's least round trip stands: one that slowed, or a queue that formed before it was timed, shows within
  *  it. */
 export const LOSSY_RTT_WINDOW_MS = 10_000
-/** The most a broadcast's `messages()` loop holds behind, and a Cloudflare bucket for a Durable Object starting up:
- *  publishes can't be awaited. */
+/** The most a broadcast's or a Room's `messages()` loop holds behind, and a participant holds before its first
+ *  `listen()`: publishes don't wait for their listeners. */
 export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
 /** The most one server channel holds for its page, however large `config.channel.maxMemory`: a sender that awaits each
  *  send holds one, so only sends nobody awaits reach it. */
@@ -253,10 +253,10 @@ export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_M
 //                             deadlocks (server with depleted credit could otherwise
 //                             never reply to a client that's waiting for that reply
 //                             to free credit).
-//   PUBLISH, PUBLISH_BINARY   broadcast fan-out: nothing waits on them, so the server
-//                             counts no credit for them. The page counts them in bytes
-//                             only, taking no message credit, against the largest byte
-//                             window from the start.
+//   PUBLISH, PUBLISH_BINARY   a BroadcastChannel's or an extension's fan-out: nothing waits
+//                             on them, so the server counts no credit for them. The page
+//                             counts them in bytes only, taking no message credit, against
+//                             the largest byte window from the start.
 //
 // Window semantics: a RECEIPT's grant row advertises cumulative limits, as QUIC's MAX_DATA does.
 //

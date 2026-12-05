@@ -11,8 +11,9 @@ import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
+import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { abortOnSignal } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { abortOnSignal, throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
@@ -34,6 +35,7 @@ type CallContext = {
   abortController: AbortController
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
+  extensionLazyResponseTypes: LazyResponseTypes[]
 }
 
 // ===== Public entry point =====
@@ -77,12 +79,16 @@ async function reviveResponse(
   connection: ConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
-  const { extensionResponseTypes } = callContext
   const closeHandlers = new WeakMap<object, () => void>()
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
   const context: ClientReviverContext = {
+    shareLifecycle(child, owner) {
+      const close = closeHandlers.get(owner)
+      assert(close)
+      closeHandlers.set(child, close)
+    },
     createChannel(opts) {
       return new ClientChannel({
         channelId: opts.channelId,
@@ -91,11 +97,10 @@ async function reviveResponse(
         connection,
       })
     },
-    createBroadcast(opts) {
+    createBroadcastChannel(opts) {
       return new ClientBroadcast({
         channelId: opts.channelId,
         key: opts.key,
-        lossy: opts.lossy,
         maxFrameBytes: opts.maxFrameBytes,
         connection,
       })
@@ -115,10 +120,21 @@ async function reviveResponse(
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
 
+  const extensionResponseTypes = [...callContext.extensionResponseTypes]
+  for (const lazy of callContext.extensionLazyResponseTypes) {
+    if (!body.includes(lazy.stem)) continue
+    extensionResponseTypes.push(...(await lazy.load()))
+    // Aborted during the load, before any revived value listens for it.
+    if (callContext.abortController.signal.aborted) {
+      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
+    }
+  }
   const reviver = createStreamingReviver(
     context,
     function handOut(revived) {
       const { value, abort, close, onEnd } = revived
+      // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
+      if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
       allCloseHandlers.push(close)
       const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
 

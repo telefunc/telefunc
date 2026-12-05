@@ -20,6 +20,7 @@ function fakeMuxChannel(
     isClosed: false,
     _maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
     _onTransportOpen() {},
+    _onTransportDisconnect() {},
     _dispatchFrame() {},
     _onGrant() {},
     _onDemand() {},

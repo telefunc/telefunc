@@ -1,4 +1,5 @@
-export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, namesWireVersion, getSessionToken }
+export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, getSessionToken, namesWireVersion }
+export type { RequestKind }
 
 import { WIRE_VERSION } from '../constants.js'
 import { readRequestUrl } from '../../utils/getUrlPathname.js'

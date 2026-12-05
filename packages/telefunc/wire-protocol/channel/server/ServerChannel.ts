@@ -26,8 +26,7 @@ import {
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 
 import type { IndexedPeer } from './IndexedPeer.js'
-import type { ChannelMux } from './ChannelMux.js'
-import { parse } from '@brillout/json-serializer/parse'
+import { getChannelMux, type ChannelMux } from './ChannelMux.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { channelMemory, MemoryAccount, type RoomWait } from './channelMemory.js'
 import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
@@ -63,7 +62,7 @@ import { ServerReplay } from './ServerReplay.js'
 import { LossyStream, type LossyHost, type LossyPath } from '../LossyStream.js'
 import { getChannelConfig, reconnectWindow } from '../../../node/server/serverConfig.js'
 import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
-import { Listeners } from '../../../utils/Listeners.js'
+import { Listeners, type Registration as ListenerRegistration } from '../../../utils/Listeners.js'
 import {
   ACK_STATUS,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
@@ -77,7 +76,7 @@ import { TAG, WIRE_ERROR_CODE, countsCredit, isChannelCtrlTag, type WireErrorCod
 import { HEADER } from '../../wire/header.js'
 import { isChannelId } from '../../wire/payloads.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
-import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
+import { ProtocolViolationError, assertProtocol, parsePeerText } from '../../wire/protocolViolation.js'
 import type {
   AckResultStatus,
   ChannelCtrlFrame,
@@ -102,15 +101,6 @@ function assertFitsPage(bytes: number, overhead = HEADER): void {
 function passesPage(text: string, overhead = HEADER): boolean {
   if (text.length * 3 + overhead <= WIRE_MAX_RAW_FRAME_BYTES) return false
   return utf8ByteLength(text) + overhead > WIRE_MAX_RAW_FRAME_BYTES
-}
-
-/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
-function parsePeerText(text: string): unknown {
-  try {
-    return parse(text)
-  } catch {
-    throw new ProtocolViolationError('peer payload is not parsable')
-  }
 }
 
 /** What a refusal holds: every ack request being answered holds at least this, so its refusal can take its place. */
@@ -296,6 +286,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   get isClosed(): boolean {
     return this._phase !== 'open'
+  }
+
+  get isConnected(): boolean {
+    return this.lifecycle.connected
   }
 
   /** @internal Whether a request registered it, now or earlier: its page may hold it. */
@@ -495,8 +489,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected dropUnhanded(): void {
     if (!this.peer) return this.offlineBuffer.dropLossy()
     this.lossySends?.dispose()
-    const { units, bytes } = this.peer.dropUnhanded()
-    this.sendCredit.refund(bytes, units)
+    const { seqs, bytes } = this.peer.dropUnhanded()
+    this.sendCredit.refund(bytes, seqs.length)
   }
 
   /** Its abort is owed to its page, which gets it behind what was sent before it. What it drops of that: its lossy
@@ -516,8 +510,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  keeps the lossy sends before it. The credit they counted comes back. */
   private dropReplaceable(): void {
     assert(this.peer)
-    const { units, bytes } = this.peer.dropReplaceable()
-    this.sendCredit.refund(bytes, units)
+    const { seqs, bytes } = this.peer.dropReplaceable()
+    this.sendCredit.refund(bytes, seqs.length)
   }
 
   /** Sends a lossy send's `data` to `peer`, where a newer one may take its place while it waits on the wire. It counts
@@ -611,6 +605,15 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this.lifecycle.onDisconnect(callback, options)
+  }
+
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this.lifecycle.onReconnect(callback, options)
+  }
+
+  /** @internal A response carries it; `abortResponse` aborts that response. */
   _setResponseAbort(abortResponse: (abortValue?: unknown) => void): void {
     this.responseAbort = abortResponse
   }
@@ -729,7 +732,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.shutdown(END_CAUSE.endNotKept.error())
     }
     this.sendPendingEnd(peer)
-    if (live && this._phase !== 'closing') this.lifecycle.fireOpen()
+    if (!live) return
+    if (this._phase === 'closing') this.lifecycle.fireReconnect()
+    else this.lifecycle.fireOpen()
   }
 
   /** @internal — Entry point from the mux for an incoming wire frame. Handles ctrl routing,
@@ -755,8 +760,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.dispatchDataFrame(data)
   }
 
-  /** @internal — Tag-keyed data-frame switch. Subclasses (`ServerBroadcast`) override
-   *  to handle their extra tags and fall back to `super` for the common cases. */
+  /** @internal Tag-keyed data-frame switch. */
   protected dispatchDataFrame(frame: ChannelDataFrame): void {
     switch (frame.tag) {
       case TAG.TEXT:
@@ -774,6 +778,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       case TAG.ACK_RES:
         this.onPageHas(frame.ackedSeq)
         this.onPeerAckRes(frame.ackedSeq, frame.text, frame.status)
+        return
+      case TAG.PUBLISH_ACK_REQ:
+        void this._onPeerPublishAckReqMessage(frame.text, frame.seq)
+        return
+      case TAG.PUBLISH_BINARY_ACK_REQ:
+        void this._onPeerPublishBinaryAckReqMessage(frame.data, frame.seq)
         return
       case TAG.PUBLISH:
       case TAG.PUBLISH_BINARY:
@@ -815,18 +825,26 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
   }
 
-  /** `ServerBroadcast` overrides it; a plain channel ignores wants. */
+  // Only a page's ClientBroadcast publishes, and its server end is a ServerBroadcastEnd.
+  _onPeerPublishAckReqMessage(_text: string, _seq: number): Promise<void> {
+    throw new ProtocolViolationError('PUBLISH_ACK_REQ on a channel that is no broadcast')
+  }
+  _onPeerPublishBinaryAckReqMessage(_data: Uint8Array, _seq: number): Promise<void> {
+    throw new ProtocolViolationError('PUBLISH_BINARY_ACK_REQ on a channel that is no broadcast')
+  }
+
+  /** `ServerBroadcastEnd` overrides it; a plain channel ignores wants. */
   protected onPeerWant(_want: Want): void {}
 
-  /** What it held for its page's attach beyond its offline buffer goes ahead of that: `ServerBroadcast` overrides it. */
+  /** What it held for its page's attach beyond its offline buffer goes ahead of that: `ServerBroadcastEnd` overrides it. */
   protected sendHeldForAttach(_peer: IndexedPeer): void {}
 
   /** @internal Tells the page which of its wants is in effect, as the answer to its attach or to a WANT frame does:
-   *  `ServerBroadcast` overrides it. */
+   *  `ServerBroadcastEnd` overrides it. */
   _confirmWant(): void {}
 
   /** @internal Applies a want a call of the page's carries, as one the wire brings, and returns what the call waits for
-   *  before its telefunction runs: `ServerBroadcast` overrides it; a plain channel has no want. */
+   *  before its telefunction runs: `ServerBroadcastEnd` overrides it; a plain channel has no want. */
   _applyCallWant(_want: Want, _callAborted: AbortSignal, _waitAtMost: number): Promise<void> | undefined {
     return undefined
   }
@@ -972,6 +990,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this.loseConnection(new NetworkError('Channel timed out: client did not reconnect within grace period', true))
       }, reconnectTimeout),
     )
+    this.lifecycle.fireDisconnect()
   }
 
   private stopPageWait(): void {
@@ -1239,9 +1258,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // `shield-error` status lets the client reject its `send()` promise with a branded
     // ShieldValidationError — same identity every other shield-fail surface produces.
     if (verdict !== true) return this.sendAckRes(seq, verdict, ACK_STATUS.SHIELD_ERROR)
+    return this.answerRequest(seq, listeners.list(), data)
+  }
+
+  /** Answers request `seq` with the answer of the one listener that returned one, or with its failure. */
+  protected async answerRequest<T>(
+    seq: number,
+    listeners: readonly ListenerRegistration<(data: T) => unknown>[],
+    data: T,
+  ): Promise<void> {
     let answer: string | null
     try {
-      answer = await listenerAnswer(listeners.list(), data)
+      answer = await listenerAnswer(listeners, data, (value) => this.serializeAnswer(value))
     } catch (err) {
       return this.answerFailed(seq, err)
     }
@@ -1249,6 +1277,23 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       return this.sendAckRes(seq, 'Only one channel listener may return an acknowledgement value', ACK_STATUS.ERROR)
     }
     this.sendAckRes(seq, answer)
+  }
+
+  /** A listener's answer, as its page reads it: bytes in it are refused, which JSON would turn into an object. */
+  protected serializeAnswer(answer: unknown): string {
+    return stringifyValue(answer, 'answer')
+  }
+
+  /** Whether the code running now runs on the object its page's wire is on: only that object can write to its page. A
+   *  channel no mux registered has no such object yet. */
+  protected onOwnObject(): boolean {
+    const { registered } = this
+    return registered === null || registered.reg.mux === getChannelMux()
+  }
+
+  /** @internal */
+  _end(err?: Error): void {
+    this.shutdown(err)
   }
 
   /** @internal A callback threw `Abort`: aborts the response carrying the channel if there is one, else the channel.

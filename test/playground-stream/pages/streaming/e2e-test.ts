@@ -535,6 +535,6 @@ function testStreaming(lane: LaneView) {
     await autoRetry(async () => {
       expect((await serverState()).streamThenCircularCancelled).toBe('true')
     })
-    expectServerError('Cannot serialize value returned by telefunction onStreamThenCircular()', inDocker)
+    await expectServerError('Cannot serialize value returned by telefunction onStreamThenCircular()', inDocker)
   })
 }

@@ -4,7 +4,7 @@ export type { PeerSender }
 import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, SequencedEncoder } from '../../wire/frame.js'
 import { PublishBody } from './channelMemory.js'
-import type { ServerReplay } from './ServerReplay.js'
+import type { Dropped, ServerReplay } from './ServerReplay.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import type { WireQueue } from '../../flowControl/WireMux.js'
 import type { Ingress } from '../../flowControl/PathEstimate.js'
@@ -26,6 +26,8 @@ interface PeerSender extends WireQueue {
   wakeOnRoom(wake: () => void): void
   /** Channel `ix`'s credit ran out on `axes`: its next RECEIPT_REQ says so. */
   demand(ix: number, axes: number): void
+  /** Ends the wire, as a frame that breaks the protocol does. */
+  terminate(): void
 }
 
 type IndexedPeerOptions = {
@@ -137,29 +139,39 @@ class IndexedPeer {
     return this.replay.heldByNewestPublishes(this.replay.sinceFrame(this.unhanded()))
   }
 
-  /** Takes the publishes no wire has taken back from the replay and the wire's queue. Returns how many went, and their
-   *  bodies' bytes. */
-  dropUnhanded(): { units: number; bytes: number } {
-    const waiting = this.unhanded()
-    return this.drop(waiting, waiting)
-  }
-
-  /** As `dropUnhanded`, but the newest. */
-  dropUnhandedButNewest(): void {
-    const waiting = this.unhanded()
-    this.replay.dropBeforeNewestPublish(waiting)
-    this.sender.dropWaitingPublishes(this.index, 0, waiting - 1)
+  /** Takes the publishes no wire has taken back from the replay and the wire's queue. */
+  dropUnhanded(): Dropped {
+    return this.offWire(this.replay.dropNewestPublishes(this.unhanded()))
   }
 
   /** As `dropUnhanded`, of those only the ones sent after the channel's last frame. */
-  dropReplaceable(): { units: number; bytes: number } {
-    const waiting = this.unhanded()
-    return this.drop(waiting, this.replay.sinceFrame(waiting))
+  dropReplaceable(): Dropped {
+    return this.offWire(this.replay.dropNewestPublishes(this.replay.sinceFrame(this.unhanded())))
   }
 
-  private drop(waiting: number, count: number): { units: number; bytes: number } {
-    const dropped = this.replay.dropNewestPublishes(count)
-    if (dropped.units > 0) this.sender.dropWaitingPublishes(this.index, waiting - dropped.units)
+  /** As `dropUnhanded`, of those only the lossy ones of `stream` that a newer one of it takes the place of. */
+  dropReplaceableOf(stream: string): Dropped {
+    return this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
+  }
+
+  /** As `dropReplaceableOf`, those the wire took included: its page reads them there, or skips them on a reconnect. */
+  dropSupersededOf(stream: string): Dropped {
+    return this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
+  }
+
+  /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of `stream`, that a newer one of their
+   *  stream made stale. */
+  dropStaleLossy(stream?: string): Dropped {
+    return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
+  }
+
+  /** As `dropUnhanded`, of those only the lossy ones its page isn't owed. */
+  dropUnhandedLossy(): Dropped {
+    return this.offWire(this.replay.dropLossy(this.unhanded()))
+  }
+
+  private offWire(dropped: Dropped): Dropped {
+    if (dropped.seqs.length > 0) this.sender.dropWaitingPublishes(this.index, dropped.seqs)
     return dropped
   }
 

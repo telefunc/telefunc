@@ -5,10 +5,14 @@ import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
+import {
+  isServerProductionEntryPending,
+  preloadServerProductionEntry,
+} from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -70,6 +74,7 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
+    await preloadServerProductionEntry()
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
@@ -99,7 +104,8 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       send: sendInTaskWrite,
     }),
   ))
-  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    await preloadServerProductionEntry()
     const url = readRequestUrl(req.url ?? '')
     if (url?.pathname !== getTelefuncUrl()) {
       rejectUnclaimedUpgrade(httpServer, socket)
@@ -116,12 +122,18 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     normalizeCrosswsUpgradeUrl(req, url)
     void ws.handleUpgrade(req, socket, head, request)
   }
+  void preloadServerProductionEntry()
   httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(
-    httpServer,
-    onUpgrade,
-    (req) => getRequestPathname(req.url ?? '') === getTelefuncUrl(),
-  )
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => {
+    const url = readRequestUrl(req.url ?? '')
+    if (url?.pathname === getTelefuncUrl()) return true
+    return (
+      isServerProductionEntryPending() &&
+      req.headers.upgrade?.toLowerCase() === 'websocket' &&
+      url?.searchParams.has('session') === true &&
+      /^\d+$/.test(url.searchParams.get('wire') ?? '')
+    )
+  })
   globalObject.registeredServers.add(httpServer)
 }
 

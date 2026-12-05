@@ -1,4 +1,4 @@
-export { runDocker, restartProxy, stopProxy, startProxy, networkSettled }
+export { runDocker, restartProxy, stopProxy, startProxy, restartRedis, killInstance, startInstance, networkSettled }
 
 import { run, skip, isCI, test, sleep } from '@brillout/test-e2e'
 import { execSync } from 'node:child_process'
@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url'
 
 const playgroundDir = dirname(fileURLToPath(import.meta.url))
 
-/** Starts compose.yaml's stack: the servers behind Caddy, with Redis. Returns `false` when it skips the lane. */
-function runDocker(): boolean {
+/** Starts a compose stack: compose.yaml's servers behind Caddy, with Redis, unless `command` names another.
+ *  `additionalTimeout`: how much longer than test-e2e's default the stack may take to serve. Returns `false` when it
+ *  skips the lane. */
+function runDocker({ command = 'pnpm test:docker', additionalTimeout = 0 } = {}): boolean {
   // Skip locally when Docker is unavailable. On CI a missing Docker should fail loudly,
   // not silently shrink coverage.
   if (!isCI() && !isDockerAvailable()) {
@@ -19,10 +21,11 @@ function runDocker(): boolean {
   // Caddy serves https://localhost:8443 with its own internal CA — skip cert validation.
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
-  run('pnpm test:docker', {
+  run(command, {
     // Where the browser reaches Caddy: elsewhere than 8443 where the host port is Docker's to assign (compose.yaml).
     serverUrl: process.env.TELEFUNC_DOCKER_SERVER_URL ?? 'https://localhost:8443',
     serverIsReadyMessage: 'serving initial configuration',
+    additionalTimeout,
     tolerateExitCode: [130],
     tolerateError(log) {
       const t = log.logText
@@ -52,6 +55,8 @@ function runDocker(): boolean {
         t.includes('ERR_CONNECTION_RESET') ||
         t.includes('ERR_CONNECTION_REFUSED') ||
         t.includes('ERR_NETWORK_CHANGED') ||
+        // The page call `ERR_NETWORK_CHANGED` failed, which `retryOnNetworkChange()` makes again.
+        t.includes('ConnectionError: No Server Connection') ||
         t.includes('ERR_SSL_PROTOCOL_ERROR') ||
         // Chromium-in-Docker `NetworkChangeNotifier` aborts in-flight asset fetches on the
         // bridge interface state shift; the dynamic-import wrapper then reports this. The
@@ -99,6 +104,20 @@ function stopProxy() {
 
 function startProxy() {
   execSync('docker compose start proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/** Restarts the stack's Redis, which keeps no data across a restart. */
+function restartRedis() {
+  execSync('docker compose restart redis', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/** Kills a server instance at once, as a crash does: it leaves nothing behind cleanly. */
+function killInstance(instance: 'a' | 'b' | 'c' | 'd') {
+  execSync(`docker compose kill playground-${instance}`, { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+function startInstance(instance: 'a' | 'b' | 'c' | 'd') {
+  execSync(`docker compose start playground-${instance}`, { cwd: playgroundDir, stdio: 'pipe' })
 }
 
 /**

@@ -20,5 +20,5 @@
     "wire-protocol/**/*",
     "workarounds/**/*"
   ],
-  "exclude": ["**/*.spec.ts", "**/*.fixture.ts"]
+  "exclude": ["**/*.spec.ts", "**/*.fixture.ts", "wire-protocol/test/**"]
 }

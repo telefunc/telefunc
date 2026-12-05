@@ -1,4 +1,5 @@
 export { WireSender }
+export type { WireSenderOwner }
 
 import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
@@ -24,7 +25,14 @@ import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
 
+/** The mux, which ends a wire. */
+interface WireSenderOwner {
+  /** Ends the wire for good, as a frame that breaks the protocol does. */
+  terminateWire(wire: Wire): void
+}
+
 type WireSenderOptions = {
+  owner: WireSenderOwner
   wire: Wire
   transport: ServerTransport<unknown>
   /** The wire's ping interval, which sizes the frames it sends whole. */
@@ -43,6 +51,7 @@ type WireSenderOptions = {
  *  and once the wire closed it drops what they send. Its `ingress` reads what the page sends on the wire, and its
  *  RECEIPTs go through it. */
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
+  private readonly owner: WireSenderOwner
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
@@ -73,7 +82,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+  constructor({ owner, wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+    this.owner = owner
     this.wire = wire
     this.transport = transport
     if (transport.wholeMessages) {
@@ -207,10 +217,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.queue.waitingPublishes(ix) + this.held.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    const queued = this.queue.waitingPublishes(ix)
-    this.queue.dropWaitingPublishes(ix, keep, upTo)
-    this.held.dropPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.queue.dropWaitingPublishes(ix, seqs)
+    this.held.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
@@ -319,6 +328,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     if (this.mode.kind === 'socket') this.mode.sender.dropUngivenWhere(take)
     for (const frame of this.held) take(frame)
     return ends
+  }
+
+  terminate(): void {
+    this.owner.terminateWire(this.wire)
   }
 
   /** What its socket holds unsent, and what its sender hasn't handed it. */
