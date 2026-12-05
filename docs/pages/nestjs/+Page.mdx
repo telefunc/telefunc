@@ -36,45 +36,30 @@ export type Api = ReturnType<typeof createApi>
 ## 3. Middleware
 
 ```ts ts-only
-// src/telefunc.middleware.ts
+// src/main.ts
 // Environment: server
 
-import { Injectable, type NestMiddleware } from '@nestjs/common'
+import { NestFactory } from '@nestjs/core'
 import type { NextFunction, Request, Response } from 'express'
 import { Telefunc } from 'telefunc/node'
+import { AppModule } from './app.module'
 import { createApi } from './api'
 import { OrdersService } from './orders.service'
 
-@Injectable()
-export class TelefuncMiddleware implements NestMiddleware {
-  private readonly telefunc: Telefunc
-
-  constructor(orders: OrdersService) {
-    this.telefunc = new Telefunc({ telefunctions: createApi(orders) })
-  }
-
-  async use(req: Request, res: Response, next: NextFunction) {
-    const handled = await this.telefunc.serve({ req, res })
-    if (!handled) next()
-  }
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule)
+  const telefunc = new Telefunc({ telefunctions: createApi(app.get(OrdersService)) })
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    telefunc.serve({ req, res }).then((handled) => {
+      if (!handled) next()
+    }, next)
+  })
+  await app.listen(3000)
 }
+bootstrap()
 ```
 
-```ts ts-only
-// src/app.module.ts
-// Environment: server
-
-import { Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
-import { OrdersService } from './orders.service'
-import { TelefuncMiddleware } from './telefunc.middleware'
-
-@Module({ providers: [OrdersService] })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(TelefuncMiddleware).forRoutes('*')
-  }
-}
-```
+> Telefunc answers the client's calls and leaves every other request to your NestJS routes.
 
 ## 4. Client
 
@@ -85,7 +70,7 @@ export class AppModule implements NestModule {
 import { createClient } from 'telefunc/client'
 import type { Api } from '../server/src/api'
 
-export const api = createClient<Api>({ url: 'http://localhost:3000/_telefunc' })
+export const api = createClient<Api>()
 ```
 
 ```ts
@@ -97,7 +82,7 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Besides `url`, `createClient()` takes `headers`, sent with each call. Without `url`, it calls <Link href="/telefuncUrl">`config.telefuncUrl`</Link>.
+> Without `url`, `createClient()` calls <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. For a server on another domain, pass its URL, such as `createClient<Api>({ url: 'https://api.example.com/_telefunc' })`, and have that server allow your frontend's origin (CORS). Besides `url`, `createClient()` takes `headers`, sent with each call.
 
 ## See also
 
