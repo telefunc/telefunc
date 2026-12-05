@@ -1,5 +1,5 @@
 export { serve, serveDurableObject, serveNode, telefunc }
-export type { ServeContext }
+export type { HttpRequestResolved, ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'

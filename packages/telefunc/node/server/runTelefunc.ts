@@ -6,7 +6,7 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
+import { PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
 import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
@@ -35,9 +35,8 @@ import {
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
-import type { ServeContext } from './telefunc.js'
+import type { HttpRequestResolved } from './telefunc.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
-import type { GcRegistry } from '../../utils/GcRegistry.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -286,21 +285,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 }
 
 async function runTelefunc_(
-  {
-    request,
-    readable,
-    context,
-    clientGone,
-    gcRegistry,
-    isResponseSent,
-  }: {
-    request: Request
-    readable?: StreamReadableNode
-    context?: ServeContext
-    clientGone: AbortSignal
-    gcRegistry?: GcRegistry
-    isResponseSent?: () => boolean
-  },
+  { request, readable, context, clientGone, gcRegistry, isResponseSent }: HttpRequestResolved,
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
