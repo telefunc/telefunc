@@ -2,11 +2,9 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { Telefunc } from './node.js'
-import { serveDurableObject } from '../node/server/telefunc.js'
 import { config } from '../node/server/serverConfig.js'
 import { getContext } from '../node/server/context/getContext.js'
 import { registerTelefunction } from '../node/server/runTelefunc/loadTelefuncFilesUsingRegistration.js'
-import { GcRegistry } from '../utils/GcRegistry.js'
 
 config.disableNamingConvention = true
 const whoami = vi.fn(async () => getContext<{ user?: string }>().user ?? null)
@@ -58,18 +56,6 @@ test('`serve({ request })` rejects with the error a `context` function throws', 
     throw error
   }
   await expect(telefunc.serve({ request: call(), context })).rejects.toBe(error)
-})
-
-test('a Durable Object calls a `context` function only for valid telefunction calls', async () => {
-  const context = vi.fn(() => ({ user: 'alice' }))
-  const gcRegistry = new GcRegistry()
-  for (const request of [call({ kind: 'sse', body: '' }), call({ path: '/other' })]) {
-    expect((await serveDurableObject({ request, context }, gcRegistry)).statusCode).not.toBe(200)
-  }
-  expect(context).not.toHaveBeenCalled()
-  const response = await serveDurableObject({ request: call(), context }, gcRegistry)
-  expect(JSON.parse(await response.getBody()).ret).toBe('alice')
-  expect(context).toHaveBeenCalledTimes(1)
 })
 
 test('`serve({ req, res })` runs the telefunction with the context a function returns', async () => {

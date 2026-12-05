@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest'
+import { assert, expect, test, vi } from 'vitest'
 
 vi.mock('cloudflare:workers', () => ({
   DurableObject: class {
@@ -19,7 +19,9 @@ config.disableNamingConvention = true
 registerTelefunction(async () => getContext<{ name: string }>().name, 'whoami', '/cloudflare.context.telefunc.ts')
 
 test("a Durable Object's `context` callback reads the telefunction call's body from `request.clone()`", async () => {
-  const context = vi.fn(async (request: Request) => ({ name: (await request.clone().json()).name }))
+  const context = vi.fn(async (request: Request) => ({
+    name: ((await request.clone().json()) as { name: string }).name,
+  }))
   const { TelefuncDurableObject } = new Telefunc({ context })
   const env = { TelefuncDurableObject: { get() {}, idFromName() {} } }
   const instance = new TelefuncDurableObject({ id: { name: 'telefunc-shard-weur-1' } } as DurableObjectState, env)
@@ -28,6 +30,7 @@ test("a Durable Object's `context` callback reads the telefunction call's body f
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/cloudflare.context.telefunc.ts', name: 'whoami', args: [] }),
   })
+  assert(instance.fetch)
   const response = await instance.fetch(request)
   expect([response.status, await response.json()]).toEqual([200, { ret: 'whoami' }])
   expect(context).toHaveBeenCalledWith(request, env)

@@ -266,12 +266,11 @@ describe('cloudflare adapter entrypoint', () => {
       expect(mocks.telefuncMock).toHaveBeenLastCalledWith({ request }, expect.any(GcRegistry))
     }
     expect(getContext).not.toHaveBeenCalled()
-    getContext.mockImplementationOnce(async (request: Request) => ({ userId: (await request.clone().json()).name }))
     const request = post('/_telefunc', 'txt')
     const response = await instance.fetch(request)
     expect(getContext).toHaveBeenCalledWith(request, env)
     expect(mocks.telefuncMock).toHaveBeenLastCalledWith(
-      { request, context: { userId: 'whoami' } },
+      { request, context: { userId: 'user-1' } },
       expect.any(GcRegistry),
     )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
