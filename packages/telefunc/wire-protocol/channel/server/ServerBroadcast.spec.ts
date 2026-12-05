@@ -6,7 +6,8 @@ import { ServerBroadcastEnd } from './ServerBroadcastEnd.js'
 import { ServerReplay } from './ServerReplay.js'
 import { decode, encode, type DecodedFrame } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
-import { IndexedPeer, type PeerSender } from './ServerReplay.js'
+import { IndexedPeer, type PeerSender } from './IndexedPeer.js'
+import { Ingress } from '../../flowControl/PathEstimate.js'
 import {
   configureBroadcastTransport,
   disposeBackend,
@@ -1347,9 +1348,12 @@ describe('a page subscription whose backend is replaced', () => {
       send: (frame) => page.receive(new Uint8Array(frame)),
       carry() {},
       bufferedAmount: () => 0,
-      behindAfter: () => Number.POSITIVE_INFINITY,
-      deliveredBefore: () => 0,
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
+      ingress: new Ingress({ sendReceipt() {} }),
+      lossyTakes: () => true,
+      lossyFallsBehind: () => false,
+      wakeOnRoom() {},
+      demand() {},
+      terminate() {},
       sendPublish(index, seq, body) {
         this.send(encode.publishTo(index, seq))
         this.send(body)
@@ -1358,7 +1362,6 @@ describe('a page subscription whose backend is replaced', () => {
       dropUngiven: () => 0,
       dropWaitingPublishes() {},
       dropWaitingFrom() {},
-      terminate() {},
     }
     const replay = end._replayBuffer
     if (!replay) throw new Error('A registered broadcast has its replay')

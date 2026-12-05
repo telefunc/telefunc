@@ -1,6 +1,5 @@
 export { handleError }
 export { logError }
-export { describeValue }
 
 import type { ViteDevServer } from 'vite'
 import { hasProp } from '../../../utils/hasProp.js'

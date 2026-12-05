@@ -12,10 +12,14 @@ type ReceivedFrame<F extends DecodedFrame = DecodedFrame> = F & { readonly lossy
  *  body that follows and returns null for the `PUBLISH_TO`, so the rest of the client sees an ordinary publish. A
  *  channel's lossy send comes behind one too, with its own index and seq, and is marked `lossy`. If the wire dies
  *  between the two frames, the `PUBLISH_TO` is dropped with it; the channel's seq hasn't moved, so the reconnect's
- *  replay sends both again. */
-function pairPublishes(): (frame: DecodedFrame) => ReceivedFrame | null {
+ *  replay sends both again. A frame that came in routed PIECEs has their route, `routed`, in place of a `PUBLISH_TO`. */
+function pairPublishes(): (
+  frame: DecodedFrame,
+  routed?: { index: number; seq: number } | null,
+) => ReceivedFrame | null {
   let head: { index: number; seq: number } | null = null
-  return (frame) => {
+  return (frame, routed = null) => {
+    if (routed !== null) head = routed
     if (frame.tag === TAG.PUBLISH_TO) {
       head = frame
       return null

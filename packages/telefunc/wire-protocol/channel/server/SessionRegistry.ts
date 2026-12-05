@@ -2,7 +2,7 @@ export { SessionRegistry }
 export type { ChannelHandle, Session }
 
 import type { ServerChannel } from './ServerChannel.js'
-import type { IndexedPeer } from './ServerReplay.js'
+import type { IndexedPeer } from './IndexedPeer.js'
 import type { WireEntry } from './ChannelMux.js'
 import type { SessionCause } from '../endCause.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'

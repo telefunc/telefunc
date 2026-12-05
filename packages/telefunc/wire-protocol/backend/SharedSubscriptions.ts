@@ -6,7 +6,7 @@ import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../constants.js'
+import { channelMemory } from '../channel/server/channelMemory.js'
 import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -193,8 +193,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
 
     // Account for the payload, queue entry and the references in its snapshot before copying the driver's bytes.
     const bytes =
-      (typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength) +
-      HELD_SEND_OVERHEAD_BYTES +
+      channelMemory.heldFrameBytes(typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength) +
       targets.length * 8
     if (!early.memory.tryHold(bytes)) {
       return this.failStartup(

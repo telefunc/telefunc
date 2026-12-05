@@ -1,24 +1,23 @@
 export { ChannelStreamSource }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { concatAll, textDecoder } from '../wire/envelope.js'
-import { CHANNEL_PUMP_TAG_END, CHANNEL_PUMP_TAG_ERROR, CHANNEL_PUMP_TAG_PART } from '../constants.js'
+import { concatAll } from '../wire/envelope.js'
+import { PUMP_TAG } from './sendChunks.js'
 import { NetworkError } from '../../shared/NetworkError.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
-import { isObject } from '../../utils/isObject.js'
 import { assert } from '../../utils/assert.js'
+import { assertProtocol } from '../wire/protocolViolation.js'
 import { createReadableChunkStream } from './createReadableChunkStream.js'
 import { readChunksToBytes } from './readChunksToBytes.js'
 import { Fifo } from '../../utils/Fifo.js'
 import type { ChannelBase } from '../channel/channel.js'
 import type { QueueMemory } from '../channel/channelMessages.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { StreamSource } from './types.js'
+import type { StreamReadOptions, StreamSource } from './types.js'
 
 type StreamSourceOptions = {
-  /** Throws an error frame's payload as its caller's error (telefunc's abort or bug error). Without it, as on a server
-   *  reading a client's upload, an error frame throws `UPLOAD_FAILED_TEXT`. */
-  throwError?: (errorPayload: Record<string, unknown>) => never
+  /** Throws an error frame's payload as its caller's error (`throwStreamError`). Without it, as on a server reading a
+   *  client's upload, an error frame throws `UPLOAD_FAILED_TEXT`. */
+  throwError?: (payload: Uint8Array<ArrayBuffer>) => never
   /** Where the parts of an unfinished chunk count: on a server, the ledger; a page counts nothing. */
   memory?: QueueMemory
 }
@@ -29,10 +28,7 @@ const CHUNK_OVERFLOW_TEXT =
   'Stream ended: a chunk of it passed the most for one channel, or config.channel.maxMemory is held; send smaller chunks'
 
 /**
- * Receives tagged binary frames from a channel with credit-based backpressure.
- *
- * Each binary frame is tagged: `[TAG_DATA (0x00)][payload]`, `[TAG_PART (0x03)][payload]` where more of the chunk
- * follows, `[TAG_ERROR (0x01)][JSON error payload]`, or `[TAG_END (0x02)]` at the producer's end.
+ * Receives the tagged binary frames of a stream's channel (`PUMP_TAG`) with credit-based backpressure.
  *
  * Used by both directions:
  * - Client response: receives chunks from server-side channel pump
@@ -42,7 +38,7 @@ const CHUNK_OVERFLOW_TEXT =
  * This naturally preserves frame ordering — all data before an error is delivered
  * before the error is thrown.
  */
-class ChannelStreamSource {
+class ChannelStreamSource implements StreamSource {
   private readonly queue = new Fifo<{ frame: Uint8Array<ArrayBuffer>; onConsumed: () => void }>()
   private wake: (() => void) | null = null
   /** How the stream ended: its producer's END frame, or its channel closing, with `error` or cleanly (`null`). */
@@ -53,59 +49,56 @@ class ChannelStreamSource {
   private readonly throwError: StreamSourceOptions['throwError']
   private readonly memory: StreamSourceOptions['memory']
 
-  private constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions) {
+  constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions = {}) {
     this.channel = channel
     this.throwError = throwError
     this.memory = memory
 
     channel.listenBinary((frame) => {
+      // A cancelled reader takes nothing more: what arrives is let go of as it comes.
+      if (this.cancelled) return
       return new Promise<void>((resolve) => {
         this.queue.push({ frame: frame as Uint8Array<ArrayBuffer>, onConsumed: resolve })
-        this.wake?.()
-        this.wake = null
+        this.wakeReader()
       })
     })
 
     channel.onClose((err) => {
-      if (this.end.tag === 'open') this.end = { tag: 'closed', error: err ?? null }
-      this.wake?.()
-      this.wake = null
+      if (this.end.tag === 'open') this.end = { tag: 'closed', error: err }
+      this.wakeReader()
     })
   }
 
-  /** Returns a unified `StreamSource` — chunk-pull, byte-buffer, and lazy stream views
-   *  over the same channel. */
-  static create(channel: ChannelBase, options: StreamSourceOptions = {}): StreamSource {
-    const reader = new ChannelStreamSource(channel, options)
-    const readNextChunk = () => reader.readNextChunk()
-    const cancel = () => reader.cancel()
-    const isCancelled = () => reader.cancelled
-    return {
-      readNextChunk,
-      bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts),
-      // No pre-fetching — pull is only called when the consumer actually reads.
-      // This ensures window updates reflect true application consumption, not
-      // data sitting in the ReadableStream's internal buffer.
-      stream: (opts) =>
-        createReadableChunkStream({
-          readNextChunk,
-          cancel,
-          isCancelled,
-          readOptions: opts,
-          highWaterMark: 0,
-        }),
-      cancel,
-      abort: (e: AbortError) => channel.abort(e.abortValue, e.message),
-    }
-  }
-
   /** The producer's next chunk, one sent in parts joined: a value's reviver parses a chunk as one serialized value. */
-  private async readNextChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
+  readonly readNextChunk = async (): Promise<Uint8Array<ArrayBuffer> | null> => {
     const frame = await this.readNextFrame()
     if (frame === null) return null
-    if (frame[0] === CHANNEL_PUMP_TAG_PART) return this.readChunkInParts(frame)
+    if (frame[0] === PUMP_TAG.PART) return this.readChunkInParts(frame)
     return frame.subarray(1)
   }
+
+  readonly bytes = (opts?: StreamReadOptions) => readChunksToBytes(this.readNextChunk, () => this.cancelled, opts)
+
+  /** Pulls only as the consumer reads, so the channel's credit reflects what the app took, not what a stream's queue
+   *  holds. */
+  readonly stream = (opts?: StreamReadOptions) =>
+    createReadableChunkStream({
+      readNextChunk: this.readNextChunk,
+      cancel: this.cancel,
+      isCancelled: () => this.cancelled,
+      readOptions: opts,
+      highWaterMark: 0,
+    })
+
+  /** Lets go of what the queue holds, so the channel's memory and credit return now rather than at its close. */
+  readonly cancel = (): void => {
+    this.cancelled = true
+    for (let entry = this.queue.shift(); entry !== undefined; entry = this.queue.shift()) entry.onConsumed()
+    this.channel.close()
+    this.wakeReader()
+  }
+
+  readonly abort = (e: AbortError): void => this.channel.abort(e.abortValue, e.message)
 
   /** The chunk whose first part is `first`. Its parts left the channel's queue, their credit returned, so they count
    *  toward `memory` until this read returns or throws, and a part that doesn't fit ends the read. */
@@ -116,7 +109,7 @@ class ChannelStreamSource {
     try {
       for (let frame: Uint8Array<ArrayBuffer> | null = first; frame !== null; frame = await this.readNextFrame()) {
         parts.push(frame.subarray(1))
-        if (frame[0] !== CHANNEL_PUMP_TAG_PART) return concatAll(parts)
+        if (frame[0] !== PUMP_TAG.PART) return concatAll(parts)
         if (this.memory && !this.memory.tryHold(frame.byteLength)) throw new ChannelOverflowError(CHUNK_OVERFLOW_TEXT)
         held += frame.byteLength
       }
@@ -130,7 +123,7 @@ class ChannelStreamSource {
   /** The stream's next data frame, a chunk or a part of one: null at its end, and an error frame throws. */
   private async readNextFrame(): Promise<Uint8Array<ArrayBuffer> | null> {
     while (this.queue.length === 0) {
-      if (this.end.tag === 'ended') return null
+      if (this.cancelled || this.end.tag === 'ended') return null
       if (this.end.tag === 'closed') return this.endOfClosed(this.end.error)
       await new Promise<void>((r) => {
         this.wake = r
@@ -140,18 +133,16 @@ class ChannelStreamSource {
     assert(entry)
     // Signal the channel that this frame has been consumed — drives window updates.
     entry.onConsumed()
-    // Tag is the first byte: 0x00 = data, 0x01 = error, 0x02 = end, 0x03 = a part with more to follow.
     const tag = entry.frame[0]
-    if (tag === CHANNEL_PUMP_TAG_END) {
+    if (tag === PUMP_TAG.END) {
       this.end = { tag: 'ended' }
       return null
     }
-    if (tag === CHANNEL_PUMP_TAG_ERROR) {
-      const errorPayload: unknown = parse(textDecoder.decode(entry.frame.subarray(1)))
-      assert(isObject(errorPayload))
-      if (this.throwError) this.throwError(errorPayload)
+    if (tag === PUMP_TAG.ERROR) {
+      this.throwError?.(entry.frame.subarray(1))
       throw new Error(UPLOAD_FAILED_TEXT)
     }
+    assertProtocol(tag === PUMP_TAG.DATA || tag === PUMP_TAG.PART, `stream chunk of an unknown tag ${tag}`)
     return entry.frame
   }
 
@@ -162,10 +153,9 @@ class ChannelStreamSource {
     return null
   }
 
-  private cancel(): void {
-    this.cancelled = true
-    this.channel.close()
-    this.wake?.()
+  private wakeReader(): void {
+    const wake = this.wake
     this.wake = null
+    wake?.()
   }
 }

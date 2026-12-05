@@ -6,6 +6,8 @@ export { sendRefusedWarning }
 export { upgradeStatus }
 export { rawRequestStatus }
 export { exposeSendUnreadable, sessionEndedByUnreadable }
+export { testSessionEnd }
+export type { SessionEndPage }
 
 import {
   page,
@@ -18,7 +20,9 @@ import {
   getServerUrl,
   editFile,
   editFileRevert,
+  sleep,
 } from '@brillout/test-e2e'
+import type { Page } from 'playwright-chromium'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { randomBytes } from 'node:crypto'
@@ -60,6 +64,45 @@ function exposeSendUnreadable() {
     socket?.send(new Uint8Array([0x0f, 0, 0]))
     return socket !== undefined
   }
+}
+
+/** A page whose channels run on a WebSocket, for `testSessionEnd()`. */
+type SessionEndPage = {
+  title: string
+  /** Opens `own`'s channels, and resolves once they run on its WebSocket. */
+  open: (own: Page) => Promise<void>
+  /** Throws until each of `own`'s channels read `sessionEndedByUnreadable`. */
+  ended: (own: Page) => Promise<void>
+}
+
+/** Whether the runtime's WebSocket close hands the browser's page the code and the reason the server closed it with,
+ *  which carry the end of its session. */
+function testSessionEnd({ title, open, ended }: SessionEndPage) {
+  test(title, async () => {
+    const browser = page.context().browser()
+    if (browser === null) throw new Error('no browser')
+    // A page of its own: its WebSocket stays wrapped for as long as it lives.
+    const context = await browser.newContext({ ignoreHTTPSErrors: true })
+    try {
+      const own = await context.newPage()
+      await own.addInitScript(exposeSendUnreadable)
+      const sockets: string[] = []
+      own.on('websocket', (socket) => void sockets.push(socket.url()))
+      await open(own)
+      const opened = sockets.length
+      expect(await own.evaluate(() => window.sendUnreadable?.() ?? false)).toBe(true)
+      await autoRetry(() => ended(own))
+      expect(await own.evaluate(() => window.socketCloses?.at(-1))).deep.equal({
+        code: 4002,
+        reason: 'text/vnd.telefunc.refusal; kind=frames; cause=8',
+      })
+      // A channel told its end needs no other wire.
+      await sleep(1_000)
+      expect(sockets.length).toBe(opened)
+    } finally {
+      await context.close()
+    }
+  })
 }
 
 /**

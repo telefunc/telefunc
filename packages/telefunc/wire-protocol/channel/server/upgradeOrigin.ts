@@ -2,7 +2,7 @@ export { upgradeRefusal }
 
 import { getAllowedOrigins } from '../../../node/server/serverConfig.js'
 import { originOf } from './allowedOrigin.js'
-import { assertWarning } from '../../../utils/assert.js'
+import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 
 /** How many refused origins the log names in a window. An app whose own pages are refused finds their origin among the
@@ -96,11 +96,19 @@ function warnRefusal(name: string, reason: string): void {
  *  first `X-Forwarded-Host`, which a proxy sets to the public one, else `host`. A page of an app shell's own scheme
  *  never is: the URL standard gives that scheme no origin to compare. */
 function isServersHost(origin: string, protocol: string, request: Request, host: string): boolean {
-  const forwardedProtocol = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+  const forwardedProtocol = firstForwardedValue(request.headers.get('x-forwarded-proto'))?.toLowerCase()
   const isTls = forwardedProtocol === 'https' || (!forwardedProtocol && request.url.startsWith('https://'))
   if (protocol === 'http:' && isTls) return false
-  const reached = `${protocol}//${request.headers.get('x-forwarded-host')?.split(',')[0]?.trim() || host}`
+  const reached = `${protocol}//${firstForwardedValue(request.headers.get('x-forwarded-host')) || host}`
   return URL.canParse(reached) && new URL(reached).origin === origin
+}
+
+/** The first of a forwarding header's comma-separated values, the one its first proxy set. */
+function firstForwardedValue(value: string | null): string | undefined {
+  if (value === null) return undefined
+  const [first] = value.split(',', 1)
+  assert(first !== undefined)
+  return first.trim()
 }
 
 /** Whether `config.channel.allowedOrigins` lists the page at `page`, whose origin is `origin`. */

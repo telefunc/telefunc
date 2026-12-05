@@ -4,7 +4,7 @@ export type { WaitingSend, WaitRule }
 import {
   ChannelOverflowError,
   createDeferred,
-  HELD_SEND_OVERHEAD_BYTES,
+  heldFrameBytes,
   MemoryAccount,
   unrefTimer,
   type QueueMemory,
@@ -81,8 +81,7 @@ class NewSubscriptionWait {
     if (wait === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
     // Copied before the send takes a place in the wait: a payload it can't copy (a detached buffer) throws with none.
     const owned = own(payload)
-    const bytes =
-      (typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength) + HELD_SEND_OVERHEAD_BYTES
+    const bytes = heldFrameBytes(typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength)
     const others = this.budgets.get(budget)
     const waiting = others ?? { sends: 0, memory: new MemoryAccount() }
     // The first waiting send goes whatever the ledger says, charged only where it admits it.

@@ -8,8 +8,10 @@ export { isPeerGone } from './runTelefunc/isPeerGone.js'
 export { hostLocal } from '../../wire-protocol/channel/server/ChannelMux.js'
 export { reconnectWindow } from './serverConfig.js'
 export { MAX_CHANNELS_PER_CONNECTION, PUBLISH_HOLD_BYTES } from '../../wire-protocol/constants.js'
-export { HELD_SEND_OVERHEAD_BYTES } from '../../wire-protocol/constants.js'
 export { MemoryAccount, PublishBody } from '../../wire-protocol/channel/server/channelMemory.js'
+import { channelMemory } from '../../wire-protocol/channel/server/channelMemory.js'
+/** What a frame of `bytes` holds while it waits in memory. */
+export const heldFrameBytes = channelMemory.heldFrameBytes
 export type { QueueMemory } from '../../wire-protocol/channel/channelMessages.js'
 
 // Utilities the add-ons share with core.

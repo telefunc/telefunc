@@ -43,8 +43,13 @@ type ClientCallContext = {
   extensions?: Record<string, Record<string, unknown>>
 }
 
-/** Wraps a telefunction with per-call context such as an abort signal, headers, or transport settings.
- * https://telefunc.com/withContext
+/** Wrap a telefunc function with per-call context (signal, headers).
+ *
+ *  ```ts
+ *  import { withContext } from 'telefunc/client'
+ *  const call = withContext(onLoadTodoItem, { signal, headers: { Priority: 'u=0' } })
+ *  const res = await call(id)
+ *  ```
  */
 function withContext<F extends (...args: any[]) => any>(telefunc: F, context: ClientCallContext): F {
   const idleTimeout = context.channel?.idleTimeout
@@ -61,7 +66,8 @@ function withContext<F extends (...args: any[]) => any>(telefunc: F, context: Cl
   }) as F
 }
 
-// A closure such as `() => onGetPosts()` may call the generated stub without forwarding context.
+// Global because the caller may wrap the telefunc in a closure — e.g. `() => onGetPosts()` —
+// and there's no way to thread context through an arbitrary wrapper to the generated stub.
 function getPendingContext(): ClientCallContext | null {
   const ctx = globalObject.pendingContext
   globalObject.pendingContext = null

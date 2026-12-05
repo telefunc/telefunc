@@ -1,6 +1,7 @@
 export { WireDemo }
+export type { WireState }
 
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Abort, withContext } from 'telefunc/client'
 import {
   onWireResume,
@@ -11,12 +12,30 @@ import {
   onWireHeld,
   onWireRelease,
   onWireUpload,
+  onWirePosts,
   onWireConnection,
   onWireChat,
   onWirePresence,
 } from './Wire.telefunc'
-import { Tally, textMessage, binaryMessage, type TallyState } from './wire-messages'
+import {
+  Tally,
+  textMessage,
+  binaryMessage,
+  sendNumbered,
+  tallyNumbered,
+  type TallyState,
+  type NumberedRun,
+  type Arrived,
+} from './wire-messages'
+import { sleep } from '../../sleep'
 import { present } from '../../../checked'
+
+declare global {
+  interface Window {
+    /** Opens a channel that carries `run` (`onWirePosts`), and closes it `idle` ms after all of it arrived: what did. */
+    wirePosts?: (run: NumberedRun, idle: number) => Promise<Arrived>
+  }
+}
 
 type WireState = {
   resume: { channelId: string; received: TallyState } | null
@@ -191,6 +210,21 @@ function WireDemo() {
       const closed = err instanceof Abort ? `abort:${JSON.stringify(err.abortValue)}` : err?.name
       setState((s) => ({ ...s, presence: { channelId, online: false, closed } }))
     })
+  }, [])
+
+  useEffect(() => {
+    window.wirePosts = async (run, idle) => {
+      const { channel } = await onWirePosts(run)
+      const arrived = new Promise<Arrived>((resolve) => {
+        if (run.from === 'page') channel.listen((answer) => resolve(JSON.parse(answer)))
+        else tallyNumbered(channel, run.count, resolve)
+      })
+      if (run.from === 'page') await sendNumbered(channel, run)
+      const all = await arrived
+      await sleep(idle)
+      await channel.close()
+      return all
+    }
   }, [])
 
   const resume = useCallback(async () => {

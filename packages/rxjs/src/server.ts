@@ -61,12 +61,8 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 
     return {
       metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -83,12 +79,8 @@ const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext
     const metadata: ObservableMetadata = { channelId: channel.id }
     return {
       metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -113,12 +105,8 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
 
     return {
       value: subject,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -133,12 +121,8 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
 
     return {
       value: wire.observable,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }

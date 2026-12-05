@@ -2,12 +2,12 @@ export { ServerBroadcastEnd }
 export type { BroadcastEndOwner }
 
 import { ServerChannel } from './ServerChannel.js'
-import type { ChannelMux } from './ChannelMux.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assert } from '../../../utils/assert.js'
-import type { IndexedPeer } from './ServerReplay.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
+import type { IndexedPeer } from './IndexedPeer.js'
 import { channelMemory, type PublishBody } from './channelMemory.js'
-import { LossyDelivery } from './LossyDelivery.js'
+import { LossyStream } from '../LossyStream.js'
 import { EVERY_STREAM } from '../ownStream.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
@@ -50,8 +50,6 @@ type BroadcastEndOwner = {
  *  subscriptions, and delivers publishes to it. */
 class ServerBroadcastEnd extends ServerChannel {
   private owner: BroadcastEndOwner | null = null
-  /** The call whose Cloudflare session applies the page's subscriptions. */
-  private carriedBy: Request | undefined
   /** The page's channel on the wire it last attached on: a publish while the page is away joins the replay through it,
    *  as one a silently dead wire lost does. */
   private lastPeer: IndexedPeer | null = null
@@ -60,8 +58,10 @@ class ServerBroadcastEnd extends ServerChannel {
   /** Its abort, owed to its page: an overflow takes its place where its page would miss a message (`shed`), and goes
    *  `on` the page's channel on the wire it reads. */
   private abortOwed: { on: IndexedPeer | null } | null = null
-  /** Its lossy publishes, from the first one on. */
-  private lossyPublishes: LossyDelivery<PublishBody> | null = null
+  /** Its lossy publishes that wait for its page's path, a mailbox per stream, while one waits. */
+  private readonly lossyStreams = new Map<string, LossyStream<PublishBody>>()
+  /** The stream of its newest lossy publish. */
+  private newestLossyStream: string | null = null
   /** The publishes its page wanted before its first attach (a call of the page's brought the want): that attach sends
    *  those its page still wants, ahead of the close where the broadcast closed meanwhile, as a plain channel does. */
   private beforeAttach: PublishBody[] = []
@@ -72,9 +72,10 @@ class ServerBroadcastEnd extends ServerChannel {
   /** The calls waiting for its page's want to take effect, which go on once it does or the broadcast ends. */
   private readonly callWaits = new Set<() => void>()
 
-  override _registerChannel(mux?: ChannelMux, request?: Request): void {
-    this.carriedBy = request
-    super._registerChannel(mux, request)
+  /** The call whose Cloudflare session applies the page's subscriptions. */
+  private get carriedBy(): Request | undefined {
+    const { attachment } = this
+    return attachment.tag === 'local' || attachment.tag === 'released' ? undefined : attachment.reg.request
   }
 
   setOwner(owner: BroadcastEndOwner): void {
@@ -107,10 +108,13 @@ class ServerBroadcastEnd extends ServerChannel {
     if (this.overflowed !== null) return this.endOverflowed()
     if (!body.fits()) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
     const { stream } = body
-    if (body.lossy && stream !== null) return this.lossyPublishDelivery().send(stream, body, body.holdCost)
-    // A plain publish goes after the lossy ones waiting before it in its stream, or in every stream, oldest first.
-    if (stream === EVERY_STREAM) this.lossyPublishes?.flush()
-    else if (stream !== null) this.lossyPublishes?.flush(stream)
+    if (body.lossy && stream !== null) {
+      this.newestLossyStream = stream
+      return this.lossyStream(stream).send(body)
+    }
+    // A plain publish goes after the lossy ones waiting before it in its stream, or in every stream.
+    if (stream === EVERY_STREAM) this.eachLossy((lossy) => lossy.flush())
+    else if (stream !== null) this.lossyStreams.get(stream)?.flush()
     this.forward(body)
     const most = channelMemory.maxChannelMemory()
     if (this._memory.heldBytes > most) this.shed(most)
@@ -188,19 +192,30 @@ class ServerBroadcastEnd extends ServerChannel {
     for (const body of held) peer.sendPublish(body)
   }
 
-  private lossyPublishDelivery(): LossyDelivery<PublishBody> {
-    return (this.lossyPublishes ??= new LossyDelivery({
-      peer: () => this.peer,
-      replay: () => this._replayBuffer,
-      hand: (body) => this.forward(body),
-      hold: (body) => this._memory.hold(body),
-      letGo: (body) => this._memory.letGo(body),
-      // A plain publish of a stream ends the place of the stream's lossy ones before it: those stay.
-      dropSuperseded: (stream) => this.dropSuperseded(stream),
-      // A publish counts against no credit.
-      outOfCredit: () => false,
-      bytes: (body) => body.frame.byteLength,
-    }))
+  private lossyStream(stream: string): LossyStream<PublishBody> {
+    return getOrCreate(
+      this.lossyStreams,
+      stream,
+      () =>
+        new LossyStream({
+          path: () => this.lossyPath(),
+          hand: (body) => this.forward(body),
+          hold: (body) => this._memory.hold(body),
+          letGo: (body) => this._memory.letGo(body),
+          dropReplaceable: () => this.dropReplaceableOf(stream),
+          // A publish counts against no credit.
+          outOfCredit: () => false,
+          bytes: (body) => body.frame.byteLength,
+        }),
+    )
+  }
+
+  /** Calls `act` on the mailbox of each stream, which goes once it holds nothing. */
+  private eachLossy(act: (lossy: LossyStream<PublishBody>) => void): void {
+    for (const [stream, lossy] of this.lossyStreams) {
+      act(lossy)
+      if (lossy.held === null) this.lossyStreams.delete(stream)
+    }
   }
 
   /** A graceful close goes behind what waits for its page: all of it but the stale lossy publishes no wire has taken,
@@ -208,9 +223,9 @@ class ServerBroadcastEnd extends ServerChannel {
    *  with why instead. */
   override close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     this.endOverflowed()
-    if (this._phase === 'open' && this.lossyPublishes !== null) {
+    if (this._phase === 'open') {
       this.peer?.dropStaleLossy()
-      this.lossyPublishes.flush()
+      this.eachLossy((lossy) => lossy.flush())
     }
     return super.close(opts)
   }
@@ -224,26 +239,26 @@ class ServerBroadcastEnd extends ServerChannel {
   /** @internal What waits to replace a newer lossy publish goes to the wire: nothing newer comes. */
   override _stopSending(): void {
     super._stopSending()
-    this.lossyPublishes?.flush()
+    this.eachLossy((lossy) => lossy.flush())
   }
 
-  protected override sendWaitingLossy(): void {
-    super.sendWaitingLossy()
-    this.lossyPublishes?.mayGo()
+  protected override onPageHas(lastSeq: number): void {
+    super.onPageHas(lastSeq)
+    this.eachLossy((lossy) => lossy.mayGo())
   }
 
   /** Its ABORT goes behind plain publishes and the lossy publishes they protect. Unhanded lossy publishes that
    *  can be skipped go. */
   protected override onAbortOwed(): void {
     this.abortOwed = { on: this.peer }
-    this.lossyPublishes?.dispose()
+    this.eachLossy((lossy) => lossy.dispose())
     this.dropLossyBeforeAttach()
     if (this.peer) this.peer.dropUnhandedLossy()
     else this._replayBuffer?.dropLossy(Number.POSITIVE_INFINITY)
   }
 
   private dropLossyBeforeAttach(): void {
-    if (this.lossyPublishes === null || this.beforeAttach.length === 0) return
+    if (this.beforeAttach.length === 0) return
     const followed = new Set<string>()
     const kept: PublishBody[] = []
     for (const body of this.beforeAttach.reverse()) {
@@ -263,24 +278,29 @@ class ServerBroadcastEnd extends ServerChannel {
     if (this._phase === 'ended') return
     this.dropBeforeAttach()
     if (this.peer) this.peer.dropUnhanded()
-    else this._replayBuffer?.dropUnhanded(Number.POSITIVE_INFINITY)
+    else this._replayBuffer?.dropNewestPublishes(Number.POSITIVE_INFINITY)
   }
 
-  /** The lossy publishes of `stream` that a newer one replaces go, unless it ended: its replay is then what its page
-   *  reads. */
-  private dropSuperseded(stream: string): void {
+  /** The lossy publishes of `stream` no wire has taken that a newer one replaces go, unless it ended: its replay is then
+   *  what its page reads. */
+  private dropReplaceableOf(stream: string): void {
     if (this._phase === 'ended') return
-    if (this.peer) this.peer.dropSuperseded(stream)
-    else this._replayBuffer?.dropSuperseded(stream)
+    if (this.peer) this.peer.dropReplaceableOf(stream)
+    else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
   }
 
   /** `MemoryHolder`: near the budget, a newer lossy publish of `stream` is about to reach this object's pages. An open
-   *  end on that object whose page reads the stream lets go of what the publish replaces. A closing one gets no newer
-   *  publish, so of that stream it keeps only its newest, and what its page is owed. */
+   *  end on that object whose page reads the stream lets go of what the publish replaces, its wire's too. A closing one
+   *  gets no newer publish, so of that stream it keeps only its newest, and what its page is owed. */
   replaceSuperseded(stream: string): void {
     if (this._phase === 'ended' || !this.onOwnObject()) return
     if (this.owner?._pageReads?.(stream) === false) return
-    if (this._phase === 'open') return this.lossyPublishes?.replace(stream)
+    if (this._phase === 'open') {
+      this.lossyStreams.get(stream)?.dispose()
+      if (this.peer) this.peer.dropSupersededOf(stream)
+      else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
+      return
+    }
     if (this.peer) this.peer.dropStaleLossy(stream)
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY, stream)
   }
@@ -294,8 +314,9 @@ class ServerBroadcastEnd extends ServerChannel {
   /** Its newest publish, where no wire has that yet. */
   get newestUnhanded(): PublishBody | undefined {
     if (this._phase === 'ended' || !this._replayBuffer) return undefined
+    const newestLossy = this.newestLossyStream === null ? null : this.lossyStreams.get(this.newestLossyStream)?.held
     return (
-      this.lossyPublishes?.newestHeld ??
+      newestLossy ??
       this.beforeAttach.at(-1) ??
       (this.unhanded() === 0 ? undefined : this._replayBuffer.newestPublish())
     )
@@ -311,7 +332,7 @@ class ServerBroadcastEnd extends ServerChannel {
     const replay = this._replayBuffer
     const ended = this._phase === 'ended'
     if (!replay || (ended && this.abortOwed === null)) return
-    if (toBytes === 0) this.lossyPublishes?.dispose()
+    if (toBytes === 0) this.eachLossy((lossy) => lossy.dispose())
     const gap = this.dropBeforeAttachFromGap(toBytes) || replay.dropFromGap(toBytes, this.unhanded()) > 0
     const peer = this.peer ?? this.abortOwed?.on
     if (gap) {
@@ -354,10 +375,10 @@ class ServerBroadcastEnd extends ServerChannel {
     this.replaceEnd(WIRE_ERROR_CODE.OVERFLOW, owed.on)
   }
 
-  override _attachPeer(peer: IndexedPeer, state?: AttachState): void {
+  override _attachPeer(peer: IndexedPeer, state: AttachState, endMissing = false): void {
     if (this.abortOwed !== null && this._phase === 'ended') this.abortOwed.on = peer
     this.lastPeer = peer
-    super._attachPeer(peer, state)
+    super._attachPeer(peer, state, endMissing)
     this.endOverflowed()
     if (this.peer !== peer || this.isClosed) return
     assert(this.owner)
@@ -395,9 +416,8 @@ class ServerBroadcastEnd extends ServerChannel {
 
   override _finalize(err: Error | undefined): void {
     if (this.endsPageGone) this.dropBeforeAttach()
-    this.lossyPublishes?.dispose()
+    this.eachLossy((lossy) => lossy.dispose())
     this.lastPeer = null
-    this.carriedBy = undefined
     super._finalize(err)
     this.releaseCallWaits()
   }

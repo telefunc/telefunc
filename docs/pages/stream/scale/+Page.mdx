@@ -16,6 +16,8 @@ To run <Link href="/stream">Telefunc Stream</Link> behind a load balancer:
 
 Route every `/_telefunc` request from a given client to the same server so channels can reconnect. A stream that completes in one HTTP response, such as a returned `AsyncGenerator`, works on any server.
 
+Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) (5 seconds by default) above how long your proxy keeps an idle connection. Otherwise the proxy can reuse a connection Node.js just closed and answer 502, which the page recovers from by reconnecting.
+
 ### Nginx — `ip_hash`
 
 ```nginx

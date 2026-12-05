@@ -10,8 +10,9 @@ export { onSlowLink }
 
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { page, getServerUrl } from '@brillout/test-e2e'
+import { page } from '@brillout/test-e2e'
 import { withPacedLink } from './e2e-utils'
+import { callServer } from './control'
 import {
   StallClock,
   STALL_TICK_MS,
@@ -77,7 +78,7 @@ async function whileClockingStalls<T>(run: () => Promise<T>): Promise<{ result: 
   const testClock = new StallClock('test', STALL_MIN_MS)
   testClock.start()
   try {
-    await fetch(`${getServerUrl()}/api/stalls/start?minMs=${STALL_MIN_MS}`, { method: 'POST' })
+    await callServer(`/api/stalls/start?minMs=${STALL_MIN_MS}`)
     await page.evaluate(
       ({ minMs, tickMs }) => {
         const stalls: { endedAt: number; ms: number }[] = []
@@ -96,7 +97,7 @@ async function whileClockingStalls<T>(run: () => Promise<T>): Promise<{ result: 
       window.stallClock?.stop()
       return window.stallClock?.stalls ?? []
     })
-    const serverStalls = stallsOf(await (await fetch(`${getServerUrl()}/api/stalls/stop`, { method: 'POST' })).json())
+    const serverStalls = stallsOf(await callServer('/api/stalls/stop'))
     const stalls = [
       ...pageStalls.map((stall) => ({ who: 'page' as const, ...stall })),
       ...serverStalls,

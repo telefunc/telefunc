@@ -36,6 +36,7 @@ export type {
 import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
+import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
 import type { Listeners, Registration } from '../../utils/Listeners.js'
@@ -123,9 +124,9 @@ const REFUSED: Record<ValueBy, (which: string) => string> = {
     `An abort reason is serialized as JSON, which turns ${which} into a plain object. Abort with a plain value, such as a string or a code.`,
 }
 
-/** Serializes channel data as JSON and rejects nested binary values during the same pass. */
-function stringifyValue(value: unknown, by: ValueBy): string {
-  return stringify(value, {
+/** Serializes channel data as JSON, inside `frame` when given, and rejects nested binary values during the same pass. */
+function stringifyValue(value: unknown, by: ValueBy, frame: unknown = value): string {
+  return stringify(frame, {
     replacer(key, slot) {
       if (!isObject(slot)) return undefined
       if (!ArrayBuffer.isView(slot) && !isBytes(slot)) return undefined
@@ -134,10 +135,10 @@ function stringifyValue(value: unknown, by: ValueBy): string {
       // Report the invalid bytes even if identifying their type or path throws.
       try {
         name = slot.constructor.name
-        if (key !== '') at = pathOf(value, this, key)
+        if (slot !== value) at = pathOf(value, this, key)
       } catch {}
       const refuse = REFUSED[by]
-      if (key === '') assertUsage(false, refuse(`this \`${name}\``))
+      if (slot === value) assertUsage(false, refuse(`this \`${name}\``))
       if (at === null) assertUsage(false, refuse(`a \`${name}\` in it`))
       assertUsage(false, refuse(`the \`${name}\` at \`${at}\``))
     },
@@ -351,7 +352,7 @@ class Outcome {
     try {
       await promise
     } catch (err) {
-      return this.settle(err instanceof Error ? err : new Error(String(err)))
+      return this.settle(toError(err))
     }
     this.settle(true)
   }

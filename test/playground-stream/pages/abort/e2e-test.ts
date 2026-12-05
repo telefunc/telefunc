@@ -2,15 +2,17 @@ export { testAbort }
 
 import { connect } from 'node:net'
 import { once } from 'node:events'
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { resetCleanupState, getCleanupState, navigate, getResult, serverRuntime, sleep } from '../../e2e-utils'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, getResult } from '../../e2e-utils'
+import { resetServerState, serverState } from '../../control'
+import type { LaneView } from '../../lane'
 
-function testAbort() {
+function testAbort(lane: LaneView) {
   // ── Generator abort mechanisms ──────────────────────────────────────
 
   test('abort: generator via abort(gen)', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-generator-abort-fn')
     await autoRetry(async () => {
@@ -20,8 +22,9 @@ function testAbort() {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
       expect(state.slowAIClosedWaiting).toBe('true')
       expect(state.slowAIFinallyRan).toBe('true')
@@ -30,7 +33,7 @@ function testAbort() {
 
   test('abort: generator via gen.return()', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-generator-return')
     await autoRetry(async () => {
@@ -40,8 +43,9 @@ function testAbort() {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
       expect(state.slowAIClosedWaiting).toBe('true')
       expect(state.slowAIFinallyRan).toBe('true')
@@ -50,7 +54,7 @@ function testAbort() {
 
   test('abort: generator via withContext(gen, signal)', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-generator-withContext')
     await autoRetry(async () => {
@@ -60,8 +64,9 @@ function testAbort() {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowAI).toBe('cleaned-up')
       expect(state.slowAIClosedWaiting).toBe('true')
       expect(state.slowAIFinallyRan).toBe('true')
@@ -72,7 +77,7 @@ function testAbort() {
 
   test('abort: stream via reader.cancel()', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-stream-reader-cancel')
     await autoRetry(async () => {
@@ -82,8 +87,9 @@ function testAbort() {
       expect(result.readDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowStream).toBe('cleaned-up')
       expect(state.slowStreamClosedWaiting).toBe('true')
       expect(state.slowStreamCancelled).toBe('true')
@@ -92,7 +98,7 @@ function testAbort() {
 
   test('abort: stream via withContext(stream, signal)', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-stream-withContext')
     await autoRetry(async () => {
@@ -102,8 +108,9 @@ function testAbort() {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowStream).toBe('cleaned-up')
       expect(state.slowStreamClosedWaiting).toBe('true')
       expect(state.slowStreamCancelled).toBe('true')
@@ -114,12 +121,12 @@ function testAbort() {
 
   test('abort: non-streaming telefunc — client call throws Abort', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-slow-normal-telefunc')
     // Abort once the server runs the telefunc.
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowNormal).toBe('running')
     })
     await page.click('#test-slow-normal-abort')
@@ -128,8 +135,9 @@ function testAbort() {
       expect(result.isAbort).toBe(true)
       expect(result.error).toContain('Aborted telefunction call')
     })
+    if (!lane.seesHttpDisconnect) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.slowNormal).toBe('cleaned-up')
       const steps = Number(state.slowNormalSteps)
       expect(steps).to.be.above(0)
@@ -139,9 +147,9 @@ function testAbort() {
 
   // ── Upload abort ────────────────────────────────────────────────────
 
-  if (serverRuntime() === 'node' && process.env.TELEFUNC_NATIVE === '1' && process.env.NO_HTTPS)
+  if (lane.runtime === 'node' && lane.adapter === 'req-res' && !lane.inDocker)
     test('abort: a text call whose client leaves in the middle of its body prints nothing on the server', async () => {
-      await resetCleanupState()
+      await resetServerState()
       const { hostname, port } = new URL(getServerUrl())
       const socket = connect(Number(port), hostname)
       try {
@@ -154,22 +162,22 @@ function testAbort() {
         socket.destroy()
       }
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state['bug:The client disconnected before the end of the request body']).toBe('reported')
       })
     })
 
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
   // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
-  if (serverRuntime() === 'node')
+  if (lane.runtime === 'node')
     test('abort: single file upload — client cancel, server disconnect error', async () => {
       await navigate(`${getServerUrl()}/abort`)
-      await resetCleanupState()
+      await resetServerState()
 
       await page.click('#test-upload-abort-single')
       // Abort once the server reads the file.
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.uploadAbortSingle).toBe('running')
       })
       await page.click('#test-upload-abort-single-abort')
@@ -179,11 +187,11 @@ function testAbort() {
         expect(result.error).toContain('Aborted telefunction call')
       })
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.uploadAbortSingleError).toContain('disconnected')
       })
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.uploadAbortSingle).toBe('cleaned-up')
       })
     })
@@ -192,12 +200,12 @@ function testAbort() {
   // post-file1 sleep, file2+file3 error on disconnect
   test('abort: multiple file upload — file1 received, file2+file3 error on disconnect', async () => {
     await navigate(`${getServerUrl()}/abort`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-upload-abort-multiple')
     // Abort once the server has read file1.
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.uploadAbortMultiFilesRead).toBe('1')
     })
     await page.click('#test-upload-abort-multiple-abort')
@@ -207,12 +215,12 @@ function testAbort() {
       expect(result.error).toContain('Aborted telefunction call')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.uploadAbortMulti).toBe('cleaned-up')
       expect(state.uploadAbortMultiConnectionClose).toBe('fired')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       const results = JSON.parse(state.uploadAbortMultiResults!)
       expect(results).to.have.length(3)
       expect(results[0].name).toBe('file1.txt')

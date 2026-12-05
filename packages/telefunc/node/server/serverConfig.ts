@@ -12,7 +12,7 @@ export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigUser, ConfigResolved }
 
-import { assertUsage } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -30,7 +30,6 @@ import {
   CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_PING_INTERVAL_MS,
   CHANNEL_RECONNECT_INITIAL_DELAY_MS,
-  CHANNEL_RECONNECT_TIMEOUT_MIN_MS,
   CHANNEL_RECONNECT_TIMEOUT_MS,
   CREDIT_WINDOW_INITIAL_BYTES,
   DEFAULT_SERVER_CHANNEL_TRANSPORTS,
@@ -50,6 +49,13 @@ import {
   type AllowedOrigin,
 } from '../../wire-protocol/channel/server/allowedOrigin.js'
 import { PING_INTERVAL_MAX_MS, reconnectWindowOf } from '../../wire-protocol/wire/pingDeadline.js'
+
+/** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
+const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
+
+/** A memory size such as `'512m'` or `'1.5g'`: an amount, then its unit in either case. */
+const MEMORY_SIZE = /^(\d+(?:\.\d+)?)([kmg])$/i
+const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
 
 type StreamConfigUser = {
   /**
@@ -498,8 +504,8 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     configState.disableNamingConvention = val
   } else if (prop === 'shield') {
     assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
-    if (hasProp(val, 'dev')) assertUsage(typeof val.dev === 'boolean', 'config.shield.dev should be a boolean')
-    if (hasProp(val, 'prod')) assertUsage(typeof val.prod === 'boolean', 'config.shield.prod should be a boolean')
+    if (hasProp(val, 'dev')) assertUsage(hasProp(val, 'dev', 'boolean'), 'config.shield.dev should be a boolean')
+    if (hasProp(val, 'prod')) assertUsage(hasProp(val, 'prod', 'boolean'), 'config.shield.prod should be a boolean')
     configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
     assertUsage(isObject(val), 'config.log should be an object')
@@ -510,10 +516,10 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
         'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
       )
       if (hasProp(shieldErrors, 'dev')) {
-        assertUsage(typeof shieldErrors.dev === 'boolean', 'config.log.shieldErrors.dev should be a boolean')
+        assertUsage(hasProp(shieldErrors, 'dev', 'boolean'), 'config.log.shieldErrors.dev should be a boolean')
       }
       if (hasProp(shieldErrors, 'prod')) {
-        assertUsage(typeof shieldErrors.prod === 'boolean', 'config.log.shieldErrors.prod should be a boolean')
+        assertUsage(hasProp(shieldErrors, 'prod', 'boolean'), 'config.log.shieldErrors.prod should be a boolean')
       }
     }
     configState.log = val as ConfigUser['log']
@@ -605,15 +611,16 @@ function applyChannelConfig(val: unknown): void {
   globalObject.allowedOrigins = allowedOrigins
 }
 
-const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
-
 /** Parses whole bytes or a size such as `'4g'`. */
 function parseMemorySize(value: unknown): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
   if (typeof value !== 'string') return null
-  const [, amount, unit] = /^(\d+(?:\.\d+)?)([kmg])$/i.exec(value) ?? []
-  if (amount === undefined || unit === undefined) return null
-  return Math.floor(Number(amount) * UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER])
+  const match = MEMORY_SIZE.exec(value)
+  if (match === null) return null
+  const [, amount, unit] = match
+  assert(amount !== undefined && unit !== undefined)
+  const multiplier = UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER]
+  return Math.floor(Number(amount) * multiplier)
 }
 
 function applyBroadcastConfig(val: unknown): void {
@@ -622,10 +629,10 @@ function applyBroadcastConfig(val: unknown): void {
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transport') {
       assertUsage(
-        isObject(value) &&
-          (['send', 'listen', 'sendBinary', 'listenBinary'] as const).every(
-            (method) => typeof value[method] === 'function',
-          ),
+        hasProp(value, 'send', 'function') &&
+          hasProp(value, 'listen', 'function') &&
+          hasProp(value, 'sendBinary', 'function') &&
+          hasProp(value, 'listenBinary', 'function'),
         'config.broadcast.transport must be a BroadcastTransport with send(), listen(), sendBinary() and ' +
           'listenBinary() methods',
       )

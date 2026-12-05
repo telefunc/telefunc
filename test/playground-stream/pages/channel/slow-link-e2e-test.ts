@@ -2,47 +2,21 @@
 // states the rule that makes a failed run void rather than a fail.
 export { testSlowLink }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  navigate,
-  withPacedLink,
-  getResult,
-  countConnections,
-  serverArrayBuffers,
-  sleep,
-  defined,
-  cutWire,
-  canCutWire,
-  getCleanupState,
-} from '../../e2e-utils'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, withPacedLink, getResult, countConnections, defined } from '../../e2e-utils'
+import { serverMemory, cutWire, serverState } from '../../control'
+import { startFaultyLink } from '../../faulty-link'
 import { withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../channelTransports'
+import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
+import type { WireState } from './Wire'
 import { onSlowLink } from '../../slowLinkCard'
-
-/** The playground's `pingInterval` (+server.ts): a wire whose page or server stops for about that long may be taken for
- *  dead. */
-const PING_INTERVAL_MS = 1000
-
-type SlowLinkState = {
-  linkShare: { pingMs: number[]; downloaded: number } | null
-  slowUplink: { uploaded: number; opened: string; longestTickGapMs: number } | null
-  publishesBehind: {
-    pingMs: number
-    publishesAhead: number
-    closed: string
-    received: number
-    closeErr: string
-    abortReceived: number
-    abortErr: string
-  } | null
-  lossyTicker: { received: number; last: number | undefined; worstMs: number; closed: string | null } | null
-}
+import { PING_INTERVAL_MS } from '../../laneEnv'
 
 // Preview only: the page loads through a proxy in the test process, which Vite's HMR socket would share.
-function testSlowLink(isDev: boolean) {
-  if (isDev) return
-  const upgrades = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).length > 1
+function testSlowLink(lane: LaneView) {
+  if (lane.isDev) return
+  const upgrades = lane.channel === 'upgrade'
 
   test(upgrades
     ? "channel: on a 1 MB/s link, once the page moved from SSE to a WebSocket, a channel's acknowledged sends beside another channel's download answer as on a WebSocket from the start"
@@ -53,7 +27,7 @@ function testSlowLink(isDev: boolean) {
         const connections = upgrades ? null : countConnections()
         await page.click('#channel-test-link-share')
         const linkShare = await autoRetry(
-          async () => defined((await getResult<SlowLinkState>('#channel-state')).linkShare, 'the link-share row'),
+          async () => defined((await getResult<ChannelState>('#channel-state')).linkShare, 'the link-share row'),
           { timeout: 50_000 },
         )
         if (upgrades) {
@@ -72,19 +46,18 @@ function testSlowLink(isDev: boolean) {
   if (upgrades) return
 
   // Over SSE the page's next open may go on a connection it already has, which `delayFirstByte` leaves on time.
-  if (canCutWire() && parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'ws')
-    testLateAnswers()
+  if (lane.canCutWire && lane.channel === 'ws') testLateAnswers()
 
-  if (parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).join() === 'sse')
+  if (lane.channel === 'sse')
     test('channel: SSE wires the page gave up on hold nothing of the 32 MiB waiting for it, and all of it arrives', async () => {
       await navigate(`${getServerUrl()}/channel`)
-      const before = await serverArrayBuffers()
+      const before = (await serverMemory(lane)).arrayBuffers
       await withNetworkConditions({ downloadThroughput: 1000, uploadThroughput: -1 }, async () => {
         await page.click('#channel-test-binary-burst-unawaited-32')
         // Time for the page to give up on a few wires, each with what waited on it.
         await sleep(15_000)
         // The replay of 32 MiB and, in base64, what waits on the current wire: 75 MiB.
-        expect((await serverArrayBuffers()) - before).lessThan(96 * 1024 * 1024)
+        expect((await serverMemory(lane)).arrayBuffers - before).lessThan(96 * 1024 * 1024)
       })
       await autoRetry(
         async () => {
@@ -115,7 +88,7 @@ function testSlowLink(isDev: boolean) {
         await settles(() =>
           autoRetry(
             async () => {
-              seen.large = (await getResult<{ large: number | null }>('#wire-state')).large
+              seen.large = (await getResult<WireState>('#wire-state')).large
               expect(seen.large).toBe(4_000_000)
             },
             { timeout: 55_000 },
@@ -129,30 +102,25 @@ function testSlowLink(isDev: boolean) {
 
   // Up to three bodies of 4 MiB still wait when the server closes: about 12.6 s, 16.8 s on SSE; three of 1 MiB when it
   // aborts.
-  test("channel: on a 1 MB/s link, publishes falling behind don't hold up another channel's answer, the answer to the page's own publish costs it none of them, a graceful close delivers them all, and so does an abort", async () => {
+  test(`channel: on a 1 MB/s link, publishes falling behind don't hold up another channel's answer, the answer to the page's own publish costs it none of them, a graceful close delivers them all, and so does an abort${lane.runtime === 'cloudflare' ? ", of those back from the key's Durable Object before it" : ''}`, async () => {
     await withPacedLink(
       { downBytesPerSecond: 1_000_000, upBytesPerSecond: 1_000_000, queueBytes: 64 * 1024 },
       async () => {
         await page.click('#channel-test-publishes-behind')
         const behind = await autoRetry(
           async () =>
-            defined((await getResult<SlowLinkState>('#channel-state')).publishesBehind, 'the publishes-behind row'),
+            defined((await getResult<ChannelState>('#channel-state')).publishesBehind, 'the publishes-behind row'),
           { timeout: 55_000 },
         )
         // An event goes whole: 4 MiB in base64 takes about 5.6 s here.
-        const upToMs = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS).includes('sse')
-          ? 14_000
-          : 4000
+        const upToMs = lane.transports.includes('sse') ? 14_000 : 4000
         expect(behind.pingMs).lessThan(upToMs)
         expect(behind.publishesAhead).toBe(1)
-        // The abort comes behind the three publishes made before it, as the close does.
-        expect(behind).deep.include({
-          closed: 'clean',
-          received: 5,
-          closeErr: 'none',
-          abortReceived: 3,
-          abortErr: 'Abort',
-        })
+        // The abort comes behind the three publishes made before it, as the close does. On Cloudflare, a publish goes to
+        // the key's Durable Object and back, and the abort, in the same turn, can end the channel before it is back.
+        expect(behind).deep.include({ closed: 'clean', received: 5, closeErr: 'none', abortErr: 'Abort' })
+        if (lane.runtime === 'cloudflare') expect(behind.abortReceived).within(0, 3)
+        else expect(behind.abortReceived).toBe(3)
       },
     )
   })
@@ -162,7 +130,7 @@ function testSlowLink(isDev: boolean) {
     await withPacedLink({ downBytesPerSecond: 125_000, upBytesPerSecond: 125_000, queueBytes: 64 * 1024 }, async () => {
       await page.click('#channel-test-lossy-ticker')
       const ticker = await autoRetry(
-        async () => defined((await getResult<SlowLinkState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
+        async () => defined((await getResult<ChannelState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
         { timeout: 40_000 },
       )
       expect(ticker.last).toBe(299)
@@ -178,7 +146,7 @@ function testSlowLink(isDev: boolean) {
       async () => {
         await page.click('#channel-test-lossy-ticker-close')
         const ticker = await autoRetry(
-          async () => defined((await getResult<SlowLinkState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
+          async () => defined((await getResult<ChannelState>('#channel-state')).lossyTicker, 'the lossy-ticker row'),
           { timeout: 40_000 },
         )
         expect(ticker).deep.equal({ ...ticker, last: 119, closed: 'none' })
@@ -215,11 +183,11 @@ function testSlowLink(isDev: boolean) {
       async () => {
         const connections = countConnections()
         await page.click('#channel-test-slow-uplink')
-        const seen: { slowUplink: SlowLinkState['slowUplink'] } = { slowUplink: null }
+        const seen: { slowUplink: ChannelState['slowUplink'] } = { slowUplink: null }
         await settles(() =>
           autoRetry(
             async () => {
-              seen.slowUplink = (await getResult<SlowLinkState>('#channel-state')).slowUplink
+              seen.slowUplink = (await getResult<ChannelState>('#channel-state')).slowUplink
               expect(seen.slowUplink).not.toBe(null)
             },
             { timeout: 55_000 },
@@ -242,15 +210,13 @@ function testSlowLink(isDev: boolean) {
 // The page cuts an attempt the server hasn't answered by its allowance, 3 s at first, and allows the next more.
 function testLateAnswers() {
   test('channel: after a WebSocket drop, a server that answers every new connection 4 s late gets the next message on a later attempt, once the page cut the first', async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     try {
       await navigate(`${proxy.url}/channel`)
       await page.click('#wire-upload-open')
       const tallyOf = async () => {
-        const { upload } = await getResult<{ upload: { channelId: string } | null }>('#wire-state')
-        return JSON.parse(
-          (await getCleanupState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null',
-        )
+        const { upload } = await getResult<WireState>('#wire-state')
+        return JSON.parse((await serverState())[`wireUpload_${defined(upload, 'the upload card').channelId}`] ?? 'null')
       }
       await autoRetry(async () => expect(await tallyOf()).deep.equal({ text: 1, binary: 0, inOrder: true }))
       proxy.delayFirstByte(4_000)
@@ -283,10 +249,10 @@ function testLateAnswers() {
 async function runSmallTicker() {
   await page.click('#channel-test-lossy-ticker-small')
   // The click clears the last run's result.
-  await autoRetry(async () => expect((await getResult<SlowLinkState>('#channel-state')).lossyTicker).toBe(null))
+  await autoRetry(async () => expect((await getResult<ChannelState>('#channel-state')).lossyTicker).toBe(null))
   return autoRetry(
     async () => {
-      const { lossyTicker } = await getResult<SlowLinkState>('#channel-state')
+      const { lossyTicker } = await getResult<ChannelState>('#channel-state')
       if (!lossyTicker) throw new Error('The ticker is still running')
       return lossyTicker
     },

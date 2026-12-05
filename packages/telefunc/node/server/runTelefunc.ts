@@ -37,6 +37,7 @@ import {
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
+import type { GcRegistry } from '../../utils/GcRegistry.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -289,11 +290,13 @@ async function runTelefunc_(
     readable,
     context,
     clientGone,
+    gcRegistry,
   }: {
     request: Request
     readable?: StreamReadableNode
     context?: Telefunc.Context
     clientGone: AbortSignal
+    gcRegistry?: GcRegistry
   },
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
@@ -308,6 +311,7 @@ async function runTelefunc_(
       request,
       readable,
       clientGone,
+      gcRegistry,
       serverConfig,
       appRootDir: serverConfig.root,
       telefuncFilesManuallyProvidedByUser: serverConfig.telefuncFiles,
