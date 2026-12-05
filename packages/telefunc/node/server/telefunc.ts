@@ -8,8 +8,7 @@ import { isObject } from '../../utils/isObject.js'
 import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { getTelefuncUrl } from './serverConfig.js'
-import { loadServerProductionEntry } from './runTelefunc/loadTelefuncFilesUsingVite.js'
+import { isTelefuncUrl } from './isTelefuncUrl.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
@@ -118,10 +117,11 @@ async function serveNode(
   res: ServerResponse,
   context?: Telefunc.Context,
 ): Promise<boolean> {
-  await loadServerProductionEntry()
-  if (res.headersSent) return false
   const url = req.originalUrl || req.url
-  if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
+  const pathname = url && getRequestPathname(url)
+  if (!url || !pathname || !(await isTelefuncUrl(pathname))) return false
+  // Another request listener may answer while the check awaits.
+  if (res.headersSent) return false
 
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
   const httpRequest = context ? { ...input, context } : input

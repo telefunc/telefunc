@@ -5,7 +5,7 @@ import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
-import { loadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -72,8 +72,7 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
-      await loadServerProductionEntry()
-      if (!isTelefuncRequest(input.request)) return undefined
+      if (!(await isTelefuncRequest(input.request))) return undefined
       const { request, context } = input
       const httpResponse = await serveTelefunc(context ? { request, context } : { request })
       return toResponse(httpResponse)
@@ -102,11 +101,10 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     }),
   ))
   const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    // Counted before the load yields: an app's `once('upgrade')` listener may claim the socket and leave meanwhile.
+    // Counted before the check yields: an app's `once('upgrade')` listener may claim the socket and leave meanwhile.
     const isOnlyListener = httpServer.listenerCount('upgrade') === 1
-    await loadServerProductionEntry()
     const url = readRequestUrl(req.url ?? '')
-    if (url?.pathname !== getTelefuncUrl()) {
+    if (!url || !(await isTelefuncUrl(url.pathname))) {
       if (isOnlyListener) rejectUnclaimedUpgrade(httpServer, socket)
       return
     }

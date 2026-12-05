@@ -1,5 +1,5 @@
 export { loadTelefuncFilesUsingVite }
-export { loadServerProductionEntry }
+export { configReady }
 
 import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
@@ -30,10 +30,17 @@ async function loadTelefuncFilesUsingVite(runContext: { telefuncFilePath: string
   return { telefuncFilesLoaded, viteProvider, telefuncFilesAll }
 }
 
-async function loadServerProductionEntry(): Promise<void> {
+/** In production, the settings the build wrote (such as `config.telefuncUrl`) arrive with the server entry. */
+async function configReady(): Promise<void> {
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV || getViteDevServer() || config.telefuncFiles) return
-  globalObject.serverProductionEntry ??= loadVirtualFile(false).catch(handleError)
+  globalObject.serverProductionEntry ??= importServerEntry().catch(handleError)
   await globalObject.serverProductionEntry
+}
+
+async function importServerEntry(): Promise<void> {
+  await importBundledEntry()
+  if ((await loadTelefuncFilesWithImportBuild()) === null)
+    await importServerProductionEntry({ tolerateDoesNotExist: true })
 }
 
 async function loadVirtualFile(failOnFailure: boolean) {
@@ -54,21 +61,11 @@ async function loadVirtualFile(failOnFailure: boolean) {
     const moduleExports = await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
     return { moduleExports, viteProvider: 'Vite with `ssrLoadModule()`' as const }
   } else {
-    await importBundledEntry()
-    let moduleExports: unknown
-    moduleExports = await loadTelefuncFilesWithImportBuild()
+    await configReady()
+    const moduleExports = await loadTelefuncFilesWithImportBuild()
     if (moduleExports === null) {
-      const tolerateDoesNotExist = !failOnFailure
-      const success = await importServerProductionEntry({ tolerateDoesNotExist })
-      moduleExports = await loadTelefuncFilesWithImportBuild()
-      if (success === false) {
-        assert(tolerateDoesNotExist)
-        assert(!moduleExports)
-        return null
-      }
-      assert(moduleExports)
-    } else {
-      assert(moduleExports)
+      if (failOnFailure) await importServerProductionEntry({ tolerateDoesNotExist: false })
+      return null
     }
     assertProd()
     return { moduleExports, viteProvider: 'Vite with `@brillout/vite-plugin-server-entry`' as const }

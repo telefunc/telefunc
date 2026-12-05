@@ -6,9 +6,10 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
-import { loadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import { configReady } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
@@ -134,12 +135,13 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
     // App code runs in every entry but the constructor and `telefuncBroadcastPublish`: each runs it as this object's.
     async fetch(request: Request) {
-      await loadServerProductionEntry()
       return broadcast.runInObject(this.instanceName, async () => {
         broadcast.attachRequest(request, this.instanceName)
         const target = readForwardedTarget(request)
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
+          // This object may run in another isolate than the Worker that forwarded the request.
+          await configReady()
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -177,10 +179,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      await loadServerProductionEntry()
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
-      if (url.pathname !== getTelefuncUrl()) return undefined
+      if (!(await isTelefuncUrl(url.pathname))) return undefined
       const config = getServerConfig()
 
       const binding = getBinding(env)
