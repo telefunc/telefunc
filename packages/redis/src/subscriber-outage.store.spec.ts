@@ -1,7 +1,7 @@
 // A server-side room view whose subscriber connection is down while something happens to its room, on each Redis and
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
-// - The room ended on purpose (closed, closed then created again, or lapsed): its head still says so, so the view
-//   closes and no lane is reported closed.
+// - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
+//   so, so the view closes and no lane is reported closed.
 // - Nothing happened: the view receives what is published after.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
@@ -30,6 +30,17 @@ const OUTAGES = [
   {
     name: 'the room closed and was created again: the view closes, and no lane is reported closed',
     during: async (_at: StandaloneRow, id: string) => {
+      await Room.close(id)
+      await Room.create(id)
+    },
+    closes: true,
+    reported: false,
+  },
+  {
+    name: 'the room closed, was created again, closed again and created a third time: the view closes, and no lane is reported closed',
+    during: async (_at: StandaloneRow, id: string) => {
+      await Room.close(id)
+      await Room.create(id)
       await Room.close(id)
       await Room.create(id)
     },

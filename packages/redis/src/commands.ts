@@ -82,6 +82,9 @@ const ROOM_FRAMING_MAX_BYTES = 6 * 1024
 /** How long Redis keeps a head that lapsed open, as long as a closed head's tombstone lasts: a start read past an outage
  *  still tells its incarnation lapsed from lost (`START_HEAD_LUA`). */
 const HEAD_KEPT_PAST_LAPSE_MS = 60_000
+/** How many incarnations a head remembers ended before its own, newest first: a start read past an outage in which the
+ *  room was closed and created again more times than that reports its lanes closed, as after Redis lost its data. */
+const HEAD_ENDED_MAX = 8
 
 // A write script checks each call it may make past its first write before that write, as Redis 7 and later can without
 // making it: one the user's ACL refuses is made there, so Redis answers with its own refusal and nothing is written.
@@ -413,10 +416,16 @@ local stored = { rev = nx.rev, state = nx.state, config = nx.config }
 if nx.inc ~= nil then stored.inc = nx.inc end
 if nx.lease ~= nil then stored.lease = { id = nx.lease.id, ['until'] = now + nx.lease.durationMs } end
 if nx.ttlMs ~= nil then stored.exp = now + nx.ttlMs end
--- The incarnation the stored head replaced, lapsed or closed, so a start read of it tells it ended from lost.
+-- The incarnations the stored head and those before it replaced, lapsed or closed, newest first, so a start read of one
+-- tells it ended from lost.
 if replaced then
-  if replaced.inc ~= nil and replaced.inc ~= stored.inc then stored.prevInc = replaced.inc
-  else stored.prevInc = replaced.prevInc end
+  local ended = {}
+  if replaced.inc ~= nil and replaced.inc ~= stored.inc then ended[1] = replaced.inc end
+  for _, inc in ipairs(replaced.ended or {}) do
+    if #ended == ${HEAD_ENDED_MAX} then break end
+    ended[#ended + 1] = inc
+  end
+  if #ended > 0 then stored.ended = ended end
 end
 local encoded = cjson.encode(stored)
 if stored.exp ~= nil then tf_allowed('PEXPIREAT', head_key, '0') end
@@ -573,12 +582,16 @@ end
 `
 
 // A start read's head check, which goes on only where the stored head names the incarnation ARGV[1] open. It replies
-// 'ended' where the head names it otherwise, or replaced it (closed, lapsed or recreated), and nil where it doesn't,
-// as after Redis lost its data.
+// 'ended' where the head names it otherwise or among those it replaced (closed, lapsed or recreated), and nil where it
+// doesn't, as after Redis lost its data.
 const START_HEAD_LUA = `local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
 local head = tf_live(stored, tf_now())
 if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
-  if stored and (stored.inc == ARGV[1] or stored.prevInc == ARGV[1]) then return 'ended' end
+  if not stored then return false end
+  if stored.inc == ARGV[1] then return 'ended' end
+  for _, inc in ipairs(stored.ended or {}) do
+    if inc == ARGV[1] then return 'ended' end
+  end
   return false
 end`
 
