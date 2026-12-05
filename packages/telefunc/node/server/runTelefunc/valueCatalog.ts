@@ -8,7 +8,7 @@ import { isCallable } from '../../../utils/isCallable.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import type { Catalog } from './catalog.js'
 
-type Telefunctions = Record<string, (...args: any[]) => unknown>
+type Telefunctions = Record<string, (...args: any[]) => Promise<unknown> | AsyncGenerator<unknown>>
 
 type TelefunctionsOption = {
   /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */

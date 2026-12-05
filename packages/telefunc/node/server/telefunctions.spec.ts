@@ -3,12 +3,13 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
+import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { config } from './serverConfig.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 
-const call = (body: unknown, telefunctions?: Record<string, (...args: any[]) => unknown>) =>
+const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
     url: '/_telefunc',
     method: 'POST',
@@ -125,7 +126,7 @@ describe('createClient()', () => {
   })
 
   // The page's fetch() reaches serve() directly.
-  const stubPage = (telefunctions: Record<string, (...args: any[]) => unknown>, requests: Request[] = []) => {
+  const stubPage = (telefunctions: Telefunctions, requests: Request[] = []) => {
     const fetch = async (url: URL, init: RequestInit) => {
       const request = new Request(url, init)
       requests.push(request)
