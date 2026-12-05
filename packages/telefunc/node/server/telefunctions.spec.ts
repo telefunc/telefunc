@@ -150,21 +150,26 @@ describe('serve({ req, res })', () => {
     return body
   }
 
-  it('leaves a request to another listener that answers it while the call starts', async () => {
+  it('leaves a request to another listener that answers it before or while the call starts', async () => {
     let calls = 0
     const telefunc = new Telefunc({ telefunctions: { ping: async () => ++calls } })
-    let handled: Promise<boolean> | undefined
-    const body = await answer('/_telefunc', [
-      (req, res) => {
-        handled = telefunc.serve({ req, res })
-      },
-      (_req, res) => {
-        res.statusCode = 503
-        res.end('Maintenance')
-      },
-    ])
-    expect(body).toBe('Maintenance')
-    expect(await handled).toBe(false)
+    const maintenance = (_req: IncomingMessage, res: ServerResponse) => {
+      res.statusCode = 503
+      res.end('Maintenance')
+    }
+    for (const answersFirst of [false, true]) {
+      let handled: Promise<boolean> | undefined
+      const app = (req: IncomingMessage, res: ServerResponse) => {
+        handled = (async () => {
+          const isHandled = await telefunc.serve({ req, res })
+          if (!isHandled) res.writeHead(404).end('the app')
+          return isHandled
+        })()
+      }
+      const body = await answer('/_telefunc', answersFirst ? [maintenance, app] : [app, maintenance])
+      expect(body).toBe('Maintenance')
+      expect(await handled).toBe(true)
+    }
     expect(calls).toBe(0)
   })
 

@@ -125,7 +125,7 @@ async function serveNode(
   res: ServerResponse,
   { context, telefunctions }: { context?: Telefunc.Context; telefunctions?: Telefunctions } = {},
 ): Promise<boolean> {
-  if (res.headersSent) return false
+  if (res.headersSent) return true
   const url = req.originalUrl || req.url
   if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER]) || !readRequestUrl(url)) return false
 
@@ -136,7 +136,7 @@ async function serveNode(
   // Another request listener may answer while the call runs.
   if (res.headersSent) {
     httpResponse.getReadableNodeStream().destroy()
-    return false
+    return true
   }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
