@@ -13,6 +13,9 @@ import { DeadlineTimer } from '../DeadlineTimer.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import type { ChannelMux, Fault } from './ChannelMux.js'
 
+/** A page-left close reason naming the page's final upload index: `uplink=<index>`. */
+const PAGE_LEFT_UPLOAD_REASON = /^uplink=(0|[1-9]\d{0,9})$/
+
 type UploadReadOutcome = 'ok' | 'no-wire' | 'truncated'
 
 interface UploadChainOwner {
@@ -337,6 +340,6 @@ function removeUploadChain(mux: ChannelMux, chain: UploadChain): void {
 }
 
 function parsePageLeftUploadIndex(reason: string | undefined): number | undefined {
-  const index = Number(reason?.match(/^uplink=(0|[1-9]\d{0,9})$/)?.[1])
+  const index = Number(reason?.match(PAGE_LEFT_UPLOAD_REASON)?.[1])
   return index <= 0xffffffff ? index : undefined
 }

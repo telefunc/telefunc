@@ -13,6 +13,9 @@ import type { ServerTransport, SessionHold } from './ChannelMux.js'
 import { upgradeRefusal } from './upgradeOrigin.js'
 import { guardCrosswsHook, getCrosswsNamespace } from '../../../workarounds/crosswsHooks.js'
 
+/** A character that ends a URL's authority or marks credentials in it: a `Host` holding one names more than a host. */
+const NOT_IN_HOST = /[/\\?#@]/
+
 type CloseDetails = (NonNullable<Parameters<Hooks['close']>[1]> & { wasClean?: boolean }) | undefined
 type CloudflareUplinkHooks = {
   wireHome(request: Request): string | undefined
@@ -77,14 +80,13 @@ function getTelefuncChannelOptions({
     // A throw in `open` comes before the mux has the peer, where nothing else would close it.
     open: guardCrosswsHook(
       (peer) => {
-        const request = peer.request
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
-        if (!namesWireVersion(request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
+        if (!namesWireVersion(peer.request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
         getChannelMux().onWireOpen(
           peer,
           transport,
-          cloudflareUplinks ? { home: cloudflareUplinks.wireHome(request) } : undefined,
+          cloudflareUplinks ? { home: cloudflareUplinks.wireHome(peer.request) } : undefined,
         )
       },
       terminate,
@@ -120,8 +122,8 @@ function getTelefuncChannelOptions({
  *  where it has one) and nothing else, as a WebSocket handshake's must (RFC 6455, 4.2.1). Null otherwise, which is
  *  answered 400 (4.2.2). Never throws. */
 function readableHost(request: Request): string | null {
+  if (readRequestUrl(request.url) === null) return null
   const host = request.headers.get('host')
-  const readable =
-    readRequestUrl(request.url) !== null && host !== null && !/[/\\?#@]/.test(host) && URL.canParse(`http://${host}`)
-  return readable ? host : null
+  if (host === null || NOT_IN_HOST.test(host)) return null
+  return URL.canParse(`http://${host}`) ? host : null
 }

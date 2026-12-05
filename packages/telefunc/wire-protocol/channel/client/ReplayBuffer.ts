@@ -59,7 +59,7 @@ class ReplayBuffer {
     this.pushedSeq = seq
     const replayKind = replayKindOf(readTag(frame))
     const queue = (this.queues[replayKind] ??= new ReplayQueue(this.budgets[replayKind]))
-    queue.push(seq, { kind, frame, handed })
+    queue.push({ kind, frame, handed, seq })
   }
 
   /** The peer has every frame through `lastSeq`, which a reconnect never asks for again: they go. */
@@ -73,13 +73,11 @@ class ReplayBuffer {
 
   /** The frames with afterSeq < seq <= throughSeq, by seq, or null if it dropped one of them. */
   getAfter(afterSeq: number, throughSeq: number): ReplayEntry[] | null {
-    let run: Run = { seqs: [], entries: [] }
-    for (const kind of REPLAY_KINDS) {
-      const queue = this.queues[kind]
-      if (queue) run = mergeBySeq(run, queue.getAfter(afterSeq, throughSeq))
-    }
+    // Each queue's run is in seq order already, so the sort only merges them.
+    const run = REPLAY_KINDS.flatMap((kind) => this.queues[kind]?.getAfter(afterSeq, throughSeq) ?? [])
+    run.sort((a, b) => a.seq - b.seq)
     // Every seq through the highest pushed was pushed, each to one queue, so one missing was dropped.
-    return run.entries.length >= Math.min(throughSeq, this.pushedSeq) - afterSeq ? run.entries : null
+    return run.length >= Math.min(throughSeq, this.pushedSeq) - afterSeq ? run : null
   }
 
   get length(): number {
@@ -101,34 +99,9 @@ type Stall = { since: number }
 
 const REPLAY_KINDS: readonly ReplayKind[] = ['text', 'binary', 'closing']
 
-/** A stored frame, with the kind it was sent with and when its connection handed it among all its channels' frames. */
-type ReplayEntry = { kind: OutboundFrameKind; frame: Uint8Array<ArrayBuffer>; handed: number }
-
-type Run = { seqs: number[]; entries: ReplayEntry[] }
-
-/** Merges two sorted runs by their stored seq values. */
-function mergeBySeq(a: Run, b: Run): Run {
-  if (a.entries.length === 0) return b
-  if (b.entries.length === 0) return a
-  const length = a.entries.length + b.entries.length
-  const seqs: number[] = new Array(length)
-  const entries: ReplayEntry[] = new Array(length)
-  let ai = 0
-  let bi = 0
-  for (let ri = 0; ri < length; ri++) {
-    const aSeq = a.seqs[ai]
-    const bSeq = b.seqs[bi]
-    const fromA = bSeq === undefined || (aSeq !== undefined && aSeq <= bSeq)
-    const run = fromA ? a : b
-    const at = fromA ? ai++ : bi++
-    const entry = run.entries[at]
-    const seq = run.seqs[at]
-    assert(entry !== undefined && seq !== undefined)
-    seqs[ri] = seq
-    entries[ri] = entry
-  }
-  return { seqs, entries }
-}
+/** A stored frame, with its seq, the kind it was sent with and when its connection handed it among all its channels'
+ *  frames. */
+type ReplayEntry = { kind: OutboundFrameKind; frame: Uint8Array<ArrayBuffer>; handed: number; seq: number }
 
 /** One kind's frames, oldest first, within a byte budget; `ReplayBuffer` keeps one per replay kind, made at its first
  *  frame. */
@@ -145,11 +118,12 @@ class ReplayQueue {
     return this.frames.length
   }
 
-  /** Stores an encoded frame and evicts the oldest while over the budget; none larger than the budget. */
-  push(seq: number, entry: ReplayEntry): void {
+  /** Stores an encoded frame, none larger than the budget as no frame passes the server's limit, and evicts the oldest
+   *  while over the budget. */
+  push(entry: ReplayEntry): void {
     const bytes = entry.frame.byteLength
-    if (bytes > this.maxBytes) return
-    this.frames.push(seq, entry)
+    assert(bytes <= this.maxBytes)
+    this.frames.push(entry.seq, entry)
     this.totalBytes += bytes
     let evicted = 0
     while (this.totalBytes > this.maxBytes) this.totalBytes -= this.frames.at(evicted++).frame.byteLength
@@ -163,11 +137,10 @@ class ReplayQueue {
   }
 
   /** The stored frames with afterSeq < seq <= throughSeq. */
-  getAfter(afterSeq: number, throughSeq: number): Run {
-    const run: Run = { seqs: [], entries: [] }
+  getAfter(afterSeq: number, throughSeq: number): ReplayEntry[] {
+    const run: ReplayEntry[] = []
     for (let i = this.frames.indexAfter(afterSeq); i < this.frames.length && this.frames.seqAt(i) <= throughSeq; i++) {
-      run.seqs.push(this.frames.seqAt(i))
-      run.entries.push(this.frames.at(i))
+      run.push(this.frames.at(i))
     }
     return run
   }

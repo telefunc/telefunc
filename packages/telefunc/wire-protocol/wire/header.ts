@@ -8,7 +8,8 @@ export { HEADER, SEQ_OFFSET, SEQ_SPAN, writeHeader, writeU16, writeU32, writeU64
 // `tag` discriminates the frame variant (data, wire ctrl, per-channel ctrl).
 // `index` is the channel ix for per-channel frames; 0 for wire-level frames.
 // `seq` is the replay sequence number of a sequenced frame: a data frame, or a CLOSE, CLOSE_ACK, CLOSE_DONE, ABORT or ERROR. Other
-// ctrl frames carry 0, aside from LENGTH, STREAM_REQUEST_OPEN_ACK, and a WebSocket's PING, PONG and ANNOUNCE. Seqs count on
+// ctrl frames carry 0, but a LENGTH, a PIECE, a RECEIPT, a RECEIPT_REQ and a STREAM_REQUEST_OPEN_ACK, which say a
+// count there. Seqs count on
 // past 32 bits, and a u32 seq on the wire is their low 32 bits, which `decode` returns as they are: the frame's owner
 // reads the whole seq from where it stands on the channel (`seqNear`, `seqThrough`).
 //
@@ -17,7 +18,7 @@ export { HEADER, SEQ_OFFSET, SEQ_SPAN, writeHeader, writeU16, writeU32, writeU64
 // Each side tracks the highest seq received and replays after reconnect via reconcile.
 
 const HEADER = 7
-/** Where a header's u32 starts: a frame's seq, or the count a PING, PONG or ANNOUNCE carries in its place. */
+/** Where a header's u32 starts: a frame's seq, or the count a wire's own frame carries in its place. */
 const SEQ_OFFSET = 3
 /** How many seqs a u32 tells apart. */
 const SEQ_SPAN = 2 ** 32

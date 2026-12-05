@@ -1,6 +1,6 @@
 // Channel types checked by `pnpm run test:types` and never run.
 
-export { serverSendTypes, pageSendTypes, channelIdTypes }
+export { serverSendTypes, pageSendTypes, channelIdTypes, functionTypes }
 
 import { expectTypeOf } from 'vitest'
 import { Channel, type ClientChannel } from 'telefunc'
@@ -36,4 +36,16 @@ function channelIdTypes(id: string, ack: boolean) {
   expectTypeOf(new Channel({ id, ack })).toEqualTypeOf<Channel>()
   // @ts-expect-error An id is a string.
   new Channel({ id: 123 })
+}
+
+/** Typed by functions: a send gives what the page's listener answers, and a listener gets what the page sends. */
+function functionTypes() {
+  const channel = new Channel<(msg: string) => undefined, (msg: number) => Promise<void>>({ ack: true })
+  expectTypeOf(channel.send(1)).toEqualTypeOf<Promise<void>>()
+  channel.listen((msg) => {
+    expectTypeOf(msg).toEqualTypeOf<string>()
+    return undefined
+  })
+  const oneWay = new Channel<never, (msg: string) => void>()
+  expectTypeOf(oneWay.send('hello', { ack: true })).toEqualTypeOf<Promise<void>>()
 }

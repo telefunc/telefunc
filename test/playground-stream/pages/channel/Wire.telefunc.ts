@@ -7,6 +7,7 @@ export {
   onWireHeld,
   onWireRelease,
   onWireUpload,
+  onWirePosts,
   onWireConnection,
   onWireChat,
   onWirePresence,
@@ -16,7 +17,7 @@ import { Channel, Abort } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { cutWireSockets } from '../../wire-sockets'
 import { forgetServerAction, onServerAction } from '../../server-actions'
-import { Tally, textMessage, binaryMessage } from './wire-messages'
+import { Tally, textMessage, binaryMessage, sendNumbered, tallyNumbered, type NumberedRun } from './wire-messages'
 import { watchChannelMemory } from '../../channel-memory'
 
 /**
@@ -190,6 +191,14 @@ async function onWireUpload() {
     cleanupState[`wireUpload_${ch.id}`] = JSON.stringify(tally.state)
   })
   return { channel: ch.client, channelId: ch.id }
+}
+
+/** A channel that carries `run`: the server sends it as the channel opens, or answers it with what arrived. */
+async function onWirePosts(run: NumberedRun) {
+  const ch = new Channel<never, (arrived: string) => void>()
+  if (run.from === 'server') ch.onOpen(() => void sendNumbered(ch, run))
+  else tallyNumbered(ch, run.count, (arrived) => void ch.send(JSON.stringify(arrived)))
+  return { channel: ch.client }
 }
 
 /** cleanupState: wireConnection_<id> = what the server end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close',

@@ -1,9 +1,12 @@
 export { testRxjs }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, resetCleanupState, getCleanupState, sleep } from '../../e2e-utils'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { navigate, getResult } from '../../e2e-utils'
+import { resetServerState, serverState } from '../../control'
+import type { LaneView } from '../../lane'
 
-function testRxjs(inDocker = false) {
+function testRxjs(lane: LaneView) {
+  const { inDocker } = lane
   // ── Observable: server → client ──────────────────────────────────────
 
   test('rxjs: observable — server emits 5 ticks then completes', async () => {
@@ -72,7 +75,7 @@ function testRxjs(inDocker = false) {
 
   test('rxjs: subject — close() from client triggers server cleanup', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-subject-close')
 
@@ -83,7 +86,7 @@ function testRxjs(inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.subjectCleanedUp).toBe('true')
     })
   })
@@ -137,7 +140,7 @@ function testRxjs(inDocker = false) {
 
   test('rxjs: observable client→server — server receives all values', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-obs-from-client')
 
@@ -147,7 +150,7 @@ function testRxjs(inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.clientObsCompleted).toBe('true')
     })
   })
@@ -197,13 +200,13 @@ function testRxjs(inDocker = false) {
 
   test('rxjs: subject arg — server without error handler survives client-errored Subject', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-subject-arg-no-handler')
 
     // Server received the value before the client errored the Subject
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.subjectArgReceived).toBe('hello')
     })
 
@@ -214,7 +217,7 @@ function testRxjs(inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.subjectArgClosed).toBe('true')
     })
   })
@@ -258,19 +261,19 @@ function testRxjs(inDocker = false) {
     })
   })
 
-  // `.testRun.ts` tolerates no `[telefunc:rxjs]` line about a page that left: one fails the run.
+  // `lane.ts` tolerates no `[telefunc:rxjs]` line about a page that left: one fails the run.
   test('rxjs: subject arg — a Subject whose page leaves is errored on the server without a line in its log', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-subject-page-leaves')
     await autoRetry(async () => {
-      expect((await getCleanupState()).pageLeavesReceived).toBe('hello')
+      expect((await serverState()).pageLeavesReceived).toBe('hello')
     })
 
     await page.reload()
     await autoRetry(async () => {
-      expect((await getCleanupState()).pageLeavesErrored).toBe('ChannelPageLeftError')
+      expect((await serverState()).pageLeavesErrored).toBe('ChannelPageLeftError')
     })
     // rxjs reports an unhandled error on a timer: the log gets it within this test, if at all.
     await sleep(500)
@@ -278,7 +281,7 @@ function testRxjs(inDocker = false) {
 
   test('rxjs: subject — server subscribes without error handler, no crash on error', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-subject-no-handler')
 
@@ -290,7 +293,7 @@ function testRxjs(inDocker = false) {
 
     // Server should have received the client-sent value (via live subscription)
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.noHandlerReceived).toBe('hello-from-client')
     })
 
@@ -306,7 +309,7 @@ function testRxjs(inDocker = false) {
 
     // After navigation, onClose should have fired on the old channel
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.noHandlerClosed).toBe('true')
     })
   })

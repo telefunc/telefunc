@@ -1,4 +1,4 @@
-// TODO: remove once Deno ships https://github.com/denoland/deno/pull/35733 and Telefunc drops legacy abort mode (signal unhook).
+// TODO: remove once Deno ships https://github.com/denoland/deno/pull/35733 (request.signal aborts after a successful response).
 // TODO: remove once Deno ships a fix for https://github.com/denoland/deno/issues/36966 (held body).
 export { holdUploadResponse }
 
@@ -6,6 +6,7 @@ import type { createHttpResponse, HttpResponse, runTelefunc } from '../node/serv
 import { assert } from '../utils/assert.js'
 import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 
 type RequestInput = Parameters<typeof runTelefunc>[0]
 type Bytes = Uint8Array<ArrayBuffer>
@@ -15,13 +16,11 @@ async function holdUploadResponse(
   run: typeof runTelefunc,
   buildResponse: typeof createHttpResponse,
 ): Promise<HttpResponse> {
-  const { request, clientGone } = input
+  const { request } = input
   if (
     hasProp(globalThis, 'Deno', 'object') &&
     !input.readable &&
-    clientGone === request.signal &&
-    request.headers.get('x-telefunc-request') === 'bin' &&
-    (request.method === 'POST' || request.method === 'post')
+    request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.BINARY
   ) {
     const source = request.body
     if (source && !source.locked) return runWithUploadHold(input, source, run, buildResponse)
@@ -60,7 +59,10 @@ async function runWithUploadHold(
     const request = new Request(input.request, init)
     const response = await run({ ...input, request, clientGone: gone.signal })
     // A refused upload can be left unread or released after its metadata length.
-    if (!request.body?.locked) upload.release()
+    const { body: requestBody } = request
+    // Made with a stream body, which its getter returns from then on, read or not.
+    assert(requestBody !== null)
+    if (!requestBody.locked) upload.release()
     if (response.body instanceof ReadableStream) {
       // Closing the response before the upload ends can stall further reads on Deno.
       const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
@@ -78,7 +80,10 @@ async function runWithUploadHold(
 
 function watchUntilTextBodyAccess(response: HttpResponse, unwatch: () => void): HttpResponse {
   // Deno can report a successful text response as an abort once the adapter sends it.
-  const readBody = Object.getOwnPropertyDescriptor(response, 'body')?.get
+  // `createHttpResponse` defines its `body` as a getter.
+  const descriptor = Object.getOwnPropertyDescriptor(response, 'body')
+  assert(descriptor)
+  const readBody = descriptor.get
   assert(readBody)
   Object.defineProperty(response, 'body', {
     get() {

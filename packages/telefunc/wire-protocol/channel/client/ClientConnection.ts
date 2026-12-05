@@ -10,10 +10,11 @@ export type {
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
-import type { AckResultStatus, BdpPingAck, ChannelFrame, SequencedEncoder } from '../../wire/frame.js'
+import type { AckResultStatus, ChannelFrame, GrantRow, SequencedEncoder } from '../../wire/frame.js'
 import type { CallWant, ReconciledPayload, Want } from '../../wire/payloads.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { AbortReasonLimit } from '../channel.js'
@@ -21,10 +22,9 @@ import { WIRE_ERROR_CODE } from '../../wire/tags.js'
 import { HEADER } from '../../wire/header.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { FrameAt, SendQueue } from './SendQueue.js'
-import { OWN_STREAM } from '../ownStream.js'
 import type { ChannelAttach } from './ChannelAttach.js'
-import type { Uplink } from '../../flowControl/client/Uplink.js'
-import type { Downlink } from '../../flowControl/client/Downlink.js'
+import type { WireLink } from './WireLink.js'
+import type { LossyPath } from '../LossyStream.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
 type OutboundFrameKind = 'reconcile' | 'control' | Urgency | 'ack' | 'data' | 'heartbeat'
@@ -35,21 +35,24 @@ type OutboundFrame = {
   kind: OutboundFrameKind
   frame: Uint8Array<ArrayBuffer>
   released?: boolean
-  receivedAt?: number
 }
 
 interface MuxChannel {
   readonly id: string
   readonly isClosed: boolean
-  /** The largest frame the server accepts from this channel on a WebSocket. */
+  /** The largest frame the server accepts from this channel, on any wire. */
   readonly _maxFrameBytes: number
-  /** The channel is open on `uplink`'s wire; called again with the same `uplink`, that wire lost nothing. */
-  _onTransportOpen(batched: boolean, uplink: Uplink, downlink: Downlink): void
+  /** The channel is open on the transport's wire. */
+  _onTransportOpen(): void
   /** Entry point for every per-channel wire frame (data + per-channel ctrl). The
    *  channel splits ctrl vs data internally. Wire-level frames (PING/PONG/
    *  FIN/RECONCILED), channel-termination ctrls (ABORT/ERROR) and ATTACH_RESULT stay with the
    *  connection — they involve connection-side cleanup. */
   _dispatchFrame(frame: ReceivedFrame<ChannelFrame>): void
+  /** The server granted this channel's sends up to its limits, and has its frames through `lastSeq`. */
+  _onGrant(row: GrantRow): void
+  /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
+  _onDemand(axes: number, round: number): void
   _onEnded(err?: Error): void
   /** The channel's wire went away, and the connection reconnects. */
   _onTransportDisconnect(): void
@@ -60,53 +63,38 @@ interface MuxChannel {
 }
 
 interface MuxConnection {
-  /** A frame of `stream` that must arrive: it ends the place of that stream's lossy frame that still waits, or of every
-   *  stream's with `EVERY_STREAM`. */
   sendSequenced<T>(
     channel: MuxChannel,
     kind: 'data' | 'ack',
     encodeFrame: SequencedEncoder<T>,
     data: T,
     onQueued?: (seq: number) => void,
-    stream?: string,
-  ): number
-  /** A lossy frame of `stream`, whose place a newer one may take while it waits to go (`replaceWaiting`). */
-  sendReplaceable<T>(
-    channel: MuxChannel,
-    stream: string,
-    kind: 'data' | 'ack',
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-    onQueued?: (seq: number) => void,
-  ): number
-  /** Puts `data` in the place of `stream`'s lossy frame that still waits to go on a link that is behind. Returns that
-   *  frame's seq and the bytes this adds; null where none waits or the link keeps up. */
-  replaceWaiting<T>(
-    channel: MuxChannel,
-    stream: string,
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-  ): { seq: number; added: number } | null
-  /** Throws where `data`, encoded by `encodeFrame`, is larger than the server accepts, as its send would. */
-  assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void
+  ): { seq: number; byteLength: number } | null
+  /** Puts a newer frame in the place of the channel's frame `seq` while that still waits to go and is the channel's last,
+   *  and returns the bytes it adds over that one: null once it went, or once the channel sent a frame after it. */
+  replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
+  /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would. */
+  assertFits(channel: MuxChannel, bytes: number): void
+  /** The path `channel`'s lossy sends take, null while they can't go on a wire now (`LossyStream`). */
+  lossyPath(channel: MuxChannel): LossyPath | null
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
-  /** The ABORT takes the place of the channel's own lossy send where that still waits and is the channel's last, so it
-   *  never goes. */
-  sendAbort(channel: MuxChannel, abortValue: string): void
+  /** `inPlaceOf`: a lossy send's seq, which the ABORT takes the place of where that still waits and is the channel's
+   *  last, so it never goes. */
+  sendAbort(channel: MuxChannel, abortValue: string, inPlaceOf?: number): void
   /** The most of an abort reason the server accepts from `channel`: it ends any wire a larger frame arrives on. */
   abortReasonLimit(channel: MuxChannel): AbortReasonLimit
   sendCloseRequest(channel: MuxChannel, timeoutMs: number): void
   sendCloseAck(channel: MuxChannel): void
   sendCloseDone(channel: MuxChannel): void
   sendCloseTimedOut(channel: MuxChannel): void
-  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency, receivedAt?: number): void
-  sendMessageLimit(channel: MuxChannel, limit: number, urgency: Urgency): void
-  sendBdpPing(channel: MuxChannel, probe: number): void
-  sendBdpPingAck(channel: MuxChannel, ack: BdpPingAck): void
+  /** `channel` owes the server its limits, which `limits` reads as the wire's next RECEIPT goes. */
+  grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void
+  /** `channel`'s credit ran out on `axes`. */
+  demand(channel: MuxChannel, axes: number): void
+  /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
+  rideMs(): number
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
-  /** Bytes the wire delivered in the `ms` before its latest delivery: the frame being handled, on arrival. */
-  deliveredBefore(ms: number): number
   sendWant(channel: MuxChannel, want: Want): void
   /** `channel` declares its want as this task ends, or before the page sends a channel's frame or calls the server. */
   wantDue(channel: DueWant): void
@@ -136,12 +124,11 @@ type ClientChannelTransport = {
   /** True if the request that opens the wire carries the RECONCILE and the frames buffered behind it. If false, the
    *  RECONCILE goes once the wire is open, and the buffered frames after its RECONCILED. */
   readonly carriesReconcileInOpen: boolean
-  /** True iff client→server frames are per-POST batched instead of pushed onto
-   *  one streaming body — signals the channel to use a larger initial window. */
-  readonly batched: boolean
-  /** The uplink and downlink of the wire this transport carries, or of the one it opens next. */
-  readonly uplink: Uplink
-  readonly downlink: Downlink
+  /** In ms, how long a frame that rides waits for the next request up: the heartbeat's hold where frames go in batch
+   *  POSTs, 0 where each goes as it is written. */
+  readonly rideMs: number
+  /** The link of the wire this transport carries, or of the one it opens next. */
+  readonly link: WireLink
   start(): void
   /** Lets the attempt under way go, opened or not, through its own socket or request: it delivers nothing, and reports
    *  nothing more. */
@@ -152,11 +139,14 @@ type ClientChannelTransport = {
    *  hold. */
   sendPing(frame: Uint8Array<ArrayBuffer>, now?: boolean): void
   sendFrame(frame: OutboundFrame): void
-  /** How many bytes of data frames it accepts now, `Infinity` if nothing bounds them. Other frames go at once. */
-  headroom(): number
-  /** How long a frame may wait to go before the page counts as behind: past the wire's own wait, its least round trip,
-   *  so `Infinity` before that is measured. */
-  readonly behindAfter: number
+  /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
+   *  Other frames go at once. */
+  takes(ix: number, ahead?: number): boolean
+  /** Whether channel `ix`'s next lossy value, a frame of `bytes`, goes now: nothing of the channel waits in it, and its
+   *  path takes it (`PathEstimate.takesLossy`); in batch POSTs, where a POST has room. */
+  takesLossy(ix: number, bytes: number): boolean
+  /** A lossy value waits for its path's room: a mark goes now unless one is in flight, as only a receipt frees room. */
+  waitsForRoom(): void
   /** Bytes of the frames it was handed that haven't gone out to the network. */
   bufferedAmount(): number
   abandonActiveTransport(): void
@@ -258,6 +248,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   /** Called once the channel sends nothing more. */
   unregister(channel: MuxChannel): void {
     this.wantSettled(channel)
+    // Its index may be another channel's next: a grant it still owed must not go as that one's.
+    const record = this.lifecycle.channels.of(channel)
+    if (record !== undefined && this.transport.hasWire()) this.transport.link.ingress.forget(record.ix)
     this.lifecycle.unregister(channel)
   }
 
@@ -266,46 +259,29 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   /** Encodes `data` with `encodeFrame` at the next seq and only then takes the seq, so a refused frame uses none.
-   *  `onQueued` runs before the wire has the frame. Returns its bytes, or 0 once the channel sends nothing more. */
+   *  `onQueued` runs before the wire has the frame. Returns its seq and bytes, or null once the channel sends nothing
+   *  more. */
   sendSequenced<T>(
     channel: MuxChannel,
     kind: 'data' | 'ack',
     encodeFrame: SequencedEncoder<T>,
     data: T,
     onQueued?: (seq: number) => void,
-    stream: string = OWN_STREAM,
-  ): number {
+  ): { seq: number; byteLength: number } | null {
     declareWantsDue(this.telefuncUrl)
-    const frameAt: FrameAt = ({ ix }, seq) => encodeFrame(ix, data, seq)
-    return this.sendQueue.sendSequenced(channel, kind, frameAt, onQueued, { stream })?.byteLength ?? 0
+    return this.sendQueue.sendSequenced(channel, kind, ({ ix }, seq) => encodeFrame(ix, data, seq), onQueued)
   }
 
-  sendReplaceable<T>(
-    channel: MuxChannel,
-    stream: string,
-    kind: 'data' | 'ack',
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-    onQueued?: (seq: number) => void,
-  ): number {
-    declareWantsDue(this.telefuncUrl)
-    const frameAt: FrameAt = ({ ix }, seq) => encodeFrame(ix, data, seq)
-    return (
-      this.sendQueue.sendSequenced(channel, kind, frameAt, onQueued, { stream, replaceable: true })?.byteLength ?? 0
-    )
+  replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null {
+    return this.sendQueue.replaceWaiting(channel, seq, ({ ix }, at) => encodeFrame(ix, data, at))
   }
 
-  replaceWaiting<T>(
-    channel: MuxChannel,
-    stream: string,
-    encodeFrame: SequencedEncoder<T>,
-    data: T,
-  ): { seq: number; added: number } | null {
-    return this.sendQueue.replaceWaiting(channel, stream, ({ ix }, at) => encodeFrame(ix, data, at))
+  assertFits(channel: MuxChannel, bytes: number): void {
+    this.sendQueue.assertFits(channel, bytes)
   }
 
-  assertFits<T>(channel: MuxChannel, encodeFrame: SequencedEncoder<T>, data: T): void {
-    this.sendQueue.assertFits(channel, ({ ix }, seq) => encodeFrame(ix, data, seq))
+  lossyPath(channel: MuxChannel): LossyPath | null {
+    return this.sendQueue.lossyPath(channel)
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
@@ -330,9 +306,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   /** Sequenced like data, as CLOSE and CLOSE_ACK are, so a closing frame lost with a dead wire is replayed. */
-  sendAbort(channel: MuxChannel, abortValue: string): void {
+  sendAbort(channel: MuxChannel, abortValue: string, inPlaceOf?: number): void {
     const abortAt: FrameAt = ({ ix }, seq) => encode.abort(ix, abortValue, seq)
-    if (this.sendQueue.replaceHeld(channel, OWN_STREAM, abortAt)) return
+    if (inPlaceOf !== undefined && this.sendQueue.replaceHeld(channel, inPlaceOf, abortAt)) return
     this.sendQueue.sendSequenced(channel, 'control', abortAt)
   }
 
@@ -354,34 +330,30 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     )
   }
 
-  sendByteLimit(channel: MuxChannel, limit: number, urgency: Urgency, receivedAt?: number): void {
-    this.sendQueue.sendUnsequenced(channel, urgency, ({ ix, lastSeq }) => encode.window(ix, limit, lastSeq), receivedAt)
+  /** A wire's RECEIPTs carry its channels' grants; with none, the next wire's attach grants anew. */
+  grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
+    const record = this.lifecycle.channels.of(channel)
+    assert(record !== undefined)
+    if (!this.transport.hasWire()) return
+    const row = () => ({ ix: record.ix, lastSeq: record.lastSeq >>> 0, ...limits() })
+    this.transport.link.ingress.grant(record.ix, row, urgency)
   }
 
-  sendMessageLimit(channel: MuxChannel, limit: number, urgency: Urgency): void {
-    this.sendQueue.sendUnsequenced(channel, urgency, ({ ix }) => encode.msgWindow(ix, limit))
+  demand(channel: MuxChannel, axes: number): void {
+    const record = this.lifecycle.channels.of(channel)
+    if (record !== undefined && this.transport.hasWire()) this.transport.link.demands.add(record.ix, axes)
   }
 
-  sendBdpPing(channel: MuxChannel, probe: number): void {
-    this.sendQueue.sendUnsequenced(channel, 'flow-control', ({ ix }) => encode.bdpPing(ix, probe))
-  }
-
-  sendBdpPingAck(channel: MuxChannel, { probe, backlog, pathRtt }: BdpPingAck): void {
-    // On batch POSTs the page's measured round trip leaves out the wait for its POST, so it reports no path RTT.
-    const reported = this.transport.batched ? Infinity : pathRtt
-    this.sendQueue.sendUnsequenced(channel, 'flow-control', ({ ix }) => encode.bdpPingAck(ix, probe, backlog, reported))
+  rideMs(): number {
+    return this.transport.rideMs
   }
 
   bufferedAmount(): number {
     return this.transport.bufferedAmount() + this.sendQueue.waitingBytes
   }
 
-  deliveredBefore(ms: number): number {
-    return this.transport.heartbeat?.deliveredBefore(ms) ?? 0
-  }
-
   sendWant(channel: MuxChannel, want: Want): void {
-    if (!this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))) return
+    this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))
     let wanting = globalObject.wanting.get(this.telefuncUrl)
     if (wanting === undefined) globalObject.wanting.set(this.telefuncUrl, (wanting = new Set()))
     wanting.add(channel)

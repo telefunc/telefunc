@@ -17,7 +17,7 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { CHANNEL_HOLD_MAX_BYTES } from '../../constants.js'
 import { ChannelOverflowError } from '../../channel/channelErrors.js'
-import { HELD_SEND_OVERHEAD_BYTES } from '../../constants.js'
+import { channelMemory } from '../../channel/server/channelMemory.js'
 import { addSubscriber, deliverTo, removeSubscriber, type Subscribers } from './memorySubscribers.js'
 
 /** How deep in-memory publishes in answer to answers may go. */
@@ -80,7 +80,7 @@ class MemoryBackend implements BroadcastDriver {
   private queue(targets: readonly BackendReceiver[], payload: BackendPayload, key: string): Promise<PublishResult> {
     if (this.depth === MAX_ANSWER_DEPTH) return Promise.reject(endlessAnswersError())
     const isText = typeof payload === 'string'
-    const size = (isText ? utf8ByteLength(payload) : payload.byteLength) + HELD_SEND_OVERHEAD_BYTES
+    const size = channelMemory.heldFrameBytes(isText ? utf8ByteLength(payload) : payload.byteLength)
     // One message alone goes through whatever its size.
     if (this.queuedBytes > 0 && this.queuedBytes + size > CHANNEL_HOLD_MAX_BYTES) {
       return Promise.reject(

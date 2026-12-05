@@ -62,4 +62,4 @@ import { config } from 'telefunc'
 config.telefuncUrl = '/api/_telefunc'
 ```
 
-For channels over WebSocket, also list the frontend's origin in the server's `config.channel.allowedOrigins`: see <Link href="/transport#websocket">which pages open a WebSocket</Link>.
+For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server — see <Link href="/transport#websocket" />.

@@ -281,7 +281,6 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private onBinaryFrame(framed: Uint8Array, rawInfo: ChannelPublishInfo): void {
     const frame = decodeBinaryFrame(framed)
     assert(frame)
-    if (frame.lossy) this.end._confirmSoon()
     this.state.applyBinary(frame, { key: this.id, seq: rawInfo.seq, timestamp: rawInfo.timestamp })
   }
 

@@ -14,13 +14,11 @@ import {
   dropRedisConnections,
   getRedisChannels,
   getRedisKeys,
-  killInstance,
   moveRedisSlot,
-  restartRedis,
   rewindRedis,
   snapshotRedis,
-  startInstance,
-} from '../../e2e-utils'
+} from '../../backendControl'
+import { killInstance, restartRedis, startInstance } from '../../docker'
 
 type Instance = 'a' | 'b' | 'c' | 'd'
 type RoomView = {

@@ -5,7 +5,7 @@ import {
   DriverAttempt,
   createDeferred,
   getOrCreate,
-  HELD_SEND_OVERHEAD_BYTES,
+  heldFrameBytes,
   MemoryAccount,
   unrefTimer,
   type Deferred,
@@ -45,9 +45,9 @@ type RedisAttemptOptions = {
    *  carry it. */
   laneChannel: ((laneKey: string) => string) | null
   /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another, and the
-   *  history that says so; null once a Room source's incarnation is not the open head. `on`: a former master
-   *  (`followMoves`) to read them from. */
-  readStarts: (on?: RedisClient) => Promise<Starts | null>
+   *  history that says so. For a Room source: `'ended'` once its room's stored head no longer names its incarnation
+   *  open, null once no head is stored. `on`: a former master (`followMoves`) to read them from. */
+  readStarts: (on?: RedisClient) => Promise<Starts | 'ended' | null>
   receiver: BackendReceiver
   /** Pub/sub keeps no log, so what a drop or the reorder wait passed by is gone. `null`: how many isn't known. */
   reportMissed: (count: number | null) => void
@@ -496,7 +496,7 @@ class RedisSubscriptions {
   /** Its channels are subscribed on a live connection: ready from where each lane stands now, unless its incarnation is
    *  no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
-    let starts: Starts | null
+    let starts: Starts | 'ended' | null
     try {
       starts = await attempt.readStarts()
       // A resume delivers what the starts count that reached this connection. A frame published just before the read can
@@ -514,9 +514,9 @@ class RedisSubscriptions {
     if (!this.isCurrent(id)) return
     this.readRetryDelay = RECONNECT_DELAY_MIN_MS
     this.readFailureReported = false
-    if (starts !== null) return attempt.markReady(starts)
-    // Closed on purpose since the caller read it open; gone after a loss, it may have gone with Redis's data.
-    if (attempt.establishing) return attempt.end()
+    if (starts !== null && starts !== 'ended') return attempt.markReady(starts)
+    // Closed on purpose, as its head says or before it was ready; with no head after a loss, Redis may have lost it.
+    if (starts === 'ended' || attempt.establishing) return attempt.end()
     attempt.fail(new Error(`subscribeLane: the incarnation of '${attempt.channel}' is not open`))
   }
 
@@ -771,7 +771,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   private holdEarly(frame: LaneFrame): void {
     if (this.earlyOverflow) return this.dropped(frame)
     const memory = (this.earlyMemory ??= new MemoryAccount())
-    const bytes = frame.payload.byteLength + frame.lane.length * 2 + HELD_SEND_OVERHEAD_BYTES
+    const bytes = heldFrameBytes(frame.payload.byteLength + frame.lane.length * 2)
     if (!memory.tryHold(bytes)) {
       this.earlyOverflow = true
       for (const queued of this.takeEarly()) this.dropped(queued)
@@ -891,7 +891,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
  *  lacks; and where, not yet resynced, each lane got all its record holds there. */
 async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
   const here = await attempt.readStarts()
-  if (here === null) return null
+  if (here === null || here === 'ended') return null
   if (historyOf(here.authority) === history) return here
   if (old === null) return null
   if (old.master) {
@@ -904,6 +904,6 @@ async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, hist
   const replica = await old.replicaReader()
   if (replica === null) return null
   const there = await attempt.readStarts(replica)
-  if (there === null || historyOf(there.authority) !== history) return null
+  if (there === null || there === 'ended' || historyOf(there.authority) !== history) return null
   return attempt.holds(there.starts, here.starts) ? here : null
 }

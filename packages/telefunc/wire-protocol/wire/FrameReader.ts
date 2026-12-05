@@ -54,18 +54,23 @@ class StreamTruncatedError extends Error {
 
 markErrorClass(StreamTruncatedError, 'StreamTruncatedError')
 
+/** `draining`: reads stopped (`stopped` says why) while the rest of the body is read and discarded, so the host can
+ *  reuse the connection. `released`: the source is let go. */
+type ReadState =
+  | { tag: 'reading' }
+  | { tag: 'draining'; stopped: StreamTruncatedError }
+  | { tag: 'released'; stopped: StreamTruncatedError }
+
 /** Reads length-prefixed frames from a Web or Node request body. */
 class FrameReader {
   private readonly source: ChunkSource
   private buffer: Uint8Array<ArrayBuffer> = EMPTY
   /** The parts a read has collected, which can be released while the source is still reading. */
   private collected: Uint8Array<ArrayBuffer>[] = []
-  private stopError: StreamTruncatedError | null = null
-  // Consumers can stop before the source closes so the body can still be drained.
-  private sourceClosed = false
+  private state: ReadState = { tag: 'reading' }
   /** The source's read under way. */
   private reading: Promise<IteratorResult<Uint8Array<ArrayBuffer>>> | null = null
-  private draining: Promise<void> | null = null
+  private drained: Promise<void> | null = null
   /** Called for each chunk the source yields. */
   onBytes?: () => void
   /** Called once the source ends, read to its end. */
@@ -79,30 +84,28 @@ class FrameReader {
         letGo: () => releaseOrCancel(reader),
       }
     } else {
-      // Read as a Node `Readable` is, which bypasses Node's webstreams `dequeueValue` overhead: that is why we accept
-      // `Readable` at all — `serve/node.ts` passes its `IncomingMessage` through to skip the `Readable.toWeb` round-trip.
+      // Read directly: Node's web streams cost more per chunk than its `Readable` (`serve/node.ts`'s request body).
       this.source = new ReadableChunks(source)
     }
   }
 
   get stopReason(): 'open' | 'eof' | 'error' | 'released' {
-    switch (this.stopError?.by) {
+    const { state } = this
+    if (state.tag === 'reading') return 'open'
+    switch (state.stopped.by) {
       case 'body':
         return 'eof'
       case 'client':
         return 'error'
       case 'server':
         return 'released'
-      default:
-        return 'open'
     }
   }
 
   /** Ends pending and future reads, releasing the Web reader or handing the Node body back without reading further. */
   letGo(): void {
-    this.stopError ??= new StreamTruncatedError('server')
     this.clearBuffer()
-    this.closeSource()
+    this.release(() => new StreamTruncatedError('server'))
   }
 
   /** Reads a length-prefixed frame, or returns null if reading stops before it starts. Oversize frames throw with up to `headBytes` bytes of payload. */
@@ -116,17 +119,16 @@ class FrameReader {
 
   /** Stop an outstanding read when the adapter knows that the client left. */
   leftByClient(reason: unknown): void {
-    if (this.sourceClosed) return
-    this.stopError ??= new StreamTruncatedError('client', { cause: reason })
+    if (this.released) return
     this.clearBuffer()
-    this.closeSource()
+    this.release(() => new StreamTruncatedError('client', { cause: reason }))
   }
 
   /** Discards the remainder without retaining it, so the host can reuse the connection. */
   discardRest(by: 'client' | 'server'): Promise<void> {
-    this.stopError ??= new StreamTruncatedError(by)
+    if (this.state.tag === 'reading') this.state = { tag: 'draining', stopped: new StreamTruncatedError(by) }
     this.clearBuffer()
-    return (this.draining ??= this.drain())
+    return (this.drained ??= this.drain())
   }
 
   private async drain(): Promise<void> {
@@ -137,9 +139,15 @@ class FrameReader {
     }
   }
 
-  private closeSource(): void {
-    if (this.sourceClosed) return
-    this.sourceClosed = true
+  private get released(): boolean {
+    return this.state.tag === 'released'
+  }
+
+  /** Lets go of the source. A reader that hasn't stopped yet stops with `cause`. */
+  private release(cause: () => StreamTruncatedError): void {
+    const { state } = this
+    if (state.tag === 'released') return
+    this.state = { tag: 'released', stopped: state.tag === 'reading' ? cause() : state.stopped }
     this.onBytes = undefined
     this.onEnd = undefined
     this.source.letGo()
@@ -152,32 +160,30 @@ class FrameReader {
 
   /** Pulls a chunk from the source, buffering any bytes beyond `max`. */
   async pullBytes(max = Infinity): Promise<Uint8Array<ArrayBuffer> | null> {
-    if (this.stopError !== null) return null
+    if (this.state.tag !== 'reading') return null
     const chunk = await this.readChunk()
-    if (chunk === null || this.stopError !== null) return null
+    if (chunk === null || this.state.tag !== 'reading') return null
     if (chunk.length <= max) return chunk
     this.buffer = chunk
     return this.takeBuffered(max)
   }
 
   private async readChunk(): Promise<Uint8Array<ArrayBuffer> | null> {
-    if (this.sourceClosed) return null
+    if (this.released) return null
     try {
       this.reading = this.source.next()
       const { value, done } = await this.reading
-      if (this.sourceClosed) return null
+      if (this.released) return null
       if (!done) {
         this.onBytes?.()
         return value
       }
-      this.stopError ??= new StreamTruncatedError('body')
       const onEnd = this.onEnd
-      this.closeSource()
+      this.release(() => new StreamTruncatedError('body'))
       onEnd?.()
       return null
     } catch (error) {
-      this.stopError ??= new StreamTruncatedError('client', { cause: error })
-      this.closeSource()
+      this.release(() => new StreamTruncatedError('client', { cause: error }))
       return null
     } finally {
       this.reading = null
@@ -186,7 +192,9 @@ class FrameReader {
 
   /** The cause of a short read, with the runtime's error where a read failed. */
   truncation(): StreamTruncatedError {
-    return this.stopError ?? new StreamTruncatedError('server')
+    const { state } = this
+    assert(state.tag !== 'reading')
+    return state.stopped
   }
 
   /** Take up to `max` bytes from the internal buffer, or null if empty. */
@@ -206,7 +214,7 @@ class FrameReader {
     let remaining = n - (this.takeBuffered(n)?.length ?? 0)
     while (remaining > 0) {
       const chunk = await this.pullBytes()
-      if (chunk === null || this.stopError !== null) throw this.truncation()
+      if (chunk === null || this.state.tag !== 'reading') throw this.truncation()
       remaining -= chunk.length
       if (remaining < 0) this.buffer = chunk.subarray(chunk.length + remaining)
     }
@@ -220,13 +228,14 @@ class FrameReader {
       try {
         while (length < n) {
           const chunk = await this.pullBytes()
-          if (chunk === null || this.stopError !== null) throw this.truncation()
+          if (chunk === null || this.state.tag !== 'reading') throw this.truncation()
           this.collected.push(chunk)
           length += chunk.length
         }
         // One part is the one chunk read, with nothing buffered before it.
-        const only = this.collected[0]
-        this.buffer = this.collected.length === 1 && only !== undefined ? only : concatAll(this.collected)
+        const [only] = this.collected
+        assert(only !== undefined)
+        this.buffer = this.collected.length === 1 ? only : concatAll(this.collected)
       } finally {
         this.collected = []
       }
@@ -238,7 +247,7 @@ class FrameReader {
   private async readExactOrNull(n: number) {
     while (this.buffer.length === 0) {
       const chunk = await this.pullBytes()
-      if (chunk === null || this.stopError !== null) return null
+      if (chunk === null || this.state.tag !== 'reading') return null
       this.buffer = chunk
     }
     return this.readExact(n)

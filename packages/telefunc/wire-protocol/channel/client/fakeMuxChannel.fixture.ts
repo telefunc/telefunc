@@ -13,13 +13,7 @@ import { SendCredit } from '../../flowControl/SendCredit.js'
 function fakeMuxChannel(
   calls: Partial<Pick<MuxChannel, 'id' | '_dispatchFrame' | '_onEnded' | '_onConnectionLost'>> = {},
 ): MuxChannel {
-  const owner: CreditOwner = {
-    sendByteLimit() {},
-    sendMessageLimit() {},
-    sendBdpPing() {},
-    backlogBytes: () => undefined,
-    deliveredBefore: () => 0,
-  }
+  const owner: CreditOwner = { grant() {}, demand() {} }
   const selfTime = new SelfTime()
   return {
     id: crypto.randomUUID(),
@@ -28,10 +22,11 @@ function fakeMuxChannel(
     _onTransportOpen() {},
     _onTransportDisconnect() {},
     _dispatchFrame() {},
+    _onGrant() {},
+    _onDemand() {},
     _onEnded() {},
     _onConnectionLost() {},
     _attach: new ChannelAttach({
-      channel: { isClosed: false },
       sendCredit: new SendCredit({ owner, selfTime }),
       receiveCredit: new ReceiveCredit({ owner, selfTime }),
     }),

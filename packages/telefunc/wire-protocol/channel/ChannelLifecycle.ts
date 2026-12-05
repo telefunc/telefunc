@@ -5,6 +5,7 @@ import type { ChannelCloseCallback, ChannelCloseResult } from './channel.js'
 import { ChannelClosedError, ChannelCloseUnknownError } from './channelErrors.js'
 import { END_CAUSE } from './endCause.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
+import { assert } from '../../utils/assert.js'
 import { Abort, type AbortError } from '../../shared/Abort.js'
 import { Listeners } from '../../utils/Listeners.js'
 import { isPromise } from '../../utils/isPromise.js'
@@ -89,8 +90,6 @@ class ChannelLifecycle {
   /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
   private readonly timer = new DeadlineTimer()
-  /** Detects close callbacks that read the outcome and may be waiting for their own close to finish. */
-  private closeObservations = 0
   /** The cached error for sends attempted after the channel ends. */
   private sendAfterEndError: ChannelClosedError | undefined = undefined
 
@@ -109,14 +108,8 @@ class ChannelLifecycle {
     return this.openedDeferred.promise
   }
 
-  /** Public close observation for ServerChannel.closed. */
+  /** Resolves with the channel's close result (`null` on clean close, else the error). */
   get closed(): Promise<ChannelCloseResult> {
-    return this.observeClosed()
-  }
-
-  /** Observe the shared close promise, which resolves with the channel's close result. */
-  observeClosed(): Promise<ChannelCloseResult> {
-    this.closeObservations++
     if (this.closedDeferred === null) {
       const closed = createDeferred<ChannelCloseResult>()
       this.closedDeferred = closed
@@ -257,7 +250,7 @@ class ChannelLifecycle {
   /** The app's `close()`: begins the close, or asks the one under way for `timeoutMs` at most. Every call resolves with
    *  the one outcome, `closed`'s. `peerAbsent`: no page will ever attach. */
   close(timeoutMs: number, { peerAbsent = false } = {}): Promise<ChannelCloseResult> {
-    const closed = this.observeClosed()
+    const closed = this.closed
     this.beginClose(timeoutMs, peerAbsent)
     return closed
   }
@@ -273,14 +266,15 @@ class ChannelLifecycle {
         ? { role: 'decider', timerAt: Number.POSITIVE_INFINITY, peerDone: true }
         : { role: 'initiator', timerAt: Number.POSITIVE_INFINITY }
       this.closing = begun
+      // Armed before the send, which can end the channel at once: its end disarms the timer.
+      this.setTimer(begun, at)
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'close', timeoutMs })
-      this.setTimer(begun, at)
     } else if (closing.role === 'follower') {
       // Only the decider enforces the shared deadline, so a follower requests a shorter one.
       if (at + this.reconnectWindowMs() >= closing.timerAt) return
-      this.owner._sendEnding({ kind: 'close', timeoutMs })
       this.setTimer(closing, at + this.reconnectWindowMs())
+      this.owner._sendEnding({ kind: 'close', timeoutMs })
       return
     } else if (at < closing.timerAt) this.setTimer(closing, at)
     this.progress()
@@ -293,9 +287,9 @@ class ChannelLifecycle {
     if (closing === null) {
       const follower: Closing = { role: 'follower', timerAt: Number.POSITIVE_INFINITY, sentDone: false }
       this.closing = follower
+      this.setTimer(follower, at + this.reconnectWindowMs())
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'closeAck' })
-      this.setTimer(follower, at + this.reconnectWindowMs())
       return this.progress()
     }
     switch (closing.role) {
@@ -323,7 +317,7 @@ class ChannelLifecycle {
 
   peerCloseAck(): void {
     const { closing } = this
-    assertProtocol(closing?.role === 'initiator', 'CLOSE_ACK without a CLOSE')
+    assertProtocol(closing !== null && closing.role === 'initiator', 'CLOSE_ACK without a CLOSE')
     this.closing = { role: 'decider', timerAt: closing.timerAt, peerDone: false }
     this.progress()
   }
@@ -368,7 +362,9 @@ class ChannelLifecycle {
    *  that frame is ahead of an end the other side reads, a graceful close or this end's own terminal word (`abort()`),
    *  and rejects with the channel's outcome otherwise, a page that left included. */
   get waitingSendOutcome(): Error | undefined {
-    return this.ending?.tag === 'ended' && this.ending.sentOwnEnd ? undefined : this.closeError
+    const { ending } = this
+    assert(ending !== null && ending.tag === 'ended')
+    return ending.sentOwnEnd ? undefined : ending.error
   }
 
   /** The close waits for `promise`, an ack request's answer. */
@@ -380,16 +376,14 @@ class ChannelLifecycle {
     })
   }
 
-  /** Invoke close callbacks and skip waiting on any callback that observed its own close promise. */
+  /** Invoke close callbacks and wait for every async cleanup promise within the close deadline. */
   private fireClose(err: Error | undefined): void {
     this.runningCleanup = 1
     this.isConnected = false
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
-      const observationsBefore = this.closeObservations
       const pending = this.invokeCloseCallback(listener, err ?? null)
-      const awaitsOutcome = this.closeObservations !== observationsBefore
-      if (pending !== undefined && !awaitsOutcome) void this.trackCloseListener(pending)
+      if (pending !== undefined) void this.trackCloseListener(pending)
     }
     this.closeListeners.clear()
     this.disconnectListeners.clear()
@@ -430,8 +424,9 @@ class ChannelLifecycle {
   }
 
   private timerFired(): void {
-    if (this.ended) return
-    if (this.closing?.role === 'follower') return this.finish(new ChannelCloseUnknownError())
+    const { closing } = this
+    assert(closing !== null)
+    if (closing.role === 'follower') return this.finish(new ChannelCloseUnknownError())
     this.progress()
   }
 
@@ -443,8 +438,9 @@ class ChannelLifecycle {
   private progress(): void {
     const { closing } = this
     if (this.ended || closing === null) return
-    // Start cleanup after the peer stops sending and answers all outstanding acknowledgements.
-    if (this.cleanup === 'idle' && closing.role !== 'initiator' && this.owed === 0) {
+    // Start cleanup after the peer stops sending (any role but initiator) and answers all outstanding acknowledgements.
+    const peerStoppedSending = closing.role !== 'initiator'
+    if (this.cleanup === 'idle' && peerStoppedSending && this.owed === 0) {
       this.cleanup = 'running'
       this.fireClose(undefined)
       if (this.ended) return
@@ -463,10 +459,11 @@ class ChannelLifecycle {
       if (this.ended) return
       return this.finish(END_CAUSE.closeTimedOut.error())
     }
-    if (closing.role === 'decider' && closing.peerDone && this.cleanup === 'settled') {
-      this.owner._sendEnding({ kind: 'closeDone' })
-      this.finish(undefined)
-    }
+    // The verdict waits for both ends: the peer's CLOSE_DONE and this end's settled close callbacks.
+    if (closing.role !== 'decider' || !closing.peerDone) return
+    if (this.cleanup !== 'settled') return
+    this.owner._sendEnding({ kind: 'closeDone' })
+    this.finish(undefined)
   }
 
   private finish(err: Error | undefined, sentOwnEnd = false): void {

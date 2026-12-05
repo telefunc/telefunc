@@ -48,21 +48,19 @@ type ReconcileOpenEntry = {
   initial?: true
   /** A broadcast's want as of this (re)attach, applied before its `onOpen` fires. */
   want?: Want
-  /** A BDP probe the RECONCILED answers: on a wire other than the last, it queues behind none of the channel's data. */
-  probe?: number
 }
 
 type BroadcastKind = 'text' | 'binary'
 type BroadcastSubscriptions = Record<BroadcastKind, boolean>
 
 /** What a channel adds to its own RECONCILE entry. */
-type AttachState = Pick<ReconcileOpenEntry, 'want' | 'probe'>
+type AttachState = Pick<ReconcileOpenEntry, 'want'>
 
 // ===== What the checks admit, which the control-frame cap counts =====
 
 /** The largest `lastSeq` an entry may name. */
 const MAX_LAST_SEQ = Number.MAX_SAFE_INTEGER
-/** The largest probe and want version an entry may carry. */
+/** The largest want version an entry may carry. */
 const MAX_U32 = 0xffffffff
 /** The longest id Telefunc issues, a session's or an upgrade's: `crypto.randomUUID()`'s. */
 const ISSUED_ID_BYTES = 36
@@ -75,7 +73,6 @@ const WIDEST_ENTRY: Required<ReconcileOpenEntry> = {
   lastSeq: MAX_LAST_SEQ,
   initial: true,
   want: { version: MAX_U32, text: false, binary: false },
-  probe: MAX_U32,
 }
 
 /** An entry at its widest with its id at `UPGRADE_MAX_ID_BYTES`, and the separator after it. */
@@ -132,7 +129,7 @@ type ReconciledPayload = {
   reconnectTimeout: number
   idleTimeout: number
   pingInterval: number
-  /** The largest frame the server takes on a WebSocket. */
+  /** The largest frame the server takes, on any wire. */
   maxFrameBytes: number
   /** The largest credit window, each way. */
   creditWindow: number
@@ -165,7 +162,7 @@ function jsonBytes(value: string): number {
   return utf8ByteLength(JSON.stringify(value)) - 2
 }
 
-/** A channel's id the cap counts: at most `UPGRADE_MAX_ID_BYTES` as JSON writes it. */
+/** A channel id of at most `UPGRADE_MAX_ID_BYTES` bytes. */
 function isChannelId(value: unknown): value is string {
   return typeof value === 'string' && jsonBytes(value) <= UPGRADE_MAX_ID_BYTES
 }
@@ -199,7 +196,6 @@ function assertOpenList(open: unknown): asserts open is ReconcileOpenEntry[] {
     indexes.add(entry.ix)
     assertProtocol(isUint(entry.lastSeq, MAX_LAST_SEQ), 'open entry lastSeq')
     assertProtocol(entry.initial === undefined || entry.initial === true, 'open entry initial')
-    assertProtocol(entry.probe === undefined || isUint(entry.probe, MAX_U32), 'open entry probe')
     assertProtocol(entry.want === undefined || isWant(entry.want), 'open entry want')
   }
 }

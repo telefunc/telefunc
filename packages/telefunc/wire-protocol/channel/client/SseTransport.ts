@@ -1,10 +1,10 @@
 export { SseTransport }
 
 import { assert } from '../../../utils/assert.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
   CHANNEL_TRANSPORT,
-  LOSSY_CONFIRM_SLACK_MS,
   SSE_FLUSH_THROTTLE_MS,
   SSE_POST_FLOOR_MS,
   SSE_POST_IDLE_FLUSH_DELAY_MS,
@@ -14,23 +14,28 @@ import {
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
   UPGRADE_DRAIN_TIMEOUT_MS,
+  WIRE_GATHER_BYTES,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
 import {
   U32_SIZE,
+  concatAll,
   encodeU32,
   encodeLengthPrefixedBlob,
   encodeSseRequest,
   encodeSseRequestMetadata,
 } from '../../wire/envelope.js'
-import { Uplink } from '../../flowControl/client/Uplink.js'
-import { Downlink } from '../../flowControl/client/Downlink.js'
+import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
+import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
 import { getWireUrl } from './getSessionUrl.js'
-import { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireRequests } from './postWire.js'
-import { decode, isOneFrame, messageFrames, stampWindowHold } from '../../wire/frame.js'
-import { TAG, isSequencedTag } from '../../wire/tags.js'
-import { HEADER, readTag, readU16, readU32 } from '../../wire/header.js'
+import { answerOf, postAndRead, postWire, type WireRequests } from './postWire.js'
+import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
+import { Fragments } from '../../wire/fragments.js'
+import { StreamSender } from '../../wire/StreamSender.js'
+import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
+import { readTag, readU16 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
+import { WireLink } from './WireLink.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 import { DeadlineScheduler } from './DeadlineScheduler.js'
 import { SseEvents } from '../../wire/SseEvents.js'
@@ -38,33 +43,45 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
-import type { TransportEnd, TransportOwner } from './WireLifecycle.js'
+import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
 
-type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number; queuedAt: number; receivedAt?: number }
+type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
-/** A POST body built ahead from the outbox's first `count` entries, `first` through `last`. */
-type OutboxFold = { blob: Blob; count: number; first: OutboxEntry; last: OutboxEntry }
+/** A POST body built ahead from the outbox's first entries, `entries`. */
+type OutboxFold = { blob: Blob; entries: OutboxEntry[] }
 
 type SseInitialBatchStage = {
   initialFrames: OutboundFrame[]
-  movedOutbox: OutboxEntry[]
   movedBufferedFrames: OutboundFrame[]
+}
+
+/** A wire's streaming upload POST: its body, what aborts it alone, and its end: its answer, null where none came. */
+type StreamUpload = {
+  body: PushReadableStream<Uint8Array<ArrayBuffer>>
+  abort: AbortController
+  ended: Promise<HttpAnswer | null>
+  /** What sends the wire's frames on it, as the request reads them and the path's room allows. */
+  sender: StreamSender
 }
 
 type SseEventStreamReader = ReturnType<typeof createSseEventStreamReader>
 
+/** What reads a wire's events: its link, which counts them for its receipts, and what pairs and assembles its frames. */
+type EventsRead = { link: WireLink; pair: ReturnType<typeof pairPublishes>; fragments: Fragments }
+
 type OpenState =
   | { tag: 'idle' }
   | { tag: 'deferred'; timer: ReturnType<typeof setTimeout> }
-  | { tag: 'opening' | 'awaiting-headers' | 'starting-reader' | 'open'; controller: AbortController }
+  | { tag: 'opening' | 'awaiting-headers' | 'open'; controller: AbortController }
 
 const IDLE: OpenState = { tag: 'idle' }
 
-/** A batch POST: the outbox entries it carried, its body's size, when it started, and whether it carried a RECONCILE. */
-type BatchPost = { queued: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
+/** A batch POST: the entries it carried, those of them that rode, its body's size, when it started, and whether it
+ *  carried a RECONCILE. */
+type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
 
 /** What `SseTransport.foldOutbox` adds to the next POST's body at a time. */
 const SSE_FOLD_BYTES = 1024 * 1024
@@ -73,23 +90,22 @@ type SseTransportOptions = {
   telefuncUrl: string
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
-  owner: TransportOwner
+  owner: SseTransportOwner
 }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
   private readonly requests: WireRequests
-  private readonly owner: TransportOwner
+  private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
-  uplink = new Uplink()
-  downlink = new Downlink(this.uplink)
-  /** Whether the wire's frames go in batch POSTs for good: a channel's window is then the batch-POST one. A wire whose
-   *  upload awaits the server's acknowledgement sends in batch POSTs meanwhile, but isn't batched yet. */
-  get batched(): boolean {
-    return this.streamRequest.tag === 'idle' || this.streamRequest.tag === 'failed'
+  link = this.newLink()
+  /** How long a frame that rides waits for the next batch POST: the heartbeat's hold, which sizes a credit window's
+   *  ride; on the upload, none. */
+  get rideMs(): number {
+    return this.streamRequest.tag === 'active' ? 0 : this.heartbeatFlushDelayMs
   }
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
@@ -98,9 +114,8 @@ class SseTransport implements UpgradeSource {
   private partwayAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
-  private readonly creditWindows = new Map<number, OutboxEntry>()
-  private readonly timedWindows = new Map<number, Map<number, OutboxEntry>>()
-  private readonly lastWindowByChannel = new Map<number, OutboxEntry>()
+  /** The frames that ride the next POST, causing none: feedback nobody waits on (`acknowledgement`). */
+  private carried: OutboxEntry[] = []
   /** Data whose POST failed or was refused, waiting out `heldWait` (`hold`). */
   private held: OutboxEntry[] = []
   /** The one wait of the held data, for the whole wire: its timer releases it at `until`. */
@@ -115,11 +130,12 @@ class SseTransport implements UpgradeSource {
   private lastPostStartedAt = Number.NEGATIVE_INFINITY
   /** What a batch POST is sized to carry: what its bytes take `SSE_POST_TARGET_MS` to cross at the rate the last ones did. */
   private postBytes = SSE_POST_MIN_BYTES
-  /** The body of the batch POST out, 0 till it is encoded; null with none out. */
-  private postOutBytes: number | null = null
+  /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded, and the barrier waiting for it,
+   *  which goes next with the outbox. */
+  private batch: { bytes: number; resumeBarrier: (() => void) | null } | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
-    return this.postOutBytes !== null
+    return this.batch !== null
   }
   /** The frames in `outbox`. */
   private outboxBytes = 0
@@ -127,8 +143,6 @@ class SseTransport implements UpgradeSource {
   private postIdleFlushDelayMs = SSE_POST_IDLE_FLUSH_DELAY_MS
   private heartbeatFlushDelayMs = heartbeatHold(CHANNEL_PING_INTERVAL_MS, CHANNEL_TRANSPORT.SSE)
   private drainCallbacks: Array<() => void> = []
-  /** A barrier waiting for the POST out: it goes next, with the outbox. */
-  private barrierTurn: (() => void) | null = null
   /** Use batch POSTs until the upload is acknowledged and any outstanding batch finishes. */
   private streamRequest:
     | { tag: 'idle' }
@@ -162,7 +176,7 @@ class SseTransport implements UpgradeSource {
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
     if (this.streamRequest.tag === 'active') {
       assert(this.flushing === false && this.outbox.length === 0)
-      this.sendFrame(buildFrame())
+      this.streamRequest.upload.sender.finish(buildFrame().frame)
       this.closeStreamRequest()
       return 'emitted'
     }
@@ -188,9 +202,20 @@ class SseTransport implements UpgradeSource {
       return 'not-emitted'
     }
     this.flushScheduler.cancel()
-    const queued = this.takeOutbox().map(atSend)
+    const queued = this.takeOutbox().map(frameOf)
+    const carried = this.carried.splice(0)
     this.dropHeld()
-    queued.push(buildFrame().frame)
+    const barrier = buildFrame().frame
+    let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength + U32_SIZE + barrier.byteLength
+    for (const frame of queued) body += U32_SIZE + frame.byteLength
+    // A grant that rides goes where the POST has room: each channel's attach on the next wire sends its limits again.
+    for (const { frame } of carried) {
+      const size = U32_SIZE + frame.byteLength
+      if (body + size > this.owner.ssePostLimit) continue
+      queued.push(frame)
+      body += size
+    }
+    queued.push(barrier)
     // The barrier may reach the server even if the POST fails, so it must never be replayed.
     await settledOrAborted(this.sendStandalonePost(queued), signal)
     return 'emitted'
@@ -198,20 +223,21 @@ class SseTransport implements UpgradeSource {
 
   /** Give the barrier the next POST if the current POST finishes within the drain deadline. */
   private async takeTurn(): Promise<boolean> {
-    if (this.flushing) {
+    const { batch } = this
+    if (batch !== null) {
       let timer: ReturnType<typeof setTimeout> | undefined
       await new Promise<void>((resolve) => {
-        this.barrierTurn = resolve
+        batch.resumeBarrier = resolve
         timer = setTimeout(resolve, UPGRADE_DRAIN_TIMEOUT_MS)
       })
       clearTimeout(timer)
-      this.barrierTurn = null
+      batch.resumeBarrier = null
     }
     return !this.flushing
   }
 
   start(): void {
-    if (this.openState.tag !== 'idle') return
+    assert(this.openState.tag === 'idle')
     // Give startup code a reconcile window to register channels for the initial batch.
     const timer = setTimeout(() => void this.openStream(), SSE_RECONCILE_DEADLINE_MS)
     this.openState = { tag: 'deferred', timer }
@@ -231,7 +257,8 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     this.resetOpenState()
     if (!abortController) return
-    // Its open, upload and reader end with it, and say nothing: the open's frames go back to the outbox.
+    // Its open, upload and reader end with it, and say nothing: what the open carried goes again with the next wire's
+    // RECONCILE and replay.
     this.abandonedControllers.add(abortController)
     this.closeStreamRequest()
     abortController.abort()
@@ -252,15 +279,15 @@ class SseTransport implements UpgradeSource {
   }
 
   sendFrame(frame: OutboundFrame): void {
-    if (this.streamRequest.tag === 'active') {
-      this.streamRequest.upload.body.push(encodeU32(frame.frame.byteLength))
-      this.streamRequest.upload.body.push(atSend(frame))
-      return
-    }
+    if (this.streamRequest.tag === 'active') return this.streamRequest.upload.sender.send(frame.frame)
     const now = performance.now()
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
-    const entry = { frame: frame.frame, deadline, queuedAt: now, receivedAt: frame.receivedAt }
+    const entry = { frame: frame.frame, deadline }
+    if (frame.kind === 'acknowledgement') {
+      this.carried.push(entry)
+      return
+    }
     if (this.held.length > 0 && isSequenced(entry)) {
       const ix = readU16(entry.frame, 1)
       if (this.held.some((held) => isDataOf(held, ix))) {
@@ -268,11 +295,9 @@ class SseTransport implements UpgradeSource {
         return
       }
     }
-    if (!this.coalesceWindow(entry)) {
-      this.outbox.push(entry)
-      this.outboxBytes += frame.frame.byteLength
-      this.unfolded = (this.outbox.length === 1 ? 0 : this.unfolded) + frame.frame.byteLength
-    }
+    this.outbox.push(entry)
+    this.outboxBytes += frame.frame.byteLength
+    this.unfolded = (this.outbox.length === 1 ? 0 : this.unfolded) + frame.frame.byteLength
     if (this.flushing) {
       this.foldOutbox()
       if (frame.kind === 'heartbeat') this.unholdPing(entry)
@@ -281,43 +306,20 @@ class SseTransport implements UpgradeSource {
     if (this.flushScheduler.pending && this.hasWire()) this.flushScheduler.schedule(deadline)
     else this.scheduleFlush()
     // A whole POST is held: it goes without waiting out the throttle, which would cap an upload at a POST per throttle.
-    if (deadline <= now || this.headroom() <= 0) void this.flushOutbox()
+    // It goes as the task ends, a microtask after the demands its frames raised (`Demands`), which go with them.
+    if (deadline <= now || this.headroom() <= 0) queueMicrotask(() => queueMicrotask(this.flushNow))
   }
 
-  /** Merge timed reports for the same sequence and credit refreshes with no intervening report. */
-  private coalesceWindow(entry: OutboxEntry): boolean {
-    if (entry.frame[0] !== TAG.WINDOW) return false
-    const ix = readU16(entry.frame, 1)
-    const index = this.windowIndex(ix, entry.receivedAt)
-    const key = entry.receivedAt === undefined ? ix : readU32(entry.frame, HEADER + 4)
-    const previous = index.get(key)
-    if (previous && (entry.receivedAt !== undefined || this.lastWindowByChannel.get(ix) === previous)) {
-      previous.frame = entry.frame
-      previous.deadline = Math.min(previous.deadline, entry.deadline)
-      return true
-    }
-    if (previous) {
-      // A refreshed credit limit still follows reports queued before it.
-      const at = this.outbox.indexOf(previous)
-      assert(at >= 0)
-      this.outbox.splice(at, 1)
-      this.outboxBytes -= previous.frame.byteLength
-      entry.deadline = Math.min(previous.deadline, entry.deadline)
-    }
-    index.set(key, entry)
-    this.lastWindowByChannel.set(ix, entry)
-    return false
-  }
+  private readonly flushNow = (): void => void this.flushOutbox()
 
-  /** Credit refreshes use channel indexes. Timed reports use lastSeq within each channel. */
-  private windowIndex(ix: number, receivedAt: number | undefined): Map<number, OutboxEntry> {
-    if (receivedAt === undefined) return this.creditWindows
-    let reports = this.timedWindows.get(ix)
-    if (reports === undefined) {
-      reports = new Map()
-      this.timedWindows.set(ix, reports)
-    }
-    return reports
+  /** The link of a new wire: its RECEIPTs and RECEIPT_REQs go as its other frames do. */
+  private newLink(): WireLink {
+    // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
+    // a batch POST's turn, a throttle apart, till its upload carries it.
+    const link: WireLink = new WireLink(new PathEstimate(SSE_FLUSH_THROTTLE_MS), (frame, kind) => {
+      if (this.link === link) this.sendFrame({ kind, frame })
+    })
+    return link
   }
 
   /** While a POST is out, folds the outbox into the next body a MiB at a time: the flush after copies only the rest. */
@@ -325,37 +327,30 @@ class SseTransport implements UpgradeSource {
     if (this.unfolded < SSE_FOLD_BYTES) return
     this.unfolded = 0
     const folded = this.foldHeading(this.outbox)
-    // A queued WINDOW can change until the POST takes it.
-    const windowAt =
-      this.creditWindows.size === 0 && this.timedWindows.size === 0
-        ? -1
-        : this.outbox.findIndex(({ frame }) => frame[0] === TAG.WINDOW)
-    const count = windowAt === -1 ? this.outbox.length : windowAt
-    if (count <= (folded?.count ?? 0)) return
-    const first = this.outbox[0]
-    const last = this.outbox[count - 1]
-    assert(first && last)
-    const rest = this.outbox.slice(folded?.count ?? 0, count).map((entry) => entry.frame)
-    this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), count, first, last }
+    const done = folded?.entries.length ?? 0
+    // The entry `sendFrame` just pushed is in no fold.
+    assert(this.outbox.length > done)
+    const rest = this.outbox.slice(done).map(frameOf)
+    this.folded = { blob: encodeLengthPrefixedBlob(rest, folded?.blob), entries: this.outbox.slice() }
   }
 
-  /** The fold, if it still heads `entries`. */
+  /** The fold, if its entries head `entries`, in its order: the selector may skip or move any of them. */
   private foldHeading(entries: OutboxEntry[]): OutboxFold | null {
     const folded = this.folded
-    return folded !== null && entries[0] === folded.first && entries[folded.count - 1] === folded.last ? folded : null
+    if (folded === null || folded.entries.length > entries.length) return null
+    return folded.entries.every((entry, i) => entries[i] === entry) ? folded : null
   }
 
   private async openStream(): Promise<void> {
     const startedAt = performance.now()
     this.connId = randomUuid()
-    this.uplink = new Uplink()
-    this.downlink = new Downlink(this.uplink)
+    const link = (this.link = this.newLink())
     const abortController = new AbortController()
     this.openState = { tag: 'opening', controller: abortController }
     const stage = this.stageInitialBatch()
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
-    const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(atSend))
+    const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
     const ssePromise = postWire(this.requests, openBody, abortController.signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
@@ -368,16 +363,19 @@ class SseTransport implements UpgradeSource {
     const reader = createSseEventStreamReader(
       body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
       abortController,
-      (bytes, partway) => {
+      (partway) => {
+        const now = performance.now()
+        link.ingress.arrived(now)
         // Once the page left this wire, its stream says nothing of the wire in use.
         const heartbeat = this.transportAbort === abortController ? this.heartbeat : null
         if (heartbeat === null) return
-        const now = performance.now()
-        heartbeat.noteReceived(bytes, now)
+        heartbeat.noteReceived(now)
         if (partway) this.partwayAt = now
       },
     )
-    void this.readEvents(reader, abortController, () => this.acknowledgeUpload(upload, abortController))
+    void this.readEvents(reader, link, abortController, () => {
+      if (upload) this.acknowledgeUpload(upload, abortController)
+    })
     if (this.transportAbort !== abortController) return
     this.openState = { tag: 'open', controller: abortController }
     this.owner.onTransportOpen(this, startedAt)
@@ -397,8 +395,7 @@ class SseTransport implements UpgradeSource {
       response = await ssePromise
     } catch {
       // Its wire was dropped already: what the open carried goes as that wire's outbox does (see `flushOutbox`).
-      if (this.transportAbort !== abortController) this.requeue(stage.movedOutbox)
-      else this.failOpen(stage, abortController, { kind: 'lost' })
+      if (this.transportAbort === abortController) this.failOpen(stage, abortController, { kind: 'lost' })
       return null
     }
     // A late response belongs to the wire that sent the request.
@@ -424,7 +421,7 @@ class SseTransport implements UpgradeSource {
       return null
     }
     assert(response.body)
-    this.openState = { tag: 'starting-reader', controller: abortController }
+    this.openState = { tag: 'opening', controller: abortController }
     return response.body
   }
 
@@ -432,17 +429,54 @@ class SseTransport implements UpgradeSource {
   private openUpload(abortController: AbortController): StreamUpload {
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
-    const { upload } = openStreamUpload(this.requests, { connId: this.connId, streamRequest: true }, 'ok', abort)
+    // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
+    // the middle of a send.
+    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () =>
+      queueMicrotask(() => this.onUploadRead(upload)),
+    )
+    // Metadata header first — the server classifies the POST by it; `streamRequest: true`
+    // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
+    const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
+    const fetch = postAndRead(this.requests, body.readable, abort.signal, { duplex: 'half' })
+    // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
+    // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
+    const upload: StreamUpload = {
+      body,
+      abort,
+      ended: answerOf(fetch),
+      sender: new StreamSender({
+        path: this.link.path,
+        ...recordWriter(body),
+        unitBytes: recordBytes,
+        frameBytes: (size) => size - recordBytes(0),
+        pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
+        asking,
+        // The request read all that waited: what waits for the drain went.
+        onTaken: () => {
+          if (this.streamRequest.tag === 'active') this.settleDrained()
+        },
+      }),
+    }
     this.streamRequest = { tag: 'probing', upload }
     void this.readUploadEnd(upload, abortController)
     return upload
   }
 
+  /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
+  private onUploadRead(upload: StreamUpload): void {
+    // A read that took a record's length asks before the rest of the record is in.
+    if (upload.body.bufferedAmount > 0) return
+    upload.sender.asks()
+    if (this.streamRequest.tag === 'active') this.owner.onTransportHeadroom(this)
+  }
+
   /** The server acknowledged `upload`, the probe of the wire `abortController` aborts: what it reads from it reaches the
    *  server as it is sent. An acknowledgement on a wire the page left, or of a probe dropped, moves nothing. */
-  private acknowledgeUpload(upload: StreamUpload | null, abortController: AbortController): void {
+  private acknowledgeUpload(upload: StreamUpload, abortController: AbortController): void {
     const probing = this.streamRequest
-    if (this.transportAbort !== abortController || probing.tag !== 'probing' || probing.upload !== upload) return
+    if (this.transportAbort !== abortController || probing.tag !== 'probing') return
+    // A wire opens one probe.
+    assert(probing.upload === upload)
     this.streamRequest = { tag: 'acknowledged', upload }
     this.moveToUpload()
   }
@@ -453,15 +487,13 @@ class SseTransport implements UpgradeSource {
     if (state.tag !== 'acknowledged' || this.flushing || this.held.length > 0) return
     this.flushScheduler.cancel()
     this.folded = null
-    this.dropHeld()
-    const waiting = this.takeOutbox()
+    // A channel's drop may have emptied the held data before its wait ended.
+    this.stopHeldWait()
+    const waiting = this.takeOutbox().concat(this.carried.splice(0))
     const { upload } = state
-    const { body } = upload
+    // Active once the upload holds them all: its sender, emptied partway, would otherwise tell a drain the rest went.
+    for (const entry of waiting) upload.sender.send(entry.frame)
     this.streamRequest = { tag: 'active', upload }
-    for (const entry of waiting) {
-      body.push(encodeU32(entry.frame.byteLength))
-      body.push(atSend(entry))
-    }
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
@@ -471,12 +503,11 @@ class SseTransport implements UpgradeSource {
     const answer = await upload.ended
     const state = this.streamRequest
     if (this.transportAbort !== abortController || state.tag === 'idle' || state.tag === 'failed') return
-    if (state.upload !== upload) return
+    assert(state.upload === upload)
     const probeOnly = state.tag !== 'active'
     // An unanswered probe leaves the next wire free to try streaming again.
     if (answer === null && probeOnly) {
       this.streamRequest = { tag: 'idle' }
-      this.owner.onTransportBatched(this)
       return
     }
     const asksAgain =
@@ -484,7 +515,6 @@ class SseTransport implements UpgradeSource {
     // An ordinary response to the probe means this connection should keep batching.
     if (!asksAgain && probeOnly) {
       this.streamRequest = { tag: 'failed' }
-      this.owner.onTransportBatched(this)
       return
     }
     if (!asksAgain && answer.tag !== 'expected') this.streamRequest = { tag: 'failed' }
@@ -499,31 +529,43 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     abortController.abort()
     this.openState = IDLE
+    this.settleDrained()
     this.owner.onTransportClosed(this, answer)
   }
 
   /** Dispatches the downstream's events until it ends; `onOpenAck` runs as the upload's acknowledgement arrives. */
-  private async readEvents(reader: SseEventStreamReader, abortController: AbortController, onOpenAck: () => void) {
-    const pair = pairPublishes()
+  private async readEvents(
+    reader: SseEventStreamReader,
+    link: WireLink,
+    abortController: AbortController,
+    onOpenAck: () => void,
+  ) {
+    const events: EventsRead = { link, pair: pairPublishes(), fragments: new Fragments() }
     /** What the stream's last event says ended the wire, where the server decided its end; a loss where none says. */
     let end: TransportEnd | undefined
     try {
       while (true) {
         const raw = await reader.readNextEntry()
         if (!raw) break
-        const ended = this.dispatchEvent(raw, pair, abortController, onOpenAck)
+        const ended = this.dispatchEvent(raw, events, abortController, onOpenAck)
         if (ended === null) continue
-        end = ended.end
+        end = ended
         break
       }
-    } catch {
-      // A failed read ends the wire as its end does.
+    } catch (err) {
+      // A failed read ends the wire as its end does; a malformed frame of the server's is also reported as uncaught.
+      if (err instanceof ProtocolViolationError) {
+        queueMicrotask(() => {
+          throw err
+        })
+      }
     } finally {
       reader.cancel()
       // Only the active reader can clear the transport's state.
       if (this.transportAbort === abortController) {
         this.closeStreamRequest()
         this.openState = IDLE
+        this.settleDrained()
         // Abort any outstanding batch so the next wire can send its outbox.
         abortController.abort()
       }
@@ -535,13 +577,14 @@ class SseTransport implements UpgradeSource {
   /** Dispatches the frames of one downstream event; where one ends the wire, what its END says ended it. */
   private dispatchEvent(
     raw: Uint8Array<ArrayBuffer>,
-    pair: ReturnType<typeof pairPublishes>,
+    events: EventsRead,
     abortController: AbortController,
     onOpenAck: () => void,
-  ): { end: TransportEnd | undefined } | null {
-    if (isOneFrame(raw)) return this.dispatchEventFrame(raw, pair, abortController, onOpenAck)
+  ): TransportEnd | null {
+    if (countsFrontier(raw)) events.link.ingress.counted(eventBytes(raw.byteLength))
+    if (isOneFrame(raw)) return this.dispatchEventFrame(raw, events, abortController, onOpenAck)
     for (const bytes of messageFrames(raw)) {
-      const ended = this.dispatchEventFrame(bytes, pair, abortController, onOpenAck)
+      const ended = this.dispatchEventFrame(bytes, events, abortController, onOpenAck)
       if (ended !== null) return ended
     }
     return null
@@ -549,12 +592,36 @@ class SseTransport implements UpgradeSource {
 
   private dispatchEventFrame(
     bytes: Uint8Array<ArrayBuffer>,
-    pair: ReturnType<typeof pairPublishes>,
+    { link, pair, fragments }: EventsRead,
     abortController: AbortController,
     onOpenAck: () => void,
-  ): { end: TransportEnd | undefined } | null {
-    const frame = decode(bytes)
-    if (frame.tag === TAG.END) return { end: endOfWire(frame.refusal) }
+  ): TransportEnd | null {
+    let frame: DecodedFrame = decode(bytes)
+    let routed: { index: number; seq: number } | null = null
+    if (frame.tag === TAG.PIECE) {
+      const assembled = fragments.add(frame, frame.piece)
+      if (assembled === null) return null
+      bytes = assembled.frame
+      routed = assembled.head
+      frame = decode(bytes)
+      assertProtocol(routed !== null || !isPublishBody(frame.tag), 'publish body in pieces with no route')
+    }
+    if (frame.tag === TAG.END) {
+      const end = endOfWire(frame.refusal)
+      assertProtocol(end !== undefined, 'END with a refusal its server never writes')
+      return end
+    }
+    if (frame.tag === TAG.RECEIPT) {
+      link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
+      if (link === this.link && this.streamRequest.tag === 'active') {
+        this.streamRequest.upload.sender.release()
+        this.owner.onTransportHeadroom(this)
+      }
+      if (frame.rows.length === 0) return null
+    } else if (frame.tag === TAG.RECEIPT_REQ) {
+      link.ingress.marked(frame.mark, frame.demand !== null)
+      if (frame.demand === null) return null
+    }
     if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
       onOpenAck()
     } else if (frame.tag === TAG.PONG) {
@@ -562,7 +629,7 @@ class SseTransport implements UpgradeSource {
       this.heartbeat?.resetPong()
       this.owner.onTransportPong(frame.ended)
     } else {
-      const paired = pair(frame)
+      const paired = pair(frame, routed)
       if (paired)
         this.owner.onTransportFrame(paired, this, bytes.byteLength, this.abandonedControllers.has(abortController))
     }
@@ -576,24 +643,23 @@ class SseTransport implements UpgradeSource {
     initialFrames.push(reconcileBatch.reconcileFrame)
     const movedBufferedFrames = reconcileBatch.movedBufferedFrames
     // Sequenced frames replay after RECONCILED: sent now, they'd pass a POST in flight, making its frames duplicates.
-    const movedOutbox = this.takeOutbox().filter(isWindowRefresh)
+    // The rest is the last wire's own: its receipts, and its channels' wants, which the RECONCILE declares.
+    this.takeOutbox()
+    this.carried = []
     // So does what waited behind a failed try on a wire before, however that wire ended.
     this.dropHeld()
-    for (const { frame, receivedAt } of movedOutbox) initialFrames.push({ kind: 'data', frame, receivedAt })
     for (const frame of movedBufferedFrames) initialFrames.push(frame)
-    return { initialFrames, movedOutbox, movedBufferedFrames }
+    return { initialFrames, movedBufferedFrames }
   }
 
   private rollbackInitialBatch(stage: SseInitialBatchStage): void {
-    if (stage.movedOutbox.length === 0 && stage.movedBufferedFrames.length === 0) return
+    if (stage.movedBufferedFrames.length === 0) return
     const now = performance.now()
     const movedBuffered: OutboxEntry[] = stage.movedBufferedFrames.map((entry) => ({
       frame: entry.frame,
       deadline: this.getFrameDeadline(entry.kind, now),
-      queuedAt: now,
-      receivedAt: entry.receivedAt,
     }))
-    this.requeue(stage.movedOutbox.concat(movedBuffered))
+    this.requeue(movedBuffered)
   }
 
   /** Empties the outbox, and returns what it held. */
@@ -601,116 +667,108 @@ class SseTransport implements UpgradeSource {
     const entries = this.outbox
     this.outbox = []
     this.outboxBytes = 0
-    this.creditWindows.clear()
-    this.timedWindows.clear()
-    this.lastWindowByChannel.clear()
     return entries
   }
 
-  /** Takes what the next POST carries from the head of the outbox, in bytes as its body goes on the wire (its metadata,
-   *  and four bytes of length before each frame): entries while the body comes to less than `postBytes`, which one may
-   *  pass, and never past the connection's `ssePostLimit`, except a first entry larger alone, which goes alone. A replay
-   *  that refills the outbox goes so too. The data of a channel the server hasn't confirmed since a loss goes in POSTs
-   *  of its own, so that a refusal or a cut of it takes no other channel's data with it. */
-  private takeOutboxHead(): OutboxEntry[] {
-    let count = 0
-    let bytes = 0
+  /** Takes what the next POST carries from the outbox, in its order, in bytes as its body goes on the wire (its
+   *  metadata, and four bytes of length before each frame): data from the head while the body comes to less than
+   *  `postBytes`, which one frame may pass, and every control frame wherever it waits, so that none waits a POST behind
+   *  data, within the connection's `ssePostLimit`, which only a first entry larger alone passes. The data of a channel
+   *  the server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
+   *  channel's data with it. Riders go in one run ahead of the demands; one past the limit rides the next. */
+  private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
+    const taken: OutboxEntry[] = []
+    const left: OutboxEntry[] = []
+    const asks: OutboxEntry[] = []
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
-    const stalled = this.owner.stalledChannels
     let carries: number | 'others' | null = null
+    let dataEnded = false
+    const fits = (size: number) => taken.length + asks.length === 0 || body + size <= this.owner.ssePostLimit
     for (const entry of this.outbox) {
-      const { frame } = entry
-      const size = U32_SIZE + frame.byteLength
-      if (count > 0 && (body >= this.postBytes || body + size > this.owner.ssePostLimit)) break
-      const tag = frame[0]
-      if (stalled.size > 0 && isSequencedTag(tag)) {
-        const ix = readU16(frame, 1)
-        const of = stalled.has(ix) ? ix : 'others'
-        if (carries !== null && carries !== of) break
-        carries = of
+      const size = U32_SIZE + entry.frame.byteLength
+      const count = taken.length + asks.length
+      const fit = fits(size)
+      const sequenced = isSequenced(entry)
+      if (sequenced && !dataEnded) {
+        const ix = readU16(entry.frame, 1)
+        const of = this.owner.isStalled(ix) ? ix : 'others'
+        dataEnded = !fit || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
+        carries ??= of
       }
-      if (tag === TAG.WINDOW) {
-        const ix = readU16(frame, 1)
-        if (entry.receivedAt === undefined) {
-          this.creditWindows.delete(ix)
-        } else {
-          const reports = this.timedWindows.get(ix)
-          assert(reports !== undefined)
-          reports.delete(readU32(frame, HEADER + 4))
-          if (reports.size === 0) this.timedWindows.delete(ix)
-        }
-        if (this.lastWindowByChannel.get(ix) === entry) this.lastWindowByChannel.delete(ix)
+      if (!fit || (dataEnded && sequenced)) {
+        left.push(entry)
+        continue
       }
+      // A demand goes behind the data: the server reads it with what was sent before the credit ran out.
+      if (entry.frame[0] === TAG.RECEIPT_REQ) asks.push(entry)
+      else taken.push(entry)
       body += size
-      bytes += frame.byteLength
-      count++
     }
-    if (count === this.outbox.length) return this.takeOutbox()
-    this.outboxBytes -= bytes
-    return this.outbox.splice(0, count)
+    const rode: OutboxEntry[] = []
+    const waits: OutboxEntry[] = []
+    for (const entry of this.carried) {
+      const size = U32_SIZE + entry.frame.byteLength
+      if (!fits(size)) {
+        waits.push(entry)
+        continue
+      }
+      rode.push(entry)
+      body += size
+    }
+    this.carried = waits
+    this.outbox = left
+    this.outboxBytes = bytesOf(left)
+    return { queued: taken.concat(rode, asks), rode }
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
-    const kept: OutboxEntry[] = []
-    for (const entry of entries.reverse()) {
-      if (entry.frame[0] === TAG.WINDOW) {
-        const ix = readU16(entry.frame, 1)
-        const index = this.windowIndex(ix, entry.receivedAt)
-        const key = entry.receivedAt === undefined ? ix : readU32(entry.frame, HEADER + 4)
-        const later = index.get(key)
-        if (later) {
-          later.receivedAt = entry.receivedAt
-          continue
-        }
-        index.set(key, entry)
-        if (!this.lastWindowByChannel.has(ix)) this.lastWindowByChannel.set(ix, entry)
-      }
-      kept.push(entry)
-    }
-    this.outbox = kept.reverse().concat(this.outbox)
-    this.outboxBytes += bytesOf(kept)
+    this.outbox = entries.concat(this.outbox)
+    this.outboxBytes += bytesOf(entries)
   }
 
   private async flushOutbox(): Promise<void> {
     const wire = this.transportAbort
+    if (wire === null || this.flushing || this.outbox.length === 0) return
     // Leave a browser connection free for the unanswered open request.
-    if (wire === null || this.openState.tag === 'awaiting-headers' || this.flushing || this.outbox.length === 0) return
+    if (this.openState.tag === 'awaiting-headers') return
     this.flushScheduler.cancel()
-    this.postOutBytes = 0
+    this.batch = { bytes: 0, resumeBarrier: null }
+    const { batch } = this
     const now = performance.now()
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
-    const queued = this.takeOutboxHead()
+    const { queued, rode } = this.takeOutboxHead()
     const head = this.foldHeading(queued)
     this.folded = null
     try {
-      const body = encodeSseRequest({ connId: this.connId }, queued.slice(head?.count ?? 0).map(atSend), head?.blob)
-      this.postOutBytes = body.size
+      const body = encodeSseRequest(
+        { connId: this.connId },
+        queued.slice(head?.entries.length ?? 0).map(frameOf),
+        head?.blob,
+      )
+      batch.bytes = body.size
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
-      this.settlePost(answer, { queued, bytes: body.size, startedAt: now, reconcile })
+      this.settlePost(answer, { queued, rode, bytes: body.size, startedAt: now, reconcile })
     } finally {
-      this.postOutBytes = null
-      if (this.barrierTurn) this.barrierTurn()
-      else {
-        this.moveToUpload()
-        this.flushNextOrDrain()
-      }
+      this.batch = null
+      if (batch.resumeBarrier) batch.resumeBarrier()
+      else this.moveToUpload()
+      // What waited for the room joins the outbox before the next POST takes it.
       this.owner.onTransportHeadroom(this)
+      if (batch.resumeBarrier === null) this.flushNextOrDrain()
     }
   }
 
   /** Where the frames `post` carried go, by its answer: the server's once answered, else again on this wire or the next. */
   private settlePost(answer: HttpAnswer | null | 'left', post: BatchPost): void {
     const { queued } = post
-    // Its wire ended already: what the POST carried goes as that wire's outbox does (stageInitialBatch). A window
-    // refresh goes again whatever it was answered: its limit is cumulative.
-    if (answer === 'left') return this.requeue(queued.filter(isWindowRefresh))
+    // Its wire ended already: what the POST carried goes as that wire's outbox does (stageInitialBatch).
+    if (answer === 'left') return
     if (answer?.tag === 'expected') {
       this.sizePosts(post.bytes, performance.now() - post.startedAt)
-      this.uplink.roundTrips.postAnswered(performance.now() - oldestQueuedAt(queued))
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
     }
@@ -726,36 +784,33 @@ class SseTransport implements UpgradeSource {
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)
-      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, once the
-      // wait the answer asked for is out.
+      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, its data once
+      // the wait the answer asked for is out; the ones that rode ride again.
       if (queued.length > 1) {
-        if (answer.retryAfterMs > 0) this.hold(queued, answer.retryAfterMs)
-        else this.requeue(queued)
+        const rest = this.parkRiders(post)
+        if (answer.retryAfterMs > 0) this.hold(rest, answer.retryAfterMs)
+        else this.requeue(rest)
         return
       }
     }
-    this.settleRefused(answer, queued)
+    this.settleRefused(answer, post)
   }
 
   /** Where the frames of a POST go that the server refused, or never answered: on this wire where only the data of
    *  channels it ended or stalled channels' data is lost, else to the next wire. */
-  private settleRefused(answer: HttpAnswer | null, queued: OutboxEntry[]): void {
+  private settleRefused(answer: HttpAnswer | null, post: BatchPost): void {
+    const { queued } = post
     const counted = countedAnswer(answer)
+    const frames = queued.map(({ frame }) => frame)
     // Every channel whose data it refused ended: the wire goes on without that data.
-    if (
-      counted !== null &&
-      !this.owner.onTransportRefused(
-        queued.map(({ frame }) => frame),
-        counted,
-      )
-    ) {
-      return this.requeue(queued.filter((entry) => !isSequenced(entry)))
+    if (counted !== null && !this.owner.onTransportRefused(frames, counted)) {
+      return this.requeue(this.parkRiders(post).filter((entry) => !isSequenced(entry)))
     }
     const cause = stalledPostCause(answer)
     if (cause !== null && this.carriesStalledOnly(queued)) {
       return this.hold(
-        queued,
-        Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? (answer.retryAfterMs ?? 0) : 0),
+        this.parkRiders(post),
+        Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? answer.retryAfterMs : 0),
       )
     }
     this.requeue(queued)
@@ -763,11 +818,21 @@ class SseTransport implements UpgradeSource {
     this.owner.onTransportClosed(this, endOf(answer))
   }
 
+  /** Puts the frames that rode `post` back to ride the next one, and returns the rest of what it carried. */
+  private parkRiders({ queued, rode }: BatchPost): OutboxEntry[] {
+    const [first] = rode
+    if (first === undefined) return queued
+    this.carried = rode.concat(this.carried)
+    const start = queued.indexOf(first)
+    assert(start !== -1)
+    return queued.slice(0, start).concat(queued.slice(start + rode.length))
+  }
+
   /** Whether `queued` carries sequenced data, all of channels whose data the server hasn't confirmed since a loss. */
   private carriesStalledOnly(queued: OutboxEntry[]): boolean {
-    const stalled = this.owner.stalledChannels
-    const data = queued.filter(isSequenced)
-    return data.length > 0 && data.every(({ frame }) => stalled.has(readU16(frame, 1)))
+    const stalledOrUnsequenced = (entry: OutboxEntry) =>
+      !isSequenced(entry) || this.owner.isStalled(readU16(entry.frame, 1))
+    return queued.some(isSequenced) && queued.every(stalledOrUnsequenced)
   }
 
   /** Delay the retry for data the server still lacks and keep subsequent data for the same channels behind it. */
@@ -829,14 +894,28 @@ class SseTransport implements UpgradeSource {
     )
   }
 
-  /** Its frames wait for their POST's turn: the throttle, or the POST ahead of them, which takes a round trip. */
-  get behindAfter(): number {
-    const roundTrip = this.uplink.roundTrips.pathRtt
-    return LOSSY_CONFIRM_SLACK_MS + Math.max(this.flushThrottleMs, roundTrip) + roundTrip
+  /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: on the streaming upload,
+   *  into its lane where that is empty, so that it takes its turn between the pieces of the other lanes' frames, else
+   *  where the path has room; in batches, where a POST has room. */
+  takes(ix: number, ahead = 0): boolean {
+    const { streamRequest } = this
+    if (streamRequest.tag !== 'active') return this.headroom() - ahead > 0
+    return streamRequest.upload.sender.takes(ix, ahead)
   }
 
-  headroom(): number {
-    return this.streamRequest.tag === 'active' ? Infinity : this.postBytes - (this.postOutBytes ?? 0) - this.outboxBytes
+  takesLossy(ix: number, bytes: number): boolean {
+    const { streamRequest } = this
+    if (streamRequest.tag !== 'active') return this.headroom() > 0
+    return streamRequest.upload.sender.takesLossy(ix, bytes)
+  }
+
+  waitsForRoom(): void {
+    if (this.streamRequest.tag === 'active') this.streamRequest.upload.sender.waitsForRoom()
+  }
+
+  /** The data a batch POST takes now: a POST's worth past what is out and queued. */
+  private headroom(): number {
+    return this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
   }
 
   /** A batch POST out past its deadline is given up, as a wire that missed its pong: its wire reconnects, resending what
@@ -924,7 +1003,9 @@ class SseTransport implements UpgradeSource {
 
   /** Not the control frames waiting for the next POST: a channel out of credit with only those waiting was starved. */
   bufferedAmount(): number {
-    if (this.streamRequest.tag === 'active') return this.streamRequest.upload.body.bufferedAmount
+    const { streamRequest } = this
+    if (streamRequest.tag === 'active')
+      return streamRequest.upload.body.bufferedAmount + streamRequest.upload.sender.waiting.bytes
     let bytes = 0
     for (const { frame } of this.outbox) if (isSequencedTag(readTag(frame))) bytes += frame.byteLength
     return bytes
@@ -956,6 +1037,7 @@ class SseTransport implements UpgradeSource {
   }
 
   dropQueued(ix: number): void {
+    if (this.streamRequest.tag === 'active') this.streamRequest.upload.sender.waiting.dropFrom(ix, 'start')
     this.held = this.held.filter((entry) => !isDataOf(entry, ix))
     const dropped = this.outbox.filter((entry) => isDataOf(entry, ix))
     if (dropped.length === 0) return
@@ -1004,12 +1086,20 @@ class SseTransport implements UpgradeSource {
   }
 
   drained(): Promise<void> {
-    if (!this.hasWire() || (!this.flushing && this.outbox.length === 0 && this.held.length === 0))
-      return Promise.resolve()
+    if (this.isDrained()) return Promise.resolve()
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
+  /** Nothing waits to go on the wire, or no wire is left for it to go on. */
+  private isDrained(): boolean {
+    if (!this.hasWire()) return true
+    const { streamRequest } = this
+    const uploading = streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.size > 0
+    return !this.flushing && this.outbox.length === 0 && this.held.length === 0 && !uploading
+  }
+
   private settleDrained(): void {
+    if (!this.isDrained()) return
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
@@ -1042,13 +1132,33 @@ class SseTransport implements UpgradeSource {
     else if (state.tag === 'probing' || state.tag === 'acknowledged') state.upload.abort.abort()
     else return
     this.streamRequest = { tag: 'idle' }
+    // What waited on the upload went with it, or with its barrier.
+    if (state.tag === 'active') this.settleDrained()
   }
 }
 
-function oldestQueuedAt(entries: readonly OutboxEntry[]): number {
-  let oldest = Infinity
-  for (const { queuedAt } of entries) if (queuedAt < oldest) oldest = queuedAt
-  return oldest
+/** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it, a
+ *  pass's in one chunk of its own: the request's reader may keep or transfer it, while the replay keeps the frames. */
+function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
+  write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
+  flush: () => boolean
+} {
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let bytes = 0
+  const write = (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => {
+    const record = frame.byteLength + (slice?.byteLength ?? 0)
+    parts.push(encodeU32(record), frame)
+    if (slice !== undefined) parts.push(slice)
+    bytes += recordBytes(record)
+    return bytes < WIRE_GATHER_BYTES
+  }
+  const flush = () => {
+    const asks = body.push(concatAll(parts))
+    parts.length = 0
+    bytes = 0
+    return asks
+  }
+  return { write, flush }
 }
 
 function bytesOf(entries: readonly OutboxEntry[]): number {
@@ -1066,15 +1176,8 @@ function isSequenced({ frame }: OutboxEntry): boolean {
   return isSequencedTag(frame[0])
 }
 
-function atSend({
-  frame,
-  receivedAt,
-}: { frame: Uint8Array<ArrayBuffer>; receivedAt?: number }): Uint8Array<ArrayBuffer> {
-  return stampWindowHold(frame, receivedAt)
-}
-
-function isWindowRefresh({ frame }: OutboxEntry): boolean {
-  return frame[0] === TAG.WINDOW || frame[0] === TAG.MSG_WINDOW
+function frameOf({ frame }: { frame: Uint8Array<ArrayBuffer> }): Uint8Array<ArrayBuffer> {
+  return frame
 }
 
 /** `onChunk`: each read that carried any of an event, so an event taking longer than the pong deadline to arrive shows
@@ -1082,7 +1185,7 @@ function isWindowRefresh({ frame }: OutboxEntry): boolean {
 function createSseEventStreamReader(
   reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
   abortController: AbortController,
-  onChunk: (bytes: number, partway: boolean) => void,
+  onChunk: (partway: boolean) => void,
 ): {
   cancel: () => void
   readNextEntry: () => Promise<Uint8Array<ArrayBuffer> | null>
@@ -1108,7 +1211,7 @@ function createSseEventStreamReader(
       if (event !== undefined) return event
       const { done, value } = await reader.read()
       if (done) return null
-      if (sse.push(value, onEvent)) onChunk(value.byteLength, sse.partway)
+      if (sse.push(value, onEvent)) onChunk(sse.partway)
     }
   }
 

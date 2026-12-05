@@ -8,8 +8,8 @@ import { serializeTelefunctionResult } from '../../../telefunc/dist/node/server/
 import { getGlobalObject } from '../../../telefunc/dist/utils/getGlobalObject.js'
 import { getChannelMux } from '../../../telefunc/dist/wire-protocol/channel/server/ChannelMux.js'
 import { ServerBroadcastEnd } from '../../../telefunc/dist/wire-protocol/channel/server/ServerBroadcastEnd.js'
-import { IndexedPeer } from '../../../telefunc/dist/wire-protocol/channel/server/ServerReplay.js'
-import { decode, encode, type ChannelFrame } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
+import { IndexedPeer } from '../../../telefunc/dist/wire-protocol/channel/server/IndexedPeer.js'
+import { Ingress } from '../../../telefunc/dist/wire-protocol/flowControl/PathEstimate.js'
 import { ServerChannel } from '../../../telefunc/dist/wire-protocol/channel/server/ServerChannel.js'
 import { Room } from '../index.js'
 
@@ -51,7 +51,8 @@ it('releases eight 250 KB DMs sent to Room members before they are returned to a
 
       attachPage(end)
       expect(replay.getAfter(0).includes(body.frame)).toBe(true)
-      end._dispatchFrame(decode(encode.window(0, 1024 * 1024, replay.seq)) as ChannelFrame)
+      // The page's RECEIPT says it has every frame the replay holds.
+      end._onGrant({ ix: 0, lastSeq: replay.seq, byteLimit: 1024 * 1024, msgLimit: 1024 })
       expect(body.refs).toBe(0)
       expect(end._memory.heldBytes).toBe(0)
       expect(ledger.total).toBe(0)
@@ -64,7 +65,7 @@ it('releases eight 250 KB DMs sent to Room members before they are returned to a
   }
 
   const channel = new ServerChannel()
-  channel._registerChannel()
+  channel._registerChannel(mux)
   try {
     const send = channel.send('x'.repeat(400_000))
     attachPage(channel)
@@ -182,10 +183,12 @@ function attachPage(channel: ServerChannel): void {
       sendPublish() {},
       carry() {},
       bufferedAmount: () => 0,
-      behindAfter: () => Infinity,
-      deliveredBefore: () => 0,
+      ingress: new Ingress({ sendReceipt() {} }),
+      lossyTakes: () => true,
+      lossyFallsBehind: () => false,
+      wakeOnRoom() {},
+      demand() {},
       terminate() {},
-      sendWait: () => ({ waitNow: () => 0, longestWaitSince: () => 0 }),
       waitingPublishes: () => 0,
       dropWaitingPublishes() {},
       dropUngiven: () => 0,
@@ -194,5 +197,5 @@ function attachPage(channel: ServerChannel): void {
     index: 0,
     replay,
   })
-  channel._attachPeer(peer)
+  channel._attachPeer(peer, {})
 }

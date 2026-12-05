@@ -5,119 +5,20 @@ export {
   testSseRecoveryRefused,
   testSseStalledChannel,
   testChannel,
+  SHORT_RECONNECT,
 }
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Page, Request, Response, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import {
-  navigate,
-  withPacedLink,
-  getResult,
-  getCleanupState,
-  restartProxy,
-  stopProxy,
-  startProxy,
-  networkSettled,
-  countConnections,
-  sleep,
-  defined,
-  cutWire,
-  closeAllConnections,
-  serverRuntime,
-  withRoute,
-} from '../../e2e-utils'
+import { navigate, withPacedLink, getResult, countConnections, defined, withRoute } from '../../e2e-utils'
+import { serverState, cutWire, closeAllConnections, runServerAction } from '../../control'
+import { restartProxy, stopProxy, startProxy, networkSettled } from '../../docker'
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
-import { parseChannelTransports } from '../../channelTransports'
+import type { LaneView } from '../../lane'
+import type { ChannelState } from './Channel'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
-import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
-
-type ChannelState = {
-  heldBytes: number | null
-  lateAnswerAsked: boolean
-  listenerAborted: boolean
-  connected: boolean
-  onOpenFired: boolean
-  mainChannelOnCloseFiredClean: boolean | null
-  tickCount: number
-  lastTickServerCount: number | null
-  tickWentBackward: boolean
-  pingAck: string | null
-  welcomeReceived: boolean
-  lastEchoText: string | null
-  lastEchoAck: string | null
-  isClosedAfterClose: boolean | null
-  serverAbortReceived: { isAbort: boolean; abortValue: unknown } | null
-  clientAbortClosed: boolean | null
-  noAckSendVoid: boolean | null
-  perSendAck: string | null
-  hookServerMessages: string[]
-  hookClientOnCloseClean: boolean | null
-  hookChannelId: string | null
-  binaryRoundTripOk: boolean | null
-  binaryByteCount: number | null
-  multiCh1LastVal: number | null
-  multiCh2LastVal: number | null
-  multiCh1IsMonotonic: boolean | null
-  multiCh2IsMonotonic: boolean | null
-  clientAbortServerChannelId: string | null
-  clientAbortServerOnOpenFired: boolean | null
-  earlyCloseChannelId: string | null
-  ackListenerAbortErr: { isAbort: boolean; abortValue: unknown } | null
-  ackListenerBugErr: string | null
-  ackListenerBugRecoveryAck: string | null
-  clientAckListenerBugChannelId: string | null
-  serverPendingAckAbortChannelId: string | null
-  abortThenSendChannelId: string | null
-  pendingAckAbortChannelId: string | null
-  clientAbortThenSendErr: string | null
-  clientPendingAckCloseErr: string | null
-  peerShorterCloseChannelId: string | null
-  longerCloseAfterPeerMs: number | null
-  clientPendingAckCloseReconnectChannelId: string | null
-  clientPendingAckCloseReconnectOnOpenFired: boolean | null
-  clientPendingAckCloseReconnectErr: string | null
-  serverPendingAckCloseReconnectChannelId: string | null
-  serverPendingAckCloseReconnectOnOpenFired: boolean | null
-  serverPendingAckCloseReconnectClientOnCloseClean: boolean | null
-  upstreamReconnectChannelId: string | null
-  noListenerAckServerChannelId: string | null
-  noListenerAckServerErr: string | null
-  noListenerAckClientErr: string | null
-  shieldClientSendNoAckReceived: string[] | null
-  shieldClientSendNoAckInvalidReceived: string[] | null
-  shieldClientSendNoAckInvalidThrew: boolean | null
-  shieldClientSendAckValid: number | null
-  shieldClientSendAckInvalidError: string | null
-  shieldServerAckValid: { ok: boolean; value?: string; error?: string } | null
-  shieldServerAckInvalid: { ok: boolean; value?: string; error?: string } | null
-  selfRemovingListener: { pageSeen: string[]; serverSeen: string[] } | null
-  sendOrder: { id: string; sent: boolean } | null
-  unserializableAnswer: { channelId: string; pageSend: string; pageFollowUp: string; isClosed: boolean } | null
-  oversize: {
-    channelId: string
-    thrown: string[]
-    followUp: string
-    isClosed: boolean
-    broadcastIsClosed: boolean
-  } | null
-  heldBinary: number[][] | null
-  durationLimits: { withContext: string; close: string; ack: string } | null
-  endedValuesReady: boolean
-  endedValuesCollected: boolean[] | null
-  slowLinkReceived: number | null
-  binaryBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
-  paced: { channelId: string; receivedBytes: number; closeErr: string | null; ended: boolean } | null
-  textBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
-  textBurstProgress: { received: number; reconnects: number } | null
-  openBurstReceived: number | null
-  freshBinaryEchoed: number | null
-  helloBesideBurst: boolean
-  smallPushReceived: number[] | null
-  manyListenersMs: { page: number; server: number | null } | null
-  lateCallbacks: { channelId: string; onOpen: boolean; onCloseAbortValue: unknown } | null
-  openAbort: { channelId: string; abortValue: unknown } | null
-}
 
 /** The page's text burst once it ended; until then, a failure that says where the page got to. */
 async function endedTextBurst() {
@@ -145,9 +46,31 @@ async function textBurstEnded(stalledAfter: number) {
   }
 }
 
-function testChannel(isDev: boolean, inDocker = false) {
-  const channelTransports = parseChannelTransports(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS)
-  const channelTransport = channelTransports[channelTransports.length - 1]!
+/** Opens /channel and connects its main channel, which the page's ack-default tests run on. */
+async function connectMain() {
+  await navigate(`${getServerUrl()}/channel`)
+  await page.click('#channel-connect')
+  await autoRetry(async () => {
+    expect((await getResult<ChannelState>('#channel-state')).connected).toBe(true)
+  })
+}
+
+/** Sends `text` on the main channel; the server echoes it back and acknowledges it. */
+async function echo(text: string) {
+  await page.fill('#channel-echo-input', text)
+  await page.click('#channel-echo-send')
+  await autoRetry(async () => {
+    const state = await getResult<ChannelState>('#channel-state')
+    // Server echoes text back as { type: 'echo', text }
+    expect(state.lastEchoText).toBe(text)
+    // Server listener returned 'server-ack:echo' as the ack value
+    expect(state.lastEchoAck).toBe('server-ack:echo')
+  })
+}
+
+function testChannel(lane: LaneView) {
+  const { isDev, inDocker } = lane
+  const channelTransport = lane.transports.at(-1)!
 
   async function waitForTransportReconnectSignal() {
     if (channelTransport === 'ws') {
@@ -173,16 +96,16 @@ function testChannel(isDev: boolean, inDocker = false) {
     throw new Error(`Unsupported channel transport in e2e: ${channelTransport}`)
   }
 
-  /** Watches before restarting the proxy, then waits for the host network to settle. */
-  async function reconnectAfter(proxyCall: () => Promise<void>): Promise<void> {
-    const reconnected = waitForTransportReconnectSignal()
-    await proxyCall()
-    await reconnected
+  /** Arms the 15 s reconnect wait in the same tick that the blocking `docker compose` call returns, while
+   *  reconnect events are still queued. Once the page reconnects, waits for the host network to settle. */
+  async function reconnectAfter(proxyCall: () => void): Promise<void> {
+    proxyCall()
+    await waitForTransportReconnectSignal()
     await networkSettled()
   }
 
   async function whileOffline(action: () => Promise<void>): Promise<void> {
-    if (inDocker) await stopProxy()
+    if (inDocker) stopProxy()
     else await page.context().setOffline(true)
     await page.waitForTimeout(3000)
     await action()
@@ -197,11 +120,10 @@ function testChannel(isDev: boolean, inDocker = false) {
     await reconnectSignalPromise
   }
 
-  // Each navigates to a page of its own; the tests from the connect test on share the page that one connects.
   testChannelApi()
   testAbortUnsendable()
-  if (channelTransports[0] === 'sse') testSseOpenAnsweredWithHtml()
-  if (channelTransports[0] === 'sse') testSseRefusals(isDev, inDocker)
+  if (lane.channel !== 'ws') testSseOpenAnsweredWithHtml()
+  if (lane.channel !== 'ws') testSseRefusals(lane)
 
   // ── Basic connection ─────────────────────────────────────────────────
 
@@ -228,6 +150,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   test('channel: channel-wide ack — client send() resolves with server ack value', async () => {
     // channel created with { ack: true } — every send() returns a Promise
     // The server listener returns `server-ack:<type>` for every message.
+    await connectMain()
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
       expect(state.pingAck).toBe('server-ack:ping')
@@ -241,6 +164,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     // Client listener returns 'client-ack:tick' — server receives that ack.
     // lastTickServerCount >= 2 proves the server's count field is the actual sequential counter.
     // tickWentBackward === false proves no tick was duplicated or replayed out of order.
+    await connectMain()
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
       expect(state.tickCount).greaterThanOrEqual(2)
@@ -254,21 +178,15 @@ function testChannel(isDev: boolean, inDocker = false) {
   // ── Echo round-trip (channel-wide ack) ───────────────────────────────
 
   test('channel: echo round-trip — client sends, server echoes back, client gets typed ack', async () => {
-    await page.fill('#channel-echo-input', 'hello-e2e')
-    await page.click('#channel-echo-send')
-
-    await autoRetry(async () => {
-      const state = await getResult<ChannelState>('#channel-state')
-      // Server echoes text back as { type: 'echo', text }
-      expect(state.lastEchoText).toBe('hello-e2e')
-      // Server listener returned 'server-ack:echo' as the ack value
-      expect(state.lastEchoAck).toBe('server-ack:echo')
-    })
+    await connectMain()
+    await echo('hello-e2e')
   })
 
   // ── send(data, { ack: false }) opt-out ───────────────────────────────
 
   test('channel: send({ ack: false }) opts out of ack on ack-default channel — resolves to void', async () => {
+    await connectMain()
+    await echo('acknowledged')
     await page.click('#channel-send-no-ack')
 
     await autoRetry(async () => {
@@ -285,6 +203,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   // ── Per-send ack on non-ack-default channel ───────────────────────────
 
   test('channel: per-send ack — send(data, { ack: true }) on non-ack-default channel resolves with listener return value', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-per-send-ack')
 
     await autoRetry(async () => {
@@ -297,6 +216,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   // ── Server abort(abortValue) → client onClose ────────────────────────
 
   test('channel: server abort(value) — client onClose receives { isAbort: true, abortValue }', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-server-abort')
 
     // Server aborts after 400 ms — wait for onClose to fire on client
@@ -313,6 +233,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   test('channel: abort(result) from telefunc/client — every channel in result receives Abort error via onClose', async () => {
     // abort(result) fires abort semantics everywhere: every channel in the result
     // gets closed and its onClose callback receives a TelefuncAbort error.
+    await connectMain()
     await page.click('#channel-test-client-abort')
 
     await autoRetry(async () => {
@@ -331,13 +252,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   // ── close() — isClosed property + client onClose fires clean ─────────
 
   test('channel: close() — isClosed is true immediately; client onClose fires with err=null', async () => {
-    // Reconnect so we have an open channel to test close() on
-    await page.click('#channel-connect')
-    await autoRetry(async () => {
-      const state = await getResult<ChannelState>('#channel-state')
-      expect(state.connected).toBe(true)
-    })
-
+    await connectMain()
     await page.click('#channel-disconnect')
 
     await autoRetry(async () => {
@@ -358,6 +273,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   // ── Full hook instrumentation (onOpen + onClose, client + server) ─────
 
   test('channel: hooks — server onOpen and onClose both fire; client onClose fires with err=null', async () => {
+    await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-hooks')
 
     // Wait for:
@@ -374,7 +290,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
     // Now verify server-side via cleanupState (HTTP fetch)
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       // Server onOpen fired
       expect(ss[`hook_${channelId}_serverOnOpen`]).toBe('true')
       // Server onClose fired (triggered by client calling close())
@@ -394,7 +310,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       expect(late?.onCloseAbortValue).toBe('bye')
     })
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`late_${late!.channelId}_onOpen`]).toBe('true')
       expect(ss[`late_${late!.channelId}_onClose`]).toBe('abort:"bye"')
     })
@@ -408,11 +324,9 @@ function testChannel(isDev: boolean, inDocker = false) {
       openAbort = (await getResult<ChannelState>('#channel-state')).openAbort
       expect(openAbort?.abortValue).toBe('stop')
     })
-    const ss = await getCleanupState()
+    const ss = await serverState()
     expect(ss[`openAbort_${openAbort!.channelId}_second`]).toBe('not run')
   })
-
-  // ── Binary sendBinary / listenBinary round-trip ───────────────────────
 
   // Whichever wire carries the ACK_RES, the WebSocket or the SSE stream, the page gets it with its value corrupted, for
   // OK and ABORT: the send rejects, and the parse failure is reported as uncaught, the same on both.
@@ -463,7 +377,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
   // The page's first wire is the WebSocket, whose RECONCILE names the channel. In `vike dev` the channel is the
   // telefunction's copy of telefunc, not the server's: the server tells the violation it raises by its brand.
-  if (channelTransports[0] === 'ws') {
+  if (lane.channel === 'ws') {
     test("channel: a text message the server can't parse, on a channel a telefunction returned, closes the page's WebSocket", async () => {
       // A page of its own: its WebSocket stays routed through the test for as long as the page lives.
       const context = await page.context().browser()!.newContext()
@@ -493,8 +407,8 @@ function testChannel(isDev: boolean, inDocker = false) {
           expect(JSON.parse((await routed.textContent('#channel-state'))!).welcomeReceived).toBe(true)
           expect(channelIx).not.toBe(undefined)
         })
-        // A TEXT frame (tag 0x10) with the channel's index and a seq past the page's, its payload not JSON.
-        const frame = Buffer.from([0x10, 0, 0, 0, 0, 0, 0, '{'.charCodeAt(0)])
+        // A TEXT frame with the channel's index and a seq past the page's, its payload not JSON.
+        const frame = Buffer.from([TAG.TEXT, 0, 0, 0, 0, 0, 0, '{'.charCodeAt(0)])
         frame.writeUInt16LE(channelIx!, 1)
         frame.writeUInt32LE(1_000, 3)
         toServer!.send(frame)
@@ -506,6 +420,8 @@ function testChannel(isDev: boolean, inDocker = false) {
       }
     })
   }
+
+  // ── Binary sendBinary / listenBinary round-trip ───────────────────────
 
   test('channel: binary round-trip — sendBinary(1 MB) echoed back byte-exact via listenBinary', async () => {
     await page.click('#channel-test-binary')
@@ -588,7 +504,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await page.click('#channel-test-upstream-send')
       await page.click('#channel-test-upstream-send')
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('2')
       })
 
@@ -601,7 +517,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
       // Server must have received all 5 messages exactly once, in order, with no gaps
       await autoRetry(async () => {
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`upstream_${channelId}_receivedCount`]).toBe('5')
         expect(ss[`upstream_${channelId}_lastSeq`]).toBe('5')
         expect(ss[`upstream_${channelId}_hasGap`]).toBe('false')
@@ -622,14 +538,14 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`clientAbort_${channelId}_serverOnClose`]).toBe('true')
       expect(ss[`clientAbort_${channelId}_serverOnCloseErr`]).toBe('abort:{"reason":"client-abort"}')
     })
   })
 
-  // Skipped in docker: the trigger endpoint needs Caddy alive (which we stop to sever the
-  // browser), and the server-side close-store is per-instance globalThis — won't reach the
+  // Skipped in docker: the server action needs Caddy alive (which we stop to sever the
+  // browser), and it is kept on the server that opened the channel — won't reach the
   // owning playground container in a cluster regardless. Leave for the single-instance paths.
   if (!isDev && !inDocker) {
     test('channel: reconnect + close — client onClose stays clean when server closes with pending ack while client is offline', async () => {
@@ -653,11 +569,8 @@ function testChannel(isDev: boolean, inDocker = false) {
       await page.context().setOffline(true)
       await page.waitForTimeout(3000)
 
-      // Trigger from the test-runner process directly — browser is offline so it can't do this
-      const triggerRes = await fetch(`${getServerUrl()}/api/server-close-trigger?channelId=${channelId}`, {
-        method: 'POST',
-      })
-      expect(triggerRes.ok).toBe(true)
+      // From the test-runner process directly — browser is offline so it can't do this
+      await runServerAction(`serverClose_${channelId}`)
 
       const reconnectSignalPromise = waitForTransportReconnectSignal()
       await page.context().setOffline(false)
@@ -666,7 +579,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await autoRetry(async () => {
         const state = await getResult<ChannelState>('#channel-state')
         expect(state.serverPendingAckCloseReconnectClientOnCloseClean).toBe(true)
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`serverClose_${channelId}_ackResult`]).toBe('ack:offline-close')
         expect(ss[`serverClose_${channelId}_closeResult`]).toBe('clean')
         expect(ss[`serverClose_${channelId}_serverOnCloseErr`]).toBe('none')
@@ -698,7 +611,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await autoRetry(async () => {
         const state = await getResult<ChannelState>('#channel-state')
         expect(state.clientPendingAckCloseReconnectErr).toBe('none')
-        const ss = await getCleanupState()
+        const ss = await serverState()
         expect(ss[`clientClose_${channelId}_serverOnClose`]).toBe('true')
         expect(ss[`clientClose_${channelId}_serverOnCloseErr`]).toBe('none')
       })
@@ -735,7 +648,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       // Server lifecycle must have completed cleanly.
       expect(ss[`hook_${channelId}_serverOnClose`]).toBe('true')
       expect(ss[`hook_${channelId}_serverOnCloseErr`]).toBe('none')
@@ -792,7 +705,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`clientAckBug_${channelId}_rejected`]).toBe('true')
       expect(ss[`clientAckBug_${channelId}_followupAck`]).toBe('client-ack:ok')
     })
@@ -812,7 +725,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
     // Server's try/catch around the awaited send() must have caught the rejection
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`serverPendingAck_${channelId}_rejected`]).toBe('true')
       // The rejection is not an AbortError from the server's perspective
       // (abort() does not throw isAbort on the server side — it's a ChannelClosedError/shutdown)
@@ -833,7 +746,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`abortThenSend_${channelId}_thrown`]).toBe('true')
       expect(ss[`abortThenSend_${channelId}_isClosedErr`]).toBe('true')
     })
@@ -852,7 +765,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`pendingAbort_${channelId}_rejected`]).toBe('true')
       expect(ss[`pendingAbort_${channelId}_isAbortErr`]).toBe('true')
     })
@@ -888,7 +801,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       expect(channelId).not.toBe(null)
     })
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(Number(ss[`peerShorterClose_${channelId}_closeMs`])).lessThan(10_000)
       expect(ss[`peerShorterClose_${channelId}_onCloseErr`]).toBe('Channel close timed out')
     })
@@ -915,7 +828,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     })
 
     await autoRetry(async () => {
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`noListenerAck_server_${channelId}_rejected`]).toBe('true')
       expect(ss[`noListenerAck_server_${channelId}_errMsg`]).toContain('No listener')
     })
@@ -1003,7 +916,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       const { id } = defined(await sendOrder(), 'the send order')
       let received = ''
       await autoRetry(async () => {
-        received = (await getCleanupState())[`sendOrder_${id}`] ?? ''
+        received = (await serverState())[`sendOrder_${id}`] ?? ''
         expect(received.split(' ').length).toBe(2)
       })
       expect(received).toBe('c1 a2')
@@ -1033,7 +946,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       expect(result.pageSend).match(/^error:/)
       expect(result.pageFollowUp).toBe('ok:ack:ok')
       expect(result.isClosed).toBe(false)
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`unserializable_${result.channelId}_serverSend`]).match(/^error:/)
       expect(ss[`unserializable_${result.channelId}_serverFollowUp`]).toBe('ok:client-ack:ok')
     })
@@ -1051,7 +964,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       expect(result.followUp).toBe('ack:ok')
       expect(result.isClosed).toBe(false)
       expect(result.broadcastIsClosed).toBe(false)
-      const ss = await getCleanupState()
+      const ss = await serverState()
       expect(ss[`oversize_${result.channelId}_serverSend`]).match(/^error:/)
       expect(ss[`oversize_${result.channelId}_serverFollowUp`]).toBe('ok:client-ack:ok')
     })
@@ -1128,8 +1041,8 @@ function testChannel(isDev: boolean, inDocker = false) {
   }
 
   /** What `lossy` promises on a link that keeps up. A busy machine may still delay the confirmations past the 600 ms a
-   *  sender waits for one (`LOSSY_CONFIRM_SLACK_MS` and the wire's wait, `WireSender.behindAfter` and the transports'
-   *  `behindAfter` on the page), and then skips. So: every plain send arrives once and in order, the lossy ones that arrive
+   *  sender waits for one (`LOSSY_CONFIRM_SLACK_MS` and the wire's wait, `PathEstimate.fallsBehind` on both ends), and
+   *  then skips. So: every plain send arrives once and in order, the lossy ones that arrive
    *  keep their order, the newest arrives, and so do 15: nothing is skipped before the stream's first 600 ms (18 sends
    *  at 30 a second), less 3 for a confirmation of what went before the stream that may still be on its way. */
   function expectLossyStream(read: string[], sent: string[]) {
@@ -1148,7 +1061,7 @@ function testChannel(isDev: boolean, inDocker = false) {
     await page.click('#channel-test-lossy-sends')
     const sends = await autoRetry(
       async () => {
-        const { lossySends } = await getResult<{ lossySends: string[] | null }>('#channel-state')
+        const { lossySends } = await getResult<ChannelState>('#channel-state')
         expect(lossySends?.at(-1)).toBe('done')
         return defined(lossySends, "the lossy sends' order")
       },
@@ -1161,9 +1074,9 @@ function testChannel(isDev: boolean, inDocker = false) {
 
   /** What the server read of the page's lossy-sends channel, once the page opened it. */
   async function readLossyFromPage(): Promise<string[]> {
-    const { lossyFromPageChannelId } = await getResult<{ lossyFromPageChannelId: string | null }>('#channel-state')
+    const { lossyFromPageChannelId } = await getResult<ChannelState>('#channel-state')
     expect(lossyFromPageChannelId).not.toBe(null)
-    return JSON.parse((await getCleanupState())[`lossyFromPage_${lossyFromPageChannelId}`] ?? '[]')
+    return JSON.parse((await serverState())[`lossyFromPage_${lossyFromPageChannelId}`] ?? '[]')
   }
 
   test('channel: lossy sends from the page keep their order around plain ones, and the newest arrives, on a link that keeps up', async () => {
@@ -1235,10 +1148,10 @@ function testChannel(isDev: boolean, inDocker = false) {
       await navigate(`${getServerUrl()}/channel`)
       await page.click('#channel-test-lossy-before-plain')
       await autoRetry(async () => expect(await lossyBeforePlain()).toBe('listening'))
-      if (inDocker) await stopProxy()
+      if (inDocker) stopProxy()
       else await page.context().setOffline(true)
       await page.waitForTimeout(3000)
-      if (inDocker) await startProxy()
+      if (inDocker) startProxy()
       else await page.context().setOffline(false)
       await autoRetry(
         async () => expect(await lossyBeforePlain()).deep.equal({ received: [10, 'plain', 20], seqsAhead: [0, 1, 2] }),
@@ -1263,7 +1176,7 @@ function testChannel(isDev: boolean, inDocker = false) {
 
   // With two transports the page opens an SSE stream, then a WebSocket: wire-e2e-test.ts covers that lane. Preview
   // only, as `testSlowLink`: the page loads through a proxy in the test process.
-  if (!isDev && !inDocker && channelTransports.length === 1) {
+  if (!isDev && !inDocker && lane.channel !== 'upgrade') {
     test('channel: a 1 MB message to the page, 8 s at 1 Mbit/s, arrives over the connection it left on', async () => {
       // 1 Mbit/s each way.
       await withPacedLink(
@@ -1284,7 +1197,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   }
 
   // Over SSE, a channel's registration and the message the page queued with it go in one request.
-  if (!isDev && !inDocker && channelTransports.length === 1 && channelTransport === 'sse') {
+  if (!isDev && !inDocker && lane.channel === 'sse') {
     test("channel: at 1 Mbit/s, a channel the page opens beside another's 4 MiB burst gets the message its server sends as it opens", async () => {
       // 1 Mbit/s each way.
       await withPacedLink(
@@ -1323,7 +1236,7 @@ function testChannel(isDev: boolean, inDocker = false) {
         expect(burst.received).greaterThan(0)
         expect(burst.received).lessThan(400)
         expect(burst.inOrder).toBe(true)
-        expect((await getCleanupState())[`binaryBurst_${burst.channelId}`]).toContain('config.channel.maxMemory')
+        expect((await serverState())[`binaryBurst_${burst.channelId}`]).toContain('config.channel.maxMemory')
       },
       { timeout: 60_000 },
     )
@@ -1352,7 +1265,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await autoRetry(
         async () => {
           const { channelId } = (await getResult<ChannelState>('#channel-state')).paced!
-          expect((await getCleanupState())[`paced_${channelId}`]).toContain('config.channel.maxMemory')
+          expect((await serverState())[`paced_${channelId}`]).toContain('config.channel.maxMemory')
         },
         { timeout: 60_000 },
       )
@@ -1360,6 +1273,14 @@ function testChannel(isDev: boolean, inDocker = false) {
     expectLog(sendRefusedWarning)
     const paced = defined((await getResult<ChannelState>('#channel-state')).paced, 'the paced row')
     expect(paced.ended).toBe(false)
+    // What it holds counts against the next test's `maxMemory` until it closes, as a page that left is waited for.
+    await page.click('#channel-test-paced-close')
+    await autoRetry(
+      async () => {
+        expect((await serverState())[`paced_${paced.channelId}_closed`]).toBe('yes')
+      },
+      { timeout: 30_000 },
+    )
   })
 
   test('channel: an 8 MiB burst nobody awaits, then small sends while a 1 MB/s page takes it, all reach the page with no warning', async () => {
@@ -1370,7 +1291,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       await autoRetry(
         async () => {
           const { channelId } = (await getResult<ChannelState>('#channel-state')).paced!
-          expect((await getCleanupState())[`paced_${channelId}`]).toBe('done')
+          expect((await serverState())[`paced_${channelId}`]).toBe('done')
         },
         { timeout: 30_000 },
       )
@@ -1389,13 +1310,15 @@ function testChannel(isDev: boolean, inDocker = false) {
     )
   })
 
-  test('channel: 6,000 text messages of 16 KiB the server sends in one loop without awaiting all reach a page that reads', async () => {
+  // Cloudflare's `maxMemory`, 64 MiB, holds 4,096 of them.
+  const unawaited = lane.runtime === 'cloudflare' ? 3000 : 6000
+  test('channel: text messages of 16 KiB the server sends in one loop without awaiting, within maxMemory, all reach a page that reads', async () => {
     await navigate(`${getServerUrl()}/channel`)
-    await page.click('#channel-test-text-burst-unawaited-6000')
+    await page.click(`#channel-test-text-burst-unawaited-${unawaited}`)
     await autoRetry(
       async () => {
-        const burst = await endedTextBurst()
-        expect(burst.received).toBe(6000)
+        const burst = (await getResult<ChannelState>('#channel-state')).textBurst!
+        expect(burst.received).toBe(unawaited)
         expect(burst.inOrder).toBe(true)
         expect(burst.closeErr).toBe(null)
       },
@@ -1424,11 +1347,12 @@ function testChannel(isDev: boolean, inDocker = false) {
     // page gets further (it says so each 50 messages, about 4.4 MB).
     const burst = await textBurstEnded(30_000)
     expect(burst.closeErr).toBe(null)
-    expect(burst.received).greaterThan(3000)
+    // Cloudflare's `maxMemory`, 64 MiB, holds 1,024 of them.
+    expect(burst.received).greaterThan(lane.runtime === 'cloudflare' ? 500 : 3000)
     expect(burst.received).lessThan(18000)
     expect(burst.inOrder).toBe(true)
     // The server records these before it sends the page its 'end'.
-    const ss = await getCleanupState()
+    const ss = await serverState()
     expect(ss[`textBurst_${burst.channelId}_error`]).toContain('config.channel.maxMemory')
     expect(ss[`textBurst_${burst.channelId}_acked`]).toBe(String(burst.received))
     expectLog(sendRefusedWarning)
@@ -1442,18 +1366,23 @@ function testChannel(isDev: boolean, inDocker = false) {
       let arrivals = 0
       let grants = 0
       let counting = false
-      const tagsOf = (payload: string | Buffer) =>
-        typeof payload === 'string' ? [] : Array.from(messageFrames(new Uint8Array(payload)), (frame) => frame[0])
+      const framesOf = (payload: string | Buffer) =>
+        typeof payload === 'string' ? [] : Array.from(messageFrames(new Uint8Array(payload)))
+      const grantsCredit = (frame: Uint8Array) => {
+        if (frame[0] !== TAG.RECEIPT) return false
+        const receipt = decode(frame)
+        return receipt.tag === TAG.RECEIPT && receipt.rows.length > 0
+      }
       const onWebSocket = (ws: WebSocket) => {
         if (!ws.url().includes('/_telefunc')) return
         ws.on('framereceived', ({ payload }) => {
-          if (counting && tagsOf(payload).includes(TAG.TEXT)) arrivals++
+          if (counting && framesOf(payload).some((frame) => frame[0] === TAG.TEXT)) arrivals++
         })
         ws.on('framesent', ({ payload }) => {
           if (!counting) return
-          const tags = tagsOf(payload)
-          if (tags.includes(TAG.WINDOW) || tags.includes(TAG.MSG_WINDOW)) grants++
-          if (tags.includes(TAG.CLOSE)) counting = false
+          const frames = framesOf(payload)
+          if (frames.some(grantsCredit)) grants++
+          if (frames.some((frame) => frame[0] === TAG.CLOSE)) counting = false
         })
       }
       page.on('websocket', onWebSocket)
@@ -1473,12 +1402,13 @@ function testChannel(isDev: boolean, inDocker = false) {
         page.off('websocket', onWebSocket)
       }
       expect(arrivals).greaterThan(0)
+      expect(grants).greaterThan(0)
       expect(grants).lessThanOrEqual(arrivals)
     })
   }
 
   // A page whose channels start on SSE sends the message over SSE.
-  if (channelTransports[0] === 'ws') {
+  if (lane.channel === 'ws') {
     test("channel: the page's first 32 KiB sendBinary on a fresh WebSocket goes unsplit, in one WebSocket message at least its size", async () => {
       const sizes: number[] = []
       const onWebSocket = (ws: WebSocket) => {
@@ -1631,8 +1561,7 @@ function testChannel(isDev: boolean, inDocker = false) {
   // Bun hands the server `request.body === null` for it, Node and Deno an empty stream.
   test('channel: an SSE request without a body is answered 400, and reports no bug', async () => {
     await navigate(`${getServerUrl()}/channel`)
-    const bugs = async () => Object.keys(await getCleanupState()).filter((key) => key.startsWith('bug:'))
-    const bugsBefore = await bugs()
+    const faultsBefore = await serverFaults()
     const answer = await page.evaluate(async (url) => {
       const resp = await fetch(url, {
         method: 'POST',
@@ -1644,7 +1573,7 @@ function testChannel(isDev: boolean, inDocker = false) {
       status: 400,
       text: 'The request has no body: an SSE channel request starts with its metadata.',
     })
-    expect(await bugs()).deep.equal(bugsBefore)
+    expect(await serverFaults()).deep.equal(faultsBefore)
     expectLog('the server responded with a status of 400', { filter: (log) => log.logSource === 'Browser Error' })
   })
 }
@@ -1698,15 +1627,16 @@ const sendCounted = (msg: string, name?: string) =>
 const countedEnd = (name?: string) => page.evaluate((name) => window.countedEnd!(name), name)
 /** What the server of `openCounted()`'s channel got, in order. */
 async function countedOf(id: string): Promise<string[]> {
-  return JSON.parse((await getCleanupState())[`counted_${id}`] ?? '[]')
+  return JSON.parse((await serverState())[`counted_${id}`] ?? '[]')
 }
 /** What the server recorded as a bug or an unhandled rejection (+server.ts). */
 async function serverFaults(): Promise<string[]> {
-  return Object.keys(await getCleanupState()).filter((key) => /^(bug|unhandledRejection):/.test(key))
+  return Object.keys(await serverState()).filter((key) => /^(bug|unhandledRejection):/.test(key))
 }
 
 /** What the page does with refusals of its SSE requests, and with a server that closes its connections. */
-function testSseRefusals(isDev: boolean, inDocker = false) {
+function testSseRefusals(lane: LaneView) {
+  const { isDev, inDocker } = lane
   // Over HTTP/2 (Caddy TLS in Docker), SSE sends on its streaming upload POST rather than batch POSTs.
   if (!inDocker)
     test("channel: a 409 that isn't Telefunc's to a batch POST is a loss the channel goes on after, and Telefunc's own 409 ends it as a server that was updated", async () => {
@@ -1773,8 +1703,7 @@ function testSseRefusals(isDev: boolean, inDocker = false) {
     }
   })
 
-  // Only the Node server's `closeAllConnections()` (+server.ts), which `pnpm dev` and Caddy-fronted Docker don't serve directly.
-  if (!isDev && !inDocker && serverRuntime() === 'node')
+  if (lane.canCutWire)
     test('channel: a server that closes all its connections while a page is connected over SSE prints nothing and leaves nothing uncaught, and the page reconnects', async () => {
       await navigate(`${getServerUrl()}/channel`)
       const id = await openCounted(['sse'])
@@ -1789,6 +1718,10 @@ function testSseRefusals(isDev: boolean, inDocker = false) {
       expect(await serverFaults()).deep.equal(faultsBefore)
     })
 }
+
+/** The `config.channel.reconnectTimeout` of the lanes that run `testSseRecoveryRefused()`, `testSseStalledChannel()`,
+ *  `testWireShortReconnect()` and `testFileDownloadPageGone()`. */
+const SHORT_RECONNECT = 2_000
 
 /** A recovery whose SSE reopens a proxy refuses. Needs a short `reconnectTimeout`. */
 function testSseRecoveryRefused() {
@@ -1887,7 +1820,7 @@ function testAbortUnsendable() {
           isAbort: true,
           abortValue: undefined,
         })
-        const thrown = (await getCleanupState())[`abortUnsendable_${ended.id}`]
+        const thrown = (await serverState())[`abortUnsendable_${ended.id}`]
         if (reason === 'oversize') expect(thrown).toBe('threw ChannelOverflowError')
         else expect(thrown).toMatch(/^threw /)
       }
@@ -1962,7 +1895,7 @@ function testChannelApi() {
       id = result.id
     })
     await autoRetry(async () => {
-      expect((await getCleanupState())[`credit_${id}`]).toBe('true')
+      expect((await serverState())[`credit_${id}`]).toBe('true')
     })
   })
 
@@ -1990,7 +1923,7 @@ function testChannelApi() {
         alone: 0,
         beside: 0,
       })
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.ownBytes_alone).toBe('0')
       expect(state.ownBytes_beside).toBe('0')
     })

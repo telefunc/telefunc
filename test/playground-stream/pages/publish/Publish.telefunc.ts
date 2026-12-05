@@ -178,12 +178,16 @@ async function onBroadcastAnswers() {
   return room
 }
 
-/** A listener answers every message on its key while the server waits for a 0 ms timer; then it awaits 3,000 publishes. */
-async function onBroadcastAnsweringLoop() {
+/** A listener answers every message on its key, `paceMs` after it, while the server waits for a 0 ms timer; then it
+ *  awaits 3,000 publishes. */
+async function onBroadcastAnsweringLoop(paceMs: number) {
   const loop = new BroadcastChannel<number>({ key: `room:loop-test:${crypto.randomUUID()}` })
   let answering = true
   loop.subscribe((n) => {
-    if (answering) void loop.publish(n + 1)
+    if (!answering) return
+    const answer = () => void loop.publish(n + 1)
+    if (paceMs === 0) answer()
+    else setTimeout(answer, paceMs)
   })
   void loop.publish(0)
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -491,24 +495,28 @@ async function onBroadcastAnswerOrder() {
   return seen
 }
 
-/** A listener that answers every message on its own key until stop() or a refused publish; returns once it answered, or
- *  10 s pass. */
-async function onBroadcastSelfAnswer() {
+/** A listener that answers every message on its own key, `paceMs` after it, until stop() or a refused publish; returns
+ *  once one of its answers came back, or 10 s pass. */
+async function onBroadcastSelfAnswer(paceMs: number) {
   const key = `room:self-answer:${crypto.randomUUID()}`
   let answers = 0
+  let pending: ReturnType<typeof setTimeout> | undefined
   // A store like Redis delivers a message to local subscribers once it comes back through the store.
   const answered = Promise.withResolvers<void>()
   const off = Broadcast.subscribe<number>(key, (n) => {
     answers++
-    answered.resolve()
+    if (n > 0) answered.resolve()
     // Past the answer bound the publish is rejected, and the listener stops.
-    Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    const answer = () => Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    if (paceMs === 0) answer()
+    else pending = setTimeout(answer, paceMs)
   })
   void Broadcast.publish(key, 0)
   await within10s(answered.promise)
   return {
     stop: async () => {
       off()
+      clearTimeout(pending)
       return answers
     },
   }

@@ -1,7 +1,8 @@
 export { testFileUpload }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, serverRuntime } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import type { LaneView } from '../../lane'
 import { Agent, request } from 'node:http'
 import { request as requestOverTls } from 'node:https'
 
@@ -67,7 +68,8 @@ async function post(kind: 'bin' | 'txt', body: BodyInit, cookie?: string) {
   }
 }
 
-function testFileUpload(isDev = false, inDocker = false) {
+function testFileUpload(lane: LaneView) {
+  const { isDev, inDocker } = lane
   test('file upload: single file + text arg', async () => {
     await navigate(`${getServerUrl()}/file-upload`)
 
@@ -203,7 +205,7 @@ function testFileUpload(isDev = false, inDocker = false) {
         // No single chunk should be near the full file size.
         // Observed empirically: 64 KB (one TCP frame). 128 KB gives 2× headroom.
         // Not on Bun: Bun.serve hands request body chunks of up to 256 KB.
-        if (serverRuntime() !== 'bun') expect(result.maxChunkKB).lessThan(128)
+        if (lane.runtime !== 'bun') expect(result.maxChunkKB).lessThan(128)
         // RSS growth during the 3 s sleep must be well below the 100 MB file size.
         // If the client blasted everything into server buffers, RSS would spike here.
         expect(result.rssGrowthMB).lessThan(5)
@@ -366,7 +368,7 @@ function testFileUpload(isDev = false, inDocker = false) {
   })
 
   // On Node's HTTP/1.1 server, which keeps the connection for the next call.
-  if (process.env.NO_HTTPS && serverRuntime() === 'node')
+  if (!inDocker && lane.runtime === 'node')
     test('file upload: on an HTTP/1.1 keep-alive connection, a call that leaves its 4 MiB File unread does not hold up the next call', async () => {
       const [ignored, greeted] = await postOnOneConnection([
         { kind: 'bin', body: binaryCall('onIgnoreFile', 4 * 1024 * 1024) },

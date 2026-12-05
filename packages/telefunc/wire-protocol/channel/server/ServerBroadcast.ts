@@ -19,6 +19,7 @@ import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTele
 import { broadcastMessages } from '../channelMessages.js'
 import { binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
+import { assertFitsPage, passesPage } from './ServerChannel.js'
 import type { ShieldValidator } from '../../../node/server/shield.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
@@ -31,9 +32,11 @@ import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { MemoryAccount, PublishBody } from './channelMemory.js'
 import { isPromise } from '../../../utils/isPromise.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
+import { PUBLISH_BINARY_FRAME_OVERHEAD_BYTES, PUBLISH_FRAME_OVERHEAD_MAX_BYTES } from '../../wire/frame.js'
 
 import { EVERY_STREAM } from '../ownStream.js'
 import type { BroadcastKind } from '../../wire/payloads.js'
@@ -281,6 +284,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     kind: Kind,
     payload: BroadcastPayload<Kind>,
   ): ChannelPublishAck | Promise<ChannelPublishAck> {
+    assertPublishFitsPage(payload)
     return publishOnPlane({ key: this.key, kind }, payload)
   }
 
@@ -371,6 +375,14 @@ function publishOnPlane<Kind extends BroadcastKind>(
   }
 }
 
+/** Throws where a publish makes a frame larger than a page reads, before a backend or a subscriber takes it. */
+function assertPublishFitsPage(payload: string | Uint8Array): void {
+  if (typeof payload !== 'string') return assertFitsPage(payload.byteLength, PUBLISH_BINARY_FRAME_OVERHEAD_BYTES)
+  if (passesPage(payload, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)) {
+    assertFitsPage(utf8ByteLength(payload), PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
+  }
+}
+
 type BroadcastChannelOptions = {
   key: string
 }
@@ -403,7 +415,9 @@ const Broadcast = {
     options?: BroadcastPublishOptions,
   ): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertBroadcastKey(key)
-    return publishOnPlane({ key, kind: 'text' }, textPayload(stringifyValue(data, 'publish'), options?.lossy))
+    const payload = textPayload(stringifyValue(data, 'publish'), options?.lossy)
+    assertPublishFitsPage(payload)
+    return publishOnPlane({ key, kind: 'text' }, payload)
   },
   /** Receive `(data, info)` for each publish to `key`, in effect once it gets what any server publishes to `key`. */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: { signal?: AbortSignal }): Unsubscribe {
@@ -416,7 +430,9 @@ const Broadcast = {
     options?: BroadcastPublishOptions,
   ): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertBroadcastKey(key)
-    return publishOnPlane({ key, kind: 'binary' }, binaryPayload(data, options?.lossy))
+    const payload = binaryPayload(data, options?.lossy)
+    assertPublishFitsPage(payload)
+    return publishOnPlane({ key, kind: 'binary' }, payload)
   },
   /** As `subscribe()`, for binary publishes. */
   subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
