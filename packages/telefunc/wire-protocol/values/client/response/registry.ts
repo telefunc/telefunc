@@ -7,7 +7,6 @@ import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
-import { PendingValue } from './PendingValue.js'
 import {
   SERIALIZER_PREFIX_STEM,
   SERIALIZER_PREFIX_GENERATOR,
@@ -113,23 +112,20 @@ class ResponseValues {
       assert(isObject(metadata))
       return handOut(reviver.revive(metadata, context))
     }
+    const finish = () => {
+      assert(replacements.size === tags.size)
+      return replaceParsedValues(this.value, replacements)
+    }
     // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
     if (this.features?.has('streams')) {
       // Only a file is revived while it downloads, and its tag is a streams tag.
       assert(loaded.streams)
-      const downloaded = loaded.streams.reviveWithDownloads(tags.values(), replacements, revive, onResume)
-      if (downloaded) {
-        return new PendingValue(
-          downloaded.then(() => {
-            assert(replacements.size === tags.size)
-            return replaceParsedValues(this.value, replacements)
-          }),
-        )
-      }
+      const downloading = loaded.streams.reviveWithDownloads(tags.values(), replacements, revive, onResume, finish)
+      if (downloading) return downloading
     } else {
       for (const tag of tags.values()) replacements.set(tag, revive(tag))
     }
-    return replaceParsedValues(this.value, replacements)
+    return finish()
   }
 }
 

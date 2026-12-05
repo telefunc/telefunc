@@ -3,18 +3,20 @@ export { reviveWithDownloads }
 import { assert } from '../../../../utils/assert.js'
 import { Fifo } from '../../../../utils/Fifo.js'
 import type { ResponseTag } from './registry.js'
-import { isPendingValue, type PendingValue } from './PendingValue.js'
+import { isPendingValue, PendingValue } from './PendingValue.js'
 
 type Settled = { ok: true; tag: ResponseTag; value: unknown } | { ok: false; err: unknown }
 
-/** Revives `tags` into `replacements` with `revive`, or returns a promise of that while files they hold download. A tag
- *  whose metadata holds a file still downloading revives once it is, so that its reviver gets the file as the app does. */
+/** Revives `tags` into `replacements` with `revive`, or returns a `PendingValue` of `finish()` while files they hold
+ *  download. A tag whose metadata holds a file still downloading revives once it is, so that its reviver gets the file as
+ *  the app does. */
 function reviveWithDownloads(
   tags: Iterable<ResponseTag>,
   replacements: Map<object, unknown>,
   revive: (tag: ResponseTag) => unknown,
   onResume: () => void,
-): Promise<void> | undefined {
+  finish: () => unknown,
+): PendingValue<unknown> | undefined {
   const downloading = new Map<ResponseTag, PendingValue<unknown>>()
   const isKnown = (tag: ResponseTag) => replacements.has(tag) && !isPendingValue(replacements.get(tag))
   /** The tags each tag's value is awaited by, and how many values each of those still awaits. */
@@ -69,7 +71,7 @@ function reviveWithDownloads(
     }
     watchDownloading()
     while (open > 0) {
-      // A turn before each reviver: an abort the previous one queued stops it.
+      // A turn before each completed download: an abort the previous one queued stops it.
       if (settled.length > 0) await Promise.resolve()
       else await new Promise<void>((resolve) => (wake = resolve))
       const next = settled.shift()
@@ -81,6 +83,7 @@ function reviveWithDownloads(
       reviveDependents(next.tag)
       watchDownloading()
     }
+    return finish()
   }
-  return reviveDownloaded()
+  return new PendingValue(reviveDownloaded())
 }
