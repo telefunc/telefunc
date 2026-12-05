@@ -252,22 +252,28 @@ describe('cloudflare adapter entrypoint', () => {
     expect(upgradeResponse).toBeInstanceOf(Response)
     expect(mocks.crosswsAdapter.handleDurableUpgrade).toHaveBeenCalled()
 
-    const response = await instance.fetch(
-      new Request('https://telefunc.test/_telefunc', {
-        headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
-      }),
-    )
-    // `serveDurableObject()` computes the context only once the request is a valid telefunction call.
+    const env = { TelefuncDurableObject: binding }
+    const headers = { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' }
+    const post = (path: string, kind: string) =>
+      new Request(`https://telefunc.test${path}`, {
+        method: 'POST',
+        headers: { ...headers, 'x-telefunc-request': kind },
+        body: '{"name":"whoami"}',
+      })
+    // Only a telefunction call computes the context.
+    for (const request of [post('/_telefunc', 'sse'), post('/else', 'txt')]) {
+      await instance.fetch(request)
+      expect(mocks.telefuncMock).toHaveBeenLastCalledWith({ request }, expect.any(GcRegistry))
+    }
     expect(getContext).not.toHaveBeenCalled()
-    expect(mocks.telefuncMock).toHaveBeenCalledWith(
-      { request: expect.any(Request), context: expect.any(Function) },
+    getContext.mockImplementationOnce(async (request: Request) => ({ userId: (await request.clone().json()).name }))
+    const request = post('/_telefunc', 'txt')
+    const response = await instance.fetch(request)
+    expect(getContext).toHaveBeenCalledWith(request, env)
+    expect(mocks.telefuncMock).toHaveBeenLastCalledWith(
+      { request, context: { userId: 'whoami' } },
       expect.any(GcRegistry),
     )
-    const [{ request, context }] = mocks.telefuncMock.mock.lastCall as unknown as [
-      { request: Request; context: () => unknown },
-    ]
-    expect(await context()).toEqual({ userId: 'user-1' })
-    expect(getContext).toHaveBeenCalledWith(request, { TelefuncDurableObject: binding })
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
     expect(mocks.transportInstances[0]?.attachIsolateInfo).toHaveBeenCalledWith('weur')
 

@@ -142,8 +142,11 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
-        const httpRequest = getContext ? { request, context: () => getContext(request, this.env) } : { request }
-        const httpResponse = await serveDurableObject(httpRequest, this.gcRegistry)
+        // Before `serveDurableObject()` reads the body, so the callback can still read `request.clone()`.
+        const requestKind = request.method === 'POST' ? getRequestKind(request, getTelefuncUrl()) : REQUEST_KIND.INVALID
+        const isCall = requestKind === REQUEST_KIND.TEXT || requestKind === REQUEST_KIND.BINARY
+        const context = getContext && isCall ? await getContext(request, this.env) : undefined
+        const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })

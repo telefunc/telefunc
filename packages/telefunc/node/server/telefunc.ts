@@ -30,6 +30,8 @@ type HttpRequestResolved = {
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
   gcRegistry?: GcRegistry
+  /** Whether another handler already answered, where the host lends its response: Node's `res`. */
+  isResponseSent?: () => boolean
 }
 
 type HttpRequest =
@@ -82,9 +84,10 @@ async function serveDurableObject(httpRequest: HttpRequest, gcRegistry: GcRegist
 
 async function runRequest(
   httpRequest: HttpRequest,
-  { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
+  { response, gcRegistry }: { response?: ServerResponse; gcRegistry?: GcRegistry } = {},
 ): Promise<HttpResponse> {
-  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
+  const isResponseSent = response && (() => response.headersSent)
+  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry, isResponseSent }
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
@@ -129,7 +132,7 @@ async function serveNode(
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
-  // Another handler can answer while `context()` runs.
+  // Another handler can answer while `context()` runs, or while the telefunction does.
   if (res.headersSent) {
     httpResponse.getReadableNodeStream().destroy()
     return false

@@ -9,7 +9,8 @@ import { registerTelefunction } from '../node/server/runTelefunc/loadTelefuncFil
 import { GcRegistry } from '../utils/GcRegistry.js'
 
 config.disableNamingConvention = true
-registerTelefunction(async () => getContext<{ user?: string }>().user ?? null, 'whoami', '/node.context.telefunc.ts')
+const whoami = vi.fn(async () => getContext<{ user?: string }>().user ?? null)
+registerTelefunction(whoami, 'whoami', '/node.context.telefunc.ts')
 
 const WHOAMI = JSON.stringify({ file: '/node.context.telefunc.ts', name: 'whoami', args: [] })
 
@@ -86,7 +87,7 @@ test('`serve({ req, res })` runs the telefunction with the context a function re
       served = await telefunc.serve({ req, res, context: req.headers['x-test-late'] ? lateContext : context })
       if (!served && !res.headersSent) res.end('the app')
     } catch (err) {
-      res.writeHead(599).end(String(err))
+      if (!res.headersSent) res.writeHead(599).end(String(err))
     }
   })
   onTestFinished(async () => {
@@ -115,8 +116,10 @@ test('`serve({ req, res })` runs the telefunction with the context a function re
   expect(await readUser(await send())).toBe('alice')
   expect(await readUser(await send({ headers: { 'x-test-array': '1' } }))).toBe('alice')
   expect(context).toHaveBeenCalledTimes(2)
-  // Another handler answered while the context was computed.
+  // Another handler answered while the context was computed: the telefunction doesn't run.
+  const calls = whoami.mock.calls.length
   const late = await send({ headers: { 'x-test-late': '1' } })
   expect([late.status, await late.text()]).toEqual([503, 'deadline'])
   expect(served).toBe(false)
+  expect(whoami).toHaveBeenCalledTimes(calls)
 })

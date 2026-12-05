@@ -292,12 +292,14 @@ async function runTelefunc_(
     context,
     clientGone,
     gcRegistry,
+    isResponseSent,
   }: {
     request: Request
     readable?: StreamReadableNode
     context?: ServeContext
     clientGone: AbortSignal
     gcRegistry?: GcRegistry
+    isResponseSent?: () => boolean
   },
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
@@ -387,6 +389,8 @@ async function runTelefunc_(
       } catch (err) {
         throw new ContextError(err)
       }
+      // Another handler answered while `context()` ran: the caller was told the call failed, so it doesn't run.
+      if (isResponseSent?.()) return { ...serverError }
     }
     objectAssign(runContext, {
       context: {
