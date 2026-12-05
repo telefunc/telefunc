@@ -4,7 +4,6 @@ import {
   type BackendReceiver,
   type CloudflareMember,
   DriverAttempt,
-  OrderedStubs,
   currentCloudflareMember,
   getOrCreate,
   hostLocal,
@@ -16,42 +15,38 @@ import {
   type CallOptions,
   type Invoke,
   type LeaseOrder,
+  type TelefuncExtensionStub,
 } from 'telefunc/__internal'
-import type { LaneId, RoomSubscriptionSource } from '../backend/contract.js'
+import type { DroppedCommit, LaneId, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
+import { encodeRoomRecord } from '../server/lanes/lanes.js'
 import { assert } from '../utils/assert.js'
-import { laneRoute, routeScope, type RouteInstallation } from './routes.js'
-import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
+import { laneRoute, lossyLaneSlot, routeScope, type RouteInstallation } from './routes.js'
+import type { CommitWire, OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
-import type { CloudflareRoomAuthorityStub } from './objects.js'
-import type { CloudflareRoomDriver } from './CloudflareRoomDriver.js'
+import { roomAuthorityStub, roomAuthorityTarget, type CloudflareRoomAuthorityStub } from './objects.js'
 
 const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
 const REGISTER_RETRY_MIN_MS = 100
 const REGISTER_RETRY_MAX_MS = 5_000
 
-/** A session DO's Room part: its subscriptions, made by the first subscribe or lane commit made in it. */
-type RoomSession = { readonly id: string; subscriptions: RoomSessionSubscriptions | null }
-
 /** The Room subscriptions of the session DO whose call this is, null outside a session DO's call. */
-function currentRoomSessionSubscriptions(driver: CloudflareRoomDriver): RoomSessionSubscriptions | null {
-  const session = hostLocal<RoomSession | null>(ROOM_SESSION, (host) =>
-    host.id === null ? null : { id: host.id, subscriptions: null },
-  )
-  if (session === null) return null
-  const member = currentCloudflareMember()
-  assert(member !== undefined) // a session DO's call runs in its Cloudflare session
-  return (session.subscriptions ??= new RoomSessionSubscriptions({ sessionId: session.id, member, driver }))
+function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
+  return hostLocal<RoomSessionSubscriptions | null>(ROOM_SESSION, ({ id }) => {
+    if (id === null) return null
+    const member = currentCloudflareMember()
+    assert(member !== undefined)
+    return new RoomSessionSubscriptions({ sessionId: id, member })
+  })
 }
 
 /** The attempts a room's next renewal renews, once its timer fires. */
-type RoomRenewal = { attempts: Set<CloudflareRoomAttempt>; timer: ReturnType<typeof setTimeout> }
+type RoomRenewal = { attempts: Set<CloudflareRoomAttempt>; since: number; timer: ReturnType<typeof setTimeout> }
 
-type RoomSessionSubscriptionsOptions = { sessionId: string; member: CloudflareMember; driver: CloudflareRoomDriver }
+type RoomSessionSubscriptionsOptions = { sessionId: string; member: CloudflareMember }
 
 /** A session DO's Room subscriptions, and its calls to room authorities. */
 class RoomSessionSubscriptions {
-  private readonly authorityCalls = new OrderedStubs<CloudflareRoomAuthorityStub>()
   private readonly grants = new HolderGrants()
   /** By room: a session's lanes of a room renew in one call, which the first of them to register times. */
   private readonly renewals = new Map<string, RoomRenewal>()
@@ -59,17 +54,14 @@ class RoomSessionSubscriptions {
   private readonly attempts = new Map<string, CloudflareRoomAttempt>()
   private readonly id: string
   private readonly member: CloudflareMember
-  private readonly driver: CloudflareRoomDriver
 
-  constructor({ sessionId, member, driver }: RoomSessionSubscriptionsOptions) {
+  constructor({ sessionId, member }: RoomSessionSubscriptionsOptions) {
     this.id = sessionId
     this.member = member
-    this.driver = driver
   }
 
-  /** The lane's frames reach `receiver` from the Broadcast coordinator in this session's bucket, which the route it
-   *  registers names, or the operation that carries it does. A later subscription to the lane takes them over, those
-   *  committed under this one's lease too. */
+  /** The lane's frames reach `receiver` in the bucket named by its route or the operation carrying it. A later
+   *  subscription takes over the lane, including frames committed under this one's lease. */
   subscribe({ roomId, inc, lane, registeredBy }: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
     const { bucket } = this.member
     assert(bucket !== null, 'A Room subscription registers from a session that knows its bucket')
@@ -111,10 +103,11 @@ class RoomSessionSubscriptions {
       wanted: () => attempt.state() !== 'closed' && options.wanted?.() !== false,
       paused: true,
     }
+    const payload = encodeRoomRecord(args)
     const wire = await this.grants.send(
       roomId,
       () => this.grantHere(roomId, callOptions),
-      (order) => this.carry(attempt, args, order, callOptions),
+      (order) => this.carry(attempt, payload, order, { ...callOptions, bytes: payload.byteLength }),
     )
     if (wire.kind === 'done' && wire.registered === true) attempt.registeredBy()
     return wire
@@ -125,7 +118,7 @@ class RoomSessionSubscriptions {
    *  if that came, and applies it once, so an operation whose answer was lost learns what it did. */
   private async carry(
     attempt: CloudflareRoomAttempt,
-    args: OperationArgs['join'],
+    payload: Uint8Array,
     order: Promise<LeaseOrder>,
     options: CallOptions,
   ): Promise<OperationWire<OperationValue['join']> | 'regrant'> {
@@ -133,35 +126,72 @@ class RoomSessionSubscriptions {
     const retry = new TransientRetry()
     for (;;) {
       let sent = false
-      const send = order.then((order) => (authority: CloudflareRoomAuthorityStub) => {
-        sent = true
-        attempt.sending()
-        return authority.runJoinWithInbox(inc, args, { route: attempt.route, order })
-      })
       try {
-        return await this.callAuthority(roomId, send, options)
+        return await this.callAuthority(roomId, afterGrant(), options)
       } catch (error) {
         const reason = retry.reasonFor(error)
         const delay = sent ? retry.delayAfter(error) : null
         if (delay === null) throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
       }
+
+      async function afterGrant() {
+        const granted = await order
+        return (authority: CloudflareRoomAuthorityStub) => {
+          sent = true
+          attempt.sending()
+          return authority.runJoinWithInbox(inc, payload, { route: attempt.route, order: granted })
+        }
+      }
     }
   }
 
-  /** Calls the room's authority through the ordered stub this session keeps for it, so a room's commits and route calls
-   *  reach its authority in the order they were made. A line opens a fresh stub: a stub that rejected may be broken. */
+  /** Authority calls share the session's order to this room. */
   callAuthority<T>(
     roomId: string,
     invoke: Invoke<CloudflareRoomAuthorityStub, T> | Promise<Invoke<CloudflareRoomAuthorityStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    return this.authorityCalls.call(roomId, () => this.driver.stub(roomId), invoke, options)
+    const through = (fn: Invoke<CloudflareRoomAuthorityStub, T>) => (peer: TelefuncExtensionStub) =>
+      fn(roomAuthorityStub(peer))
+    const { links } = this.member
+    const target = this.authorityTarget(roomId)
+    const answer = links.call(target, typeof invoke === 'function' ? through(invoke) : whenReady(invoke), {
+      opensLink: true,
+      ...options,
+    })
+    if (options?.paused === true) return answer
+    const renewal = this.renewals.get(roomId)
+    if (renewal === undefined || Date.now() - renewal.since < LEASE_RENEW_EVERY_MS / 2) return answer
+    if (links.pausedFor(target.name) === 0) void this.renewRoutes(roomId)
+    return answer
+
+    async function whenReady(deferred: Promise<Invoke<CloudflareRoomAuthorityStub, T>>) {
+      return through(await deferred)
+    }
   }
 
-  /** How long the room's authority gets no registration of this session's, after it answered overloaded. */
+  async commitLane(args: Parameters<CloudflareRoomAuthorityStub['commitLane']>): Promise<CommitWire | DroppedCommit> {
+    const [roomId, inc, lane, payload, opts] = args
+    const target = this.authorityTarget(roomId)
+    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(...args)
+    const options = {
+      bytes: payload.byteLength,
+      opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
+    }
+    const slot = lossyLaneSlot(inc, lane, opts)
+    if (slot === undefined) return this.member.links.call(target, invoke, options)
+    return (await this.member.links.call(target, invoke, { ...options, slot })) ?? { kind: 'dropped' }
+  }
+
+  private authorityTarget(roomId: string) {
+    const { bucket } = this.member
+    assert(bucket !== null, 'A Room call from a session requires its bucket')
+    return roomAuthorityTarget(roomId, bucket)
+  }
+
   pausedFor(roomId: string): number {
-    return this.authorityCalls.pausedFor(roomId)
+    return this.member.links.pausedFor(this.authorityTarget(roomId).name)
   }
 
   /** A registration or removal of a route at the room's authority, through its ordered stub, with this session's grant
@@ -174,13 +204,13 @@ class RoomSessionSubscriptions {
     return this.grants.send(
       roomId,
       () => this.grantHere(roomId, options),
-      (order) =>
-        this.callAuthority(
-          roomId,
-          order.then((order) => (authority: CloudflareRoomAuthorityStub) => write(authority, order)),
-          options,
-        ),
+      (order) => this.callAuthority(roomId, afterGrant(order), options),
     )
+
+    async function afterGrant(grant: Promise<LeaseOrder>) {
+      const order = await grant
+      return (authority: CloudflareRoomAuthorityStub) => write(authority, order)
+    }
   }
 
   /** A grant for this session's writes of routes at the room's authority. */
@@ -202,6 +232,7 @@ class RoomSessionSubscriptions {
     const { roomId } = attempt.route
     const renewal = getOrCreate(this.renewals, roomId, () => ({
       attempts: new Set<CloudflareRoomAttempt>(),
+      since: Date.now(),
       timer: setTimeout(() => void this.renewRoutes(roomId), LEASE_RENEW_EVERY_MS),
     }))
     renewal.attempts.add(attempt)
@@ -209,11 +240,12 @@ class RoomSessionSubscriptions {
 
   /** `attempts`' renewal, which the room's overload pause kept from being sent, goes once the pause ends, with whatever
    *  else of the room is due by then. */
-  private renewAfterPause(roomId: string, attempts: CloudflareRoomAttempt[]): void {
+  private renewAfterPause(roomId: string, attempts: CloudflareRoomAttempt[], since: number): void {
     const renewal = this.renewals.get(roomId)
     if (renewal !== undefined) clearTimeout(renewal.timer)
     const next = {
       attempts: renewal?.attempts ?? new Set<CloudflareRoomAttempt>(),
+      since: Math.min(renewal?.since ?? since, since),
       timer: setTimeout(() => void this.renewRoutes(roomId), this.pausedFor(roomId)),
     }
     for (const attempt of attempts) next.attempts.add(attempt)
@@ -231,20 +263,21 @@ class RoomSessionSubscriptions {
   private async renewRoutes(roomId: string): Promise<void> {
     const renewal = this.renewals.get(roomId)
     assert(renewal !== undefined)
+    clearTimeout(renewal.timer)
     const attempts = [...renewal.attempts]
     this.renewals.delete(roomId)
     const sentAt = Date.now()
     let results: RenewWire[]
     try {
       results = await this.callAuthority(roomId, (authority) => authority.renewRoutes(attempts.map((a) => a.route)), {
-        deadline: Date.now() + LEASE_RENEW_EVERY_MS,
+        deadline: sentAt + LEASE_RENEW_EVERY_MS,
         paused: true,
       })
     } catch (error) {
       const live = attempts.filter((attempt) => attempt.state() !== 'closed')
       const again = live.filter((attempt) => attempt.renewsAfterPause(error))
       for (const attempt of live) if (!again.includes(attempt)) attempt.lose(error)
-      if (again.length > 0) this.renewAfterPause(roomId, again)
+      if (again.length > 0) this.renewAfterPause(roomId, again, renewal.since)
       return
     }
     // The room counts a renewal it renewed as this session's activity, which keeps its grant there.

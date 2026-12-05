@@ -5,6 +5,7 @@ export {
   participantGoneError,
   participantLeftError,
   messageLostError,
+  publishDroppedError,
   toRoomFailure,
   ROOM_BUG_MESSAGE,
   CLIENT_ROOM_BUG_MESSAGE,
@@ -43,6 +44,10 @@ function messageLostError(): RoomError {
     'MESSAGE_LOST',
     "Message may not be delivered: its handoff to the recipient failed, and it isn't sent again",
   )
+}
+
+function publishDroppedError(): RoomError {
+  return new RoomError('PUBLISH_DROPPED', 'Lossy publish was dropped before the room could commit it')
 }
 
 const ROOM_BUG_MESSAGE = 'Internal Server Error — see server logs'
