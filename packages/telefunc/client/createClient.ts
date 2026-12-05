@@ -5,8 +5,12 @@ import { remoteTelefunctionCall } from './remoteTelefunctionCall.js'
 import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
 import { randomUuid } from '../utils/randomUuid.js'
 
-// An async generator's call is iterated directly with `for await`, or awaited for the generator.
-type Promisify<T> = T extends AsyncIterable<any> ? T & Promise<T> : Promise<Awaited<T>>
+// As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
+type Promisify<T> = T extends PromiseLike<infer U>
+  ? Promise<Awaited<U>>
+  : T extends AsyncIterable<any>
+    ? T & Promise<T>
+    : Promise<Awaited<T>>
 
 type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
 

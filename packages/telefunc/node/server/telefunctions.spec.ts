@@ -204,4 +204,10 @@ describe('createClient()', () => {
     type Api = { version: () => Promise<string> & { child: { pid: number } } }
     expectTypeOf(createClient<Api>().version).returns.toEqualTypeOf<Promise<string>>()
   })
+
+  it('types the call of a thenable that is also async iterable as the server awaits it', () => {
+    type Query = PromiseLike<string[]> & AsyncIterable<string> & { exec: () => Promise<string[]> }
+    type Api = { orders: () => Query }
+    expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
+  })
 })
