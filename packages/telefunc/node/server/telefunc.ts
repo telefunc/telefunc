@@ -9,7 +9,7 @@ import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeH
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isTelefuncUrl } from './isTelefuncUrl.js'
-import { assertTelefunctions, type Telefunctions } from './runTelefunc/valueCatalog.js'
+import { assertTelefunctions, type Telefunctions, type TelefunctionsOption } from './runTelefunc/valueCatalog.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
@@ -30,43 +30,39 @@ type HttpRequestResolved = {
   telefunctions?: Telefunctions
 }
 
-type HttpRequest =
-  | {
-      /** The URL of the HTTP Request */
-      url: string
-      /** The method of the HTTP Request ('GET', 'POST', ...) */
-      method: string
-      /** The body of HTTP Request. */
-      body: string
-      /** The HTTP request headers */
-      headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
-      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
-    }
-  | {
-      /** The request object. */
-      request: Request
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
-      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
-    }
-  | {
-      /** The URL of the HTTP Request */
-      url: string
-      /** The method of the HTTP Request ('GET', 'POST', ...) */
-      method: string
-      /** The Node.js `req` readable stream. */
-      readable: Readable
-      /** The HTTP request headers */
-      headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
-      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
-    }
+type HttpRequest = TelefunctionsOption &
+  (
+    | {
+        /** The URL of the HTTP Request */
+        url: string
+        /** The method of the HTTP Request ('GET', 'POST', ...) */
+        method: string
+        /** The body of HTTP Request. */
+        body: string
+        /** The HTTP request headers */
+        headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
+        /** The context object, see https://telefunc.com/getContext  */
+        context?: Telefunc.Context
+      }
+    | {
+        /** The request object. */
+        request: Request
+        /** The context object, see https://telefunc.com/getContext  */
+        context?: Telefunc.Context
+      }
+    | {
+        /** The URL of the HTTP Request */
+        url: string
+        /** The method of the HTTP Request ('GET', 'POST', ...) */
+        method: string
+        /** The Node.js `req` readable stream. */
+        readable: Readable
+        /** The HTTP request headers */
+        headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
+        /** The context object, see https://telefunc.com/getContext  */
+        context?: Telefunc.Context
+      }
+  )
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
  * @returns HTTP Response
