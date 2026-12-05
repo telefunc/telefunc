@@ -5,6 +5,7 @@ import type { TelefuncFiles, Telefunction } from '../types.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
 import { assertTelefunction } from './assertTelefunction.js'
 import { getServerConfig } from '../serverConfig.js'
+import { isCallable } from '../../../utils/isCallable.js'
 import pc from '@brillout/picocolors'
 
 async function findTelefunction(runContext: {
@@ -31,11 +32,14 @@ async function findTelefunction(runContext: {
     if (!telefuncFile) {
       return null
     }
-    if (!(runContext.telefunctionName in telefuncFile.fileExports)) {
+    if (!Object.hasOwn(telefuncFile.fileExports, runContext.telefunctionName)) {
       return null
     }
     const telefunction = telefuncFile.fileExports[runContext.telefunctionName]
-    assertTelefunction(telefunction, runContext.telefunctionName, telefuncFile.filePath)
+    if (!isCallable<Telefunction>(telefunction)) {
+      assertTelefunction(telefunction, runContext.telefunctionName, telefuncFile.filePath)
+      return null
+    }
     if (!runContext.serverConfig.disableNamingConvention) {
       await assertNamingConvention(
         telefunction,
@@ -84,10 +88,11 @@ async function findTelefunction(runContext: {
         )
         .join('')
     } else {
-      assert(!telefuncFile.fileExports[runContext.telefunctionName])
       assert(telefuncFile.filePath === runContext.telefuncFilePath)
       errMsg += `the file ${telefuncFile.filePath} doesn't export a telefunction named "${runContext.telefunctionName}". `
-      const telefuncFileExportNames = Object.keys(telefuncFile.fileExports)
+      const telefuncFileExportNames = Object.keys(telefuncFile.fileExports).filter((exportName) =>
+        isCallable(telefuncFile.fileExports[exportName]),
+      )
       if (telefuncFileExportNames.length === 0) {
         errMsg += `(The file ${telefuncFile.filePath} doesn't export any telefunction.)`
       } else {

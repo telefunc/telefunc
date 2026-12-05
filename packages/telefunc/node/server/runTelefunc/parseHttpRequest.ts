@@ -33,6 +33,7 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
+import { isFileKey } from '../../../utils/toFileKey.js'
 
 /** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
  *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
@@ -294,7 +295,13 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 }
 
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
-  if (!hasProp(parsed, 'file', 'string') || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
+  if (
+    !hasProp(parsed, 'file', 'string') ||
+    !hasProp(parsed, 'name', 'string') ||
+    !hasProp(parsed, 'args', 'array') ||
+    !isFileKey(parsed.file) ||
+    parsed.name.includes(':')
+  ) {
     logParseError('Telefunc request body has unexpected content', runContext)
     return { isMalformedRequest: true }
   }
