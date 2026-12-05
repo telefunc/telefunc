@@ -1,7 +1,8 @@
 export { testStreaming, testStreamingRequestContext }
 
+import { readFileSync } from 'node:fs'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, expectServerError } from '../../e2e-utils'
+import { navigate, getResult, expectServerError, withRoute } from '../../e2e-utils'
 import { resetServerState, serverState, serverMemory } from '../../control'
 import type { LaneView } from '../../lane'
 
@@ -22,6 +23,36 @@ function testStreamingRequestContext() {
 
 function testStreaming(lane: LaneView) {
   const { inDocker } = lane
+  if (!lane.isDev) {
+    test("streaming: a call whose streams code can't load rejects with ConnectionError, and the next call loads it", async () => {
+      await navigate(`${getServerUrl()}/streaming`)
+      const manifest: Record<string, { file: string }> = JSON.parse(
+        readFileSync(new URL('./dist/nested/assets.json', import.meta.url), 'utf8'),
+      )
+      const streams = Object.entries(manifest).find(([key]) =>
+        key.endsWith('/wire-protocol/values/client/streams.js'),
+      )?.[1]
+      if (!streams) throw new Error('The manifest has no streams chunk')
+      let requests = 0
+      await withRoute(
+        `**/${streams.file}`,
+        (route) => (++requests === 1 ? route.fulfill({ status: 503 }) : route.fallback()),
+        async () => {
+          await page.click('#test-readable-stream')
+          await autoRetry(async () => {
+            expect(await getResult('#streaming-result')).deep.equal({ connectionError: true })
+          })
+          await page.click('#test-readable-stream')
+          await autoRetry(async () => {
+            expect((await getResult('#streaming-result')).content).toBe('hello stream')
+          })
+        },
+      )
+      expect(requests).toBe(2)
+      expectLog('the server responded with a status of 503')
+    })
+  }
+
   test('streaming: ReadableStream return', async () => {
     await navigate(`${getServerUrl()}/streaming`)
 

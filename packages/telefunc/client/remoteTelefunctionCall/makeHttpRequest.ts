@@ -26,20 +26,23 @@ import {
 
 const method = 'POST'
 
-async function makeHttpRequest(callContext: {
-  telefuncUrl: string
-  httpRequestBody: string | Blob
-  telefunctionName: string
-  telefuncFilePath: string
-  headers: Record<string, string> | null
-  fetch: typeof globalThis.fetch | null
-  abortController: AbortController
-  channel: { transports: ChannelTransports }
-  requestCloseHandlers: CloseHandler[]
-  extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
-  connectionKey?: string
-  channelIdleTimeout?: number
-}): Promise<unknown> {
+async function makeHttpRequest(
+  callContext: {
+    telefuncUrl: string
+    httpRequestBody: string | Blob
+    telefunctionName: string
+    telefuncFilePath: string
+    headers: Record<string, string> | null
+    fetch: typeof globalThis.fetch
+    abortController: AbortController
+    channel: { transports: ChannelTransports }
+    requestCloseHandlers: CloseHandler[]
+    extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
+    connectionKey?: string
+    channelIdleTimeout?: number
+  },
+  headers = callContext.headers,
+): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
   const requestUrl = getMarkedRequestUrl(getSessionUrl(callContext.telefuncUrl), requestKind)
@@ -47,7 +50,7 @@ async function makeHttpRequest(callContext: {
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
   let response: Response
   try {
-    const fetch = callContext.fetch ?? window.fetch
+    const { fetch } = callContext
     response = await fetch(requestUrl, {
       method,
       body: callContext.httpRequestBody,
@@ -55,7 +58,7 @@ async function makeHttpRequest(callContext: {
       headers: {
         ...contentType,
         ...requestKindHeader,
-        ...callContext.headers,
+        ...headers,
       },
       signal: callContext.abortController.signal,
     })

@@ -11,7 +11,8 @@ import type {
   ChannelCloseResult,
 } from '../channel.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
-import { Outcome, makePublishInfo, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
+import { Outcome, makePublishInfo, neverOpened, unsubscribeOf, type Unsubscribe } from '../channel.js'
+import { stringifyValue } from '../../wire/stringifyValue.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { ServerChannel, assertFitsPage, passesPage } from './ServerChannel.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'

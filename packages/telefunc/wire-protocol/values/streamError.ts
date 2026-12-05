@@ -2,7 +2,7 @@ export { encodeStreamError, throwStreamError }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { stringifyValue } from '../channel/channel.js'
+import { stringifyValue } from '../wire/stringifyValue.js'
 import { assert } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { textDecoder, textEncoder } from '../wire/envelope.js'

@@ -2,7 +2,7 @@ export { listenerAnswer, forListener }
 
 import { HEADER } from '../wire/header.js'
 import type { Registration } from '../../utils/Listeners.js'
-import { stringifyValue } from './channel.js'
+import { stringifyValue } from '../wire/stringifyValue.js'
 
 /** What `listeners[i]` gets of `value`: bytes of its own, which it may keep or transfer without touching another
  *  listener's. The last takes `value` itself where its buffer holds only it and the `ahead` bytes its frame has before
