@@ -13,25 +13,14 @@ const asyncGeneratorReplacer: StreamingReplacerType<AsyncGeneratorContract, Serv
     const { metadata, close, abort } = context.sendStream(() => asyncGeneratorReplacer.createProducer(value))
     return { metadata, close, abort }
   },
-  createProducer: (value) => {
-    const chunks = (async function* () {
-      try {
-        while (true) {
-          const { done, value: chunk } = await value.next()
-          if (done) break
-          yield textEncoder.encode(stringify(chunk))
-        }
-      } finally {
-        await value.return(undefined)
-      }
-    })()
-    return {
-      chunks,
-      cancel: () => {
-        chunks.return(undefined)
-        // Nothing awaits this: it rejects with an error from the generator's finally.
-        value.return(undefined).catch(() => {})
-      },
-    }
-  },
+  createProducer: (value) => ({
+    async next() {
+      const result = await value.next()
+      return result.done ? result : { done: false, value: textEncoder.encode(stringify(result.value)) }
+    },
+    cancel() {
+      // Nothing awaits this: it rejects with an error from the generator's finally.
+      value.return(undefined).catch(() => {})
+    },
+  }),
 }

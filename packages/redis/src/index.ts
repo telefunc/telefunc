@@ -34,7 +34,7 @@ const DEFAULT_PREFIX = 'tf:'
 const HEADER_BYTES = 16
 const U32_RANGE = 0x1_0000_0000
 
-/** KEYS[1]=seq counter, KEYS[2]=broadcast channel, ARGV[1]=payload bytes; returns [seq,ts]. */
+/** KEYS[1]=seq counter, ARGV[1]=broadcast channel (not a key, so keyPrefix/Cluster slots don't apply), ARGV[2]=payload bytes; returns [seq,ts]. */
 const PUBLISH_LUA = `
 local seq = redis.call('INCR', KEYS[1])
 local t = redis.call('TIME')
@@ -44,7 +44,7 @@ local seq_lo = seq - seq_hi * 4294967296
 local ts_hi = math.floor(ts / 4294967296)
 local ts_lo = ts - ts_hi * 4294967296
 local header = struct.pack('>I4I4I4I4', seq_hi, seq_lo, ts_hi, ts_lo)
-redis.call('PUBLISH', KEYS[2], header .. ARGV[1])
+redis.call('PUBLISH', ARGV[1], header .. ARGV[2])
 return {seq, ts}
 `.trim()
 
@@ -59,10 +59,11 @@ class RedisTransport implements BroadcastTransport {
   /** Each listener's SUBSCRIBE until Redis acknowledges it, in the order they were sent. */
   private readonly subscribing = new Map<string, { ack: Promise<unknown>; order: number }>()
   private subscribesSent = 0
-  /** A failed SUBSCRIBE fails publishes while its listener remains registered. */
+  /** Failed SUBSCRIBE errors per channel; rejects publishes on that channel while the listener stays registered. */
   private readonly failedSubscribes = new Map<string, unknown>()
   /** Publishes waiting for the SUBSCRIBEs sent before them, oldest first. */
-  private readonly waiters: { upTo: number; resolve: () => void; reject: (err: unknown) => void }[] = []
+  private readonly waiters: { channel: string; upTo: number; resolve: () => void; reject: (err: unknown) => void }[] =
+    []
   /** Publishes waiting or about to resume, so a later one keeps its place behind them. */
   private waiting = 0
 
@@ -70,8 +71,9 @@ class RedisTransport implements BroadcastTransport {
     this.publisher = options.redis
     this.subscriber = options.redis.duplicate()
     this.prefix = options.prefix ?? DEFAULT_PREFIX
-    this.publisher.defineCommand(PUBLISH_CMD, { numberOfKeys: 2, lua: PUBLISH_LUA })
+    this.publisher.defineCommand(PUBLISH_CMD, { numberOfKeys: 1, lua: PUBLISH_LUA })
     this.subscriber.on('messageBuffer', this.onMessage)
+    this.subscriber.on('error', this.onSubscriberError)
   }
 
   async send(key: string, payload: string): Promise<{ seq: number; timestamp: number }> {
@@ -82,32 +84,40 @@ class RedisTransport implements BroadcastTransport {
     return this.publish(this.channelKey(key, 'b'), this.seqKey(key), payload)
   }
 
-  listen(key: string, onMessage: TextOnMessage): () => void {
+  /** In effect once Redis acknowledged its SUBSCRIBE. */
+  listen(key: string, onMessage: TextOnMessage): { unsubscribe: () => void; opened: Promise<void> } {
     const channel = this.channelKey(key, 't')
     assert(!this.textCallbacks.has(channel), `Duplicate text listener for key "${key}"`)
     this.textCallbacks.set(channel, onMessage)
-    this.subscribe(channel)
-    return () => {
+    const opened = this.subscribe(channel)
+    const unsubscribe = () => {
       this.textCallbacks.delete(channel)
       this.unsubscribe(channel)
     }
+    return { unsubscribe, opened }
   }
 
-  listenBinary(key: string, onMessage: BinaryOnMessage): () => void {
+  /** In effect once Redis acknowledged its SUBSCRIBE. */
+  listenBinary(key: string, onMessage: BinaryOnMessage): { unsubscribe: () => void; opened: Promise<void> } {
     const channel = this.channelKey(key, 'b')
     assert(!this.binaryCallbacks.has(channel), `Duplicate binary listener for key "${key}"`)
     this.binaryCallbacks.set(channel, onMessage)
-    this.subscribe(channel)
-    return () => {
+    const opened = this.subscribe(channel)
+    const unsubscribe = () => {
       this.binaryCallbacks.delete(channel)
       this.unsubscribe(channel)
     }
+    return { unsubscribe, opened }
   }
 
-  private subscribe(channel: string): void {
+  /** Sends SUBSCRIBE and returns its acknowledgement promise (errors are caught internally to avoid unhandled rejections). */
+  private subscribe(channel: string): Promise<void> {
     const ack = this.subscriber.subscribe(channel)
     this.subscribing.set(channel, { ack, order: ++this.subscribesSent })
     void this.settleSubscribe(channel, ack)
+    const confirmed = ack.then(() => {})
+    confirmed.catch(() => {})
+    return confirmed
   }
 
   private async settleSubscribe(channel: string, ack: Promise<unknown>): Promise<void> {
@@ -123,10 +133,13 @@ class RedisTransport implements BroadcastTransport {
     this.subscribing.delete(channel)
     if (failure) {
       this.failedSubscribes.set(channel, failure.err)
-      // The publishes sent after it waited for it: they fail with it.
-      while (this.waiters.length > 0 && this.waiters.at(-1)!.upTo >= subscription.order) {
-        this.waiters.pop()!.reject(failure.err)
+      // Reject publishes on this channel that were queued after the failed SUBSCRIBE.
+      let kept = 0
+      for (const waiter of this.waiters) {
+        if (waiter.channel === channel && waiter.upTo >= subscription.order) waiter.reject(failure.err)
+        else this.waiters[kept++] = waiter
       }
+      this.waiters.length = kept
     }
     this.releaseWaiters()
   }
@@ -142,6 +155,12 @@ class RedisTransport implements BroadcastTransport {
   private releaseWaiters(): void {
     const oldest = this.subscribing.values().next().value?.order ?? Number.POSITIVE_INFINITY
     while (this.waiters.length > 0 && this.waiters[0]!.upTo < oldest) this.waiters.shift()!.resolve()
+  }
+
+  // Forward subscriber connection errors to the client's 'error' listeners.
+  private readonly onSubscriberError = (err: unknown): void => {
+    if (this.publisher.listenerCount('error') > 0) this.publisher.emit('error', err)
+    else console.error('[@telefunc/redis] Redis subscriber connection error:', err)
   }
 
   private readonly onMessage = (channelBytes: Uint8Array, frame: Uint8Array): void => {
@@ -172,13 +191,13 @@ class RedisTransport implements BroadcastTransport {
     // string of byte values, corrupting the bytes. A copy, as ioredis may hold the
     // command past the call (connecting, auto-pipelining, a NOSCRIPT retry).
     const buf = Buffer.from(payload)
-    if (this.failedSubscribes.size > 0) throw this.failedSubscribes.values().next().value
+    if (this.failedSubscribes.has(channelKey)) throw this.failedSubscribes.get(channelKey)
     // Publishes keep their order: one waits while an earlier one does.
     if (this.subscribing.size > 0 || this.waiting > 0) {
       this.waiting++
       try {
         await new Promise<void>((resolve, reject) => {
-          this.waiters.push({ upTo: this.subscribesSent, resolve, reject })
+          this.waiters.push({ channel: channelKey, upTo: this.subscribesSent, resolve, reject })
           this.releaseWaiters()
         })
       } finally {
@@ -194,8 +213,7 @@ class RedisTransport implements BroadcastTransport {
 
   // ── Key naming (private) ──────────────────────────────────────────────
   //
-  // `{<key>}` braces force seq counter and broadcast channel onto the same Redis
-  // Cluster hash slot, so the publish Lua script can touch both keys atomically.
+  // Keep the `{<key>}` format so seq counters and pub/sub channels stay compatible with running instances.
 
   private seqKey(key: string): string {
     return `${this.prefix}seq:{${key}}`

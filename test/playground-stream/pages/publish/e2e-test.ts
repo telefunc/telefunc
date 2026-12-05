@@ -2,26 +2,11 @@ export { testPublish }
 
 import type { ConsoleMessage, WebSocket } from 'playwright-chromium'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  resetCleanupState,
-  cutWire,
-  canCutWire,
-  runServerAction,
-  forceServerGc,
-  serverHeapUsed,
-  serverRuntime,
-} from '../../e2e-utils'
-
-type ShieldState = {
-  validReceiptKey: string | null
-  validReceived: Array<{ text: string }> | null
-  invalidThrew: boolean | null
-  invalidErrorMessage: string | null
-  receivedAfterInvalid: Array<{ text: string }> | null
-}
+import { navigate, getResult, expectServerError, REDIS_TOOK_REFUSED_KEY } from '../../e2e-utils'
+import { serverState, resetServerState, cutWire, runServerAction, serverMemory } from '../../control'
+import { newCDPSession } from '../../../utils'
+import type { LaneView } from '../../lane'
+import type { ShieldState } from './Publish'
 
 type TextBroadcastResult = {
   acks: Array<{ seq: number; key: string }>
@@ -38,11 +23,13 @@ type ServerBroadcastResult = {
   done: boolean
 }
 
-function testPublish(isDev: boolean, inDocker = false) {
-  const transports: string[] = JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS ?? '["sse"]')
+function testPublish(lane: LaneView) {
+  const { isDev, inDocker, transports } = lane
   const transport = transports.at(-1)
 
-  test('broadcast: a messages() loop that falls 512 KiB behind a busy broadcast ends with ChannelOverflowError, on the page and on the server, and the page is sent nothing published after', async () => {
+  testSubscribeOrder(lane)
+
+  test('broadcast: a messages() loop that falls 2 MiB behind a busy broadcast ends with ChannelOverflowError, on the page and on the server, and the page is sent nothing published after', async () => {
     let wsBytes = 0
     const onWebSocket = (ws: WebSocket) => {
       if (ws.url().includes('/_telefunc')) ws.on('framereceived', ({ payload }) => (wsBytes += payload.length))
@@ -87,15 +74,18 @@ function testPublish(isDev: boolean, inDocker = false) {
     )
   })
 
-  test('broadcast: a slow server messages() loop over a burst published and closed in one task ends with ChannelOverflowError', async () => {
-    await navigate(`${getServerUrl()}/publish`)
-    await page.click('#test-broadcast-burst-then-close')
-    await autoRetry(async () => {
-      const result = await getResult<any>('#publish-result')
-      expect(result.error).toBe('ChannelOverflowError')
-      expect(result.received).lessThan(1000)
+  // In memory only: a publish to Redis or a Durable Object awaits it, so the burst doesn't go in one task there.
+  if (lane.inMemoryBroadcast) {
+    test('broadcast: a slow server messages() loop over a burst published and closed in one task ends with ChannelOverflowError', async () => {
+      await navigate(`${getServerUrl()}/publish`)
+      await page.click('#test-broadcast-burst-then-close')
+      await autoRetry(async () => {
+        const result = await getResult<{ error: string; received: number }>('#publish-result')
+        expect(result.error).toBe('ChannelOverflowError')
+        expect(result.received).lessThan(1000)
+      })
     })
-  })
+  }
 
   test('broadcast: a messages() loop that keeps up gets every one of 600 awaited publishes of 2 KiB, in order', async () => {
     await navigate(`${getServerUrl()}/publish`)
@@ -105,9 +95,9 @@ function testPublish(isDev: boolean, inDocker = false) {
     })
   })
 
-  // The in-memory adapter: these lanes publish through Redis.
-  if (!inDocker && !process.env.REDIS_URL) {
-    test('broadcast: in memory, a loop of publishes a listener answers delivers in it, a listener publishing 125 MiB delivers it all, one publishing 312 MiB holds at most maxPendingBytes and rejects the rest, one 8 MiB message alone goes through, four producers awaiting each publish deliver all of theirs, a timer publishing 4,096 a tick leaves none waiting at the next, a listener answering itself at once lets a timer fire, and a timer ends a loop awaiting publishes and a listener answering itself after an `await`', async () => {
+  // The in-memory adapter.
+  if (lane.inMemoryBroadcast) {
+    test('broadcast: in memory, a loop of publishes a listener answers delivers in it, a listener publishing 125 MiB delivers it all, one publishing 375 MiB holds at most 320 MiB and rejects the rest, one 8 MiB message alone goes through, four producers awaiting each publish deliver all of theirs, a timer publishing 4,096 a tick leaves none waiting at the next, and listeners answering each other deliver within the publish they answer, holding no later publish back', async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-in-memory-publishes')
       await autoRetry(
@@ -121,28 +111,20 @@ function testPublish(isDev: boolean, inDocker = false) {
             aloneBytes,
             producers,
             timerProducer,
-            timerFiredMidChain,
-            awaitedLoopEnded,
-            answeringListenerEnded,
           } = await getResult<any>('#publish-result')
           expect(longLoopsInLoop).deep.equal([20_000, 20_000])
-          expect(behindAnAnswer.inLoop).greaterThan(3900)
-          expect(behindAnAnswer.inLoop).lessThan(4097)
-          expect(behindAnAnswer.delivered).toBe(5000)
+          expect(behindAnAnswer).deep.equal({ inLoop: 6000, delivered: 6000 })
           expect(loop).deep.equal({ deliveredInLoop: 3000, inOrder: true })
           expect(listenerBatch).deep.equal({ delivered: 2000, rejected: 0, errors: [], admittedInOrder: true })
-          // 256 MiB of 64 KiB messages.
-          expect(pastTheBound.delivered).greaterThan(3900)
-          expect(pastTheBound.delivered).lessThan(4097)
-          expect(pastTheBound.delivered + pastTheBound.rejected).toBe(5000)
+          // 320 MiB of 64 KiB messages.
+          expect(pastTheBound.delivered).greaterThan(4900)
+          expect(pastTheBound.delivered).lessThan(5121)
+          expect(pastTheBound.delivered + pastTheBound.rejected).toBe(6000)
           expect(pastTheBound.errors).deep.equal(['ChannelOverflowError'])
           expect(pastTheBound.admittedInOrder).toBe(true)
           expect(aloneBytes).toBe(8 * 1024 * 1024)
           expect(producers).deep.equal({ received: 8000, rejected: 0 })
           expect(timerProducer).deep.equal({ sent: 30 * 4096, peakWaiting: 0, delivered: 30 * 4096 })
-          expect(timerFiredMidChain).toBe(true)
-          expect(awaitedLoopEnded).toBe(true)
-          expect(answeringListenerEnded).toBe(true)
         },
         { timeout: 30_000 },
       )
@@ -297,6 +279,24 @@ function testPublish(isDev: boolean, inDocker = false) {
     })
   })
 
+  test('broadcast: a subscriber that aborts its channel in its callback leaves the publish to reach the rest', async () => {
+    await page.click('#test-broadcast-subscriber-aborts')
+    await autoRetry(async () => {
+      const result = await getResult<{ seq: number; received: string[] }>('#publish-result')
+      expect(result.seq).greaterThan(0)
+      expect(result.received).deep.equal(['abort'])
+    })
+  })
+
+  test("broadcast: what a loop that stopped reading queued isn't held once its channel closed", async () => {
+    await page.click('#test-broadcast-loop-left-behind')
+    await autoRetry(async () => {
+      const result = await getResult<{ held: number; heldOnceClosed: number }>('#publish-result')
+      expect(result.held).greaterThan(0)
+      expect(result.heldOnceClosed).toBe(0)
+    })
+  })
+
   test("broadcast: a listener's answer reaches every subscriber after the message it answers", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-broadcast-answer-order')
@@ -307,13 +307,18 @@ function testPublish(isDev: boolean, inDocker = false) {
     })
   })
 
-  test('broadcast: the server answers the next call while listeners answer every message on their own key', async () => {
+  // Cloudflare's local runtime runs every Durable Object in one process, where a listener answering every message on its
+  // own key at once, through the key's Durable Object and back, never lets the page's next call in: there, it answers
+  // each 10 ms later.
+  const selfAnswerPaceMs = lane.runtime === 'cloudflare' ? 10 : 0
+  test(`broadcast: the server answers the next call while a listener answers every message on its own key, ${selfAnswerPaceMs} ms later`, async () => {
     await navigate(`${getServerUrl()}/publish`)
-    await page.click('#test-broadcast-self-answer')
+    await page.click(`#test-broadcast-self-answer-${selfAnswerPaceMs}`)
 
     await autoRetry(async () => {
       const result = await getResult<{ answers: number }>('#publish-result')
-      expect(result.answers).greaterThan(0)
+      // The first is the message the listener starts from; a second is one of its answers.
+      expect(result.answers).greaterThan(1)
     })
   })
 
@@ -338,42 +343,24 @@ function testPublish(isDev: boolean, inDocker = false) {
       const result = await getResult<{ received: string[]; receiptKey: boolean }>('#publish-result')
       expect(result).deep.equal({ received: ['static:hello', 'channel:hello'], receiptKey: true })
     })
-    for (const error of ['broadcast-listener-throws', 'broadcast-listener-rejects']) {
-      expectLog(error, {
-        // docker compose prints a server's stderr on its stdout, each line prefixed with the container's name.
-        filter: (log) =>
-          inDocker
-            ? log.logSource === 'stdout' &&
-              log.logText.split('\n').some((line) => line.includes(error) && /^playground-[a-z]-\d+ +\| /.test(line))
-            : log.logSource === 'stderr',
-      })
-    }
+    for (const error of ['broadcast-listener-throws', 'broadcast-listener-rejects']) expectServerError(error, inDocker)
   })
 
   test('broadcast: in a chat whose saving, history, avatar or mark-as-read fails, the error is reported and the next message still arrives', async () => {
     await navigate(`${getServerUrl()}/publish`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-chat')
 
     await autoRetry(async () => {
       expect(await getResult<{ messages: string[] }>('#publish-result')).deep.equal({ messages: ['how are you?'] })
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.chatSaved).toBe(JSON.stringify(['how are you?']))
       expect(state['bug:Database unavailable']).toBe('reported')
       expect(state['bug:Could not load the chat history']).toBe('reported')
     })
-    for (const error of ['Database unavailable', 'Could not load the chat history']) {
-      expectLog(error, {
-        // docker compose prints a server's stderr on its stdout, each line prefixed with the container's name.
-        filter: (log) =>
-          inDocker
-            ? log.logSource === 'stdout' &&
-              log.logText.split('\n').some((line) => line.includes(error) && /^playground-[a-z]-\d+ +\| /.test(line))
-            : log.logSource === 'stderr',
-      })
-    }
+    for (const error of ['Database unavailable', 'Could not load the chat history']) expectServerError(error, inDocker)
     for (const error of ['Could not load the avatar', 'Could not mark the chat as read']) {
       expectLog(`[telefunc:channel-error] Error: ${error}`, { filter: (log) => log.logSource === 'Browser Error' })
     }
@@ -391,28 +378,38 @@ function testPublish(isDev: boolean, inDocker = false) {
     })
   })
 
-  // In-memory only: the Docker lanes publish through Redis, which has no queue, and whose delivery can come after the publish resolves.
-  if (!inDocker && !process.env.REDIS_URL) {
-    test('broadcast: a subscriber that comes while publishes queue gets the next seq right after the one before it', async () => {
+  // The in-memory backend's queue: Redis and Cloudflare deliver to the subscribers a key has once a message comes back.
+  if (lane.inMemoryBroadcast) {
+    test('broadcast: a subscriber that comes while publishes queue gets only what is published after it, and the queued publishes take the next seqs, the same in their receipts and their delivery, text and binary alike', async () => {
       await navigate(`${getServerUrl()}/publish`)
-      await page.click('#test-broadcast-seq-while-queued')
+      await page.click('#test-broadcast-join-while-queued')
 
       await autoRetry(async () => {
-        const { receipts, received } = await getResult<{ receipts: number[]; received: Array<[string, number]> }>(
-          '#publish-result',
-        )
-        const [first] = receipts
-        expect(receipts).deep.equal([first, first! + 1])
-        expect(received).deep.equal([
-          ['first', first],
-          ['second', first! + 1],
-        ])
+        const { received, t0, receipts, held } = await getResult<{
+          received: unknown[]
+          t0: number
+          receipts: number[]
+          held: string[]
+        }>('#publish-result')
+        expect(received).deep.equal(['t4'])
+        expect(receipts).deep.equal([t0 + 1, t0 + 2, t0 + 3])
+        expect(held).deep.equal([`t0:${t0}`, `t1:${t0 + 1}`, `2:${t0 + 2}`, `t3:${t0 + 3}`, `t4:${t0 + 4}`])
+      })
+    })
+
+    test("broadcast: a subscriber unsubscribed during the delivery of a listener's first publish gets neither it nor the next, and the one that stays gets each once, text and binary alike", async () => {
+      await navigate(`${getServerUrl()}/publish`)
+      await page.click('#test-broadcast-leave-while-queued')
+
+      await autoRetry(async () => {
+        const result = await getResult<{ left: unknown[]; stayed: unknown[] }>('#publish-result')
+        expect(result).deep.equal({ left: [], stayed: ['t1', 2] })
       })
     })
   }
 
   // Preview on Node only: the margin is measured there. A leak of 100,000 keys' seq counters grows the heap by 7 MB or more.
-  if (!isDev && !inDocker && !process.env.REDIS_URL && serverRuntime() === 'node') {
+  if (lane.server === 'preview' && lane.runtime === 'node' && !lane.redis) {
     for (const subscribed of [false, true]) {
       test(`broadcast: publishes to 100,000 distinct keys, ${subscribed ? 'each while a subscriber comes and goes' : 'none subscribed'}, leave the server's heap where it was`, async () => {
         await navigate(`${getServerUrl()}/publish`)
@@ -424,11 +421,9 @@ function testPublish(isDev: boolean, inDocker = false) {
         }
         // A first run warms up what the code allocates once.
         await run()
-        await forceServerGc()
-        const before = await serverHeapUsed()
+        const before = (await serverMemory(lane)).heapUsed
         await run()
-        await forceServerGc()
-        expect((await serverHeapUsed()) - before).lessThan(3_000_000)
+        expect((await serverMemory(lane)).heapUsed - before).lessThan(3_000_000)
       })
     }
   }
@@ -465,12 +460,9 @@ function testPublish(isDev: boolean, inDocker = false) {
       })
     })
 
-    for (const { count, received, closed } of [
-      { count: 2, received: ['before', '0', '1'], closed: null },
-      { count: 8, received: ['before'], closed: 'ChannelOverflowError' },
-    ]) {
-      if (canCutWire())
-        test(`broadcast: a page offline while ${count * 128} KiB is published ${closed ? 'leaves with ChannelOverflowError on both ends' : 'gets all of it once back'}`, async () => {
+    for (const count of [2, 32]) {
+      if (lane.canCutWire)
+        test(`broadcast: a page offline while ${count * 128} KiB is published gets all of it once back`, async () => {
           await navigate(`${getServerUrl()}/publish`)
           await page.click(`#test-broadcast-while-offline-${count}`)
           let key: string | null = null
@@ -487,11 +479,88 @@ function testPublish(isDev: boolean, inDocker = false) {
 
           await autoRetry(async () => {
             const result = await getResult<{ received: string[]; closed: string | null }>('#publish-result')
-            expect(result.received).deep.equal(received)
-            expect(result.closed).toBe(closed)
-            if (closed) expect((await getCleanupState())[`whileOffline_${key}_serverClose`]).toBe(closed)
+            expect(result.received).deep.equal(['before', ...Array.from({ length: count }, (_, n) => String(n))])
+            expect(result.closed).toBe(null)
           })
         })
     }
   }
+}
+
+/** When a page's subscription takes effect. */
+function testSubscribeOrder(lane: LaneView) {
+  const { inDocker } = lane
+  // On SSE alone, over HTTP/1.1, the page holds the POST that carries its subscription (Publish.tsx `holdsPosts()`).
+  const sseOnly = lane.channel === 'sse'
+  const holdsPosts = () => sseOnly && getServerUrl().startsWith('http:')
+
+  test('broadcast: a page that subscribes, unsubscribes and subscribes again in one task hears the publish of the call it makes next, in the second listener only, once', async () => {
+    await navigate(`${getServerUrl()}/publish`)
+    await page.click('#test-broadcast-subscribe-again')
+    await autoRetry(
+      async () => {
+        expect(await getResult('#publish-result')).deep.equal({ first: [], second: ['after-subscribe-again'] })
+      },
+      { timeout: 20_000 },
+    )
+  })
+
+  // On Redis: the Docker suite and a lane with REDIS_URL.
+  if (lane.redis) {
+    test("broadcast: a subscription Redis refuses ends its broadcast, so the subscriber's `opened` rejects", async () => {
+      await navigate(`${getServerUrl()}/publish`)
+      await page.click('#test-broadcast-refused')
+      let refuses = true
+      await autoRetry(
+        async () => {
+          const result = await getResult('#publish-result')
+          refuses = result.refusesChannels !== false
+          if (refuses) expect(result).deep.equal({ opened: 'rejected', closed: 'with an error', received: [] })
+        },
+        { timeout: 20_000 },
+      )
+      if (!refuses) throw new Error(REDIS_TOOK_REFUSED_KEY)
+      expectServerError('NOPERM', inDocker)
+    })
+  }
+
+  test("broadcast: a subscription is in effect for the telefunction call the page makes right after it, on a slow page too, and on SSE while the server holds the page's POST that carries it", async () => {
+    const cdp = await newCDPSession()
+    // A slow page's wire declares the subscription late, which a call made right after it doesn't wait for.
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 })
+    try {
+      for (let run = 0; run < 4; run++) {
+        await navigate(`${getServerUrl()}/publish`)
+        await page.click('#test-broadcast-subscribe-then-call')
+        await autoRetry(
+          async () => {
+            expect(await getResult('#publish-result')).deep.equal({
+              received: ['after-subscribe'],
+              held: holdsPosts() ? 1 : null,
+            })
+          },
+          { timeout: 20_000 },
+        )
+      }
+    } finally {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+      await cdp.detach()
+    }
+  })
+
+  test("broadcast: a subscriber's `opened` resolves once the server took its subscription, on SSE not while the server holds the page's POST that carries it; then a publish from outside a telefunction call reaches it; and `opened` rejects with the error its broadcast ends with first", async () => {
+    await navigate(`${getServerUrl()}/publish`)
+    await page.click('#test-broadcast-opened')
+    await autoRetry(
+      async () => {
+        expect(await getResult('#publish-result')).deep.equal({
+          openedWhileHeld: holdsPosts() ? 'pending' : null,
+          held: holdsPosts() ? 1 : null,
+          received: ['from a server action'],
+          abortedOpened: 'Abort',
+        })
+      },
+      { timeout: 20_000 },
+    )
+  })
 }

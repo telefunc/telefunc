@@ -1,20 +1,32 @@
 export { testClose }
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { WebSocket } from 'playwright-chromium'
-import { resetCleanupState, getCleanupState, forceServerGc, navigate, getResult, sleep } from '../../e2e-utils'
+import { navigate, getResult, expectServerError } from '../../e2e-utils'
+import { resetServerState, serverState, forceServerGc } from '../../control'
+import type { LaneView } from '../../lane'
+import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
-function testClose(inDocker = false) {
+/** Whether a WebSocket message carries a RECONCILED, alone or among the frames of a message of several. */
+function carriesReconciled(message: Buffer): boolean {
+  return Array.from(messageFrames(new Uint8Array(message)), (frame) => frame[0]).includes(TAG.RECONCILED)
+}
+
+function testClose(lane: LaneView) {
+  const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
+    // Only a channel wakes a generator the server never learns the page left.
+    if (wakeOn !== 'channel' && !lane.seesStreamCancel) continue
     test(`close: idle generator releases its subscription via ${wakeOn}`, async () => {
       await navigate(`${getServerUrl()}/close`)
-      await resetCleanupState()
+      await resetServerState()
       await page.click(`#test-idle-gen-${wakeOn}`)
 
       await autoRetry(async () => {
         const result = await getResult('#idle-gen-result')
         expect(result.first).deep.equal({ value: 'snapshot', done: false })
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.idleGenWaiting).toBe('true')
         expect(state.idleGenListeners).toBe('1')
         expect(state.idleGenOnClose).toBe('0')
@@ -31,15 +43,16 @@ function testClose(inDocker = false) {
 
       if (wakeOn === 'channel') {
         // Cancelling the HTTP body must release only the inline stream's hold.
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.idleGenOnClose).toBe('0')
         expect(state.idleGenSignal).toBe('false')
         expect(state.idleGenListeners).toBe('1')
         await page.click('#test-idle-gen-close-channel')
       }
 
+      if (!lane.seesStreamCancel) return
       await autoRetry(async () => {
-        const state = await getCleanupState()
+        const state = await serverState()
         expect(state.idleGenOnClose).toBe('1')
         expect(state.idleGenSignal).toBe('true')
         expect(state.idleGenFinally).toBe('true')
@@ -52,7 +65,7 @@ function testClose(inDocker = false) {
 
   test('close: generator — close(gen) terminates cleanly; done=true, no error, finally block runs', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-gen')
 
@@ -63,8 +76,9 @@ function testClose(inDocker = false) {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closeGenFinallyRan).toBe('true')
     })
   })
@@ -73,7 +87,7 @@ function testClose(inDocker = false) {
 
   test('close: stream — close(stream) terminates cleanly; cancel callback fires on server', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-stream')
 
@@ -84,8 +98,9 @@ function testClose(inDocker = false) {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closeStreamCancelled).toBe('true')
     })
   })
@@ -94,7 +109,7 @@ function testClose(inDocker = false) {
 
   test('close: channel — close(channel) fires clean onClose on client and server, even before channel acknowledgement', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-channel')
 
@@ -104,31 +119,58 @@ function testClose(inDocker = false) {
       expect(result.channelCloseClean).toBe(true)
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closeChannel_onCloseErr).toBe('none')
     })
   })
 
-  test('close: a page that reloads ends its open channel on the server at once', async () => {
+  test('close: a page that reloads ends its open channel on the server at once, with ChannelPageLeftError', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
     await page.click('#test-keep-channel')
     await autoRetry(async () => {
-      expect((await getCleanupState()).keptChannel).toBe('open')
+      expect((await serverState()).keptChannel).toBe('open')
     })
     await page.reload()
     await autoRetry(
       async () => {
-        expect((await getCleanupState()).keptChannel).toBe('none')
+        expect((await serverState()).keptChannel).toBe('ChannelPageLeftError')
       },
       { timeout: 3_000 },
     )
   })
 
-  if (JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS ?? '[]').join() === 'sse,ws') {
-    test('close: a page that reloads while its connection moves to a WebSocket ends its open channel on the server at once', async () => {
+  test("close: a tab closed while the server's close() waits for its cleanup ends that close() with ChannelPageLeftError", async () => {
+    await resetServerState()
+    const browser = page.context().browser()
+    if (!browser) throw new Error('The page runs in no browser to open a tab in')
+    const context = await browser.newContext()
+    try {
+      const tab = await context.newPage()
+      try {
+        await navigate(`${getServerUrl()}/close`, undefined, tab)
+        await tab.click('#test-channel-the-server-closes')
+        await autoRetry(async () => {
+          expect((await serverState()).channelTheServerCloses).toBe('closing')
+        })
+      } finally {
+        await tab.close({ runBeforeUnload: true })
+      }
+      await autoRetry(
+        async () => {
+          expect((await serverState()).channelTheServerCloses).toBe('ChannelPageLeftError')
+        },
+        { timeout: 3_000 },
+      )
+    } finally {
+      await context.close()
+    }
+  })
+
+  if (lane.channel === 'upgrade') {
+    test('close: a page that reloads while its connection moves to a WebSocket ends its open channel on the server at once, with ChannelPageLeftError', async () => {
       await navigate(`${getServerUrl()}/close`)
-      await resetCleanupState()
+      await resetServerState()
       // Its POSTs are answered a second late, as on a slow network: the server moves the channel to the WebSocket
       // before the page hears that it did.
       await page.evaluate(() => {
@@ -145,7 +187,7 @@ function testClose(inDocker = false) {
       const moved = new Promise<void>((resolve) => (onMoved = resolve))
       const onWebSocket = (ws: WebSocket) => {
         // RECONCILED: the server moved the page's channels to this WebSocket.
-        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && payload[0] === 0x05 && onMoved())
+        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && carriesReconciled(payload) && onMoved())
       }
       page.on('websocket', onWebSocket)
       try {
@@ -154,11 +196,11 @@ function testClose(inDocker = false) {
       } finally {
         page.off('websocket', onWebSocket)
       }
-      expect((await getCleanupState()).keptChannel).toBe('open')
+      expect((await serverState()).keptChannel).toBe('open')
       await page.reload()
       await autoRetry(
         async () => {
-          expect((await getCleanupState()).keptChannel).toBe('none')
+          expect((await serverState()).keptChannel).toBe('ChannelPageLeftError')
         },
         { timeout: 3_000 },
       )
@@ -192,7 +234,7 @@ function testClose(inDocker = false) {
 
   test('close: fn — close(fn) closes backing channel; call after close throws ChannelClosedError', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-fn')
 
@@ -202,7 +244,7 @@ function testClose(inDocker = false) {
       expect(result.errorAfterClose).toBe('Channel is closed')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       // retFn() was called before close
       expect(state.closeFn_retFnCalled).toBe('true')
     })
@@ -210,36 +252,27 @@ function testClose(inDocker = false) {
 
   test("close: a document's lock that fails to release in context.onClose is reported, and the document opens again", async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-edit-document')
     await autoRetry(async () => {
       expect(await getResult('#close-result')).deep.equal({ text: 'Draft' })
     })
     await autoRetry(async () => {
-      expect((await getCleanupState())['bug:Could not release the lock']).toBe('reported')
+      expect((await serverState())['bug:Could not release the lock']).toBe('reported')
     })
     await page.click('#test-edit-document')
     await autoRetry(async () => {
       expect(await getResult('#close-result')).deep.equal({ text: 'Draft' })
     })
-    expectLog('Could not release the lock', {
-      // docker compose prints a server's stderr on its stdout, each line prefixed with the container's name.
-      filter: (log) =>
-        inDocker
-          ? log.logSource === 'stdout' &&
-            log.logText
-              .split('\n')
-              .some((line) => line.includes('Could not release the lock') && /^playground-[a-z]-\d+ +\| /.test(line))
-          : log.logSource === 'stderr',
-    })
+    expectServerError('Could not release the lock', inDocker)
   })
 
   // ── context.onClose waits for channel to close ───────────────────────
 
   test('close: channel onClose ordering — context.onClose fires only after channel closes', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-channel-onclose')
 
@@ -249,7 +282,7 @@ function testClose(inDocker = false) {
       expect(result.done).toBe(true)
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       // context.onClose must have seen the channel already closed
       expect(state.closeChannelOnClose_contextOnClose).toBe('true')
     })
@@ -259,7 +292,7 @@ function testClose(inDocker = false) {
 
   test('close: stream + channel onClose ordering — context.onClose fires only after channel closes, not after stream ends', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-stream-channel-onclose')
 
@@ -275,7 +308,7 @@ function testClose(inDocker = false) {
     // If context.onClose incorrectly fires after stream end, it would have fired by now.
     await sleep(3000)
     {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closeStreamChannelOnClose_streamDone).toBe('true')
       expect(state.closeStreamChannelOnClose_contextOnClose).toBe('not-fired')
     }
@@ -289,7 +322,7 @@ function testClose(inDocker = false) {
       expect(result.phase).toBe('all-done')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closeStreamChannelOnClose_contextOnClose).toBe('true')
     })
   })
@@ -298,7 +331,7 @@ function testClose(inDocker = false) {
 
   test('close: passed function onClose ordering — context.onClose does not fire while request-side channel is open', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-passed-fn-onclose')
 
@@ -311,7 +344,7 @@ function testClose(inDocker = false) {
 
     // Callback was called on server
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closePassedFnOnClose_callbackCalled).toBe('true')
     })
 
@@ -319,7 +352,7 @@ function testClose(inDocker = false) {
     // (request-side channel backing the passed callback is still open)
     await sleep(3000)
     {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closePassedFnOnClose_contextOnClose).toBe('not-fired')
     }
 
@@ -330,7 +363,7 @@ function testClose(inDocker = false) {
       expect(result.phase).toBe('closed')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.closePassedFnOnClose_contextOnClose).toBe('fired')
     })
   })
@@ -339,7 +372,7 @@ function testClose(inDocker = false) {
 
   test('close: passed function GC — context.onClose fires after the server GC-reclaims a dropped callback', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-gc-passed-fn-onclose')
 
@@ -350,7 +383,7 @@ function testClose(inDocker = false) {
       expect(result.phase).toBe('returned')
     })
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
       expect(state.gcPassedFnOnClose_callbackCalled).toBe('true')
     })
 
@@ -358,8 +391,8 @@ function testClose(inDocker = false) {
     // unreachable. Forcing GC must reclaim it, close the request-side channel, and fire
     // context.onClose. Force GC each retry so it keeps trying until the stub is collected.
     await autoRetry(async () => {
-      await forceServerGc()
-      const state = await getCleanupState()
+      await forceServerGc(lane)
+      const state = await serverState()
       expect(state.gcPassedFnOnClose_contextOnClose).toBe('fired')
     })
   })
@@ -368,7 +401,7 @@ function testClose(inDocker = false) {
 
   test('close: mixed { generator, stream, channel, fn } — close(result) terminates all value types cleanly; passed and returned functions work', async () => {
     await navigate(`${getServerUrl()}/close`)
-    await resetCleanupState()
+    await resetServerState()
 
     await page.click('#test-close-mixed')
 
@@ -399,16 +432,18 @@ function testClose(inDocker = false) {
 
     // ── Server-side: cleanup state reflects clean close of all values ──
     await autoRetry(async () => {
-      const state = await getCleanupState()
+      const state = await serverState()
 
       // Passed callback was called on server
       expect(state.closeMixed_cbCalled).toBe('true')
 
-      // Generator finally block ran (gen.return() propagated to server)
-      expect(state.closeMixed_genFinallyRan).toBe('true')
+      if (lane.seesStreamCancel) {
+        // Generator finally block ran (gen.return() propagated to server)
+        expect(state.closeMixed_genFinallyRan).toBe('true')
 
-      // Stream cancel callback ran (stream.cancel() propagated to server)
-      expect(state.closeMixed_streamCancelled).toBe('true')
+        // Stream cancel callback ran (stream.cancel() propagated to server)
+        expect(state.closeMixed_streamCancelled).toBe('true')
+      }
 
       // Channel onClose: closed cleanly (no error)
       expect(state.closeMixed_channel_onCloseErr).toBe('none')

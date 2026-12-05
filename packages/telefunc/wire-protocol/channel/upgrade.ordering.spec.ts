@@ -1,30 +1,49 @@
 import { expect, test } from 'vitest'
+import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
-import { WIRE_MAX_CTRL_FRAME_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
+import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
+import { WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import { PathEstimate } from '../flowControl/PathEstimate.js'
 
 function createHarness() {
   const mux = new ChannelMux()
   const wire = () => {
     const conn = {}
     const sent: DecodedFrame[] = []
-    let sessionId: string | undefined
     let terminated = false
     const transport: ServerTransport<object> = {
-      getSessionId: () => sessionId,
-      setSessionId: (_conn, id) => (sessionId = id),
       getConnId: () => null,
+      type: CHANNEL_TRANSPORT.SSE,
       wholeMessages: false,
       sendNow: (_conn, frame) => sent.push(decode(frame)),
       bufferedAmount: () => 0,
-      terminateWire: () => (terminated = true),
+      queueOf: () => ({
+        waitingPublishes: () => 0,
+        dropUngiven: () => 0,
+        dropWaitingPublishes() {},
+        dropWaitingFrom() {},
+        copiedBytes: 0,
+        whenTaken() {},
+        whenLetGo: (onLetGo) => onLetGo(),
+        path: new PathEstimate(),
+        receipt() {},
+        waitsForRoom() {},
+      }),
+      close: () => {
+        terminated = true
+      },
     }
     mux.onWireOpen(conn, transport)
     return {
       sent,
-      sessionId: () => sessionId,
+      /** The id the last RECONCILED gave this wire. */
+      sessionId: () => {
+        const reconciled = sent.filter((frame) => frame.tag === TAG.RECONCILED).at(-1)
+        return reconciled?.tag === TAG.RECONCILED ? reconciled.payload.sessionId : undefined
+      },
       terminated: () => terminated,
       deliver: (frame: Uint8Array<ArrayBuffer>) => mux.onWireMessage(conn, frame),
     }
@@ -33,17 +52,23 @@ function createHarness() {
   const received: number[] = []
   channel.listen((value) => received.push(value))
   mux.registerChannel(channel)
-  return { wire, received }
+  return { mux, wire, received }
 }
 
 async function setupUpgrade() {
   const h = createHarness()
   const old = h.wire()
   const probe = h.wire()
-  await old.deliver(encode.reconcile({ open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }] }))
+  await old.deliver(
+    encode.reconcile({
+      sessionId: crypto.randomUUID(),
+      attempt: 1,
+      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
+    }),
+  )
   const sessionId = old.sessionId()
   expect(sessionId).toBeTypeOf('string')
-  await probe.deliver(encode.prepare({ sessionId: sessionId!, upgradeId: 'upgrade-1' }))
+  await probe.deliver(encode.prepare({ attempt: 2, sessionId: defined(sessionId), upgradeId: 'upgrade-1' }))
   const barrier = encode.barrier({
     sessionId: sessionId!,
     upgradeId: 'upgrade-1',
@@ -68,7 +93,7 @@ test('a concurrent ordinary claim of the old session loses to the barrier commit
   const claimant = h.wire()
   await Promise.all([
     h.old.deliver(h.barrier),
-    claimant.deliver(encode.reconcile({ sessionId: h.sessionId, open: [{ id: 'A', ix: 0, lastSeq: 1 }] })),
+    claimant.deliver(encode.reconcile({ sessionId: h.sessionId, attempt: 3, open: [{ id: 'A', ix: 0, lastSeq: 1 }] })),
   ])
   expect(h.probe.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(1)
   expect(claimant.terminated()).toBe(true)
@@ -86,7 +111,7 @@ test('a control frame is bounded by what the protocol can describe, a data frame
     ix,
     lastSeq: 0,
   }))
-  const oversize = encode.reconcile({ open })
+  const oversize = encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open })
   expect(oversize.byteLength).toBeGreaterThan(WIRE_MAX_CTRL_FRAME_BYTES)
   await wire.deliver(oversize)
   expect(wire.terminated()).toBe(true)
@@ -95,7 +120,13 @@ test('a control frame is bounded by what the protocol can describe, a data frame
   // The same byte count on the data plane is ordinary traffic: user payloads are why that limit
   // is 64 MiB, and applying it to control frames is what let a peer make the server parse one.
   const data = h.wire()
-  await data.deliver(encode.reconcile({ open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }] }))
+  await data.deliver(
+    encode.reconcile({
+      sessionId: crypto.randomUUID(),
+      attempt: 1,
+      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
+    }),
+  )
   const big = encode.text(0, `"${'x'.repeat(oversize.byteLength)}"`, 1)
   expect(big.byteLength).toBeGreaterThan(WIRE_MAX_CTRL_FRAME_BYTES)
   expect(big.byteLength).toBeLessThan(WIRE_MAX_RAW_FRAME_BYTES)

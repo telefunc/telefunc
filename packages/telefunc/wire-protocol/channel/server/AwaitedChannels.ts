@@ -1,45 +1,39 @@
-export { AwaitedChannels, expireAwaited }
-export type { AwaitedChannel, RecvBacklog }
+export { AwaitedChannels, RegistrationWaits }
+export type { AwaitedChannel }
 
 import { encode, type ChannelFrame } from '../../wire/frame.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
+import type { RefusalCause } from '../endCause.js'
 import type { WireEntry } from './ChannelMux.js'
-import type { RegistrationWaits } from './RegistrationWaits.js'
+import type { RecvBacklog } from './RecvBacklog.js'
+import { assert } from '../../../utils/assert.js'
+import { unrefTimer } from '../../../utils/unrefTimer.js'
 
-/** What a wire received and hasn't handled yet. */
-type RecvBacklog = { bytes: number; frames: number }
+type HeldFrame = { frame: ChannelFrame; bytes: number }
 
-/** An initial channel a RECONCILE named while unregistered: left out of the RECONCILED, settled by an ATTACH_RESULT. */
+type RegistrationResult = { tag: 'pending'; frames: HeldFrame[] } | { tag: 'refused'; cause: RefusalCause }
+
+type AwaitedStatus =
+  | { tag: 'waiting'; timer: ReturnType<typeof setTimeout> | null; result: RegistrationResult }
+  | { tag: 'attached'; frames: HeldFrame[] }
+  | { tag: 'expired' }
+
+/** A channel whose RECONCILE arrived before registration. ATTACH_RESULT reports its eventual outcome. */
 type AwaitedChannel = {
-  /** The id of the channel it waits for: the first entry's, which a later one under its index names too. */
   readonly channelId: string
-  /** The latest RECONCILE entry naming it. */
   open: ReconcileOpenEntry
-  /** The wire awaiting it: the one whose RECONCILE named it, until a barrier moves it to the WebSocket. */
   entry: WireEntry
-  /** What the page sent it meanwhile, dispatched after its attach. */
-  held: { frame: ChannelFrame; bytes: number }[]
-  /** `attached` until what it holds is dispatched; `expired` stays while a RECONCILE names it, never awaited again. */
-  phase: 'waiting' | 'attached' | 'expired'
-  /** The deadline of its wait for its channel's registration (see `RegistrationWaits`); null once it waits no more. */
-  ttl: ReturnType<typeof setTimeout> | null
-}
-
-/** The awaited channel didn't register within `connectTtl`, or shut down as it registered: its wire gets an
- *  ATTACH_RESULT null. */
-function expireAwaited(awaited: AwaitedChannel): void {
-  awaited.entry.state.awaited.expire(awaited)
-  awaited.entry.sender.send(encode.attachResult(awaited.open.ix, null))
+  status: AwaitedStatus
 }
 
 type AwaitedChannelsOptions = {
-  /** The wire's recv backlog, which counts what it holds. */
+  /** Receive backlog for this wire. */
   backlog: RecvBacklog
-  /** The mux's, which every wire's awaited channels wait in. */
+  /** Registration waits shared by all wires in the mux. */
   waits: RegistrationWaits
 }
 
-/** The channels a wire awaits, by index; what it holds for them counts in its recv backlog. */
+/** Tracks a wire's awaited channels by index and counts their queued frames in its receive backlog. */
 class AwaitedChannels {
   private readonly byIx = new Map<number, AwaitedChannel>()
   private readonly backlog: RecvBacklog
@@ -55,59 +49,87 @@ class AwaitedChannels {
     return this.byIx.get(ix)
   }
 
-  /** How many it awaits outside the session: an attached one is in it. */
+  /** Counts channels that are outside the session, including expired entries. */
   get unattached(): number {
     return this.byIx.size - this.attachedCount
   }
 
-  /** Awaits it, with what it `held` on the wire that awaited it before. */
-  add(awaited: AwaitedChannel, held: AwaitedChannel['held'] = NOTHING_HELD): void {
+  /** Adds a channel and accounts for any frames transferred from its previous wire. */
+  add(awaited: AwaitedChannel, held: HeldFrame[] = NOTHING_HELD): void {
     for (const { frame, bytes } of held) this.hold(awaited, frame, bytes)
     this.byIx.set(awaited.open.ix, awaited)
   }
 
-  /** Its channel is in the session from now on; it's awaited till what it held is dispatched. */
+  /** Keeps the entry until its queued frames can be dispatched. */
   attach(awaited: AwaitedChannel): void {
-    awaited.phase = 'attached'
+    const { status } = awaited
+    assert(status.tag === 'waiting' && status.result.tag === 'pending')
+    awaited.status = { tag: 'attached', frames: status.result.frames }
     this.attachedCount++
   }
 
-  /** Awaited no more: it holds nothing, and stays while a RECONCILE names it. */
+  /** Reports the timeout or failed attach and retains the index while a RECONCILE names it. */
   expire(awaited: AwaitedChannel): void {
-    awaited.phase = 'expired'
-    this.drop(awaited)
+    const { status } = awaited
+    assert(status.tag === 'waiting' && status.result.tag === 'pending')
+    this.drainHeld(awaited)
+    awaited.status = { tag: 'expired' }
+    awaited.entry.sender.send(encode.attachResult(awaited.open.ix, null))
   }
 
   hold(awaited: AwaitedChannel, frame: ChannelFrame, bytes: number): void {
-    awaited.held.push({ frame, bytes })
-    this.backlog.bytes += bytes
-    this.backlog.frames++
-  }
-
-  /** Awaits it no more, and hands back what it held, to dispatch. */
-  take(awaited: AwaitedChannel): AwaitedChannel['held'] {
-    this.delete(awaited)
-    const { held } = awaited
-    this.drop(awaited)
-    return held
-  }
-
-  private drop(awaited: AwaitedChannel): void {
-    for (const { bytes } of awaited.held) {
-      this.backlog.bytes -= bytes
-      this.backlog.frames--
+    const { status } = awaited
+    if (status.tag === 'attached') status.frames.push({ frame, bytes })
+    else {
+      assert(status.tag === 'waiting' && status.result.tag === 'pending')
+      status.result.frames.push({ frame, bytes })
     }
-    awaited.held = []
+    this.backlog.add(awaited.open.ix, bytes, 1)
   }
 
-  /** Awaits no more, and drops what it held for, each channel but those `open` names. */
+  /** Drops the frames and keeps the refusal for registration, even if the wire closes. */
+  refuse(awaited: AwaitedChannel, cause: RefusalCause): void {
+    this.drainHeld(awaited)
+    this.delete(awaited)
+    if (awaited.status.tag === 'waiting') awaited.status.result = { tag: 'refused', cause }
+  }
+
+  refuseAll(cause: RefusalCause): void {
+    for (const awaited of this.byIx.values()) this.refuse(awaited, cause)
+  }
+
+  /** Removes the entry and returns its frames for dispatch or transfer. */
+  take(awaited: AwaitedChannel): HeldFrame[] {
+    this.delete(awaited)
+    return this.drainHeld(awaited)
+  }
+
+  private drainHeld({ status, open }: AwaitedChannel): HeldFrame[] {
+    let frames: HeldFrame[]
+    if (status.tag === 'attached') {
+      frames = status.frames
+      status.frames = []
+    } else if (status.tag === 'waiting' && status.result.tag === 'pending') {
+      frames = status.result.frames
+      status.result.frames = []
+    } else {
+      return NOTHING_HELD
+    }
+    if (frames.length === 0) return NOTHING_HELD
+    let bytes = 0
+    for (const frame of frames) bytes += frame.bytes
+    this.backlog.add(open.ix, -bytes, -frames.length)
+    return frames
+  }
+
+  /** Keeps only the channel indexes named by the RECONCILE. */
   forgetUnnamed(open: ReconcileOpenEntry[]): void {
     if (this.byIx.size === 0) return
     const named = new Set(open.map((each) => each.ix))
     for (const [ix, awaited] of this.byIx) if (!named.has(ix)) this.forgetOne(awaited)
   }
 
-  /** Awaits no more, and drops what it held for, each channel of `ixes`. */
+  /** Removes the given channel indexes and their queued frames. */
   forget(ixes: number[]): void {
     for (const ix of ixes) {
       const awaited = this.byIx.get(ix)
@@ -115,23 +137,79 @@ class AwaitedChannels {
     }
   }
 
-  /** Awaits it no more, and drops what it held. */
+  /** Cancels the registration wait and frees queued frames. */
   private forgetOne(awaited: AwaitedChannel): void {
     this.waits.stop(awaited)
-    this.drop(awaited)
+    this.drainHeld(awaited)
     this.delete(awaited)
   }
 
   private delete(awaited: AwaitedChannel): void {
     this.byIx.delete(awaited.open.ix)
-    if (awaited.phase === 'attached') this.attachedCount--
+    if (awaited.status.tag === 'attached') this.attachedCount--
   }
 
+  /** Cancels registration waits and frees the wire's queued frames. */
   stop(): void {
-    for (const awaited of this.byIx.values()) this.waits.stop(awaited)
+    for (const awaited of this.byIx.values()) {
+      this.waits.stop(awaited)
+      this.drainHeld(awaited)
+    }
     this.byIx.clear()
     this.attachedCount = 0
   }
 }
 
-const NOTHING_HELD: AwaitedChannel['held'] = []
+const NOTHING_HELD: HeldFrame[] = []
+
+/** Tracks registration waits by channel ID in the order they started. */
+class RegistrationWaits {
+  private readonly byId = new Map<string, Set<AwaitedChannel>>()
+
+  /** Starts a registration timer for the channel. */
+  wait(awaited: AwaitedChannel, ttlMs: number): void {
+    const { status } = awaited
+    assert(status.tag === 'waiting' && status.timer === null)
+    let waiting = this.byId.get(awaited.channelId)
+    if (waiting === undefined) this.byId.set(awaited.channelId, (waiting = new Set()))
+    waiting.add(awaited)
+    status.timer = unrefTimer(
+      setTimeout(() => {
+        const stopped = this.stop(awaited)
+        // Each way out of the wait stops this timer first.
+        assert(stopped)
+        if (status.result.tag === 'refused') return
+        awaited.entry.state.awaited.expire(awaited)
+      }, ttlMs),
+    )
+  }
+
+  /** Returns whether registration must refuse the given channel. */
+  refuses(id: string): boolean {
+    for (const { status } of this.byId.get(id) ?? NONE) {
+      if (status.tag === 'waiting' && status.result.tag === 'refused') return true
+    }
+    return false
+  }
+
+  /** Returns the current waits in start order. Their timers still need to be stopped. */
+  take(id: string): Iterable<AwaitedChannel> {
+    const waiting = this.byId.get(id)
+    if (waiting === undefined) return NONE
+    this.byId.delete(id)
+    return waiting
+  }
+
+  /** Stops a registration timer and returns whether it was running. */
+  stop(awaited: AwaitedChannel): boolean {
+    const { status } = awaited
+    if (status.tag !== 'waiting' || status.timer === null) return false
+    clearTimeout(status.timer)
+    status.timer = null
+    const waiting = this.byId.get(awaited.channelId)
+    if (waiting?.delete(awaited) && waiting.size === 0) this.byId.delete(awaited.channelId)
+    return true
+  }
+}
+
+const NONE: readonly AwaitedChannel[] = []

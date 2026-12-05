@@ -1,9 +1,12 @@
 export { testStreamToServer }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, getCleanupState } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
+import { serverState } from '../../control'
+import type { LaneView } from '../../lane'
 
-function testStreamToServer(isDev: boolean, inDocker = false) {
+function testStreamToServer(lane: LaneView) {
+  const { isDev, inDocker } = lane
   test('stream-to-server: echo', async () => {
     await navigate(`${getServerUrl()}/stream-to-server`)
     await page.click('#test-echo')
@@ -114,11 +117,13 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
     })
   })
 
+  // A channel message holds 64 MiB at most, 32 MiB on Cloudflare, where a channel holds 64 MiB.
+  const largeChunkMib = lane.runtime === 'cloudflare' ? 40 : 65
   test('stream-to-server: a chunk larger than a channel message arrives whole', async () => {
     await navigate(`${getServerUrl()}/stream-to-server`)
-    await page.click('#test-one-large-chunk')
+    await page.click(`#test-one-large-chunk-${largeChunkMib}`)
     await autoRetry(async () => {
-      expect(await getResult('#stream-result')).deep.equal({ totalBytes: 65 * 1024 * 1024 })
+      expect(await getResult('#stream-result')).deep.equal({ totalBytes: largeChunkMib * 1024 * 1024, chunkCount: 1 })
     })
   })
 
@@ -127,12 +132,11 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
     await page.click('#test-ingest-failing-source')
     const { key } = await getResult('#stream-result')
     await autoRetry(async () => {
-      expect((await getCleanupState())[`ingest_${key}`]).match(/^errored:/)
+      expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
     })
   })
 
-  const channelTransports: string[] = JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS!)
-  if (process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel' && channelTransports.at(-1) === 'ws') {
+  if (lane.stream === 'channel' && lane.transports.at(-1) === 'ws') {
     test('stream-to-server: an upload whose page closes mid-upload errors on the server instead of completing short', async () => {
       const otherContext = await page.context().browser()!.newContext()
       const other = await otherContext.newPage()
@@ -140,25 +144,26 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
       await other.click('#test-ingest-endless')
       const { key } = JSON.parse((await other.textContent('#stream-result'))!)
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).match(/^reading:[1-9]/)
+        expect((await serverState())[`ingest_${key}`]).match(/^reading:[1-9]/)
       })
       await other.close()
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).match(/^errored:/)
+        expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
       })
       await otherContext.close()
     })
   }
 
-  // Preview only: dev serves `/_telefunc` from Vite's middleware, where the server can't drop the page's connections.
-  if (!isDev && !inDocker && process.env.PUBLIC_ENV__STREAM_TRANSPORT === 'channel') {
+  if (lane.canCutWire && lane.stream === 'channel') {
     test('stream-to-server: an upload of small chunks whose connection drops halfway, its window grown, resumes and arrives whole', async () => {
       await navigate(`${getServerUrl()}/stream-to-server`)
       await page.click('#test-ingest-many-small')
       const { key } = await getResult('#stream-result')
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe(`completed:${20_000 * 1024}`)
+        expect((await serverState())[`ingest_${key}`]).toBe(`completed:${20_000 * 1024}`)
       })
+      // The drop happened: the server cut at least one of the page's connections.
+      expect(Number((await serverState())[`ingest_${key}_cut`])).greaterThan(0)
     })
   }
 
@@ -169,7 +174,7 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
       await page.click('#test-ingest-until-finish')
       const { key } = await getResult('#stream-result')
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe('reading:1')
+        expect((await serverState())[`ingest_${key}`]).toBe('reading:1')
       })
 
       await page.context().setOffline(true)
@@ -179,7 +184,7 @@ function testStreamToServer(isDev: boolean, inDocker = false) {
       await page.context().setOffline(false)
 
       await autoRetry(async () => {
-        expect((await getCleanupState())[`ingest_${key}`]).toBe('completed:2')
+        expect((await serverState())[`ingest_${key}`]).toBe('completed:2')
       })
     })
   }

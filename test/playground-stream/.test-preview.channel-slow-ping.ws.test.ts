@@ -1,10 +1,10 @@
-import { runPlayground } from './.testRun'
-import { testWireSlowPing } from './pages/channel/wire-e2e-test'
+import { runLane } from './lane'
+import { SLOW_PING, testWireSlowPing } from './pages/channel/wire-e2e-test'
 
-process.env.PUBLIC_ENV__STREAM_TRANSPORT = 'channel'
-process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS = JSON.stringify(['ws'])
-process.env.NO_HTTPS = 'true'
-process.env.CHANNEL_CONFIG = JSON.stringify({ pingInterval: 7_000 })
-
-runPlayground('pnpm preview')
-testWireSlowPing()
+runLane({
+  server: 'preview',
+  stream: 'channel',
+  channel: 'ws',
+  channelConfig: { pingInterval: SLOW_PING },
+  suites: [testWireSlowPing],
+})

@@ -1,62 +1,98 @@
 export { ChannelMux, getChannelMux }
-export type { WireEntry, ReconcileOutcome, ServerTransport, Wire }
+export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, SessionHold, Wire, WireClose }
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { getAdapterMaxFrameBytes, getServerConfig, pingDeadlineOf } from '../../../node/server/serverConfig.js'
-import { unrefTimer } from '../../../utils/unrefTimer.js'
+import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
+import { DeadlineTimer } from '../DeadlineTimer.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
-  CHANNEL_PING_INTERVAL_MIN_MS,
-  CREDIT_MSG_WINDOW_MAX,
-  CREDIT_WINDOW_MAX_BYTES,
   MAX_CHANNELS_PER_CONNECTION,
-  TIMER_DELAY_MAX_MS,
-  UPGRADE_MAX_ID_BYTES,
-  WIRE_MAX_CTRL_FRAME_BYTES,
   WIRE_MAX_RAW_FRAME_BYTES,
-  WIRE_RECV_BACKLOG_BASE_BYTES,
-  WIRE_RECV_BACKLOG_BASE_FRAMES,
+  CHANNEL_TRANSPORT,
+  type ChannelTransport,
   type ChannelTransports,
 } from '../../constants.js'
-import { decodeClientFrame, encode, isOneFrame, messageFrames, peekTag, withTook } from '../../wire/frame.js'
+import {
+  channelOf,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  messageFrames,
+  type Demand,
+  type GrantRow,
+} from '../../wire/frame.js'
+import { readTag } from '../../wire/header.js'
 import { TAG, isWireCtrlTag } from '../../wire/tags.js'
-import { textEncoder } from '../../wire/envelope.js'
-import { ProtocolViolationError, assertProtocol, isProtocolViolationError } from '../../wire/protocolViolation.js'
+import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
+import { getSessionToken } from '../../wire/requestKind.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
+import { frameRefusal, type Refusal } from '../../refusal.js'
+import { ChannelPageLeftError } from '../channelErrors.js'
+import { END_CAUSE, type FrameRefusalCause, type SessionCause } from '../endCause.js'
 import type { ChannelFrame, PingEntry, PongEntry } from '../../wire/frame.js'
-import type { BarrierPayload, PreparePayload, ReconcileOpenEntry, ReconcilePayload } from '../../wire/payloads.js'
+import { WIRE_MAX_CTRL_FRAME_BYTES, isChannelId } from '../../wire/payloads.js'
+import type {
+  BarrierPayload,
+  CallWant,
+  PreparePayload,
+  ReconcileOpenEntry,
+  ReconcilePayload,
+} from '../../wire/payloads.js'
 import { IndexedPeer } from './IndexedPeer.js'
-import { Deliveries } from '../../flowControl/Deliveries.js'
+import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
+import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { Fragments } from '../../wire/fragments.js'
+import { creditWindowOf } from '../../flowControl/credit.js'
 import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
-import { SessionRegistry, type ChannelHandle } from './SessionRegistry.js'
-import { AwaitedChannels, expireAwaited, type AwaitedChannel, type RecvBacklog } from './AwaitedChannels.js'
-import { RegistrationWaits } from './RegistrationWaits.js'
+import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
+import { AwaitedChannels, RegistrationWaits, type AwaitedChannel } from './AwaitedChannels.js'
+import { RecvBacklog } from './RecvBacklog.js'
 import type { ServerChannel } from './ServerChannel.js'
 
-/** A transport-owned wire handle. The mux never looks inside one — it only compares them by
- *  identity and hands them back to the transport that created it. */
+/** Opaque handle supplied by the transport. */
 type Wire = unknown
 
 type ServerTransport<TWire> = {
-  getSessionId(wire: TWire): string | undefined
-  setSessionId(wire: TWire, sessionId: string): void
   /** Stable per-wire id, or `null` for transports that don't multiplex client→server
    *  traffic across requests (WebSocket: every frame already lands on the same socket). */
   getConnId(wire: TWire): string | null
   sendNow(wire: TWire, frame: Uint8Array<ArrayBuffer>): void
-  /** True if the peer gets a message only once all of it has arrived, as on a WebSocket (see `pieces.ts`). */
-  wholeMessages: boolean
+  /** The transport determines the wire's ping deadline. */
+  type: ChannelTransport
+  /** True if the runtime keeps a copy of each message it's handed, as Bun, Deno and workerd do: Node keeps the bytes. */
+  copiesOnSend?: boolean
   /** Bytes of sent frames still in the wire, never undercounted; `undefined` if the runtime can't tell. */
   bufferedAmount(wire: TWire): number | undefined
-  /** The part of `bufferedAmount` a frame sent now waits behind, where it can pass the rest (SSE). Without this
-   *  method, a frame waits behind all of `bufferedAmount`. */
-  queuedAhead?(wire: TWire): number | undefined
-  terminateWire(wire: TWire): void
-}
+  /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
+  close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
+} & (
+  | {
+      /** True if the peer gets a message only once all of it has arrived, as on a WebSocket (see `fragments.ts`). */
+      wholeMessages: true
+    }
+  | {
+      wholeMessages: false
+      /** What the wire holds back for its page. */
+      queueOf(wire: TWire): BufferedWireQueue
+    }
+)
 
-/** What a RECONCILE or a barrier settled, which `sendReconciled` answers with the RECONCILED. */
+/** A transient loss or a terminal refusal carried by the transport's close signal. */
+type ServerEnd = { how: Exclude<WireClose, 'pageLeft'>; refusal: Refusal | null }
+
+/** The scope and cause of a failure the server must handle on a wire. */
+type Fault =
+  /** A refused channel frame. An unknown index escalates the fault to the session. */
+  | { scope: 'channel'; ix: number | undefined; cause: FrameRefusalCause; wire: 'kept' | 'loss' }
+  /** A terminal fault for all channels in the session. */
+  | { scope: 'session'; cause: SessionCause }
+  /** The wire is lost: its channels wait `reconnectTimeout` for their page. */
+  | { scope: 'loss' }
+
+/** The result used to send RECONCILED after a RECONCILE or BARRIER. */
 type ReconcileOutcome = {
   sessionId: string
   /** Each `lastSeq` is read as the RECONCILED goes out, so it counts what was dispatched before then. */
@@ -69,7 +105,7 @@ type ReconcileOutcome = {
 }
 
 function retargetToProbe(err: unknown, probe: Wire): unknown {
-  if (!isProtocolViolationError(err) || err.target !== undefined) return err
+  if (!(err instanceof ProtocolViolationError) || err.target !== undefined) return err
   return new ProtocolViolationError(err.message, probe)
 }
 
@@ -77,32 +113,40 @@ type MuxServerOptions = {
   reconnectTimeout: number
   idleTimeout: number
   pingInterval: number
-  pingDeadline: number
-  serverReplayBuffer: number
-  serverReplayBufferBinary: number
-  clientReplayBuffer: number
-  clientReplayBufferBinary: number
+  creditWindow: number
   connectTtl: number
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
   transports: ChannelTransports
+  transportsWithoutWs: ChannelTransports
 }
 
-type DetachReason = 'transient' | 'permanent' | 'recoveryFailed'
+/** How a wire closed: lost (its page may reconnect), its page left for good, or ended for good by the server for a
+ *  session cause, which each channel of the session ends with. */
+type WireClose = 'transient' | 'pageLeft' | SessionCause
+
+/** A wire's session ID and connection attempt. */
+type SessionHold = { sessionId: string; attempt: number }
+
+type DetachReason = WireClose | 'recoveryFailed'
+
+/** How a frame arrived: `read` off the wire, counting toward what the receipts say was read; in a batch POST, which
+ *  doesn't; or put back together from its pieces. */
+type Arrival = 'read' | 'uncounted' | 'pieced'
 
 type WireState = {
-  pingTimer: ReturnType<typeof setTimeout> | null
+  pingTimer: DeadlineTimer
   /** When the wire last delivered a frame, or the ping deadline was last set. */
   lastReceivedAt: number
-  /** Each frame, piece and announcement the wire delivered. */
-  deliveries: Deliveries
+  /** The frames the page sends in PIECEs, put back together. */
+  fragments: Fragments
   /** When the last PONG went out. */
   pongedAt: number
-  terminatePermanently: boolean
   recvChain: Promise<unknown> | null
-  /** Set by `onWireClosed` so an in-flight `reconcile` can see the close and its kind. */
-  closed: { isPermanent: boolean } | null
-  retiredByBarrier: boolean
+  /** A message can complete at most one RECONCILE or BARRIER. */
+  messageReconcile: Promise<ReconcileOutcome | null> | null
+  /** Whether a PING of this message acknowledged the session's channels: the message's other PINGs don't again. */
+  messagePinged: boolean
   recvBacklog: RecvBacklog
   awaited: AwaitedChannels
   /** Channels attaching in this turn, before its session holds them: what they send counts in the headroom too. */
@@ -117,22 +161,26 @@ type WireEntry = {
   sender: WireSender
   /** The request that opened the wire, where one did. */
   request: Request | undefined
+  /** The session this wire can act for, or null before it claims one or after it loses ownership. */
+  holds: Session | null
+  /** Close reason, or null while open. Queued receives check it before dispatch. */
+  closed: WireClose | null
 }
 
 function getChannelMux(): ChannelMux {
   return getGlobals().mux
 }
 
-/** The server's channel kernel: it owns the channels, the sessions and each wire's state. Transports report a wire
- *  through `onWireOpen` and name it by identity from then on; a deployment with several instances relies on sticky
- *  sessions at its load balancer. */
+/** Owns channels, sessions, and wire state across the server's transports. */
 class ChannelMux implements UpgradeStagesOwner {
-  private readonly channels = new Map<string, ServerChannel>()
+  /** Only calls from the session that carried a channel can change what its page wants. */
+  private readonly channels = new Map<string, { channel: ServerChannel; session?: string }>()
   /** The channels a reconcile named before they registered, which `registerChannel` attaches. */
   private readonly registrationWaits = new RegistrationWaits()
-  private readonly sessions = new SessionRegistry()
-  /** The wire each session is on: the last to reconcile it, until another reconciles it or the wire closes. */
-  private readonly sessionWires = new Map<string, Wire>()
+  private readonly sessions = new SessionRegistry({
+    retiredLeavesAt: () =>
+      performance.now() + keptEndWindowOf(this.options.pingInterval, this.options.reconnectTimeout),
+  })
   private readonly wires = new Map<unknown, WireEntry>()
   /** Reverse index for transports with a stable connId (SSE). Lets data POSTs locate the
    *  live stream wire, and catches a duplicate-connId reconnect racing teardown. */
@@ -159,18 +207,51 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.options.connectTtl
   }
 
-  // ── ServerChannel registry ──────────────────────────────────────────
+  /** The largest frame a page may send, whole or in pieces: the runtime's limit on one message, where it has one. */
+  get maxFrameBytes(): number {
+    return getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
+  }
 
-  /** Callers must not invoke `channel._registerChannel()` directly. */
-  registerChannel(channel: ServerChannel<any, any>): void {
-    // Registered before any waiter attaches it: its `onOpen` may end it, and it tells this mux when it does.
-    channel._registerChannel(this)
-    this.channels.set(channel.id, channel)
-    // A channel that ended before a response carried it waits for its page, as any ended channel does.
+  /** Bounds how long SSE can read a request body after its wire closes. */
+  get pingInterval(): number {
+    return this.options.pingInterval
+  }
+
+  /** In ms, the least gap of the receipts a page's batch POSTs carry: nine tenths of a POST's throttle, less the idle
+   *  flush the least way back already waited. */
+  get batchedFeedbackFloor(): number {
+    const { sseFlushThrottle, ssePostIdleFlushDelay } = this.options
+    return 0.9 * Math.max(0, sseFlushThrottle - ssePostIdleFlushDelay)
+  }
+
+  // ── Channel registry ──────────────────────────────────────────
+
+  /** Makes a channel available for the client to attach. */
+  registerChannel(channel: ServerChannel<any, any>, request?: Request): void {
+    const registered = this.channels.get(channel.id)
+    assertProtocol(registered === undefined || registered.channel === channel, `channel ${channel.id} is taken`)
+    // Track the channel before attaching any waiter because `onOpen` can close it.
+    channel._registerChannel(this, request)
+    const session = request && getSessionToken(request)
+    this.channels.set(channel.id, { channel, session })
+    // Keep an ended channel available for its client to attach and read the outcome.
     if (channel._phase === 'ended') this.ended.keep(channel, this.options.reconnectTimeout)
     for (const awaited of this.registrationWaits.take(channel.id)) {
       if (this.registrationWaits.stop(awaited)) this.attachAwaited(awaited, channel)
     }
+  }
+
+  /** Applies this session's subscription changes and waits for them to take effect or for the channels to close. */
+  applyCallWants(call: Request, wants: CallWant[]): Promise<unknown> | undefined {
+    const session = getSessionToken(call)
+    const pending: Promise<void>[] = []
+    for (const want of wants) {
+      const entry = this.channels.get(want.channel)
+      if (!entry || session === undefined || entry.session !== session) continue
+      const inEffect = entry.channel._applyCallWant(want, call.signal, this.options.connectTtl)
+      if (inEffect) pending.push(inEffect)
+    }
+    return pending.length === 0 ? undefined : Promise.all(pending)
   }
 
   private unregisterChannel(channelId: string): void {
@@ -178,7 +259,7 @@ class ChannelMux implements UpgradeStagesOwner {
     this.sessions.removeChannel(channelId)
   }
 
-  /** An ended channel its page may still need (`keep`) stays attachable; the mux forgets any other. */
+  /** Keeps an ended channel attachable while its client still needs to read the outcome. */
   onChannelEnded(
     channel: ServerChannel<any, any>,
     { keep, pageAttached }: { keep: boolean; pageAttached: boolean },
@@ -188,23 +269,28 @@ class ChannelMux implements UpgradeStagesOwner {
     else this.unregisterChannel(channel.id)
   }
 
+  /** Lets go of the ended channel `id`, kept for its page, where the memory ledger needs the room. */
+  letGoEnded(id: string): void {
+    const registered = this.channels.get(id)
+    assert(registered)
+    this.ended.release(registered.channel)
+  }
+
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
 
   onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, request?: Request): void {
-    const recvBacklog = { bytes: 0, frames: 0 }
-    const deliveries = new Deliveries()
+    const recvBacklog = new RecvBacklog()
     const attaching = new Set<ServerChannel>()
     const entry: WireEntry = {
       wire,
       state: {
-        pingTimer: null,
+        pingTimer: new DeadlineTimer({ unref: true }),
         lastReceivedAt: 0,
-        deliveries,
+        fragments: new Fragments(),
         pongedAt: performance.now(),
-        terminatePermanently: false,
         recvChain: null,
-        closed: null,
-        retiredByBarrier: false,
+        messageReconcile: null,
+        messagePinged: false,
         recvBacklog,
         awaited: new AwaitedChannels({ backlog: recvBacklog, waits: this.registrationWaits }),
         attaching,
@@ -214,11 +300,13 @@ class ChannelMux implements UpgradeStagesOwner {
         wire,
         transport: transport as ServerTransport<unknown>,
         pingInterval: this.options.pingInterval,
-        deliveries,
-        sessions: this.sessions,
+        heldChannels: () => entry.holds?.channels,
         attaching,
+        onPastBacklog: () => this.endFault(wire, { scope: 'loss' }),
       }),
       request,
+      holds: null,
+      closed: null,
     }
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
@@ -232,37 +320,63 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   sendReconciled(outcome: ReconcileOutcome): void {
-    this.wires.get(outcome.deliverTo)?.sender.dropProbes()
-    this.send(
-      outcome.deliverTo,
-      encode.reconciled({
-        upgradeId: outcome.upgradeId,
-        sessionId: outcome.sessionId,
-        open: outcome.attached.map((h) => ({ ix: h.ix, lastSeq: h.channel._lastClientSeq })),
-        reconnectTimeout: this.options.reconnectTimeout,
-        idleTimeout: this.options.idleTimeout,
-        pingInterval: this.options.pingInterval,
-        maxFrameBytes: getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES,
-        serverReplayBuffer: this.options.serverReplayBuffer,
-        serverReplayBufferBinary: this.options.serverReplayBufferBinary,
-        clientReplayBuffer: this.options.clientReplayBuffer,
-        clientReplayBufferBinary: this.options.clientReplayBufferBinary,
-        sseFlushThrottle: this.options.sseFlushThrottle,
-        ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
-        transports: this.options.transports,
-      }),
-    )
+    const entry = this.wires.get(outcome.deliverTo)
+    if (entry) {
+      entry.sender.sendReconciled(
+        encode.reconciled({
+          upgradeId: outcome.upgradeId,
+          sessionId: outcome.sessionId,
+          open: outcome.attached.map((h) => ({ ix: h.ix, lastSeq: h.channel._lastClientSeq })),
+          reconnectTimeout: this.options.reconnectTimeout,
+          idleTimeout: this.options.idleTimeout,
+          pingInterval: this.options.pingInterval,
+          maxFrameBytes: this.maxFrameBytes,
+          creditWindow: this.options.creditWindow,
+          sseFlushThrottle: this.options.sseFlushThrottle,
+          ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
+          transports: isWebSocketEnabled() ? this.options.transports : this.options.transportsWithoutWs,
+        }),
+      )
+    }
+    for (const { channel } of outcome.attached) channel._confirmWant()
     // Sends are sync, so the FIN can't pass anything on the new wire.
-    if (outcome.retiredWire !== null) this.send(outcome.retiredWire, encode.fin())
+    if (outcome.retiredWire !== null) this.wires.get(outcome.retiredWire)?.sender.send(encode.fin())
   }
 
-  onWireClosed(wire: Wire, { permanent }: { permanent: boolean }): void {
+  /** The wire's socket sent what it held: what the ledger holds for the wire and the socket no longer holds goes. */
+  onWireDrain(wire: Wire): void {
+    this.wires.get(wire)?.sender.rebalanceMemory()
+  }
+
+  /** The wire's transport saw it close: the mux forgets it. Returns the session the wire held, if it held one. */
+  onWireClosed(wire: Wire, reason: WireClose): SessionHold | undefined {
     const entry = this.wires.get(wire)
-    if (!entry) return
-    entry.state.closed = { isPermanent: permanent }
-    this.clearPingTimer(entry.state)
-    entry.state.awaited.stop()
-    entry.sender.close()
+    if (!entry) return undefined
+    const held = this.decideClose(entry, reason)
+    this.dispose(entry, reason)
+    return held ?? undefined
+  }
+
+  /** The one close the server decides on a wire, as `end` says, the only caller of `transport.close`. The mux forgets
+   *  the wire first, so a later decision, its sender's included, finds nothing; the transport then gets the channels'
+   *  ends its sender kept, and ends it; what the wire held goes last, once its bytes were handed, and also where the
+   *  transport throws. */
+  private closeWire(entry: WireEntry, end: ServerEnd): void {
+    if (this.wires.get(entry.wire) !== entry) return
+    const held = this.decideClose(entry, end.how)
+    try {
+      entry.sender.handLastEnds()
+      entry.transport.close(entry.wire, end, held)
+    } finally {
+      this.dispose(entry, end.how)
+    }
+  }
+
+  /** The wire is closed, as `reason` says: it leaves the mux's indexes. Returns the session it held, read before the
+   *  wire releases it. */
+  private decideClose(entry: WireEntry, reason: WireClose): SessionHold | null {
+    const { wire } = entry
+    entry.closed = reason
     this.wires.delete(wire)
     const connId = entry.transport.getConnId(wire)
     // Identity-equality guards against deleting a *replacement* wire's entry when
@@ -270,24 +384,33 @@ class ChannelMux implements UpgradeStagesOwner {
     if (connId !== null && this.wiresByConnId.get(connId) === wire) {
       this.wiresByConnId.delete(connId)
     }
+    const session = entry.holds
+    // The wire that holds a session is the page's newest to take it, so its number is the session's highest.
+    return session === null ? null : { sessionId: session.id, attempt: session.high }
+  }
+
+  /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
+  private dispose(entry: WireEntry, reason: WireClose): void {
+    const { wire } = entry
+    entry.state.pingTimer.disarm()
+    entry.state.awaited.stop()
+    entry.sender.close()
     this.stages.clear(wire)
-    const sessionId = entry.transport.getSessionId(wire)
-    if (!sessionId) return // Closed before reconciling — nothing to clean up.
-    const stagedProbe = this.stages.probeFor(sessionId)
+    // A wire that holds no session speaks for no channel: its page's channels are another wire's, or none.
+    const session = entry.holds
+    if (session === null) return
+    const stagedProbe = this.stages.probeFor(session.id)
+    this.releaseSession(entry)
+    // Channels survive a transient close (`_onPeerDisconnect`'s reconnectTimeout grace); the others end them.
+    this.detachSession(session, reason)
     if (stagedProbe !== undefined) this.stages.abandon(stagedProbe)
-    // Channels survive a transient close (`_onPeerDisconnect`'s reconnectTimeout grace);
-    // permanent tears them down.
-    this.detachSession(sessionId, permanent ? 'permanent' : 'transient')
-    if (this.sessionWires.get(sessionId) === wire) this.sessionWires.delete(sessionId)
   }
 
-  /** The page of a session whose wire closed transiently left: ends its channels as a permanent close would. */
-  endSession(sessionId: string): void {
-    this.detachSession(sessionId, 'permanent')
-  }
-
-  readPermanentTermination(wire: Wire): boolean {
-    return this.wires.get(wire)?.state.terminatePermanently ?? false
+  /** Ends a departed page's session if its wire still has the newest connection attempt. */
+  endSession(hold: SessionHold): void {
+    const session = this.sessions.get(hold.sessionId)
+    if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
+    this.detachSession(session, 'pageLeft')
   }
 
   /** SSE data POST: resolve the stream wire by its stable connId. Undefined when the
@@ -298,60 +421,75 @@ class ChannelMux implements UpgradeStagesOwner {
 
   // ── Inbound dispatch ────────────────────────────────────────────────
 
-  /** As `onWireMessage`, but a RECONCILE's outcome is returned for the caller to send: SSE sends the RECONCILED once
-   *  the stream it answers is open. */
-  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
+  /** As `onWireMessage`, but a RECONCILE's or BARRIER's outcome is returned for the caller to send: SSE sends the
+   *  RECONCILED once the stream it answers is open. `counted`: whether its frames count toward what the RECEIPTs say
+   *  was read; a batch POST's don't, as the page may send one again. */
+  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
     const entry = this.wires.get(wire)
     if (!entry) return Promise.resolve(null)
-    let outcome: Promise<ReconcileOutcome | null> = Promise.resolve(null)
+    entry.state.messageReconcile = null
+    entry.state.messagePinged = false
+    // One read: every frame of the message arrived with it.
+    entry.sender.ingress.arrived(performance.now())
+    const arrival = counted ? 'read' : 'uncounted'
     try {
-      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, 'alone')
-      // Every frame but the last arrives riding.
-      assertProtocol(entry.sender.pieces, 'frames in one message on a wire that takes no pieces')
-      const frames = messageFrames(rawFrame)
-      let next = frames.next()
-      while (!next.done && entry.state.closed === null) {
-        const frame = next.value
-        next = frames.next()
-        const dispatched = this.dispatchFrame(entry, frame, next.done ? 'alone' : 'riding')
-        if (frame[0] === TAG.RECONCILE) outcome = dispatched
+      if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, arrival)
+      assertProtocol(entry.sender.wholeMessages, 'frames in one message on a wire whose messages are its frames')
+      for (const frame of messageFrames(rawFrame)) {
+        if (entry.closed !== null) break
+        void this.dispatchFrame(entry, frame, arrival)
       }
     } catch (err) {
-      if (!isProtocolViolationError(err)) throw err
-      this.terminateWire(wire)
+      if (!(err instanceof ProtocolViolationError)) throw err
+      this.endFault(wire, { scope: 'session', cause: 'unreadable' })
     }
-    return outcome
+    // Whichever frame completed it, a piece of it too.
+    return entry.state.messageReconcile ?? Promise.resolve(null)
   }
 
-  /** PING and PIECES_ACK skip the recv chain, which would tie liveness to its slowest handler. */
+  /** PING, RECEIPT and RECEIPT_REQ skip the recv chain, which would tie liveness and the path to its slowest handler.
+   *  A frame `read` off the wire counts toward what its RECEIPTs say was read; one put back together counted as its
+   *  PIECEs. */
   private dispatchFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    arrival: 'alone' | 'riding' | 'pieced',
+    arrival: Arrival,
   ): Promise<ReconcileOutcome | null> {
     const { state } = entry
     const byteLength = rawFrame.byteLength
-    if (this.isOverBudget(entry, rawFrame)) {
-      this.terminateWire(entry.wire)
+    const fault = this.overBudget(entry, rawFrame)
+    if (fault !== null) {
+      this.endFault(entry.wire, fault)
       return Promise.resolve(null)
     }
-    const tag = peekTag(rawFrame)
+    const tag = readTag(rawFrame)
+    if (arrival === 'read' && countsFrontier(rawFrame)) entry.sender.ingress.counted(entry.sender.units(byteLength))
     if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame)
-    if (tag === TAG.ANNOUNCE) return this.receiveAnnounce(entry, rawFrame)
     const now = performance.now()
-    if (arrival !== 'pieced') {
-      entry.sender.pieces?.receiver.arrived(tag as number, byteLength, now, arrival)
-      state.deliveries.note(now, byteLength)
-    }
-    state.recvBacklog.bytes += byteLength
-    state.recvBacklog.frames++
-    // Read now, as the frame arrives: it is handled only after the frames before it, when later ones may have arrived.
-    const delivery = state.deliveries.last
+    state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
-    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, delivery)
-    if (tag === TAG.PING || tag === TAG.PIECES_ACK) return exec()
-    this.answerArrival(entry)
-    return this.chainRecv(entry, exec)
+    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
+    if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
+    if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
+      this.answerArrival(entry, now)
+      return this.chainRecv(entry, exec)
+    }
+    // Each one owes a RECONCILED, and a page has one out at a time.
+    assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
+    if (tag === TAG.BARRIER) {
+      this.answerArrival(entry, now)
+      state.messageReconcile = this.chainRecv(entry, exec)
+      return state.messageReconcile
+    }
+    this.answerArrival(entry, now)
+    if (entry.sender.wholeMessages) {
+      const receipt = encode.reconcileTaken()
+      // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
+      if (state.recvChain !== null) entry.sender.send(receipt)
+      else entry.sender.carry(receipt)
+    }
+    state.messageReconcile = this.chainRecv(entry, exec)
+    return state.messageReconcile
   }
 
   /** The frame a piece completes is dispatched as one that came whole. */
@@ -359,33 +497,21 @@ class ChannelMux implements UpgradeStagesOwner {
     const { state } = entry
     const now = performance.now()
     state.lastReceivedAt = now
-    state.deliveries.note(now, rawFrame.byteLength)
-    this.answerArrival(entry)
+    this.answerArrival(entry, now)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
-    assertProtocol(entry.sender.pieces, 'PIECE on a wire that takes no pieces')
+    assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
-    const cap = getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
-    assertProtocol(piece.total <= cap, 'PIECE of a frame over the cap')
-    const { receiver } = entry.sender.pieces
-    const heldBefore = receiver.held
-    const frame = receiver.add(piece.total, piece.piece, now)
-    // The part of a frame the receiver holds counts in the recv backlog, as the whole frame will.
-    state.recvBacklog.bytes += receiver.held - heldBefore
-    state.recvBacklog.frames += Number(receiver.held > 0) - Number(heldBefore > 0)
-    if (frame === null) return Promise.resolve(null)
-    return this.dispatchFrame(entry, frame, 'pieced')
-  }
-
-  private receiveAnnounce(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
-    const now = performance.now()
-    entry.state.lastReceivedAt = now
-    entry.state.deliveries.note(now, rawFrame.byteLength)
-    const announce = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
-    assert(announce.tag === TAG.ANNOUNCE)
-    assertProtocol(entry.sender.pieces, 'ANNOUNCE on a wire that takes no pieces')
-    entry.sender.pieces.receiver.announce(announce.bytes, now, announce.floor)
-    return Promise.resolve(null)
+    assertProtocol(piece.total <= this.maxFrameBytes, 'PIECE of a frame over the cap')
+    const { fragments } = state
+    const heldBefore = fragments.held
+    const assembled = fragments.add(piece, piece.piece)
+    // The part of a frame it holds counts in the recv backlog, as the whole frame will.
+    state.recvBacklog.add(undefined, fragments.held - heldBefore, 0)
+    if (assembled === null) return Promise.resolve(null)
+    // A page routes no frame: the server's own PUBLISH_TOs go one way.
+    assertProtocol(assembled.head === null, 'routed PIECE from a page')
+    return this.dispatchFrame(entry, assembled.frame, 'pieced')
   }
 
   /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. */
@@ -393,115 +519,275 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return
     entry.state.lastReceivedAt = performance.now()
-    this.answerArrival(entry)
+    this.answerArrival(entry, entry.state.lastReceivedAt)
   }
 
-  /** A wire whose bytes keep arriving gets a PONG each ping interval, as its PING may wait behind an upload. */
-  private answerArrival(entry: WireEntry): void {
-    if (performance.now() - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
+  /** A wire whose bytes keep arriving, the latest at `now`, gets a PONG each ping interval, as its PING may wait behind
+   *  an upload. */
+  private answerArrival(entry: WireEntry, now: number): void {
+    if (now - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
   }
 
-  /** Only data frames and pieces get the raw frame cap; the backlog adds a full window per channel of the session. */
-  private isOverBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): boolean {
-    const tag = peekTag(rawFrame)
-    const maxFrameBytes =
-      tag !== undefined && isWireCtrlTag(tag) && tag !== TAG.PIECE
-        ? WIRE_MAX_CTRL_FRAME_BYTES
-        : WIRE_MAX_RAW_FRAME_BYTES
+  /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
+   *  channel's window ends, else the session. */
+  private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
+    const tag = readTag(rawFrame)
+    const cap = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : this.maxFrameBytes
     const byteLength = rawFrame.byteLength
-    if (byteLength > maxFrameBytes) return true
-    const { state, transport } = entry
-    const backlogBytes = state.recvBacklog.bytes + byteLength
-    const backlogFrames = state.recvBacklog.frames
-    if (backlogBytes <= WIRE_RECV_BACKLOG_BASE_BYTES && backlogFrames < WIRE_RECV_BACKLOG_BASE_FRAMES) return false
-    const sessionId = transport.getSessionId(entry.wire)
-    const channels = sessionId === undefined ? 0 : (this.sessions.peekSession(sessionId)?.size ?? 0)
-    return (
-      backlogBytes > WIRE_RECV_BACKLOG_BASE_BYTES + channels * CREDIT_WINDOW_MAX_BYTES ||
-      backlogFrames >= WIRE_RECV_BACKLOG_BASE_FRAMES + channels * CREDIT_MSG_WINDOW_MAX
-    )
+    if (byteLength > cap) {
+      return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
+    }
+    const { state } = entry
+    if (state.recvBacklog.withinBase(byteLength)) return null
+    const ix = state.recvBacklog.overflowing(rawFrame, entry.holds?.channels, state.awaited)
+    if (ix === null) return null
+    if (ix === 'session') return { scope: 'session', cause: 'receiveBudget' }
+    return { scope: 'channel', ix, cause: 'overflow', wire: 'loss' }
   }
 
   private async runInboundTurn(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
     byteLength: number,
-    delivery: number,
+    arrival: Arrival,
   ): Promise<ReconcileOutcome | null> {
     try {
-      entry.state.deliveries.handle(delivery)
-      return (await this.handleFrame(entry, rawFrame)) ?? null
+      // A turn queued on a wire that closed since takes nothing: the close dealt with what the wire held, and what the
+      // frame names the page names again on its next wire. Once the wire ended its session, the page names its channels
+      // on no other wire, and those a RECONCILE queued behind that end names end with its cause.
+      if (entry.closed !== null) {
+        if (entry.closed !== 'transient' && entry.closed !== 'pageLeft')
+          this.refuseReconciled(entry, rawFrame, entry.closed)
+        return null
+      }
+      return await this.handleFrame(entry, rawFrame, arrival)
     } catch (err) {
-      if (!isProtocolViolationError(err)) throw err
-      this.terminateWire(err.target ?? entry.wire)
+      // A bug is reported here, as no WebSocket host awaits a message's handling. The wire goes on, unless its page
+      // waits for the RECONCILED that won't come: then it ends as a lost one, and the page resumes on the next.
+      if (!(err instanceof ProtocolViolationError)) {
+        handleTelefunctionBug(err)
+        if (readTag(rawFrame) === TAG.RECONCILE) this.endFault(entry.wire, { scope: 'loss' })
+      } else {
+        const fault: Fault = { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameRefused', wire: 'loss' }
+        this.endFault(err.target ?? entry.wire, fault)
+      }
       return null
     } finally {
-      entry.state.recvBacklog.bytes -= byteLength
-      entry.state.recvBacklog.frames--
+      entry.state.recvBacklog.add(channelOf(rawFrame), -byteLength, -1)
     }
   }
 
-  /** `wire` may be a wire other than the one that sent the offending frame — a barrier's
-   *  violation is the staged probe's. */
-  terminateWire(wire: Wire): void {
+  /** Ends the affected channel or session and closes the wire when the fault requires it. */
+  endFault(wire: Wire, fault: Fault): void {
     const entry = this.wires.get(wire)
     if (!entry) return
-    if (this.stages.get(wire)?.phase === 'staged') this.stages.clear(wire)
-    entry.state.terminatePermanently = true
-    entry.transport.terminateWire(wire)
+    const session = entry.holds
+    // A wire that holds no session speaks for no channel, so whatever it did it goes as a loss, and its page reopens: a
+    // wire before its first RECONCILE, a staged probe, one whose session another wire took.
+    if (session === null || fault.scope === 'loss') {
+      entry.sender.close('dropped')
+      return this.closeWire(entry, { how: 'transient', refusal: null })
+    }
+    // The instant a session's end, where this is one, is kept until: counted from the decision, before its teardown.
+    const keptUntil = performance.now() + keptEndWindowOf(this.options.pingInterval, this.options.reconnectTimeout)
+    const scoped = fault.scope === 'channel'
+    if (scoped && fault.wire === 'kept' && this.endChannelAt(entry, session, fault.ix, fault.cause)) return
+    // A wire the end closes says it as its last word: what its channels send on it from here goes no more, kept in
+    // their replay for their next attach.
+    entry.sender.close('first')
+    if (scoped && fault.wire === 'loss' && this.endChannelAt(entry, session, fault.ix, fault.cause)) {
+      return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
+    }
+    // A frame that names no channel ends the session. The page reads the end at its reopen if it misses the wire's last
+    // word.
+    const cause = fault.scope === 'session' ? fault.cause : 'unreadable'
+    this.sessions.keepEnd(session.id, cause, session.high, keptUntil)
+    this.endSessionOn(entry, cause)
+  }
+
+  /** Refuses unregistered channels before closing the wire, whose sender closed with its ends first, and ending the
+   *  session's registered channels. */
+  private endSessionOn(entry: WireEntry, cause: SessionCause): void {
+    entry.state.awaited.refuseAll(cause)
+    this.closeWire(entry, { how: cause, refusal: frameRefusal(cause, undefined) })
+  }
+
+  /** Refuses a channel now or when it registers. Returns false if the wire does not know this index. */
+  private endChannelAt(entry: WireEntry, session: Session, ix: number | undefined, cause: FrameRefusalCause): boolean {
+    if (ix === undefined) return false
+    const handle = session.channels.get(ix)
+    if (handle) {
+      handle.channel._onServerEnd(cause)
+      return true
+    }
+    const awaited = entry.state.awaited.get(ix)
+    if (!awaited) return false
+    entry.state.awaited.refuse(awaited, cause)
+    return true
   }
 
   /** Returns a RECONCILE's or barrier's `ReconcileOutcome` for the caller to send. Before a RECONCILE, a channel frame
-   *  is a violation; PING, PIECES_ACK, PREPARE and BARRIER go through their own checks. */
+   *  is a violation; PING, RECEIPT, RECEIPT_REQ, PREPARE and BARRIER go through their own checks. */
   private handleFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
+    arrival: Arrival,
   ): null | ReconcileOutcome | Promise<ReconcileOutcome | null> {
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     if (frame.tag === TAG.PING) {
-      const pieces = entry.sender.pieces
-      if (pieces)
-        assertProtocol(pieces.headroom.sender.heartbeat(frame.took, performance.now()), 'PING took more than sent')
-      this.resetPingTimer(entry)
-      this.acknowledgeArrivals(entry)
-      this.pong(entry, this.answerPing(entry, frame.ended))
+      this.handlePing(entry, frame.ended)
       return null
     }
-    if (frame.tag === TAG.PIECES_ACK) {
-      const known = entry.sender.pieces?.headroom.acknowledged(frame)
-      assertProtocol(known, 'PIECES_ACK for nothing sent')
+    if (frame.tag === TAG.RECEIPT) {
+      entry.sender.receipt(frame, performance.now(), arrival === 'uncounted' ? this.batchedFeedbackFloor : 0)
+      this.applyGrants(entry, frame.rows)
       return null
     }
-    assertProtocol(!entry.state.retiredByBarrier, 'frame on a wire retired by its barrier')
+    if (frame.tag === TAG.RECEIPT_REQ) {
+      entry.sender.ingress.marked(frame.mark, frame.demand !== null)
+      if (frame.demand) this.applyDemand(entry, frame.demand)
+      return null
+    }
     assertProtocol(this.stages.get(entry.wire) === undefined, 'frame on a staged probe')
     if (frame.tag === TAG.PREPARE) return this.handlePrepare(entry, frame.payload, rawFrame.byteLength)
     if (frame.tag === TAG.BARRIER) return this.handleBarrier(entry, frame.payload)
-    if (frame.tag === TAG.RECONCILE) {
-      this.claimSessionForReconcile(frame.payload, entry)
-      return this.reconcile(entry, frame.payload)
-    }
-    const sessionId = entry.transport.getSessionId(entry.wire)
-    assertProtocol(sessionId, 'frame before reconcile')
+    if (frame.tag === TAG.RECONCILE) return this.handleReconcile(entry, frame.payload)
+    const session = entry.holds
+    assertProtocol(session, 'frame on a wire that holds no session')
     const channelFrame = frame as ChannelFrame
     // A frame for a channel the wire awaits is held until the channel attaches, counted in the recv backlog meanwhile.
     const awaited = entry.state.awaited.get(channelFrame.index)
-    if (awaited && awaited.phase !== 'expired') {
+    if (awaited && awaited.status.tag !== 'expired') {
       entry.state.awaited.hold(awaited, channelFrame, rawFrame.byteLength)
       return null
     }
-    this.dispatchChannelFrame(sessionId, channelFrame)
+    this.dispatchChannelFrame(session, channelFrame)
     return null
+  }
+
+  /** The page's grants of the session's channels: a channel the wire doesn't carry, attached elsewhere or gone, has its
+   *  grants again on the wire it attaches on. */
+  private applyGrants(entry: WireEntry, rows: GrantRow[]): void {
+    const channels = entry.holds?.channels
+    for (const row of rows) channels?.get(row.ix)?.channel._onGrant(row)
+  }
+
+  /** The page's credit for some of the session's channels ran out: they may grow their windows. */
+  private applyDemand(entry: WireEntry, { roundUs, rows }: Demand): void {
+    const channels = entry.holds?.channels
+    const round = roundUs === 0 ? Number.POSITIVE_INFINITY : roundUs / 1000
+    for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, round)
+  }
+
+  /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
+  private handlePing(entry: WireEntry, ended: PingEntry[]): void {
+    assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
+    this.resetPingTimer(entry)
+    // The session's channels acknowledge what arrived, so the page's replay lets it go.
+    if (!entry.state.messagePinged) {
+      entry.state.messagePinged = true
+      for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
+    }
+    if (ended.length === 0 || entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
+    // What it names, the page sent before it: answered once the frames ahead of it had their turn.
+    this.pong(entry, [])
+    void this.chainRecv(entry, async () => {
+      if (entry.closed === null) this.pong(entry, this.answerPing(entry, ended))
+    })
+  }
+
+  /** A RECONCILE opens or reopens the page's session on `entry`, or, for an attempt older than one answered or for a
+   *  session the server ended, ends the wire or the session instead. */
+  private handleReconcile(entry: WireEntry, ctrl: ReconcilePayload): null | ReconcileOutcome {
+    // An open its wire can't send is refused before anything kept is answered or any channel it names is touched.
+    this.admitReconcile(entry, ctrl)
+    const kept = this.sessions.keptOf(ctrl.sessionId)
+    if (kept !== undefined) {
+      // An attempt not above the highest the record holds is older than one the server answered: it takes nothing.
+      if (ctrl.attempt === undefined || ctrl.attempt <= kept.high) {
+        this.endFault(entry.wire, { scope: 'loss' })
+        return null
+      }
+      // A reopen of a session the server ended gets the same end, before anything of it is claimed, attached or
+      // awaited, and so does each channel it names. The record is not written again: only its highest attempt
+      // rises, so that one between this and the last, read later still, takes nothing; its instant stays.
+      if (kept.end !== 'retired') {
+        kept.high = ctrl.attempt
+        this.refuseNamed(ctrl.open, entry, kept.end)
+        entry.sender.close('first')
+        this.endSessionOn(entry, kept.end)
+        return null
+      }
+      // A newer attempt of a session that retired takes it again.
+      this.sessions.revive(ctrl.sessionId)
+    }
+    if (this.isStale(entry, ctrl)) {
+      this.endFault(entry.wire, { scope: 'loss' })
+      return null
+    }
+    this.claimSessionForReconcile(ctrl, entry)
+    return this.reconcile(entry, ctrl)
+  }
+
+  /** The channels a RECONCILE on `entry` names, where it is a RECONCILE, end with `cause`: its wire ended its session
+   *  before its turn. */
+  private refuseReconciled(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, cause: SessionCause): void {
+    if (readTag(rawFrame) !== TAG.RECONCILE) return
+    const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
+    assert(frame.tag === TAG.RECONCILE)
+    this.refuseNamed(frame.payload.open, entry, cause)
+  }
+
+  /** A RECONCILE an end of its session covers, `cause`'s, refuses each channel it names, registered or not: one the
+   *  server has ends now, and an initial one it hasn't registered yet ends as it registers, within `connectTtl`. */
+  private refuseNamed(open: ReconcileOpenEntry[], entry: WireEntry, cause: SessionCause): void {
+    for (const each of open) {
+      const channel = this.channels.get(each.id)?.channel
+      if (channel) channel._onServerEnd(cause)
+      // Keep the first refusal until registration or its original deadline, even if later reopens name the channel.
+      else if (each.initial && !this.registrationWaits.refuses(each.id)) {
+        const refused: AwaitedChannel = {
+          channelId: each.id,
+          open: each,
+          entry,
+          status: { tag: 'waiting', timer: null, result: { tag: 'refused', cause } },
+        }
+        this.registrationWaits.wait(refused, this.options.connectTtl)
+      }
+    }
+  }
+
+  /** Refuses an invalid RECONCILE before it can claim a session or change any channels. */
+  private admitReconcile(entry: WireEntry, ctrl: ReconcilePayload): void {
+    const held = entry.holds
+    // A page has one session, and names it on every wire: a wire that holds one speaks for that one alone.
+    assertProtocol(held === null || ctrl.sessionId === held.id, "RECONCILE names another session than its wire's")
+    // The page names what changed only on the wire that holds its session: elsewhere it can't know what the server holds.
+    assertProtocol(ctrl.released === undefined || held !== null, 'RECONCILE released on another wire')
+    assertProtocol(
+      held !== null || ctrl.attempt !== undefined,
+      'RECONCILE without its attempt on a wire that holds no session',
+    )
+  }
+
+  /** Whether a RECONCILE on a wire that doesn't hold the session comes from an older attempt of the page's than the one
+   *  that took the session: read after it, it takes nothing, claims no stage, and its wire goes as a loss. */
+  private isStale(entry: WireEntry, ctrl: ReconcilePayload): boolean {
+    if (entry.holds !== null) return false
+    // `admitReconcile` let in no RECONCILE without its attempt on a wire that holds no session.
+    assert(ctrl.attempt !== undefined)
+    const named = this.sessions.get(ctrl.sessionId)
+    return named !== undefined && ctrl.attempt <= named.high
   }
 
   /** Answers each closed channel the page lists on its session's wire: the last seq the server has from it, or null
    *  once the channel is gone. */
   private answerPing(entry: WireEntry, ended: PingEntry[]): PongEntry[] {
-    assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
-    const sessionId = entry.transport.getSessionId(entry.wire)
-    if (sessionId === undefined || this.sessionWires.get(sessionId) !== entry.wire) return []
+    const session = entry.holds
+    if (session === null) return []
     const answers: PongEntry[] = []
     for (const { ix, lastSeq } of ended) {
-      const channel = this.sessions.get(sessionId, ix)?.channel
+      const channel = session.channels.get(ix)?.channel
       if (channel === undefined) {
         answers.push({ ix, lastSeq: null })
         continue
@@ -513,67 +799,76 @@ class ChannelMux implements UpgradeStagesOwner {
     return answers
   }
 
-  /** On each page heartbeat, the session's channels acknowledge what arrived, so the page's replay lets it go. */
-  private acknowledgeArrivals(entry: WireEntry): void {
-    const sessionId = entry.transport.getSessionId(entry.wire)
-    if (sessionId === undefined || this.sessionWires.get(sessionId) !== entry.wire) return
-    for (const { channel } of this.sessions.peekSession(sessionId)?.values() ?? []) channel._acknowledge()
-  }
-
   private pong(entry: WireEntry, ended: PongEntry[]): void {
     entry.state.pongedAt = performance.now()
-    entry.sender.send(withTook(encode.pong(ended), entry.sender.pieces?.receiver.took ?? 0))
+    entry.sender.send(encode.pong(ended))
   }
 
-  private dispatchChannelFrame(sessionId: string, frame: ChannelFrame): void {
+  private dispatchChannelFrame(session: Session, frame: ChannelFrame): void {
     // Frame for an ix that's no longer in the session — client closed the channel and the
     // server reconciled it out, but a frame was still in flight. Drop silently.
-    this.sessions.get(sessionId, frame.index)?.channel._dispatchFrame(frame)
+    session.channels.get(frame.index)?.channel._dispatchFrame(frame)
   }
 
-  /** A RECONCILE that doesn't name its own wire's session abandons the probes staged for both sessions: the one it
-   *  names and its wire's. A claim on a stage that is committing is refused. */
+  /** An ordinary reconnect cancels a staged upgrade for the same session. */
   private claimSessionForReconcile(ctrl: ReconcilePayload, entry: WireEntry): void {
-    const own = entry.transport.getSessionId(entry.wire)
-    if (ctrl.sessionId !== undefined && ctrl.sessionId === own) return
-    for (const claimed of [ctrl.sessionId, own]) if (claimed !== undefined) this.stages.claim(claimed)
+    if (ctrl.sessionId === entry.holds?.id) return
+    this.stages.claim(ctrl.sessionId)
   }
 
   private handlePrepare(entry: WireEntry, payload: PreparePayload, rawByteLength: number): null {
     const { wire } = entry
-    assertProtocol(!entry.transport.getSessionId(wire), 'PREPARE on a reconciled wire')
-    assertProtocol(this.sessions.peekSession(payload.sessionId), 'PREPARE for an unknown session')
-    this.stages.stage(wire, payload, rawByteLength)
+    assertProtocol(entry.holds === null, 'PREPARE on a wire that holds a session')
+    const session = this.sessions.get(payload.sessionId)
+    assertProtocol(session, 'PREPARE for an unknown session')
+    // An older attempt's than the session's wire or its stage: the probe goes as a loss, and nothing else is touched.
+    if (payload.attempt <= session.high || !this.stages.stage(wire, payload, rawByteLength)) {
+      this.endFault(wire, { scope: 'loss' })
+      return null
+    }
+    // From the READY on, the page holds back what it would send on its old wire, its confirmations included.
     entry.sender.send(encode.ready({ upgradeId: payload.upgradeId }))
     return null
   }
 
+  /** Verifies that the barrier belongs to the session and staged WebSocket before applying it. */
   private handleBarrier(entry: WireEntry, ctrl: BarrierPayload): Promise<ReconcileOutcome> | null {
     const probe = this.stages.probeFor(ctrl.sessionId)
     const stage = probe === undefined ? undefined : this.stages.get(probe)
-    // A barrier for an unknown or already-committing stage is refused SILENTLY (the client's attempt
-    // deadline is the only watchdog) — erroring would tear down a wire this frame has no claim on.
-    if (probe === undefined || stage?.phase !== 'staged') return null
+    const session = entry.holds
+    // A page names its one session on every wire, as on its RECONCILEs (`admitReconcile`).
+    assertProtocol(session === null || session.id === ctrl.sessionId, 'BARRIER names another session than its wire')
+    // A newer reopen took the session from the barrier's wire: the barrier is stale. Its own stage goes, and so does
+    // its wire, which holds nothing; a stage under another `upgradeId` is another attempt's.
+    if (session === null) {
+      if (probe !== undefined) {
+        assert(stage)
+        if (stage.upgradeId === ctrl.upgradeId) this.stages.abandon(probe)
+      }
+      this.endFault(entry.wire, { scope: 'loss' })
+      return null
+    }
+    // A barrier for no stage, a committing one or another upgrade's is refused SILENTLY (the page's attempt deadline is
+    // its only watchdog): its wire still holds the session, and the stage waits for its own barrier.
+    if (probe === undefined) return null
+    assert(stage)
+    if (stage.phase !== 'staged') return null
+    if (stage.upgradeId !== ctrl.upgradeId) return null
 
     try {
       // Admission policy — `decodeClientFrame` has already established the frame's shape.
       for (const channel of ctrl.open) {
-        assertProtocol(textEncoder.encode(channel.id).byteLength <= UPGRADE_MAX_ID_BYTES, 'channel id over byte cap')
+        assertProtocol(isChannelId(channel.id), 'channel id over byte cap')
       }
-      assertProtocol(ctrl.upgradeId === stage.upgradeId, 'barrier upgradeId mismatch', probe)
-      assertProtocol(
-        entry.transport.getSessionId(entry.wire) === stage.prevSessionId,
-        'barrier session mismatch',
-        probe,
-      )
+      // A page numbers its probe after the wire it moves off.
+      assertProtocol(stage.attempt > session.high, "staged attempt not above the session's", probe)
 
       const wsEntry = this.wires.get(probe)
       assert(wsEntry, 'staged probe has no wire entry')
 
       this.stages.commit(probe)
-      entry.state.retiredByBarrier = true
       this.moveAwaited(entry, wsEntry, ctrl.open)
-      return this.attachBarrier(entry, wsEntry, ctrl, stage.upgradeId)
+      return this.attachBarrier(wsEntry, { ...ctrl, attempt: stage.attempt }, stage.upgradeId)
     } catch (err) {
       this.stages.clear(probe)
       throw retargetToProbe(err, probe)
@@ -582,9 +877,8 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Attaches the channels a barrier names to the WebSocket it commits. */
   private async attachBarrier(
-    oldEntry: WireEntry,
     wsEntry: WireEntry,
-    ctrl: BarrierPayload,
+    ctrl: ReconcilePayload,
     upgradeId: string,
   ): Promise<ReconcileOutcome> {
     const probe = wsEntry.wire
@@ -594,7 +888,6 @@ class ChannelMux implements UpgradeStagesOwner {
       const outcome = await this.reconcile(wsEntry, ctrl, true)
       return { ...outcome, upgradeId }
     } catch (err) {
-      oldEntry.state.retiredByBarrier = false
       throw retargetToProbe(err, probe)
     } finally {
       this.stages.clear(probe)
@@ -606,82 +899,88 @@ class ChannelMux implements UpgradeStagesOwner {
   /** `isBarrier`: this commit retires the old wire's session, so the outcome names that wire, which gets a FIN once
    *  the new wire's RECONCILED has gone out. */
   private reconcile(entry: WireEntry, ctrl: ReconcilePayload, isBarrier = false): ReconcileOutcome {
-    const { wire, state, transport } = entry
-    const retiredWire = isBarrier && ctrl.sessionId ? (this.sessionWires.get(ctrl.sessionId) ?? null) : null
+    entry.sender.owesReconciled()
+    try {
+      return this.settleReconcile(entry, ctrl, isBarrier)
+    } catch (err) {
+      // A bug: no RECONCILED will go, and what the wire holds for it would stay held on a wire that is up. It ends as a
+      // lost wire does, its channels keeping their grace; a protocol violation ends it for good where it is caught.
+      if (!(err instanceof ProtocolViolationError)) this.endFault(entry.wire, { scope: 'loss' })
+      throw err
+    }
+  }
+
+  private settleReconcile(entry: WireEntry, ctrl: ReconcilePayload, isBarrier: boolean): ReconcileOutcome {
+    const { state } = entry
     this.resetPingTimer(entry)
-    // A RECONCILE on the wire that holds the session it names keeps that session, and what is bound to it, such as a
-    // staged upgrade.
-    const newSessionId =
-      ctrl.sessionId !== undefined && ctrl.sessionId === transport.getSessionId(wire)
-        ? ctrl.sessionId
-        : crypto.randomUUID()
-    // Missed frames are replayed only on a reconnect: the session's own wire, and a barrier's old wire read up to its
-    // FIN, still deliver them.
-    const replay = !isBarrier && newSessionId !== ctrl.sessionId
+    const held = entry.holds
+    // The session keeps its id for its life. One the server has no record of starts under the id the page named, which
+    // the page made: its end is then kept under that id from its first wire on.
+    const session = held ?? this.sessions.get(ctrl.sessionId) ?? this.sessions.create(ctrl.sessionId)
+    // Missed frames are replayed where the RECONCILE comes on a wire that doesn't hold the session yet: the wire that
+    // holds it, and a barrier's old wire read up to its FIN, still deliver them.
+    const replay = !isBarrier && session.holder !== entry
     const { released } = ctrl
-    // The page names what changed only on the wire that has its session: elsewhere it can't know what the server holds.
-    assertProtocol(released === undefined || newSessionId === ctrl.sessionId, 'RECONCILE released on another wire')
+    // Transfer ownership before any channel callbacks can run on the new wire.
+    const previous = session.holder === entry ? null : session.holder
+    if (previous !== null) previous.holds = null
+    session.holder = entry
+    session.high = Math.max(session.high, ctrl.attempt ?? session.high)
+    entry.holds = session
+    previous?.state.awaited.stop()
+    const retiredWire = isBarrier ? (previous?.wire ?? null) : null
     const attached =
       released === undefined
-        ? this.attachSession(ctrl.sessionId, newSessionId, ctrl.open, entry, replay)
-        : this.attachChanges(newSessionId, ctrl.open, released, entry)
-    // Its wire no longer has the session it names, which is gone with the handles it had.
-    if (ctrl.sessionId) this.sessionWires.delete(ctrl.sessionId)
+        ? this.attachSession(session, ctrl.open, entry, replay)
+        : this.attachChanges(session, ctrl.open, released, entry)
 
-    // Closed since this frame arrived: the session goes, but a transient close keeps its channels' reconnect grace.
-    if (state.closed) {
+    // Closed while this RECONCILE settled: a transient close keeps its channels' reconnect grace, the others end them.
+    if (entry.closed !== null) {
       state.attaching.clear()
-      const reason = state.closed.isPermanent ? 'permanent' : 'transient'
-      const session = this.sessions.removeSession(newSessionId)
-      if (session) for (const handle of session.values()) this.detachHandle(handle, reason)
+      this.releaseSession(entry)
+      this.detachSession(session, entry.closed)
       state.awaited.stop()
       throw new ProtocolViolationError('wire closed mid-reconcile')
     }
 
-    this.sessionWires.set(newSessionId, wire)
-    transport.setSessionId(wire, newSessionId)
     state.attaching.clear()
-    return { sessionId: newSessionId, attached, retiredWire, deliverTo: wire }
+    return { sessionId: session.id, attached, retiredWire, deliverTo: entry.wire }
   }
 
-  /** Attaches the channels a full-session RECONCILE names; the previous session's channels it leaves out end. */
+  /** Attaches the channels a full-session RECONCILE names; the session's channels it leaves out end. */
   private attachSession(
-    prevSessionId: string | undefined,
-    newSessionId: string,
+    session: Session,
     open: ReconcilePayload['open'],
     entry: WireEntry,
     replay: boolean,
   ): ChannelHandle[] {
     const handles = open.map((each) => this.attach(each, entry, replay)).filter((h): h is ChannelHandle => h !== null)
-
-    // Channels in the previous session that the client did NOT re-include are recovery-failed.
-    const prev = prevSessionId ? this.sessions.removeSession(prevSessionId) : undefined
-    if (prev) {
-      const keptIxes = new Set(handles.map((h) => h.ix))
-      for (const [ix, prevHandle] of prev) if (!keptIxes.has(ix)) this.detachHandle(prevHandle, 'recoveryFailed')
-    }
+    const previous = this.sessions.setChannels(session, handles)
+    // Channels of the session that the page did NOT re-include are recovery-failed.
+    const keptIxes = new Set(handles.map((h) => h.ix))
+    for (const [ix, prevHandle] of previous) if (!keptIxes.has(ix)) this.detachHandle(prevHandle, 'recoveryFailed')
     entry.state.awaited.forgetUnnamed(open)
-    this.sessions.setSession(newSessionId, handles)
     return handles
   }
 
   /** Attaches the channels a RECONCILE of what changed names to the session, and ends each one the page released. */
   private attachChanges(
-    sessionId: string,
+    session: Session,
     open: ReconcileOpenEntry[],
     released: number[],
     entry: WireEntry,
   ): ChannelHandle[] {
-    const session = this.sessions.peekSession(sessionId)
     const { awaited } = entry.state
-    const heldId = (ix: number): string | undefined => session?.get(ix)?.channel.id ?? awaited.get(ix)?.open.id
+    const heldId = (ix: number): string | undefined => session.channels.get(ix)?.channel.id ?? awaited.get(ix)?.open.id
     // A lower bound on the channels the wire holds once this frame applies, counted before any is allocated.
-    let held = (session?.size ?? 0) + awaited.unattached
+    let held = session.channels.size + awaited.unattached
     for (const ix of new Set(released)) if (heldId(ix) !== undefined) held--
     for (const { id, ix } of open) {
       const heldAs = heldId(ix)
-      // An index names one channel until the page releases it.
+      // An index names one channel until the page releases it, and a page holds one end of a channel.
       assertProtocol(heldAs === undefined || heldAs === id, 'RECONCILE names a held index under another id')
+      const heldAt = this.sessions.indexOf(session.id, id)
+      assertProtocol(heldAt === undefined || heldAt === ix, 'RECONCILE names a held channel under another index')
       if (heldAs === undefined) held++
     }
     assertProtocol(held <= MAX_CHANNELS_PER_CONNECTION, 'RECONCILE over the wire channel cap')
@@ -690,28 +989,24 @@ class ChannelMux implements UpgradeStagesOwner {
       const handle = this.attach(each, entry, false)
       if (handle === null) continue
       handles.push(handle)
-      this.sessions.add(sessionId, handle)
+      this.sessions.add(session, handle)
     }
     for (const ix of released) {
-      const handle = this.sessions.remove(sessionId, ix)
+      const handle = this.sessions.remove(session, ix)
       if (handle) this.detachHandle(handle, 'recoveryFailed')
     }
     entry.state.awaited.forget(released)
     return handles
   }
 
-  /** Returns null to leave the channel out of the RECONCILED; an initial channel not registered yet is awaited until
-   *  its ATTACH_RESULT. */
+  /** Attaches registered channels and defers initial channels still waiting for registration. */
   private attach(open: ReconcileOpenEntry, entry: WireEntry, replay: boolean): ChannelHandle | null {
-    // The probe is answered ahead of the channel's frames, and of its registration where the channel is awaited, so its
-    // round trip measures the path alone.
-    if (open.probe !== undefined) entry.sender.addProbe(open.ix, open.probe)
     const awaited = entry.state.awaited.get(open.ix)
     if (awaited) {
       awaited.open = open
-      if (awaited.phase !== 'attached') return null
+      if (awaited.status.tag !== 'attached') return null
     }
-    const existing = this.channels.get(open.id)
+    const existing = this.channels.get(open.id)?.channel
     if (existing) {
       entry.state.attaching.add(existing)
       return this.attachChannel(existing, open, entry, replay)
@@ -725,51 +1020,55 @@ class ChannelMux implements UpgradeStagesOwner {
       channelId: open.id,
       open,
       entry,
-      held: [],
-      phase: 'waiting',
-      ttl: null,
+      status: { tag: 'waiting', timer: null, result: { tag: 'pending', frames: [] } },
     }
     this.registrationWaits.wait(awaited, this.options.connectTtl)
     entry.state.awaited.add(awaited)
   }
 
-  /** Runs in `registerChannel`, between two reconciles. Waiters attach in the order they began; the latest one keeps
-   *  the channel. */
+  /** Attaches waiters in start order so the latest one owns the channel. */
   private attachAwaited(awaited: AwaitedChannel, channel: ServerChannel): void {
-    const { entry } = awaited
-    const sessionId = entry.transport.getSessionId(entry.wire)
-    assert(sessionId, 'a channel awaited on a wire that never reconciled')
+    const { entry, status } = awaited
+    assert(status.tag === 'waiting')
+    if (status.result.tag === 'refused') return channel._onServerEnd(status.result.cause)
+    const session = entry.holds
+    // A wire awaits only while it holds its session: the handover and the wire's close stop its waits.
+    assert(session !== null, 'a wire that holds no session awaits a channel')
+    // A session can address a channel at only one index.
+    if (this.sessions.indexOf(session.id, channel.id) !== undefined) {
+      return this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
+    }
     entry.state.attaching.add(channel)
     const handle = this.attachChannel(channel, awaited.open, entry, false)
     entry.state.attaching.delete(channel)
     if (!handle) {
-      expireAwaited(awaited)
+      entry.state.awaited.expire(awaited)
       return
     }
-    this.sessions.add(sessionId, handle)
+    this.sessions.add(session, handle)
     entry.state.awaited.attach(awaited)
     // Runs once the registering code has added its listeners. The ATTACH_RESULT goes after the held frames, so its
     // lastSeq counts them.
     const settle = async (): Promise<void> => {
       if (entry.state.awaited.get(awaited.open.ix) !== awaited) return
-      if (this.dispatchHeld(awaited)) entry.sender.send(encode.attachResult(awaited.open.ix, channel._lastClientSeq))
+      this.dispatchHeld(awaited)
+      entry.sender.send(encode.attachResult(awaited.open.ix, channel._lastClientSeq))
+      channel._confirmWant()
     }
     void this.chainRecv(entry, settle).catch(handleTelefunctionBug)
   }
 
-  /** Dispatches the frames held for `awaited`; returns false if they broke the protocol, which ends its wire. */
-  private dispatchHeld(awaited: AwaitedChannel): boolean {
+  /** Dispatches queued frames and refuses only the affected channel if a frame violates the protocol. */
+  private dispatchHeld(awaited: AwaitedChannel): void {
     const { entry } = awaited
     const held = entry.state.awaited.take(awaited)
-    const sessionId = entry.transport.getSessionId(entry.wire)
-    assert(sessionId)
+    const session = entry.holds
+    assert(session !== null, 'a wire that holds no session awaits a channel')
     try {
-      for (const { frame } of held) this.dispatchChannelFrame(sessionId, frame)
-      return true
+      for (const { frame } of held) this.dispatchChannelFrame(session, frame)
     } catch (err) {
-      if (!isProtocolViolationError(err)) throw err
-      this.terminateWire(entry.wire)
-      return false
+      if (!(err instanceof ProtocolViolationError)) throw err
+      this.endFault(entry.wire, { scope: 'channel', ix: awaited.open.ix, cause: 'frameRefused', wire: 'kept' })
     }
   }
 
@@ -778,7 +1077,7 @@ class ChannelMux implements UpgradeStagesOwner {
     for (const { ix } of open) {
       const awaited = oldEntry.state.awaited.get(ix)
       if (!awaited) continue
-      if (awaited.phase === 'attached') this.dispatchHeld(awaited)
+      if (awaited.status.tag === 'attached') this.dispatchHeld(awaited)
       else {
         // The WebSocket awaits it from now on, with what it held.
         const held = oldEntry.state.awaited.take(awaited)
@@ -788,8 +1087,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
   }
 
-  /** Attaches `channel` to the wire. With `replay`, first sends what the page missed, or ends the channel if the
-   *  replay lost it. Null once the channel keeps nothing for a page (its replay was released). */
+  /** Attaches a channel and optionally replays frames the page missed. Returns null if the replay was released. */
   private attachChannel(
     channel: ServerChannel,
     open: ReconcileOpenEntry,
@@ -798,55 +1096,57 @@ class ChannelMux implements UpgradeStagesOwner {
   ): ChannelHandle | null {
     const buffer = channel._replayBuffer
     if (buffer === null) return null
-    channel._onPageAttach(open.lastSeq, request)
-    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer })
-    const missed = replay ? buffer.getAfter(open.lastSeq) : []
-    if (missed === null) {
-      channel._onReplayLost(peer)
-    } else {
-      for (const frame of missed) sender.send(frame)
-      channel._attachPeer(peer, open)
-    }
+    const endMissing = channel._onPageAttach(buffer, open.lastSeq)
+    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer, request })
+    if (replay) for (const frame of buffer.getAfter(open.lastSeq)) sender.send(frame)
+    channel._attachPeer(peer, open, endMissing)
     if (this.ended.has(channel)) this.ended.keep(channel, null)
     return { channel, ix: open.ix, peer }
   }
 
-  /** Transient: leave registry entries so the next reconcile's prev-comparison can fire
-   *  `recovery-failed` on abandoned channels. Permanent: remove outright — no resume. */
-  private detachSession(sessionId: string, reason: DetachReason): void {
-    const session =
-      reason === 'permanent' ? this.sessions.removeSession(sessionId) : this.sessions.peekSession(sessionId)
-    if (!session) return
-    for (const handle of session.values()) this.detachHandle(handle, reason)
+  private releaseSession(entry: WireEntry): void {
+    const session = entry.holds
+    if (session === null) return
+    entry.holds = null
+    session.holder = null
+    this.sessions.dropIfEmpty(session)
+  }
+
+  /** Keeps channels for reconnection after a transient loss and removes the registry entries after a terminal close. */
+  private detachSession(session: Session, reason: DetachReason): void {
+    if (reason !== 'transient' && session.holder !== null) this.releaseSession(session.holder)
+    const channels =
+      reason === 'transient' ? [...session.channels.values()] : this.sessions.removeSession(session).values()
+    for (const handle of channels) this.detachHandle(handle, reason)
   }
 
   private detachHandle(h: ChannelHandle, reason: DetachReason): void {
-    // An ended channel waits out a lost wire for its page, which lets it go by releasing it, leaving it out of a new
-    // wire's RECONCILE, or leaving for good.
+    const { peer } = h
+    // The session keeps its channels for the page's reconnect, and nothing of the wire that went.
+    h.peer = null
+    // Keep ended channels attachable during the reconnect window after a transient loss.
     if (this.ended.has(h.channel)) {
+      if (peer) h.channel._onPeerDisconnect(peer, this.options.reconnectTimeout)
       if (reason === 'transient') this.ended.keep(h.channel, this.options.reconnectTimeout)
       else this.ended.release(h.channel)
       return
     }
     switch (reason) {
-      case 'permanent':
-        h.channel._onPeerGone()
+      case 'pageLeft':
+        h.channel._onPeerGone(new ChannelPageLeftError())
         return
       case 'transient':
-        h.channel._onPeerDisconnect(h.peer, this.options.reconnectTimeout)
+        if (peer) h.channel._onPeerDisconnect(peer, this.options.reconnectTimeout)
         return
       case 'recoveryFailed':
         h.channel._onPeerRecoveryFailure()
         return
+      default:
+        h.channel._onPeerGone(END_CAUSE[reason].error())
     }
   }
 
-  // ── Per-wire plumbing (send, recv chain, ping) ────────────────
-
-  /** Sole send path, sync so wire order is call order; a wire closed or past its backlog drops the frame. */
-  private send(wire: Wire, frame: Uint8Array<ArrayBuffer>): void {
-    this.wires.get(wire)?.sender.send(frame)
-  }
+  // ── Per-wire plumbing (recv chain, ping) ────────────────
 
   private chainRecv<T>(entry: WireEntry, fn: () => Promise<T>): Promise<T> {
     const prev = entry.state.recvChain ?? Promise.resolve()
@@ -857,61 +1157,50 @@ class ChannelMux implements UpgradeStagesOwner {
     return next
   }
 
-  private clearPingTimer(state: WireState): void {
-    if (!state.pingTimer) return
-    clearTimeout(state.pingTimer)
-    state.pingTimer = null
+  private pingDeadlineOf(entry: WireEntry): number {
+    return pingDeadline(this.options.pingInterval, entry.transport.type)
   }
 
   /** A wire that closed keeps no timer. */
   private resetPingTimer(entry: WireEntry): void {
-    if (entry.state.closed !== null) return
+    if (entry.closed !== null) return
     entry.state.lastReceivedAt = performance.now()
-    this.armPingDeadline(entry, this.options.pingDeadline)
+    this.armPingDeadline(entry, entry.state.lastReceivedAt + this.pingDeadlineOf(entry))
   }
 
-  /** `recheck`: the deadline had passed when the timer last ran, and is judged again once the server read its sockets. */
-  private armPingDeadline(entry: WireEntry, ms: number, recheck = false): void {
-    const { wire, state, transport } = entry
-    this.clearPingTimer(state)
-    state.pingTimer = unrefTimer(
-      setTimeout(() => {
-        state.pingTimer = null
-        // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes and after
-        // the data it announced.
-        const deadAt = Math.max(
-          state.lastReceivedAt + this.options.pingDeadline,
-          entry.sender.pieces?.receiver.expectedBy(this.options.pingDeadline) ?? 0,
-        )
-        const now = performance.now()
-        if (now < deadAt) return this.armPingDeadline(entry, Math.min(deadAt - now, TIMER_DELAY_MAX_MS))
-        // Timers run before the sockets are read: after server code that held the event loop past the deadline, the
-        // page's PING may be waiting unread. The next turn reads it first.
-        if (!recheck) return this.armPingDeadline(entry, 0, true)
-        // Transient close so each channel gets its `reconnectTimeout` grace via
-        // `_onPeerDisconnect`. Wire-level state is rebuilt by the next reconcile.
-        transport.terminateWire(wire)
-      }, ms),
-    )
+  /** Checks for a dead wire after giving already-queued socket reads a chance to run. */
+  private armPingDeadline(entry: WireEntry, dueAt: number, recheck = false): void {
+    const { wire, state } = entry
+    state.pingTimer.arm(dueAt, () => {
+      // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes: a frame
+      // larger than what crosses in that time on the slowest link comes in PIECEs.
+      const deadline = this.pingDeadlineOf(entry)
+      const deadAt = state.lastReceivedAt + deadline
+      const now = performance.now()
+      if (now < deadAt) return this.armPingDeadline(entry, deadAt)
+      // Timers run before the sockets are read: after server code that held the event loop past the deadline, the
+      // page's PING may be waiting unread, on a POST the server reads only some turns later. The page gets back the
+      // time the timer ran late, when the server read nothing.
+      if (!recheck) return this.armPingDeadline(entry, now + (now - dueAt), true)
+      // Transient close so each channel gets its `reconnectTimeout` grace via
+      // `_onPeerDisconnect`. Wire-level state is rebuilt by the next reconcile.
+      this.endFault(wire, { scope: 'loss' })
+    })
   }
 }
 
 function resolveMuxServerOptions(): MuxServerOptions {
-  const c = getServerConfig().channel
-  const pingInterval = Math.max(c.pingInterval, CHANNEL_PING_INTERVAL_MIN_MS)
+  const c = getChannelConfig()
   return {
     reconnectTimeout: c.reconnectTimeout,
     idleTimeout: c.idleTimeout,
-    pingInterval,
-    pingDeadline: pingDeadlineOf(c),
-    serverReplayBuffer: c.serverReplayBuffer,
-    serverReplayBufferBinary: c.serverReplayBufferBinary,
-    clientReplayBuffer: c.clientReplayBuffer,
-    clientReplayBufferBinary: c.clientReplayBufferBinary,
+    pingInterval: c.pingInterval,
+    creditWindow: creditWindowOf(c.maxMemory, c.maxChannelMemory),
     connectTtl: c.connectTtl,
     sseFlushThrottle: c.sseFlushThrottle,
     ssePostIdleFlushDelay: c.ssePostIdleFlushDelay,
     transports: c.transports,
+    transportsWithoutWs: c.transports.filter((t) => t !== CHANNEL_TRANSPORT.WS),
   }
 }
 
