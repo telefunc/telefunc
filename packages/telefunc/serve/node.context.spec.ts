@@ -80,17 +80,20 @@ test('`serve({ req, res })` runs the telefunction with the context a function re
   const telefunc = new Telefunc()
   const context = vi.fn(async () => ({ user: 'alice' }))
   let served: boolean | undefined
+  const errors: unknown[] = []
   const server = createServer(async (req, res) => {
     try {
       // As a middleware may leave it: Node's own parser gives a string.
       if (req.headers['x-test-array']) req.headers['x-telefunc-request'] = [req.headers['x-telefunc-request'] as string]
+      if (req.headers['x-test-sent']) res.writeHead(204).end()
       const lateContext = async () => {
         res.writeHead(503).end('deadline')
         return { user: 'alice' }
       }
       served = await telefunc.serve({ req, res, context: req.headers['x-test-late'] ? lateContext : context })
-      if (!served && !res.headersSent) res.end('the app')
+      if (!served) res.end('the app')
     } catch (err) {
+      errors.push(err)
       if (!res.headersSent) res.writeHead(599).end(String(err))
     }
   })
@@ -124,6 +127,11 @@ test('`serve({ req, res })` runs the telefunction with the context a function re
   const calls = whoami.mock.calls.length
   const late = await send({ headers: { 'x-test-late': '1' } })
   expect([late.status, await late.text()]).toEqual([503, 'deadline'])
-  expect(served).toBe(false)
+  expect(served).toBe(true)
   expect(whoami).toHaveBeenCalledTimes(calls)
+  // Another handler answered before `serve()`.
+  expect((await send({ headers: { 'x-test-sent': '1' } })).status).toBe(204)
+  expect(served).toBe(true)
+  expect(context).toHaveBeenCalledTimes(2)
+  expect(errors).toEqual([])
 })
