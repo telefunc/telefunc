@@ -178,12 +178,16 @@ async function onBroadcastAnswers() {
   return room
 }
 
-/** A listener answers every message on its key while the server waits for a 0 ms timer; then it awaits 3,000 publishes. */
-async function onBroadcastAnsweringLoop() {
+/** A listener answers every message on its key, `paceMs` after it, while the server waits for a 0 ms timer; then it
+ *  awaits 3,000 publishes. */
+async function onBroadcastAnsweringLoop(paceMs: number) {
   const loop = new BroadcastChannel<number>({ key: `room:loop-test:${crypto.randomUUID()}` })
   let answering = true
   loop.subscribe((n) => {
-    if (answering) void loop.publish(n + 1)
+    if (!answering) return
+    const answer = () => void loop.publish(n + 1)
+    if (paceMs === 0) answer()
+    else setTimeout(answer, paceMs)
   })
   void loop.publish(0)
   await new Promise((resolve) => setTimeout(resolve, 0))

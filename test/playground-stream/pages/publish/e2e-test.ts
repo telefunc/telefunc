@@ -258,9 +258,13 @@ function testPublish(lane: LaneView) {
     })
   })
 
-  test("broadcast: a listener's answer arrives after the message it answers; a listener answering every message lets timers fire; an awaited publish is delivered when it resolves on the in-memory backend, and every one is delivered on Redis", async () => {
+  // Cloudflare's local runtime runs every Durable Object in one process, where a listener answering every message on its
+  // own key at once, through the key's Durable Object and back, keeps a 0 ms timer from firing for about 90 s, and the
+  // page's wire waits meanwhile: there, it answers each 10 ms later.
+  const answerPaceMs = lane.runtime === 'cloudflare' ? 10 : 0
+  test(`broadcast: a listener's answer arrives after the message it answers; a listener answering every message, ${answerPaceMs} ms later, lets timers fire; an awaited publish is delivered when it resolves on the in-memory backend, and every one is delivered on Redis`, async () => {
     await navigate(`${getServerUrl()}/publish`)
-    await page.click('#test-broadcast-answers')
+    await page.click(`#test-broadcast-answers-${answerPaceMs}`)
 
     await autoRetry(async () => {
       const result = await getResult<{

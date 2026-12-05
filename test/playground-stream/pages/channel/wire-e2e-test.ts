@@ -491,8 +491,8 @@ function testWire(lane: LaneView) {
       }
       const LENGTH = TAG.LENGTH
       const text = frame(TAG.TEXT, 1, 10)
-      // A WANT's tag fixes its 12 bytes.
-      const fixed = frame(TAG.WANT, 0, 12)
+      // A CLOSE's tag fixes its 11 bytes.
+      const fixed = frame(TAG.CLOSE, 0, 11)
       const message = (...frames: Uint8Array[]) => {
         const m = new Uint8Array(frames.reduce((n, f) => n + f.byteLength, 0))
         let at = 0
@@ -506,7 +506,7 @@ function testWire(lane: LaneView) {
         'last in its message': message(frame(LENGTH, 10)),
         'past its message': message(frame(LENGTH, 1000), text, text),
         'shorter than a header': message(frame(LENGTH, 3), text, text),
-        'ahead of a frame of fixed size': message(frame(LENGTH, 12), fixed, text),
+        'ahead of a frame of fixed size': message(frame(LENGTH, 11), fixed, text),
         'ahead of a LENGTH': message(frame(LENGTH, 17), frame(LENGTH, 10), text, text),
       }
       const healthy = await connect()

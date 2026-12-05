@@ -535,23 +535,26 @@ function Publish() {
 
       <h2>Answers</h2>
 
-      <button
-        id="test-broadcast-answers"
-        onClick={async () => {
-          setResult('')
-          const room = await onBroadcastAnswers()
-          const releaseRoom = keepReachable(room)
-          const received: string[] = []
-          room.subscribe((data) => received.push(data))
-          await room.publish('ping')
-          const loop = await onBroadcastAnsweringLoop()
-          for (let poll = 0; poll < 50 && received.length < 3; poll++) await new Promise((r) => setTimeout(r, 200))
-          setResult(JSON.stringify({ received, ...loop }))
-          releaseRoom()
-        }}
-      >
-        Listeners that answer
-      </button>
+      {[0, 10].map((paceMs) => (
+        <button
+          key={paceMs}
+          id={`test-broadcast-answers-${paceMs}`}
+          onClick={async () => {
+            setResult('')
+            const room = await onBroadcastAnswers()
+            const releaseRoom = keepReachable(room)
+            const received: string[] = []
+            room.subscribe((data) => received.push(data))
+            await room.publish('ping')
+            const loop = await onBroadcastAnsweringLoop(paceMs)
+            for (let poll = 0; poll < 50 && received.length < 3; poll++) await new Promise((r) => setTimeout(r, 200))
+            setResult(JSON.stringify({ received, ...loop }))
+            releaseRoom()
+          }}
+        >
+          Listeners that answer, {paceMs} ms later
+        </button>
+      ))}
 
       <h2>Held While Subscribing</h2>
 
