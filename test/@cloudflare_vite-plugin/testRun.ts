@@ -209,10 +209,9 @@ function testChannel() {
     await page.click('#channel-context-btn')
     await autoRetry(async () => expect(await page.textContent('#log')).toContain('Channel request: unscoped'))
     page.off('websocket', onWebSocket)
-    // The page's own origin opened it; a page of another site may not. The Worker answers it 403, and the dev and
-    // preview server of @cloudflare/vite-plugin, which hands upgrades to the Worker, ends the connection without
-    // passing on an answer that isn't a WebSocket (its dist/index.mjs, `if (!workerWebSocket) socket.destroy()`).
-    expect(await upgradeStatus('https://another-site.example')).toBe('no answer')
+    // The page's own origin opened it; a page of another site may not. The Worker answers it 403, which the dev and
+    // preview server of @cloudflare/vite-plugin, handing upgrades to the Worker, passes on.
+    expect(await upgradeStatus('https://another-site.example')).toBe(403)
     // The server's warning comes through its own output, apart from the connection.
     await autoRetry(() => expectLog('A WebSocket upgrade from https://another-site.example was refused'), {
       timeout: 5000,
