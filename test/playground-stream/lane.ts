@@ -93,6 +93,8 @@ function runLane(lane: Lane): void {
     TELEFUNC_NATIVE: view.adapter === 'req-res' ? '1' : view.adapter === 'readable' ? 'readable' : undefined,
     // Compose sets it in its containers.
     NO_HTTPS: view.inDocker ? undefined : 'true',
+    // With VS Code's auto-attach on, @cloudflare/vite-plugin serves no `/__debug` page, which names the inspector's port.
+    VSCODE_INSPECTOR_OPTIONS: view.runtime === 'cloudflare' ? undefined : process.env.VSCODE_INSPECTOR_OPTIONS,
   }
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) delete process.env[key]

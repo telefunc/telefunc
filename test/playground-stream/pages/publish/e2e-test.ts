@@ -317,7 +317,8 @@ function testPublish(lane: LaneView) {
 
     await autoRetry(async () => {
       const result = await getResult<{ answers: number }>('#publish-result')
-      expect(result.answers).greaterThan(0)
+      // The first is the message the listener starts from; a second is one of its answers.
+      expect(result.answers).greaterThan(1)
     })
   })
 
