@@ -128,7 +128,8 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     normalizeCrosswsUpgradeUrl(req, url)
     void ws.handleUpgrade(req, socket, head, request)
   }
-  httpServer.on('upgrade', onUpgrade)
+  // First: Node removes an app's `once('upgrade')` listener before calling it, so later it wouldn't be counted.
+  httpServer.prependListener('upgrade', onUpgrade)
   upgradeOthersOnlyForTheirListeners(
     httpServer,
     onUpgrade,
