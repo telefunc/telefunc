@@ -11,6 +11,8 @@ import { ServerBroadcastEnd } from '../../../telefunc/dist/wire-protocol/channel
 import { IndexedPeer } from '../../../telefunc/dist/wire-protocol/channel/server/IndexedPeer.js'
 import { Ingress } from '../../../telefunc/dist/wire-protocol/flowControl/PathEstimate.js'
 import { ServerChannel } from '../../../telefunc/dist/wire-protocol/channel/server/ServerChannel.js'
+import { decode } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
+import { TAG } from '../../../telefunc/dist/wire-protocol/wire/tags.js'
 import { Room } from '../index.js'
 
 config.channel = { maxMemory: '2m', maxChannelMemory: '2m' }
@@ -28,20 +30,7 @@ it('releases eight 250 KB DMs sent to Room members before they are returned to a
   for (let i = 0; i < 8; i++) {
     const bob = await room.join({ meta: { name: 'bob-' + i } })
     await alice.send(bob, message)
-    const request = new Request('http://localhost/_telefunc?session=s' + i, { method: 'POST' })
-    serializeTelefunctionResult({
-      telefunctionName: 'onJoin',
-      telefuncFilePath: '/test.telefunc.ts',
-      context: {},
-      requestContext: createRequestContext(request),
-      streamTransport: 'binary-inline',
-      useNodeStream: false,
-      serverConfig: { log: { shieldErrors: { dev: false, prod: false } } },
-      telefunctionReturn: bob,
-      telefunctionAborted: false,
-    })
-    const end = [...mux['channels'].values()].at(-1)?.channel
-    if (!(end instanceof ServerBroadcastEnd)) throw new Error('Expected a Room participant channel')
+    const end = endOfReturned(bob, 's' + i)
     try {
       const body = end.newestUnhanded
       const replay = end._replayBuffer
@@ -174,7 +163,61 @@ it('releases the memory account of an empty Room iterator on close', async () =>
   await expect(reader.next()).resolves.toEqual({ done: true, value: undefined })
 })
 
-function attachPage(channel: ServerChannel): void {
+// A late viewer's retained keyframe goes to that viewer alone: the newer frame the others' wires took, which their
+// reconnect resends, stays. A newer live frame reaches every viewer, so it replaces the one before it on each.
+it("a late viewer's retained keyframe leaves the newer live frame in the other viewers' replay", async () => {
+  const room = await Room.create('retained-keyframe')
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const parts = { members: [], tracks: [[camera.id, 'camera']] }
+  const watch = (session: string) => {
+    const end = endOfReturned(room, session)
+    attachPage(end, { want: { version: 1, text: false, binary: true, parts } })
+    return end
+  }
+  const replayedSeqs = (end: ServerBroadcastEnd) =>
+    (end._replayBuffer?.getAfter(0) ?? [])
+      .map((frame) => decode(frame))
+      .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
+  const viewers = [watch('a'), watch('b')]
+  onTestFinished(() => {
+    for (const end of viewers) end._onPeerGone(new Error('Page left'))
+  })
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
+
+  await camera.publishBinary(new Uint8Array(1200 * 1024), { track: 'camera', lossy: true, retain: true })
+  await camera.publishBinary(new Uint8Array(1200 * 1024), { track: 'camera', lossy: true })
+  expect(viewers.map(replayedSeqs)).toEqual([[2], [2]])
+
+  const late = watch('late')
+  viewers.push(late)
+  await vi.waitFor(() => expect(late.isClosed || replayedSeqs(late).length > 0).toBe(true))
+  expect(viewers.slice(0, 2).map((end) => [end._phase, replayedSeqs(end)])).toEqual([
+    ['open', [2]],
+    ['open', [2]],
+  ])
+})
+
+/** The channel of `returned`, a Room view or participant a telefunction returned to a page of `session`. */
+function endOfReturned(returned: unknown, session: string): ServerBroadcastEnd {
+  const request = new Request('http://localhost/_telefunc?session=' + session, { method: 'POST' })
+  serializeTelefunctionResult({
+    telefunctionName: 'onJoin',
+    telefuncFilePath: '/test.telefunc.ts',
+    context: {},
+    requestContext: createRequestContext(request),
+    streamTransport: 'binary-inline',
+    useNodeStream: false,
+    serverConfig: { log: { shieldErrors: { dev: false, prod: false } } },
+    telefunctionReturn: returned,
+    telefunctionAborted: false,
+  })
+  const end = [...getChannelMux()['channels'].values()].at(-1)?.channel
+  if (!(end instanceof ServerBroadcastEnd)) throw new Error('Expected a Room channel')
+  return end
+}
+
+function attachPage(channel: ServerChannel, state = {}): void {
   const replay = channel._replayBuffer
   if (!replay) throw new Error('Expected a replay for the registered channel')
   const peer = new IndexedPeer({
@@ -197,5 +240,5 @@ function attachPage(channel: ServerChannel): void {
     index: 0,
     replay,
   })
-  channel._attachPeer(peer, {})
+  channel._attachPeer(peer, state)
 }

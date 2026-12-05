@@ -44,10 +44,17 @@ class PublishBody {
     this.frame = frame
   }
 
-  static from(payload: string | Uint8Array, info: WirePublishInfo, stream: string | null, lossy: boolean): PublishBody {
+  /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds: no other page gets it. */
+  static from(
+    payload: string | Uint8Array,
+    info: WirePublishInfo,
+    stream: string | null,
+    lossy: boolean,
+    to?: MemoryHolder,
+  ): PublishBody {
     const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
     const body = new PublishBody(frame, stream, lossy)
-    body.admit()
+    body.admit(to)
     return body
   }
 
@@ -62,7 +69,7 @@ class PublishBody {
 
   /** Releases superseded lossy publishes near the budget, then reclaims from the largest accounts. If the body still
    *  cannot fit, it ends pages whose newest publish has no wire, starting with the fewest sharers. */
-  private admit(): void {
+  private admit(to: MemoryHolder | undefined): void {
     const maxMemory = maxMemoryOf()
     const bytes = this.heldBytes
     // Nothing let go makes room for one that can't fit at all: its own pages end (`fits`), and no other page does.
@@ -70,8 +77,10 @@ class PublishBody {
     const target = shedTarget(maxMemory)
     const most = heldAtMost(maxMemory, memory.reserved)
     if (nearBudget(bytes)) {
-      if (this.lossy && this.stream !== null) {
-        for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(this.stream)
+      const { stream } = this
+      if (this.lossy && stream !== null) {
+        if (to) to.replaceSuperseded?.(stream)
+        else for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
       }
       if (memory.total + bytes > target) reclaim(bytes, target)
     }

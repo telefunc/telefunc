@@ -374,7 +374,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   emitRetainedBinary(frame: BinaryFrame, info: OrderingInfo, framed: Uint8Array, hold: ReplayHold): void {
     if (this.replay.admitRetained(hold, frame.from, frame.track, info)) {
-      this.end.deliver(trackFrameBody(frame, framed, info))
+      this.end.deliver(trackFrameBody(frame, framed, info, this.end))
     }
   }
 

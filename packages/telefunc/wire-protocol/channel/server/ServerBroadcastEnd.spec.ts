@@ -265,27 +265,40 @@ it.each(['before first attach', 'while disconnected'])(
 )
 
 // Near `maxMemory`, a newer lossy publish takes the place of the ones before it that its pages' wires took, as it does of
-// those it holds for a page that is away: two pages sharing two bodies of which only one fits keep their channels.
-it("a lossy publish near `maxMemory` replaces the one before it that two pages' wires took, and neither page's channel ends", async () => {
-  const maxMemory = ledger.maxMemory
-  ledger.maxMemory = 2 * 1024 * 1024
-  const ends = [pageEnd(true, 0).end, pageEnd(true, 0).end]
-  onTestFinished(() => {
-    for (const end of ends) end._release()
-    ledger.maxMemory = maxMemory
-  })
-  for (const seq of [1, 2]) {
-    const body = PublishBody.from(new Uint8Array(1200 * 1024), { seq, timestamp: seq }, 'cursor', true)
-    for (const end of ends) end.deliver(body)
-  }
-  // An end that can't hold the newest ends once the call that cut it returns.
-  await Promise.resolve()
+// those it holds for a page that is away or has yet to attach: two pages sharing two bodies of which only one fits keep
+// their channels.
+it.each([0, 1, 2])(
+  "a lossy publish near `maxMemory` replaces the one before it that two pages hold, %i of them before their first attach, and neither page's channel ends",
+  async (beforeFirstAttach) => {
+    const maxMemory = ledger.maxMemory
+    ledger.maxMemory = 2 * 1024 * 1024
+    const ends = [0, 1].map((i) => (i < beforeFirstAttach ? unattachedEnd() : pageEnd(true, 0).end))
+    onTestFinished(() => {
+      for (const end of ends) end._release()
+      ledger.maxMemory = maxMemory
+    })
+    for (const seq of [1, 2]) {
+      const body = PublishBody.from(new Uint8Array(1200 * 1024), { seq, timestamp: seq }, 'cursor', true)
+      for (const end of ends) end.deliver(body)
+    }
+    // An end that can't hold the newest ends once the call that cut it returns.
+    await Promise.resolve()
 
-  expect(ends.map((end) => end._phase)).toEqual(['open', 'open'])
-  const replayedSeqs = (end: ServerBroadcastEnd) =>
-    replayOf(end)
-      .getAfter(0)
-      .map(decode)
-      .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
-  expect(ends.map(replayedSeqs)).toEqual([[2], [2]])
-})
+    expect(ends.map((end) => end._phase)).toEqual(['open', 'open'])
+    for (const end of ends) if (!end.isAttached) attachPage(end, true)
+    const replayedSeqs = (end: ServerBroadcastEnd) =>
+      replayOf(end)
+        .getAfter(0)
+        .map(decode)
+        .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
+    expect(ends.map(replayedSeqs)).toEqual([[2], [2]])
+  },
+)
+
+/** An end whose page wanted its publishes in a call, and has yet to attach. */
+function unattachedEnd(): ServerBroadcastEnd {
+  const end = new ServerBroadcastEnd()
+  end.setOwner({ _onPagePublish() {}, _onPagePublishBinary() {} })
+  end._registerChannel(getChannelMux())
+  return end
+}

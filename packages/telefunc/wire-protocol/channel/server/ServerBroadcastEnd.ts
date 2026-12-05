@@ -257,13 +257,16 @@ class ServerBroadcastEnd extends ServerChannel {
     else this._replayBuffer?.dropLossy(Number.POSITIVE_INFINITY)
   }
 
-  private dropLossyBeforeAttach(): void {
+  /** What it holds for its first attach loses the lossy publishes, of every stream or only of `only`, that no plain one
+   *  of their stream, or of every stream, followed. */
+  private dropLossyBeforeAttach(only?: string): void {
     if (this.beforeAttach.length === 0) return
     const followed = new Set<string>()
     const kept: PublishBody[] = []
     for (const body of this.beforeAttach.reverse()) {
       const { stream, lossy } = body
-      if (lossy && stream !== null && !followed.has(stream) && !followed.has(EVERY_STREAM)) {
+      const replaceable = lossy && stream !== null && (only === undefined || stream === only)
+      if (replaceable && !followed.has(stream) && !followed.has(EVERY_STREAM)) {
         this._memory.letGo(body)
         continue
       }
@@ -297,6 +300,7 @@ class ServerBroadcastEnd extends ServerChannel {
     if (this.owner?._pageReads?.(stream) === false) return
     if (this._phase === 'open') {
       this.lossyStreams.get(stream)?.dispose()
+      this.dropLossyBeforeAttach(stream)
       if (this.peer) this.peer.dropSupersededOf(stream)
       else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
       return
