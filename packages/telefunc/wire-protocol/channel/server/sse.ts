@@ -12,7 +12,7 @@ import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '.
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import type { Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
+import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -61,7 +61,10 @@ class SseServerTransport {
   /** Each closed wire's session, for `connectTtl` from its close, for the page's close POST: a page never reuses a
    *  connId, so meanwhile a POST for one is refused `retry` at once, as is a second open of it. */
   private readonly closedWires = new Map<string, SessionHold | null>()
-  private readonly mux = getChannelMux()
+  /** Per use: a Cloudflare session DO hosts its own channels, and this transport serves every one in the isolate. */
+  private get mux(): ChannelMux {
+    return getChannelMux()
+  }
   private readonly transport: ServerTransport<SseWire> = {
     getConnId: (wire) => wire.connId,
     sendNow: (wire, frame) => this.sendNow(wire, frame),
@@ -119,7 +122,7 @@ class SseServerTransport {
     try {
       switch (kind) {
         case 'streamResponse':
-          return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
+          return await this.handleStreamResponsePost(connId, reader, useNodeStream)
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader, request.signal)
         case 'close':
@@ -141,7 +144,6 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     useNodeStream: boolean,
-    request: Request,
   ): Promise<SseChannelHttpResponse> {
     if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
@@ -162,7 +164,7 @@ class SseServerTransport {
       pendingDispatches: new Set(),
       bodies: new Set([reader]),
     }
-    this.mux.onWireOpen(wire, this.transport, request)
+    this.mux.onWireOpen(wire, this.transport)
     this.resolvePendingWires(connId, wire)
     void this.runStreamResponse(wire, reader)
 

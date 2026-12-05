@@ -67,7 +67,7 @@ class SendCredit {
   }
 
   /** Counts a frame of `bytes` that went and that nothing waits on: a lossy send, which its sender holds back while the
-   *  peer granted no more. */
+   *  peer granted no more, or a broadcast's reply to a private message, which no sender waits on. */
   count(bytes: number): void {
     this.sentBytes += bytes
     this.sentMessages += 1

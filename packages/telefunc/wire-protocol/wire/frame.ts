@@ -127,7 +127,8 @@ type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
  *  - `ABORT`: `text` is the serialized abort value.
  *  - `SHIELD_ERROR`: a shield validator rejected the data/ack; `text` is the validator message.
  *    Kept distinct from `ERROR` so the receiving side can throw `ShieldValidationError`.
- *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer; no `text`. Server → page only. */
+ *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer, with no `text`; or a full buffer refused
+ *    a publish, and `text` says why. The publisher throws `ChannelOverflowError`. */
 const ACK_STATUS = {
   OK: 0x00 as const,
   ERROR: 0x01 as const,
@@ -397,11 +398,14 @@ const encode = {
     writeU32(frame, HEADER + 1, lastSeq ?? 0)
     return frame
   },
-  want(index: number, { version, text, binary }: Want): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 5)
+  /** `parts`, where it has some, follows as JSON. */
+  want(index: number, { version, text, binary, parts }: Want): Uint8Array<ArrayBuffer> {
+    const json = parts === undefined ? null : textEncoder.encode(JSON.stringify(parts))
+    const frame = new Uint8Array(HEADER + 5 + (json?.byteLength ?? 0))
     writeHeader(frame, TAG.WANT, index, 0)
     writeU32(frame, HEADER, version)
     frame[HEADER + 4] = (text ? 1 : 0) | (binary ? 2 : 0)
+    if (json !== null) frame.set(json, HEADER + 5)
     return frame
   },
   wanted(index: number, version: number): Uint8Array<ArrayBuffer> {
@@ -428,7 +432,6 @@ const FIXED_BYTES: Partial<Record<number, number>> = {
   [TAG.CLOSE_ACK]: HEADER + 4,
   [TAG.CLOSE_DONE]: HEADER + 4,
   [TAG.ERROR]: HEADER + 1,
-  [TAG.WANT]: HEADER + 5,
   [TAG.WANTED]: HEADER + 4,
   [TAG.ATTACH_RESULT]: HEADER + 5,
 }
@@ -646,11 +649,9 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.WANT: {
       assertProtocol(payload.length >= 5, 'WANT payload too short')
       const kinds = payload[4] as number
-      return {
-        tag: TAG.WANT,
-        index,
-        want: { version: readU32(payload, 0), text: (kinds & 1) !== 0, binary: (kinds & 2) !== 0 },
-      }
+      const want: Want = { version: readU32(payload, 0), text: (kinds & 1) !== 0, binary: (kinds & 2) !== 0 }
+      if (payload.length > 5) want.parts = parseJsonPayload(payload.subarray(5))
+      return { tag: TAG.WANT, index, want }
     }
     case TAG.WANTED:
       assertProtocol(payload.length >= 4, 'WANTED payload too short')
@@ -722,14 +723,14 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
 ])
 
 /** Server ingress: `decode` owns the frame's shape, this owns its direction and the upgrade frames'
- *  size cap. The cap is checked on the raw bytes because its job is to bound what an unauthenticated
- *  peer can make us parse — after `decode` it would be bounding nothing. */
+ *  size cap. Both are checked on the raw bytes because their job is to bound what an unauthenticated
+ *  peer can make us parse. After `decode` they would be bounding nothing. */
 function decodeClientFrame(raw: Uint8Array<ArrayBuffer>, maxUpgradeFrameBytes: number): DecodedFrame {
   const tag = readTag(raw)
+  assertProtocol(CLIENT_TAGS.has(tag), `client sent a server-only frame ${tag}`)
   const isUpgradeFrame = tag === TAG.PREPARE || tag === TAG.BARRIER
   assertProtocol(!isUpgradeFrame || raw.byteLength <= maxUpgradeFrameBytes, 'upgrade frame over byte cap')
   const frame = decode(raw)
-  assertProtocol(CLIENT_TAGS.has(frame.tag), `client sent a server-only frame ${frame.tag}`)
   // SSE reads can return a view of a chunk containing several frames. Retain only the binary payload.
   if (raw.byteOffset !== 0 || raw.byteLength !== raw.buffer.byteLength) {
     if (frame.tag === TAG.BINARY || frame.tag === TAG.BINARY_ACK_REQ || frame.tag === TAG.PUBLISH_BINARY_ACK_REQ) {

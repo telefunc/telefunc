@@ -21,12 +21,15 @@ export {
   onUploadConcurrent,
   onUploadProps,
   onUploadIgnored,
+  onReturnChannelIgnoringFile,
   onLeaveFileUnread,
   onReadDiscardedFile,
   onIgnoreFile,
   onGreet,
   onTransferFirstFile,
 }
+
+import { Channel } from 'telefunc'
 
 const onUploadFile = async (file: File, description: string) => {
   const content = await file.text()
@@ -39,8 +42,10 @@ const onUploadFile = async (file: File, description: string) => {
   }
 }
 
-const onUploadMultiple = async (file1: File, file2: File) => {
-  const [text1, text2] = await Promise.all([file1.text(), file2.text()])
+const onUploadMultiple = async (file1: File, file2: File, parallel: boolean) => {
+  const [text1, text2] = parallel
+    ? await Promise.all([file1.text(), file2.text()])
+    : [await file1.text(), await file2.text()]
   return {
     file1: { name: file1.name, content: text1 },
     file2: { name: file2.name, content: text2 },
@@ -133,8 +138,9 @@ const onUploadOutOfOrder = async (file1: File, file2: File) => {
   }
 }
 
-const onUploadCancelSecond = async (file1: File, file2: File, file3: File) => {
+const onUploadCancelSecond = async (file1: File, file2: File, file3: File, readFirst: boolean) => {
   await file2.stream().cancel()
+  if (!readFirst) return { text3: await file3.text() }
   const first = file1.stream().getReader()
   const { value } = await first.read()
   await first.cancel()
@@ -259,6 +265,12 @@ const onReadDiscardedFile = async () => {
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
+}
+
+const onReturnChannelIgnoringFile = async (_file: File) => {
+  const channel = new Channel<never, string>()
+  void channel.send('open').catch(() => {})
+  return channel
 }
 
 const onIgnoreFile = async (_file: File) => 'ignored'

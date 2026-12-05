@@ -8,6 +8,10 @@ import { createStreamingReplacer } from '../../../wire-protocol/values/server/re
 import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
+import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
+import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { buildShieldValidators, type ShieldValidators, type ValueShields, type ShieldLogConfig } from '../shield.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
@@ -87,6 +91,8 @@ class ResponseValues {
   private started = false
   /** The response holds a channel an earlier response carried. */
   private carriesAnEarlierChannel = false
+  private readonly states = new Map<symbol, unknown>()
+  private page: string | undefined
 
   constructor(
     run: ResponseValuesRun,
@@ -97,9 +103,15 @@ class ResponseValues {
 
   /** The context the replacer of `value` stages what it carries through. */
   contextFor(value: unknown): ServerReplacerContext {
+    const values = this
     return {
       createChannel: this.createChannel,
       registerChannel: this.registerChannel,
+      createBroadcastChannel: this.createBroadcastChannel,
+      responseState: this.responseState,
+      get page() {
+        return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
+      },
       sendStream: this.sendStream,
       validators: this.validatorsOf(value),
       maxFrameBytes: this.maxFrameBytes,
@@ -109,7 +121,8 @@ class ResponseValues {
   /** A replaced value's `abort` ends it with the response, but for a channel an earlier response carried: this
    *  response fails, and the channel stays with its page. */
   onReplaced({ value, abort }: { value: unknown; abort: (abortError: AbortError) => void }): void {
-    if (ServerChannel.isServerChannel(value) && value._wasRegistered) this.carriesAnEarlierChannel = true
+    const channel = getResponseChannel(value)
+    if (channel?._wasRegistered) this.carriesAnEarlierChannel = true
     else this.run.requestContext.responseAbort.onAbort(abort)
   }
 
@@ -176,6 +189,14 @@ class ResponseValues {
     this.stage({ channel })
   }
 
+  private readonly createBroadcastChannel = (): ServerBroadcastEnd => {
+    const channel = new ServerBroadcastEnd()
+    this.stage({ channel })
+    return channel
+  }
+
+  private readonly responseState = <T>(key: symbol, init: () => T): T => getOrCreate(this.states, key, init) as T
+
   private readonly sendStream: ServerReplacerContext['sendStream'] = (createProducer, options) => {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
@@ -208,6 +229,11 @@ class ResponseValues {
       shieldErrors: serverConfig.log.shieldErrors,
     })
   }
+}
+
+function getResponseChannel(value: unknown): ServerChannel | undefined {
+  if (ServerChannel.isServerChannel(value)) return value
+  if (ServerBroadcast.isServerBroadcast(value)) return value._end
 }
 
 /** The pumps pull and cancel a generator or stream the telefunction returned in its request's context: each pull may

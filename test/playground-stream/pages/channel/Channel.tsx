@@ -9,6 +9,7 @@ import {
   BroadcastOverflow,
   BroadcastBehind,
   LossyKeepsUp,
+  LossyBeforePlain,
   LossyTicker,
   BroadcastBehindCloses,
   BroadcastAwayShared,
@@ -212,6 +213,8 @@ type ChannelState = {
   binaryBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
   paced: { channelId: string; receivedBytes: number; closeErr: string | null; ended: boolean } | null
   textBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
+  /** Where the page's text burst got to: what it received and how often its channel reconnected. */
+  textBurstProgress: { received: number; reconnects: number } | null
   awaitedFromOffline: { channelId: string; received: number; closeErr: string | null } | null
   openBurstReceived: number | null
   freshBinaryEchoed: number | null
@@ -299,6 +302,7 @@ const initialState: ChannelState = {
   binaryBurst: null,
   paced: null,
   textBurst: null,
+  textBurstProgress: null,
   awaitedFromOffline: null,
   openBurstReceived: null,
   freshBinaryEchoed: null,
@@ -390,6 +394,7 @@ function ChannelDemo() {
     Awaited<ReturnType<typeof onChannelServerPendingAckAbort>>['channel'] | null
   >(null)
   const abortThenSendChannelRef = useRef<Awaited<ReturnType<typeof onChannelAbortThenSend>>['channel'] | null>(null)
+  const pacedChannelRef = useRef<Awaited<ReturnType<typeof onChannelPaced>>['channel'] | null>(null)
   const pendingAckAbortChannelRef = useRef<Awaited<ReturnType<typeof onChannelPendingAckAbort>>['channel'] | null>(null)
   const clientAbortThenSendChannelRef = useRef<
     Awaited<ReturnType<typeof onChannelClientAbortThenSend>>['channel'] | null
@@ -1207,6 +1212,7 @@ function ChannelDemo() {
   const testPaced = useCallback(async (run: { burst: number; tick: number; everyMs: number; ticks: number }) => {
     setChannelState((s) => ({ ...s, paced: null }))
     const { channel, channelId } = await openChannel(onChannelPaced)
+    pacedChannelRef.current = channel
     setChannelState((s) => ({ ...s, paced: { channelId, receivedBytes: 0, closeErr: null, ended: false } }))
     const expected = run.burst * 1024 * 1024 + run.ticks * run.tick
     let receivedBytes = 0
@@ -1224,13 +1230,21 @@ function ChannelDemo() {
   }, [])
 
   const testTextBurst = useCallback(async (mode: 'unawaited' | 'awaited' | 'acks', count: number) => {
-    setChannelState((s) => ({ ...s, textBurst: null }))
+    setChannelState((s) => ({ ...s, textBurst: null, textBurstProgress: null }))
     const { channel, channelId } = await openChannel(onChannelTextBurst)
     const received: number[] = []
+    let reconnects = 0
+    const progressed = () =>
+      setChannelState((s) => ({ ...s, textBurstProgress: { received: received.length, reconnects } }))
+    channel.onReconnect(() => {
+      reconnects++
+      progressed()
+    })
     const ended = new Promise<string | null>((resolve) => {
       channel.listen((message) => {
         if (message === 'end') return resolve(null)
         received.push(Number.parseInt(message))
+        if (received.length % 50 === 0) progressed()
         if (received.length === count) resolve(null)
       })
       channel.onClose((err) => resolve(err?.name ?? 'none'))
@@ -1899,6 +1913,7 @@ function ChannelDemo() {
           <BroadcastOverflow show={showState} />
           <BroadcastBehind show={showState} />
           <LossyKeepsUp show={showState} />
+          <LossyBeforePlain show={showState} />
           <LossySends show={showState} />
           <LossyFromPage show={showState} />
           <LossyTicker show={showState} />
@@ -1938,6 +1953,14 @@ function ChannelDemo() {
               Server Sends Paced ({name})
             </button>
           ))}
+          <button
+            id="channel-test-paced-close"
+            type="button"
+            onClick={() => pacedChannelRef.current?.close()}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Close The Paced Channel
+          </button>
           {(
             [
               ['unawaited', 6000],
