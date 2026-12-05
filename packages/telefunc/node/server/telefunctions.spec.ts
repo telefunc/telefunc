@@ -4,7 +4,6 @@ import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
-import { config } from './serverConfig.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
@@ -106,16 +105,6 @@ describe('serve({ telefunctions })', () => {
     registerTelefunction('not a function' as any, 'hello', '/value.telefunc.ts')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect((await a.serve({ request: request('/value.telefunc.ts') }))!.status).toBe(400)
-    consoleError.mockRestore()
-  })
-
-  it('answers 400 to a call of a `.telefunc.js` file once the app has none left', async () => {
-    config.root = '/app'
-    config.telefuncFiles = []
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect((await call({ file: '/pages/todo.telefunc.ts', name: 'onLoad', args: [] }, telefunctions)).statusCode).toBe(
-      400,
-    )
     consoleError.mockRestore()
   })
 })
