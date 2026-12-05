@@ -188,6 +188,8 @@ function onDemandCode(pageId: string) {
   const wireModules = /^(?:channel|broadcast|flowControl|values|wire)\//
   const channelModules = /^(?:channel|broadcast|flowControl)\//
   expectExcludedModules(scripts, modulesByChunk, wireModules)
+  const fifo = [...scripts].filter((script) => modulesByChunk[script]?.some((id) => id.endsWith('/dist/utils/Fifo.js')))
+  expect(fifo.join(' ')).toBe('')
   expectExcludedModules(streamScripts, modulesByChunk, channelModules)
   const onDemand = new Set([...closure(features)].filter((script) => !scripts.has(script)))
   const streams = [...streamScripts].filter((script) => onDemand.has(script)).sort()

@@ -1,5 +1,5 @@
 export { ResponseValues }
-export type { FeatureResponseTypes }
+export type { FeatureResponseTypes, ResponseTag }
 
 import { parse } from '@brillout/json-serializer/parse'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
@@ -7,8 +7,7 @@ import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
-import { isPendingValue, PendingValue } from './PendingValue.js'
-import { Fifo } from '../../../../utils/Fifo.js'
+import { PendingValue } from './PendingValue.js'
 import {
   SERIALIZER_PREFIX_STEM,
   SERIALIZER_PREFIX_GENERATOR,
@@ -53,8 +52,6 @@ type TagType =
 /** `nested`: the tags its metadata holds. */
 type ResponseTag = { type: TagType; metadata: unknown; nested: ResponseTag[] }
 
-type Settled = { ok: true; tag: ResponseTag; value: unknown } | { ok: false; err: unknown }
-
 /** The serializer visits value strings, including those inside tag metadata, before any live value is created. */
 class ResponseValues {
   private readonly value: unknown
@@ -98,8 +95,7 @@ class ResponseValues {
     return this.features && [...this.features].filter((feature) => !loaded[feature])
   }
 
-  /** The values as the app gets them, or a `PendingValue` of them while files they hold download. A tag whose metadata
-   *  holds a file still downloading revives once it is, so that its reviver gets the file as the app does. */
+  /** The values as the app gets them, or a `PendingValue` of them while files they hold download. */
   revive(
     context: ClientReviverContext,
     handOut: (revived: ReturnType<ClientResponseType['revive']>) => unknown,
@@ -109,82 +105,31 @@ class ResponseValues {
     const { tags } = this
     if (!tags) return this.value
     const replacements = new Map<object, unknown>()
-    const downloading = new Map<ResponseTag, PendingValue<unknown>>()
-    const isKnown = (tag: ResponseTag) => replacements.has(tag) && !isPendingValue(replacements.get(tag))
-    /** The tags each tag's value is awaited by, and how many values each of those still awaits. */
-    const dependents = new Map<ResponseTag, ResponseTag[]>()
-    const awaitedCount = new Map<ResponseTag, number>()
-    const reviveTag = (tag: ResponseTag) => {
+    const revive = (tag: ResponseTag) => {
       const { type } = tag
       const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
       assert(reviver)
       const metadata = replaceParsedValues(tag.metadata, replacements)
       assert(isObject(metadata))
-      const value = handOut(reviver.revive(metadata, context))
-      replacements.set(tag, value)
-      if (isPendingValue(value)) downloading.set(tag, value)
-      else reviveDependents(tag)
+      return handOut(reviver.revive(metadata, context))
     }
-    const reviveDependents = (tag: ResponseTag) => {
-      for (const dependent of dependents.get(tag) ?? []) {
-        const count = awaitedCount.get(dependent)
-        assert(count)
-        awaitedCount.set(dependent, count - 1)
-        if (count === 1) reviveTag(dependent)
-      }
-    }
-
     // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
-    for (const tag of tags.values()) {
-      const awaited = tag.nested.filter((nested) => !isKnown(nested))
-      if (awaited.length === 0) {
-        reviveTag(tag)
-        continue
+    if (this.features?.has('streams')) {
+      // Only a file is revived while it downloads, and its tag is a streams tag.
+      assert(loaded.streams)
+      const downloaded = loaded.streams.reviveWithDownloads(tags.values(), replacements, revive, onResume)
+      if (downloaded) {
+        return new PendingValue(
+          downloaded.then(() => {
+            assert(replacements.size === tags.size)
+            return replaceParsedValues(this.value, replacements)
+          }),
+        )
       }
-      awaitedCount.set(tag, awaited.length)
-      for (const nested of awaited) {
-        const list = dependents.get(nested)
-        if (list) list.push(tag)
-        else dependents.set(nested, [tag])
-      }
+    } else {
+      for (const tag of tags.values()) replacements.set(tag, revive(tag))
     }
-    if (downloading.size === 0) return replaceParsedValues(this.value, replacements)
-    // A waiting tag revives as soon as the files it holds download, and may start a download of its own.
-    const reviveDownloaded = async () => {
-      const settled = new Fifo<Settled>()
-      let wake = () => {}
-      const watch = async (tag: ResponseTag, file: PendingValue<unknown>) => {
-        try {
-          settled.push({ ok: true, tag, value: await file.promise })
-        } catch (err) {
-          settled.push({ ok: false, err })
-        }
-        wake()
-      }
-      let open = 0
-      const watchDownloading = () => {
-        for (const [tag, file] of downloading) void watch(tag, file)
-        open += downloading.size
-        downloading.clear()
-      }
-      watchDownloading()
-      while (open > 0) {
-        // A turn before each reviver: an abort the previous one queued stops it.
-        if (settled.length > 0) await Promise.resolve()
-        else await new Promise<void>((resolve) => (wake = resolve))
-        const next = settled.shift()
-        assert(next)
-        if (!next.ok) throw next.err
-        open--
-        replacements.set(next.tag, next.value)
-        onResume()
-        reviveDependents(next.tag)
-        watchDownloading()
-      }
-      assert(replacements.size === tags.size)
-      return replaceParsedValues(this.value, replacements)
-    }
-    return new PendingValue(reviveDownloaded())
+    return replaceParsedValues(this.value, replacements)
   }
 }
 
