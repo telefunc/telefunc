@@ -6,10 +6,12 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -55,6 +57,8 @@ type CloudflareOptions = {
   scale?: CloudflareScale
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
+  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+  telefunctions?: Telefunctions
 }
 
 type ServeInput = {
@@ -83,6 +87,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   const locationFallback = options?.locationFallback ?? 'weur'
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
+  const telefunctions = options?.telefunctions
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
 
   const crosswsAdapter = crossws({
     bindingName,
@@ -138,12 +144,15 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const target = readForwardedTarget(request)
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
+          // This object may run in another isolate than the Worker that forwarded the request.
+          await configReady()
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
+        const httpRequest = context ? { request, context, telefunctions } : { request, telefunctions }
+        const httpResponse = await serveDurableObject(httpRequest, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
@@ -175,9 +184,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      // A Fetch `Request` has an absolute URL without credentials.
-      const url = new URL(request.url)
-      if (url.pathname !== getTelefuncUrl()) return undefined
+      if (!isTelefuncRequest(request)) return undefined
+      await configReady()
       const config = getServerConfig()
 
       const binding = getBinding(env)
@@ -188,7 +196,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         return new Response(null, { status: 400 })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
-      const requestKind = isWebSocketRequest ? null : getRequestKind(request, config.telefuncUrl)
+      const requestKind = isWebSocketRequest ? null : getRequestKind(request)
       if (requestKind === REQUEST_KIND.INVALID) {
         return new Response(REQUEST_KIND_REFUSAL.reason, {
           status: STATUS_CODE_MALFORMED_REQUEST,
@@ -204,7 +212,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
       const kv = getKVBinding(env)
       assertUsage(kv, `Missing Cloudflare KV namespace binding "${kvBindingName}". Add it to your wrangler.jsonc.`)
-      const { searchParams } = url
+      // A Fetch `Request` has an absolute URL without credentials.
+      const { searchParams } = new URL(request.url)
       const token = searchParams.get('session') || crypto.randomUUID()
       // No lookup and nothing shared: each request names the home its session's responses gave its page.
       const { sessionInstanceName, locationBucket } = resolveSessionRoutingTarget(

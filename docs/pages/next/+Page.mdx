@@ -30,9 +30,6 @@ export default nextConfig
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import { config } from 'telefunc'
-
-config.telefuncUrl = '/api/telefunc'
 
 const telefunc = new Telefunc()
 
@@ -45,7 +42,7 @@ export { handler as GET, handler as POST }
 
 ## 4. Client config
 
-Since the route handler is at `/api/telefunc` instead of the default `/_telefunc`, set the client-side URL using a `'use client'` provider:
+Set `config.telefuncUrl` to match your route path:
 
 ```tsx
 // app/client-providers.tsx
@@ -61,6 +58,8 @@ export function ClientProviders({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 ```
+
+Load it from your root layout:
 
 ```tsx
 // app/layout.tsx
@@ -98,15 +97,16 @@ Call it from the client:
 // components/TodoList.tsx
 // Environment: client & server
 
+'use client'
+
 import { onNewTodo } from './TodoList.telefunc'
 
-function TodoList() {
-  const onSubmit = async (text: string) => {
-    const todos = await onNewTodo({ text })
-    // ...
-  }
+export function TodoList() {
+  return <button onClick={() => onNewTodo({ text: 'Buy milk' })}>Add todo</button>
 }
 ```
+
+Render `<TodoList />` in your page.
 
 > To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
 

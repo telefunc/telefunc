@@ -178,8 +178,8 @@ function testWire(lane: LaneView) {
     // MAX_CHANNELS_PER_CONNECTION
     const maxChannels = 4_096
     const connect = async () => {
-      // The wire's version, as the page's `getWireUrl` names it.
-      const url = new URL(`/_telefunc?wire=${WIRE_VERSION}`, getServerUrl())
+      // The wire's version and kind, as the page's `WsTransport` names them.
+      const url = new URL(`/_telefunc?_telefunc=ws&wire=${WIRE_VERSION}`, getServerUrl())
       url.protocol = 'ws:'
       const ws = new globalThis.WebSocket(url)
       ws.binaryType = 'arraybuffer'

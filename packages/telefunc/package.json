@@ -37,9 +37,9 @@
       "default": "./dist/node/server/async_hooks.js"
     },
     "./client": {
+      "types": "./dist/client/index.d.ts",
       "worker": "./dist/node/client.js",
       "browser": "./dist/client/index.js",
-      "types": "./dist/client/index.d.ts",
       "default": "./dist/node/client.js"
     },
     "./react": {
@@ -85,10 +85,10 @@
       "default": "./dist/node/babel/plugin.js"
     },
     "./__internal/loadBuildEntry": {
-      "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
+      "worker": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
-      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
-      "default": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js"
+      "types": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.d.ts",
+      "default": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.js"
     },
     "./node": {
       "types": "./dist/serve/node.d.ts",
