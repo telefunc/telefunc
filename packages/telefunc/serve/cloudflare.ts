@@ -24,6 +24,7 @@ import {
   resolveSessionRoutingTarget,
 } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { assertUsage } from '../utils/assert.js'
+import { isObject } from '../utils/isObject.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
@@ -146,6 +147,10 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const requestKind = request.method === 'POST' ? getRequestKind(request, getTelefuncUrl()) : REQUEST_KIND.INVALID
         const isCall = requestKind === REQUEST_KIND.TEXT || requestKind === REQUEST_KIND.BINARY
         const context = getContext && isCall ? await getContext(request, this.env) : undefined
+        assertUsage(
+          !context || isObject(context),
+          '`new Telefunc({ context })`: the value returned by `context()` should be an object, see https://telefunc.com/getContext',
+        )
         const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
