@@ -1,4 +1,4 @@
-import { assert, describe, expect, test } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { createStreamingReplacer } from './server/response/registry.js'
@@ -14,15 +14,17 @@ import { serializeTelefunctionResult } from '../../node/server/runTelefunc/seria
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
 import { createRequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
+import { onAbort } from '../../client/remoteTelefunctionCall/onAbort.js'
 import { STREAM_TRANSPORT } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
-import type { AbortError } from '../../shared/Abort.js'
+import { Abort, type AbortError } from '../../shared/Abort.js'
 import type {
   ClientReviverContext,
   ReplacerType,
   ReviverType,
   ServerReplacerContext,
   ServerReviverContext,
+  StreamingMetadata,
   StreamingProducer,
   TypeContract,
 } from './types.js'
@@ -103,6 +105,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
         return wrapProxy(revived.value)
       },
       allFeatures,
+      () => {},
     )
   return { parseBody, mintedChannels, mintedBroadcasts, lifecycles }
 }
@@ -213,7 +216,7 @@ function makeParticipantExtension() {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe('reference identity — duplicates in one payload', () => {
-  test('Channel: N references serialize to one identity and revive to one object', async () => {
+  test('Channel: N references serialize to one identity and revive to one object', () => {
     const server = createServerHarness()
     const channel = new ServerChannel()
     const body = server.serialize({ ch: channel, chDupe: channel, list: [channel, { deep: channel }] })
@@ -225,7 +228,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(body.match(new RegExp(channel.id, 'g'))).toHaveLength(4)
 
     const client = createClientHarness()
-    const parsed = (await client.parseBody(body)) as {
+    const parsed = client.parseBody(body) as {
       ch: unknown
       chDupe: unknown
       list: [unknown, { deep: unknown }]
@@ -238,7 +241,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.ch).toBe(parsed.list[1].deep)
   })
 
-  test('Broadcast: duplicated references mint one client broadcast', async () => {
+  test('Broadcast: duplicated references mint one client broadcast', () => {
     const server = createServerHarness()
     const broadcast = new ServerBroadcast({ key: 'room:identity' })
     const body = server.serialize({ room: broadcast, roomDupe: broadcast, roomDupe2: broadcast })
@@ -247,13 +250,13 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(1)
 
     const client = createClientHarness()
-    const parsed = (await client.parseBody(body)) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
+    const parsed = client.parseBody(body) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
     expect(client.mintedBroadcasts).toHaveLength(1)
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room).toBe(parsed.roomDupe2)
   })
 
-  test('Room (extension): one stub channel minted, one _attachStub, one client room', async () => {
+  test('Room (extension): one stub channel minted, one _attachStub, one client room', () => {
     const { serverType, clientType, counters } = makeRoomExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     const room = new TestServerRoom('lobby')
@@ -265,14 +268,14 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = (await client.parseBody(body)) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
+    const parsed = client.parseBody(body) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
     expect(counters.clientRevive).toBe(1)
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room).toBe(parsed.roomDupe2)
     expect((parsed.room as { roomId: string }).roomId).toBe('lobby')
   })
 
-  test('LocalParticipant (extension): duplicated references mint one channel', async () => {
+  test('LocalParticipant (extension): duplicated references mint one channel', () => {
     const { serverType, clientType, counters } = makeParticipantExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     const participant = new TestLocalParticipant('me')
@@ -282,12 +285,12 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.registeredChannels).toHaveLength(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = (await client.parseBody(body)) as { me: unknown; self: unknown }
+    const parsed = client.parseBody(body) as { me: unknown; self: unknown }
     expect(counters.clientRevive).toBe(1)
     expect(parsed.me).toBe(parsed.self)
   })
 
-  test('Function: duplicated references share one channel and one client wrapper', async () => {
+  test('Function: duplicated references share one channel and one client wrapper', () => {
     const server = createServerHarness()
     const fn = (x: number) => x * 2
     const body = server.serialize({ fn, fnDupe: fn })
@@ -295,7 +298,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.registeredChannels).toHaveLength(1)
 
     const client = createClientHarness()
-    const parsed = (await client.parseBody(body)) as { fn: unknown; fnDupe: unknown }
+    const parsed = client.parseBody(body) as { fn: unknown; fnDupe: unknown }
     expect(client.mintedChannels).toHaveLength(1)
     expect(typeof parsed.fn).toBe('function')
     expect(parsed.fn).toBe(parsed.fnDupe)
@@ -314,7 +317,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.gen).toBe(parsed.genDupe)
   })
 
-  test('distinct values of the same type stay distinct', async () => {
+  test('distinct values of the same type stay distinct', () => {
     const server = createServerHarness()
     const a = new ServerChannel()
     const b = new ServerChannel()
@@ -324,7 +327,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(2)
 
     const client = createClientHarness()
-    const parsed = (await client.parseBody(body)) as { a: unknown; b: unknown }
+    const parsed = client.parseBody(body) as { a: unknown; b: unknown }
     expect(client.mintedChannels).toHaveLength(2)
     expect(parsed.a).not.toBe(parsed.b)
   })
@@ -342,7 +345,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(counters.serverAbort).toBe(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    await client.parseBody(body)
+    client.parseBody(body)
     expect(client.lifecycles).toHaveLength(1)
     for (const { close } of client.lifecycles) await close()
     for (const { abort } of client.lifecycles) abort({ abortValue: undefined } as AbortError)
@@ -350,7 +353,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(counters.clientAbort).toBe(1)
   })
 
-  test('metadata with JSON-escaped characters keeps identity across occurrences', async () => {
+  test('metadata with JSON-escaped characters keeps identity across occurrences', () => {
     const { serverType, clientType } = makeRoomExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     // '<' and '/' trigger the serializer's HTML-safety escaping; '"' exercises JSON escapes.
@@ -358,7 +361,7 @@ describe('reference identity — duplicates in one payload', () => {
     const body = server.serialize({ room, roomDupe: room })
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = (await client.parseBody(body)) as { room: { roomId: string }; roomDupe: unknown }
+    const parsed = client.parseBody(body) as { room: { roomId: string }; roomDupe: unknown }
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room.roomId).toBe('a/b<c>"d"')
   })
@@ -383,7 +386,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(() => server.serialize({ a, b })).toThrow(/same wire representation/)
   })
 
-  test('primitive special values bypass identity (no reference to preserve)', async () => {
+  test('primitive special values bypass identity (no reference to preserve)', () => {
     const SENTINEL = 'telefunc-spec-sentinel'
     let replaceCalls = 0
     const primitiveType: ReplacerType<TypeContract<string, unknown, { n: number }>, ServerReplacerContext> = {
@@ -408,7 +411,7 @@ describe('reference identity — duplicates in one payload', () => {
       },
     }
     const client = createClientHarness([primitiveReviver as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = (await client.parseBody(body)) as { a: { n: number }; b: { n: number } }
+    const parsed = client.parseBody(body) as { a: { n: number }; b: { n: number } }
     // Distinct metadata → distinct wire strings → distinct revivals.
     expect(reviveCalls).toBe(2)
     expect(parsed.a).not.toBe(parsed.b)
@@ -425,6 +428,7 @@ async function roundTrip(
   opts: {
     serverExtensions?: ReplacerType<TypeContract, ServerReplacerContext>[]
     clientExtensions?: ReviverType<TypeContract, ClientReviverContext>[]
+    abortController?: AbortController
   } = {},
 ) {
   const extensionName = `ref-identity-spec-${nextExtensionId++}`
@@ -452,7 +456,7 @@ async function roundTrip(
         : new Response(result.body as ReadableStream<Uint8Array<ArrayBuffer>>, {
             headers: { 'content-type': 'application/octet-stream' },
           })
-    const abortController = new AbortController()
+    const abortController = opts.abortController ?? new AbortController()
     const parsed = (await parseResponse(
       response,
       {
@@ -464,7 +468,7 @@ async function roundTrip(
       },
       { transports: ['sse'], telefuncUrl: 'http://localhost/_telefunc' },
     )) as { ret: unknown }
-    return { ret: parsed.ret, abortController }
+    return { ret: parsed.ret, abortController, response }
   } finally {
     const index = config.extensions.findIndex((extension) => extension.name === extensionName)
     if (index >= 0) config.extensions.splice(index, 1)
@@ -572,7 +576,7 @@ describe('reference identity — full pipeline', () => {
       }
       const file = new File(['avatar'], 'cat.txt')
       const photo = new Photo(file)
-      const { ret } = await roundTrip(
+      const { ret, response } = await roundTrip(
         // The serializer tags the File where it first meets it: inside the extension's metadata, or in the app's value.
         order === 'after' ? { photo, file } : { file, photo },
         {
@@ -585,6 +589,8 @@ describe('reference identity — full pipeline', () => {
       expect(retTyped.file).toBeInstanceOf(File)
       expect(retTyped.photo.file).toBe(retTyped.file)
       expect(await retTyped.photo.file.text()).toBe('avatar')
+      // The File ended before the values were handed out: nothing is left to read.
+      expect(response.body?.locked).toBe(false)
     },
   )
 
@@ -731,5 +737,154 @@ describe('extension wire types registered while a telefunc module loads', () => 
     } finally {
       unregisterExtension()
     }
+  })
+})
+
+describe('an extension whose metadata holds a File', () => {
+  class Photo {
+    constructor(
+      readonly file: unknown,
+      readonly id = 'photo',
+    ) {}
+  }
+  type PhotoMetadata = { file: unknown; id: string; stream?: StreamingMetadata }
+  type PhotoContract = TypeContract<Photo, unknown, PhotoMetadata>
+
+  function photoExtension(
+    revive: ReviverType<PhotoContract, ClientReviverContext>['revive'],
+    replace: ReplacerType<PhotoContract, ServerReplacerContext>['replace'] = (photo) => ({
+      metadata: { file: photo.file, id: photo.id },
+      close() {},
+      abort() {},
+    }),
+  ) {
+    const detect = (value: unknown): value is Photo => value instanceof Photo
+    return {
+      serverExtensions: [
+        { prefix: '!TestPhoto:', detect, replace } as ReplacerType<TypeContract, ServerReplacerContext>,
+      ],
+      clientExtensions: [{ prefix: '!TestPhoto:', revive } as ReviverType<TypeContract, ClientReviverContext>],
+    }
+  }
+
+  /** Revives a Photo, recording which ones were revived and closed; the one with id `throw` fails. */
+  function recordingPhotoExtension() {
+    const revived: string[] = []
+    const closed: string[] = []
+    const extension = photoExtension(({ file, id }) => {
+      if (id === 'throw') throw new Error('photo reviver failed')
+      revived.push(id)
+      return { value: new Photo(file, id), close: () => void closed.push(id), abort() {} }
+    })
+    return { revived, closed, extension }
+  }
+
+  const file = new File(['avatar'], 'cat.txt')
+
+  test('its own stream, still sending once the File is downloaded, delivers its bytes', async () => {
+    const extension = photoExtension(
+      (metadata, context) => {
+        assert(metadata.stream)
+        const source = context.receiveStream(metadata.stream)
+        return { value: source, close: source.cancel, abort: source.abort }
+      },
+      (photo, context) => {
+        let sent = false
+        const wire = context.sendStream(() => ({
+          async next() {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            if (sent) return { done: true, value: undefined }
+            sent = true
+            return { done: false, value: Uint8Array.of(42) }
+          },
+          cancel() {},
+        }))
+        return { ...wire, metadata: { file: photo.file, id: photo.id, stream: wire.metadata } }
+      },
+    )
+    const { ret } = await roundTrip({ photo: new Photo(file) }, extension)
+
+    expect([...(await (ret as { photo: { bytes(): Promise<Uint8Array> } }).photo.bytes())]).toEqual([42])
+  })
+
+  test('a Promise its reviver returns reaches the app as that Promise, settled or not', async () => {
+    const extension = photoExtension(({ id }) => {
+      const rejected = Promise.reject(new Error('decode failed'))
+      rejected.catch(() => {})
+      const value = { resolved: Promise.resolve('decoded'), pending: new Promise(() => {}), rejected }[id]
+      return { value, close() {}, abort() {} }
+    })
+    const { ret } = await roundTrip(
+      {
+        resolved: new Photo(file, 'resolved'),
+        pending: new Photo(file, 'pending'),
+        rejected: new Photo(file, 'rejected'),
+      },
+      extension,
+    )
+    const retTyped = ret as Record<'resolved' | 'pending' | 'rejected', Promise<unknown>>
+
+    expect(typeof retTyped.resolved.then).toBe('function')
+    expect(typeof retTyped.pending.then).toBe('function')
+    expect(await retTyped.resolved).toBe('decoded')
+    await expect(retTyped.rejected).rejects.toThrow('decode failed')
+  })
+
+  test('a sibling reviver that throws fails the call alone, with no unhandled rejection', async () => {
+    const { closed, extension } = recordingPhotoExtension()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      await expect(
+        roundTrip({ live: new Photo(1, 'live'), photo: new Photo(file), sibling: new Photo(2, 'throw') }, extension),
+      ).rejects.toThrow('photo reviver failed')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+
+    expect(closed).toEqual(['live'])
+    expect(unhandled).toEqual([])
+  })
+
+  test('once a reviver throws, every value revived for the call is closed, nested ones included', async () => {
+    const { revived, closed, extension } = recordingPhotoExtension()
+    const nested = new Photo(new Photo(new Photo(file, 'photo'), 'album'), 'gallery')
+    await expect(roundTrip({ fails: new Photo(file, 'throw'), nested }, extension)).rejects.toThrow(
+      'photo reviver failed',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(closed).toEqual(revived)
+  })
+
+  test('an abort while the values revive rejects the call, tells onAbort() once and closes every value', async () => {
+    // onAbort() listens on the page's global object.
+    vi.stubGlobal('window', {})
+    const told: unknown[] = []
+    onAbort((err) => told.push(err))
+    const abortController = new AbortController()
+    const revived: string[] = []
+    const closed: string[] = []
+    const extension = photoExtension(({ file, id }) => {
+      revived.push(id)
+      if (id === 'portrait') queueMicrotask(() => abortController.abort())
+      return { value: new Photo(file, id), close: () => void closed.push(id), abort() {} }
+    })
+    const photo = new Photo(file, 'portrait')
+    let rejected: unknown
+    try {
+      await roundTrip({ outer: new Photo(photo, 'outer'), photo, file }, { ...extension, abortController })
+    } catch (err) {
+      rejected = err
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    expect(rejected).toBeInstanceOf(Abort)
+    expect(told).toEqual([rejected])
+    expect(revived).toContain('portrait')
+    expect(closed).toEqual(revived)
   })
 })

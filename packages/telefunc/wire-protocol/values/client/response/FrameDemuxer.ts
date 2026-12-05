@@ -60,6 +60,7 @@ class FrameDemuxer {
 
   valuesHandedOut(): void {
     this.canStopReading = true
+    this.endUpstreamIfAllTerminal()
   }
 
   /** Cancel the given index. Follows .tee() semantics:
@@ -87,6 +88,8 @@ class FrameDemuxer {
   }
 
   private endUpstreamIfAllTerminal(): void {
+    // A reviver still to run may yet read a stream of the body.
+    if (!this.canStopReading) return
     if (this.cancelledIndices.size + this.doneIndices.size < this.totalConsumers) return
     if (this.cancelledIndices.size > 0) this.streamReader.cancel()
     else this.streamReader.release()

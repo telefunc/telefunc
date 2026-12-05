@@ -1,7 +1,6 @@
-export { PendingValue, isPendingValue, resolvePendingValues }
+export { PendingValue, isPendingValue }
 
 import { isObject } from '../../../../utils/isObject.js'
-import { replaceParsedValues } from './replaceParsedValues.js'
 
 const PENDING_VALUE = Symbol.for('telefuncPendingValue')
 
@@ -13,14 +12,4 @@ class PendingValue<T> {
 
 function isPendingValue(value: unknown): value is PendingValue<unknown> {
   return isObject(value) && value[PENDING_VALUE] === true
-}
-
-async function resolvePendingValues(
-  parsed: unknown,
-  pendingValues: PendingValue<unknown>[],
-  isRevived: (value: object) => boolean,
-): Promise<unknown> {
-  const resolved = new Map<object, unknown>()
-  await Promise.all(pendingValues.map(async (pending) => resolved.set(pending, await pending.promise)))
-  return replaceParsedValues(parsed, resolved, isRevived)
 }

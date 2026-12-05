@@ -168,7 +168,11 @@ async function reviveResponse(
     const needed = values.missingFeatures(loadedFeatures())
     const loaded = needed?.length ? await loadFeatures(needed, callContext) : loadedFeatures()
     throwIfAborted(callContext)
-    parsed = await values.revive(context, handOut, loaded)
+    parsed = values.revive(context, handOut, loaded, () => throwIfAborted(callContext))
+    if (isPendingValue(parsed)) {
+      parsed = await parsed.promise
+      throwIfAborted(callContext)
+    }
     demuxer?.valuesHandedOut()
   } catch (err) {
     for (const close of responseCloseHandlers) void closeOnFailure(close)

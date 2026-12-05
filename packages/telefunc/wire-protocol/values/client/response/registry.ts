@@ -7,7 +7,7 @@ import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
-import { isPendingValue, PendingValue, resolvePendingValues } from './PendingValue.js'
+import { isPendingValue, PendingValue } from './PendingValue.js'
 import {
   SERIALIZER_PREFIX_STEM,
   SERIALIZER_PREFIX_GENERATOR,
@@ -95,50 +95,52 @@ class ResponseValues {
     return this.features && [...this.features].filter((feature) => !loaded[feature])
   }
 
-  /** The values as the app gets them, once the files they hold are downloaded. A tag whose metadata holds a file still
-   *  downloading revives once it is, so that its reviver gets the file as the app does. */
-  async revive(
+  /** The values as the app gets them, or a `PendingValue` of them while files they hold download. A tag whose metadata
+   *  holds a file still downloading revives once it is, so that its reviver gets the file as the app does. */
+  revive(
     context: ClientReviverContext,
     handOut: (revived: ReturnType<ClientResponseType['revive']>) => unknown,
     loaded: Features,
-  ): Promise<unknown> {
+    onResume: () => void,
+  ): unknown {
     if (!this.tags) return this.value
     const replacements = new Map<object, unknown>()
-    const revived = new Set<unknown>()
-    const isRevived = (value: object) => revived.has(value)
-    const pendingValues: PendingValue<unknown>[] = []
-    // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
-    for (const tag of this.tags.values()) {
-      const { type } = tag
-      const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
-      assert(reviver)
-      const metadata = replaceParsedValues(tag.metadata, replacements)
-      assert(isObject(metadata))
-      const revive = (revivable: Record<string, unknown>) => handOut(reviver.revive(revivable, context))
-      const downloading = tag.nested.map((nested) => replacements.get(nested)).filter(isPendingValue)
-      const value =
-        downloading.length === 0
-          ? revive(metadata)
-          : new PendingValue(reviveDownloaded(metadata, downloading, isRevived, revive))
-      replacements.set(tag, value)
-      if (isPendingValue(value)) pendingValues.push(value)
-      else revived.add(value)
+    const downloading = new Map<ResponseTag, PendingValue<unknown>>()
+    const isKnown = (tag: ResponseTag) => replacements.has(tag) && !isPendingValue(replacements.get(tag))
+    /** Revives the tags whose nested values are known, in order, and returns the others. A tag is stored after its
+     *  metadata, so nested values revive first and repeated wire tags share one value. */
+    const reviveKnown = (tags: Iterable<ResponseTag>): ResponseTag[] => {
+      const waiting: ResponseTag[] = []
+      for (const tag of tags) {
+        if (!tag.nested.every(isKnown)) {
+          waiting.push(tag)
+          continue
+        }
+        const { type } = tag
+        const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
+        assert(reviver)
+        const metadata = replaceParsedValues(tag.metadata, replacements)
+        assert(isObject(metadata))
+        const value = handOut(reviver.revive(metadata, context))
+        replacements.set(tag, value)
+        if (isPendingValue(value)) downloading.set(tag, value)
+      }
+      return waiting
     }
-    const value = replaceParsedValues(this.value, replacements)
-    return pendingValues.length > 0 ? resolvePendingValues(value, pendingValues, isRevived) : value
-  }
-}
 
-/** Revives a tag once the files its metadata holds are downloaded. */
-async function reviveDownloaded(
-  metadata: Record<string, unknown>,
-  downloading: PendingValue<unknown>[],
-  isRevived: (value: object) => boolean,
-  revive: (metadata: Record<string, unknown>) => unknown,
-): Promise<unknown> {
-  const resolved = await resolvePendingValues(metadata, downloading, isRevived)
-  assert(isObject(resolved))
-  return revive(resolved)
+    const waiting = reviveKnown(this.tags.values())
+    if (downloading.size === 0) return replaceParsedValues(this.value, replacements)
+    // The tags holding files revive in one turn: a reviver that throws ends the call before a later one runs.
+    const reviveDownloaded = async () => {
+      await Promise.all([...downloading].map(async ([tag, file]) => replacements.set(tag, await file.promise)))
+      onResume()
+      // A file's metadata holds no other value, so no tag is left waiting.
+      const unrevived = reviveKnown(waiting)
+      assert(unrevived.length === 0)
+      return replaceParsedValues(this.value, replacements)
+    }
+    return new PendingValue(reviveDownloaded())
+  }
 }
 
 function responseType(wire: string, extensions: ClientResponseType[]): TagType | undefined {
