@@ -1,0 +1,453 @@
+export { Links }
+export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke }
+
+import { assert } from '../../../utils/assert.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
+import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
+import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import {
+  LinkPressure,
+  ENTRY_BYTES,
+  FORWARD_BYTES,
+  PUBLISH_BYTES,
+  WINDOW_BYTES,
+  type PendingFrame,
+  type PressureLine,
+} from './linkPressure.js'
+
+type Frame =
+  | { kind: 'publish'; request: BroadcastPublishRequest }
+  | { kind: 'forward'; request: BroadcastForwardRequest }
+  | { kind: 'deliver'; delivery: BroadcastDelivery }
+  | { kind: 'call'; extension: string; method: string; args: unknown[] }
+
+type DataFrame = Exclude<Frame, { kind: 'call' }>
+type Invoke<Stub, T> = (stub: Stub) => Promise<T>
+type CallOptions = {
+  wanted?: () => boolean
+  deadline?: number
+  paused?: boolean
+  bytes?: number
+  opensLink?: boolean
+}
+
+type LinkTarget = { name: string; hint?: string; byId?: true }
+
+type Answers = {
+  publish: PublishAnswer
+  forward: ForwardLoss | null
+  deliver: number
+}
+
+type LinkStub = {
+  take(frame: Frame): Promise<unknown>
+  [Symbol.dispose](): void
+}
+
+type Peer = TelefuncExtensionStub & { telefuncLink(): LinkStub }
+type Entry = PendingFrame & {
+  answer: Deferred<unknown>
+  send?: (carrier: ActiveCarrier) => Promise<unknown>
+  options?: CallOptions
+  opens: boolean
+}
+type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
+type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
+
+type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
+
+type Line = PressureLine<Entry> & {
+  target: LinkTarget
+  slots: Map<string, symbol>
+  inFlight: number
+  windowBytes: number
+  carrier: Carrier
+  sparse: boolean
+  idle?: Timer
+}
+// Each upstream hop gives the next hop room to report a loss.
+const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
+const IDLE_MS = 1000
+const IDLE_HISTORY = 4096
+
+/** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
+class Links {
+  private readonly lines = new Map<string, Line>()
+  private readonly lastSends = new Map<string, number>()
+  private readonly pressure: LinkPressure<Entry, Line>
+  private readonly pauses = new Map<string, { until: number; error: unknown }>()
+  private sweepAt = 0
+
+  constructor(
+    private readonly peer: (target: LinkTarget) => Peer,
+    private readonly keepAlive?: (task: Promise<void>) => void,
+  ) {
+    this.pressure = new LinkPressure<Entry, Line>(this.lines, {
+      coalesce: (line) => this.coalesceSlots(line),
+      drop: (line, key, entry) => this.drop(line, key, entry),
+      shed: (line) => this.shed(line),
+      keepAlive,
+    })
+  }
+
+  send<F extends DataFrame>(
+    target: LinkTarget,
+    frame: F,
+    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
+  ): Promise<Answers[F['kind']] | undefined> {
+    this.sweepPauses()
+    const source = frame.kind === 'deliver' ? frame.delivery : frame.request
+    const { payload } = source
+    const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
+    const entry: Entry = {
+      bytes: ENTRY_BYTES + payloadBytes,
+      payload: typeof payload === 'string' ? (options?.payloadKey ?? source) : payload,
+      payloadBytes,
+      settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
+      slot: options?.slot,
+      opens: true,
+      answer: createDeferred(),
+      send: (carrier) => {
+        assert(carrier.kind === 'open')
+        return carrier.end.take(frame)
+      },
+    }
+    this.enqueue(target, Symbol(), entry)
+    return entry.answer.promise as Promise<Answers[F['kind']] | undefined>
+  }
+
+  /** A deferred invoke reserves its position before its arguments are ready. */
+  call<T>(
+    target: LinkTarget,
+    invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
+    options?: CallOptions & { slot?: never },
+  ): Promise<T>
+  call<T>(
+    target: LinkTarget,
+    invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
+    options: CallOptions & { slot: string },
+  ): Promise<T | undefined>
+  call<T>(
+    target: LinkTarget,
+    invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
+    options?: CallOptions & { slot?: string },
+  ): Promise<T | undefined> {
+    this.sweepPauses()
+    const payloadBytes = options?.bytes ?? 0
+    const entry: Entry = {
+      bytes: ENTRY_BYTES + payloadBytes,
+      payloadBytes,
+      opens: options?.opensLink === true,
+      slot: options?.slot,
+      answer: createDeferred(),
+      options,
+    }
+    const send = (fn: Invoke<TelefuncExtensionStub, T>) => (carrier: ActiveCarrier) => {
+      if (carrier.kind === 'unary') return fn(carrier.peer)
+      return fn({
+        telefuncDurableObjectCall: (extension, method, args) =>
+          carrier.end.take({ kind: 'call', extension, method, args }),
+      })
+    }
+    if (typeof invoke === 'function') entry.send = send(invoke)
+    const place = Symbol()
+    const line = this.enqueue(target, place, entry)
+    const links = this
+    if (typeof invoke !== 'function') void prepare(invoke)
+    const answer = entry.answer.promise as Promise<T | undefined>
+    if (options?.deadline === undefined) return answer
+    const result = createDeferred<T | undefined>()
+    const timer = setTimeout(
+      () => {
+        if (line.queue.get(place) === entry) {
+          links.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
+        } else {
+          result.reject(new CallTimedOut(target.name))
+        }
+      },
+      Math.max(0, options.deadline - Date.now()),
+    )
+    void settle()
+    return result.promise
+
+    async function prepare(deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
+      try {
+        entry.send = send(await deferred)
+      } catch (error) {
+        links.cancel(line, place, entry, error)
+        return
+      }
+      if (line.queue.get(place) === entry) links.pump(line)
+    }
+
+    async function settle(): Promise<void> {
+      try {
+        result.resolve(await answer)
+      } catch (error) {
+        result.reject(error)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
+
+  pausedFor(target: string): number {
+    const pause = this.pauses.get(target)
+    if (pause === undefined) return 0
+    const left = pause.until - Date.now()
+    if (left <= 0) this.pauses.delete(target)
+    return Math.max(left, 0)
+  }
+
+  private sweepPauses(): void {
+    if (this.pauses.size === 0) return
+    const now = Date.now()
+    if (now < this.sweepAt) return
+    this.sweepAt = now + CLOUDFLARE_RETRY_WINDOW_MS
+    for (const [target, pause] of this.pauses) {
+      if (pause.until <= now) this.pauses.delete(target)
+    }
+  }
+
+  track(task: Promise<void>): void {
+    this.keepAlive?.(task)
+  }
+
+  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line {
+    const existing = this.lines.get(target.name)
+    const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
+    const line = existing ?? {
+      target,
+      queue: new Map(),
+      slots: new Map(),
+      queued: 0,
+      waitingSince: 0,
+      hasDuplicates: false,
+      inFlight: 0,
+      windowBytes: 0,
+      settledBytes: 0,
+      carrier: { kind: 'closed' },
+      lastSentAt: -Infinity,
+      sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
+    }
+    const { slot } = entry
+    if (!this.pressure.canEnqueue(entry)) {
+      entry.answer.resolve(undefined)
+      return line
+    }
+    if (existing === undefined) {
+      this.lastSends.delete(target.name)
+      this.lines.set(target.name, line)
+    }
+    if (slot === undefined) {
+      // Reliable frames mark an order boundary for subsequent lossy frames.
+      line.slots.clear()
+    } else {
+      if (line.slots.has(slot)) {
+        if (!this.pressure.canReplace(line, entry)) {
+          entry.answer.resolve(undefined)
+          this.pump(line)
+          return line
+        }
+        line.hasDuplicates = true
+      }
+      line.slots.set(slot, key)
+    }
+    if (line.queue.size === 0) line.waitingSince = Date.now()
+    line.queue.set(key, entry)
+    this.pressure.count(line, entry, 1)
+    this.pump(line)
+    return line
+  }
+
+  close(): void {
+    for (const line of this.lines.values()) this.fail(line, new Error('Cloudflare links closed'))
+    this.lastSends.clear()
+    this.pressure.close()
+  }
+
+  private pump(line: Line): void {
+    this.pressure.coalesceWhenBehind(line)
+    for (const [key, entry] of line.queue) {
+      const { send } = entry
+      if (send === undefined || line.carrier.kind === 'draining') break
+      const cap = entry.settledCap
+      const inFlightBytes = cap === undefined ? line.windowBytes : line.settledBytes
+      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) break
+      if (line.carrier.kind === 'unary' && entry.opens) {
+        if (line.inFlight > 0) break
+        line.carrier = { kind: 'closed' }
+      }
+      this.shift(line, key, entry)
+      try {
+        this.checkWanted(line.target.name, entry.options)
+      } catch (error) {
+        entry.answer.reject(error)
+        continue
+      }
+      try {
+        if (line.carrier.kind === 'closed') {
+          const peer = this.peer(line.target)
+          if (entry.opens) {
+            line.carrier = { kind: 'open', end: peer.telefuncLink() }
+          } else {
+            line.carrier = { kind: 'unary', peer }
+          }
+        }
+        line.inFlight++
+        if (cap === undefined) line.windowBytes += entry.bytes
+        else line.settledBytes += entry.bytes
+        if (line.lastSentAt !== -Infinity) line.sparse = false
+        line.lastSentAt = Date.now()
+        void this.dispatch(line, entry, send, line.carrier)
+      } catch (error) {
+        entry.answer.reject(error)
+        this.fail(line, error)
+      }
+    }
+    if (line.queue.size === 0 && line.inFlight === 0 && line.carrier.kind !== 'open') {
+      this.lines.delete(line.target.name)
+    }
+    this.pressure.afterPump(line)
+    this.checkIdle(line)
+  }
+
+  private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
+    if (wanted?.() === false) throw new CallNotSent(target, 'unwanted')
+    if (deadline !== undefined && Date.now() >= deadline) throw new CallNotSent(target, 'past its deadline')
+    if (paused === true && this.pausedFor(target) > 0) {
+      throw new CallNotSent(target, 'paused', this.pauses.get(target)?.error)
+    }
+  }
+
+  private async dispatch(
+    line: Line,
+    entry: Entry,
+    send: (carrier: ActiveCarrier) => Promise<unknown>,
+    carrier: ActiveCarrier,
+  ): Promise<void> {
+    try {
+      entry.answer.resolve(await send(carrier))
+    } catch (error) {
+      entry.answer.reject(error)
+      if (isOverloaded(error)) {
+        this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
+      }
+      if (line.carrier === carrier) {
+        // Waiting calls keep their order after a failed carrier drains.
+        if (carrier.kind === 'open') this.dispose(line, carrier.end)
+        else line.carrier = { kind: 'draining' }
+      }
+    } finally {
+      line.inFlight--
+      if (entry.settledCap === undefined) line.windowBytes -= entry.bytes
+      else line.settledBytes -= entry.bytes
+      if (line.inFlight === 0 && line.carrier.kind === 'draining') {
+        line.carrier = { kind: 'closed' }
+      }
+      this.pump(line)
+    }
+  }
+
+  private cancel(line: Line, key: symbol, entry: Entry, error: unknown): void {
+    if (line.queue.get(key) !== entry) return
+    this.shift(line, key, entry)
+    entry.answer.reject(error)
+    this.pump(line)
+  }
+
+  private shift(line: Line, key: symbol, entry: Entry): void {
+    line.queue.delete(key)
+    const { slot } = entry
+    if (slot !== undefined && line.slots.get(slot) === key) line.slots.delete(slot)
+    this.pressure.count(line, entry, -1)
+    if (line.queue.size === 0) {
+      line.waitingSince = 0
+      line.hasDuplicates = false
+    }
+  }
+
+  private coalesceSlots(line: Line): void {
+    if (!line.hasDuplicates) return
+    line.slots.clear()
+    for (const [key, entry] of line.queue) {
+      const { slot } = entry
+      if (slot === undefined) {
+        line.slots.clear()
+      } else {
+        const prior = line.slots.get(slot)
+        if (prior !== undefined) {
+          const superseded = line.queue.get(prior)
+          if (superseded !== undefined) {
+            this.shift(line, prior, superseded)
+            superseded.answer.resolve(undefined)
+          }
+        }
+        line.slots.set(slot, key)
+      }
+    }
+    line.hasDuplicates = false
+  }
+
+  private drop(line: Line, key: symbol, entry: Entry): void {
+    this.shift(line, key, entry)
+    entry.answer.resolve(undefined)
+  }
+
+  private shed(line: Line): void {
+    this.fail(line, new Error(`Cloudflare link to '${line.target.name}' exceeded the outgoing queue budget`))
+  }
+
+  private fail(line: Line, error: unknown): void {
+    this.pressure.clear(line, (entry) => entry.answer.reject(error))
+    line.queue.clear()
+    line.slots.clear()
+    line.waitingSince = 0
+    line.hasDuplicates = false
+    if (line.inFlight === 0) this.lines.delete(line.target.name)
+    if (line.carrier.kind === 'open') this.dispose(line, line.carrier.end)
+    else line.carrier = { kind: 'draining' }
+  }
+
+  private checkIdle(line: Line, fromTimer = false): void {
+    if (line.carrier.kind !== 'open' || line.idle !== undefined) return
+    const settled = line.inFlight === 0 && line.queue.size === 0
+    if (line.sparse && settled === false) return
+    const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
+    if (settled && (line.sparse ? fromTimer : remaining <= 0)) {
+      const oldest = this.lastSends.keys().next().value
+      if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
+      this.lastSends.set(line.target.name, line.lastSentAt)
+      this.lines.delete(line.target.name)
+      this.dispose(line, line.carrier.end)
+      return
+    }
+    // A sparse link stays open through the awaiting caller's continuation.
+    const delay = remaining > 0 ? remaining : IDLE_MS
+    const done = createDeferred()
+    const timer = setTimeout(
+      () => {
+        line.idle = undefined
+        done.resolve()
+        this.checkIdle(line, true)
+      },
+      line.sparse ? 0 : delay,
+    )
+    line.idle = { timer, done }
+    this.track(done.promise)
+  }
+
+  private dispose(line: Line, end: LinkStub): void {
+    clearTimeout(line.idle?.timer)
+    line.idle?.done.resolve()
+    line.idle = undefined
+    line.carrier = { kind: 'draining' }
+    try {
+      end[Symbol.dispose]()
+    } catch (error) {
+      console.error(error)
+    }
+  }
+}

@@ -3,28 +3,30 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   DEFAULT_BROADCAST_BUCKETS,
   assertLocationFallbackIsScaled,
-  getBucketCoordinatorScale,
+  relayCount,
   getDeterministicKeyBucketIndex,
   resolveCloudflareLocationHint,
   readForwardedTarget,
   resolveSessionRoutingTarget,
 } from './routing.js'
 import { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
-import { CloudflareBroadcast } from './CloudflareBroadcast.js'
+import { CloudflareBroadcast, BROADCAST_LEASE_EXTENSION } from './CloudflareBroadcast.js'
 import type {
-  BroadcastCalls,
   BroadcastForwardRequest,
+  BroadcastPublishRequest,
+  BroadcastLeaseMethods,
+  PublishAnswer,
   BroadcastHoldRequest,
   BroadcastLeaseRequest,
   BroadcastNamespace,
   BroadcastReleaseRequest,
   ForwardLoss,
-  TelefuncBroadcastStub,
 } from './broadcastRpc.js'
-import { OrderedStubs } from './OrderedStubs.js'
-import { LEASE_TTL_MS } from './leases.js'
 import { integerColumn } from './sqlStorage.js'
-import type { TelefuncExtensionNamespace } from './extensions.js'
+import { LEASE_TTL_MS } from './leases.js'
+import { Links } from './linkQueue.js'
+import { PUBLISH_BYTES } from './linkPressure.js'
+import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
@@ -61,12 +63,6 @@ type PresenceCall =
 /** What a presence call does at the key's authority, once it reaches it. */
 type ApplyPresence<Answer> = (authority: CloudflareBroadcastAuthorityState) => Promise<Answer>
 
-/** A handler of the stub method `Method`, on the Durable Object named `id.name`. */
-type StubHandler<Method extends keyof TelefuncBroadcastStub> = (
-  id: { name: string },
-  ...args: Parameters<TelefuncBroadcastStub[Method]>
-) => ReturnType<TelefuncBroadcastStub[Method]>
-
 /** `member`'s presence on the text route of `key`, recorded at `authority` in `bucket`. */
 async function recordPresence(
   authority: CloudflareBroadcastAuthorityState,
@@ -88,9 +84,9 @@ async function flushMicrotasks(turns = 6): Promise<void> {
  *  is answered at once otherwise. A presence call's handler gets what the call does at the key's authority. */
 function createBasicBinding(
   overrides?: Partial<{
-    onPublish: StubHandler<'telefuncBroadcastPublish'>
-    onForward: StubHandler<'telefuncBroadcastForward'>
-    onDeliver: StubHandler<'telefuncBroadcastDeliver'>
+    onPublish: (id: { name: string }, request: BroadcastPublishRequest) => Promise<PublishAnswer>
+    onForward: (id: { name: string }, request: BroadcastForwardRequest) => Promise<ForwardLoss | null>
+    onDeliver: (id: { name: string }, delivery: BroadcastDelivery) => Promise<number>
     onPresence: <Answer>(id: { name: string }, call: PresenceCall, apply: ApplyPresence<Answer>) => Promise<Answer>
   }>,
 ): BroadcastNamespace & TelefuncExtensionNamespace {
@@ -105,12 +101,7 @@ function createBasicBinding(
       const id = named(key)
       const presence = <Answer>(call: PresenceCall, apply: ApplyPresence<Answer>, otherwise: Answer) =>
         overrides?.onPresence?.(id, call, apply) ?? Promise.resolve(otherwise)
-      return {
-        telefuncBroadcastPublish: (request) =>
-          overrides?.onPublish?.(id, request) ??
-          Promise.resolve({ kind: 'published', info: { seq: 1, timestamp: Date.now() } }),
-        telefuncBroadcastForward: (request) => overrides?.onForward?.(id, request) ?? Promise.resolve(null),
-        telefuncBroadcastDeliver: (delivery) => overrides?.onDeliver?.(id, delivery) ?? Promise.resolve(0),
+      const methods: BroadcastLeaseMethods = {
         telefuncBroadcastGrant: (member) =>
           presence({ op: 'grant', member }, (authority) => authority.grant(member), 1),
         telefuncBroadcastHold: (request) =>
@@ -119,16 +110,42 @@ function createBasicBinding(
           presence({ op: 'renew', ...request }, async (authority) => authority.renew(request), 'renewed'),
         telefuncBroadcastRelease: (request) =>
           presence({ op: 'release', ...request }, (authority) => authority.release(request), 'removed'),
-        telefuncDurableObjectCall: () => Promise.reject(new Error("The spec's binding serves no extension call")),
+      }
+      const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
+        if (extension !== BROADCAST_LEASE_EXTENSION) throw new Error("The spec's binding serves no extension call")
+        return Reflect.apply(Reflect.get(methods, method), methods, args)
+      }
+      return {
+        telefuncLink: () => ({
+          async take(frame) {
+            switch (frame.kind) {
+              case 'publish':
+                return (
+                  overrides?.onPublish?.(id, frame.request) ?? {
+                    kind: 'published',
+                    info: { seq: 1, timestamp: Date.now() },
+                  }
+                )
+              case 'forward':
+                return overrides?.onForward?.(id, frame.request) ?? null
+              case 'deliver':
+                return overrides?.onDeliver?.(id, frame.delivery) ?? 0
+              case 'call':
+                return call(frame.extension, frame.method, frame.args)
+            }
+          },
+          [Symbol.dispose]() {},
+        }),
+        telefuncDurableObjectCall: call,
       }
     },
   }
 }
 
-function createBroadcast(binding = createBasicBinding()): CloudflareBroadcast {
+function createBroadcast(binding = createBasicBinding(), scale = 2): CloudflareBroadcast {
   return new CloudflareBroadcast({
     baseInstanceName: 'telefunc',
-    scale: 1,
+    scale,
     locationFallback: 'weur',
     getNamespace: () => binding,
   })
@@ -207,7 +224,7 @@ describe('cloudflare broadcast routing', () => {
   })
 
   it('maps the same room to the same bucket-coordinator offset for a bucket', () => {
-    const shardCount = getBucketCoordinatorScale(2, 'weur')
+    const shardCount = relayCount(2, 'weur')
 
     expect(getDeterministicKeyBucketIndex('room/alpha', shardCount)).toBe(
       getDeterministicKeyBucketIndex('room/alpha', shardCount),
@@ -216,20 +233,20 @@ describe('cloudflare broadcast routing', () => {
 
   it('assigns room keys only within the bucket-coordinator subset', () => {
     for (const bucket of ['weur', 'apac', 'oc'] as const) {
-      expect(getDeterministicKeyBucketIndex('room/alpha', getBucketCoordinatorScale(2, bucket))).toBe(0)
+      expect(getDeterministicKeyBucketIndex('room/alpha', relayCount(2, bucket))).toBe(0)
     }
   })
 
   it('partitions bucket coordinators at ceil(sessionScale / 2) per bucket', () => {
-    expect(getBucketCoordinatorScale(1, 'wnam')).toBe(1)
-    expect(getBucketCoordinatorScale(2, 'wnam')).toBe(1)
-    expect(getBucketCoordinatorScale(3, 'wnam')).toBe(2)
-    expect(getBucketCoordinatorScale(4, 'wnam')).toBe(2)
-    expect(getBucketCoordinatorScale(4, 'enam')).toBe(2)
+    expect(relayCount(1, 'wnam')).toBe(0)
+    expect(relayCount(2, 'wnam')).toBe(1)
+    expect(relayCount(3, 'wnam')).toBe(2)
+    expect(relayCount(4, 'wnam')).toBe(2)
+    expect(relayCount(4, 'enam')).toBe(2)
   })
 
   it('uses only canonical bucket scale entries', () => {
-    expect(getBucketCoordinatorScale({ weur: 2, apac: 1 }, 'apac')).toBe(1)
+    expect(relayCount({ weur: 2, apac: 1 }, 'apac')).toBe(0)
   })
 
   it('resolves session targets from request location and scale', () => {
@@ -282,6 +299,41 @@ describe('cloudflare broadcast routing', () => {
     expect(() => assertLocationFallbackIsScaled(undefined, 'weur')).not.toThrow()
   })
 
+  it('acknowledges relay intake while the slow member waits and the other member keeps receiving', async () => {
+    const slow = Promise.withResolvers<number>()
+    const fast: number[] = []
+    const tasks = new Set<Promise<void>>()
+    const broadcast = createBroadcast(
+      createBasicBinding({
+        onDeliver({ name }, { info }) {
+          if (name === 'slow' && info.seq === 1) return slow.promise
+          if (name === 'fast') fast.push(info.seq)
+          return Promise.resolve(0)
+        },
+      }),
+    )
+    const links = broadcast.links((task) => tasks.add(task))
+    onTestFinished(() => {
+      slow.resolve(0)
+      links.close()
+    })
+    const send = (seq: number) =>
+      broadcast.forwardToBucket(links, {
+        routes: [{ key: 'room:test', kind: 'binary' }],
+        payload: new Uint8Array(1024 * 1024),
+        info: { seq, timestamp: 0 },
+        members: ['slow', 'fast'],
+      })
+    await expect(send(1)).resolves.toBeNull()
+    await expect(send(2)).resolves.toBeNull()
+    await flushMicrotasks()
+    expect(fast).toEqual([1, 2])
+    slow.resolve(0)
+    await flushMicrotasks()
+    links.close()
+    await Promise.all(tasks)
+  })
+
   it('forwarded publish delivers to DO names listed in the request', async () => {
     const deliveredTo: string[] = []
     const broadcast = createBroadcast(
@@ -293,7 +345,7 @@ describe('cloudflare broadcast routing', () => {
       }),
     )
 
-    await broadcast.forwardToBucket(new OrderedStubs(), {
+    await broadcast.forwardToBucket(broadcast.links(), {
       routes: [{ key: 'room:test', kind: 'text' }],
       payload: '{"text":"hello"}',
       info: { seq: 1, timestamp: Date.now() },
@@ -305,9 +357,69 @@ describe('cloudflare broadcast routing', () => {
 })
 
 describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", () => {
+  it('returns a lossy sequence receipt while its delivery is pending and reports a later failure', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => logged.mockRestore())
+    const authority = createAuthorityState()
+    const slow = Promise.withResolvers<number>()
+    let delivered: number | undefined
+    const tasks: Promise<void>[] = []
+    const broadcast = createBroadcast(
+      createBasicBinding({
+        onDeliver(_id, { info }) {
+          delivered = info.seq
+          return slow.promise
+        },
+      }),
+      1,
+    )
+    const links = broadcast.links((task) => tasks.push(task))
+    onTestFinished(() => {
+      slow.resolve(0)
+      links.close()
+    })
+    await recordPresence(authority, 'cursor', 'slow', 'weur')
+    await expect(
+      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
+    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
+    expect(delivered).toBe(1)
+    expect(logged).not.toHaveBeenCalled()
+    slow.reject(new Error('delivery failed'))
+    links.close()
+    await Promise.all(tasks)
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('delivery failed'))
+  })
+
+  it('reports a failed relay hop after returning a lossy sequence receipt', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const authority = createAuthorityState()
+    const slow = Promise.withResolvers<null>()
+    const tasks: Promise<void>[] = []
+    const broadcast = createBroadcast(createBasicBinding({ onForward: () => slow.promise }))
+    const links = broadcast.links((task) => tasks.push(task))
+    onTestFinished(() => {
+      slow.resolve(null)
+      links.close()
+      logged.mockRestore()
+    })
+    await recordPresence(authority, 'cursor', 'slow', 'weur')
+    await expect(
+      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
+    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
+    expect(logged).not.toHaveBeenCalled()
+    slow.reject(new Error('relay refused the forward'))
+    links.close()
+    await Promise.all(tasks)
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: expect.stringContaining('lost to 1/1 Durable Objects'),
+        cause: expect.objectContaining({ message: 'relay refused the forward' }),
+      }),
+    )
+  })
+
   it('authority forwards once to each populated bucket coordinator', async () => {
     const authorityState = createAuthorityState()
-    const calls: BroadcastCalls = new OrderedStubs()
     const coordinators: string[] = []
     const broadcast: CloudflareBroadcast = createBroadcast(
       createBasicBinding({
@@ -320,7 +432,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     for (const bucket of ['weur', 'apac', 'eeur'] as const) {
       await recordPresence(authorityState, 'room:test', `telefunc-shard-${bucket}-0`, bucket)
     }
-    await broadcast.publishToSubscribers(authorityState, calls, {
+    await broadcast.publishToSubscribers(authorityState, broadcast.links(), {
       key: 'room:test',
       kind: 'text',
       payload: '{"text":"hello"}',
@@ -345,12 +457,12 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
         onPresence: (_id, _call, apply) => apply(authorityState),
       }),
     )
-    const member = broadcast.member('telefunc-shard-weur-0', new OrderedStubs())
+    const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
     member.locate('weur')
     const attempt = member.openSubscription({ key: 'room:test', kind: 'text' }, { deliver() {} })
     await flushMicrotasks()
     const publish = (payload: string) =>
-      broadcast.publishToSubscribers(authorityState, new OrderedStubs(), { key: 'room:test', kind: 'text', payload })
+      broadcast.publishToSubscribers(authorityState, broadcast.links(), { key: 'room:test', kind: 'text', payload })
 
     await publish('"first"')
     expect(coordinators).toEqual(['telefunc:broadcast:weur:0'])
@@ -369,11 +481,10 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(
       createBasicBinding({
-        // The key's authority and the bucket's coordinator, as `telefuncBroadcastPublish` and `telefuncBroadcastForward`
-        // answer.
+        // The authority and relay each return an answer over their link.
         onPublish: async (_id, request) =>
-          returned(await broadcast.publishToSubscribers(authorityState, new OrderedStubs(), request)),
-        onForward: async (_id, request) => returned(await broadcast.forwardToBucket(new OrderedStubs(), request)),
+          returned(await broadcast.publishToSubscribers(authorityState, broadcast.links(), request)),
+        onForward: async (_id, request) => returned(await broadcast.forwardToBucket(broadcast.links(), request)),
         onDeliver: (id) => (id.name === 'telefunc-shard-weur-1' ? Promise.reject(refused) : Promise.resolve(0)),
       }),
     )
@@ -388,7 +499,6 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
 
   it('serializes authority dispatch without blocking later publishes on remote delivery completion', async () => {
     const authorityState = createAuthorityState()
-    const calls: BroadcastCalls = new OrderedStubs()
     const coordinatorPublishes: string[] = []
     const firstRemotePublish = Promise.withResolvers<ForwardLoss | null>()
     const broadcast = createBroadcast(
@@ -403,13 +513,14 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     for (const bucket of ['weur', 'apac'] as const) {
       await recordPresence(authorityState, 'room:test', `telefunc-shard-${bucket}-0`, bucket)
     }
-    const firstPublish = broadcast.publishToSubscribers(authorityState, calls, {
+    const links = broadcast.links()
+    const firstPublish = broadcast.publishToSubscribers(authorityState, links, {
       key: 'room:test',
       kind: 'text',
       payload: '{"text":"first"}',
     })
     await flushMicrotasks(8)
-    const secondPublish = broadcast.publishToSubscribers(authorityState, calls, {
+    const secondPublish = broadcast.publishToSubscribers(authorityState, links, {
       key: 'room:test',
       kind: 'text',
       payload: '{"text":"second"}',
@@ -453,6 +564,33 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       holders: rows('telefunc_lease_holder'),
       alarm: await storage.getAlarm(),
     }).toEqual({ leases: 0, holders: 0, alarm: null })
+  })
+
+  it('schedules a future sweep for a live lease without refreshing the holder on renewal', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const start = Date.now()
+    const { storage } = sqliteStorage()
+    const scheduled = vi.spyOn(storage, 'setAlarm')
+    const authority = new CloudflareBroadcastAuthorityState({ storage })
+    const member = 'telefunc-shard-weur-0'
+    const grant = await authority.grant(member)
+    const route: BroadcastLeaseRequest = { key: 'live', kind: 'text', member, lease: 'live-lease' }
+    await authority.hold({ ...route, bucket: 'weur', order: { grant, seq: 1 } })
+    scheduled.mockClear()
+    for (const elapsed of [30_000, 60_000, 90_000]) {
+      vi.setSystemTime(start + elapsed)
+      expect(authority.renew(route)).toBe('renewed')
+    }
+    expect(scheduled).not.toHaveBeenCalled()
+    expect(storage.sql.exec('SELECT active_at FROM telefunc_lease_holder WHERE holder = ?', member).one()).toEqual({
+      active_at: start,
+    })
+
+    await storage.deleteAlarm()
+    await authority.alarm()
+    expect(scheduled.mock.calls).toEqual([[start + 3_600_000]])
+    expect(await authority.release({ ...route, order: { grant, seq: 2 } })).toBe('removed')
   })
 
   // A Cloudflare alarm can run late: it is retried with backoff when it throws.
@@ -528,9 +666,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
           return answer
         })()
       },
-      onPublish: (_id, request) => broadcast.publishToSubscribers(authority, new OrderedStubs(), request),
-      onForward: (_id, request) => broadcast.forwardToBucket(new OrderedStubs(), request),
-      // Each member Durable Object takes a delivery in its own session, as its `telefuncBroadcastDeliver` does.
+      onPublish: (_id, request) => broadcast.publishToSubscribers(authority, broadcast.links(), request),
+      onForward: (_id, request) => broadcast.forwardToBucket(broadcast.links(), request),
+      // Each member Durable Object takes deliveries in its own session.
       async onDeliver(id, request) {
         if (state.waitForDelivery) await state.waitForDelivery()
         const session = byName.get(id.name)
@@ -552,7 +690,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       [crypto.randomUUID()],
     )
     const session = (name: string): CloudflareSession => {
-      const member = broadcast.member(name, new OrderedStubs())
+      const member = broadcast.member(name, broadcast.links())
       member.locate('weur')
       const session = cloudflareSession(member, getChannelMux())
       byName.set(name, session)
@@ -571,7 +709,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       delivering,
       /** A sender's delivery of `routes` to the named member DOs, through the coordinators, as Room's fanout sends it. */
       forward: (routes: BroadcastRoute[], members: string[], owed: boolean) =>
-        broadcast.regions(new OrderedStubs()).forward(
+        broadcast.regions(broadcast.links()).forward(
           'room:test',
           { routes, payload: 'frame', info: { seq: 1, timestamp: 1 }, ...(owed ? { owed: true } : {}) },
           members.map((member) => ({ member, bucket: 'weur' })),
@@ -651,6 +789,58 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   // subscribes needs it.
   describe('on a Worker with AsyncLocalStorage', () => {
     beforeAll(() => installAsyncContext(AsyncLocalStorage))
+
+    it.each([
+      { first: 0x01, lossy: true, mark: 0xfe },
+      { first: 0xfe, lossy: false, mark: 0xfd },
+      { first: 0xfd, lossy: false, mark: 0xfd },
+    ])(
+      'admits the same marked publish buffer with first byte $first and lossy=$lossy',
+      async ({ first, lossy, mark }) => {
+        const { inObject } = worker()
+        const publishing = vi.spyOn(CloudflareBroadcast.prototype, 'publish')
+        const sending = vi.spyOn(Links.prototype, 'send')
+        const data = Uint8Array.of(first, 2)
+
+        await inObject(() => Broadcast.publishBinary('room:binary', data, { lossy }))
+
+        const payload = publishing.mock.calls[0]?.[1]
+        const frame = sending.mock.calls[0]?.[1]
+        expect(payload).toEqual(Uint8Array.of(mark, first, 2))
+        expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
+        expect(sending.mock.calls[0]?.[2]?.settled).toBe(lossy ? undefined : 'publish')
+      },
+    )
+
+    it('preserves queued binary publishes when callers mutate or detach their unmarked bytes', async () => {
+      const key = 'room:binary'
+      const { inObject, sessions, state } = worker()
+      const received: number[] = []
+      const remove = inObject(
+        () => Broadcast.subscribeBinary(key, (data) => received.push(data[0] ?? -1)),
+        sessions.second,
+      )
+      onTestFinished(() => remove())
+      await remove.opened
+
+      const delivering = Promise.withResolvers<void>()
+      state.waitForDelivery = () => delivering.promise
+      const atAuthority = vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers')
+      const blocker = inObject(() => Broadcast.publishBinary(key, new Uint8Array(PUBLISH_BYTES)))
+      const mutated = Uint8Array.of(1)
+      const detached = Uint8Array.of(2)
+      const buffer = detached.buffer
+      const first = inObject(() => Broadcast.publishBinary(key, mutated))
+      mutated[0] = 3
+      const second = inObject(() => Broadcast.publishBinary(key, detached))
+      structuredClone(buffer, { transfer: [buffer] })
+      const sentBeforeRelease = atAuthority.mock.calls.length
+      delivering.resolve()
+
+      await Promise.all([blocker, first, second])
+      expect(sentBeforeRelease).toBe(1)
+      expect(received).toEqual([0, 1, 2])
+    })
 
     // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
     it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {
@@ -733,6 +923,51 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         release()
         await expect(forward([route], [first], true)).resolves.toBeUndefined()
         expect(received).toHaveBeenCalledOnce()
+      })
+
+      it('to a Durable Object whose receiver was released on purpose counts as taken', async () => {
+        const { forward, sessions } = worker()
+        const received = vi.fn()
+        sessions.first.broadcast.subscribeLocal(route, { deliver: received })()
+        await expect(forward([route], [first], true)).resolves.toBeUndefined()
+        expect(received).not.toHaveBeenCalled()
+      })
+
+      it('forgets an unconfirmed release when its lease expires', async () => {
+        vi.useFakeTimers()
+        const { sessions } = worker()
+        const member = sessions.first.broadcast
+        member.subscribeLocal(route, { deliver() {} })()
+        const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+        await vi.advanceTimersByTimeAsync(LEASE_TTL_MS - 1)
+        expect(member.deliver(delivery)).toBe(0)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(member.deliver(delivery)).toBe(1)
+      })
+
+      it('forgets confirmed releases after a thousand local subscriptions', async () => {
+        vi.useFakeTimers()
+        const { present, sessions } = worker()
+        const member = sessions.first.broadcast
+        const routes = Array.from({ length: 1_000 }, (_, index) => ({ key: String(index), kind: 'text' as const }))
+        for (const route of routes) {
+          const receiver = { deliver() {} }
+          const attempt = member.openSubscription(route, receiver)
+          const ready = Promise.withResolvers<void>()
+          attempt.onStateChange((state) => {
+            if (state === 'ready') ready.resolve()
+          })
+          await ready.promise
+          const release = member.subscribeLocal(route, receiver)
+          release()
+          await attempt.unsubscribe()
+          expect(present(route.key)).toEqual([])
+        }
+        const delivery = { routes, payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+        vi.advanceTimersByTime(LEASE_TTL_MS - 1)
+        expect(member.deliver(delivery)).toBe(0)
+        vi.advanceTimersByTime(1)
+        expect(member.deliver(delivery)).toBe(1_000)
       })
 
       it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
@@ -979,7 +1214,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
         const { inObject, present, presences, sessions } = worker()
         // This Durable Object's calls, which are all a spy on the prototype counts only while no other row's go on.
-        const tried = vi.spyOn(sessions.first.broadcast.calls, 'call')
+        const tried = vi.spyOn(sessions.first.broadcast.links, 'call')
         const renewals = () => presences.filter((call) => call.op === 'renew').length
         const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
         await vi.advanceTimersByTimeAsync(0)
@@ -1212,7 +1447,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
       // A Durable Object subscribes again while the withdrawal of its presence is on its way: that of its release, or the
       // one after a refresh the authority answered once it had left. Its one stub to the authority carries the withdrawal
-      // ahead of the new registration (OrderedStubs), so the authority applies them in that order.
+      // ahead of the new registration (Links), so the authority applies them in that order.
       for (const withdrawing of ['its release', 'a late refresh'] as const) {
         it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
           vi.useFakeTimers()
@@ -1333,7 +1568,8 @@ describe("a Durable Object's delivery to a receiver that throws, ahead of anothe
   it('is reported, and the route after it and the deliveries after it still arrive', () => {
     const reports: unknown[] = []
     vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(error))
-    const member = createBroadcast().member('telefunc-shard-weur-0', new OrderedStubs())
+    const broadcast = createBroadcast()
+    const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
     const throwing: BroadcastRoute = { key: 'room:throwing', kind: 'text' }
     const healthyRoute: BroadcastRoute = { key: 'room:healthy', kind: 'text' }
     const thrower: unknown[] = []

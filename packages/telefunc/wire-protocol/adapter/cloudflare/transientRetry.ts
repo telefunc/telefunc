@@ -1,11 +1,29 @@
-export { TransientRetry, isRetryable }
+export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry, isOverloaded, isRetryable, CallNotSent, CallTimedOut }
 
-import { CallNotSent, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './OrderedStubs.js'
 import { hasProp } from '../../../utils/hasProp.js'
 
 /** As Cloudflare's error-handling page shows: 3 attempts, the waits between them drawn as `100 ms × random × 2^n`. */
 const TRANSIENT_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_BASE_MS = 100
+/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
+ *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
+const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
+
+/** A call that was never sent: its caller had stopped wanting it, its deadline had passed, or its target was paused for
+ *  the overload that is its `cause`. */
+class CallNotSent extends Error {
+  readonly reason: 'unwanted' | 'past its deadline' | 'paused'
+  constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
+    super(`A call to the Durable Object '${target}' was not sent: ${reason}`, cause === undefined ? {} : { cause })
+    this.reason = reason
+  }
+}
+
+class CallTimedOut extends Error {
+  constructor(target: string) {
+    super(`The Durable Object '${target}' didn't answer a call before its deadline`)
+  }
+}
 
 /** A Durable Object call that is made again where it failed as Cloudflare says to retry, from its first attempt on. */
 class TransientRetry {
@@ -44,4 +62,9 @@ class TransientRetry {
 /** A failure Cloudflare marks as transient: `.retryable`, unless `.overloaded`, which it says not to retry. */
 function isRetryable(error: unknown): boolean {
   return hasProp(error, 'retryable', 'boolean') && error.retryable && !isOverloaded(error)
+}
+
+/** A failure Cloudflare marks `.overloaded`, which it says not to retry. */
+function isOverloaded(error: unknown): boolean {
+  return hasProp(error, 'overloaded', 'boolean') && error.overloaded
 }

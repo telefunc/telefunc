@@ -27,14 +27,22 @@ function installRetained(
   owner: string | undefined,
 ): void {
   const key = encodeLaneKey(lane)
-  sql.exec('DELETE FROM rt_chunk WHERE inc = ? AND lane_key = ?', inc, key)
   const chunkCount = Math.max(1, Math.ceil(payload.byteLength / MAX_RETAINED_CHUNK_BYTES))
   for (let i = 0; i < chunkCount; i++) {
     const slice = payload.subarray(i * MAX_RETAINED_CHUNK_BYTES, (i + 1) * MAX_RETAINED_CHUNK_BYTES)
-    sql.exec('INSERT INTO rt_chunk (inc, lane_key, i, bytes) VALUES (?, ?, ?, ?)', inc, key, i, slice)
+    sql.exec(
+      'INSERT INTO rt_chunk (inc, lane_key, i, bytes) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT (inc, lane_key, i) DO UPDATE SET bytes = excluded.bytes',
+      inc,
+      key,
+      i,
+      slice,
+    )
   }
+  sql.exec('DELETE FROM rt_chunk WHERE inc = ? AND lane_key = ? AND i >= ?', inc, key, chunkCount)
   sql.exec(
-    'INSERT OR REPLACE INTO rt_manifest (inc, lane_key, track, size, seq, ts, owner) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO rt_manifest (inc, lane_key, track, size, seq, ts, owner) VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (inc, lane_key) DO UPDATE SET size = excluded.size, seq = excluded.seq, ts = excluded.ts, owner = excluded.owner',
     inc,
     key,
     lane.kind === 'binary' ? lane.track : null,
