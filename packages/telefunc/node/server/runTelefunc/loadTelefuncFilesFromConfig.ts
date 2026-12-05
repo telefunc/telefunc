@@ -7,6 +7,7 @@ import type { TelefuncFiles } from '../types.js'
 import { import_ } from '@brillout/import'
 import pc from '@brillout/picocolors'
 import { getServerConfig } from '../serverConfig.js'
+import { toFileKey } from '../../../utils/toFileKey.js'
 
 async function loadTelefuncFilesFromConfig(runContext: {
   telefuncFilePath: string
@@ -24,7 +25,7 @@ async function loadTelefuncFilesFromConfig(runContext: {
   const telefuncFilesAll: string[] = []
   await Promise.all(
     telefuncFiles.map(async (telefuncFilePathAbsolute) => {
-      const telefuncFilePath = resolveTelefuncFilePath(telefuncFilePathAbsolute, root)
+      const telefuncFilePath = toFileKey(telefuncFilePathAbsolute, root)
       telefuncFilesAll.push(telefuncFilePath)
       assert(isTelefuncFilePath(runContext.telefuncFilePath))
       assert(isTelefuncFilePath(telefuncFilePath))
@@ -36,21 +37,4 @@ async function loadTelefuncFilesFromConfig(runContext: {
     }),
   )
   return { telefuncFilesLoaded, telefuncFilesAll }
-}
-
-function resolveTelefuncFilePath(telefuncFilePathAbsolute: string, appRootDir: string): string {
-  assertPosixPath(telefuncFilePathAbsolute)
-  assertUsage(
-    telefuncFilePathAbsolute.startsWith(appRootDir),
-    `The telefunc file ${telefuncFilePathAbsolute} doesn't live inside the root directory ${appRootDir} of your project. Either move the telefunc file inside the root directory, or change ${pc.cyan(
-      'config.root',
-    )} (https://telefunc.com/root).`,
-  )
-  let path = telefuncFilePathAbsolute.slice(appRootDir.length)
-  if (path.startsWith('/')) path = path.slice(1)
-  assert(!path.startsWith('/') && !path.startsWith('.'))
-  assertPosixPath(path)
-  const telefuncFilePath = '/' + path
-  assert(isTelefuncFilePath(telefuncFilePathAbsolute))
-  return telefuncFilePath
 }
