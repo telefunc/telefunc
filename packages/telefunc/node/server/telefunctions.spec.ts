@@ -20,7 +20,7 @@ const call = (body: unknown, telefunctions?: Record<string, (...args: any[]) => 
 describe('serve({ telefunctions })', () => {
   const telefunctions = {
     getTime: async () => 12345,
-    sum: shield([shield.type.number, shield.type.number], async (a: number, b: number) => a + b),
+    repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
   }
 
   it('calls a telefunction without arguments', async () => {
@@ -37,10 +37,10 @@ describe('serve({ telefunctions })', () => {
   })
 
   it('validates arguments with shield()', async () => {
-    const res = await call({ file: '', name: 'sum', args: [2, 3] }, telefunctions)
+    const res = await call({ file: '', name: 'repeat', args: ['ab', 2] }, telefunctions)
     expect(res.statusCode).toBe(200)
-    expect(await res.getBody()).toContain('5')
-    expect((await call({ file: '', name: 'sum', args: ['2', BigInt(3)] }, telefunctions)).statusCode).toBe(422)
+    expect(await res.getBody()).toContain('abab')
+    expect((await call({ file: '', name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
   })
 
   it('answers 400 to what it was not passed', async () => {
