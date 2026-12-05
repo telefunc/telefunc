@@ -8,9 +8,9 @@ import { isObject } from '../../utils/isObject.js'
 import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isTelefuncUrl } from './isTelefuncUrl.js'
 import { assertTelefunctions, type Telefunctions } from './runTelefunc/valueCatalog.js'
-import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
+import { readRequestUrl } from '../../utils/getUrlPathname.js'
+import { REQUEST_KIND_HEADER, isTelefuncHttpRequest } from '../../wire-protocol/wire/requestKind.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
@@ -125,11 +125,9 @@ async function serveNode(
   res: ServerResponse,
   { context, telefunctions }: { context?: Telefunc.Context; telefunctions?: Telefunctions } = {},
 ): Promise<boolean> {
-  const url = req.originalUrl || req.url
-  const pathname = url && getRequestPathname(url)
-  if (!url || !pathname || !(await isTelefuncUrl(pathname))) return false
-  // Another request listener may answer while the check awaits.
   if (res.headersSent) return false
+  const url = req.originalUrl || req.url
+  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER])) return false
 
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers, telefunctions }
   const httpRequest = context ? { ...input, context } : input

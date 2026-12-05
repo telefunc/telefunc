@@ -79,7 +79,7 @@ test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
     for (const server of [normal, refuses]) {
       telefunc.installWebSocket(server)
       if (!hasProp(server, 'shouldUpgradeCallback', 'function')) throw new Error('Upgrade callback missing')
-      request.url = '/_telefunc'
+      request.url = '/_telefunc?_telefunc=ws'
       expect(server.shouldUpgradeCallback(request)).toBe(server === normal)
       request.url = '/other'
       expect(server.shouldUpgradeCallback(request)).toBe(false)

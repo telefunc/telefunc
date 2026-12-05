@@ -1,9 +1,13 @@
 import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
+import { upgradeStatus } from '../utils'
 
-process.env.TELEFUNC_URL = '/api/tf'
 run('pnpm run preview')
 
-test('telefunction call', async () => {
+test("the server's first request, a WebSocket handshake, is refused as the build's `config.channel` says", async () => {
+  expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
+})
+
+test('telefunction call, at a URL of the app', async () => {
   const response = await fetch(getServerUrl() + '/api/tf', {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },

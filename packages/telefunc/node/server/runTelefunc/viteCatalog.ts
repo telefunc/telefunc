@@ -45,7 +45,7 @@ function globCatalog(telefuncFilesGlob: GlobFiles, source: string): Catalog {
   }
 }
 
-/** The settings the build wrote (such as `config.telefuncUrl`) arrive with the server entry; in a dev server outside
+/** The settings the build wrote (such as `config.channel`) arrive with the server entry; in a dev server outside
  *  Vite's process, with Vite's virtual entry. */
 async function configReady(): Promise<void> {
   await getServerProductionEntry()?.ready

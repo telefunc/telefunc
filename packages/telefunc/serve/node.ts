@@ -4,13 +4,14 @@ import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
-import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
+import { getServerConfig } from '../node/server/serverConfig.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/getUrlPathname.js'
+import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -74,7 +75,7 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
-      if (!(await isTelefuncRequest(input.request))) return undefined
+      if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
       const httpResponse = await serveTelefunc(
         context ? { request, context, telefunctions } : { request, telefunctions },
@@ -105,13 +106,12 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     }),
   ))
   const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    // Counted before the check yields: an app's `once('upgrade')` listener may claim the socket and leave meanwhile.
-    const isOnlyListener = httpServer.listenerCount('upgrade') === 1
     const url = readRequestUrl(req.url ?? '')
-    if (!url || !(await isTelefuncUrl(url.pathname))) {
-      if (isOnlyListener) rejectUnclaimedUpgrade(httpServer, socket)
+    if (!url || !isTelefuncWebSocketUrl(url.href)) {
+      rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
+    await configReady()
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
       socket.once('finish', socket.destroy)
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -127,11 +127,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
   // vike-node's dev server is a stub with `on()` alone.
   if (typeof httpServer.prependListener === 'function') httpServer.prependListener('upgrade', onUpgrade)
   else httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(
-    httpServer,
-    onUpgrade,
-    (req) => getRequestPathname(req.url ?? '') === getTelefuncUrl(),
-  )
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
   globalObject.registeredServers.add(httpServer)
 }
 

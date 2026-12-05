@@ -7,6 +7,7 @@ import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
+import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
@@ -89,23 +90,37 @@ describe('serve({ telefunctions })', () => {
     expect(await res.getBody()).toContain('"constructor"')
   })
 
-  it('serves to each instance its own telefunctions, and never the registered ones', async () => {
+  it('serves to each instance its own telefunctions, at the URL it is mounted on, and never the registered ones', async () => {
     registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
     const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
     const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
-    const request = (file: string) =>
-      new Request('http://localhost/_telefunc', {
+    const request = (url: string, file: string) =>
+      new Request(url, {
         method: 'POST',
         headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
         body: JSON.stringify({ file, name: 'hello', args: [] }),
       })
-    expect(await (await a.serve({ request: request('') }))!.text()).toContain('"a"')
-    expect(await (await b.serve({ request: request('') }))!.text()).toContain('"b"')
-    expect(await (await a.serve({ request: request('/hello.telefunc.ts') }))!.text()).toContain('"registered"')
+    expect(await (await a.serve({ request: request('http://localhost/api/public', '') }))!.text()).toContain('"a"')
+    expect(await (await b.serve({ request: request('http://localhost/api/admin', '') }))!.text()).toContain('"b"')
+    const registered = request('http://localhost/api/public', '/hello.telefunc.ts')
+    expect(await (await a.serve({ request: registered }))!.text()).toContain('"registered"')
     registerTelefunction('not a function' as any, 'hello', '/value.telefunc.ts')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect((await a.serve({ request: request('/value.telefunc.ts') }))!.status).toBe(400)
+    expect((await a.serve({ request: request('http://localhost/api/public', '/value.telefunc.ts') }))!.status).toBe(400)
     consoleError.mockRestore()
+  })
+
+  it("leaves a request without Telefunc's header or URL parameter to the app, and refuses one with only the parameter", async () => {
+    const telefunc = new Telefunc({ telefunctions })
+    const body = JSON.stringify({ file: '', name: 'getTime', args: [] })
+    const post = (url: string) => telefunc.serve({ request: new Request(url, { method: 'POST', body }) })
+    expect(await post('http://localhost/_telefunc')).toBe(undefined)
+    expect(await post('http://localhost/_telefunc?_telefunc=ws')).toBe(undefined)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const refused = await post('http://localhost/api?_telefunc=txt')
+    consoleError.mockRestore()
+    expect(refused!.status).toBe(400)
+    expect(refused!.headers.get('content-type')).toBe(refusalContentType(REQUEST_KIND_REFUSAL))
   })
 })
 

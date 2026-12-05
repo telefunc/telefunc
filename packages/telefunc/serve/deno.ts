@@ -5,6 +5,7 @@ import { serve } from '../node/server/telefunc.js'
 import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
@@ -40,7 +41,8 @@ function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
 
   return {
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
-      if (!(await isTelefuncRequest(request))) return undefined
+      if (!isTelefuncRequest(request)) return undefined
+      await configReady()
       const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
         if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
