@@ -4,6 +4,7 @@ import { assert, assertUsage, errorPrefix as projectErrorPrefix } from '../../..
 import { isCallable } from '../../../utils/isCallable.js'
 import type { Telefunction } from '../types.js'
 import type { Catalog } from './catalog.js'
+import type { Telefunctions } from './valueCatalog.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
 import { assertTelefunction } from './assertTelefunction.js'
 import pc from '@brillout/picocolors'
@@ -12,6 +13,7 @@ async function findTelefunction(runContext: {
   telefuncFilePath: string
   telefunctionName: string
   catalog: Catalog | null
+  telefunctions: Telefunctions | undefined
   logMalformedRequests: boolean
   appRootDir: null | string
   serverConfig: {
@@ -24,7 +26,8 @@ async function findTelefunction(runContext: {
   const telefunction =
     fileExports && Object.hasOwn(fileExports, telefunctionName) ? fileExports[telefunctionName] : null
   if (!isCallable<Telefunction>(telefunction)) {
-    if (catalog) {
+    // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
+    if (catalog && !runContext.telefunctions) {
       assertUsage(
         catalog.keys().length > 0,
         `No ${pc.code('.telefunc.{js|ts|...}')} file found. Did you create one? (Retrieval method: ${catalog.source}.)`,
