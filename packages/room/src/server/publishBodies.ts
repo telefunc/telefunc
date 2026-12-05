@@ -24,9 +24,9 @@ function unorderedEventBody(
 }
 
 /** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays
- *  whole. */
-function orderedBody(serialized: string, info: OrderingInfo): PublishBody {
-  return PublishBody.from(serialized, info, null, false)
+ *  whole. A retained one read for `to` alone ends no other page. */
+function orderedBody(serialized: string, info: OrderingInfo, to?: ServerBroadcastEnd): PublishBody {
+  return PublishBody.from(serialized, info, null, false, to)
 }
 
 /** A track's frame as its lane carried it, in its track's stream. One published with `lossy: true` gives way to a newer

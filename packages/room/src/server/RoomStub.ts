@@ -333,17 +333,16 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     }
   }
 
-  relayBinary(body: PublishBody, from: string, track: string, info: OrderingInfo): void {
+  relayBinary(carried: () => PublishBody, from: string, track: string, info: OrderingInfo): void {
     if (info.rewound) this.replay.rewound(from, track, info.seq)
     if (!this.wantsBinary(from, track)) return
     const replay = this.replay
-    if (
-      replay.holding &&
-      replay.held(from, track, heldWeight(body.frame), () => this.relayBinary(body, from, track, info))
-    ) {
-      return
+    if (replay.holding) {
+      const body = carried()
+      const relay = () => this.relayBinary(() => body, from, track, info)
+      if (replay.held(from, track, heldWeight(body.frame), relay)) return
     }
-    if (replay.admitBinary(from, track, info)) this.end.deliver(body)
+    if (replay.admitBinary(from, track, info)) this.end.deliver(carried())
   }
 
   hold(change: BinaryWantChange | null): ReplayHold {
@@ -368,7 +367,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   emitRetainedText(event: RoomDataEnvelope, info: OrderingInfo, serialized: string, hold: ReplayHold): void {
     if (this.replay.admitRetained(hold, event.from, null, info)) {
-      this.end.deliver(orderedBody(serialized, info))
+      this.end.deliver(orderedBody(serialized, info, this.end))
     }
   }
 

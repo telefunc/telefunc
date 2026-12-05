@@ -536,8 +536,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     assert(unframed)
     for (const handle of this.receivers) handle.local.relayBinary(unframed, info)
     if (this.stubs.size === 0) return
-    const body = trackFrameBody(unframed, framed, info)
-    for (const stub of this.stubs) stub.relayBinary(body, unframed.from, unframed.track, info)
+    // Made for the first page that wants the frame: admitting it may end pages, which a frame no page wants must not.
+    let body: PublishBody | undefined
+    const carried = () => (body ??= trackFrameBody(unframed, framed, info))
+    for (const stub of this.stubs) stub.relayBinary(carried, unframed.from, unframed.track, info)
   }
 
   /** A DM for a member a handle here owns, routed to that handle. */

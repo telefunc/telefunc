@@ -332,8 +332,12 @@ class ServerBroadcastEnd extends ServerChannel {
   override letGoKept(): void {
     if (this._phase === 'ended') return super.letGoKept()
     if (!this.onOwnObject()) return
-    // A publish waiting in its stream's mailbox is newer than all that stream's publishes held.
-    for (const [stream, lossy] of this.lossyStreams) if (lossy.held !== null) this.dropSupersededOf(stream)
+    // The newest publish waiting in its stream's mailbox is newer than all else it holds of that stream.
+    for (const [stream, lossy] of this.lossyStreams) {
+      if (lossy.held === null) continue
+      lossy.dropStale()
+      this.dropSupersededOf(stream)
+    }
     this.dropStaleBeforeAttach()
     if (this.peer) this.peer.dropStale()
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY)

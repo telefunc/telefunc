@@ -13,6 +13,7 @@ import { Ingress } from '../../../telefunc/dist/wire-protocol/flowControl/PathEs
 import { ServerChannel } from '../../../telefunc/dist/wire-protocol/channel/server/ServerChannel.js'
 import { decode, encode } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
 import { TAG } from '../../../telefunc/dist/wire-protocol/wire/tags.js'
+import type { Want } from '../../../telefunc/dist/wire-protocol/wire/payloads.js'
 import { Room } from '../index.js'
 
 config.channel = { maxMemory: '2m', maxChannelMemory: '2m' }
@@ -229,46 +230,22 @@ it.each(['first attach', 'late keyframe'])('checks %s through the socket mux', a
   onTestFinished(() => Room.close(room.id))
   const camera = await room.join({ meta: { name: 'camera' } })
   const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
-  const mux = getChannelMux()
-  const wires: object[] = []
-  onTestFinished(() => {
-    for (const wire of wires) mux.onWireClosed(wire, 'pageLeft')
-  })
-  const viewer = (i: number) => {
-    const sessionId = `${id}-${i}`
-    return { sessionId, end: endOfReturned(room, sessionId) }
-  }
-  const attach = async ({ sessionId, end }: ReturnType<typeof viewer>) => {
-    const wire = {}
-    wires.push(wire)
-    mux.onWireOpen(wire, {
-      type: 'ws',
-      wholeMessages: true,
-      bufferedAmount: () => 0,
-      sendNow() {},
-      close() {},
-      getConnId: () => null,
-    })
-    const open = [{ id: end.id, ix: 0, lastSeq: 0, initial: true as const, want }]
-    await mux.onWireMessage(wire, encode.reconcile({ sessionId, attempt: 1, open }))
-  }
   const first = scenario === 'first attach'
-  const viewers = Array.from({ length: first ? 31 : 2 }, (_, i) => viewer(i))
-  for (const v of viewers) await attach(v)
-  const late = viewer(viewers.length)
+  const viewers = Array.from({ length: first ? 31 : 2 }, (_, i) => socketPage(room, `${id}-${i}`, want))
+  for (const viewer of viewers) await viewer.attach()
+  const late = socketPage(room, `${id}-late`, want)
   if (first) {
     const call = new Request('http://localhost/_telefunc?session=' + late.sessionId)
-    await mux.applyCallWants(call, [{ channel: late.end.id, ...want }])
+    await getChannelMux().applyCallWants(call, [{ channel: late.end.id, ...want }])
   }
   await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
   for (const seq of [1, 2]) {
     const frame = new Uint8Array((first ? 887 : 1200) * 1024).fill(seq)
     await camera.publishBinary(frame, { track: 'camera', lossy: true, retain: !first && seq === 1 })
   }
-  await new Promise((resolve) => setTimeout(resolve, 5))
-  expect(viewers.every((v) => !v.end.isClosed)).toBe(true)
+  expect(viewers.map(({ end }) => waitingSeqs(end))).toEqual(viewers.map(() => [2]))
 
-  await attach(late)
+  await late.attach()
   await vi.waitFor(() => expect(late.end.isClosed || replayedSeqs(late.end).length > 0).toBe(true))
   expect({
     incumbentsClosed: viewers.filter((v) => v.end.isClosed).length,
@@ -281,11 +258,138 @@ it.each(['first attach', 'late keyframe'])('checks %s through the socket mux', a
   )
 })
 
+// A late page's retained message goes to that page alone: where it can't fit, that page ends, and no camera viewer does.
+it.each([64, 1200])("a late page's %i KiB retained message closes no camera viewer", async (kib) => {
+  const room = await Room.create('retained-text-' + kib)
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
+  const viewers = [0, 1].map((i) => socketPage(room, `retained-text-${kib}-${i}`, want))
+  for (const viewer of viewers) await viewer.attach()
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
+  for (const seq of [1, 2]) {
+    await camera.publishBinary(new Uint8Array(1200 * 1024).fill(seq), { track: 'camera', lossy: true })
+  }
+  const text = 'X'.repeat(kib * 1024)
+  await camera.publish(text, { retain: true })
+
+  const late = socketPage(room, `retained-text-${kib}-late`, { version: 1, text: true, binary: false })
+  await late.attach()
+  await vi.waitFor(() => expect(late.end.isClosed || replayedTexts(late.end).length > 0).toBe(true))
+  expect({
+    viewers: viewers.map(({ end }) => [end._phase, waitingSeqs(end)]),
+    lateOverflow: late.end.isClosed && late.end._endError() instanceof ChannelOverflowError,
+    lateReceived: replayedTexts(late.end).some((received) => received.includes(text)),
+  }).toEqual({
+    viewers: [
+      ['open', [2]],
+      ['open', [2]],
+    ],
+    lateOverflow: kib === 1200,
+    lateReceived: kib === 64,
+  })
+})
+
+// A burst its socket hasn't taken waits whole in the mailbox; near the budget, only its newest frame stays.
+it.each(['screen frame', 'late keyframe'])(
+  'a camera burst waiting for the socket leaves room for a %s',
+  async (next) => {
+    const id = next.replace(' ', '-')
+    const room = await Room.create('camera-burst-' + id)
+    onTestFinished(() => Room.close(room.id))
+    const camera = await room.join({ meta: { name: 'camera' } })
+    const tracks = [[camera.id, 'camera'], ...(next === 'screen frame' ? [[camera.id, 'screen']] : [])]
+    const want = { version: 1, text: false, binary: true, parts: { members: [], tracks } }
+    const viewer = socketPage(room, `burst-${id}-0`, want)
+    await viewer.attach()
+    await vi.waitFor(() => expect(camera.demand).toHaveLength(tracks.length))
+    for (const [i, kib] of [800, 750, 750, 400].entries()) {
+      const frame = new Uint8Array(kib * 1024).fill(i + 1)
+      await camera.publishBinary(frame, { track: 'camera', lossy: true, retain: i === 0 })
+    }
+    // A healthy burst below the budget keeps every frame.
+    expect(waitingSeqs(viewer.end)).toEqual([3, 4])
+
+    if (next === 'screen frame') {
+      await camera.publishBinary(new Uint8Array(800 * 1024).fill(9), { track: 'screen', lossy: true })
+      expect([viewer.end._phase, waitingSeqs(viewer.end)]).toEqual(['open', [4, 1]])
+      return
+    }
+    const late = socketPage(room, `burst-${id}-late`, want)
+    await late.attach()
+    await vi.waitFor(() => expect(late.end.isClosed || replayedSeqs(late.end).length > 0).toBe(true))
+    expect([viewer.end._phase, late.end._phase, replayedSeqs(late.end)]).toEqual(['open', 'open', [1]])
+  },
+)
+
+// A frame of a track no page wants reaches the server's listener and takes no room from the pages.
+it("a frame only the server's listener wants closes no camera viewer", async () => {
+  const room = await Room.create('server-listener')
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
+  const viewer = socketPage(room, 'server-listener-0', want)
+  await viewer.attach()
+  const listener = vi.fn()
+  onTestFinished(room.subscribeBinary(listener, { track: 'screen' }))
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(2))
+  for (const seq of [1, 2]) {
+    await camera.publishBinary(new Uint8Array(1200 * 1024).fill(seq), { track: 'camera', lossy: true })
+  }
+
+  await camera.publishBinary(new Uint8Array(1200 * 1024), { track: 'screen', lossy: true })
+  await vi.waitFor(() => expect(listener).toHaveBeenCalledOnce())
+  expect([viewer.end._phase, waitingSeqs(viewer.end)]).toEqual(['open', [2]])
+})
+
+/** A page of `sessionId` that `returned` was returned to, on a socket of the real mux, wanting `want`. Its sender keeps a
+ *  newer live frame in its mailbox until the socket takes it, and no receipt comes here. */
+function socketPage(returned: unknown, sessionId: string, want: Want) {
+  const end = endOfReturned(returned, sessionId)
+  const attach = async () => {
+    const mux = getChannelMux()
+    const wire = {}
+    onTestFinished(() => {
+      mux.onWireClosed(wire, 'pageLeft')
+    })
+    mux.onWireOpen(wire, {
+      type: 'ws',
+      wholeMessages: true,
+      bufferedAmount: () => 0,
+      sendNow() {},
+      close() {},
+      getConnId: () => null,
+    })
+    const open = [{ id: end.id, ix: 0, lastSeq: 0, initial: true as const, want }]
+    await mux.onWireMessage(wire, encode.reconcile({ sessionId, attempt: 1, open }))
+  }
+  return { sessionId, end, attach }
+}
+
+/** The seqs of the binary publishes waiting in `end`'s lossy mailboxes, each mailbox's oldest first. */
+function waitingSeqs(end: ServerBroadcastEnd): number[] {
+  return [...end['lossyStreams'].values()].flatMap((lossy) =>
+    binarySeqs([...lossy['mailbox']].map(({ unit }) => unit.frame)),
+  )
+}
+
 /** The seqs of the binary publishes `end` holds to replay. */
 function replayedSeqs(end: ServerBroadcastEnd): number[] {
-  return (end._replayBuffer?.getAfter(0) ?? [])
+  return binarySeqs(end._replayBuffer?.getAfter(0) ?? [])
+}
+
+/** The seqs of the binary publishes among `frames`. */
+function binarySeqs(frames: Uint8Array[]): number[] {
+  return frames
     .map((frame) => decode(frame))
     .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
+}
+
+/** The texts of the publishes `end` holds to replay. */
+function replayedTexts(end: ServerBroadcastEnd): string[] {
+  return (end._replayBuffer?.getAfter(0) ?? [])
+    .map((frame) => decode(frame))
+    .flatMap((decoded) => (decoded.tag === TAG.PUBLISH ? [decoded.text] : []))
 }
 
 /** Its pages leave: an ended channel, kept for its page, lets go of what it holds. */
