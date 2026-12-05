@@ -46,10 +46,10 @@ function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
     },
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
-      await configReady()
-      const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
-        if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
+        await configReady()
+        const { transports } = getServerConfig().channel
+        if (!transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.

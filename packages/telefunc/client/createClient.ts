@@ -76,7 +76,8 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
 function mergeHeaders(
   defaults: Record<string, string> | undefined,
   overrides: Record<string, string> | undefined,
-): Record<string, string> {
+): Record<string, string> | undefined {
+  if (!defaults) return overrides
   const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
   const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
   return { ...Object.fromEntries(kept), ...overrides }

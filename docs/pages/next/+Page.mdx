@@ -101,13 +101,12 @@ Call it from the client:
 
 import { onNewTodo } from './TodoList.telefunc'
 
-function TodoList() {
-  const onSubmit = async (text: string) => {
-    const todos = await onNewTodo({ text })
-    // ...
-  }
+export function TodoList() {
+  return <button onClick={() => onNewTodo({ text: 'Buy milk' })}>Add todo</button>
 }
 ```
+
+Render `<TodoList />` in your page.
 
 > To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
 

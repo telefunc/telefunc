@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -9,6 +9,7 @@ import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
+import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
@@ -191,7 +192,8 @@ describe('createClient()', () => {
       const res = await serve({ request, telefunctions })
       return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
     }
-    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch })
+    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch, addEventListener() {} })
+    vi.stubGlobal('fetch', fetch)
   }
 
   it('calls the telefunctions passed to serve()', async () => {
@@ -228,6 +230,25 @@ describe('createClient()', () => {
     await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
     expect(requests[0]!.headers.get('x-custom')).toBe('override')
     expect(requests[0]!.headers.get('x-base')).toBe('base')
+  })
+
+  it("sends the page's headers as the app updates them on the wire a call's callback opens", async () => {
+    const api = { subscribe: shield([shield.type.function], async (_onMessage: Function) => 'subscribed') }
+    const requests: Request[] = []
+    stubPage(api, requests)
+    const headers = { 'x-language': 'en' }
+    clientConfig.headers = headers
+    onTestFinished(() => {
+      clientConfig.headers = {}
+    })
+    const subscribed = createClient<typeof api>().subscribe(() => {})
+    headers['x-language'] = 'fr'
+    expect(await subscribed).toBe('subscribed')
+    const isWire = (request: Request) => request.headers.get('x-telefunc-request') === 'sse'
+    await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
+    expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
+      new Set(['fr']),
+    )
   })
 
   it('gives useData() a key per server, default headers and function', () => {
