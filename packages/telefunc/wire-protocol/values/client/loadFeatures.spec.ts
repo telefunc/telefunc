@@ -607,6 +607,36 @@ test.each([
   },
 )
 
+test('a call aborted as its streamed metadata arrives rejects as aborted, telling onAbort() once', async () => {
+  const { call, withContext } = await page()
+  const { onAbort } = await import('../../../client/remoteTelefunctionCall/onAbort.js')
+  const told: unknown[] = []
+  onAbort((err) => told.push(err))
+  gates.streams.resolve()
+  const controller = new AbortController()
+  const metadata = textEncoder.encode(JSON.stringify({ ret: 1 }))
+  const body = new ReadableStream<Uint8Array>(
+    {
+      // As a fetch adapter's progress handler may: the abort runs in the turn the bytes arrive.
+      pull(source) {
+        source.enqueue(concat(encodeU32(metadata.length), metadata))
+        controller.abort()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  respond = () => new Response(body, { headers: { 'content-type': 'application/octet-stream' } })
+  let rejected: unknown
+  try {
+    await withContext(call, { signal: controller.signal })([])
+  } catch (err) {
+    rejected = err
+  }
+  expect(isAbort(rejected)).toBe(true)
+  expect(told).toEqual([rejected])
+  expect(body.locked).toBe(false)
+})
+
 /** An app's `config.fetch` that records, in `used`, each request it makes as `<name>:call` or `<name>:wire`. */
 function recordingFetch(name: string, used: string[]): typeof fetch {
   return async (_url, init) => {

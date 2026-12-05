@@ -5,7 +5,6 @@ import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
 import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
-import { assert } from '../../../../utils/assert.js'
 
 const EMPTY = new Uint8Array(0)
 /** What a read returns once the reader was let go. */
@@ -51,10 +50,12 @@ class InlineStreamReader {
     this.reader.releaseLock()
   }
 
-  /** The response's metadata, which comes first, before anything may cancel the reader. */
+  /** The response's metadata, which comes first: only the call's abort cancels the reader before it. */
   async readMetadata(): Promise<Uint8Array<ArrayBuffer>> {
     const metadata = await this.readSized()
-    assert(metadata !== CANCELLED)
+    if (metadata === CANCELLED) {
+      throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
+    }
     return metadata
   }
 
