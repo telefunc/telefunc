@@ -948,11 +948,12 @@ describe('an extension whose metadata holds a File', () => {
   test('once a reviver throws, every value revived for the call is closed, nested ones included', async () => {
     const { revived, closed, extension } = recordingPhotoExtension()
     const nested = new Photo(new Photo(new Photo(file, 'photo'), 'album'), 'gallery')
-    await expect(roundTrip({ fails: new Photo(file, 'throw'), nested }, extension)).rejects.toThrow(
+    await expect(roundTrip({ nested, fails: new Photo(file, 'throw') }, extension)).rejects.toThrow(
       'photo reviver failed',
     )
     await new Promise((resolve) => setTimeout(resolve, 10))
 
+    expect(revived).toEqual(['photo', 'album', 'gallery'])
     expect(closed).toEqual(revived)
   })
 
