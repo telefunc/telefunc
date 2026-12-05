@@ -17,10 +17,10 @@ import {
   LOSSY_WITH_ACK_TEXT,
   neverOpened,
   serializeBoundedAbortReason,
-  stringifyValue,
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
+import { stringifyValue } from '../../wire/stringifyValue.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { resolveClientConfig } from '../../../client/clientConfig.js'
@@ -71,6 +71,8 @@ const ACK_REFUSED_TEXT = 'Send refused: the server holds the most for this chann
 /** Options for the shared connection that carries the channel. */
 type ConnectionOptions = {
   transports: ChannelTransports
+  /** A new connection's fetch: the call's, as its invocation resolved it, else the page's `config.fetch`. */
+  fetch?: typeof globalThis.fetch
   connectionKey?: string
   headers?: Record<string, string>
   telefuncUrl: string
@@ -144,10 +146,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    const config = resolveClientConfig()
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
       transports: connection.transports,
-      fetchImpl: (config.fetch ?? globalThis.fetch).bind(globalThis),
+      fetchImpl: (connection.fetch ?? resolveClientConfig().fetch).bind(globalThis),
       connectionKey: connection.connectionKey,
       headers: connection.headers,
       idleTimeout: connection.idleTimeout,

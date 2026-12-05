@@ -1,28 +1,35 @@
-import { describe, expect, test } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
 
 import { stringify } from '@brillout/json-serializer/stringify'
-import { parse } from '@brillout/json-serializer/parse'
 import { createStreamingReplacer } from './server/response/registry.js'
-import { createStreamingReviver } from './client/response/registry.js'
+import { ResponseValues } from './client/response/registry.js'
+import * as streams from './client/streams.js'
+import * as channels from './client/channels.js'
+import * as broadcasts from './client/broadcasts.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { wrapProxy } from '../../utils/wrapProxy.js'
+import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
 import { createRequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
+import { onAbort } from '../../client/remoteTelefunctionCall/onAbort.js'
 import { STREAM_TRANSPORT } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
-import type { AbortError } from '../../shared/Abort.js'
+import { Abort, type AbortError } from '../../shared/Abort.js'
 import type {
   ClientReviverContext,
   ReplacerType,
   ReviverType,
   ServerReplacerContext,
   ServerReviverContext,
+  StreamingMetadata,
   StreamingProducer,
   TypeContract,
 } from './types.js'
+
+const allFeatures = { streams, channels, broadcasts }
 
 // ───────────────────────────────────────────────────────────────────────────
 // Reference-identity-preserving serialization — bug classes targeted: duplicate
@@ -88,16 +95,18 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
       throw new Error('registry-level harness does not stream')
     },
   }
-  const reviver = createStreamingReviver(
-    context,
-    (revived) => {
-      lifecycles.push(revived)
-      // Mirror reviveResponse: the value handed out (and cached) is the GC wrapper.
-      return wrapProxy(revived.value as object)
-    },
-    extensionTypes,
-  )
-  const parseBody = (body: string) => parse(body, { reviver })
+  const parseBody = (body: string) =>
+    new ResponseValues(body, extensionTypes, false).revive(
+      context,
+      (revived) => {
+        lifecycles.push(revived)
+        // Mirror reviveResponse: the value handed out (and cached) is the GC wrapper.
+        assert(isObjectOrFunction(revived.value))
+        return wrapProxy(revived.value)
+      },
+      allFeatures,
+      () => {},
+    )
   return { parseBody, mintedChannels, mintedBroadcasts, lifecycles }
 }
 
@@ -419,6 +428,8 @@ async function roundTrip(
   opts: {
     serverExtensions?: ReplacerType<TypeContract, ServerReplacerContext>[]
     clientExtensions?: ReviverType<TypeContract, ClientReviverContext>[]
+    abortController?: AbortController
+    onResponse?: (response: Response) => void
   } = {},
 ) {
   const extensionName = `ref-identity-spec-${nextExtensionId++}`
@@ -446,7 +457,8 @@ async function roundTrip(
         : new Response(result.body as ReadableStream<Uint8Array<ArrayBuffer>>, {
             headers: { 'content-type': 'application/octet-stream' },
           })
-    const abortController = new AbortController()
+    opts.onResponse?.(response)
+    const abortController = opts.abortController ?? new AbortController()
     const parsed = (await parseResponse(
       response,
       {
@@ -458,7 +470,7 @@ async function roundTrip(
       },
       { transports: ['sse'], telefuncUrl: 'http://localhost/_telefunc' },
     )) as { ret: unknown }
-    return { ret: parsed.ret, abortController }
+    return { ret: parsed.ret, abortController, response }
   } finally {
     const index = config.extensions.findIndex((extension) => extension.name === extensionName)
     if (index >= 0) config.extensions.splice(index, 1)
@@ -547,6 +559,42 @@ describe('reference identity — full pipeline', () => {
     expect(retTyped.file.name).toBe('notes.txt')
     expect(await retTyped.file.text()).toBe('file-contents')
   })
+
+  test.each(['after', 'before'] as const)(
+    "a File returned %s an extension value whose metadata holds it reaches the extension's reviver as the app's File",
+    async (order) => {
+      class Photo {
+        constructor(readonly file: File) {}
+      }
+      type PhotoContract = TypeContract<Photo, Photo, { file: File }>
+      const serverType: ReplacerType<PhotoContract, ServerReplacerContext> = {
+        prefix: '!TestPhoto:',
+        detect: (value): value is Photo => value instanceof Photo,
+        replace: (photo) => ({ metadata: { file: photo.file }, close() {}, abort() {} }),
+      }
+      const clientType: ReviverType<PhotoContract, ClientReviverContext> = {
+        prefix: '!TestPhoto:',
+        revive: ({ file }) => ({ value: new Photo(file), close() {}, abort() {} }),
+      }
+      const file = new File(['avatar'], 'cat.txt')
+      const photo = new Photo(file)
+      const { ret, response } = await roundTrip(
+        // The serializer tags the File where it first meets it: inside the extension's metadata, or in the app's value.
+        order === 'after' ? { photo, file } : { file, photo },
+        {
+          serverExtensions: [serverType as ReplacerType<TypeContract, ServerReplacerContext>],
+          clientExtensions: [clientType as ReviverType<TypeContract, ClientReviverContext>],
+        },
+      )
+      const retTyped = ret as { photo: Photo; file: File }
+
+      expect(retTyped.file).toBeInstanceOf(File)
+      expect(retTyped.photo.file).toBe(retTyped.file)
+      expect(await retTyped.photo.file.text()).toBe('avatar')
+      // The File ended before the values were handed out: nothing is left to read.
+      expect(response.body?.locked).toBe(false)
+    },
+  )
 
   test('abort reaches a duplicated value exactly once', async () => {
     const { serverType, clientType, counters } = makeRoomExtension()
@@ -691,5 +739,250 @@ describe('extension wire types registered while a telefunc module loads', () => 
     } finally {
       unregisterExtension()
     }
+  })
+})
+
+describe('an extension whose metadata holds a File', () => {
+  class Photo {
+    constructor(
+      readonly file: unknown,
+      readonly id = 'photo',
+    ) {}
+  }
+  type PhotoMetadata = { file: unknown; id: string; stream?: StreamingMetadata }
+  type PhotoContract = TypeContract<Photo, unknown, PhotoMetadata>
+
+  function photoExtension(
+    revive: ReviverType<PhotoContract, ClientReviverContext>['revive'],
+    replace: ReplacerType<PhotoContract, ServerReplacerContext>['replace'] = (photo) => ({
+      metadata: { file: photo.file, id: photo.id },
+      close() {},
+      abort() {},
+    }),
+  ) {
+    const detect = (value: unknown): value is Photo => value instanceof Photo
+    return {
+      serverExtensions: [
+        { prefix: '!TestPhoto:', detect, replace } as ReplacerType<TypeContract, ServerReplacerContext>,
+      ],
+      clientExtensions: [{ prefix: '!TestPhoto:', revive } as ReviverType<TypeContract, ClientReviverContext>],
+    }
+  }
+
+  /** Revives a Photo, recording which ones were revived and closed; the one with id `throw` fails. */
+  function recordingPhotoExtension() {
+    const revived: string[] = []
+    const closed: string[] = []
+    const extension = photoExtension(({ file, id }) => {
+      if (id === 'throw') throw new Error('photo reviver failed')
+      revived.push(id)
+      return { value: new Photo(file, id), close: () => void closed.push(id), abort() {} }
+    })
+    return { revived, closed, extension }
+  }
+
+  const file = new File(['avatar'], 'cat.txt')
+
+  test('its own stream, still sending once the File is downloaded, delivers its bytes', async () => {
+    const extension = photoExtension(
+      (metadata, context) => {
+        assert(metadata.stream)
+        const source = context.receiveStream(metadata.stream)
+        return { value: source, close: source.cancel, abort: source.abort }
+      },
+      (photo, context) => {
+        let sent = false
+        const wire = context.sendStream(() => ({
+          async next() {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            if (sent) return { done: true, value: undefined }
+            sent = true
+            return { done: false, value: Uint8Array.of(42) }
+          },
+          cancel() {},
+        }))
+        return { ...wire, metadata: { file: photo.file, id: photo.id, stream: wire.metadata } }
+      },
+    )
+    const { ret } = await roundTrip({ photo: new Photo(file) }, extension)
+
+    expect([...(await (ret as { photo: { bytes(): Promise<Uint8Array> } }).photo.bytes())]).toEqual([42])
+  })
+
+  test('a Promise its reviver returns reaches the app as that Promise, settled or not', async () => {
+    const extension = photoExtension(({ id }) => {
+      const rejected = Promise.reject(new Error('decode failed'))
+      rejected.catch(() => {})
+      const value = { resolved: Promise.resolve('decoded'), pending: new Promise(() => {}), rejected }[id]
+      return { value, close() {}, abort() {} }
+    })
+    const { ret } = await roundTrip(
+      {
+        resolved: new Photo(file, 'resolved'),
+        pending: new Photo(file, 'pending'),
+        rejected: new Photo(file, 'rejected'),
+      },
+      extension,
+    )
+    const retTyped = ret as Record<'resolved' | 'pending' | 'rejected', Promise<unknown>>
+
+    expect(typeof retTyped.resolved.then).toBe('function')
+    expect(typeof retTyped.pending.then).toBe('function')
+    expect(await retTyped.resolved).toBe('decoded')
+    await expect(retTyped.rejected).rejects.toThrow('decode failed')
+  })
+
+  test('a sibling reviver that throws fails the call alone, with no unhandled rejection', async () => {
+    const { closed, extension } = recordingPhotoExtension()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      await expect(
+        roundTrip({ live: new Photo(1, 'live'), photo: new Photo(file), sibling: new Photo(2, 'throw') }, extension),
+      ).rejects.toThrow('photo reviver failed')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+
+    expect(closed).toEqual(['live'])
+    expect(unhandled).toEqual([])
+  })
+
+  test('a reviver that throws fails the call while a sibling File still downloads, and cancels that download', async () => {
+    const { extension } = recordingPhotoExtension()
+    let cancellations = 0
+    class StalledFile extends File {
+      stream() {
+        return new ReadableStream<Uint8Array<ArrayBuffer>>({ cancel: () => void cancellations++ })
+      }
+    }
+    let response: Response | undefined
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      await expect(
+        roundTrip(
+          { checked: new Photo(file, 'throw'), other: new StalledFile(['q'], 'other.txt') },
+          { ...extension, onResponse: (r) => (response = r) },
+        ),
+      ).rejects.toThrow('photo reviver failed')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+
+    expect(cancellations).toBe(1)
+    expect(response?.body?.locked).toBe(false)
+    expect(unhandled).toEqual([])
+  })
+
+  test.each([false, true])(
+    'a File named by an extension value that holds a Blob reaches the app as that File (inside a Photo: %s)',
+    async (inPhoto) => {
+      const assetId = '8c58418a-f559-4ca5-a5e4-3c36ae19ae2c'
+      type AssetContract = TypeContract<string, unknown, { parts: string[]; thumbnail: Blob }>
+      const assetServer: ReplacerType<AssetContract, ServerReplacerContext> = {
+        prefix: '!TestAsset:',
+        detect: (value): value is string => value === assetId,
+        replace: (id) => ({
+          metadata: { parts: id.split('-'), thumbnail: new Blob(['icon']) },
+          close() {},
+          abort() {},
+        }),
+      }
+      const assetClient: ReviverType<AssetContract, ClientReviverContext> = {
+        prefix: '!TestAsset:',
+        revive: ({ parts, thumbnail }) => ({
+          value: { thumbnail, toString: () => parts.join('-') },
+          close() {},
+          abort() {},
+        }),
+      }
+      const { extension } = recordingPhotoExtension()
+      const named = new File(['payload'], assetId)
+      const { ret } = await roundTrip(inPhoto ? { file: named, photo: new Photo(named, 'parent') } : { file: named }, {
+        serverExtensions: [
+          ...extension.serverExtensions,
+          assetServer as ReplacerType<TypeContract, ServerReplacerContext>,
+        ],
+        clientExtensions: [
+          ...extension.clientExtensions,
+          assetClient as ReviverType<TypeContract, ClientReviverContext>,
+        ],
+      })
+      const retTyped = ret as { file: File; photo?: Photo }
+
+      expect(retTyped.file).toBeInstanceOf(File)
+      expect(retTyped.file.name).toBe(assetId)
+      expect(await retTyped.file.text()).toBe('payload')
+      expect(retTyped.photo?.file).toBe(inPhoto ? retTyped.file : undefined)
+    },
+  )
+
+  test('each of 1,024 Files is awaited once, its Photo reviving with it', async () => {
+    const { revived, extension } = recordingPhotoExtension()
+    const photos = Array.from({ length: 1024 }, (_, i) => new Photo(new File([`bytes ${i}`], `${i}.txt`), `${i}`))
+    const { then } = Promise.prototype
+    let subscriptions = 0
+    Promise.prototype.then = function (this: Promise<unknown>, ...args) {
+      subscriptions++
+      return then.apply(this, args)
+    } as typeof then
+    let ret: unknown
+    try {
+      ;({ ret } = await roundTrip(photos, extension))
+    } finally {
+      Promise.prototype.then = then
+    }
+
+    const last = (ret as Photo[])[1023]
+    assert(last?.file instanceof File)
+    expect(await last.file.text()).toBe('bytes 1023')
+    expect(revived).toHaveLength(1024)
+    expect(subscriptions).toBeLessThan(10 * 1024)
+  })
+
+  test('once a reviver throws, every value revived for the call is closed, nested ones included', async () => {
+    const { revived, closed, extension } = recordingPhotoExtension()
+    const nested = new Photo(new Photo(new Photo(file, 'photo'), 'album'), 'gallery')
+    await expect(roundTrip({ nested, fails: new Photo(file, 'throw') }, extension)).rejects.toThrow(
+      'photo reviver failed',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(revived).toEqual(['photo', 'album', 'gallery'])
+    expect(closed).toEqual(revived)
+  })
+
+  test('an abort while the values revive rejects the call, tells onAbort() once and closes every value', async () => {
+    // onAbort() listens on the page's global object.
+    vi.stubGlobal('window', {})
+    const told: unknown[] = []
+    onAbort((err) => told.push(err))
+    const abortController = new AbortController()
+    const revived: string[] = []
+    const closed: string[] = []
+    const extension = photoExtension(({ file, id }) => {
+      revived.push(id)
+      if (id === 'portrait') queueMicrotask(() => abortController.abort())
+      return { value: new Photo(file, id), close: () => void closed.push(id), abort() {} }
+    })
+    const photo = new Photo(file, 'portrait')
+    let rejected: unknown
+    try {
+      await roundTrip({ outer: new Photo(photo, 'outer'), photo, file }, { ...extension, abortController })
+    } catch (err) {
+      rejected = err
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    expect(rejected).toBeInstanceOf(Abort)
+    expect(told).toEqual([rejected])
+    expect(revived).toContain('portrait')
+    expect(closed).toEqual(revived)
   })
 })
