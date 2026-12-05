@@ -9,6 +9,7 @@ import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeH
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
+import { loadServerProductionEntry } from './runTelefunc/loadTelefuncFilesUsingVite.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
@@ -118,6 +119,7 @@ async function serveNode(
   context?: Telefunc.Context,
 ): Promise<boolean> {
   if (res.headersSent) return false
+  await loadServerProductionEntry()
   const url = req.originalUrl || req.url
   if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
 
