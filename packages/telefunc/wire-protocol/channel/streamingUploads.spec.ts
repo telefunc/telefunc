@@ -428,3 +428,52 @@ test("a later upload whose page goes away while the page's uploads drain leaves 
   expect(ends).toHaveLength(1)
   expect(ends[0]).toBeInstanceOf(ChannelPageLeftError)
 })
+
+test("a RECEIPT on the page's last upload while it drains still grants its channels", async () => {
+  const mux = new ChannelMux()
+  const socket = {}
+  const sent: ReturnType<typeof decode>[] = []
+  mux.onWireOpen(
+    socket,
+    {
+      getConnId: () => null,
+      type: CHANNEL_TRANSPORT.WS,
+      wholeMessages: true,
+      sendNow: (_socket, message) => {
+        for (const frame of isOneFrame(message) ? [message] : messageFrames(message)) sent.push(decode(frame))
+      },
+      bufferedAmount: () => 0,
+      close() {},
+    },
+    {},
+  )
+  mux.registerChannel(new ServerChannel<string, never>({ id: 'A' }))
+  await mux.onWireMessage(
+    socket,
+    encode.reconcile({
+      sessionId: crypto.randomUUID(),
+      attempt: 1,
+      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
+    }),
+  )
+  const chainId = sent.find((frame) => frame.tag === TAG.RECONCILED)?.payload.uploadChain?.id
+  assert(chainId)
+  const chain = server.getUploadChain(mux, chainId)
+  assert(chain)
+  const upload = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>()
+  const writer = upload.writable.getWriter()
+  const read = chain.read(0, new FrameReader(upload.readable))
+  await mux.onWireMessage(socket, encode.fin())
+  mux.onWireClosed(socket, 'pageLeft', 'uplink=0')
+  const grant = vi.spyOn(ServerChannel.prototype, '_onGrant')
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  const row = { ix: 0, lastSeq: 0, byteLimit: 1 << 20, msgLimit: 64 }
+  const receipt = encode.receipt({ frontier: 0, timing: null, rows: [row] })
+  void writer.write(encodeU32(receipt.byteLength))
+  void writer.write(receipt)
+  void writer.close()
+  expect(await read).toBe('ok')
+  expect(grant).toHaveBeenCalledExactlyOnceWith(row)
+  expect(report).not.toHaveBeenCalled()
+})

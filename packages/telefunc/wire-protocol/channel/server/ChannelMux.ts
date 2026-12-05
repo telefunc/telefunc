@@ -772,7 +772,9 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       return null
     }
     if (frame.tag === TAG.RECEIPT) {
-      entry.sender.receipt(frame, performance.now(), arrival === 'uncounted' ? this.batchedFeedbackFloor : 0)
+      // A draining page's sender closed with its socket; its channels still take their grants.
+      if (!entry.drainingPageLeft)
+        entry.sender.receipt(frame, performance.now(), arrival === 'uncounted' ? this.batchedFeedbackFloor : 0)
       this.applyGrants(entry, frame.rows)
       return null
     }
