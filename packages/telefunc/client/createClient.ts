@@ -1,7 +1,7 @@
 export { createClient }
 export type { Client, ClientOptions }
 
-import { remoteTelefunctionCall } from './remoteTelefunctionCall.js'
+import { remoteTelefunctionCall, mergeHeaders } from './remoteTelefunctionCall.js'
 import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
 import { randomUuid } from '../utils/randomUuid.js'
 
@@ -70,15 +70,4 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
       return caller
     },
   })
-}
-
-/** Header names are case-insensitive: an override replaces the default of any case. */
-function mergeHeaders(
-  defaults: Record<string, string> | undefined,
-  overrides: Record<string, string> | undefined,
-): Record<string, string> | undefined {
-  const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
-  const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
-  const merged = { ...Object.fromEntries(kept), ...overrides }
-  return Object.keys(merged).length > 0 ? merged : undefined
 }

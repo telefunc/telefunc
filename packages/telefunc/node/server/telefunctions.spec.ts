@@ -9,6 +9,7 @@ import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
+import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
@@ -227,14 +228,23 @@ describe('createClient()', () => {
     expect(awaitCounted).toEqual([1, 2])
   })
 
-  it("replaces a default header with a call's own, whatever their case", async () => {
+  it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
     const api = { meta: async () => 'meta' }
+    onTestFinished(() => {
+      clientConfig.headers = {}
+    })
+    clientConfig.headers = { 'X-Units': 'metric', 'x-keep': 'yes' }
     const requests: Request[] = []
     stubPage(api, requests)
-    const client = createClient<typeof api>({ url: '/_telefunc', headers: { 'X-Custom': 'default', 'x-base': 'base' } })
+    const client = createClient<typeof api>({
+      url: '/_telefunc',
+      headers: { 'X-Custom': 'default', 'x-base': 'base', 'x-units': 'imperial' },
+    })
     await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
     expect(requests[0]!.headers.get('x-custom')).toBe('override')
     expect(requests[0]!.headers.get('x-base')).toBe('base')
+    expect(requests[0]!.headers.get('x-units')).toBe('imperial')
+    expect(requests[0]!.headers.get('x-keep')).toBe('yes')
   })
 
   it("sends the page's headers as the app updates them on the wire a call's callback opens", async () => {
@@ -247,6 +257,8 @@ describe('createClient()', () => {
       () => createClient<typeof api>().subscribe,
       () => createClient<typeof api>({ headers: {} }).subscribe,
       () => withContext(createClient<typeof api>().subscribe, { headers: {} }),
+      // As the transformer compiles a `.telefunc.ts` export for the client
+      () => withContext((...args: unknown[]) => remoteTelefunctionCall('', 'subscribe', args), { headers: {} }),
     ]) {
       const requests: Request[] = []
       stubPage(api, requests)

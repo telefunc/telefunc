@@ -1,4 +1,4 @@
-export { remoteTelefunctionCall }
+export { remoteTelefunctionCall, mergeHeaders }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { throwAbortError } from './remoteTelefunctionCall/errors.js'
@@ -44,9 +44,9 @@ function remoteTelefunctionCall(
     objectAssign(callContext, { channelIdleTimeout })
   }
 
-  if (callClientContext?.headers) {
+  if (callClientContext?.headers && Object.keys(callClientContext.headers).length > 0) {
     objectAssign(callContext, {
-      headers: { ...callContext.headers, ...callClientContext.headers },
+      headers: mergeHeaders(callContext.headers, callClientContext.headers),
     })
   }
 
@@ -105,4 +105,15 @@ function createAbortController(signal?: AbortSignal): AbortController {
   }
 
   return abortController
+}
+
+/** Header names are case-insensitive: an override replaces the default of any case. */
+function mergeHeaders(
+  defaults: Record<string, string> | null | undefined,
+  overrides: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
+  const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
+  const merged = { ...Object.fromEntries(kept), ...overrides }
+  return Object.keys(merged).length > 0 ? merged : undefined
 }
