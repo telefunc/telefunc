@@ -28,7 +28,6 @@ function createStreamProducer(
       return result
     },
     cancel: (reason) => letGo(true, reason),
-    release: () => letGo(false),
   }
 }
 

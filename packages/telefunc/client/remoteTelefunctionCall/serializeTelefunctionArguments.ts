@@ -65,7 +65,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
-  const unsendStreams: (() => void)[] = []
 
   const replacer = createRequestReplacer(
     {
@@ -78,9 +77,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        const { unsend, ...stream } = pumpClientProducerToChannel(createProducer, connection)
-        unsendStreams.push(unsend)
-        return stream
+        return pumpClientProducerToChannel(createProducer, connection)
       },
     },
     (replaced) => replacedValues.push(replaced),
@@ -90,9 +87,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    // The call won't be made: the app gets its streams back unread, and the channels of the values serialized before
-    // the failure end.
-    for (const unsend of unsendStreams) unsend()
+    // The call won't be made: abort channels created for arguments serialized before the failure.
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
