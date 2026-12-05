@@ -124,7 +124,9 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     void ws.handleUpgrade(req, socket, head, request)
   }
   // First: Node removes an app's `once('upgrade')` listener before calling it, so later it wouldn't be counted.
-  httpServer.prependListener('upgrade', onUpgrade)
+  // vike-node's dev server is a stub with `on()` alone.
+  if (typeof httpServer.prependListener === 'function') httpServer.prependListener('upgrade', onUpgrade)
+  else httpServer.on('upgrade', onUpgrade)
   upgradeOthersOnlyForTheirListeners(
     httpServer,
     onUpgrade,
