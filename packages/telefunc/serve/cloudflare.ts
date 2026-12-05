@@ -10,7 +10,7 @@ import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.j
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
-import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import { isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
@@ -50,7 +50,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions = TelefunctionsOption & {
+type CloudflareOptions = {
   bindingName?: string
   kvBindingName?: string
   instanceName?: string
@@ -58,6 +58,8 @@ type CloudflareOptions = TelefunctionsOption & {
   scale?: CloudflareScale
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
+  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+  telefunctions?: Telefunctions
 }
 
 type ServeInput = {

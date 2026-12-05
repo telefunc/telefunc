@@ -71,7 +71,7 @@ import { TelefuncMiddleware } from './telefunc.middleware'
 @Module({ providers: [OrdersService] })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(TelefuncMiddleware).forRoutes('_telefunc')
+    consumer.apply(TelefuncMiddleware).forRoutes('{*splat}')
   }
 }
 ```
