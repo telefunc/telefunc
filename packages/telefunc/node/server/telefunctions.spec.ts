@@ -43,6 +43,19 @@ describe('serve({ telefunctions })', () => {
     expect((await call({ file: '', name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
   })
 
+  it('validates arguments with shield() given its type arguments, in either order', async () => {
+    const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
+    type Args = Parameters<typeof order>
+    const telefunctions = {
+      shieldFirst: shield<Args, Args, typeof order>([shield.type.string, shield.type.number], order),
+      shieldLast: shield<Args, Args, typeof order>(order, [shield.type.string, shield.type.number]),
+    }
+    for (const name of ['shieldFirst', 'shieldLast']) {
+      expect(await (await call({ file: '', name, args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
+      expect((await call({ file: '', name, args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
+    }
+  })
+
   it('answers 400 to what it was not passed', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     for (const body of [
