@@ -35,6 +35,7 @@ import {
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
+import type { ServeContext } from './telefunc.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 
@@ -272,6 +273,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
+    if (err instanceof ContextError) throw err.cause
     handleTelefunctionBug(err)
     response = { ...serverError, err }
   } finally {
@@ -293,7 +295,7 @@ async function runTelefunc_(
   }: {
     request: Request
     readable?: StreamReadableNode
-    context?: Telefunc.Context
+    context?: ServeContext
     clientGone: AbortSignal
     gcRegistry?: GcRegistry
   },
@@ -320,12 +322,6 @@ async function runTelefunc_(
     objectAssign(runContext, { logMalformedRequests })
   }
 
-  objectAssign(runContext, {
-    context: {
-      [PROVIDED_CONTEXT]: context,
-      [REQUEST_CONTEXT]: requestContext,
-    },
-  })
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
@@ -380,6 +376,24 @@ async function runTelefunc_(
       })
       return { ...shieldValidationError }
     }
+  }
+
+  {
+    // A context object is used as it is: awaiting it would call a `then` method it has.
+    let providedContext = context
+    if (typeof context === 'function') {
+      try {
+        providedContext = await context()
+      } catch (err) {
+        throw new ContextError(err)
+      }
+    }
+    objectAssign(runContext, {
+      context: {
+        [PROVIDED_CONTEXT]: providedContext,
+        [REQUEST_CONTEXT]: requestContext,
+      },
+    })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
@@ -438,4 +452,9 @@ async function runTelefunc_(
     headers: [],
     body: runContext.httpResponseBody,
   }
+}
+
+/** Carries what the app's `context()` threw: `serve()` rejects with it, as with any error thrown before `serve()`. */
+class ContextError {
+  constructor(readonly cause: unknown) {}
 }

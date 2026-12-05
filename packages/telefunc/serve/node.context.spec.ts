@@ -1,77 +1,122 @@
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { Telefunc } from './node.js'
+import { serveDurableObject } from '../node/server/telefunc.js'
+import { config } from '../node/server/serverConfig.js'
+import { getContext } from '../node/server/context/getContext.js'
+import { registerTelefunction } from '../node/server/runTelefunc/loadTelefuncFilesUsingRegistration.js'
+import { GcRegistry } from '../utils/GcRegistry.js'
 
-const URL_BASE = 'http://telefunc.test'
+config.disableNamingConvention = true
+registerTelefunction(async () => getContext<{ user?: string }>().user ?? null, 'whoami', '/node.context.telefunc.ts')
 
-function call(path: string, init: RequestInit & { kind?: string } = {}): Request {
-  const headers = new Headers(init.headers)
-  if (init.kind) headers.set('x-telefunc-request', init.kind)
-  return new Request(`${URL_BASE}${path}`, { ...init, headers })
+const WHOAMI = JSON.stringify({ file: '/node.context.telefunc.ts', name: 'whoami', args: [] })
+
+type Call = { path?: string; kind?: string; body?: string }
+
+function call({ path = '/_telefunc', kind = 'txt', body = WHOAMI }: Call = {}): Request {
+  return new Request(`http://telefunc.test${path}`, { method: 'POST', headers: { 'x-telefunc-request': kind }, body })
 }
 
-test('`serve({ request })` computes a `context` function only for telefunction calls', async () => {
+async function readUser(response: Response | undefined) {
+  expect(response?.status).toBe(200)
+  return JSON.parse(await response!.text()).ret
+}
+
+test('`serve({ request })` runs the telefunction with the context, or the context a function returns', async () => {
+  const telefunc = new Telefunc()
+  expect(await readUser(await telefunc.serve({ request: call(), context: { user: 'alice' } }))).toBe('alice')
+  for (const context of [vi.fn(() => ({ user: 'bob' })), vi.fn(async () => ({ user: 'bob' }))]) {
+    expect(await readUser(await telefunc.serve({ request: call(), context }))).toBe('bob')
+    expect(context).toHaveBeenCalledTimes(1)
+  }
+  // A context object is used as it is, never awaited.
+  const thenable = { user: 'alice', then: (resolve: (value: unknown) => void) => resolve({ user: 'mallory' }) }
+  expect(await readUser(await telefunc.serve({ request: call(), context: thenable }))).toBe('alice')
+})
+
+test('`serve({ request })` calls a `context` function only for valid telefunction calls', async () => {
   const telefunc = new Telefunc()
   const context = vi.fn(() => ({ user: 'alice' }))
-  const notCalls = [
-    call('/'),
-    call('/other', { method: 'POST', body: '{}', kind: 'txt' }),
-    call('/_telefunc', { headers: { upgrade: 'websocket', connection: 'upgrade' } }),
-    call('/_telefunc', { method: 'POST', body: '{}', kind: 'sse' }),
-    call('/_telefunc', { method: 'POST', body: '{}' }),
-    call('/_telefunc', { kind: 'txt' }),
+  expect(await telefunc.serve({ request: call({ path: '/other' }), context })).toBeUndefined()
+  const refused = [
+    call({ kind: 'sse', body: '' }),
+    call({ body: '{}' }),
+    call({ path: '/_telefunc?_telefunc=bin' }),
+    call({ body: JSON.stringify({ file: '/node.context.telefunc.ts', name: 'missing', args: [] }) }),
   ]
-  for (const request of notCalls) await telefunc.serve({ request, context })
+  for (const request of refused) expect((await telefunc.serve({ request, context }))?.status).not.toBe(200)
   expect(context).not.toHaveBeenCalled()
-
-  await telefunc.serve({ request: call('/_telefunc', { method: 'POST', body: '{}', kind: 'txt' }), context })
-  expect(context).toHaveBeenCalledTimes(1)
-  const asyncContext = vi.fn(async () => ({ user: 'alice' }))
-  await telefunc.serve({
-    request: call('/_telefunc', { method: 'POST', body: '{}', kind: 'bin' }),
-    context: asyncContext,
-  })
-  expect(asyncContext).toHaveBeenCalledTimes(1)
 })
 
 test('`serve({ request })` rejects with the error a `context` function throws', async () => {
   const telefunc = new Telefunc()
-  const request = call('/_telefunc', { method: 'POST', body: '{}', kind: 'txt' })
+  const error = new Error('no session')
   const context = async () => {
-    throw new Error('no session')
+    throw error
   }
-  await expect(telefunc.serve({ request, context })).rejects.toThrow('no session')
+  await expect(telefunc.serve({ request: call(), context })).rejects.toBe(error)
 })
 
-test('`serve({ req, res })` computes a `context` function only for telefunction calls', async () => {
+test('a Durable Object calls a `context` function only for valid telefunction calls', async () => {
+  const context = vi.fn(() => ({ user: 'alice' }))
+  const gcRegistry = new GcRegistry()
+  for (const request of [call({ kind: 'sse', body: '' }), call({ path: '/other' })]) {
+    expect((await serveDurableObject({ request, context }, gcRegistry)).statusCode).not.toBe(200)
+  }
+  expect(context).not.toHaveBeenCalled()
+  const response = await serveDurableObject({ request: call(), context }, gcRegistry)
+  expect(JSON.parse(await response.getBody()).ret).toBe('alice')
+  expect(context).toHaveBeenCalledTimes(1)
+})
+
+test('`serve({ req, res })` runs the telefunction with the context a function returns', async () => {
   const telefunc = new Telefunc()
   const context = vi.fn(async () => ({ user: 'alice' }))
+  let served: boolean | undefined
   const server = createServer(async (req, res) => {
-    if (!(await telefunc.serve({ req, res, context }))) res.end('the app')
+    try {
+      // As a middleware may leave it: Node's own parser gives a string.
+      if (req.headers['x-test-array']) req.headers['x-telefunc-request'] = [req.headers['x-telefunc-request'] as string]
+      const lateContext = async () => {
+        res.writeHead(503).end('deadline')
+        return { user: 'alice' }
+      }
+      served = await telefunc.serve({ req, res, context: req.headers['x-test-late'] ? lateContext : context })
+      if (!served && !res.headersSent) res.end('the app')
+    } catch (err) {
+      res.writeHead(599).end(String(err))
+    }
+  })
+  onTestFinished(async () => {
+    server.close()
+    server.closeAllConnections()
+    await once(server, 'close')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
-  const send = async (path: string, init: RequestInit & { kind?: string } = {}) => {
-    const request = call(path, init)
-    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
-      method: request.method,
+  const send = (init: Call & { headers?: Record<string, string> } = {}) => {
+    const request = call(init)
+    for (const [name, value] of Object.entries(init.headers ?? {})) request.headers.set(name, value)
+    return fetch(`http://127.0.0.1:${address.port}${new URL(request.url).pathname}${new URL(request.url).search}`, {
+      method: 'POST',
       headers: request.headers,
-      body: init.body,
+      body: init.body ?? WHOAMI,
     })
-    return response.text()
   }
 
-  expect(await send('/')).toBe('the app')
-  await send('/_telefunc', { method: 'POST', body: '{}', kind: 'sse' })
-  await send('/_telefunc', { method: 'POST', body: '{}' })
+  expect(await (await send({ path: '/' })).text()).toBe('the app')
+  expect((await send({ body: '{}' })).status).toBe(400)
+  expect((await send({ kind: 'sse', body: '' })).status).not.toBe(200)
   expect(context).not.toHaveBeenCalled()
-  await send('/_telefunc', { method: 'POST', body: '{}', kind: 'txt' })
-  expect(context).toHaveBeenCalledTimes(1)
-
-  server.close()
-  server.closeAllConnections()
-  await once(server, 'close')
+  expect(await readUser(await send())).toBe('alice')
+  expect(await readUser(await send({ headers: { 'x-test-array': '1' } }))).toBe('alice')
+  expect(context).toHaveBeenCalledTimes(2)
+  // Another handler answered while the context was computed.
+  const late = await send({ headers: { 'x-test-late': '1' } })
+  expect([late.status, await late.text()]).toEqual([503, 'deadline'])
+  expect(served).toBe(false)
 })

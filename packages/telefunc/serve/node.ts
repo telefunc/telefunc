@@ -2,7 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
-import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
+import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
@@ -12,9 +12,7 @@ import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { isTelefuncRequest, resolveServeContext, toResponse } from './shared.js'
-import type { ServeContext } from './shared.js'
+import { isTelefuncRequest, toResponse } from './shared.js'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
@@ -73,8 +71,7 @@ function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerRespo
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
-      const { request, context: serveContext } = input
-      const context = await resolveServeContext(serveContext, request.method, request.headers.get(REQUEST_KIND_HEADER))
+      const { request, context } = input
       const httpResponse = await serveTelefunc(context ? { request, context } : { request })
       return toResponse(httpResponse)
     }

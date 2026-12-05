@@ -1,13 +1,12 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
-import { serve } from '../node/server/telefunc.js'
+import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { isTelefuncRequest, isWebSocketUpgrade, resolveServeContext, toResponse } from './shared.js'
-import type { ServeContext } from './shared.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -41,7 +40,7 @@ function telefunc(): TelefuncServe {
       // Bun closes the socket on a message over 16 MiB by default, below the frames telefunc accepts.
       maxPayloadLength: WIRE_MAX_RAW_FRAME_BYTES,
     },
-    async serve({ request, server, context: serveContext }: ServeInput): Promise<Response | undefined> {
+    async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
@@ -51,7 +50,6 @@ function telefunc(): TelefuncServe {
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
       const sse = request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
       if (sse) server.timeout(request, 0)
-      const context = await resolveServeContext(serveContext, request.method, request.headers.get(REQUEST_KIND_HEADER))
       const httpResponse = await serve(context ? { request, context } : { request })
       const response = toResponse(httpResponse)
       const type = response.headers.get('content-type')

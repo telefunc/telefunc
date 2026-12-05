@@ -1,13 +1,11 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/deno'
-import { serve } from '../node/server/telefunc.js'
+import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
-import { REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { isTelefuncRequest, isWebSocketUpgrade, resolveServeContext, toResponse } from './shared.js'
-import type { ServeContext } from './shared.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { denoHooks, terminateDenoPeer } from '../workarounds/crosswsDeno.js'
 
 type DenoWs = ReturnType<typeof crossws>
@@ -38,7 +36,7 @@ function telefunc(): TelefuncServe {
   const ws = crossws({ ...options, hooks: denoHooks(hooks) })
 
   return {
-    async serve({ request, info, context: serveContext }: ServeInput): Promise<Response | undefined> {
+    async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
@@ -46,7 +44,6 @@ function telefunc(): TelefuncServe {
         return ws.handleUpgrade(request, info) as Response | Promise<Response>
       }
 
-      const context = await resolveServeContext(serveContext, request.method, request.headers.get(REQUEST_KIND_HEADER))
       const httpResponse = await serve(context ? { request, context } : { request })
       return toResponse(httpResponse)
     },
