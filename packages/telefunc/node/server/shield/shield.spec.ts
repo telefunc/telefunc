@@ -1,5 +1,5 @@
 import { checkType } from '../../../utils/checkType.js'
-import { shield, shieldApply, shieldToHumandReadable } from '../shield.js'
+import { shield, shieldApply, shieldToHumandReadable, __applyShield, shieldType } from '../shield.js'
 import { expect, describe, it } from 'vitest'
 
 describe('shield', () => {
@@ -9,6 +9,15 @@ describe('shield', () => {
     expect(shieldApply(onNewTodoItem, ['a'])).toBe(true)
     expect(shieldApply(onNewTodoItem, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
     expect(shieldApply(onNewTodoItem, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `string`.')
+  })
+
+  it('__applyShield() installs the generated shield, unless shield() already installed one', () => {
+    const generated = (..._args: unknown[]) => {}
+    __applyShield(generated, [shieldType.string])
+    expect(shieldApply(generated, ['a'])).toBe(true)
+    const manual = shield([shieldType.number], (..._args: unknown[]) => {})
+    __applyShield(manual, [shieldType.string])
+    expect(shieldApply(manual, [1])).toBe(true)
   })
 
   it('shield - human readable', () => {

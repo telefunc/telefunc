@@ -40,7 +40,7 @@ export type {
 export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
-export { __applyReturnShields, __applyArgumentShields } from './shield.js'
+export { __applyShield, shieldType as __shieldType, __applyReturnShields, __applyArgumentShields } from './shield.js'
 
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
