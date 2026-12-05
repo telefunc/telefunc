@@ -30,11 +30,8 @@ async function loadTelefuncFilesUsingVite(runContext: { telefuncFilePath: string
   return { telefuncFilesLoaded, viteProvider, telefuncFilesAll }
 }
 
-// The build's config (e.g. `telefuncUrl`) routes the request. A failed load is logged; telefunction calls fail on it
 async function loadServerProductionEntry(): Promise<void> {
-  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV || getViteDevServer()) return
-  // Like loadTelefuncFiles(), the server's `config.telefuncFiles` take precedence over the build
-  if (config.telefuncFiles) return
+  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV || getViteDevServer() || config.telefuncFiles) return
   globalObject.serverProductionEntry ??= loadVirtualFile(false).catch(handleError)
   await globalObject.serverProductionEntry
 }
