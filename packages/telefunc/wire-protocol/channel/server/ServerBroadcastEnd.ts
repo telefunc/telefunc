@@ -102,11 +102,15 @@ class ServerBroadcastEnd extends ServerChannel {
   }
 
   /** A publish to its page, never refused, and held while the page is away. Where admitting this body or one before it
-   *  cut the channel, it ends now and sends nothing, and the subscribers after it still get theirs. Where the server
+   *  cut the channel, it ends now and sends nothing, and the subscribers after it still get theirs. A lossy one the
+   *  subscribers before it left no room for first takes the place of what it replaces here. Where the server still
    *  can't hold it for the page, the page ends as one that missed it. */
   deliver(body: PublishBody): void {
     if (this.overflowed !== null) return this.endOverflowed()
-    if (!body.fits()) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
+    if (!body.fits()) {
+      if (body.lossy && body.stream !== null) this.replaceSuperseded(body.stream)
+      if (!body.fits()) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
+    }
     const { stream } = body
     if (body.lossy && stream !== null) {
       this.newestLossyStream = stream

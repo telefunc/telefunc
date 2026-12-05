@@ -180,9 +180,7 @@ it("a late viewer's retained keyframe leaves the newer live frame in the other v
       .map((frame) => decode(frame))
       .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
   const viewers = [watch('a'), watch('b')]
-  onTestFinished(() => {
-    for (const end of viewers) end._onPeerGone(new Error('Page left'))
-  })
+  onTestFinished(() => leave(viewers))
   await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
 
   await camera.publishBinary(new Uint8Array(1200 * 1024), { track: 'camera', lossy: true, retain: true })
@@ -197,6 +195,38 @@ it("a late viewer's retained keyframe leaves the newer live frame in the other v
     ['open', [2]],
   ])
 })
+
+// Each viewer's reference to a live frame takes room the frame's admission didn't count: a viewer it would put past the
+// budget first lets go of the frame the live one replaces, as one waiting for its first attach does.
+it('a live lossy frame near the budget reaches 32 viewers, one yet to attach, without closing any', async () => {
+  const room = await Room.create('live-fan-out')
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
+  const viewers: ServerBroadcastEnd[] = []
+  onTestFinished(() => leave(viewers))
+  for (let i = 0; i < 32; i++) {
+    const end = endOfReturned(room, 'fan-out-' + i)
+    viewers.push(end)
+    if (i < 31) attachPage(end, { want })
+    else await end._applyCallWant(want, new AbortController().signal, 2000)
+  }
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
+
+  for (const seq of [1, 2]) {
+    await camera.publishBinary(new Uint8Array(887 * 1024).fill(seq), { track: 'camera', lossy: true })
+  }
+  await Promise.resolve()
+  expect(viewers.filter((end) => end.isClosed)).toHaveLength(0)
+})
+
+/** Its pages leave: an ended channel, kept for its page, lets go of what it holds. */
+function leave(ends: ServerBroadcastEnd[]): void {
+  for (const end of ends) {
+    if (end.isClosed) getChannelMux().letGoEnded(end.id)
+    else end._onPeerGone(new Error('Page left'))
+  }
+}
 
 /** The channel of `returned`, a Room view or participant a telefunction returned to a page of `session`. */
 function endOfReturned(returned: unknown, session: string): ServerBroadcastEnd {
