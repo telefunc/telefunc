@@ -45,8 +45,8 @@ type RedisAttemptOptions = {
    *  carry it. */
   laneChannel: ((laneKey: string) => string) | null
   /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another, and the
-   *  history that says so. For a Room source: `'ended'` once its room's stored head no longer names its incarnation
-   *  open, null once no head is stored. `on`: a former master (`followMoves`) to read them from. */
+   *  history that says so. For a Room source: `'ended'` once its room's stored head says its incarnation ended, null
+   *  once no stored head says so. `on`: a former master (`followMoves`) to read them from. */
   readStarts: (on?: RedisClient) => Promise<Starts | 'ended' | null>
   receiver: BackendReceiver
   /** Pub/sub keeps no log, so what a drop or the reorder wait passed by is gone. `null`: how many isn't known. */
@@ -515,7 +515,7 @@ class RedisSubscriptions {
     this.readRetryDelay = RECONNECT_DELAY_MIN_MS
     this.readFailureReported = false
     if (starts !== null && starts !== 'ended') return attempt.markReady(starts)
-    // Closed on purpose, as its head says or before it was ready; with no head after a loss, Redis may have lost it.
+    // Ended, as its head says or before it was ready; with no head saying so after a loss, Redis may have lost it.
     if (starts === 'ended' || attempt.establishing) return attempt.end()
     attempt.fail(new Error(`subscribeLane: the incarnation of '${attempt.channel}' is not open`))
   }
