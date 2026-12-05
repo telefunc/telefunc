@@ -301,7 +301,7 @@ test('a cold upload locks on invocation and releases on abort during the load', 
 })
 
 test("a cold upload whose header getter throws releases the upload to the app's retry", async () => {
-  const { config, call, withContext } = await page()
+  const { config, call } = await page()
   let token: string | null = 'valid'
   config.headers = {
     get Authorization() {
@@ -318,12 +318,10 @@ test("a cold upload whose header getter throws releases the upload to the app's 
     },
     { highWaterMark: 0 },
   )
-  const controller = new AbortController()
   token = null
-  const pending = withContext(call, { signal: controller.signal })([upload])
+  const pending = call([upload])
   token = 'restored'
   await expect(pending).rejects.toThrow()
-  controller.abort()
   expect(posts).toEqual([])
   expect(sourceCancelled).toBe(1)
   expect(upload.locked).toBe(false)
