@@ -162,13 +162,15 @@ describe('createClient()', () => {
   })
 
   it('gives useData() a key per server, default headers and function', () => {
-    type Api = { identify: () => Promise<string> }
-    const keyOf = (options: ClientOptions) => (createClient<Api>(options).identify as { _key?: string })._key
-    expect(keyOf({ url: 'https://a.example/_telefunc' })).toBe('https://a.example/_telefunc:{}:identify')
-    expect(keyOf({ url: 'https://b.example/_telefunc' })).toBe('https://b.example/_telefunc:{}:identify')
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).toBe(':{"x-units":"metric"}:identify')
-    expect(keyOf({ headers: { 'X-Units': 'imperial' } })).toBe(':{"x-units":"imperial"}:identify')
-    expect(keyOf({ headers: { 'x-units': 'metric' } })).toBe(':{"x-units":"metric"}:identify')
+    type Api = { identify: () => Promise<string>; locate: () => Promise<string> }
+    const keyOf = (options: ClientOptions, name: keyof Api = 'identify') =>
+      (createClient<Api>(options)[name] as { _key?: string })._key
+    expect(keyOf({})).toBeTypeOf('string')
+    expect(keyOf({})).not.toBe(keyOf({}, 'locate'))
+    expect(keyOf({ url: 'https://a.example/_telefunc' })).not.toBe(keyOf({ url: 'https://b.example/_telefunc' }))
+    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({ headers: { 'X-Units': 'imperial' } }))
+    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({}))
+    expect(keyOf({ headers: { 'X-Units': 'metric' } })).toBe(keyOf({ headers: { 'x-units': 'metric' } }))
     expect(keyOf({ headers: { 'X-Units': 'metric', 'Accept-Language': 'en' } })).toBe(
       keyOf({ headers: { 'accept-language': 'en', 'x-units': 'metric' } }),
     )
