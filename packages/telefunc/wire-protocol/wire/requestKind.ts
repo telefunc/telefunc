@@ -29,8 +29,8 @@ function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
   return kind === REQUEST_KIND.TEXT || kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.BINARY
 }
 
-/** Whether an HTTP request is Telefunc's, on any path: the page marks each with the header and the URL parameter.
- *  Either one claims it, so that `getRequestKind()` refuses a request that lacks the other. */
+/** Whether an HTTP request is Telefunc's, on any path: it carries the `x-telefunc-request` header or an HTTP
+ *  `_telefunc` URL parameter. One with the parameter alone is claimed too, so that `getRequestKind()` refuses it. */
 function isTelefuncHttpRequest(url: string, kindHeader: string | string[] | null | undefined): boolean {
   if (kindHeader !== null && kindHeader !== undefined) return true
   return isHttpRequestKind(readRequestUrl(url)?.searchParams.get(REQUEST_KIND_PARAM) ?? null)

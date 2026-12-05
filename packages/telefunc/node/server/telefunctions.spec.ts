@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { once } from 'node:events'
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
@@ -121,6 +123,58 @@ describe('serve({ telefunctions })', () => {
     consoleError.mockRestore()
     expect(refused!.status).toBe(400)
     expect(refused!.headers.get('content-type')).toBe(refusalContentType(REQUEST_KIND_REFUSAL))
+  })
+})
+
+describe('serve({ req, res })', () => {
+  // Sends a marked call to a server with these `request` listeners, and resolves with the body it answers.
+  const answer = async (path: string, listeners: ((req: IncomingMessage, res: ServerResponse) => void)[]) => {
+    const server = createServer()
+    for (const listener of listeners) server.on('request', listener)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as { port: number }
+    const body = await new Promise<string>((resolve, reject) => {
+      const headers = { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' }
+      const req = httpRequest({ host: '127.0.0.1', port, path, method: 'POST', headers }, (res) => {
+        let text = ''
+        res.setEncoding('utf8').on('data', (chunk) => (text += chunk))
+        res.once('end', () => resolve(text))
+      })
+      req.once('error', reject)
+      req.end(JSON.stringify({ file: '', name: 'ping', args: [] }))
+    })
+    server.close()
+    await once(server, 'close')
+    return body
+  }
+
+  it('leaves a request to another listener that answers it while the call starts', async () => {
+    let calls = 0
+    const telefunc = new Telefunc({ telefunctions: { ping: async () => ++calls } })
+    let handled: Promise<boolean> | undefined
+    const body = await answer('/_telefunc', [
+      (req, res) => {
+        handled = telefunc.serve({ req, res })
+      },
+      (_req, res) => {
+        res.statusCode = 503
+        res.end('Maintenance')
+      },
+    ])
+    expect(body).toBe('Maintenance')
+    expect(await handled).toBe(false)
+    expect(calls).toBe(0)
+  })
+
+  it('leaves a request whose target is not a URL to the app', async () => {
+    const telefunc = new Telefunc({ telefunctions: { ping: async () => 'pong' } })
+    const body = await answer('//', [
+      async (req, res) => {
+        if (!(await telefunc.serve({ req, res }))) res.end('the app')
+      },
+    ])
+    expect(body).toBe('the app')
   })
 })
 

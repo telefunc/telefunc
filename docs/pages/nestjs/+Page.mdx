@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 Using Telefunc with [NestJS](https://nestjs.com).
 
-A NestJS backend has no `.telefunc.js` files: you pass your telefunctions to `new Telefunc()`, and the client calls them with `createClient()`.
+Call your NestJS services from the client through telefunctions.
 
 ## 1. Install
 
@@ -59,7 +59,7 @@ async function bootstrap() {
 bootstrap()
 ```
 
-> Telefunc answers the client's calls and leaves every other request to your NestJS routes.
+> Telefunc answers the client's calls and leaves every other request to your NestJS routes. This middleware is for NestJS's default Express platform (`@nestjs/platform-express`).
 
 ## 4. Client
 
@@ -82,7 +82,32 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Without `url`, `createClient()` calls <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. For a server on another domain, pass its URL, such as `createClient<Api>({ url: 'https://api.example.com/_telefunc' })`, and have that server allow your frontend's origin (CORS). Besides `url`, `createClient()` takes `headers`, sent with each call.
+> Without `url`, `createClient()` sends its requests to <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. It also takes `headers`, sent with each call.
+
+## Different domain
+
+If your NestJS backend runs on another domain than your frontend, pass its URL to `createClient()`:
+
+```ts
+// client/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Api } from '../server/src/api'
+
+export const api = createClient<Api>({ url: 'https://api.example.com/_telefunc' })
+```
+
+Then enable CORS for your frontend's origin, before `app.use()`:
+
+```ts ts-only
+// src/main.ts
+// Environment: server
+
+const app = await NestFactory.create(AppModule)
+app.enableCors({ origin: 'https://app.example.com' })
+app.use(/* ... */)
+```
 
 ## See also
 

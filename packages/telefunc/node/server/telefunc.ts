@@ -127,12 +127,17 @@ async function serveNode(
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
-  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER])) return false
+  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER]) || !readRequestUrl(url)) return false
 
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers, telefunctions }
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
+  // Another request listener may answer while the call runs.
+  if (res.headersSent) {
+    httpResponse.getReadableNodeStream().destroy()
+    return false
+  }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)

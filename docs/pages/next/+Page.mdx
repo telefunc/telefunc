@@ -42,7 +42,7 @@ export { handler as GET, handler as POST }
 
 ## 4. Client config
 
-Since the route handler is at `/api/telefunc` instead of the default `/_telefunc`, set the client-side URL using a `'use client'` provider:
+Set `config.telefuncUrl` to match your route path:
 
 ```tsx
 // app/client-providers.tsx
@@ -58,6 +58,8 @@ export function ClientProviders({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 ```
+
+Load it from your root layout:
 
 ```tsx
 // app/layout.tsx
@@ -94,6 +96,8 @@ Call it from the client:
 ```tsx
 // components/TodoList.tsx
 // Environment: client & server
+
+'use client'
 
 import { onNewTodo } from './TodoList.telefunc'
 
