@@ -269,13 +269,13 @@ function testPublish(lane: LaneView) {
     await autoRetry(async () => {
       const result = await getResult<{
         received: string[]
-        timerFired: boolean
+        answersAtTimer: number
         deliveredAtLastReceipt: number
         delivered: number
       }>('#publish-result')
       expect(result.received[0]).toBe('ping')
       expect([...result.received].sort()).deep.equal(['async-pong', 'ping', 'pong'])
-      expect(result.timerFired).toBe(true)
+      expect(result.answersAtTimer).greaterThan(0)
       if (inDocker) expect(result.delivered).toBe(3000)
       else expect(result.deliveredAtLastReceipt).toBe(3000)
     })
