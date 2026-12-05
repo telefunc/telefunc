@@ -4,7 +4,13 @@ Using Telefunc with [NestJS](https://nestjs.com).
 
 A NestJS backend has no `.telefunc.js` files: you pass your telefunctions to `new Telefunc()`, and the client calls them with `createClient()`.
 
-## 1. Telefunctions
+## 1. Install
+
+```bash
+npm install telefunc
+```
+
+## 2. Telefunctions
 
 ```ts ts-only
 // src/api.ts
@@ -27,7 +33,7 @@ export type Api = ReturnType<typeof createApi>
 
 > A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument: a call with arguments fails with a `ShieldValidationError`.
 
-## 2. Middleware
+## 3. Middleware
 
 ```ts ts-only
 // src/telefunc.middleware.ts
@@ -48,14 +54,7 @@ export class TelefuncMiddleware implements NestMiddleware {
   }
 
   async use(req: Request, res: Response, next: NextFunction) {
-    const handled = await this.telefunc.serve({
-      req,
-      res,
-      // Provide context, accessed via getContext()
-      context: {
-        user: await getUser(req)
-      }
-    })
+    const handled = await this.telefunc.serve({ req, res })
     if (!handled) next()
   }
 }
@@ -77,7 +76,7 @@ export class AppModule implements NestModule {
 }
 ```
 
-## 3. Client
+## 4. Client
 
 ```ts
 // client/api.ts
