@@ -1,10 +1,11 @@
 {
   "scripts": {
+    "dev": "vite --port 3000 --strictPort",
     "build": "vite build",
     "preview": "vite build && cd dist/server && cross-env NODE_ENV=production node index.js"
   },
   "dependencies": {
-    "telefunc": "0.3.1"
+    "telefunc": "0.4.1"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",

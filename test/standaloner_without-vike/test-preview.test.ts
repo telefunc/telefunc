@@ -1,5 +1,6 @@
 import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
 
+process.env.TELEFUNC_URL = '/api/tf'
 run('pnpm run preview')
 
 test('telefunction call', async () => {

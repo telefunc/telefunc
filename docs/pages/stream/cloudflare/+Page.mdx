@@ -1,8 +1,6 @@
 import { Link, Warning, Advanced } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../../components'
 
-**Environment**: server.
-
 <TelefuncStreamBeta />
 
 Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare](https://cloudflare.com) (its [Cloudflare Workers](https://www.cloudflare.com/products/workers/) platform).
@@ -30,11 +28,14 @@ export default {
 }
 ```
 
+{/* spellcheck-ignore:on */}
+
 ```jsonc
 // wrangler.jsonc
 {
-  "compatibility_date": "2025-08-15", // or later
-  "compatibility_flags": ["enable_request_signal"], // a Worker's request.signal aborts when its client disconnects
+  "compatibility_date": "2026-11-17",
+  // Required for server-side Broadcast.subscribe()
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
@@ -49,14 +50,14 @@ export default {
 }
 ```
 
-> `enable_request_signal` is what lets <Link href="/onClose#context-signal">`context.signal` and `onClose()`</Link> see a client that disconnects before its telefunction answers.
+{/* spellcheck-ignore:off */}
 
 > Fundamentally, channels are stateful: the server holds live state for each open channel. Cloudflare Workers, however, are stateless and ephemeral — any request can be served by any worker, and nothing is remembered between requests. The state therefore needs to live somewhere else — Durable Objects and KV are Cloudflare's primitives for exactly that:
 >
 > - **Durable Objects** provide stateful compute: each channel lives on a Durable Object, which holds the connection and its state.
 > - **KV** provides shared storage: it's how a broadcast finds the Durable Objects, in every region, that have subscribers.
 >
-> Both bindings are required whenever you use `telefunc/cloudflare`. If your app doesn't use `Channel` or `BroadcastChannel`, there's no state to keep — you can skip both bindings and use <Link href="/serve"><code>serve()</code></Link> instead, keeping `enable_request_signal`.
+> Both bindings are required whenever you use `telefunc/cloudflare`. If your app doesn't use `Channel`, `BroadcastChannel`, or cross-instance `Broadcast`, there's no state to keep — you can skip both bindings and use <Link href="/serve"><code>serve()</code></Link> instead.
 >
 > See <Link href="#architecture" /> for implementation details.
 
@@ -179,7 +180,7 @@ A KV record is created on subscribe and deleted on unsubscribe. If a Durable Obj
 | Guarantee | Details |
 |---|---|
 | Ordering | Messages are delivered in order. |
-| Buffering | The server buffers messages while the client is disconnected: up to `config.channel.bufferLimit` for text (default: 512 KB) and up to `config.channel.bufferLimitBinary` for binary (default: 2 MB). Binary frames have a separate budget and can never evict text. |
+| Buffering | Messages are buffered within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default). |
 | Replay | Both sides keep a replay buffer. On reconnect, missing messages are replayed and duplicates are ignored. |
 | Acknowledgements | `send(data, { ack: true })` resolves when the other side processes the message. |
 | Loss | If the disconnection lasts longer than `config.channel.reconnectTimeout`, or one side missed more messages than the replay buffer holds, the channel closes with <Link href="/channel#errors">`NetworkError`</Link>. |

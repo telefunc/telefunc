@@ -1,165 +1,369 @@
 export { WireSender }
 
-import { WIRE_SEND_BACKLOG_BASE_BYTES } from '../../constants.js'
-import { encode } from '../../wire/frame.js'
-import { TAG, passesData } from '../../wire/tags.js'
+import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
+import { encode, type Receipt } from '../../wire/frame.js'
+import { TAG } from '../../wire/tags.js'
+import { assertProtocol } from '../../wire/protocolViolation.js'
+import { assert } from '../../../utils/assert.js'
+import { SocketSender, type SocketSenderOwner } from '../../wire/SocketSender.js'
 import type { ServerChannel } from './ServerChannel.js'
 import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
-import type { SessionRegistry } from './SessionRegistry.js'
-import type { Deliveries } from '../../flowControl/Deliveries.js'
-import { SocketWait, type SocketWaitOwner } from '../../flowControl/server/SocketWait.js'
-import { ServerHeadroom } from '../../flowControl/server/ServerHeadroom.js'
-import { ServerPieceReceiver } from '../../flowControl/server/ServerPieceReceiver.js'
-import type { PieceReceiverOwner } from '../../flowControl/pieces.js'
-import { TransportSocket } from './TransportSocket.js'
+import type { ChannelHandle } from './SessionRegistry.js'
+import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
+import {
+  Demands,
+  Ingress,
+  eventBytes,
+  recordBytes,
+  type IngressOwner,
+  type PathEstimate,
+} from '../../flowControl/PathEstimate.js'
+import type { Urgency } from '../../flowControl/credit.js'
+import { MemoryAccount, channelMemory } from './channelMemory.js'
+import { RoomWakes } from '../LossyStream.js'
+import { Fifo } from '../../../utils/Fifo.js'
 
 type WireSenderOptions = {
   wire: Wire
   transport: ServerTransport<unknown>
-  /** The wire's ping interval, which sizes the frames its headroom sends whole. */
+  /** The wire's ping interval, which sizes the frames it sends whole. */
   pingInterval: number
-  /** What the wire delivered. */
-  deliveries: Deliveries
-  /** The mux's sessions, whose channels on the wire its headroom counts. */
-  sessions: SessionRegistry
-  /** The channels attaching to the wire in this turn, which its headroom counts too. */
+  /** The channels of the session the wire carries, which its backlog counts; undefined before its RECONCILED. */
+  heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
+  /** The channels attaching to the wire in this turn, which its backlog counts too. */
   attaching: ReadonlySet<ServerChannel>
+  /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
+   *  owner drops the wire. */
+  onPastBacklog: () => void
 }
 
-/** A wire's headroom and the receiver that acknowledges what the wire took, on a wire that takes pieces. */
-type WirePieces = { headroom: ServerHeadroom; receiver: ServerPieceReceiver }
-
-/** Sends a wire's frames in call order, and terminates the wire once its backlog passes what its channels allow; the
- *  peers of its channels send through it, and once the wire closed it drops what they send. */
-class WireSender implements PeerSender, SocketWaitOwner, PieceReceiverOwner {
+/** Sends a wire's frames in call order, but for a RECONCILED, which goes ahead of what waits for it; has its owner end
+ *  the wire once the ledger refuses it what it holds beyond its channels. The peers of its channels send through it,
+ *  and once the wire closed it drops what they send. Its `ingress` reads what the page sends on the wire, and its
+ *  RECEIPTs go through it. */
+class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
-  /** Null on a wire that doesn't take pieces (SSE). */
-  readonly pieces: WirePieces | null
-  /** How long the frames that go at once wait behind what the socket holds. */
-  private readonly wait = new SocketWait({ owner: this })
-  private readonly deliveries: Deliveries
-  private readonly sessions: SessionRegistry
+  private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
+  readonly ingress = new Ingress(this)
+  /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
+  private readonly copies = new Fifo<{ end: number; bytes: number }>()
+  /** What waits for the path to take more: lossy values (`LossyStream`). */
+  private readonly roomWakes = new RoomWakes()
+  private readonly demands: Demands
+  private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
-  /** The wire closed: it sends nothing more, holds nothing and delivered nothing. */
-  private closed = false
-  /** What may be written before the backlog is read again against what its channels' flow control allows. */
-  private headroom = 0
+  private readonly onPastBacklog: () => void
+  /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the wire: it hands nothing more.
+   *  `'closed'`: the wire closed: it takes no new sends and holds nothing but the channels' ends kept in `lastEnds`,
+   *  which go to the socket ahead of its close. */
+  private state: 'open' | 'pastBacklog' | 'closed' = 'open'
+  /** What may be written before the backlog is measured again (`measureBacklogRoom`). */
+  private backlogRoom = 0
+  /** What the wire holds for its page that none of its channels holds, held in the ledger as of its last measure. */
+  private readonly memory = new MemoryAccount()
   /** The largest frame sent on the wire. */
   private largestSent = 0
-  /** Its backlog passed that, and the wire is being terminated. */
-  private pastBacklog = false
-  /** The RECONCILE's probes its RECONCILED hasn't answered: a frame ahead of it goes behind their BDP_PING_ACKs. */
-  private probed: { ix: number; probe: number }[] = []
+  /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
+  private owed = false
+  /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
+   *  keeps, and the wire's own control frames, which the next attach sends anew if the wire goes. */
+  private readonly held = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame })
+  /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
+  private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ wire, transport, pingInterval, deliveries, sessions, attaching }: WireSenderOptions) {
+  constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
     this.wire = wire
     this.transport = transport
-    this.pieces = transport.wholeMessages
-      ? {
-          headroom: new ServerHeadroom({ socket: new TransportSocket({ transport, wire }), pingInterval }),
-          receiver: new ServerPieceReceiver({ owner: this }),
-        }
-      : null
-    this.deliveries = deliveries
-    this.sessions = sessions
+    if (transport.wholeMessages) {
+      const socket = {
+        send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
+        copiesOnSend: transport.copiesOnSend === true,
+      }
+      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
+    } else {
+      const queue = transport.queueOf(wire)
+      this.mode = { kind: 'buffered', queue }
+      queue.whenTaken(this.rebalanceMemory)
+    }
+    this.demands = new Demands(this.path, (frame) => this.send(frame))
+    this.heldChannels = heldChannels
     this.attaching = attaching
+    this.onPastBacklog = onPastBacklog
+  }
+
+  /** Whether the page's messages arrive whole, as on a WebSocket, where several frames share one. */
+  get wholeMessages(): boolean {
+    return this.mode.kind === 'socket'
+  }
+
+  private get queue(): WireQueue {
+    const { mode } = this
+    return mode.kind === 'socket' ? mode.sender : mode.queue
+  }
+
+  /** What this side knows of its path to the page. */
+  get path(): PathEstimate {
+    const { mode } = this
+    return mode.kind === 'socket' ? mode.sender.path : mode.queue.path
+  }
+
+  /** The bytes a page's record of `bytes` counts on this wire: a WebSocket's frame, or an upload's record. */
+  units(bytes: number): number {
+    return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
+  }
+
+  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
+   *  copies. */
+  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+    // Its wire's turns stop as it closes (`runInboundTurn`).
+    assert(this.state !== 'closed')
+    const { mode } = this
+    if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
+    else {
+      mode.queue.receipt(receipt, at, feedbackFloor)
+      this.onRoom()
+    }
+    this.releaseCopies()
+    this.rebalanceMemory()
+  }
+
+  /** `SocketSenderOwner`: the path took more. */
+  onRoom(): void {
+    this.roomWakes.wakeAll()
+  }
+
+  wakeOnRoom(wake: () => void): void {
+    if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
+    const { mode } = this
+    if (mode.kind === 'socket') mode.sender.waitsForRoom()
+    else mode.queue.waitsForRoom()
+  }
+
+  /** Channel `ix`'s credit ran out on `axes`. */
+  demand(ix: number, axes: number): void {
+    this.demands.add(ix, axes)
+  }
+
+  /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
+    if (urgency === 'acknowledgement') this.carry(frame)
+    else this.send(frame)
+  }
+
+  /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */
+  copyRoom(): number {
+    if (channelMemory.hasCopyRoom()) return Number.POSITIVE_INFINITY
+    const { path } = this
+    let unread = 0
+    for (const copy of this.copies) if (copy.end > path.took) unread += copy.bytes
+    return WIRE_SEND_AHEAD_MIN_BYTES - unread
+  }
+
+  copied(bytes: number, end: number): void {
+    this.copies.push({ end, bytes })
+    channelMemory.addWireCopies(bytes)
+  }
+
+  /** The page read what the copies up to its receipt held. */
+  private releaseCopies(upTo = this.path.took): void {
+    let released = 0
+    for (let copy = this.copies.peek(); copy !== undefined && copy.end <= upTo; copy = this.copies.peek()) {
+      released += copy.bytes
+      this.copies.shift()
+    }
+    if (released > 0) channelMemory.dropWireCopies(released)
   }
 
   send(frame: Uint8Array<ArrayBuffer>): void {
-    if (this.closed || this.pastBacklog) return
-    if (this.probed.length > 0) this.answerProbes()
-    if (frame[0] === TAG.ACK_RES) this.pieces?.receiver.answering()
+    if (!this.admit(frame)) return
+    if (!this.owed) return this.hand(frame)
+    this.held.push(frame)
+  }
+
+  sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void {
+    if (this.state !== 'open') return
+    this.send(encode.publishTo(index, seq))
+    this.send(body)
+  }
+
+  /** A RECONCILE is answered: the page reads its RECONCILED before what is sent from now, its replay first. */
+  owesReconciled(): void {
+    assertProtocol(!this.owed, 'RECONCILE while its wire owes a RECONCILED')
+    this.owed = true
+    // What is held is measured from its first frame, on every host.
+    this.backlogRoom = 0
+  }
+
+  /** The RECONCILED goes ahead of what was held, and that follows, in order. */
+  sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
+    this.owed = false
+    if (this.admit(reconciled)) this.hand(reconciled)
+    for (const frame of this.held.clear()) this.hand(frame)
+  }
+
+  waitingPublishes(ix: number): number {
+    return this.queue.waitingPublishes(ix) + this.held.publishesOf(ix)
+  }
+
+  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
+    const queued = this.queue.waitingPublishes(ix)
+    this.queue.dropWaitingPublishes(ix, keep, upTo)
+    this.held.dropPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued)
+  }
+
+  dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
+    // From a publish the transport holds on, all of the channel's frames held behind it go too.
+    const fromStart = from === 'start' || this.queue.waitingPublishes(ix) > 0
+    this.queue.dropWaitingFrom(ix, from)
+    this.held.dropFrom(ix, fromStart ? 'start' : 'publish')
+  }
+
+  /** The socket has no byte of what the transport holds, nor of what the wire holds for a RECONCILED, which is newer. */
+  dropUngiven(ix: number): number {
+    const lossy = lossyOf(ix)
+    this.held.remove(lossy.drops)
+    return this.queue.dropUngiven(ix) + lossy.count()
+  }
+
+  /** Counts `frame` against what the wire may hold, whether it is handed now or held for a RECONCILED; false once the
+   *  ledger refused the wire its backlog, and the owner is told, after the turn, to drop the wire. */
+  private admit(frame: Uint8Array<ArrayBuffer>): boolean {
+    if (this.state !== 'open') return false
     if (frame.byteLength > this.largestSent) this.largestSent = frame.byteLength
-    if (frame.byteLength > this.headroom) {
-      this.headroom = this.measureHeadroom()
-      if (this.headroom < 0) {
-        this.pastBacklog = true
-        queueMicrotask(() => this.transport.terminateWire(this.wire))
-        return
+    if (frame.byteLength > this.backlogRoom) {
+      this.backlogRoom = this.measureBacklogRoom()
+      if (this.backlogRoom < 0) {
+        this.state = 'pastBacklog'
+        queueMicrotask(this.onPastBacklog)
+        return false
       }
     }
-    this.headroom -= frame.byteLength
-    const at = performance.now()
-    this.wait.handed(frame.byteLength, passesData(frame[0]!), at)
-    if (this.pieces) this.pieces.headroom.send(frame, at)
+    this.backlogRoom -= frame.byteLength
+    return true
+  }
+
+  /** Gives an admitted frame to the transport. */
+  private hand(frame: Uint8Array<ArrayBuffer>): void {
+    if (this.state !== 'open') return
+    const { mode } = this
+    if (mode.kind === 'socket') mode.sender.send(frame)
     else this.transport.sendNow(this.wire, frame)
   }
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
-    if (this.pieces) this.pieces.headroom.sender.carry(() => frame)
-    else this.send(frame)
+    const { mode } = this
+    if (mode.kind !== 'socket') return this.send(frame)
+    if (this.admit(frame)) mode.sender.carry(() => frame)
   }
 
-  /** `PieceReceiverOwner`: its receiver's acknowledgement goes as any frame of the wire does. */
-  sendAck(frame: Uint8Array<ArrayBuffer>): void {
-    this.send(frame)
+  /** Whether channel `ix`'s next lossy value, of `bytes`, goes on the wire now: nothing of the channel waits ahead of
+   *  it, and the path takes it (`PathEstimate.takesLossy`). */
+  lossyTakes(ix: number, bytes: number): boolean {
+    if (this.state !== 'open' || this.owed || this.queue.waitingPublishes(ix) > 0) return false
+    return this.path.takesLossy(this.pathBytes(bytes), performance.now())
   }
 
-  carryAck(take: () => Uint8Array<ArrayBuffer> | null): void {
-    this.pieces?.headroom.sender.carry(take)
+  /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path
+   *  (`PathEstimate.fallsBehind`). */
+  lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean {
+    return this.path.fallsBehind(this.pathBytes(bytes), oldestAt, now)
   }
 
-  sendWait(): SocketWait {
-    return this.wait
+  /** The bytes its path counts for frames of `bytes`: a WebSocket's, or their SSE events'. */
+  private pathBytes(bytes: number): number {
+    return this.mode.kind === 'socket' ? bytes : eventBytes(bytes)
   }
 
-  deliveredBefore(ms: number): number {
-    return this.closed ? 0 : this.deliveries.beforeHandled(ms)
+  /** The wire closed: drops what is sent from now on and the wakes it holds, and stops its sender. `ends: 'first'`, at an end the server
+   *  decides: the channels' ends decided before it (`ERROR`) that the socket has no byte of are kept, in their order,
+   *  for `handLastEnds` to give the transport once the close is decided; what it holds for a RECONCILED goes after what
+   *  its socket sender holds. `'dropped'` drops them too. */
+  close(ends: 'first' | 'dropped' = 'dropped'): void {
+    if (ends === 'first') this.lastEnds.push(...this.ungivenEnds())
+    else this.lastEnds.length = 0
+    this.state = 'closed'
+    this.owed = false
+    this.held.clear()
+    this.roomWakes.clear()
+    if (this.mode.kind === 'socket') this.mode.sender.close()
+    this.releaseCopies(Number.POSITIVE_INFINITY)
+    this.releaseMemory()
   }
 
-  /** The wire closed: drops what is sent from now on, and stops its headroom. */
-  close(): void {
-    this.closed = true
-    this.pieces?.headroom.close()
+  /** What the wire held for its page goes from the ledger once nothing holds it: at once, but for the events its stream
+   *  still holds, which stay in it till the stream lets go of them (`whenLetGo`). */
+  private releaseMemory(): void {
+    const { mode } = this
+    if (mode.kind === 'socket') return this.memory.release()
+    const more = mode.queue.copiedBytes - this.memory.heldBytes
+    if (more > 0) this.memory.hold(more)
+    else this.memory.letGo(-more)
+    mode.queue.whenLetGo(() => this.memory.release())
   }
 
-  /** Answers the probe ahead of the next frame, unless the RECONCILED goes first. */
-  addProbe(ix: number, probe: number): void {
-    this.probed.push({ ix, probe })
+  /** Gives the transport the channels' ends `close('first')` kept, as they would have gone on the wire. */
+  handLastEnds(): void {
+    for (const frame of this.lastEnds.splice(0)) this.transport.sendNow(this.wire, frame)
   }
 
-  /** The RECONCILED going out answers the probes. */
-  dropProbes(): void {
-    this.probed = []
+  /** The channels' ends the socket has no byte of, taken from what holds them, in the order they go. */
+  private ungivenEnds(): Uint8Array<ArrayBuffer>[] {
+    const ends: Uint8Array<ArrayBuffer>[] = []
+    const take = (frame: Uint8Array<ArrayBuffer>) => {
+      if (frame[0] !== TAG.ERROR) return false
+      ends.push(frame)
+      return true
+    }
+    if (this.mode.kind === 'socket') this.mode.sender.dropUngivenWhere(take)
+    for (const frame of this.held) take(frame)
+    return ends
   }
 
-  /** What its socket holds unsent, and what its piece sender hasn't handed it. */
+  /** What its socket holds unsent, and what its sender hasn't handed it. */
   bufferedAmount(): number | undefined {
-    if (this.closed) return 0
+    if (this.state === 'closed') return 0
     const socket = this.transport.bufferedAmount(this.wire)
-    return socket === undefined ? undefined : socket + (this.pieces?.headroom.sender.unhandedBytes ?? 0)
+    const unhanded = this.mode.kind === 'socket' ? this.mode.sender.unhandedBytes : 0
+    return socket === undefined ? undefined : socket + unhanded
   }
 
-  /** What a frame that goes at once counts as ahead of it: the transport's `queuedAhead` where it has one. */
-  queuedAhead(): number | undefined {
-    if (this.closed) return 0
-    return this.transport.queuedAhead ? this.transport.queuedAhead(this.wire) : this.bufferedAmount()
+  /** Its page took what it was sent: what the ledger holds for the wire and it no longer holds goes. A wire the ledger
+   *  holds nothing for has nothing to let go of. */
+  readonly rebalanceMemory = (): void => {
+    if (this.state === 'closed' || this.memory.heldBytes === 0) return
+    this.backlogRoom = Math.max(0, this.measureBacklogRoom())
   }
 
-  /** Each answer says no credit ran out and names no round trip. */
-  private answerProbes(): void {
-    const probed = this.probed
-    this.probed = []
-    for (const { ix, probe } of probed) this.send(encode.bdpPingAck(ix, probe, Infinity, Infinity))
+  /** What the wire may hold, less what it holds, in its socket, for a RECONCILED and as its events' copies: below 0 once
+   *  the ledger refuses the wire the part of that no channel holds. What it may hold is what its channels hold, room for one
+   *  largest frame, and what the ledger holds for the wire: what passes the first two is what nothing else bounds, the
+   *  answers to what its page sends and the copies of what its page doesn't take, which this takes to the ledger. Each
+   *  event counts as its frame and as its copy. `Infinity` if the runtime can't tell the socket's while no RECONCILED is
+   *  owed: what is held counts on every host, the socket's as nothing where unknown. */
+  private measureBacklogRoom(): number {
+    const socket = this.bufferedAmount()
+    let allowed = this.largestSent
+    for (const channel of this.attaching) allowed += channel._memory.heldBytes
+    for (const { channel } of this.heldChannels()?.values() ?? [])
+      if (!this.attaching.has(channel)) allowed += channel._memory.heldBytes
+    // What the wire's events take as copies of their frames: SSE's base64.
+    const copied = this.mode.kind === 'buffered' ? this.mode.queue.copiedBytes : 0
+    const holds = (socket ?? 0) + this.held.bytes + copied
+    this.holdForWire(holds - allowed)
+    return socket === undefined && !this.owed ? Infinity : this.memory.heldBytes + allowed - holds
   }
 
-  /** What its channels' flow control lets the wire hold, less what it holds; `Infinity` if the runtime can't tell. */
-  private measureHeadroom(): number {
-    const backlog = this.bufferedAmount()
-    if (backlog === undefined) return Infinity
-    let allowed = WIRE_SEND_BACKLOG_BASE_BYTES
-    for (const channel of this.channels()) allowed += channel._sendAllowance() + this.largestSent
-    return allowed - backlog
-  }
-
-  /** The channels the wire's send headroom counts: its session's, and those attaching in this turn. */
-  private channels(): Set<ServerChannel> {
-    const sessionId = this.transport.getSessionId(this.wire)
-    const session = sessionId === undefined ? undefined : this.sessions.peekSession(sessionId)
-    const channels = new Set(this.attaching)
-    for (const { channel } of session?.values() ?? []) channels.add(channel)
-    return channels
+  /** Has the ledger hold `bytes` for the wire, none where they are below 0, and as much again where that lets go of
+   *  nothing, so the wire measures again only once it holds about that much more. What the ledger refuses stays unheld. */
+  private holdForWire(bytes: number): void {
+    const need = Math.max(0, bytes)
+    const held = this.memory.heldBytes
+    if (need <= held) {
+      if (held > 2 * need) this.memory.letGo(held - 2 * need)
+      return
+    }
+    if (this.memory.tryHold(need - held) && this.memory.fits(need)) this.memory.hold(need)
   }
 }

@@ -1,56 +1,158 @@
 export { WsTransport }
 
 import { assert } from '../../../utils/assert.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_TRANSPORT,
   WS_CLOSE_PAGE_LEFT,
+  WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
   WS_PROBE_TIMEOUT_MS,
 } from '../../constants.js'
-import { PieceSender } from '../../flowControl/pieces.js'
-import { ClientHeadroom, type ClientHeadroomOwner } from '../../flowControl/client/ClientHeadroom.js'
-import { ClientPieceReceiver } from '../../flowControl/client/ClientPieceReceiver.js'
-import { Uplink } from '../../flowControl/client/Uplink.js'
-import { Downlink } from '../../flowControl/client/Downlink.js'
-import { decode, encode, isOneFrame, messageFrames, withTook, type DecodedFrame } from '../../wire/frame.js'
-import { TAG } from '../../wire/tags.js'
+import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
+import { Fragments } from '../../wire/fragments.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
+import { SocketSender } from '../../wire/SocketSender.js'
+import { TAG, isPublishBody } from '../../wire/tags.js'
+import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
+import { WireLink } from './WireLink.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 import type { OutboundFrame } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { getWireUrl } from './getSessionUrl.js'
+import { endOfWire } from './readAnswer.js'
+import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
-/** What a WebSocket's frames go through, each way; the server's `WirePieces` holds its headroom and receiver. */
-type WirePieces = {
-  uplink: Uplink
-  downlink: Downlink
-  headroom: ClientHeadroom
-  sender: PieceSender
-  receiver: ClientPieceReceiver
+type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
+/** The frames a message completes, each with its bytes. */
+type ReadFrames = { frame: ReceivedFrame; bytes: number }[]
+
+/** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
+ *  read and grants, and the frames that come in pieces. */
+class PageSocket {
+  readonly sender: SocketSender
+  readonly link: WireLink
+  private readonly fragments = new Fragments()
+  private readonly pair = pairPublishes()
+  /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
+  private bodyPiece: PieceFrame | null = null
+
+  constructor(ws: WebSocket, pingInterval: number, onRoom: () => void) {
+    // A closing socket would discard the message with a console error: the replay resends what the page sent.
+    const send = (message: Uint8Array<ArrayBuffer>) => {
+      if (ws.readyState <= WebSocket.OPEN) ws.send(message)
+    }
+    this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
+    this.link = new WireLink(this.sender.path, (frame, urgency) => {
+      if (urgency === 'acknowledgement') this.sender.carry(() => frame)
+      else this.sender.send(frame)
+    })
+  }
+
+  /** The tag of the RECONCILED or other frame of the wire's own not yet whole. */
+  get heldTag(): number | undefined {
+    return this.fragments.heldTag()
+  }
+
+  /** Reads a message that arrived at `at`, handing `take` the frames it completes; false where the wire closes. The
+   *  RECEIPTs and RECEIPT_REQs of the path go to the link here; `take` gets them for their channels' rows. */
+  read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame, bytes: number) => void): boolean {
+    const { ingress } = this.link
+    ingress.arrived(at)
+    const read: ReadFrames = []
+    try {
+      const body = this.bodyPiece
+      this.bodyPiece = null
+      if (body !== null) {
+        ingress.counted(raw.byteLength)
+        this.addPiece(body, raw, at, read)
+      } else {
+        const frames = isOneFrame(raw) ? [raw] : Array.from(messageFrames(raw))
+        for (const [i, each] of frames.entries()) {
+          if (countsFrontier(each)) ingress.counted(each.byteLength)
+          const frame = decode(each)
+          if (frame.tag !== TAG.PIECE) this.readFrame(frame, each.byteLength, at, read)
+          else if (frame.piece.byteLength > 0) this.addPiece(frame, frame.piece, at, read)
+          else {
+            // A descriptor: the body's own bytes are the next message.
+            assertProtocol(i === frames.length - 1 && frame.kind === PIECE_KIND.ROUTED, 'PIECE with no bytes')
+            this.bodyPiece = frame
+          }
+        }
+      }
+    } catch (err) {
+      // A malformed frame of the server's closes the wire, and is also reported as uncaught.
+      if (err instanceof ProtocolViolationError) {
+        queueMicrotask(() => {
+          throw err
+        })
+      }
+      return false
+    }
+    for (const { frame, bytes } of read) take(frame, bytes)
+    return true
+  }
+
+  /** A frame its pieces complete is read as one that came whole. */
+  private addPiece(piece: PieceFrame, bytes: Uint8Array, at: number, read: ReadFrames): void {
+    const assembled = this.fragments.add(piece, bytes)
+    if (assembled === null) return
+    const frame = decode(assembled.frame)
+    assertProtocol(assembled.head !== null || !isPublishBody(frame.tag), 'publish body in pieces with no route')
+    this.readFrame(frame, assembled.frame.byteLength, at, read, assembled.head)
+  }
+
+  private readFrame(
+    frame: DecodedFrame,
+    bytes: number,
+    at: number,
+    read: ReadFrames,
+    head: { index: number; seq: number } | null = null,
+  ) {
+    if (frame.tag === TAG.RECEIPT) {
+      this.sender.receipt(frame, at)
+      if (frame.rows.length === 0) return
+    } else if (frame.tag === TAG.RECEIPT_REQ) {
+      this.link.ingress.marked(frame.mark, frame.demand !== null)
+      if (frame.demand === null) return
+    }
+    const paired = this.pair(frame, head)
+    if (paired !== null) read.push({ frame: paired, bytes })
+  }
+
+  close(): void {
+    this.sender.close()
+    this.fragments.clear()
+  }
 }
+
+type Connecting = { tag: 'connecting'; ws: WebSocket; socket: PageSocket; startedAt: number }
+type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; ws: WebSocket; socket: PageSocket }
+
+const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
   telefuncUrl: string
   owner: TransportOwner
 }
 
-class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
+class WsTransport implements UpgradeTarget {
   readonly type = CHANNEL_TRANSPORT.WS
   readonly carriesReconcileInOpen = false
-  readonly batched = false
+  readonly rideMs = 0
   heartbeat: Heartbeat | null = null
-  /** The probe its PONG proved, till the transport adopts it or it ends: the server counts every frame its socket
-   *  carries, so adoption keeps its pieces. */
+  /** The transport tracks the probe from opening until it ends or is adopted. The server counts every frame on the
+   *  same socket, so adoption keeps its `PageSocket`. */
   private probed: PendingProbe | null = null
-  private ws: WebSocket | null = null
-  /** The wire the page left, still read until the next takes over; its headroom's timers may still send. */
-  private abandoned: { ws: WebSocket; headroom: ClientHeadroom } | null = null
-  private connecting = false
-  /** The live wire's, set with it by `setupHandlers`: none before the first. */
-  private pieces: WirePieces | null = null
+  private socket: SocketState = IDLE_SOCKET
+  /** The wire the page left, still read until the next takes over; its sender's timers may still send. */
+  private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
   private drainCallbacks: Array<() => void> = []
+  private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
@@ -69,14 +171,18 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const base = typeof window === 'undefined' ? undefined : window.location.href
     const url = new URL(getWireUrl(this.telefuncUrl), base)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    // A WebSocket URL may have no fragment.
+    url.hash = ''
     return url.href
   }
 
-  /** A page that leaves for good says so in its sockets' close code; one kept in the back/forward cache keeps them. */
+  /** A page that leaves for good says so in its sockets' close code, and opens none it was opening; one kept in the
+   *  back/forward cache keeps them. */
   private readonly onPageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) return
+    this.letGoConnecting()
     try {
-      this.ws?.close(WS_CLOSE_PAGE_LEFT)
+      if (this.socket.tag === 'open') this.socket.ws.close(WS_CLOSE_PAGE_LEFT)
     } catch {}
     this.probed?.pageLeft()
   }
@@ -89,12 +195,12 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
       return null
     }
     ws.binaryType = 'arraybuffer'
-    const probe = new PendingProbe(ws, this.wirePieces(ws), owner, (ended) => {
+    const probe = new PendingProbe(ws, this.pageSocket(ws), owner, (ended) => {
       if (this.probed === ended) this.probed = null
     })
-    if (!(await probe.proven())) return null
     this.probed = probe
-    // A RECONCILED may have come while it waited for the PONG.
+    if ((await probe.opened()) === false) return null
+    // Use the latest ping interval in case it changed while the probe opened.
     probe.setPingInterval(this.pingInterval)
     return probe
   }
@@ -103,59 +209,81 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     const probed = this.probed
     assert(probed !== null)
     this.probed = null
-    const { ws, pieces } = probed.handOver()
-    this.ws = ws
-    this.connecting = false
-    this.setupHandlers(ws, pieces)
+    const { ws, socket } = probed.handOver()
+    this.setupHandlers(ws, socket)
   }
 
   start(): void {
-    if (this.connecting || this.hasWire()) return
-
-    this.connecting = true
-
+    assert(this.socket.tag === 'idle')
     let ws: WebSocket
     try {
       ws = new WebSocket(this.wsUrl())
     } catch {
-      this.connecting = false
-      this.owner.onTransportClosed(this)
+      this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
       return
     }
-
-    this.ws = ws
     ws.binaryType = 'arraybuffer'
-
-    ws.onopen = () => {
-      if (this.ws !== ws) return
-      this.handleOpen(ws)
-    }
-
-    this.setupHandlers(ws, this.wirePieces(ws))
+    const socket: Connecting = { tag: 'connecting', ws, socket: this.pageSocket(ws), startedAt: performance.now() }
+    this.socket = socket
+    ws.onopen = () => this.adopt(socket)
+    onUnopenedEnd(ws, () => this.connectFailed(socket))
   }
 
-  private handleOpen(ws: WebSocket): void {
-    if (this.ws !== ws) return
-    this.connecting = false
-    this.owner.onTransportOpen(this)
+  private adopt(socket: Connecting): void {
+    if (this.socket !== socket) return
+    this.setupHandlers(socket.ws, socket.socket)
+    this.owner.onTransportAnswered(this)
+    this.owner.onTransportOpen(this, socket.startedAt)
+  }
+
+  /** The socket failed before it opened, once. */
+  private connectFailed(socket: Connecting): void {
+    if (this.socket !== socket) return
+    this.socket = IDLE_SOCKET
+    this.letGo(socket)
+    this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
+  }
+
+  cancelAttempt(): void {
+    const socket = this.socket
+    if (socket.tag === 'idle') return
+    this.socket = IDLE_SOCKET
+    this.letGo(socket)
+    this.settleDrained()
+  }
+
+  private letGoConnecting(): void {
+    const socket = this.socket
+    if (socket.tag !== 'connecting') return
+    this.socket = IDLE_SOCKET
+    this.letGo(socket)
+  }
+
+  /** Close a cancelled socket before it can send any frames, even if its open event is already queued. */
+  private letGo({ ws, socket }: { ws: WebSocket; socket: PageSocket }): void {
+    ws.onopen = () => ws.close()
+    ws.onmessage = ws.onclose = ws.onerror = null
+    socket.close()
+    try {
+      ws.close()
+    } catch {}
   }
 
   attachHeartbeat(heartbeat: Heartbeat): void {
     this.heartbeat = heartbeat
-    // What the server announced comes at the rate it arrives at; a PONG, behind what the page announced.
-    heartbeat.expectFrom(() =>
-      Math.max(this.pieces?.receiver.expectedBy(heartbeat.pongTimeoutMs) ?? 0, this.pieces?.sender.acknowledgedBy ?? 0),
-    )
+    this.firstPing = 'waiting'
   }
 
   detachHeartbeat(): void {
     this.heartbeat?.stop()
     this.heartbeat = null
+    if (this.firstPing && this.firstPing !== 'waiting') clearTimeout(this.firstPing.timer)
+    this.firstPing = null
   }
 
   drained(): Promise<void> {
-    // A socket sends what it buffered before its close, but not what waits in its piece sender for headroom.
-    if (!this.ws || !this.pieces?.sender.waitingBytes) return Promise.resolve()
+    // A socket sends what it buffered before its close, but not what waits in its sender for room.
+    if (this.socket.tag !== 'open' || !this.socket.socket.sender.waitingBytes) return Promise.resolve()
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
@@ -163,162 +291,169 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  /** Every frame `ws` carries goes through its headroom's sender, which counts the bytes its receiver acknowledges. */
-  private wirePieces(ws: WebSocket): WirePieces {
-    const uplink = new Uplink()
-    const downlink = new Downlink(uplink)
-    const headroom = new ClientHeadroom({
-      socket: {
-        // A closing socket would discard the message with a console error: the replay resends what the page sent.
-        send: (message) => {
-          if (ws.readyState <= WebSocket.OPEN) ws.send(message)
-        },
-        get bufferedAmount() {
-          return ws.bufferedAmount
-        },
-      },
-      pingInterval: this.pingInterval,
-      uplink,
-      downlink,
-      owner: this,
-    })
-    return {
-      uplink,
-      downlink,
-      headroom,
-      sender: headroom.sender,
-      receiver: new ClientPieceReceiver({ owner: headroom }),
-    }
+  private pageSocket(ws: WebSocket): PageSocket {
+    const socket: PageSocket = new PageSocket(ws, this.pingInterval, () => this.onRoom(socket))
+    return socket
   }
 
-  private setupHandlers(ws: WebSocket, pieces: WirePieces): void {
-    const { downlink, headroom, sender, receiver } = pieces
-    this.pieces = pieces
-    const take = (frame: DecodedFrame, byteLength: number, at: number): boolean => {
-      if (frame.tag === TAG.PIECES_ACK) {
-        if (!headroom.acknowledged(frame)) return false
-        this.headroomChanged(sender)
-      } else if (frame.tag === TAG.PONG) {
-        sender.heartbeat(frame.took, at)
-        this.heartbeat?.resetPong()
+  private setupHandlers(ws: WebSocket, socket: PageSocket): void {
+    this.socket = { tag: 'open', ws, socket }
+    const take = (frame: ReceivedFrame, byteLength: number): void => {
+      if (frame.tag === TAG.PONG) {
+        this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
-      } else this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
-      return true
+      } else {
+        this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
+      }
     }
     ws.onmessage = ({ data }: MessageEvent) => {
       const now = performance.now()
-      const raw = new Uint8Array(data as ArrayBuffer)
-      this.heartbeat?.noteReceived(raw.byteLength, now)
-      downlink.delivered(raw.byteLength, now)
-      headroom.received()
-      if (!receiveMessage(receiver, raw, now, take)) ws.close()
+      const took = socket.sender.path.took
+      this.heartbeatOf(ws)?.noteReceived(now)
+      if (!socket.read(new Uint8Array(data as ArrayBuffer), now, take)) ws.close()
+      else if (socket.heldTag === TAG.RECONCILED && ws !== this.abandoned?.ws)
+        this.owner.onTransportReconciledPiece(this)
+      if (socket.sender.path.took > took) this.heartbeatOf(ws)?.noteConfirmed(now)
     }
-    ws.onclose = ({ code }: CloseEvent) => {
-      headroom.close()
-      if (this.ws === ws) this.ws = null
-      this.connecting = false
+    ws.onclose = ({ code, reason }: CloseEvent) => {
+      socket.close()
+      if (this.socket.tag === 'open' && this.socket.ws === ws) this.socket = IDLE_SOCKET
       this.settleDrained()
-      this.owner.onTransportClosed(this, { otherWireVersion: code === WS_CLOSE_WIRE_VERSION })
+      // The server encodes a refusal in the close reason.
+      if (code === WS_CLOSE_REFUSED) this.owner.onTransportClosed(this, endOfWire(reason))
+      else if (code === WS_CLOSE_WIRE_VERSION) this.owner.onTransportClosed(this, { kind: 'wrong-wire-version' })
+      else this.owner.onTransportClosed(this)
     }
     ws.onerror = () => {}
   }
 
-  /** `ClientHeadroomOwner`: the live wire's sender sends what waited. */
-  onHeadroom(headroom: ClientHeadroom): void {
-    if (this.ws === null || this.pieces?.headroom !== headroom) return
-    headroom.sendWaiting()
-    this.headroomChanged(headroom.sender)
+  /** The heartbeat of `ws`'s wire; none once the page left that socket, which then says nothing of the wire in use. */
+  private heartbeatOf(ws: WebSocket): Heartbeat | null {
+    return this.socket.tag === 'open' && this.socket.ws === ws ? this.heartbeat : null
   }
 
-  /** What waited in its sender may have gone. */
-  private headroomChanged(sender: PieceSender): void {
-    if (sender.waitingBytes === 0) this.settleDrained()
+  /** Room freed on the live wire, for what its channels queued. */
+  private onRoom(socket: PageSocket): void {
+    if (this.socket.tag !== 'open' || this.socket.socket !== socket) return
+    if (socket.sender.waitingBytes === 0) this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
 
   hasWire(): boolean {
-    return this.ws !== null
+    return this.socket.tag === 'open'
   }
 
   isConnecting(): boolean {
-    return this.connecting
+    return this.socket.tag === 'connecting'
   }
 
-  sendFrame(frame: OutboundFrame): void {
-    assert(this.ws && this.pieces)
-    if (frame.kind === 'acknowledgement') this.pieces.sender.carry(() => frame.frame)
-    else this.pieces.headroom.send(frame.frame)
+  sendFrame({ kind, frame }: OutboundFrame): void {
+    const socket = this.socket
+    assert(socket.tag === 'open')
+    const { sender } = socket.socket
+    if (kind === 'acknowledgement') sender.carry(() => frame)
+    else sender.send(frame)
+    if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
   }
 
-  headroom(): number {
-    assert(this.pieces)
-    return this.pieces.headroom.headroomPastSent()
+  takes(ix: number, ahead = 0): boolean {
+    assert(this.pageSocketNow)
+    return this.pageSocketNow.sender.takes(ix, ahead)
   }
 
-  get uplink(): Uplink {
-    assert(this.pieces)
-    return this.pieces.uplink
+  takesLossy(ix: number, bytes: number): boolean {
+    assert(this.pageSocketNow)
+    return this.pageSocketNow.sender.takesLossy(ix, bytes)
   }
 
-  get downlink(): Downlink {
-    assert(this.pieces)
-    return this.pieces.downlink
+  waitsForRoom(): void {
+    this.pageSocketNow?.sender.waitsForRoom()
   }
 
-  /** What its socket holds unsent, and what its piece sender hasn't handed it. */
+  private get pageSocketNow(): PageSocket | null {
+    return this.socket.tag === 'idle' ? null : this.socket.socket
+  }
+
+  get link(): WireLink {
+    assert(this.pageSocketNow)
+    return this.pageSocketNow.link
+  }
+
+  /** What its socket holds unsent, and what its sender hasn't handed it. */
   bufferedAmount(): number {
-    return (this.ws?.bufferedAmount ?? 0) + (this.pieces?.sender.unhandedBytes ?? 0)
+    const socket = this.socket
+    if (socket.tag === 'idle') return 0
+    const buffered = socket.tag === 'open' ? socket.ws.bufferedAmount : 0
+    return buffered + socket.socket.sender.unhandedBytes
+  }
+
+  /** What waits behind the rest of a frame, which goes whole. */
+  dropQueued(ix: number): void {
+    this.pageSocketNow?.sender.dropWaitingFrom(ix, 'start')
   }
 
   abandonActiveTransport(): void {
-    const ws = this.ws
-    if (!ws) return
-    this.ws = null
+    const socket = this.socket
+    if (socket.tag !== 'open') return
+    const { ws, socket: pageSocket } = socket
+    this.socket = IDLE_SOCKET
     this.closeAbandonedTransport()
-    assert(this.pieces)
-    const { headroom } = this.pieces
-    this.abandoned = { ws, headroom }
+    this.abandoned = { ws, socket: pageSocket }
     ws.onopen = ws.onerror = null
-    ws.onclose = () => headroom.close()
+    ws.onclose = () => pageSocket.close()
     this.settleDrained()
   }
 
   closeAbandonedTransport(): void {
     if (!this.abandoned) return
-    const { ws, headroom } = this.abandoned
+    const { ws, socket } = this.abandoned
     this.abandoned = null
     ws.onmessage = ws.onclose = null
-    headroom.close()
+    socket.close()
     try {
       ws.close()
     } catch {}
   }
 
   applyReconciledSettings(ctrl: ReconciledPayload): void {
-    assert(this.pieces) // a RECONCILED came on its wire
+    assert(this.pageSocketNow) // a RECONCILED came on its wire
     this.pingInterval = ctrl.pingInterval
-    this.pieces.sender.setPingInterval(this.pingInterval)
+    this.pageSocketNow.sender.setPingInterval(this.pingInterval)
     this.probed?.setPingInterval(this.pingInterval)
-    // The server sends nothing on a wire before the page's first frame arrived: that frame crossed by now.
-    this.pieces.sender.answered(performance.now())
   }
 
-  sendPing(frame: Uint8Array<ArrayBuffer>): void {
-    if (this.ws?.readyState !== WebSocket.OPEN) return
-    assert(this.pieces)
-    this.pieces.sender.send(withTook(frame, this.pieces.receiver.took), 0)
+  sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
+    if (now) this.flushFirstPing()
+    if (now || this.firstPing !== 'waiting') return this.sendPingFrame(frame)
+    // The first heartbeat can share the controls queued with the first downlink frames.
+    this.firstPing = { frame, timer: setTimeout(this.flushFirstPing) }
+  }
+
+  private readonly flushFirstPing = (): void => {
+    const first = this.firstPing
+    if (first === null || first === 'waiting') return
+    clearTimeout(first.timer)
+    this.firstPing = null
+    this.sendPingFrame(first.frame)
+  }
+
+  private sendPingFrame(frame: Uint8Array<ArrayBuffer>): void {
+    const socket = this.socket
+    if (socket.tag !== 'open' || socket.ws.readyState !== WebSocket.OPEN) return
+    socket.socket.sender.send(frame)
   }
 
   dispose(): void {
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
-    this.connecting = false
+    this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
-    if (this.ws) this.pieces?.sender.flush()
-    if (this.ws) this.pieces?.headroom.close()
-    const ws = this.ws
-    this.ws = null
-    if (ws) {
+    const socket = this.socket
+    this.socket = IDLE_SOCKET
+    if (socket.tag === 'open') {
+      const { ws, socket: pageSocket } = socket
+      pageSocket.sender.flush()
+      pageSocket.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
       try {
         ws.close(WS_CLOSE_PAGE_LEFT)
@@ -329,43 +464,44 @@ class WsTransport implements UpgradeTarget, ClientHeadroomOwner {
   }
 }
 
-/** A probed WebSocket and its pieces, the probe's own till the transport adopts them: its first PONG proves the wire,
- *  and from then on, till it ends, what it receives goes to `owner`. */
+/** A WebSocket and its `PageSocket`, the probe's own till the transport adopts them. Once open, it reports to `owner`. */
 class PendingProbe implements ProbeWire {
-  private phase = 'proving' as 'proving' | 'reporting' | 'adopted' | 'ended'
-  private settleProof: (alive: boolean) => void = () => {}
-  private readonly proof = new Promise<boolean>((resolve) => (this.settleProof = resolve))
-  private readonly timer = setTimeout(() => this.settleProof(false), WS_PROBE_TIMEOUT_MS)
+  private phase: 'opening' | 'reporting' | 'adopted' | 'ended' = 'opening'
+  private readonly openResult: Deferred<boolean>
+  private readonly timer: ReturnType<typeof setTimeout>
   private readonly ws: WebSocket
-  private readonly pieces: WirePieces
+  private readonly socket: PageSocket
   private readonly owner: ProbeOwner
-  /** Told once it ends, proven or not. */
   private readonly onEnded: (probe: PendingProbe) => void
 
-  constructor(ws: WebSocket, pieces: WirePieces, owner: ProbeOwner, onEnded: (probe: PendingProbe) => void) {
+  constructor(ws: WebSocket, socket: PageSocket, owner: ProbeOwner, onEnded: (probe: PendingProbe) => void) {
     this.ws = ws
-    this.pieces = pieces
+    this.socket = socket
     this.owner = owner
     this.onEnded = onEnded
+    this.openResult = createDeferred<boolean>()
+    this.timer = setTimeout(() => this.openResult.resolve(false), WS_PROBE_TIMEOUT_MS)
     ws.onmessage = ({ data }: MessageEvent) => {
-      if (!receiveMessage(pieces.receiver, new Uint8Array(data as ArrayBuffer), performance.now(), this.take))
-        ws.close()
+      if (!socket.read(new Uint8Array(data as ArrayBuffer), performance.now(), this.take)) ws.close()
     }
-    ws.onclose = () => {
-      const wasReporting = this.phase === 'reporting'
-      this.end()
-      if (wasReporting) owner.onProbeClosed()
+    onUnopenedEnd(ws, () => this.end())
+    ws.onopen = () => {
+      ws.onclose = () => {
+        const wasReporting = this.phase === 'reporting'
+        this.end()
+        if (wasReporting) owner.onProbeClosed()
+      }
+      ws.onerror = () => {}
+      this.openResult.resolve(true)
     }
-    ws.onerror = () => {}
-    ws.onopen = () => pieces.sender.send(encode.ping(), 0)
   }
 
-  /** Whether its PONG came in time; from then on it reports to its owner. If not, it ended. */
-  async proven(): Promise<boolean> {
-    const alive = await this.proof
+  /** Whether the socket opened in time. READY proves the wire before the barrier goes. */
+  async opened(): Promise<boolean> {
+    const opened = await this.openResult.promise
     clearTimeout(this.timer)
-    // Its socket may have closed between the PONG and this line.
-    if (!alive || this.phase === 'ended') {
+    // The socket may have closed since the open event.
+    if (opened === false || this.phase === 'ended') {
       this.end()
       return false
     }
@@ -373,22 +509,20 @@ class PendingProbe implements ProbeWire {
     return true
   }
 
-  /** The transport takes its socket and pieces: the probe owns nothing from here on. */
-  handOver(): { ws: WebSocket; pieces: WirePieces } {
+  /** The transport takes its socket: the probe owns nothing from here on. */
+  handOver(): { ws: WebSocket; socket: PageSocket } {
     assert(this.phase === 'reporting')
     this.phase = 'adopted'
-    return { ws: this.ws, pieces: this.pieces }
+    return { ws: this.ws, socket: this.socket }
   }
 
   ping(): void {
-    try {
-      this.pieces.sender.send(withTook(encode.ping(), this.pieces.receiver.took), 0)
-    } catch {}
+    this.send(encode.ping())
   }
 
   send(frame: Uint8Array<ArrayBuffer>): void {
     try {
-      this.pieces.sender.send(frame, 0)
+      this.socket.sender.send(frame)
     } catch {
       // Socket died between the open event and this send — `onProbeClosed` aborts the attempt.
     }
@@ -398,12 +532,8 @@ class PendingProbe implements ProbeWire {
     if (this.phase !== 'adopted') this.end()
   }
 
-  get uplink(): Uplink {
-    return this.pieces.uplink
-  }
-
   setPingInterval(pingInterval: number): void {
-    this.pieces.sender.setPingInterval(pingInterval)
+    this.socket.sender.setPingInterval(pingInterval)
   }
 
   /** The page left for good: its socket says so, and its close ends it. */
@@ -417,71 +547,28 @@ class PendingProbe implements ProbeWire {
   discard(): void {
     const { ws } = this
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-    this.pieces.sender.flush()
+    this.socket.sender.flush()
     this.pageLeft()
     this.end()
   }
 
-  private readonly take = (frame: DecodedFrame, byteLength: number, at: number): boolean => {
-    const { headroom, sender } = this.pieces
-    if (frame.tag === TAG.PIECES_ACK) return headroom.acknowledged(frame)
-    if (frame.tag === TAG.PONG) {
-      sender.heartbeat(frame.took, at)
-      if (this.phase === 'reporting') this.owner.onProbePong()
-      else this.settleProof(true)
-    } else if (this.phase === 'reporting') this.owner.onProbeFrame(frame, byteLength)
-    return true
+  private readonly take = (frame: ReceivedFrame, byteLength: number): void => {
+    if (this.phase !== 'reporting') return
+    if (frame.tag === TAG.PONG) this.owner.onProbePong()
+    else this.owner.onProbeFrame(frame, byteLength)
   }
 
-  /** The one way it ends: its socket closed, its proof failed, or the upgrade or the transport let it go. */
+  /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
   private end(): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
+    this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
     clearTimeout(this.timer)
-    this.settleProof(false)
-    this.pieces.headroom.close()
+    this.openResult.resolve(false)
+    this.socket.close()
     this.onEnded(this)
     try {
       this.ws.close()
     } catch {}
   }
-}
-
-/** Hands `take` the frames of a WebSocket message that arrived at `at`; false where its wire closes. */
-function receiveMessage(
-  receiver: ClientPieceReceiver,
-  raw: Uint8Array<ArrayBuffer>,
-  at: number,
-  take: (frame: DecodedFrame, byteLength: number, at: number) => boolean,
-): boolean {
-  // The frames before a message's last ride on it: each taken as it would be alone, but not dated apart from the last.
-  const riding: { frame: DecodedFrame; bytes: number }[] = []
-  let last: DecodedFrame | null = null
-  let lastBytes = 0
-  try {
-    const frames = isOneFrame(raw) ? [raw] : Array.from(messageFrames(raw))
-    const own = frames.pop()!
-    for (const each of frames) {
-      const frame = decode(each)
-      receiver.arrived(frame.tag, each.byteLength, at, 'riding')
-      riding.push({ frame, bytes: each.byteLength })
-    }
-    const frame = decode(own)
-    if (frame.tag === TAG.ANNOUNCE) receiver.announce(frame.bytes, at, frame.floor)
-    else if (frame.tag === TAG.PIECE) {
-      const whole = receiver.add(frame.total, frame.piece, at)
-      if (whole !== null) {
-        last = decode(whole)
-        lastBytes = whole.byteLength
-      }
-    } else {
-      receiver.arrived(frame.tag, own.byteLength, at, 'alone')
-      last = frame
-      lastBytes = own.byteLength
-    }
-  } catch {
-    return false
-  }
-  for (const { frame, bytes } of riding) if (!take(frame, bytes, at)) return false
-  return last === null || take(last, lastBytes, at)
 }
