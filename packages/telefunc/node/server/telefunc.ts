@@ -9,6 +9,7 @@ import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeH
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isTelefuncUrl } from './isTelefuncUrl.js'
+import { assertTelefunctions, type Telefunctions } from './runTelefunc/valueCatalog.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
@@ -26,6 +27,7 @@ type HttpRequestResolved = {
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
   gcRegistry?: GcRegistry
+  telefunctions?: Telefunctions
 }
 
 type HttpRequest =
@@ -40,12 +42,16 @@ type HttpRequest =
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+      telefunctions?: Telefunctions
     }
   | {
       /** The request object. */
       request: Request
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+      telefunctions?: Telefunctions
     }
   | {
       /** The URL of the HTTP Request */
@@ -58,6 +64,8 @@ type HttpRequest =
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+      telefunctions?: Telefunctions
     }
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
@@ -115,15 +123,15 @@ function assertRequestSignalFlag(): void {
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  context?: Telefunc.Context,
+  { context, telefunctions }: { context?: Telefunc.Context; telefunctions?: Telefunctions } = {},
 ): Promise<boolean> {
   const url = req.originalUrl || req.url
   const pathname = url && getRequestPathname(url)
-  if (!url || !pathname || !(await isTelefuncUrl(pathname))) return false
+  if (!url || !pathname || !(await isTelefuncUrl(pathname, telefunctions))) return false
   // Another request listener may answer while the check awaits.
   if (res.headersSent) return false
 
-  const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
+  const input = { url, method: req.method || 'GET', readable: req, headers: req.headers, telefunctions }
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
@@ -154,6 +162,7 @@ function resolveHttpRequest(
       request: httpRequest.request,
       context: httpRequest.context,
       clientGone: httpRequest.request.signal,
+      telefunctions: httpRequest.telefunctions,
     }
   }
   // `url` is either the full URL (e.g. `request.url`) or only its pathname (e.g. `req.originalUrl`)
@@ -173,6 +182,7 @@ function resolveHttpRequest(
       context: httpRequest.context,
       clientGone,
       unwatch,
+      telefunctions: httpRequest.telefunctions,
     }
   }
   // Backward compat: construct a Request from primitives
@@ -185,6 +195,7 @@ function resolveHttpRequest(
     request,
     context: httpRequest.context,
     clientGone: request.signal,
+    telefunctions: httpRequest.telefunctions,
   }
 }
 
@@ -215,11 +226,14 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
+  if (hasProp(httpRequest, 'telefunctions') && httpRequest.telefunctions !== undefined) {
+    assertTelefunctions(httpRequest.telefunctions)
+  }
   const allowedKeys = hasRequest
-    ? ['request', 'context']
+    ? ['request', 'context', 'telefunctions']
     : hasReadable
-      ? ['url', 'method', 'readable', 'headers', 'context']
-      : ['url', 'method', 'body', 'headers', 'context']
+      ? ['url', 'method', 'readable', 'headers', 'context', 'telefunctions']
+      : ['url', 'method', 'body', 'headers', 'context', 'telefunctions']
   Object.keys(httpRequest).forEach((key) => {
     assertUsage(allowedKeys.includes(key), '`serve({ ' + key + ' })`: Unknown argument `' + key + '`.')
   })

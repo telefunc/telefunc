@@ -6,6 +6,7 @@ import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
 import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -27,6 +28,11 @@ declare module 'crossws' {
 }
 
 type HttpServer = Server | Http2SecureServer
+
+type TelefuncOptions = {
+  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+  telefunctions?: Telefunctions
+}
 
 type HttpServerOrWrapper = HttpServer | { node?: { server?: HttpServer } }
 type NodeRequest = IncomingMessage & { originalUrl?: string }
@@ -59,35 +65,38 @@ const globalObject = getGlobalObject('serve/node.ts', {
 interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
   extends TelefuncServe<Req, Res> {}
 class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor() {
-    return telefunc<Req, Res>()
+  constructor(options?: TelefuncOptions) {
+    return telefunc<Req, Res>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>(): TelefuncServe<
-  Req,
-  Res
-> {
+function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
+  telefunctions,
+}: TelefuncOptions = {}): TelefuncServe<Req, Res> {
+  if (telefunctions) assertTelefunctions(telefunctions)
+
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
-      if (!(await isTelefuncRequest(input.request))) return undefined
+      if (!(await isTelefuncRequest(input.request, telefunctions))) return undefined
       const { request, context } = input
-      const httpResponse = await serveTelefunc(context ? { request, context } : { request })
+      const httpResponse = await serveTelefunc(
+        context ? { request, context, telefunctions } : { request, telefunctions },
+      )
       return toResponse(httpResponse)
     }
 
     const { req, res, context } = input
     const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
-    if (server) installWebSocket(server)
-    return serveNode(req, res, context)
+    if (server) installWebSocket(server, telefunctions)
+    return serveNode(req, res, { context, telefunctions })
   }
 
-  return { installWebSocket, serve }
+  return { installWebSocket: (server) => installWebSocket(server, telefunctions), serve }
 }
 
-function installWebSocket(server: HttpServerOrWrapper): void {
+function installWebSocket(server: HttpServerOrWrapper, telefunctions: Telefunctions | undefined): void {
   const httpServer = (server as { node?: { server?: HttpServer } })?.node?.server ?? (server as HttpServer)
   assertUsage(
     typeof httpServer?.on === 'function',
@@ -104,7 +113,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     // Counted before the check yields: an app's `once('upgrade')` listener may claim the socket and leave meanwhile.
     const isOnlyListener = httpServer.listenerCount('upgrade') === 1
     const url = readRequestUrl(req.url ?? '')
-    if (!url || !(await isTelefuncUrl(url.pathname))) {
+    if (!url || !(await isTelefuncUrl(url.pathname, telefunctions))) {
       if (isOnlyListener) rejectUnclaimedUpgrade(httpServer, socket)
       return
     }

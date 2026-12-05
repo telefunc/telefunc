@@ -8,8 +8,9 @@ import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
-import { configReady } from './runTelefunc/loadTelefuncFilesUsingVite.js'
+import { configReady } from './runTelefunc/viteCatalog.js'
+import { getCatalog } from './runTelefunc/catalog.js'
+import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
@@ -291,18 +292,21 @@ async function runTelefunc_(
     context,
     clientGone,
     gcRegistry,
+    telefunctions,
   }: {
     request: Request
     readable?: StreamReadableNode
     context?: Telefunc.Context
     clientGone: AbortSignal
     gcRegistry?: GcRegistry
+    telefunctions?: Telefunctions
   },
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
-  await configReady()
+  // An app passing its telefunctions has no server entry to wait for.
+  if (!telefunctions) await configReady()
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0
@@ -312,9 +316,9 @@ async function runTelefunc_(
       readable,
       clientGone,
       gcRegistry,
+      telefunctions,
       serverConfig,
       appRootDir: serverConfig.root,
-      telefuncFilesManuallyProvidedByUser: serverConfig.telefuncFiles,
     })
   }
 
@@ -348,11 +352,7 @@ async function runTelefunc_(
     })
   }
 
-  {
-    const { telefuncFilesLoaded, telefuncFilesAll } = await loadTelefuncFiles(runContext)
-    assert(telefuncFilesLoaded, 'No `.telefunc.js` file found')
-    objectAssign(runContext, { telefuncFilesLoaded, telefuncFilesAll })
-  }
+  objectAssign(runContext, { catalog: await getCatalog(runContext) })
 
   {
     const telefunction = await findTelefunction(runContext)

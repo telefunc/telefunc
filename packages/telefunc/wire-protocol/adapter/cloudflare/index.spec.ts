@@ -83,7 +83,7 @@ vi.mock('../../../node/server/telefunc.js', () => ({
   serveDurableObject: mocks.telefuncMock,
 }))
 
-vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
+vi.mock('../../../node/server/runTelefunc/viteCatalog.js', () => ({
   configReady: vi.fn(async () => {}),
 }))
 

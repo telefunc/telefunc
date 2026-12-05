@@ -299,7 +299,7 @@ function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
     !hasProp(parsed, 'file', 'string') ||
     !hasProp(parsed, 'name', 'string') ||
     !hasProp(parsed, 'args', 'array') ||
-    !isFileKey(parsed.file) ||
+    (parsed.file !== '' && !isFileKey(parsed.file)) ||
     parsed.name.includes(':')
   ) {
     logParseError('Telefunc request body has unexpected content', runContext)

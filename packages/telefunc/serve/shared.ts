@@ -2,9 +2,10 @@ export { isTelefuncRequest, isWebSocketUpgrade, toResponse }
 
 import type { HttpResponse } from '../node/server/runTelefunc.js'
 import { isTelefuncUrl } from '../node/server/isTelefuncUrl.js'
+import type { Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 
-function isTelefuncRequest(request: Request): Promise<boolean> {
-  return isTelefuncUrl(new URL(request.url).pathname)
+function isTelefuncRequest(request: Request, telefunctions: Telefunctions | undefined): Promise<boolean> {
+  return isTelefuncUrl(new URL(request.url).pathname, telefunctions)
 }
 
 function isWebSocketUpgrade(request: Request): boolean {
