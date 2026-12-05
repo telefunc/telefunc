@@ -115,24 +115,25 @@ class InlineStreamReader {
 
   /** The body's next chunk. Throws when the body fails or ends before the frame. */
   private async readNextChunk(): Promise<OrCancelled<Uint8Array<ArrayBuffer>>> {
+    // A body may fail with any value, `null` and `undefined` included.
+    let failed = false
     let readError: unknown
     try {
       const { done, value } = await this.reader.read()
       if (!done) return value
     } catch (err) {
+      failed = true
       readError = err
     }
     if (this.callContext.abortController.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
     if (this.released) return CANCELLED
-    throw (
-      readError ??
-      new Error(
-        this.sse === null
-          ? 'Connection lost — the server closed the stream before all data was received.'
-          : 'Connection lost — server closed the SSE stream before all data was received.',
-      )
+    if (failed) throw readError
+    throw new Error(
+      this.sse === null
+        ? 'Connection lost — the server closed the stream before all data was received.'
+        : 'Connection lost — server closed the SSE stream before all data was received.',
     )
   }
 }

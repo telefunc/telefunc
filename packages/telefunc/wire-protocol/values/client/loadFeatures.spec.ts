@@ -150,7 +150,7 @@ async function warmStreams(call: (args: unknown[]) => Promise<unknown>) {
   await call([])
 }
 
-test('a response body that errors with zero fails both returned streams', async () => {
+test.each([0, null])('a response body that errors with %s fails both returned streams with it', async (reason) => {
   const { call } = await page()
   gates.streams.resolve()
   const ret = [0, 1].map((index) => tag('!TelefuncStream:', { __index: index }))
@@ -174,11 +174,11 @@ test('a response body that errors with zero fails both returned streams', async 
   const b = second.getReader()
   await a.read()
   await b.read()
-  const rejected = expect(a.read()).rejects.toBe(0)
+  const rejected = expect(a.read()).rejects.toBe(reason)
   const controller = await reading.promise
-  controller.error(0)
+  controller.error(reason)
   await rejected
-  await expect(b.read()).rejects.toBe(0)
+  await expect(b.read()).rejects.toBe(reason)
   expect(body.locked).toBe(false)
 })
 
