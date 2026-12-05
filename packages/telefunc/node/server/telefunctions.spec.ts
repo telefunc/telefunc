@@ -234,21 +234,27 @@ describe('createClient()', () => {
 
   it("sends the page's headers as the app updates them on the wire a call's callback opens", async () => {
     const api = { subscribe: shield([shield.type.function], async (_onMessage: Function) => 'subscribed') }
-    const requests: Request[] = []
-    stubPage(api, requests)
-    const headers = { 'x-language': 'en' }
-    clientConfig.headers = headers
     onTestFinished(() => {
       clientConfig.headers = {}
     })
-    const subscribed = createClient<typeof api>().subscribe(() => {})
-    headers['x-language'] = 'fr'
-    expect(await subscribed).toBe('subscribed')
     const isWire = (request: Request) => request.headers.get('x-telefunc-request') === 'sse'
-    await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
-    expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
-      new Set(['fr']),
-    )
+    for (const getSubscribe of [
+      () => createClient<typeof api>().subscribe,
+      () => createClient<typeof api>({ headers: {} }).subscribe,
+      () => withContext(createClient<typeof api>().subscribe, { headers: {} }),
+    ]) {
+      const requests: Request[] = []
+      stubPage(api, requests)
+      const headers = { 'x-language': 'en' }
+      clientConfig.headers = headers
+      const subscribed = getSubscribe()(() => {})
+      headers['x-language'] = 'fr'
+      expect(await subscribed).toBe('subscribed')
+      await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
+      expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
+        new Set(['fr']),
+      )
+    }
   })
 
   it('gives useData() a key per server, default headers and function', () => {
