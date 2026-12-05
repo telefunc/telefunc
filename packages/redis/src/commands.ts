@@ -560,13 +560,14 @@ end
 // closed or dropped during establishment is never reported ready, and its frames start after its lane's last commit.
 //   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or another lane's own key
 //   ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
-//   Reply: nil once the incarnation is not the open head, else {authority, the lane's order record or '' before its
-//   first commit}
+//   Reply: 'ended' once the stored head no longer names the incarnation open, nil once no head is stored, else
+//   {authority, the lane's order record or '' before its first commit}
 const LANE_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local head = tf_live_head(redis.call('GET', KEYS[1]), KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return false end
+local raw_head = redis.call('GET', KEYS[1])
+local head = tf_live_head(raw_head, KEYS[1], tf_now())
+if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
 local mark
 if ARGV[2] == '' then mark = redis.call('GET', KEYS[2]) else mark = redis.call('HGET', KEYS[2], ARGV[2]) end
 return {authority, mark or ''}
@@ -576,12 +577,13 @@ return {authority, mark or ''}
 // subscription.
 //   KEYS: [1]=head [2]=the member's order hash
 //   ARGV: [1]=inc [2]=HSCAN cursor
-//   Reply: nil once the incarnation is not the open head, else {authority, {next cursor, {lane key, order record, ...}}}
+//   Reply: 'ended' or nil as LANE_START_LUA's, else {authority, {next cursor, {lane key, order record, ...}}}
 const MEMBER_LANE_STARTS_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local head = tf_live_head(redis.call('GET', KEYS[1]), KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return false end
+local raw_head = redis.call('GET', KEYS[1])
+local head = tf_live_head(raw_head, KEYS[1], tf_now())
+if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
 return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -589,12 +591,13 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 // for its every-member subscription.
 //   KEYS: [1]=head [2]=the track's lane set
 //   ARGV: [1]=inc [2]=SSCAN cursor
-//   Reply: nil once the incarnation is not the open head, else {authority, {next cursor, {lane key, ...}}}
+//   Reply: 'ended' or nil as LANE_START_LUA's, else {authority, {next cursor, {lane key, ...}}}
 const TRACK_LANES_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local head = tf_live_head(redis.call('GET', KEYS[1]), KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return false end
+local raw_head = redis.call('GET', KEYS[1])
+local head = tf_live_head(raw_head, KEYS[1], tf_now())
+if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
 return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -1539,8 +1542,9 @@ const REDIS_COMMANDS = {
         argv: [inc, memberLane ? laneKey : ''],
       }
     },
-    parse: (reply, { roomId, laneKey }): StartRead<Map<string, LaneStart>> | null => {
+    parse: (reply, { roomId, laneKey }): StartRead<Map<string, LaneStart>> | 'ended' | null => {
       if (reply === null) return null
+      if (isEnded(reply)) return 'ended'
       const [authority, record] = twoOf(bytesList(reply))
       return {
         authority: authority.toString(),
@@ -1559,8 +1563,9 @@ const REDIS_COMMANDS = {
       keys: [headKey(prefix, roomId), memberOrderKey(prefix, roomId, inc, member)],
       argv: [inc, cursor],
     }),
-    parse: (reply, { roomId }): StartRead<{ cursor: string; starts: Array<[string, LaneStart]> }> | null => {
+    parse: (reply, { roomId }): StartRead<{ cursor: string; starts: Array<[string, LaneStart]> }> | 'ended' | null => {
       if (reply === null) return null
+      if (isEnded(reply)) return 'ended'
       const [authority, page] = twoOf(list(reply))
       const [cursor, fields] = twoOf(list(page))
       const starts: Array<[string, LaneStart]> = []
@@ -1580,8 +1585,9 @@ const REDIS_COMMANDS = {
       keys: [headKey(prefix, roomId), trackLanesKey(prefix, roomId, inc, track)],
       argv: [inc, cursor],
     }),
-    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | null => {
+    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
       if (reply === null) return null
+      if (isEnded(reply)) return 'ended'
       const [authority, page] = twoOf(list(reply))
       const [cursor, lanes] = twoOf(list(page))
       return { authority: text(authority), read: { cursor: text(cursor), lanes: texts(lanes) } }
@@ -1962,6 +1968,11 @@ function lapseArg(lapsesInMs: number | undefined): string {
  *  `''` for none. */
 function besideArgv(beside: CellsBeside | undefined): [string, string, string, string] {
   return beside === undefined ? ['', '', '', ''] : ['1', beside.of, beside.reference, beside.target]
+}
+
+/** A start read's reply once the stored head no longer names its incarnation open: closed, lapsed or replaced. */
+function isEnded(reply: unknown): boolean {
+  return (Buffer.isBuffer(reply) ? reply.toString() : reply) === 'ended'
 }
 
 /** A copy, as a request may go past the call: while the client connects, on a TRYAGAIN retry, or resent after NOSCRIPT. */
