@@ -98,14 +98,15 @@ async function rejectAborted(telefunctionName: string, telefuncFilePath: string)
   throwAbortError(telefunctionName, telefuncFilePath, undefined)
 }
 
-/** A cold call sends what its invocation serialized once its claimed values' channels are prepared. */
+/** A cold call sends what its invocation serialized and read once its claimed values' channels are prepared. */
 async function sendOnceChannelsPrepared(
   prepareChannels: () => Promise<void>,
   callContext: Parameters<typeof makeHttpRequest>[0],
 ) {
+  const headers = callContext.headers && { ...callContext.headers }
   await prepareChannels()
   throwIfAborted(callContext)
-  return makeHttpRequest(callContext)
+  return makeHttpRequest(callContext, headers)
 }
 
 /** Create an AbortController optionally wired to an external signal. */

@@ -122,11 +122,10 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
-/** The config of a call, read at its invocation: an app's later change, to `config.headers` too, is the next call's. */
+/** The config of a call, read at its invocation; `headers` stays the app's record, which a wire reads on each POST. */
 function resolveClientConfig(): ConfigResolved {
-  const headers = configState.headers ?? configState.httpHeaders
   return {
-    headers: headers ? { ...headers } : null,
+    headers: configState.headers ?? configState.httpHeaders ?? null,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',
     fetch: configState.fetch ?? globalThis.fetch,
     stream: configState.stream.transport ? { ...configState.stream } : undefined,

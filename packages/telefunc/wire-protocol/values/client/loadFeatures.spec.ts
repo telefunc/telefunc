@@ -301,14 +301,15 @@ test('a cold upload locks on invocation and releases on abort during the load', 
 })
 
 test.each(['headers', 'httpHeaders'] as const)(
-  "a cold callback call and the wire its channel opens send the config.%s of the call's invocation",
+  "a cold callback call sends the config.%s of its invocation, and the wire its channel opens the app's current one",
   async (option) => {
     const { config, call } = await page()
     const sent: string[] = []
     const fetch = config.fetch
     assert(fetch)
     config.fetch = async (url, init) => {
-      sent.push(new Headers(init?.headers).get('x-workspace') ?? 'none')
+      const kind = typeof init?.body === 'string' && init.body.includes('"file"') ? 'call' : 'wire'
+      sent.push(`${kind}:${new Headers(init?.headers).get('x-workspace')}`)
       return fetch(url, init)
     }
     respond = text(1)
@@ -321,8 +322,36 @@ test.each(['headers', 'httpHeaders'] as const)(
     gates.channels.resolve()
     await pending
     await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2))
-    expect(new Set(sent)).toEqual(new Set(['before']))
+    expect(new Set(sent)).toEqual(new Set(['call:before', 'wire:after']))
     expect(JSON.parse(posts[0] ?? '').args[0].value).toBe('before')
+  },
+)
+
+test.each(['headers', 'httpHeaders'] as const)(
+  'an open wire sends the config.%s the app updated in place, as a refreshed token',
+  async (option) => {
+    const { config, call } = await page()
+    const sent: string[] = []
+    let opened = false
+    config.fetch = async (_url, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('"file"')) return respond()
+      sent.push(`${init?.keepalive ? 'close' : 'wire'}:${new Headers(init?.headers).get('x-workspace')}`)
+      if (new Headers(init?.headers).get('Accept') !== 'text/event-stream') return new Promise<Response>(() => {})
+      opened = true
+      return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    respond = text(1)
+    const headers = { 'x-workspace': 'before' }
+    config[option] = headers
+    gates.channels.resolve()
+    await call([{ callback() {} }])
+    await vi.waitFor(() => expect(opened).toBe(true))
+    headers['x-workspace'] = 'after'
+    const [wire] = pageWires
+    assert(wire)
+    wire.dispose()
+    expect(new Set(sent.filter((request) => request.startsWith('wire:')))).toEqual(new Set(['wire:before']))
+    expect(sent.at(-1)).toBe('close:after')
   },
 )
 
