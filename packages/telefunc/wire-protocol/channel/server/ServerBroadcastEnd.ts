@@ -321,10 +321,7 @@ class ServerBroadcastEnd extends ServerChannel {
     if (this.owner?._pageReads?.(stream) === false) return
     if (this._phase === 'open') {
       this.lossyStreams.get(stream)?.dispose()
-      this.dropLossyBeforeAttach(stream)
-      if (this.peer) this.peer.dropSupersededOf(stream)
-      else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
-      return
+      return this.dropSupersededOf(stream)
     }
     if (this.peer) this.peer.dropStaleLossy(stream)
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY, stream)
@@ -335,9 +332,18 @@ class ServerBroadcastEnd extends ServerChannel {
   override letGoKept(): void {
     if (this._phase === 'ended') return super.letGoKept()
     if (!this.onOwnObject()) return
+    // A publish waiting in its stream's mailbox is newer than all that stream's publishes held.
+    for (const [stream, lossy] of this.lossyStreams) if (lossy.held !== null) this.dropSupersededOf(stream)
     this.dropStaleBeforeAttach()
     if (this.peer) this.peer.dropStale()
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY)
+  }
+
+  /** The lossy publishes of `stream` a newer one replaces go, those its wire took included. */
+  private dropSupersededOf(stream: string): void {
+    this.dropLossyBeforeAttach(stream)
+    if (this.peer) this.peer.dropSupersededOf(stream)
+    else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
   }
 
   /** How many of its newest publishes no wire has: all of them while it has no wire. Ended, those of the wire its page

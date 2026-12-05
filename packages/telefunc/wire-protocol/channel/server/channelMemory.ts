@@ -45,7 +45,8 @@ class PublishBody {
     this.frame = frame
   }
 
-  /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds: no other page gets it. */
+  /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds and ends no other page:
+   *  no other page gets it, so where it can't fit, `to` ends (`fits`). */
   static from(
     payload: string | Uint8Array,
     info: WirePublishInfo,
@@ -68,8 +69,9 @@ class PublishBody {
     return this.frame.byteLength + HELD_PUBLISH_OVERHEAD_BYTES
   }
 
-  /** Releases superseded lossy publishes near the budget, then reclaims from the largest accounts. If the body still
-   *  cannot fit, it ends pages whose newest publish has no wire, starting with the fewest sharers. */
+  /** Releases superseded lossy publishes near the budget, then what pages can do without. One for every page reclaims
+   *  from the largest accounts, and if it still cannot fit, ends pages whose newest publish has no wire, starting with
+   *  the fewest sharers. */
   private admit(to: MemoryHolder | undefined): void {
     const maxMemory = maxMemoryOf()
     const bytes = this.heldBytes
@@ -83,6 +85,7 @@ class PublishBody {
         if (to) to.replaceSuperseded?.(stream)
         else for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
       }
+      if (to) return letGoKept()
       if (memory.total + bytes > target) reclaim(bytes, target)
     }
     if (memory.total + bytes <= most) return

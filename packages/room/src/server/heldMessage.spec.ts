@@ -11,7 +11,7 @@ import { ServerBroadcastEnd } from '../../../telefunc/dist/wire-protocol/channel
 import { IndexedPeer } from '../../../telefunc/dist/wire-protocol/channel/server/IndexedPeer.js'
 import { Ingress } from '../../../telefunc/dist/wire-protocol/flowControl/PathEstimate.js'
 import { ServerChannel } from '../../../telefunc/dist/wire-protocol/channel/server/ServerChannel.js'
-import { decode } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
+import { decode, encode } from '../../../telefunc/dist/wire-protocol/wire/frame.js'
 import { TAG } from '../../../telefunc/dist/wire-protocol/wire/tags.js'
 import { Room } from '../index.js'
 
@@ -220,6 +220,65 @@ it('a live lossy frame near the budget reaches 32 viewers, one yet to attach, wi
   await Promise.resolve()
   expect(replayedSeqs(pending)).toEqual([2])
   expect(viewers.filter((end) => end.isClosed)).toHaveLength(0)
+})
+
+// The socket's sender keeps a viewer's newer live frame in its mailbox until the socket takes it: no receipt comes here.
+it.each(['first attach', 'late keyframe'])('checks %s through the socket mux', async (scenario) => {
+  const id = scenario.replace(' ', '-')
+  const room = await Room.create('socket-mux-' + id)
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
+  const mux = getChannelMux()
+  const wires: object[] = []
+  onTestFinished(() => {
+    for (const wire of wires) mux.onWireClosed(wire, 'pageLeft')
+  })
+  const viewer = (i: number) => {
+    const sessionId = `${id}-${i}`
+    return { sessionId, end: endOfReturned(room, sessionId) }
+  }
+  const attach = async ({ sessionId, end }: ReturnType<typeof viewer>) => {
+    const wire = {}
+    wires.push(wire)
+    mux.onWireOpen(wire, {
+      type: 'ws',
+      wholeMessages: true,
+      bufferedAmount: () => 0,
+      sendNow() {},
+      close() {},
+      getConnId: () => null,
+    })
+    const open = [{ id: end.id, ix: 0, lastSeq: 0, initial: true as const, want }]
+    await mux.onWireMessage(wire, encode.reconcile({ sessionId, attempt: 1, open }))
+  }
+  const first = scenario === 'first attach'
+  const viewers = Array.from({ length: first ? 31 : 2 }, (_, i) => viewer(i))
+  for (const v of viewers) await attach(v)
+  const late = viewer(viewers.length)
+  if (first) {
+    const call = new Request('http://localhost/_telefunc?session=' + late.sessionId)
+    await mux.applyCallWants(call, [{ channel: late.end.id, ...want }])
+  }
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
+  for (const seq of [1, 2]) {
+    const frame = new Uint8Array((first ? 887 : 1200) * 1024).fill(seq)
+    await camera.publishBinary(frame, { track: 'camera', lossy: true, retain: !first && seq === 1 })
+  }
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  expect(viewers.every((v) => !v.end.isClosed)).toBe(true)
+
+  await attach(late)
+  await vi.waitFor(() => expect(late.end.isClosed || replayedSeqs(late.end).length > 0).toBe(true))
+  expect({
+    incumbentsClosed: viewers.filter((v) => v.end.isClosed).length,
+    lateOverflow: late.end.isClosed && late.end._endError() instanceof ChannelOverflowError,
+    lateReplay: replayedSeqs(late.end),
+  }).toEqual(
+    first
+      ? { incumbentsClosed: 0, lateOverflow: false, lateReplay: [2] }
+      : { incumbentsClosed: 0, lateOverflow: true, lateReplay: [] },
+  )
 })
 
 /** The seqs of the binary publishes `end` holds to replay. */
