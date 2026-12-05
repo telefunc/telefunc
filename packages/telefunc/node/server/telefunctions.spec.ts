@@ -66,6 +66,14 @@ describe('serve({ telefunctions })', () => {
     await expect(serveWith({ 'a:b': async () => {} })).rejects.toThrow("shouldn't contain `:`")
     await expect(serveWith({ then: async () => {} })).rejects.toThrow('`then` is reserved')
     expect(() => new Telefunc({ telefunctions: { f: 'f' } as any })).toThrow('`telefunctions.f` should be a function')
+    for (const telefunctions of [null, false, 0, '']) {
+      expect(() => new Telefunc({ telefunctions: telefunctions as any })).toThrow('should be a plain object')
+    }
+  })
+
+  it('serves a telefunction named like an `Object.prototype` property', async () => {
+    const res = await call({ file: '', name: 'constructor', args: [] }, { constructor: async () => 'constructor' })
+    expect(await res.getBody()).toContain('"constructor"')
   })
 
   it('serves to each instance its own telefunctions, and never the registered ones', async () => {

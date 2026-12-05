@@ -73,7 +73,7 @@ class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse
 function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
   telefunctions,
 }: TelefuncOptions = {}): TelefuncServe<Req, Res> {
-  if (telefunctions) assertTelefunctions(telefunctions)
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
 
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
