@@ -24,8 +24,9 @@ const HELD_SEND_OVERHEAD_BYTES = 512
 type MemoryHolder = {
   shed?(toBytes: number): void
   replaceSuperseded?(stream: string): void
-  /** Lets go of all it holds where that is only the outcome of a close its page is in, having confirmed the server's
-   *  CLOSE: reclaiming asks it before anything sheds. */
+  /** Lets go of what its page can do without, ending nothing: all it holds where that is only the outcome of a close its
+   *  page is in, having confirmed the server's CLOSE, or the lossy publishes a newer one of their stream made stale.
+   *  Reclaiming asks it before anything sheds. */
   letGoKept?(): void
   readonly newestUnhanded?: PublishBody | undefined
 }
@@ -362,6 +363,7 @@ const channelMemory = {
   heldSendBytes,
   heldFrameBytes,
   heldAnswerBytes,
+  letGoKept,
 }
 
 /** Whether `maxMemory` has room for `bytes` more with what is held and what waits. */
@@ -493,7 +495,12 @@ function holdsEnough(): boolean {
   return memory.total + memory.reserved > shedTarget(maxMemoryOf())
 }
 
-/** What its page may already have goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
+/** Every holder lets go of what its page can do without (`MemoryHolder.letGoKept`). */
+function letGoKept(): void {
+  for (const account of memory.accounts) account.holder.letGoKept?.()
+}
+
+/** What its page can do without goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
  *  goes only with its last account, so the level drops until the total does. An account that can't reach it, its bytes on
  *  the wire, leaves this pass; 1, not 0, as its newest stays. */
 function reclaim(need: number, target: number): void {

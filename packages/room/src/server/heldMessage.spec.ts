@@ -175,10 +175,6 @@ it("a late viewer's retained keyframe leaves the newer live frame in the other v
     attachPage(end, { want: { version: 1, text: false, binary: true, parts } })
     return end
   }
-  const replayedSeqs = (end: ServerBroadcastEnd) =>
-    (end._replayBuffer?.getAfter(0) ?? [])
-      .map((frame) => decode(frame))
-      .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
   const viewers = [watch('a'), watch('b')]
   onTestFinished(() => leave(viewers))
   await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
@@ -218,7 +214,20 @@ it('a live lossy frame near the budget reaches 32 viewers, one yet to attach, wi
   }
   await Promise.resolve()
   expect(viewers.filter((end) => end.isClosed)).toHaveLength(0)
+
+  const pending = viewers[31]!
+  attachPage(pending, { want })
+  await Promise.resolve()
+  expect(replayedSeqs(pending)).toEqual([2])
+  expect(viewers.filter((end) => end.isClosed)).toHaveLength(0)
 })
+
+/** The seqs of the binary publishes `end` holds to replay. */
+function replayedSeqs(end: ServerBroadcastEnd): number[] {
+  return (end._replayBuffer?.getAfter(0) ?? [])
+    .map((frame) => decode(frame))
+    .flatMap((decoded) => (decoded.tag === TAG.PUBLISH_BINARY ? [decoded.info.seq] : []))
+}
 
 /** Its pages leave: an ended channel, kept for its page, lets go of what it holds. */
 function leave(ends: ServerBroadcastEnd[]): void {

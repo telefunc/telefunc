@@ -103,12 +103,13 @@ class ServerBroadcastEnd extends ServerChannel {
 
   /** A publish to its page, never refused, and held while the page is away. Where admitting this body or one before it
    *  cut the channel, it ends now and sends nothing, and the subscribers after it still get theirs. A lossy one the
-   *  subscribers before it left no room for first takes the place of what it replaces here. Where the server still
-   *  can't hold it for the page, the page ends as one that missed it. */
+   *  subscribers before it left no room for first takes the place of what it replaces here, then every page lets go of
+   *  what it can do without. Where the server still can't hold it for the page, the page ends as one that missed it. */
   deliver(body: PublishBody): void {
     if (this.overflowed !== null) return this.endOverflowed()
     if (!body.fits()) {
       if (body.lossy && body.stream !== null) this.replaceSuperseded(body.stream)
+      if (!body.fits()) channelMemory.letGoKept()
       if (!body.fits()) return this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
     }
     const { stream } = body
@@ -264,13 +265,29 @@ class ServerBroadcastEnd extends ServerChannel {
   /** What it holds for its first attach loses the lossy publishes, of every stream or only of `only`, that no plain one
    *  of their stream, or of every stream, followed. */
   private dropLossyBeforeAttach(only?: string): void {
+    this.dropBeforeAttachWhere((stream) => only === undefined || stream === only)
+  }
+
+  /** As `dropLossyBeforeAttach`, of those only the ones a newer one of their stream made stale. */
+  private dropStaleBeforeAttach(): void {
+    const newestKept = new Set<string>()
+    this.dropBeforeAttachWhere((stream) => {
+      if (newestKept.has(stream)) return true
+      newestKept.add(stream)
+      return false
+    })
+  }
+
+  /** What it holds for its first attach loses the lossy publishes `goes` picks, newest first, of those no plain one of
+   *  their stream, or of every stream, followed. */
+  private dropBeforeAttachWhere(goes: (stream: string) => boolean): void {
     if (this.beforeAttach.length === 0) return
     const followed = new Set<string>()
     const kept: PublishBody[] = []
     for (const body of this.beforeAttach.reverse()) {
       const { stream, lossy } = body
-      const replaceable = lossy && stream !== null && (only === undefined || stream === only)
-      if (replaceable && !followed.has(stream) && !followed.has(EVERY_STREAM)) {
+      const replaceable = lossy && stream !== null && !followed.has(stream) && !followed.has(EVERY_STREAM)
+      if (replaceable && goes(stream)) {
         this._memory.letGo(body)
         continue
       }
@@ -311,6 +328,16 @@ class ServerBroadcastEnd extends ServerChannel {
     }
     if (this.peer) this.peer.dropStaleLossy(stream)
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY, stream)
+  }
+
+  /** `MemoryHolder`: ended, it lets go as a plain channel does. Otherwise it lets go of the lossy publishes a newer one of
+   *  their stream made stale, those its wire took included: its page reads them there, or skips them on a reconnect. */
+  override letGoKept(): void {
+    if (this._phase === 'ended') return super.letGoKept()
+    if (!this.onOwnObject()) return
+    this.dropStaleBeforeAttach()
+    if (this.peer) this.peer.dropStale()
+    else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY)
   }
 
   /** How many of its newest publishes no wire has: all of them while it has no wire. Ended, those of the wire its page
