@@ -213,7 +213,7 @@ function makeParticipantExtension() {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe('reference identity — duplicates in one payload', () => {
-  test('Channel: N references serialize to one identity and revive to one object', () => {
+  test('Channel: N references serialize to one identity and revive to one object', async () => {
     const server = createServerHarness()
     const channel = new ServerChannel()
     const body = server.serialize({ ch: channel, chDupe: channel, list: [channel, { deep: channel }] })
@@ -225,7 +225,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(body.match(new RegExp(channel.id, 'g'))).toHaveLength(4)
 
     const client = createClientHarness()
-    const parsed = client.parseBody(body) as {
+    const parsed = (await client.parseBody(body)) as {
       ch: unknown
       chDupe: unknown
       list: [unknown, { deep: unknown }]
@@ -238,7 +238,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.ch).toBe(parsed.list[1].deep)
   })
 
-  test('Broadcast: duplicated references mint one client broadcast', () => {
+  test('Broadcast: duplicated references mint one client broadcast', async () => {
     const server = createServerHarness()
     const broadcast = new ServerBroadcast({ key: 'room:identity' })
     const body = server.serialize({ room: broadcast, roomDupe: broadcast, roomDupe2: broadcast })
@@ -247,13 +247,13 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(1)
 
     const client = createClientHarness()
-    const parsed = client.parseBody(body) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
+    const parsed = (await client.parseBody(body)) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
     expect(client.mintedBroadcasts).toHaveLength(1)
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room).toBe(parsed.roomDupe2)
   })
 
-  test('Room (extension): one stub channel minted, one _attachStub, one client room', () => {
+  test('Room (extension): one stub channel minted, one _attachStub, one client room', async () => {
     const { serverType, clientType, counters } = makeRoomExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     const room = new TestServerRoom('lobby')
@@ -265,14 +265,14 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = client.parseBody(body) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
+    const parsed = (await client.parseBody(body)) as { room: unknown; roomDupe: unknown; roomDupe2: unknown }
     expect(counters.clientRevive).toBe(1)
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room).toBe(parsed.roomDupe2)
     expect((parsed.room as { roomId: string }).roomId).toBe('lobby')
   })
 
-  test('LocalParticipant (extension): duplicated references mint one channel', () => {
+  test('LocalParticipant (extension): duplicated references mint one channel', async () => {
     const { serverType, clientType, counters } = makeParticipantExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     const participant = new TestLocalParticipant('me')
@@ -282,12 +282,12 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.registeredChannels).toHaveLength(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = client.parseBody(body) as { me: unknown; self: unknown }
+    const parsed = (await client.parseBody(body)) as { me: unknown; self: unknown }
     expect(counters.clientRevive).toBe(1)
     expect(parsed.me).toBe(parsed.self)
   })
 
-  test('Function: duplicated references share one channel and one client wrapper', () => {
+  test('Function: duplicated references share one channel and one client wrapper', async () => {
     const server = createServerHarness()
     const fn = (x: number) => x * 2
     const body = server.serialize({ fn, fnDupe: fn })
@@ -295,7 +295,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.registeredChannels).toHaveLength(1)
 
     const client = createClientHarness()
-    const parsed = client.parseBody(body) as { fn: unknown; fnDupe: unknown }
+    const parsed = (await client.parseBody(body)) as { fn: unknown; fnDupe: unknown }
     expect(client.mintedChannels).toHaveLength(1)
     expect(typeof parsed.fn).toBe('function')
     expect(parsed.fn).toBe(parsed.fnDupe)
@@ -314,7 +314,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.gen).toBe(parsed.genDupe)
   })
 
-  test('distinct values of the same type stay distinct', () => {
+  test('distinct values of the same type stay distinct', async () => {
     const server = createServerHarness()
     const a = new ServerChannel()
     const b = new ServerChannel()
@@ -324,7 +324,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(server.lifecycles).toHaveLength(2)
 
     const client = createClientHarness()
-    const parsed = client.parseBody(body) as { a: unknown; b: unknown }
+    const parsed = (await client.parseBody(body)) as { a: unknown; b: unknown }
     expect(client.mintedChannels).toHaveLength(2)
     expect(parsed.a).not.toBe(parsed.b)
   })
@@ -342,7 +342,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(counters.serverAbort).toBe(1)
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    client.parseBody(body)
+    await client.parseBody(body)
     expect(client.lifecycles).toHaveLength(1)
     for (const { close } of client.lifecycles) await close()
     for (const { abort } of client.lifecycles) abort({ abortValue: undefined } as AbortError)
@@ -350,7 +350,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(counters.clientAbort).toBe(1)
   })
 
-  test('metadata with JSON-escaped characters keeps identity across occurrences', () => {
+  test('metadata with JSON-escaped characters keeps identity across occurrences', async () => {
     const { serverType, clientType } = makeRoomExtension()
     const server = createServerHarness([serverType as ReplacerType<TypeContract, ServerReplacerContext>])
     // '<' and '/' trigger the serializer's HTML-safety escaping; '"' exercises JSON escapes.
@@ -358,7 +358,7 @@ describe('reference identity — duplicates in one payload', () => {
     const body = server.serialize({ room, roomDupe: room })
 
     const client = createClientHarness([clientType as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = client.parseBody(body) as { room: { roomId: string }; roomDupe: unknown }
+    const parsed = (await client.parseBody(body)) as { room: { roomId: string }; roomDupe: unknown }
     expect(parsed.room).toBe(parsed.roomDupe)
     expect(parsed.room.roomId).toBe('a/b<c>"d"')
   })
@@ -383,7 +383,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(() => server.serialize({ a, b })).toThrow(/same wire representation/)
   })
 
-  test('primitive special values bypass identity (no reference to preserve)', () => {
+  test('primitive special values bypass identity (no reference to preserve)', async () => {
     const SENTINEL = 'telefunc-spec-sentinel'
     let replaceCalls = 0
     const primitiveType: ReplacerType<TypeContract<string, unknown, { n: number }>, ServerReplacerContext> = {
@@ -408,7 +408,7 @@ describe('reference identity — duplicates in one payload', () => {
       },
     }
     const client = createClientHarness([primitiveReviver as ReviverType<TypeContract, ClientReviverContext>])
-    const parsed = client.parseBody(body) as { a: { n: number }; b: { n: number } }
+    const parsed = (await client.parseBody(body)) as { a: { n: number }; b: { n: number } }
     // Distinct metadata → distinct wire strings → distinct revivals.
     expect(reviveCalls).toBe(2)
     expect(parsed.a).not.toBe(parsed.b)
@@ -553,6 +553,40 @@ describe('reference identity — full pipeline', () => {
     expect(retTyped.file.name).toBe('notes.txt')
     expect(await retTyped.file.text()).toBe('file-contents')
   })
+
+  test.each(['after', 'before'] as const)(
+    "a File returned %s an extension value whose metadata holds it reaches the extension's reviver as the app's File",
+    async (order) => {
+      class Photo {
+        constructor(readonly file: File) {}
+      }
+      type PhotoContract = TypeContract<Photo, Photo, { file: File }>
+      const serverType: ReplacerType<PhotoContract, ServerReplacerContext> = {
+        prefix: '!TestPhoto:',
+        detect: (value): value is Photo => value instanceof Photo,
+        replace: (photo) => ({ metadata: { file: photo.file }, close() {}, abort() {} }),
+      }
+      const clientType: ReviverType<PhotoContract, ClientReviverContext> = {
+        prefix: '!TestPhoto:',
+        revive: ({ file }) => ({ value: new Photo(file), close() {}, abort() {} }),
+      }
+      const file = new File(['avatar'], 'cat.txt')
+      const photo = new Photo(file)
+      const { ret } = await roundTrip(
+        // The serializer tags the File where it first meets it: inside the extension's metadata, or in the app's value.
+        order === 'after' ? { photo, file } : { file, photo },
+        {
+          serverExtensions: [serverType as ReplacerType<TypeContract, ServerReplacerContext>],
+          clientExtensions: [clientType as ReviverType<TypeContract, ClientReviverContext>],
+        },
+      )
+      const retTyped = ret as { photo: Photo; file: File }
+
+      expect(retTyped.file).toBeInstanceOf(File)
+      expect(retTyped.photo.file).toBe(retTyped.file)
+      expect(await retTyped.photo.file.text()).toBe('avatar')
+    },
+  )
 
   test('abort reaches a duplicated value exactly once', async () => {
     const { serverType, clientType, counters } = makeRoomExtension()

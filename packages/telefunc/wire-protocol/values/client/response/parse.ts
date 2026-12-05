@@ -10,7 +10,7 @@ import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../.
 import { abortable, abortOnSignal, throwIfAborted } from '../../../../client/remoteTelefunctionCall/errors.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
 import type { FrameDemuxer } from './FrameDemuxer.js'
-import { isPendingValue, resolvePendingValues, type PendingValue } from './PendingValue.js'
+import { isPendingValue } from './PendingValue.js'
 import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
 import { getGcRegistry } from '../../../../utils/GcRegistry.js'
@@ -99,7 +99,6 @@ async function reviveResponse(
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
 
-  const pendingValues: PendingValue<unknown>[] = []
   const responseCloseHandlers: CloseHandler[] = []
   let demuxer: FrameDemuxer | undefined
   const context: ClientReviverContext = {
@@ -147,7 +146,6 @@ async function reviveResponse(
       // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
       //  `parse()` throws before the pending values are awaited.)
       value.promise.then(forgetAbort, forgetAbort)
-      pendingValues.push(value)
       return value
     }
 
@@ -170,10 +168,7 @@ async function reviveResponse(
     const needed = values.missingFeatures(loadedFeatures())
     const loaded = needed?.length ? await loadFeatures(needed, callContext) : loadedFeatures()
     throwIfAborted(callContext)
-    parsed = values.revive(context, handOut, loaded)
-    if (pendingValues.length > 0) {
-      parsed = await resolvePendingValues(parsed, pendingValues, (value) => closeHandlers.has(value))
-    }
+    parsed = await values.revive(context, handOut, loaded)
     demuxer?.valuesHandedOut()
   } catch (err) {
     for (const close of responseCloseHandlers) void closeOnFailure(close)
