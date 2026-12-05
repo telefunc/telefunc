@@ -28,7 +28,7 @@
     "@telefunc/tanstack-query": "workspace:*",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@universal-middleware/core": "^0.4.17",
+    "@universal-middleware/core": "^0.7.2",
     "@vikejs/hono": "^0.4.1",
     "@vitejs/plugin-react": "^6.0.2",
     "hono": "^4.13.13",
