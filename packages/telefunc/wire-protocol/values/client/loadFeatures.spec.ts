@@ -300,6 +300,38 @@ test('a cold upload locks on invocation and releases on abort during the load', 
   expect(upload.locked).toBe(false)
 })
 
+test("a cold upload whose header getter throws releases the upload to the app's retry", async () => {
+  const { config, call, withContext } = await page()
+  let token: string | null = 'valid'
+  config.headers = {
+    get Authorization() {
+      if (token === null) throw new TypeError('The session is gone')
+      return token
+    },
+  }
+  let sourceCancelled = 0
+  const upload = new ReadableStream(
+    {
+      cancel() {
+        sourceCancelled++
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  const controller = new AbortController()
+  token = null
+  const pending = withContext(call, { signal: controller.signal })([upload])
+  token = 'restored'
+  await expect(pending).rejects.toThrow()
+  controller.abort()
+  expect(posts).toEqual([])
+  expect(sourceCancelled).toBe(1)
+  expect(upload.locked).toBe(false)
+  respond = text(1)
+  gates.channels.resolve()
+  expect(await call([upload])).toBe(1)
+})
+
 test.each(['headers', 'httpHeaders'] as const)(
   "a cold callback call sends the config.%s of its invocation, and the wire its channel opens the app's current one",
   async (option) => {

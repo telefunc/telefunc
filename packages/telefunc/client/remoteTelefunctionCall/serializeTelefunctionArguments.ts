@@ -33,11 +33,12 @@ type CallContext = {
 }
 
 /** The call's request, serialized at its invocation. `prepareChannels`: what it awaits before its POST where it claimed
- *  values carried over a channel of their own before the page loaded channels' code, to open their channels. */
+ *  values carried over a channel of their own before the page loaded channels' code, to open their channels; it
+ *  resolves to the headers its POST sends. */
 type CallRequest = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
-  prepareChannels?: () => Promise<void>
+  prepareChannels?: () => Promise<CallContext['headers']>
 }
 type Claimed = { value: unknown; claim: Claim }
 
@@ -118,9 +119,11 @@ function channelsPreparation(
   request: CallRequest,
   connection: ConnectionOptions,
   callContext: CallContext,
-): () => Promise<void> {
+): () => Promise<CallContext['headers']> {
   return async () => {
     try {
+      // Read at the call's invocation; a throwing header getter fails the call as a failed load does.
+      const headers = callContext.headers && { ...callContext.headers }
       await loadFeatures(['channels'], callContext)
       throwIfAborted(callContext)
       const { channels } = loadedFeatures()
@@ -128,6 +131,7 @@ function channelsPreparation(
       for (const { value, claim } of claimed) {
         attach(request, callContext, { value, ...claim.open(channels, connection) })
       }
+      return headers
     } catch (err) {
       // The call won't be sent: its abort ends what it opened, and it lets go of what it claimed.
       callContext.abortController.abort()

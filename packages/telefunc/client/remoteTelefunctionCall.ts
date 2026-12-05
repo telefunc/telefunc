@@ -100,11 +100,10 @@ async function rejectAborted(telefunctionName: string, telefuncFilePath: string)
 
 /** A cold call sends what its invocation serialized and read once its claimed values' channels are prepared. */
 async function sendOnceChannelsPrepared(
-  prepareChannels: () => Promise<void>,
+  prepareChannels: () => Promise<Record<string, string> | null | undefined>,
   callContext: Parameters<typeof makeHttpRequest>[0],
 ) {
-  const headers = callContext.headers && { ...callContext.headers }
-  await prepareChannels()
+  const headers = await prepareChannels()
   throwIfAborted(callContext)
   return makeHttpRequest(callContext, headers)
 }
