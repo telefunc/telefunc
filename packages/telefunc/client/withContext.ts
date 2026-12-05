@@ -20,7 +20,10 @@ type ChannelCallContext = {
   transports?: ChannelTransports
   /** Cache key — calls sharing it share a `ClientConnection`; distinct keys are isolated. */
   connectionKey?: string
-  /** How long (ms) to keep the underlying transport alive after all channels close. Default: 60 000. Pass 0 to dispose immediately. */
+  /** Milliseconds to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
+   * https://telefunc.com/withContext
+   * @default 60000
+   */
   idleTimeout?: number
 }
 

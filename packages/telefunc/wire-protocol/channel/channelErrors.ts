@@ -1,17 +1,21 @@
-export { ChannelClosedError, ChannelOverflowError, replayLossError }
+export { ChannelClosedError, ChannelOverflowError, ChannelCloseUnknownError, ChannelPageLeftError }
 
 import { NetworkError } from '../../shared/NetworkError.js'
+import { markErrorClass } from '../../shared/markErrorClass.js'
 
-/** Thrown synchronously by `send()` when the channel is already closed.
- *  Also used to reject pending ack promises when the channel shuts down. */
+/** The channel closed or the server refused it. A send on a closed channel throws this error.
+ * https://telefunc.com/channel#errors
+ */
 class ChannelClosedError extends Error {
-  constructor(message = 'Channel is closed') {
-    super(message)
+  constructor(message = 'Channel is closed', options?: { cause?: unknown }) {
+    super(message, options)
     this.name = 'ChannelClosedError'
   }
 }
 
-/** Used when a buffered channel send is dropped in order to keep memory usage hard-capped. */
+/** The channel exceeded a buffer limit. Telefunc either rejects the operation or closes the channel.
+ * https://telefunc.com/channel#errors
+ */
 class ChannelOverflowError extends Error {
   constructor(message = 'Channel send buffer overflow') {
     super(message)
@@ -19,10 +23,31 @@ class ChannelOverflowError extends Error {
   }
 }
 
-/** How a channel ends when a reconnect needs what `side`'s replay buffer dropped. */
-function replayLossError(side: 'server' | 'client'): NetworkError {
-  return new NetworkError(
-    `Channel closed: a reconnect needed messages the ${side}'s replay buffer had dropped to stay within its size. Raise config.channel.${side}ReplayBuffer, or ${side}ReplayBufferBinary for binary messages and streams.`,
-    true,
-  )
+/** The connection dropped before both ends could confirm the outcome of a channel close.
+ * https://telefunc.com/channel#errors
+ */
+class ChannelCloseUnknownError extends NetworkError {
+  constructor(options?: { cause?: unknown }) {
+    super(
+      "Channel closed, but how its close ended can't be known: the connection was lost before both ends' verdict crossed",
+      true,
+      options,
+    )
+    this.name = 'ChannelCloseUnknownError'
+  }
 }
+
+/** The server's channel ended because the client closed, reloaded, or left the page.
+ * https://telefunc.com/channel#errors
+ */
+class ChannelPageLeftError extends NetworkError {
+  constructor() {
+    super('Channel ended: its page left (the tab was closed, reloaded or navigated away)', true)
+    this.name = 'ChannelPageLeftError'
+  }
+}
+
+markErrorClass(ChannelClosedError, 'ChannelClosedError')
+markErrorClass(ChannelOverflowError, 'ChannelOverflowError')
+markErrorClass(ChannelCloseUnknownError, 'ChannelCloseUnknownError')
+markErrorClass(ChannelPageLeftError, 'ChannelPageLeftError')

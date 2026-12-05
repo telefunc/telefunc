@@ -1,33 +1,52 @@
 export {
   ACK_STATUS,
-  ERROR_REASON,
+  PIECE_KIND,
+  RECEIPT_ROW_BYTES,
   encode,
-  withTook,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
+  PUBLISH_FRAME_OVERHEAD_MAX_BYTES,
+  PUBLISH_BINARY_FRAME_OVERHEAD_BYTES,
   isOneFrame,
   messageFrames,
+  writeMessageFrame,
   lengthBytes,
   decode,
   decodeClientFrame,
   isSequencedFrame,
-  peekTag,
+  isCloseOutcomeFrame,
+  tellsLastRead,
+  channelOf,
 }
 export type {
   AckResultStatus,
-  ErrorReason,
   DecodedFrame,
   ChannelFrame,
   ChannelCtrlFrame,
   ChannelDataFrame,
+  SequencedFrame,
   PingEntry,
   PongEntry,
-  PiecesAck,
-  BdpPingAck,
+  PieceKind,
+  GrantRow,
+  Receipt,
+  ReceiptTiming,
+  Demand,
   SequencedEncoder,
 }
 
-import { HEADER, SEQ_OFFSET, writeHeader, writeU16, writeU32, writeU64, readU16, readU32, readU64 } from './header.js'
-import { TAG, isSequencedTag } from './tags.js'
+import {
+  HEADER,
+  SEQ_OFFSET,
+  writeHeader,
+  writeU16,
+  writeU32,
+  writeU64,
+  readTag,
+  readU16,
+  readU32,
+  readU64,
+} from './header.js'
+import { TAG, WIRE_ERROR_CODE, carriesBytes, isSequencedTag, isWireCtrlTag, type WireErrorCode } from './tags.js'
 import {
   parseBarrierPayload,
   parseJsonPayload,
@@ -38,17 +57,40 @@ import {
   type ReadyPayload,
   type ReconcilePayload,
   type ReconciledPayload,
+  type Want,
 } from './payloads.js'
-import { decodePublishBinary, decodePublishText, type WirePublishInfo } from './publishInfo.js'
+import {
+  PUBLISH_BINARY_HEADER,
+  decodePublishBinary,
+  decodePublishText,
+  encodePublishText,
+  writePublishBinaryInfo,
+  type WirePublishInfo,
+} from './publishInfo.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder, textEncoder } from './envelope.js'
+import { MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
 
 const PING_ENTRY_BYTES = 6
 const PONG_ENTRY_BYTES = 7
+/** A PIECE's u32 ahead of its bytes: its frame's kind in the top two bits, its frame's bytes below. */
+const PIECE_PREFIX = 4
+const PIECE_TOTAL_MASK = 0x3fffffff
+/** A RECEIPT's grant row: u16 ix, u32 last complete seq, u32 byte limit, u32 message limit. */
+const RECEIPT_ROW_BYTES = 14
+const RECEIPT_TIMING_BYTES = 12
+const RECEIPT_SPAN_BYTES = 8
+/** A RECEIPT_REQ's demand row: u16 ix, u8 the credit axes that held its data back. */
+const DEMAND_ROW_BYTES = 3
 /** An ACK_RES's `ackedSeq` and status. */
 const ACK_RES_PREFIX = 9
 /** The most a frame adds to a channel message or its ack answer: an ACK_RES's header and prefix. */
 const MESSAGE_FRAME_OVERHEAD_MAX_BYTES = HEADER + ACK_RES_PREFIX
+/** The most a frame adds to a text publish: its header and its info, whose two numbers take at most 25 characters each
+ *  in their shortest decimal, and its two separators. */
+const PUBLISH_FRAME_OVERHEAD_MAX_BYTES = HEADER + 2 * 25 + 2
+/** What a frame adds to a binary publish: its header and its info. */
+const PUBLISH_BINARY_FRAME_OVERHEAD_BYTES = HEADER + PUBLISH_BINARY_HEADER
 
 /** A closed channel of the page's: the last seq the page has of what the server sent on it. */
 type PingEntry = { ix: number; lastSeq: number }
@@ -56,34 +98,45 @@ type PingEntry = { ix: number; lastSeq: number }
 /** The last seq the server has of what the page sent on that channel, or null: the server no longer holds it. */
 type PongEntry = { ix: number; lastSeq: number | null }
 
+/** What a PIECE's frame is: a channel's own, a route and its frame (a PUBLISH_TO's or a lossy send's), or the wire's. */
+const PIECE_KIND = { CHANNEL: 0, ROUTED: 1, CONTROL: 2 } as const
+type PieceKind = (typeof PIECE_KIND)[keyof typeof PIECE_KIND]
+
+/** A channel's grant: the last seq it has whole, and its cumulative byte and message limits (mod 2^32). */
+type GrantRow = { ix: number; lastSeq: number; byteLimit: number; msgLimit: number }
+
+/** When the newest mark a RECEIPT names arrived and when the RECEIPT went, in whole ms of the receiver's clock (mod
+ *  2^32); with a span, the µs between an earlier mark's arrival, read apart from it, and the newest's. */
+type ReceiptTiming = {
+  mark: number
+  arrivedMs: number
+  writtenMs: number
+  span: { mark: number; us: number } | null
+}
+
+/** `frontier`: the bytes the receiver read of the wire (mod 2^32). */
+type Receipt = { frontier: number; timing: ReceiptTiming | null; rows: GrantRow[] }
+
+/** A sender's credit its peer holds back: its round in µs (0: unmeasured), and per channel, bit 0 bytes and bit 1
+ *  messages. */
+type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
+
 /** Ack result outcome on the wire — same byte value in memory and on the wire.
  *  - `OK`: `text` is the serialized ack value.
  *  - `ERROR`: a generic listener/channel error; `text` is the user-facing message.
  *  - `ABORT`: `text` is the serialized abort value.
  *  - `SHIELD_ERROR`: a shield validator rejected the data/ack; `text` is the validator message.
- *    Kept distinct from `ERROR` so the receiving side can throw `ShieldValidationError`. */
+ *    Kept distinct from `ERROR` so the receiving side can throw `ShieldValidationError`.
+ *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer; no `text`. Server → page only. */
 const ACK_STATUS = {
   OK: 0x00 as const,
   ERROR: 0x01 as const,
   ABORT: 0x02 as const,
   SHIELD_ERROR: 0x03 as const,
+  OVERFLOW: 0x04 as const,
 }
 
 type AckResultStatus = (typeof ACK_STATUS)[keyof typeof ACK_STATUS]
-
-/** Why the server closed a channel with `ERROR`. */
-const ERROR_REASON = {
-  /** An unhandled server error. */
-  BUG: 0x00 as const,
-  /** More was published to its broadcast while its page was offline than the server holds for it. */
-  OVERFLOW: 0x01 as const,
-  /** A reconnect needed frames its sender's replay buffer had dropped to stay within its size. */
-  LOST: 0x02 as const,
-  /** Its sends got further ahead of its page than `maxPendingBytes` or `maxPendingAcks` lets the server hold. */
-  AHEAD: 0x03 as const,
-}
-
-type ErrorReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON]
 
 // ===== Decoded frame =====
 
@@ -98,19 +151,17 @@ type ChannelDataFrame = { index: number; seq: number; bytes: number } & (
   | { tag: typeof TAG.PUBLISH_ACK_REQ; text: string }
   | { tag: typeof TAG.PUBLISH_BINARY; data: Uint8Array; info: WirePublishInfo }
   | { tag: typeof TAG.PUBLISH_BINARY_ACK_REQ; data: Uint8Array }
+  | { tag: typeof TAG.PUBLISH_TO }
 )
 
 type ChannelCtrlFrame =
   | { tag: typeof TAG.CLOSE; index: number; seq: number; timeoutMs: number }
-  | { tag: typeof TAG.CLOSE_ACK; index: number; seq: number }
+  | { tag: typeof TAG.CLOSE_ACK; index: number; seq: number; lastSeq: number }
+  | { tag: typeof TAG.CLOSE_DONE; index: number; seq: number; lastSeq: number }
   | { tag: typeof TAG.ABORT; index: number; seq: number; abortValue: string }
   | { tag: typeof TAG.ERROR; index: number; seq: number; reason: number }
-  | { tag: typeof TAG.WINDOW; index: number; bytes: number; lastSeq: number }
-  | { tag: typeof TAG.MSG_WINDOW; index: number; count: number }
-  | { tag: typeof TAG.BROADCAST_SUB; index: number; binary: boolean }
-  | { tag: typeof TAG.BROADCAST_UNSUB; index: number; binary: boolean }
-  | { tag: typeof TAG.BDP_PING; index: number; probe: number }
-  | ({ tag: typeof TAG.BDP_PING_ACK; index: number } & BdpPingAck)
+  | { tag: typeof TAG.WANT; index: number; want: Want }
+  | { tag: typeof TAG.WANTED; index: number; version: number }
   /** `lastSeq` is null when the channel wasn't attached. */
   | { tag: typeof TAG.ATTACH_RESULT; index: number; lastSeq: number | null }
 
@@ -119,26 +170,27 @@ type ChannelFrame = ChannelDataFrame | ChannelCtrlFrame
 
 type SequencedFrame =
   | ChannelDataFrame
-  | Extract<ChannelCtrlFrame, { tag: typeof TAG.CLOSE | typeof TAG.CLOSE_ACK | typeof TAG.ABORT | typeof TAG.ERROR }>
-
-type PiecesAck = { bytes: number; heldMs: number; spanUs: number }
-
-/** `backlog` in bytes, `Infinity` where credit didn't run out; `pathRtt` in ms, `Infinity` where none was measured. */
-type BdpPingAck = { probe: number; backlog: number; pathRtt: number }
+  | Extract<
+      ChannelCtrlFrame,
+      { tag: typeof TAG.CLOSE | typeof TAG.CLOSE_ACK | typeof TAG.CLOSE_DONE | typeof TAG.ABORT | typeof TAG.ERROR }
+    >
 
 type WireCtrlFrame =
-  | { tag: typeof TAG.PING; ended: PingEntry[]; took: number }
-  | { tag: typeof TAG.PONG; ended: PongEntry[]; took: number }
+  | { tag: typeof TAG.PING; ended: PingEntry[] }
+  | { tag: typeof TAG.PONG; ended: PongEntry[] }
   | { tag: typeof TAG.FIN }
+  | { tag: typeof TAG.END; refusal: string }
   | { tag: typeof TAG.RECONCILE; payload: ReconcilePayload }
   | { tag: typeof TAG.BARRIER; payload: BarrierPayload }
   | { tag: typeof TAG.RECONCILED; payload: ReconciledPayload }
   | { tag: typeof TAG.STREAM_REQUEST_OPEN_ACK }
+  | { tag: typeof TAG.RECONCILE_TAKEN }
   | { tag: typeof TAG.PREPARE; payload: PreparePayload }
   | { tag: typeof TAG.READY; payload: ReadyPayload }
-  | { tag: typeof TAG.PIECE; total: number; piece: Uint8Array }
-  | ({ tag: typeof TAG.PIECES_ACK } & PiecesAck)
-  | { tag: typeof TAG.ANNOUNCE; bytes: number; floor: number }
+  /** `piece`: empty where its bytes are the WebSocket message that follows. */
+  | { tag: typeof TAG.PIECE; route: number; routeSeq: number; kind: PieceKind; total: number; piece: Uint8Array }
+  | ({ tag: typeof TAG.RECEIPT } & Receipt)
+  | { tag: typeof TAG.RECEIPT_REQ; mark: number; demand: Demand | null }
 
 type DecodedFrame = ChannelFrame | WireCtrlFrame
 
@@ -170,6 +222,14 @@ function encodeBareFrame(tag: number, index = 0, seq = 0): Uint8Array<ArrayBuffe
   return frame
 }
 
+/** A close's frame that says what its sender read: a seq's low 32 bits, as a grant row carries it. */
+function encodeReadThrough(tag: number, index: number, lastSeq: number, seq: number): Uint8Array<ArrayBuffer> {
+  const frame = new Uint8Array(HEADER + 4)
+  writeHeader(frame, tag, index, seq)
+  writeU32(frame, HEADER, lastSeq)
+  return frame
+}
+
 function encodeJsonFrame(tag: number, payload: unknown): Uint8Array<ArrayBuffer> {
   const json = textEncoder.encode(JSON.stringify(payload))
   const frame = new Uint8Array(HEADER + json.byteLength)
@@ -184,13 +244,21 @@ type SequencedEncoder<T> = (index: number, data: T, seq: number) => Uint8Array<A
 
 const encode = {
   text: (index: number, text: string, seq: number) => encodeTextFrame(TAG.TEXT, index, text, seq),
-  publish: (index: number, text: string, seq: number) => encodeTextFrame(TAG.PUBLISH, index, text, seq),
+  /** A publish's body, which names no channel: `publishTo` goes ahead of it on each subscriber's wire. */
+  publish: (text: string, info: WirePublishInfo) => encodeTextFrame(TAG.PUBLISH, 0, encodePublishText(text, info), 0),
   publishAckReq: (index: number, text: string, seq: number) => encodeTextFrame(TAG.PUBLISH_ACK_REQ, index, text, seq),
   textAckReq: (index: number, text: string, seq: number) => encodeTextFrame(TAG.TEXT_ACK_REQ, index, text, seq),
 
   binary: (index: number, data: Uint8Array, seq: number) => encodeBinaryFrame(TAG.BINARY, index, data, seq),
-  publishBinary: (index: number, data: Uint8Array, seq: number) =>
-    encodeBinaryFrame(TAG.PUBLISH_BINARY, index, data, seq),
+  /** A binary publish's body, as `publish`. */
+  publishBinary(data: Uint8Array, info: WirePublishInfo): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + PUBLISH_BINARY_HEADER + data.byteLength)
+    writeHeader(frame, TAG.PUBLISH_BINARY, 0, 0)
+    writePublishBinaryInfo(frame, HEADER, info)
+    frame.set(data, HEADER + PUBLISH_BINARY_HEADER)
+    return frame
+  },
+  publishTo: (index: number, seq: number) => encodeBareFrame(TAG.PUBLISH_TO, index, seq),
   publishBinaryAckReq: (index: number, data: Uint8Array, seq: number) =>
     encodeBinaryFrame(TAG.PUBLISH_BINARY_ACK_REQ, index, data, seq),
   binaryAckReq: (index: number, data: Uint8Array, seq: number) =>
@@ -242,50 +310,67 @@ const encode = {
     return frame
   },
   fin: () => encodeBareFrame(TAG.FIN),
+  end: (refusal: string) => encodeTextFrame(TAG.END, 0, refusal, 0),
   reconcile: (payload: ReconcilePayload) => encodeJsonFrame(TAG.RECONCILE, payload),
   barrier: (payload: BarrierPayload) => encodeJsonFrame(TAG.BARRIER, payload),
   reconciled: (payload: ReconciledPayload) => encodeJsonFrame(TAG.RECONCILED, payload),
   streamRequestOpenAck: () => encodeBareFrame(TAG.STREAM_REQUEST_OPEN_ACK),
+  reconcileTaken: () => encodeBareFrame(TAG.RECONCILE_TAKEN),
   prepare: (payload: PreparePayload) => encodeJsonFrame(TAG.PREPARE, payload),
   ready: (payload: ReadyPayload) => encodeJsonFrame(TAG.READY, payload),
-  piece(total: number, piece: Uint8Array): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4 + piece.byteLength)
-    writeHeader(frame, TAG.PIECE, 0, 0)
-    writeU32(frame, HEADER, total)
-    frame.set(piece, HEADER + 4)
+  /** Wire: [header ix=route, seq=routeSeq][u32 kind << 30 | total][piece]; with no `piece`, the descriptor alone, whose
+   *  bytes go as the WebSocket message that follows it. */
+  piece(route: number, routeSeq: number, kind: PieceKind, total: number, piece?: Uint8Array): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + PIECE_PREFIX + (piece?.byteLength ?? 0))
+    writeHeader(frame, TAG.PIECE, route, routeSeq)
+    writeU32(frame, HEADER, ((kind << 30) | total) >>> 0)
+    if (piece) frame.set(piece, HEADER + PIECE_PREFIX)
     return frame
   },
-  piecesAck(bytes: number, heldMs: number, spanUs: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 12)
-    writeHeader(frame, TAG.PIECES_ACK, 0, 0)
-    writeU32(frame, HEADER, bytes)
-    writeU32(frame, HEADER + 4, heldMs)
-    writeU32(frame, HEADER + 8, spanUs)
-    return frame
-  },
-  announce(bytes: number, floorPerS: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.ANNOUNCE, 0, floorPerS)
-    writeU32(frame, HEADER, bytes)
-    return frame
-  },
-  /** `frames`, of `bytes` in all with the LENGTH each before the last needs (`lengthBytes`), in one message. */
-  message(frames: readonly Uint8Array[], bytes: number): Uint8Array<ArrayBuffer> {
-    const message = new Uint8Array(bytes)
-    const last = frames.length - 1
-    let at = 0
-    for (let i = 0; i <= last; i++) {
-      const frame = frames[i]!
-      if (i < last && lengthBytes(frame[0]!) > 0) {
-        writeHeader(message.subarray(at), TAG.LENGTH, 0, frame.byteLength)
-        at += HEADER
-      }
-      message.set(frame, at)
-      at += frame.byteLength
+  /** Wire: [header seq=frontier][u8 flags][timing: u32 mark, u32 arrivedMs, u32 writtenMs][span: u32 mark, u32 us]
+   *  ([u16 ix][u32 lastSeq][u32 byteLimit][u32 msgLimit])* */
+  receipt({ frontier, timing, rows }: Receipt): Uint8Array<ArrayBuffer> {
+    const span = timing?.span ?? null
+    const head = HEADER + 1 + (timing ? RECEIPT_TIMING_BYTES : 0) + (span ? RECEIPT_SPAN_BYTES : 0)
+    const frame = new Uint8Array(head + RECEIPT_ROW_BYTES * rows.length)
+    writeHeader(frame, TAG.RECEIPT, 0, frontier)
+    frame[HEADER] = (timing ? 1 : 0) | (span ? 2 : 0)
+    let offset = HEADER + 1
+    if (timing) {
+      writeU32(frame, offset, timing.mark)
+      writeU32(frame, offset + 4, timing.arrivedMs)
+      writeU32(frame, offset + 8, timing.writtenMs)
+      offset += RECEIPT_TIMING_BYTES
     }
-    return message
+    if (span) {
+      writeU32(frame, offset, span.mark)
+      writeU32(frame, offset + 4, span.us)
+      offset += RECEIPT_SPAN_BYTES
+    }
+    for (const row of rows) {
+      writeU16(frame, offset, row.ix)
+      writeU32(frame, offset + 2, row.lastSeq)
+      writeU32(frame, offset + 6, row.byteLimit)
+      writeU32(frame, offset + 10, row.msgLimit)
+      offset += RECEIPT_ROW_BYTES
+    }
+    return frame
   },
-
+  /** Wire: [header seq=mark], then with a demand [u32 roundUs]([u16 ix][u8 axes])*: no rows asks for room. */
+  receiptReq(mark: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
+    const rows = demand?.rows ?? []
+    const frame = new Uint8Array(HEADER + (demand ? 4 + DEMAND_ROW_BYTES * rows.length : 0))
+    writeHeader(frame, TAG.RECEIPT_REQ, 0, mark)
+    if (!demand) return frame
+    writeU32(frame, HEADER, demand.roundUs)
+    let offset = HEADER + 4
+    for (const { ix, axes } of rows) {
+      writeU16(frame, offset, ix)
+      frame[offset + 2] = axes
+      offset += DEMAND_ROW_BYTES
+    }
+    return frame
+  },
   // ── Per-channel ctrls ──
   close(index: number, timeoutMs: number, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 4)
@@ -293,44 +378,15 @@ const encode = {
     writeU32(frame, HEADER, timeoutMs)
     return frame
   },
-  closeAck: (index: number, seq: number) => encodeBareFrame(TAG.CLOSE_ACK, index, seq),
+  /** Wire: [header][u32 lastSeq], the last seq its sender read on the channel. */
+  closeAck: (index: number, lastSeq: number, seq: number) => encodeReadThrough(TAG.CLOSE_ACK, index, lastSeq, seq),
+  /** Wire: [header][u32 lastSeq], as CLOSE_ACK. */
+  closeDone: (index: number, lastSeq: number, seq: number) => encodeReadThrough(TAG.CLOSE_DONE, index, lastSeq, seq),
   abort: (index: number, abortValue: string, seq: number) => encodeTextFrame(TAG.ABORT, index, abortValue, seq),
-  error(index: number, reason: ErrorReason, seq: number): Uint8Array<ArrayBuffer> {
+  error(index: number, reason: WireErrorCode, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 1)
     writeHeader(frame, TAG.ERROR, index, seq)
     frame[HEADER] = reason
-    return frame
-  },
-  /** Wire: [header][u32 limit][u32 lastSeq] */
-  window(index: number, bytes: number, lastSeq: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 8)
-    writeHeader(frame, TAG.WINDOW, index, 0)
-    writeU32(frame, HEADER, bytes)
-    writeU32(frame, HEADER + 4, lastSeq)
-    return frame
-  },
-  msgWindow(index: number, count: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.MSG_WINDOW, index, 0)
-    writeU32(frame, HEADER, count)
-    return frame
-  },
-  bdpPing(index: number, probe: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.BDP_PING, index, 0)
-    writeU32(frame, HEADER, probe)
-    return frame
-  },
-  bdpPingAck(index: number, probe: number, backlog: number, pathRtt: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 12)
-    writeHeader(frame, TAG.BDP_PING_ACK, index, 0)
-    writeU32(frame, HEADER, probe)
-    writeU32(frame, HEADER + 4, Math.min(0xffffffff, backlog))
-    writeU32(
-      frame,
-      HEADER + 8,
-      pathRtt === Infinity ? 0 : Math.min(0xffffffff, Math.max(1, Math.round(pathRtt * 1000))),
-    )
     return frame
   },
   /** Wire: [header][u8 attached][u32 lastSeq] */
@@ -341,25 +397,19 @@ const encode = {
     writeU32(frame, HEADER + 1, lastSeq ?? 0)
     return frame
   },
-  broadcastSub(index: number, binary: boolean): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 1)
-    writeHeader(frame, TAG.BROADCAST_SUB, index, 0)
-    frame[HEADER] = binary ? 1 : 0
+  want(index: number, { version, text, binary }: Want): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + 5)
+    writeHeader(frame, TAG.WANT, index, 0)
+    writeU32(frame, HEADER, version)
+    frame[HEADER + 4] = (text ? 1 : 0) | (binary ? 2 : 0)
     return frame
   },
-  broadcastUnsub(index: number, binary: boolean): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 1)
-    writeHeader(frame, TAG.BROADCAST_UNSUB, index, 0)
-    frame[HEADER] = binary ? 1 : 0
+  wanted(index: number, version: number): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + 4)
+    writeHeader(frame, TAG.WANTED, index, 0)
+    writeU32(frame, HEADER, version)
     return frame
   },
-}
-
-/** Writes into `heartbeat`, which its caller just encoded, that its sender took `bytes` of what its WebSocket carried
- *  (mod 2^32): it bounds the link's rate. */
-function withTook(heartbeat: Uint8Array<ArrayBuffer>, bytes: number): Uint8Array<ArrayBuffer> {
-  writeHeader(heartbeat, heartbeat[0]!, 0, bytes)
-  return heartbeat
 }
 
 // ===== Decode =====
@@ -370,20 +420,17 @@ function fixedBytes(tag: number): number {
 }
 
 const FIXED_BYTES: Partial<Record<number, number>> = {
-  [TAG.FIN]: encode.fin().byteLength,
-  [TAG.STREAM_REQUEST_OPEN_ACK]: encode.streamRequestOpenAck().byteLength,
-  [TAG.PIECES_ACK]: encode.piecesAck(0, 0, 0).byteLength,
-  [TAG.ANNOUNCE]: encode.announce(0, 0).byteLength,
-  [TAG.CLOSE]: encode.close(0, 0, 0).byteLength,
-  [TAG.CLOSE_ACK]: encode.closeAck(0, 0).byteLength,
-  [TAG.ERROR]: encode.error(0, ERROR_REASON.LOST, 0).byteLength,
-  [TAG.WINDOW]: encode.window(0, 0, 0).byteLength,
-  [TAG.BROADCAST_SUB]: encode.broadcastSub(0, false).byteLength,
-  [TAG.BROADCAST_UNSUB]: encode.broadcastUnsub(0, false).byteLength,
-  [TAG.BDP_PING]: encode.bdpPing(0, 0).byteLength,
-  [TAG.BDP_PING_ACK]: encode.bdpPingAck(0, 0, 0, 0).byteLength,
-  [TAG.MSG_WINDOW]: encode.msgWindow(0, 0).byteLength,
-  [TAG.ATTACH_RESULT]: encode.attachResult(0, null).byteLength,
+  [TAG.FIN]: HEADER,
+  [TAG.PUBLISH_TO]: HEADER,
+  [TAG.STREAM_REQUEST_OPEN_ACK]: HEADER,
+  [TAG.RECONCILE_TAKEN]: HEADER,
+  [TAG.CLOSE]: HEADER + 4,
+  [TAG.CLOSE_ACK]: HEADER + 4,
+  [TAG.CLOSE_DONE]: HEADER + 4,
+  [TAG.ERROR]: HEADER + 1,
+  [TAG.WANT]: HEADER + 5,
+  [TAG.WANTED]: HEADER + 4,
+  [TAG.ATTACH_RESULT]: HEADER + 5,
 }
 
 /** The bytes of the LENGTH a frame of `tag` needs ahead of it when another follows it in its message: 0 where its
@@ -392,35 +439,69 @@ function lengthBytes(tag: number): number {
   return fixedBytes(tag) === 0 ? HEADER : 0
 }
 
-/** Whether a WebSocket `message` holds one frame. */
-function isOneFrame(message: Uint8Array): boolean {
-  const bytes = fixedBytes(message[0]!)
-  return message[0] !== TAG.LENGTH && (bytes === 0 || message.byteLength <= bytes)
+/** Write a frame and its LENGTH prefix if another frame follows and its tag does not specify its size. */
+function writeMessageFrame(message: Uint8Array, at: number, frame: Uint8Array, hasNext: boolean): number {
+  const tag = frame[0]
+  if (hasNext && (tag === undefined || lengthBytes(tag) > 0)) {
+    writeHeader(message, TAG.LENGTH, 0, frame.byteLength, at)
+    at += HEADER
+  }
+  message.set(frame, at)
+  return at + frame.byteLength
 }
 
-/** The frames of a message of several, each a copy (a `Buffer`'s `slice` is a view), read only as it is taken. */
-function* messageFrames(message: Uint8Array<ArrayBuffer>): Generator<Uint8Array<ArrayBuffer>> {
+/** Whether a transport message holds one frame. */
+function isOneFrame(message: Uint8Array): boolean {
+  const tag = readTag(message)
+  const bytes = fixedBytes(tag)
+  return tag !== TAG.LENGTH && (bytes === 0 || message.byteLength <= bytes)
+}
+
+/** The frames of a message of several, read only as each is taken: a copy where its bytes outlive the message
+ *  (`carriesBytes`; a `Buffer`'s `slice` is a view), else a view, which a piece's receiver copies from. */
+function* messageFrames(message: Uint8Array<ArrayBuffer>): Generator<Uint8Array<ArrayBuffer>, undefined> {
   const end = message.byteLength
-  let at = 0
-  for (;;) {
-    let bytes = fixedBytes(message[at]!)
-    if (message[at] === TAG.LENGTH) {
+  for (let at = 0; at < end; ) {
+    const tag = message[at] as number
+    let bytes = fixedBytes(tag)
+    if (tag === TAG.LENGTH) {
       assertProtocol(end - at > HEADER, 'LENGTH last in its message')
       bytes = readU32(message, at + SEQ_OFFSET)
       at += HEADER
-      assertProtocol(fixedBytes(message[at]!) === 0 && bytes >= HEADER && end - at > bytes, 'LENGTH of no frame')
+      assertProtocol(
+        fixedBytes(message[at] as number) === 0 && bytes >= HEADER && end - at > bytes,
+        'LENGTH of no frame',
+      )
     } else if (bytes === 0 || end - at <= bytes) {
-      yield new Uint8Array(message.subarray(at))
-      return
+      // The last frame, which takes the rest of the message.
+      bytes = end - at
     }
-    yield new Uint8Array(message.subarray(at, at + bytes))
+    const frame = message.subarray(at, at + bytes)
+    yield carriesBytes(frame[0]) ? new Uint8Array(frame) : frame
     at += bytes
   }
 }
 
-/** The tag is the first header byte — readable before the frame is known to be well-formed. */
-function peekTag(raw: Uint8Array): number | undefined {
-  return raw[0]
+/** A frame that answers a close or ends it: CLOSE_ACK, CLOSE_DONE, or the ERROR of a close that timed out. The CLOSE that
+ *  begins it is not one. */
+function isCloseOutcomeFrame(frame: Uint8Array): boolean {
+  const tag = readTag(frame)
+  if (tag === TAG.ERROR) return frame[HEADER] === WIRE_ERROR_CODE.CLOSE_TIMED_OUT
+  return tag === TAG.CLOSE_ACK || tag === TAG.CLOSE_DONE
+}
+
+/** A frame that tells the last seq its sender read on its channel. */
+function tellsLastRead<F extends DecodedFrame>(
+  frame: F,
+): frame is Extract<F, { tag: typeof TAG.CLOSE_ACK | typeof TAG.CLOSE_DONE }> {
+  return frame.tag === TAG.CLOSE_ACK || frame.tag === TAG.CLOSE_DONE
+}
+
+/** The channel a frame is on, from its header alone: none for a frame of the connection's own, or for one too short to
+ *  have a header. */
+function channelOf(raw: Uint8Array): number | undefined {
+  const tag = readTag(raw)
+  return tag !== 0 && !isWireCtrlTag(tag) && raw.byteLength >= HEADER ? readU16(raw, 1) : undefined
 }
 
 function decode(frame: Uint8Array): DecodedFrame {
@@ -453,6 +534,8 @@ function decode(frame: Uint8Array): DecodedFrame {
     }
     case TAG.PUBLISH_BINARY_ACK_REQ:
       return { tag: TAG.PUBLISH_BINARY_ACK_REQ, index, seq, bytes, data: payload }
+    case TAG.PUBLISH_TO:
+      return { tag: TAG.PUBLISH_TO, index, seq, bytes }
     case TAG.ACK_RES: {
       assertProtocol(payload.length >= ACK_RES_PREFIX, 'ACK_RES payload too short')
       const ackedSeq = readU64(payload, 0)
@@ -461,7 +544,8 @@ function decode(frame: Uint8Array): DecodedFrame {
         status === ACK_STATUS.OK ||
           status === ACK_STATUS.ERROR ||
           status === ACK_STATUS.ABORT ||
-          status === ACK_STATUS.SHIELD_ERROR,
+          status === ACK_STATUS.SHIELD_ERROR ||
+          status === ACK_STATUS.OVERFLOW,
         `ACK_RES unknown status ${status}`,
       )
       const text = textDecoder.decode(payload.subarray(ACK_RES_PREFIX))
@@ -475,7 +559,7 @@ function decode(frame: Uint8Array): DecodedFrame {
         const ix = readU16(payload, offset)
         ended.push({ ix, lastSeq: readU32(payload, offset + 2) })
       }
-      return { tag: TAG.PING, ended, took: readU32(frame, SEQ_OFFSET) }
+      return { tag: TAG.PING, ended }
     }
     case TAG.PONG: {
       assertProtocol(payload.length % PONG_ENTRY_BYTES === 0, 'PONG payload')
@@ -485,10 +569,12 @@ function decode(frame: Uint8Array): DecodedFrame {
         const held = payload[offset + 2] === 1
         ended.push({ ix, lastSeq: held ? readU32(payload, offset + 3) : null })
       }
-      return { tag: TAG.PONG, ended, took: readU32(frame, SEQ_OFFSET) }
+      return { tag: TAG.PONG, ended }
     }
     case TAG.FIN:
       return { tag: TAG.FIN }
+    case TAG.END:
+      return { tag: TAG.END, refusal: textDecoder.decode(payload) }
     // Client→server payloads are validated here, at the trust boundary; server→client ones are
     // trusted like every other payload our own server sends.
     case TAG.RECONCILE:
@@ -499,67 +585,76 @@ function decode(frame: Uint8Array): DecodedFrame {
       return { tag: TAG.RECONCILED, payload: parseJsonPayload(payload) as ReconciledPayload }
     case TAG.STREAM_REQUEST_OPEN_ACK:
       return { tag: TAG.STREAM_REQUEST_OPEN_ACK }
+    case TAG.RECONCILE_TAKEN:
+      return { tag: TAG.RECONCILE_TAKEN }
     case TAG.PREPARE:
       return { tag: TAG.PREPARE, payload: parsePreparePayload(parseJsonPayload(payload)) }
     case TAG.READY:
       return { tag: TAG.READY, payload: parseJsonPayload(payload) as ReadyPayload }
-    case TAG.PIECE:
-      assertProtocol(payload.length >= 4, 'PIECE payload too short')
-      return { tag: TAG.PIECE, total: readU32(payload, 0), piece: payload.subarray(4) }
-    case TAG.PIECES_ACK:
-      assertProtocol(payload.length >= 12, 'PIECES_ACK payload too short')
+    case TAG.PIECE: {
+      assertProtocol(payload.length >= PIECE_PREFIX, 'PIECE payload too short')
+      const prefix = readU32(payload, 0)
+      const kind = prefix >>> 30
+      assertProtocol(kind !== 3, 'PIECE of a reserved kind')
+      const routeSeq = readU32(frame, SEQ_OFFSET)
+      const piece = payload.subarray(PIECE_PREFIX)
       return {
-        tag: TAG.PIECES_ACK,
-        bytes: readU32(payload, 0),
-        heldMs: readU32(payload, 4),
-        spanUs: readU32(payload, 8),
+        tag: TAG.PIECE,
+        route: index,
+        routeSeq,
+        kind: kind as PieceKind,
+        total: prefix & PIECE_TOTAL_MASK,
+        piece,
       }
-    case TAG.ANNOUNCE:
-      assertProtocol(payload.length >= 4, 'ANNOUNCE payload too short')
-      return { tag: TAG.ANNOUNCE, bytes: readU32(payload, 0), floor: readU32(frame, SEQ_OFFSET) / 1000 }
+    }
+    case TAG.RECEIPT:
+      return { tag: TAG.RECEIPT, ...decodeReceipt(frame, payload) }
+    case TAG.RECEIPT_REQ: {
+      const mark = readU32(frame, SEQ_OFFSET)
+      assertProtocol(mark !== 0, 'RECEIPT_REQ of mark 0')
+      if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
+      const tail = payload.length - 4
+      assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
+      assertProtocol(tail / DEMAND_ROW_BYTES <= MAX_CHANNELS_PER_CONNECTION, 'RECEIPT_REQ over the channel cap')
+      const rows: Demand['rows'] = []
+      const seen = new Set<number>()
+      for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
+        const ix = readU16(payload, offset)
+        const axes = payload[offset + 2] as number
+        assertProtocol(!seen.has(ix), 'RECEIPT_REQ names a channel twice')
+        assertProtocol(axes >= 1 && axes <= 3, `RECEIPT_REQ axes ${axes}`)
+        seen.add(ix)
+        rows.push({ ix, axes })
+      }
+      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows } }
+    }
 
     case TAG.CLOSE:
       assertProtocol(payload.length >= 4, 'CLOSE payload too short')
       return { tag: TAG.CLOSE, index, seq, timeoutMs: readU32(payload, 0) }
     case TAG.CLOSE_ACK:
-      return { tag: TAG.CLOSE_ACK, index, seq }
+      assertProtocol(payload.length >= 4, 'CLOSE_ACK payload too short')
+      return { tag: TAG.CLOSE_ACK, index, seq, lastSeq: readU32(payload, 0) }
+    case TAG.CLOSE_DONE:
+      assertProtocol(payload.length >= 4, 'CLOSE_DONE payload too short')
+      return { tag: TAG.CLOSE_DONE, index, seq, lastSeq: readU32(payload, 0) }
     case TAG.ABORT:
       return { tag: TAG.ABORT, index, seq, abortValue: textDecoder.decode(payload) }
     case TAG.ERROR:
       assertProtocol(payload.length >= 1, 'ERROR payload too short')
       return { tag: TAG.ERROR, index, seq, reason: payload[0] as number }
-    case TAG.WINDOW:
-      assertProtocol(payload.length >= 8, 'WINDOW payload too short')
+    case TAG.WANT: {
+      assertProtocol(payload.length >= 5, 'WANT payload too short')
+      const kinds = payload[4] as number
       return {
-        tag: TAG.WINDOW,
+        tag: TAG.WANT,
         index,
-        bytes: readU32(payload, 0),
-        lastSeq: readU32(payload, 4),
-      }
-    case TAG.MSG_WINDOW:
-      assertProtocol(payload.length >= 4, 'MSG_WINDOW payload too short')
-      return { tag: TAG.MSG_WINDOW, index, count: readU32(payload, 0) }
-    case TAG.BDP_PING:
-      assertProtocol(payload.length >= 4, 'BDP_PING payload too short')
-      return { tag: TAG.BDP_PING, index, probe: readU32(payload, 0) }
-    case TAG.BDP_PING_ACK: {
-      assertProtocol(payload.length >= 12, 'BDP_PING_ACK payload too short')
-      const backlog = readU32(payload, 4)
-      const pathRtt = readU32(payload, 8)
-      return {
-        tag: TAG.BDP_PING_ACK,
-        index,
-        probe: readU32(payload, 0),
-        backlog: backlog === 0xffffffff ? Infinity : backlog,
-        pathRtt: pathRtt === 0 ? Infinity : pathRtt / 1000,
+        want: { version: readU32(payload, 0), text: (kinds & 1) !== 0, binary: (kinds & 2) !== 0 },
       }
     }
-    case TAG.BROADCAST_SUB:
-      assertProtocol(payload.length >= 1, 'BROADCAST_SUB payload too short')
-      return { tag: TAG.BROADCAST_SUB, index, binary: payload[0] === 1 }
-    case TAG.BROADCAST_UNSUB:
-      assertProtocol(payload.length >= 1, 'BROADCAST_UNSUB payload too short')
-      return { tag: TAG.BROADCAST_UNSUB, index, binary: payload[0] === 1 }
+    case TAG.WANTED:
+      assertProtocol(payload.length >= 4, 'WANTED payload too short')
+      return { tag: TAG.WANTED, index, version: readU32(payload, 0) }
     case TAG.ATTACH_RESULT: {
       assertProtocol(payload.length >= 5, 'ATTACH_RESULT payload too short')
       const lastSeq = payload[0] === 1 ? readU32(payload, 1) : null
@@ -571,11 +666,43 @@ function decode(frame: Uint8Array): DecodedFrame {
   }
 }
 
+/** A RECEIPT's fields past its header, checked as its rows will be applied: a flags byte of 0 to 3, bit 1 only with
+ *  bit 0, whole rows, no channel twice. */
+function decodeReceipt(frame: Uint8Array, payload: Uint8Array): Receipt {
+  assertProtocol(payload.length >= 1, 'RECEIPT payload too short')
+  const flags = payload[0] as number
+  assertProtocol(flags === 0 || flags === 1 || flags === 3, `RECEIPT flags ${flags}`)
+  let offset = 1
+  let timing: ReceiptTiming | null = null
+  if (flags & 1) {
+    assertProtocol(payload.length >= offset + RECEIPT_TIMING_BYTES, 'RECEIPT timing too short')
+    const mark = readU32(payload, offset)
+    timing = { mark, arrivedMs: readU32(payload, offset + 4), writtenMs: readU32(payload, offset + 8), span: null }
+    offset += RECEIPT_TIMING_BYTES
+  }
+  if (timing && flags & 2) {
+    assertProtocol(payload.length >= offset + RECEIPT_SPAN_BYTES, 'RECEIPT span too short')
+    timing.span = { mark: readU32(payload, offset), us: readU32(payload, offset + 4) }
+    offset += RECEIPT_SPAN_BYTES
+  }
+  assertProtocol((payload.length - offset) % RECEIPT_ROW_BYTES === 0, 'RECEIPT rows')
+  const rows: GrantRow[] = []
+  const seen = new Set<number>()
+  for (; offset < payload.length; offset += RECEIPT_ROW_BYTES) {
+    const ix = readU16(payload, offset)
+    assertProtocol(!seen.has(ix), 'RECEIPT names a channel twice')
+    seen.add(ix)
+    const lastSeq = readU32(payload, offset + 2)
+    rows.push({ ix, lastSeq, byteLimit: readU32(payload, offset + 6), msgLimit: readU32(payload, offset + 10) })
+  }
+  return { frontier: readU32(frame, SEQ_OFFSET), timing, rows }
+}
+
 const CLIENT_TAGS: ReadonlySet<number> = new Set([
   TAG.PING,
   TAG.PIECE,
-  TAG.PIECES_ACK,
-  TAG.ANNOUNCE,
+  TAG.RECEIPT,
+  TAG.RECEIPT_REQ,
   TAG.RECONCILE,
   TAG.BARRIER,
   TAG.PREPARE,
@@ -588,24 +715,26 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
   TAG.PUBLISH_BINARY_ACK_REQ,
   TAG.CLOSE,
   TAG.CLOSE_ACK,
+  TAG.CLOSE_DONE,
   TAG.ABORT,
   TAG.ERROR,
-  TAG.WINDOW,
-  TAG.MSG_WINDOW,
-  TAG.BDP_PING,
-  TAG.BDP_PING_ACK,
-  TAG.BROADCAST_SUB,
-  TAG.BROADCAST_UNSUB,
+  TAG.WANT,
 ])
 
 /** Server ingress: `decode` owns the frame's shape, this owns its direction and the upgrade frames'
  *  size cap. The cap is checked on the raw bytes because its job is to bound what an unauthenticated
  *  peer can make us parse — after `decode` it would be bounding nothing. */
 function decodeClientFrame(raw: Uint8Array<ArrayBuffer>, maxUpgradeFrameBytes: number): DecodedFrame {
-  const tag = peekTag(raw)
+  const tag = readTag(raw)
   const isUpgradeFrame = tag === TAG.PREPARE || tag === TAG.BARRIER
   assertProtocol(!isUpgradeFrame || raw.byteLength <= maxUpgradeFrameBytes, 'upgrade frame over byte cap')
   const frame = decode(raw)
   assertProtocol(CLIENT_TAGS.has(frame.tag), `client sent a server-only frame ${frame.tag}`)
+  // SSE reads can return a view of a chunk containing several frames. Retain only the binary payload.
+  if (raw.byteOffset !== 0 || raw.byteLength !== raw.buffer.byteLength) {
+    if (frame.tag === TAG.BINARY || frame.tag === TAG.BINARY_ACK_REQ || frame.tag === TAG.PUBLISH_BINARY_ACK_REQ) {
+      frame.data = new Uint8Array(frame.data)
+    }
+  }
   return frame
 }

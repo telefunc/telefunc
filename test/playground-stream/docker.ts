@@ -1,0 +1,117 @@
+export { runDocker, restartProxy, stopProxy, startProxy, networkSettled }
+
+import { run, skip, isCI, test, sleep } from '@brillout/test-e2e'
+import { execSync } from 'node:child_process'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const playgroundDir = dirname(fileURLToPath(import.meta.url))
+
+/** Starts compose.yaml's stack: the servers behind Caddy, with Redis. Returns `false` when it skips the lane. */
+function runDocker(): boolean {
+  // Skip locally when Docker is unavailable. On CI a missing Docker should fail loudly,
+  // not silently shrink coverage.
+  if (!isCI() && !isDockerAvailable()) {
+    skip('SKIPPED: Docker is not available (`docker info` failed).')
+    return false
+  }
+
+  // Caddy serves https://localhost:8443 with its own internal CA — skip cert validation.
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+
+  run('pnpm test:docker', {
+    // Where the browser reaches Caddy: elsewhere than 8443 where the host port is Docker's to assign (compose.yaml).
+    serverUrl: process.env.TELEFUNC_DOCKER_SERVER_URL ?? 'https://localhost:8443',
+    serverIsReadyMessage: 'serving initial configuration',
+    tolerateExitCode: [130],
+    tolerateError(log) {
+      const t = log.logText
+      return (
+        t.includes('Container ') ||
+        t.includes('Network ') ||
+        t.includes('Volume ') ||
+        t.includes('Gracefully Stopping') ||
+        t.includes('ELIFECYCLE') ||
+        t.includes('File arguments are being consumed out of order') ||
+        t.includes('multiple streaming values') ||
+        t.includes('the server responded with a status of 500') ||
+        t.includes('the server responded with a status of 422') ||
+        t.includes('[telefunc:channel-error]') ||
+        t.includes('Error: server-listener-bug') ||
+        t.includes('Unexpected generator error') ||
+        t.includes('[telefunc:rxjs]') ||
+        t.includes('Unhandled rxjs error') ||
+        t.includes('Shield Validation Error') ||
+        t.includes('Channel timed out: client did not reconnect') ||
+        t.includes('The user aborted a request') ||
+        t.includes('Telefunc call cancelled') ||
+        t.includes('ERR_INTERNET_DISCONNECTED') ||
+        // Expected during the docker reconnect test — `restartProxy()` deliberately kills
+        // Caddy at the TCP layer; the browser sees these while it retries reconnecting.
+        t.includes('ERR_CONNECTION_CLOSED') ||
+        t.includes('ERR_CONNECTION_RESET') ||
+        t.includes('ERR_CONNECTION_REFUSED') ||
+        t.includes('ERR_NETWORK_CHANGED') ||
+        t.includes('ERR_SSL_PROTOCOL_ERROR') ||
+        // Chromium-in-Docker `NetworkChangeNotifier` aborts in-flight asset fetches on the
+        // bridge interface state shift; the dynamic-import wrapper then reports this. The
+        // `home page` test's reload loop recovers from it, so tolerate the noise it leaves behind.
+        t.includes('Failed to fetch dynamically imported module') ||
+        t.includes('Failed to load resource: the server responded with a status of 403') ||
+        (t.includes('WebSocket connection to') && t.includes('failed'))
+      )
+    },
+  })
+
+  // First, so no test has a request in flight when the stack's network settles.
+  test("the stack's network settles", networkSettled)
+
+  return true
+}
+
+// `docker info` fails both when the CLI is missing and when the daemon is not running;
+// checking the binary alone would miss the stopped-daemon case.
+function isDockerAvailable(): boolean {
+  try {
+    execSync('docker info', { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Force-severs every browser-to-origin connection by restarting the Caddy container.
+ * Used by reconnect tests where browser offline mode is insufficient — Chromium's
+ * `setOffline(true)` doesn't kill in-flight chunked POSTs (long-lived `streamRequest`
+ * survives), so the only reliable way to test reconnect on those wires is to terminate
+ * Caddy at the TCP layer.
+ */
+function restartProxy() {
+  execSync('docker compose restart proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/** Like `restartProxy` but split — stop indefinitely, then `startProxy` brings it back.
+ *  Use when the test needs to perform actions while disconnected (queued sends, clicks). */
+function stopProxy() {
+  execSync('docker compose stop proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+function startProxy() {
+  execSync('docker compose start proxy', { cwd: playgroundDir, stdio: 'pipe' })
+}
+
+/**
+ * Waits, at most `NETWORK_SETTLE_MAX_MS`, until no IPv6 address on the host is tentative. A new interface's address stays
+ * tentative for a second or two after its container is up, and Chromium then treats it settling as a network change and
+ * fails what is in flight with `ERR_NETWORK_CHANGED`. Without `ip`, as on macOS, whose browser doesn't see Docker's
+ * interfaces, there is nothing to wait for.
+ */
+async function networkSettled() {
+  const deadline = Date.now() + NETWORK_SETTLE_MAX_MS
+  while (Date.now() < deadline && execSync('ip -6 addr show tentative 2>/dev/null || true').length > 0) {
+    await sleep(NETWORK_SETTLE_POLL_MS)
+  }
+}
+const NETWORK_SETTLE_MAX_MS = 10_000
+const NETWORK_SETTLE_POLL_MS = 50

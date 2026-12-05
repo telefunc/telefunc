@@ -1,15 +1,18 @@
-export { testFileDownload }
+export { testFileDownload, testFileDownloadPageGone }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, serverRuntime } from '../../e2e-utils'
+import { navigate, getResult, goAwayForGood } from '../../e2e-utils'
+import { serverState, runServerAction } from '../../control'
+import { SHORT_RECONNECT } from '../channel/e2e-test'
+import type { LaneView } from '../../lane'
 
 const TEXT = 'Hello, file download!'
 const TEXT_BYTES = TEXT.length // ASCII — 1 byte per char
 const FIXED_LAST_MODIFIED = 1700000000000
 
-function testFileDownload() {
+function testFileDownload(lane: LaneView) {
   // Bun gives a File or Blob made with type 'text/plain' the type 'text/plain;charset=utf-8'.
-  const nativeType = serverRuntime() === 'bun' ? 'text/plain;charset=utf-8' : 'text/plain'
+  const nativeType = lane.runtime === 'bun' ? 'text/plain;charset=utf-8' : 'text/plain'
 
   test('file download: native File auto-materializes on client', async () => {
     await navigate(`${getServerUrl()}/file-download`)
@@ -394,5 +397,61 @@ function testFileDownload() {
         content: TEXT,
       })
     })
+  })
+}
+
+// Run by the lane whose server waits `SHORT_RECONNECT` for a page that is away.
+function testFileDownloadPageGone() {
+  const startHeldDownload = async (button: string, ready: (id: string, state: Record<string, string>) => void) => {
+    await navigate(`${getServerUrl()}/file-download`)
+    await page.click(button)
+    let id = ''
+    await autoRetry(
+      async () => {
+        ;({ id } = await getResult<{ id: string }>('#download-result'))
+        ready(id, await serverState())
+      },
+      { timeout: 30_000 },
+    )
+    return id
+  }
+  const expectServerRuns = async () => {
+    const state = await serverState()
+    expect(Object.keys(state).filter((key) => key.startsWith('unhandledRejection:'))).deep.equal([])
+    await page.context().setOffline(false)
+    await navigate(`${getServerUrl()}/file-download`)
+    await page.click('#test-file-eager')
+    await autoRetry(async () => {
+      expect((await getResult<{ name: string }>('#download-result')).name).toBe('eager.txt')
+    })
+  }
+
+  test('file download: a page that goes away for good while the server waits to send it more ends the download, and the server keeps running', async () => {
+    let sent: string | undefined
+    const id = await startHeldDownload('#test-nobody-reads', (id, state) => {
+      const before = sent
+      sent = state[`downloadNobodyReads_${id}_sent`]
+      expect(sent).not.toBe(undefined)
+      expect(sent).toBe(before)
+    })
+    await goAwayForGood()
+    await autoRetry(async () => {
+      expect((await serverState())[`downloadNobodyReads_${id}_cancelled`]).toBe('true')
+    })
+    // A rejection nothing handles comes just after.
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    await expectServerRuns()
+  })
+
+  test('file download: a source that fails while its page is away, which then goes for good, leaves the server running', async () => {
+    const id = await startHeldDownload('#test-fails-when-told', (id, state) => {
+      expect(state[`downloadFailsWhenTold_${id}_reading`]).toBe('true')
+    })
+    await goAwayForGood()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await runServerAction(`downloadFailsWhenTold_${id}`)
+    // Past the time the server waits for the page.
+    await new Promise((resolve) => setTimeout(resolve, SHORT_RECONNECT + 1_000))
+    await expectServerRuns()
   })
 }

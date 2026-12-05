@@ -1,17 +1,21 @@
-export { isTelefuncRequest, toResponse }
+export { isTelefuncRequest, isWebSocketUpgrade, toResponse }
 
 import type { HttpResponse } from '../node/server/runTelefunc.js'
-import { getServerConfig } from '../node/server/serverConfig.js'
+import { getTelefuncUrl } from '../node/server/serverConfig.js'
 
 function isTelefuncRequest(request: Request): boolean {
-  const pathname = new URL(request.url).pathname
-  const telefuncUrl = getServerConfig().telefuncUrl
-  return pathname === telefuncUrl
+  return new URL(request.url).pathname === getTelefuncUrl()
 }
 
-function toResponse(httpResponse: HttpResponse): Response {
+function isWebSocketUpgrade(request: Request): boolean {
+  return request.headers.get('upgrade')?.toLowerCase() === 'websocket'
+}
+
+function toResponse(httpResponse: HttpResponse, extraHeaders?: readonly [string, string][]): Response {
+  const headers = new Headers(httpResponse.headers)
+  if (extraHeaders) for (const [name, value] of extraHeaders) headers.set(name, value)
   return new Response(httpResponse.getReadableWebStream(), {
     status: httpResponse.statusCode,
-    headers: new Headers(httpResponse.headers as HeadersInit),
+    headers,
   })
 }

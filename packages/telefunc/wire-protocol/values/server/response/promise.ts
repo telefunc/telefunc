@@ -14,13 +14,18 @@ const promiseReplacer: StreamingReplacerType<PromiseContract, ServerReplacerCont
     return { metadata, close, abort }
   },
   createProducer: (value) => {
+    // Its rejection is the first pull's to throw, which can come after a channel attaches: never an unhandled one.
+    const promise = Promise.resolve(value)
+    promise.catch(() => {})
+    let settled = false
     return {
-      chunks: (async function* () {
-        yield textEncoder.encode(stringify(await value))
-      })(),
-      cancel: () => {
-        // Promises can't be cancelled
+      async next() {
+        if (settled) return { done: true, value: undefined }
+        settled = true
+        return { done: false, value: textEncoder.encode(stringify(await promise)) }
       },
+      // Promises can't be cancelled
+      cancel() {},
     }
   },
 }

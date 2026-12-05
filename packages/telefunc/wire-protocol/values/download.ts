@@ -4,6 +4,7 @@ export { getFileDownloadInternal, getBlobDownloadInternal }
 export type { FileDownloadInternal, BlobDownloadInternal }
 
 import type { FileDownload, BlobDownload } from './types.js'
+import { isLazyFile } from './LazyFile.js'
 
 const FILE_DOWNLOAD_BRAND = Symbol.for('telefunc.FileDownload')
 const BLOB_DOWNLOAD_BRAND = Symbol.for('telefunc.BlobDownload')
@@ -83,8 +84,8 @@ function download(
       size: options.size,
     })
   }
-  // File extends Blob, so check File first.
-  if (value instanceof File) {
+  // File extends Blob, so check File first. A File the call was passed is a `LazyFile`.
+  if (value instanceof File || isLazyFile(value)) {
     return makeFileDownload({
       stream: value.stream() as ReadableStream<Uint8Array<ArrayBuffer>>,
       name: value.name,
