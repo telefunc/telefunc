@@ -22,7 +22,7 @@ export const createClient = () => {
     {},
     {
       get(_target, prop) {
-        if (prop === 'then') return undefined
+        if (prop === 'then' || typeof prop !== 'string') return undefined
         return () => {}
       },
     },

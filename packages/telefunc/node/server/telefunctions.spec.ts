@@ -8,6 +8,7 @@ import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
+import * as serverClient from '../client.js'
 import { withContext } from '../../client/withContext.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
@@ -271,6 +272,13 @@ describe('createClient()', () => {
       expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
         new Set(['fr']),
       )
+    }
+  })
+
+  it('reads no symbol as a telefunction, on the server as in the browser', () => {
+    for (const client of [createClient(), serverClient.createClient()] as Record<symbol, unknown>[]) {
+      expect(client[Symbol.iterator]).toBe(undefined)
+      expect(client[Symbol.toPrimitive]).toBe(undefined)
     }
   })
 
