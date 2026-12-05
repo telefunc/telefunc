@@ -216,7 +216,8 @@ it('a live lossy frame near the budget reaches 32 viewers, one yet to attach, wi
   await Promise.resolve()
   expect(viewers.filter((end) => end.isClosed)).toHaveLength(0)
 
-  const pending = viewers[31]!
+  const pending = viewers[31]
+  if (!pending) throw new Error('Expected the viewer yet to attach')
   attachPage(pending, { want })
   await Promise.resolve()
   expect(replayedSeqs(pending)).toEqual([2])
@@ -342,13 +343,40 @@ it("a frame only the server's listener wants closes no camera viewer", async () 
   expect([viewer.end._phase, waitingSeqs(viewer.end)]).toEqual(['open', [2]])
 })
 
+// A page that reconnects before the server sees its old socket close (a half-open socket, or SSE moving to a WebSocket)
+// gets the frame that waited for the old socket on the new one, though the frame it made stale is gone from the replay.
+it('a frame waiting for a socket that its page replaced before it closed goes on the new socket', async () => {
+  const room = await Room.create('half-open')
+  onTestFinished(() => Room.close(room.id))
+  const camera = await room.join({ meta: { name: 'camera' } })
+  const want = { version: 1, text: false, binary: true, parts: { members: [], tracks: [[camera.id, 'camera']] } }
+  const viewer = socketPage(room, 'half-open-0', want)
+  const first = await viewer.attach()
+  await vi.waitFor(() => expect(camera.demand).toHaveLength(1))
+  for (const seq of [1, 2]) {
+    await camera.publishBinary(new Uint8Array(1200 * 1024).fill(seq), { track: 'camera', lossy: true })
+  }
+  expect([waitingSeqs(viewer.end), replayedSeqs(viewer.end)]).toEqual([[2], []])
+
+  const second = await viewer.attach()
+  getChannelMux().onWireClosed(first.wire, 'transient')
+  expect({
+    phase: viewer.end._phase,
+    waiting: waitingSeqs(viewer.end),
+    sentOnSecond: binarySeqs(second.sent.filter((frame) => frame[0] === TAG.PUBLISH_BINARY)),
+  }).toEqual({ phase: 'open', waiting: [], sentOnSecond: [2] })
+})
+
 /** A page of `sessionId` that `returned` was returned to, on a socket of the real mux, wanting `want`. Its sender keeps a
- *  newer live frame in its mailbox until the socket takes it, and no receipt comes here. */
+ *  newer live frame in its mailbox until the socket takes it, and no receipt comes here. Each attach opens a socket, a
+ *  reconnect from the second on, and returns it with the frames sent on it. */
 function socketPage(returned: unknown, sessionId: string, want: Want) {
   const end = endOfReturned(returned, sessionId)
+  let attempt = 0
   const attach = async () => {
     const mux = getChannelMux()
     const wire = {}
+    const sent: Uint8Array[] = []
     onTestFinished(() => {
       mux.onWireClosed(wire, 'pageLeft')
     })
@@ -356,12 +384,14 @@ function socketPage(returned: unknown, sessionId: string, want: Want) {
       type: 'ws',
       wholeMessages: true,
       bufferedAmount: () => 0,
-      sendNow() {},
+      sendNow: (_wire, frame) => sent.push(frame),
       close() {},
       getConnId: () => null,
     })
-    const open = [{ id: end.id, ix: 0, lastSeq: 0, initial: true as const, want }]
-    await mux.onWireMessage(wire, encode.reconcile({ sessionId, attempt: 1, open }))
+    attempt++
+    const open = [{ id: end.id, ix: 0, lastSeq: 0, ...(attempt === 1 && { initial: true as const }), want }]
+    await mux.onWireMessage(wire, encode.reconcile({ sessionId, attempt, open }))
+    return { wire, sent }
   }
   return { sessionId, end, attach }
 }

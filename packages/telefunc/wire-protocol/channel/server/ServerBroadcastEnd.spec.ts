@@ -1,4 +1,5 @@
 import { ServerChannel } from './ServerChannel.js'
+import { ChannelOverflowError } from '../channelErrors.js'
 import { EVERY_STREAM } from '../ownStream.js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config, getChannelConfig } from '../../../node/server/serverConfig.js'
@@ -294,6 +295,48 @@ it.each([0, 1, 2])(
     expect(ends.map(replayedSeqs)).toEqual([[2], [2]])
   },
 )
+
+// A page yet to attach holds no more than `maxChannelMemory`, though `maxMemory` has room: a publish past it, once the
+// stale lossy ones went, ends that page's channel alone and lets go of what it held, while a page attached keeps it.
+it.each([
+  { name: 'a 2,000,000-byte plain publish', ends: false, publishes: [[2_000_000, 'camera', false]] },
+  { name: 'a 2,000,000-byte lossy publish', ends: false, publishes: [[2_000_000, 'camera', true]] },
+  { name: 'a 2,200,000-byte plain publish', ends: true, publishes: [[2_200_000, 'camera', false]] },
+  { name: 'a 2,200,000-byte lossy publish', ends: true, publishes: [[2_200_000, 'camera', true]] },
+  {
+    name: 'three 800,000-byte lossy publishes, one stale',
+    ends: false,
+    publishes: [
+      [800_000, 'camera', true],
+      [800_000, 'screen', true],
+      [800_000, 'camera', true],
+    ],
+  },
+] as const)('$name to a page yet to attach ends its channel: $ends', async ({ ends, publishes }) => {
+  const maxMemory = ledger.maxMemory
+  ledger.maxMemory = 32 * 1024 * 1024
+  const unattached = unattachedEnd()
+  const { end: attached } = pageEnd(true, 0)
+  onTestFinished(() => {
+    unattached._release()
+    attached._release()
+    ledger.maxMemory = maxMemory
+  })
+  for (const [seq, [bytes, stream, lossy]] of publishes.entries()) {
+    const body = PublishBody.from(new Uint8Array(bytes), { seq: seq + 1, timestamp: seq + 1 }, stream, lossy)
+    unattached.deliver(body)
+    attached.deliver(body)
+  }
+  const held = unattached._memory.heldBytes > 0
+  await Promise.resolve()
+
+  expect({
+    held,
+    phase: unattached._phase,
+    overflowed: unattached._phase === 'ended' && unattached._endError() instanceof ChannelOverflowError,
+    attached: attached._phase,
+  }).toEqual({ held: !ends, phase: ends ? 'ended' : 'open', overflowed: ends, attached: 'open' })
+})
 
 /** An end whose page wanted its publishes in a call, and has yet to attach. */
 function unattachedEnd(): ServerBroadcastEnd {

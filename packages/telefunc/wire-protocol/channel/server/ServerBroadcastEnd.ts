@@ -157,7 +157,8 @@ class ServerBroadcastEnd extends ServerChannel {
   }
 
   /** Holds a publish for the page's first attach, as its replay holds one for a page that is away: a lossy one takes the
-   *  place of the newest held where that is a lossy one of its stream. */
+   *  place of the newest held where that is a lossy one of its stream. Past `maxChannelMemory`, the stale lossy ones go,
+   *  and where that isn't enough, all of them go and the page ends as one that missed them. */
   private holdBeforeAttach(body: PublishBody): void {
     const newest = this.beforeAttach.at(-1)
     if (body.lossy && newest?.lossy && newest.stream === body.stream) {
@@ -166,6 +167,11 @@ class ServerBroadcastEnd extends ServerChannel {
     }
     this.beforeAttach.push(body)
     this._memory.hold(body)
+    const most = channelMemory.maxChannelMemory()
+    if (this._memory.heldBytes > most) this.dropStaleBeforeAttach()
+    if (this._memory.heldBytes <= most) return
+    this.dropBeforeAttach()
+    this.overflow(body.lossy ? NOT_EVEN_NEWEST : FELL_BEHIND)
   }
 
   /** As its replay's `dropFromGap`, for what it holds for its first attach: all of it, where it holds more than `toBytes`
@@ -426,6 +432,8 @@ class ServerBroadcastEnd extends ServerChannel {
     super._attachPeer(peer, state, endMissing)
     this.endOverflowed()
     if (this.peer !== peer || this.isClosed) return
+    // What waited for the wire this one replaced goes on this one, or waits for its room.
+    this.eachLossy((lossy) => lossy.mayGo())
     assert(this.owner)
     this.owner._onPageAttach?.()
   }
@@ -453,9 +461,11 @@ class ServerBroadcastEnd extends ServerChannel {
     super._release()
   }
 
-  /** A wire that closed has none of its publishes: once ended, its page away is cut as an open one's (`unhanded`). */
+  /** A wire that closed has none of its publishes: once ended, its page away is cut as an open one's (`unhanded`). Open,
+   *  what waits for the wire joins the replay first, which the next wire sends, as a plain channel's lossy sends do. */
   override _onPeerDisconnect(peer: IndexedPeer, reconnectTimeout: number): void {
     if (this.abortOwed?.on?.sender === peer.sender) this.abortOwed.on = null
+    if (this._phase !== 'ended' && this.peer?.sender === peer.sender) this.eachLossy((lossy) => lossy.flush())
     super._onPeerDisconnect(peer, reconnectTimeout)
   }
 
