@@ -6,6 +6,7 @@ import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { config } from './serverConfig.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient } from '../../client/createClient.js'
+import { withContext } from '../../client/withContext.js'
 
 const call = (body: unknown, telefunctions?: Record<string, (...args: any[]) => unknown>) =>
   serve({
@@ -102,18 +103,50 @@ describe('createClient()', () => {
     vi.unstubAllGlobals()
   })
 
-  it('calls the telefunctions passed to serve()', async () => {
-    const api = {
-      greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
-    }
-    // The page's fetch() reaches serve() directly.
+  // The page's fetch() reaches serve() directly.
+  const stubPage = (telefunctions: Record<string, (...args: any[]) => unknown>, requests: Request[] = []) => {
     const fetch = async (url: URL, init: RequestInit) => {
-      const res = await serve({ request: new Request(url, init), telefunctions: api })
+      const request = new Request(url, init)
+      requests.push(request)
+      const res = await serve({ request, telefunctions })
       return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
     }
     vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch })
+  }
+
+  it('calls the telefunctions passed to serve()', async () => {
+    const api = {
+      greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
+      async *count() {
+        yield 1
+        yield 2
+      },
+    }
+    stubPage(api)
     const client = createClient<typeof api>({ url: '/_telefunc' })
     expect((client as { then?: unknown }).then).toBe(undefined)
     expect(await client.greet('Alice')).toBe('Hello Alice')
+    const counted: number[] = []
+    for await (const n of client.count()) counted.push(n)
+    expect(counted).toEqual([1, 2])
+  })
+
+  it("replaces a default header with a call's own, whatever their case", async () => {
+    const api = { meta: async () => 'meta' }
+    const requests: Request[] = []
+    stubPage(api, requests)
+    const client = createClient<typeof api>({ url: '/_telefunc', headers: { 'X-Custom': 'default', 'x-base': 'base' } })
+    await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
+    expect(requests[0]!.headers.get('x-custom')).toBe('override')
+    expect(requests[0]!.headers.get('x-base')).toBe('base')
+  })
+
+  it('gives useData() a key per server and function', () => {
+    const a = createClient<{ identify: () => Promise<string> }>({ url: 'https://a.example/_telefunc' })
+    const b = createClient<{ identify: () => Promise<string> }>({ url: 'https://b.example/_telefunc' })
+    const keyOf = (fn: unknown) => (fn as { _key?: string })._key
+    expect(keyOf(a.identify)).toBe('https://a.example/_telefunc:identify')
+    expect(keyOf(b.identify)).toBe('https://b.example/_telefunc:identify')
+    expect(a.identify.name).toBe('identify')
   })
 })

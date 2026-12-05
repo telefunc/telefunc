@@ -5,7 +5,8 @@ import { remoteTelefunctionCall } from './remoteTelefunctionCall.js'
 import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
 import { randomUuid } from '../utils/randomUuid.js'
 
-type Promisify<T> = T extends Promise<any> ? T : Promise<T>
+// An async generator's call is iterated directly with `for await`.
+type Promisify<T> = T extends Promise<any> | AsyncIterable<any> ? T : Promise<T>
 
 type Client<Api> = {
   [K in keyof Api as K extends 'then' ? never : K]: Api[K] extends (...args: infer Args) => infer Return
@@ -38,10 +39,7 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
           const mergedContext: ClientCallContext = {
             ...pending,
             telefuncUrl: pending?.telefuncUrl ?? options.url,
-            headers: {
-              ...options.headers,
-              ...pending?.headers,
-            },
+            headers: mergeHeaders(options.headers, pending?.headers),
             channel: {
               ...pending?.channel,
               connectionKey: pending?.channel?.connectionKey ?? instanceConnectionKey,
@@ -49,10 +47,23 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
           }
           return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
         }
+        // `useData()` caches a call by its `_key`: clients of different servers mustn't share it.
+        Object.assign(caller, { _key: `${options.url ?? ''}:${prop}` })
+        Object.defineProperty(caller, 'name', { value: prop })
         callers.set(prop, caller)
       }
 
       return caller
     },
   })
+}
+
+/** Header names are case-insensitive: an override replaces the default of any case. */
+function mergeHeaders(
+  defaults: Record<string, string> | undefined,
+  overrides: Record<string, string> | undefined,
+): Record<string, string> {
+  const overridden = new Set(Object.keys(overrides ?? {}).map((name) => name.toLowerCase()))
+  const kept = Object.entries(defaults ?? {}).filter(([name]) => !overridden.has(name.toLowerCase()))
+  return { ...Object.fromEntries(kept), ...overrides }
 }
