@@ -842,6 +842,7 @@ async function sendFitted<ClientToServer>(ch: Channel<ClientToServer, string>, m
  * `ticks` times, none of them awaited, until one is refused.
  * cleanupState keys:
  *   paced_<id> = why that send was refused, or `done`
+ *   paced_<id>_closed = `yes` once the channel closed
  */
 async function onChannelPaced() {
   const ch = new Channel<(run: { burst: number; tick: number; everyMs: number; ticks: number }) => void, never>()
@@ -856,6 +857,9 @@ async function onChannelPaced() {
       void ch.sendBinary(new Uint8Array(tick)).catch(refused)
     }
     cleanupState[`paced_${ch.id}`] = refusal ?? 'done'
+  })
+  ch.onClose(() => {
+    cleanupState[`paced_${ch.id}_closed`] = 'yes'
   })
   return { channel: ch.client, channelId: ch.id }
 }

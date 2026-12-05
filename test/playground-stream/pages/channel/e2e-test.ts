@@ -1273,6 +1273,14 @@ function testChannel(lane: LaneView) {
     expectLog(sendRefusedWarning)
     const paced = defined((await getResult<ChannelState>('#channel-state')).paced, 'the paced row')
     expect(paced.ended).toBe(false)
+    // What it holds counts against the next test's `maxMemory` until it closes, as a page that left is waited for.
+    await page.click('#channel-test-paced-close')
+    await autoRetry(
+      async () => {
+        expect((await serverState())[`paced_${paced.channelId}_closed`]).toBe('yes')
+      },
+      { timeout: 30_000 },
+    )
   })
 
   test('channel: an 8 MiB burst nobody awaits, then small sends while a 1 MB/s page takes it, all reach the page with no warning', async () => {
