@@ -1,3 +1,12 @@
+## [0.4.1](https://github.com/telefunc/telefunc/compare/v0.4.0...v0.4.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* improve warning upon missing Cloudflare Worker's `enable_request_signal` ([#533](https://github.com/telefunc/telefunc/issues/533)) ([aa6d42d](https://github.com/telefunc/telefunc/commit/aa6d42d939a1f26f0d612334ed9e04f1579200ee))
+
+
+
 # [0.4.0](https://github.com/telefunc/telefunc/compare/v0.3.1...v0.4.0) (2026-11-25)
 
 

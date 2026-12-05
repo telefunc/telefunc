@@ -1,167 +1,43 @@
 export {
-  resetCleanupState,
-  getCleanupState,
-  getStreamFlowCount,
-  forceServerGc,
-  serverHeapUsed,
-  cutWire,
-  dropNextWebSocket,
-  runServerAction,
-  holdNextSsePost,
-  holdNextSseWire,
-  holdNextSseOpen,
-  heldSsePosts,
-  refuseNextSsePost,
-  releaseHeldSsePosts,
   navigate,
+  reconnectAtFullDelay,
+  withPacedLink,
+  expectServerError,
   getResult,
-  sleep,
-  restartProxy,
-  stopProxy,
-  startProxy,
   countConnections,
-  serverRuntime,
-  setServerRuntime,
-  canCutWire,
+  REDIS_TOOK_REFUSED_KEY,
+  defined,
+  withRoute,
+  goAwayForGood,
 }
 
-import { page, getServerUrl } from '@brillout/test-e2e'
-import type { Response, WebSocket } from 'playwright-chromium'
-import { execSync } from 'node:child_process'
-import { dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { page, getServerUrl, expectLog, sleep } from '@brillout/test-e2e'
+import type { Page, Response, WebSocket } from 'playwright-chromium'
+import { startFaultyLink, type FaultyLink } from './faulty-link'
+import { cutWire } from './control'
 
-const playgroundDir = dirname(fileURLToPath(import.meta.url))
+/** Fails a card of a subscription Redis should refuse (`refuseChannels()`) where Redis took it instead. */
+const REDIS_TOOK_REFUSED_KEY =
+  "Redis took a subscription its channel permissions should refuse: check the ACL pattern in pages/publish/refuseChannels.ts against the channel names Telefunc's Redis transport subscribes to"
 
-/**
- * Force-severs every browser-to-origin connection by restarting the Caddy container.
- * Used by reconnect tests where browser offline mode is insufficient — Chromium's
- * `setOffline(true)` doesn't kill in-flight chunked POSTs (long-lived `streamRequest`
- * survives), so the only reliable way to test reconnect on those wires is to terminate
- * Caddy at the TCP layer.
- */
-function restartProxy() {
-  execSync('docker compose restart proxy', { cwd: playgroundDir, stdio: 'pipe' })
+/** The server logged `error`: on its stderr, or under Docker on compose's stdout, each line prefixed with the container's
+ *  name. */
+function expectServerError(error: string, inDocker: boolean) {
+  expectLog(error, {
+    filter: (log) =>
+      inDocker
+        ? log.logSource === 'stdout' &&
+          log.logText.split('\n').some((line) => line.includes(error) && /^playground-[a-z]-\d+ +\| /.test(line))
+        : log.logSource === 'stderr',
+  })
 }
 
-/** Like `restartProxy` but split — stop indefinitely, then `startProxy` brings it back.
- *  Use when the test needs to perform actions while disconnected (queued sends, clicks). */
-function stopProxy() {
-  execSync('docker compose stop proxy', { cwd: playgroundDir, stdio: 'pipe' })
-}
-
-function startProxy() {
-  execSync('docker compose start proxy', { cwd: playgroundDir, stdio: 'pipe' })
-}
-
-type ServerRuntime = 'node' | 'bun' | 'deno'
-let runtime: ServerRuntime = 'node'
-
-/** The runtime serving the playground, as `runPlayground()` set it. */
-function serverRuntime(): ServerRuntime {
-  return runtime
-}
-
-function setServerRuntime(serving: ServerRuntime) {
-  runtime = serving
-}
-
-/** Whether `cutWire()` can drop the page's connections: it destroys the Node sockets the server tracked, and Bun.serve and Deno.serve hand a request no socket. */
-function canCutWire(): boolean {
-  return runtime === 'node'
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function resetCleanupState() {
-  await fetch(`${getServerUrl()}/api/cleanup-state/reset`, { method: 'POST' })
-}
-
-/** How many responses on the page's server take stream-flow requests; through the page, for the sticky cookie. */
-async function getStreamFlowCount(): Promise<number> {
-  const { text } = await fetchFromPage(`${getServerUrl()}/api/stream-flows`, 'GET')
-  return JSON.parse(text).count
-}
-
-async function getCleanupState(): Promise<Record<string, string>> {
-  const resp = await fetch(`${getServerUrl()}/api/cleanup-state`)
-  return resp.json()
-}
-
-/** Forces a full GC on the server (via `/api/gc`) so GC-driven cleanup is deterministic in tests. The page sends it, so
- *  behind the docker lanes' load balancer its sticky cookie picks the page's server. */
-async function forceServerGc() {
-  const resp = await fetchFromPage(`${getServerUrl()}/api/gc`, 'POST')
-  // Fail loudly on `gc not exposed` (server missing `--expose-gc`): silently ignoring it
-  // degrades GC tests into waiting for natural GC, which times out with a misleading assertion.
-  if (!resp.ok) throw new Error(`forceServerGc() failed: ${resp.text}`)
-}
-
-/** The page's server's `heapUsed`, in bytes. */
-async function serverHeapUsed(): Promise<number> {
-  const resp = await fetchFromPage(`${getServerUrl()}/api/heap-used`, 'GET')
-  return (JSON.parse(resp.text) as { heapUsed: number }).heapUsed
-}
-
-function fetchFromPage(url: string, method: 'GET' | 'POST'): Promise<{ ok: boolean; text: string }> {
-  return page.evaluate(
-    async ({ url, method }) => {
-      const resp = await fetch(url, { method })
-      return { ok: resp.ok, text: await resp.text() }
-    },
-    { url, method },
-  )
-}
-
-/** Runs what a telefunction left under `key` with `onServerAction()` (server-actions.ts), also while the page is offline. */
-async function runServerAction(key: string) {
-  const resp = await fetch(`${getServerUrl()}/api/server-action?key=${encodeURIComponent(key)}`, { method: 'POST' })
-  if (!resp.ok) throw new Error(`runServerAction() failed: ${await resp.text()}`)
-}
-
-/** Drops the page's WebSocket and SSE connections at the server, as a failing network would. */
-async function cutWire() {
-  const resp = await fetch(`${getServerUrl()}/api/wire/cut`, { method: 'POST' })
-  const { cut } = (await resp.json()) as { cut: number }
-  if (cut === 0) throw new Error('cutWire() found no connection to cut')
-}
-
-/** The server drops the page's next WebSocket before it opens, as a brief network drop would. */
-async function dropNextWebSocket() {
-  await fetch(`${getServerUrl()}/api/wire/next-websocket`, { method: 'POST' })
-}
-
-/** The server hands the page's next SSE batch POST to Telefunc only at `releaseHeldSsePosts()`, and answers it then. */
-async function holdNextSsePost() {
-  await fetch(`${getServerUrl()}/api/wire/next-sse-post?action=hold`, { method: 'POST' })
-}
-
-/** The POST that opens the page's next SSE wire is answered, and its first batch reaches Telefunc only at `releaseHeldSsePosts()`. */
-async function holdNextSseWire() {
-  await fetch(`${getServerUrl()}/api/wire/next-sse-post?action=hold-stream`, { method: 'POST' })
-}
-
-/** The server hands the POST that opens the page's next SSE wire to Telefunc only at `releaseHeldSsePosts()`. */
-async function holdNextSseOpen() {
-  await fetch(`${getServerUrl()}/api/wire/next-sse-post?action=hold-open`, { method: 'POST' })
-}
-
-/** How many SSE POSTs the server holds. */
-async function heldSsePosts(): Promise<number> {
-  const resp = await fetch(`${getServerUrl()}/api/wire/held`)
-  return ((await resp.json()) as { held: number }).held
-}
-
-/** The server answers the page's next SSE batch POST with 400, as it does for a wire it closed. */
-async function refuseNextSsePost() {
-  await fetch(`${getServerUrl()}/api/wire/next-sse-post?action=refuse`, { method: 'POST' })
-}
-
-/** The server reads and answers the SSE POSTs it held; returns how many. */
-async function releaseHeldSsePosts(): Promise<number> {
-  const resp = await fetch(`${getServerUrl()}/api/wire/release`, { method: 'POST' })
-  const { released } = (await resp.json()) as { released: number }
-  return released
+/** The page's reconnects wait the whole of each delay their random part is drawn from, 500 ms the first, until it
+ *  navigates: a card that publishes while the page is away keeps it away that long, whatever the draw. */
+async function reconnectAtFullDelay() {
+  await page.evaluate(() => {
+    Math.random = () => 1 - Number.EPSILON
+  })
 }
 
 /**
@@ -175,7 +51,7 @@ async function releaseHeldSsePosts(): Promise<number> {
  * recovers from both, so retry the navigate-and-hydrate as a unit before giving up.
  *
  * This is the navigation half of the suite's Docker-resilience story; the channel handshake half lives
- * in `openChannel()` (pages/channel/Channel.tsx), which retries the telefunc call the same aborts can
+ * in `openChannel()` (pages/channel/openChannel.ts), which retries the telefunc call the same aborts can
  * kill. Steady-state message delivery needs no such retry — telefunc's own reconnect/replay covers it.
  *
  * `target` defaults to the shared `page`; pass another page to load a second tab/context resiliently.
@@ -206,15 +82,31 @@ const NAVIGATE_ATTEMPTS = 4
 const HYDRATION_TIMEOUT = 5_000
 const NAVIGATE_RETRY_DELAY = 500
 
+/** Loads the channel page through a proxy that paces its connections as `link`, then runs `run`. */
+async function withPacedLink<T>(link: Parameters<FaultyLink['pace']>[0], run: () => Promise<T>): Promise<T> {
+  const proxy = await startFaultyLink(getServerUrl())
+  try {
+    await navigate(`${proxy.url}/channel`)
+    proxy.pace(link)
+    return await run()
+  } finally {
+    // The page leaves before the proxy closes, which would cut its connections.
+    try {
+      await page.goto('about:blank')
+    } finally {
+      await proxy.close()
+    }
+  }
+}
+
 // Transient errors Chromium-in-Docker surfaces when the bridge interface state shifts. Mirrors
-// the connection-family errors `.testRun-docker.ts`'s `tolerateError()` already allows in logs.
+// the connection-family errors `docker.ts`'s `tolerateError()` already allows in logs.
 const transientNetworkErrors = [
   'ERR_NETWORK_CHANGED',
   'ERR_CONNECTION_CLOSED',
   'ERR_CONNECTION_RESET',
   'ERR_CONNECTION_REFUSED',
   'ERR_INTERNET_DISCONNECTED',
-  'ERR_ALPN_NEGOTIATION_FAILED',
   'ERR_SSL_PROTOCOL_ERROR',
   // Chromium aborts a navigation that starts just after a test's setOffline(false).
   'ERR_ABORTED',
@@ -227,6 +119,28 @@ function isTransientNetworkError(err: unknown): boolean {
   // bounce as transient too, so the navigation still gets retried.
   if (message.includes('chrome-error://chromewebdata')) return true
   return transientNetworkErrors.some((code) => message.includes(code))
+}
+
+/** `value`, once the page has shown it: `what` says what it is. */
+function defined<T>(value: T | null | undefined, what: string): T {
+  if (value === null || value === undefined) throw new Error(`Expected ${what}`)
+  return value
+}
+
+/** Answers the page's requests matching `match` with `handler` while `run` runs. Routes on the underlying Playwright
+ *  page rather than `@brillout/test-e2e`'s `page` Proxy, whose `unroute()` leaves the route installed. */
+async function withRoute(
+  match: Parameters<Page['route']>[0],
+  handler: Parameters<Page['route']>[1],
+  run: () => Promise<void>,
+): Promise<void> {
+  const routed = page.mainFrame().page()
+  await routed.route(match, handler)
+  try {
+    await run()
+  } finally {
+    await routed.unroute(match, handler)
+  }
 }
 
 async function getResult<T = any>(selector: string): Promise<T> {
@@ -251,4 +165,10 @@ function countConnections() {
       return opened
     },
   }
+}
+
+/** The page goes offline and the server drops its connections: a page gone for good, once the server stops waiting. */
+async function goAwayForGood() {
+  await page.context().setOffline(true)
+  await cutWire()
 }

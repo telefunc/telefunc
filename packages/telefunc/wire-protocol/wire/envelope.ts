@@ -1,10 +1,10 @@
 export {
+  U32_SIZE,
   encodeU32,
   decodeU32,
   concat,
   concatAll,
   splitOwned,
-  encodeLengthPrefixedString,
   encodeIndexedFrame,
   decodeIndexedFrame,
   ownIndexedPayload,
@@ -15,9 +15,12 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
+  decodeTextChunks,
 }
-export type { SseRequestMetadata, WireSseRequestMetadata }
+export type { SseRequestMetadata }
 
+import { assert } from '../../utils/assert.js'
+import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
 
 const textEncoderInstance = new TextEncoder()
@@ -25,6 +28,18 @@ const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
 const textDecoder = new TextDecoder()
+
+async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of chunks) {
+    // A string ends the preceding run of UTF-8 bytes.
+    if (typeof chunk === 'string') text += decoder.decode() + chunk
+    else if (chunk instanceof Uint8Array) text += decoder.decode(chunk, { stream: true })
+    else throw new TypeError('Received non-Uint8Array chunk')
+  }
+  return text + decoder.decode()
+}
 
 const U32_SIZE = 4 // byte size of a uint32
 const EMPTY = new Uint8Array(0)
@@ -45,8 +60,16 @@ function writeU32(bytes: Uint8Array, at: number, n: number): void {
   bytes[at + 3] = n
 }
 
-function decodeU32(buf: Uint8Array<ArrayBuffer>, offset = 0): number {
-  return new DataView(buf.buffer, buf.byteOffset + offset, U32_SIZE).getUint32(0, false)
+/** Reads the big-endian u32 at `offset`, as `writeU32` writes it. */
+function decodeU32(bytes: Uint8Array, offset = 0): number {
+  assert(offset + U32_SIZE <= bytes.length)
+  return (
+    (((bytes[offset] as number) << 24) |
+      ((bytes[offset + 1] as number) << 16) |
+      ((bytes[offset + 2] as number) << 8) |
+      (bytes[offset + 3] as number)) >>>
+    0
+  )
 }
 
 function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
@@ -100,15 +123,6 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
 }
 
-/** Encode a string as `[u32 BE byte length][UTF-8 bytes]`. */
-function encodeLengthPrefixedString(s: string): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(s)
-  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
-  writeU32(out, 0, bytes.byteLength)
-  out.set(bytes, U32_SIZE)
-  return out
-}
-
 // ===== SSE requests =====
 
 /** The metadata header that opens every SSE POST. Its `kind`:
@@ -124,6 +138,9 @@ type SseRequestMetadata = {
   kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
 }
 
+/** A page's connId is a UUID: anything far longer is no page's. */
+const CONN_ID_MAX_LENGTH = 128
+
 /** On the wire, a kind other than `batch` is its name set to `true`. */
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
 
@@ -138,7 +155,11 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  return encodeLengthPrefixedString(JSON.stringify(metadata))
+  const bytes = textEncoder.encode(JSON.stringify(metadata))
+  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
+  writeU32(out, 0, bytes.byteLength)
+  out.set(bytes, U32_SIZE)
+  return out
 }
 
 /** A POST's body: its metadata, then `frames` length-prefixed after `head`, in a Blob that takes the frames as they
@@ -164,13 +185,15 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 }
 
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
-  assertProtocol(value !== null && typeof value === 'object', 'SSE request metadata is not an object')
-  const metadata = value as Record<string, unknown>
-  const { connId } = metadata
-  assertProtocol(typeof connId === 'string' && connId.length > 0, 'SSE request connId')
+  assertProtocol(isObject(value), 'SSE request metadata is not an object')
+  const { connId } = value
+  assertProtocol(
+    typeof connId === 'string' && connId.length > 0 && connId.length <= CONN_ID_MAX_LENGTH,
+    'SSE request connId',
+  )
   let kind: SseRequestMetadata['kind'] = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
-    if (metadata[flag] !== true) continue
+    if (value[flag] !== true) continue
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
@@ -178,26 +201,30 @@ function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
 }
 
 // ===== Indexed frame (streaming multiplexing) =====
-// Wire format: [u32 body_len][u8 index][payload]
-// body_len covers the index byte + payload (excludes the u32 length prefix itself)
+// Wire format: [u32 body_len][u8 tag][u32 index][payload]
+// body_len covers the tag, the index and the payload (excludes the u32 length prefix itself)
 
-const INDEX_BYTES = 1 // u8 stream index
+const INDEX_BYTES = 1 + U32_SIZE // u8 tag, u32 stream index
 
-function encodeIndexedFrame(index: number, payload: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+/** `tag`: what the payload is of its stream, as on a stream's channel (`PUMP_TAG`): a chunk, a part of one, or its end. */
+function encodeIndexedFrame(index: number, tag: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const bodyLen = INDEX_BYTES + payload.byteLength
   const frame = new Uint8Array(U32_SIZE + bodyLen)
   writeU32(frame, 0, bodyLen)
-  frame[U32_SIZE] = index
+  frame[U32_SIZE] = tag
+  writeU32(frame, U32_SIZE + 1, index)
   frame.set(payload, U32_SIZE + INDEX_BYTES)
   return frame
 }
 
 /** Decode the body of an indexed frame (after the 4-byte length prefix has been read). */
 function decodeIndexedFrame(frameBody: Uint8Array<ArrayBuffer>): {
+  tag: number
   index: number
   payload: Uint8Array<ArrayBuffer>
 } {
-  return { index: frameBody[0]!, payload: frameBody.subarray(INDEX_BYTES) }
+  assertProtocol(frameBody.length >= INDEX_BYTES, 'inline stream frame shorter than its tag and index')
+  return { tag: frameBody[0]!, index: decodeU32(frameBody, 1), payload: frameBody.subarray(INDEX_BYTES) }
 }
 
 /** A decoded indexed frame's `payload` in a buffer the app may transfer: copied unless its buffer holds nothing but

@@ -1,24 +1,30 @@
-export { replayWindow }
+export { BYTES_AXIS, MESSAGES_AXIS, creditWindowOf }
 export type { CreditOwner, Urgency }
 
-import { MESSAGE_FRAME_OVERHEAD_MAX_BYTES } from '../wire/frame.js'
+import { CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
 
-/** How soon a credit frame goes (`urgent-flow-control` at once, an `acknowledgement` rides); also its page frame kind. */
+/** A demand's axes: the sender's bytes, and its messages. */
+const BYTES_AXIS = 1
+const MESSAGES_AXIS = 2
+
+/** How soon a grant goes: `urgent-flow-control` at once, for a sender that waits; `flow-control` as the carrier sends
+ *  feedback; an `acknowledgement` rides the next frame this side sends. Also its page frame kind. */
 type Urgency = 'urgent-flow-control' | 'acknowledgement' | 'flow-control'
 
-/** What a channel's credits send through and read: the frames they decide on, and what the channel's wire holds. */
+/** What a channel's credits act through. */
 interface CreditOwner {
-  // Limits go out mod 2^32; a byte limit carries the last seq this side has, which acknowledges what arrived.
-  sendByteLimit(limit: number, urgency: Urgency): void
-  sendMessageLimit(limit: number, urgency: Urgency): void
-  sendBdpPing(probe: number): void
-  /** Bytes waiting to go out on the channel's wire, `undefined` where the runtime can't tell. */
-  backlogBytes(): number | undefined
-  /** The bytes the channel's wire delivered in the `ms` before the frame being handled arrived. */
-  deliveredBefore(ms: number): number
+  /** The channel owes its peer its grant row (`ReceiveCredit.limits`), which acknowledges what arrived. */
+  grant(urgency: Urgency): void
+  /** Its credit ran out on `axes`: its next RECEIPT_REQ says so. */
+  demand(axes: number): void
+  /** On a server: whether it holds enough that this side grants no more credit. */
+  holdsEnough?(): boolean
+  /** In ms, how long a grant that rides waits for the next frame this side sends: 0 where feedback costs nothing. */
+  rideMs?(): number
 }
 
-/** The largest window a sender whose replay queues hold `text` and `binary` bytes gets: what it holds in flight fits. */
-function replayWindow(text: number, binary: number): number {
-  return Math.max(1, Math.floor(Math.min(text, binary) / 2) - MESSAGE_FRAME_OVERHEAD_MAX_BYTES)
+/** The largest credit window, each way, of a server whose channels hold `maxMemory` together and `maxChannelMemory`
+ *  each: what a small host or channel holds is small. */
+function creditWindowOf(maxMemory: number, maxChannelMemory: number): number {
+  return Math.min(CREDIT_WINDOW_MAX_BYTES, Math.min(maxMemory, maxChannelMemory) / 2)
 }

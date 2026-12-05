@@ -61,3 +61,5 @@ import { config } from 'telefunc'
 // The server-side value always needs to be a URL pathname (such as '/_telefunc')
 config.telefuncUrl = '/api/_telefunc'
 ```
+
+For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server — see <Link href="/transport#websocket" />.
