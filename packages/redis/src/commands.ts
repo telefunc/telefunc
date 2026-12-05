@@ -79,6 +79,12 @@ const PUBLISH_MAX_BYTES = 28 * 1024 * 1024
 /** The most a Room message carries beside its data (its sender's meta, a track and its meta): with Telefunc's own
  *  framing, under the 8122 bytes past `PUBLISH_MAX_BYTES` that a Redis 7.4 at its defaults delivered at the least. */
 const ROOM_FRAMING_MAX_BYTES = 6 * 1024
+/** How long Redis keeps a head that lapsed open, as long as a closed head's tombstone lasts: a start read past an outage
+ *  still tells its incarnation lapsed from lost (`START_HEAD_LUA`). */
+const HEAD_KEPT_PAST_LAPSE_MS = 60_000
+/** How many incarnations a head remembers ended before its own, newest first: a start read past an outage in which the
+ *  room was closed and created again more times than that reports its lanes closed, as after Redis lost its data. */
+const HEAD_ENDED_MAX = 8
 
 // A write script checks each call it may make past its first write before that write, as Redis 7 and later can without
 // making it: one the user's ACL refuses is made there, so Redis answers with its own refusal and nothing is written.
@@ -220,17 +226,22 @@ function headReadLua(key: string): string {
 }
 
 const HEAD_PRELUDE = `${NOW_LUA}
--- The head raw that key gave, treating a logically-lapsed head as absent (a lapsed tombstone reopens the absence epoch);
--- the PX backstop only reclaims memory, it is never what makes it invisible.
-local function tf_live_head(raw, key, now)
+-- The head raw that key gave, lapsed or not.
+local function tf_head(raw, key)
   if not raw then return nil end
   ${jsonLua('h', 'raw', 'key')}
   local exp = h.exp
-  if exp ~= nil then
-    ${numberLua('exp', `key .. "'s expiry"`)}
-    if exp <= now then return nil end
-  end
+  if exp ~= nil then ${numberLua('exp', `key .. "'s expiry"`)} end
   return h
+end
+-- The head h, treating a logically-lapsed head as absent (a lapsed tombstone reopens the absence epoch); the PX backstop
+-- only reclaims memory, it is never what makes it invisible.
+local function tf_live(h, now)
+  if h and h.exp ~= nil and h.exp <= now then return nil end
+  return h
+end
+local function tf_live_head(raw, key, now)
+  return tf_live(tf_head(raw, key), now)
 end
 `
 
@@ -379,7 +390,8 @@ local now = tf_now()
 ${jsonLua('expected', 'ARGV[1]', "'the expected head'")}
 ${jsonLua('nx', 'ARGV[2]', "'the next head'")}
 ${headReadLua('head_key')}
-local cur = tf_live_head(raw_head, head_key, now)
+local replaced = tf_head(raw_head, head_key)
+local cur = tf_live(replaced, now)
 
 local matches = false
 if expected.form == 'absent' then
@@ -404,6 +416,17 @@ local stored = { rev = nx.rev, state = nx.state, config = nx.config }
 if nx.inc ~= nil then stored.inc = nx.inc end
 if nx.lease ~= nil then stored.lease = { id = nx.lease.id, ['until'] = now + nx.lease.durationMs } end
 if nx.ttlMs ~= nil then stored.exp = now + nx.ttlMs end
+-- The incarnations the stored head and those before it replaced, lapsed or closed, newest first, so a start read of one
+-- tells it ended from lost.
+if replaced then
+  local ended = {}
+  if replaced.inc ~= nil and replaced.inc ~= stored.inc then ended[1] = replaced.inc end
+  for _, inc in ipairs(replaced.ended or {}) do
+    if #ended == ${HEAD_ENDED_MAX} then break end
+    ended[#ended + 1] = inc
+  end
+  if #ended > 0 then stored.ended = ended end
+end
 local encoded = cjson.encode(stored)
 if stored.exp ~= nil then tf_allowed('PEXPIREAT', head_key, '0') end
 if #KEYS > 1 then
@@ -422,7 +445,9 @@ if #KEYS > 1 then
   ${holdsCheckLua('KEYS[7]', CELL_HOLDS[6])}
 end
 redis.call('SET', head_key, encoded)
-if stored.exp ~= nil then redis.call('PEXPIREAT', head_key, stored.exp) end
+if stored.exp ~= nil then
+  redis.call('PEXPIREAT', head_key, stored.state == 'closed' and stored.exp or stored.exp + ${HEAD_KEPT_PAST_LAPSE_MS})
+end
 if #KEYS > 1 then
   local version = redis.call('INCR', KEYS[2])
   for at = 3, #ARGV, 3 do tf_count(ARGV[at], tonumber(ARGV[at + 1]), ARGV[at + 2] == '1', version, now, {}) end
@@ -556,18 +581,29 @@ local function tf_authority()
 end
 `
 
+// A start read's head check, which goes on only where the stored head names the incarnation ARGV[1] open. It replies
+// 'ended' where the head names it otherwise or among those it replaced (closed, lapsed or recreated), and nil where it
+// doesn't, as after Redis lost its data.
+const START_HEAD_LUA = `local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
+local head = tf_live(stored, tf_now())
+if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
+  if not stored then return false end
+  if stored.inc == ARGV[1] then return 'ended' end
+  for _, inc in ipairs(stored.ended or {}) do
+    if inc == ARGV[1] then return 'ended' end
+  end
+  return false
+end`
+
 // Read once SUBSCRIBE is acknowledged: a lane subscription is live only while its incarnation is the open head, so one
 // closed or dropped during establishment is never reported ready, and its frames start after its lane's last commit.
 //   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or another lane's own key
 //   ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
-//   Reply: 'ended' once the stored head no longer names the incarnation open, nil once no head is stored, else
-//   {authority, the lane's order record or '' before its first commit}
+//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, the lane's order record or '' before its first commit}
 const LANE_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local raw_head = redis.call('GET', KEYS[1])
-local head = tf_live_head(raw_head, KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
+${START_HEAD_LUA}
 local mark
 if ARGV[2] == '' then mark = redis.call('GET', KEYS[2]) else mark = redis.call('HGET', KEYS[2], ARGV[2]) end
 return {authority, mark or ''}
@@ -577,13 +613,11 @@ return {authority, mark or ''}
 // subscription.
 //   KEYS: [1]=head [2]=the member's order hash
 //   ARGV: [1]=inc [2]=HSCAN cursor
-//   Reply: 'ended' or nil as LANE_START_LUA's, else {authority, {next cursor, {lane key, order record, ...}}}
+//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next cursor, {lane key, order record, ...}}}
 const MEMBER_LANE_STARTS_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local raw_head = redis.call('GET', KEYS[1])
-local head = tf_live_head(raw_head, KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
+${START_HEAD_LUA}
 return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -591,13 +625,11 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 // for its every-member subscription.
 //   KEYS: [1]=head [2]=the track's lane set
 //   ARGV: [1]=inc [2]=SSCAN cursor
-//   Reply: 'ended' or nil as LANE_START_LUA's, else {authority, {next cursor, {lane key, ...}}}
+//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next cursor, {lane key, ...}}}
 const TRACK_LANES_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-local raw_head = redis.call('GET', KEYS[1])
-local head = tf_live_head(raw_head, KEYS[1], tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then return raw_head and 'ended' or false end
+${START_HEAD_LUA}
 return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -1970,7 +2002,7 @@ function besideArgv(beside: CellsBeside | undefined): [string, string, string, s
   return beside === undefined ? ['', '', '', ''] : ['1', beside.of, beside.reference, beside.target]
 }
 
-/** A start read's reply once the stored head no longer names its incarnation open: closed, lapsed or replaced. */
+/** A start read's reply once the stored head says its incarnation ended: closed, lapsed or replaced. */
 function isEnded(reply: unknown): boolean {
   return (Buffer.isBuffer(reply) ? reply.toString() : reply) === 'ended'
 }

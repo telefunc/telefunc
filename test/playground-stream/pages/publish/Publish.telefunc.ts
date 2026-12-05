@@ -178,19 +178,27 @@ async function onBroadcastAnswers() {
   return room
 }
 
-/** A listener answers every message on its key, `paceMs` after it, while the server waits for a 0 ms timer; then it
- *  awaits 3,000 publishes. */
+/** A listener answers every message on its key, `paceMs` after it, while the server waits for a 0 ms timer set once the
+ *  first answer came back, or 10 s passed; then it awaits 3,000 publishes. */
 async function onBroadcastAnsweringLoop(paceMs: number) {
   const loop = new BroadcastChannel<number>({ key: `room:loop-test:${crypto.randomUUID()}` })
   let answering = true
+  let answers = 0
+  const answered = Promise.withResolvers<void>()
   loop.subscribe((n) => {
     if (!answering) return
+    if (n > 0) {
+      answers++
+      answered.resolve()
+    }
     const answer = () => void loop.publish(n + 1)
     if (paceMs === 0) answer()
     else setTimeout(answer, paceMs)
   })
   void loop.publish(0)
+  await within10s(answered.promise)
   await new Promise((resolve) => setTimeout(resolve, 0))
+  const answersAtTimer = answers
   answering = false
   const counter = new BroadcastChannel<number>({ key: `room:awaited-test:${crypto.randomUUID()}` })
   let delivered = 0
@@ -200,7 +208,7 @@ async function onBroadcastAnsweringLoop(paceMs: number) {
   // On Redis a local delivery comes back through the store after the publish's receipt.
   for (let poll = 0; poll < 50 && delivered < 3000; poll++) await new Promise((resolve) => setTimeout(resolve, 200))
   await Promise.all([loop.close(), counter.close()])
-  return { timerFired: true, deliveredAtLastReceipt, delivered }
+  return { answersAtTimer, deliveredAtLastReceipt, delivered }
 }
 
 /** An instance subscribes and publishes `count` messages of `bytes` bytes in the same turn: Redis's SUBSCRIBE round trip

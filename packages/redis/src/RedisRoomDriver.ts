@@ -341,8 +341,8 @@ class RedisRoomDriver implements RoomDriver {
   }
 
   /** Each of the source's lanes' last commit, read once its SUBSCRIBE is acknowledged, by the lane key its frames carry
-   *  on a fan-in channel and `''` on another; `'ended'` once the room's stored head no longer names the source's
-   *  incarnation open, null once no head is stored. `on`: a former master to read them from. */
+   *  on a fan-in channel and `''` on another; `'ended'` once the room's stored head says the source's incarnation
+   *  ended (closed, lapsed or replaced), null once no stored head says so. `on`: a former master to read them from. */
   private async readStarts(source: RoomSubscriptionSource, on?: RedisClient): Promise<Starts | 'ended' | null> {
     const { roomId, inc, lane } = source
     if (lane.kind === 'binary-all') return await this.memberLaneStarts(roomId, inc, lane.member, on)
