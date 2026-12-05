@@ -290,14 +290,16 @@ class ServerBroadcastEnd extends ServerChannel {
   }
 
   /** `MemoryHolder`: near the budget, a newer lossy publish of `stream` is about to reach this object's pages. An open
-   *  end on that object whose page reads the stream lets go of what the publish replaces. A closing one gets no newer
-   *  publish, so of that stream it keeps only its newest, and what its page is owed. */
+   *  end on that object whose page reads the stream lets go of what the publish replaces, its wire's too. A closing one
+   *  gets no newer publish, so of that stream it keeps only its newest, and what its page is owed. */
   replaceSuperseded(stream: string): void {
     if (this._phase === 'ended' || !this.onOwnObject()) return
     if (this.owner?._pageReads?.(stream) === false) return
     if (this._phase === 'open') {
       this.lossyStreams.get(stream)?.dispose()
-      return this.dropReplaceableOf(stream)
+      if (this.peer) this.peer.dropSupersededOf(stream)
+      else this._replayBuffer?.dropReplaceableOf(stream, Number.POSITIVE_INFINITY)
+      return
     }
     if (this.peer) this.peer.dropStaleLossy(stream)
     else this._replayBuffer?.dropStaleLossy(Number.POSITIVE_INFINITY, stream)

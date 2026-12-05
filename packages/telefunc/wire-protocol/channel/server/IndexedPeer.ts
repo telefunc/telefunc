@@ -154,6 +154,11 @@ class IndexedPeer {
     return this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
   }
 
+  /** As `dropReplaceableOf`, those the wire took included: its page reads them there, or skips them on a reconnect. */
+  dropSupersededOf(stream: string): Dropped {
+    return this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
+  }
+
   /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of `stream`, that a newer one of their
    *  stream made stale. */
   dropStaleLossy(stream?: string): Dropped {
