@@ -2,7 +2,7 @@ export { testGc }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
-import { forceServerGc, resetServerState, serverState } from '../../control'
+import { callServer, forceServerGc, resetServerState, serverState } from '../../control'
 import { newCDPSession } from '../../../utils'
 import type { LaneView } from '../../lane'
 import type { GcResult } from './Gc'
@@ -65,36 +65,50 @@ const cases: Case[] = [
 const inBody = ['generator', 'stream', 'file-download', 'blob-download', 'pending-promise']
 
 function testGc(lane: LaneView) {
-  for (const { name, title, server, page: pageEvents = [], targets = 1 } of cases) {
-    const serverEvents = inBody.includes(name) && !lane.seesStreamCancel ? [] : server
-    test(`gc: ${title}, which the page lets go of without close(), is collected and cleaned up on both ends`, async () => {
-      await navigate(`${getServerUrl()}/gc`)
-      await resetServerState()
-      const before = await forceServerGc(lane)
-      await page.click(`#gc-${name}`)
-      await autoRetry(async () => {
-        expect((await getResult<GcResult | null>('#gc-result'))?.ready).toBe(true)
-      })
-      const cdp = await newCDPSession()
-      await autoRetry(
-        async () => {
-          // Collecting on one end can be what lets the other end's value go.
-          const after = await forceServerGc(lane)
-          await cdp.send('HeapProfiler.collectGarbage')
-          await page.click('#gc-check')
-          const result = await getResult<GcResult>('#gc-result')
-          expect(result.collected).deep.equal(Array(targets).fill(true))
-          expect(result.tracked).toBe(result.baseline)
-          expect(result.pageEvents).deep.equal(pageEvents)
-          const state = await serverState()
-          expect(serverEvents.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
-          // Under Docker, the page's sticky cookie takes both samples to its own server of three.
-          expect(after.serverId).toBe(before.serverId)
-          expect(after.tracked).at.most(before.tracked)
-        },
-        { timeout: 10_000 },
-      )
-      await cdp.detach()
-    })
+  for (const gcCase of cases) {
+    test(`gc: ${gcCase.title}, which the page lets go of without close(), is collected and cleaned up on both ends`, () =>
+      collectAndCheck(lane, gcCase))
   }
+  if (lane.runtime !== 'cloudflare') return
+  // A Durable Object's GcRegistry cleans up on its own timer: one of another object can't do this object's I/O.
+  const functionArg = cases.find(({ name }) => name === 'function-arg')!
+  test(`gc: ${functionArg.title} is cleaned up on both ends while another Durable Object's GcRegistry waits on a live value`, async () => {
+    await callServer('/api/other-object/gc/hold')
+    try {
+      await collectAndCheck(lane, functionArg)
+    } finally {
+      await callServer('/api/other-object/gc/release')
+    }
+  })
+}
+
+async function collectAndCheck(lane: LaneView, { name, server, page: pageEvents = [], targets = 1 }: Case) {
+  const serverEvents = inBody.includes(name) && !lane.seesStreamCancel ? [] : server
+  await navigate(`${getServerUrl()}/gc`)
+  await resetServerState()
+  const before = await forceServerGc(lane)
+  await page.click(`#gc-${name}`)
+  await autoRetry(async () => {
+    expect((await getResult<GcResult | null>('#gc-result'))?.ready).toBe(true)
+  })
+  const cdp = await newCDPSession()
+  await autoRetry(
+    async () => {
+      // Collecting on one end can be what lets the other end's value go.
+      const after = await forceServerGc(lane)
+      await cdp.send('HeapProfiler.collectGarbage')
+      await page.click('#gc-check')
+      const result = await getResult<GcResult>('#gc-result')
+      expect(result.collected).deep.equal(Array(targets).fill(true))
+      expect(result.tracked).toBe(result.baseline)
+      expect(result.pageEvents).deep.equal(pageEvents)
+      const state = await serverState()
+      expect(serverEvents.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
+      // Under Docker, the page's sticky cookie takes both samples to its own server of three.
+      expect(after.serverId).toBe(before.serverId)
+      expect(after.tracked).at.most(before.tracked)
+    },
+    { timeout: 10_000 },
+  )
+  await cdp.detach()
 }

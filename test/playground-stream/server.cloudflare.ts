@@ -42,13 +42,31 @@ const tf = new Telefunc({
 })
 /** The Durable Object `scale: { weur: 1 }` routes every session to. */
 const SESSIONS_OBJECT = 'telefunc-shard-weur-0'
+/** Another Durable Object of the same isolate, whose `/api/other-object/*` routes the GC test reaches. */
+const OTHER_OBJECT = 'telefunc-shard-weur-other'
 
 class TelefuncDurableObject extends tf.TelefuncDurableObject {
   private readonly app = new Hono()
+  /** What this object's GcRegistry waits on, and what forgets it. */
+  private held: { value: object; forget: () => void } | null = null
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     mountTestControl(this.app, this)
+    // While it holds a value, this object's GcRegistry scans on a timer of this object's.
+    this.app.post('/api/other-object/gc/hold', (c) => {
+      const { gcRegistry } = this as unknown as {
+        gcRegistry: { register(target: object, close: () => void): () => void }
+      }
+      const value = {}
+      this.held ??= { value, forget: gcRegistry.register(value, () => {}) }
+      return c.json({ ok: true })
+    })
+    this.app.post('/api/other-object/gc/release', (c) => {
+      this.held?.forget()
+      this.held = null
+      return c.json({ ok: true })
+    })
     this.app.all('/_telefunc', async (c) => {
       const tested = await onTelefuncRequest(c)
       if (tested instanceof Response) return tested
@@ -65,10 +83,12 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
 const vikeFetch = vike.fetch as unknown as (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>
 
 async function fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  if (new URL(request.url).pathname.startsWith('/api/')) {
-    const sessions = env.TelefuncDurableObject.get(env.TelefuncDurableObject.idFromName(SESSIONS_OBJECT))
+  const { pathname } = new URL(request.url)
+  if (pathname.startsWith('/api/')) {
+    const name = pathname.startsWith('/api/other-object/') ? OTHER_OBJECT : SESSIONS_OBJECT
+    const object = env.TelefuncDurableObject.get(env.TelefuncDurableObject.idFromName(name))
     // The Workers types' own `Request` and `Response`, which are the DOM's at runtime.
-    return (await sessions.fetch(request as never)) as unknown as Response
+    return (await object.fetch(request as never)) as unknown as Response
   }
   return (await tf.serve({ request, env })) ?? vikeFetch(request, env, ctx)
 }
