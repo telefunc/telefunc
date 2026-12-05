@@ -128,15 +128,25 @@ class ResponseValues {
       return waiting
     }
 
-    const waiting = reviveKnown(this.tags.values())
+    let waiting = reviveKnown(this.tags.values())
     if (downloading.size === 0) return replaceParsedValues(this.value, replacements)
-    // The tags holding files revive in one turn: a reviver that throws ends the call before a later one runs.
+    // A waiting tag revives as soon as the files it holds download, and may start a download of its own.
     const reviveDownloaded = async () => {
-      await Promise.all([...downloading].map(async ([tag, file]) => replacements.set(tag, await file.promise)))
-      onResume()
-      // A file's metadata holds no other value, so no tag is left waiting.
-      const unrevived = reviveKnown(waiting)
-      assert(unrevived.length === 0)
+      const inflight = new Map<ResponseTag, Promise<readonly [ResponseTag, unknown]>>()
+      const watchDownloading = () => {
+        for (const [tag, file] of downloading) inflight.set(tag, (async () => [tag, await file.promise] as const)())
+        downloading.clear()
+      }
+      watchDownloading()
+      while (inflight.size > 0) {
+        const [tag, file] = await Promise.race(inflight.values())
+        inflight.delete(tag)
+        replacements.set(tag, file)
+        onResume()
+        waiting = reviveKnown(waiting)
+        watchDownloading()
+      }
+      assert(waiting.length === 0)
       return replaceParsedValues(this.value, replacements)
     }
     return new PendingValue(reviveDownloaded())

@@ -429,6 +429,7 @@ async function roundTrip(
     serverExtensions?: ReplacerType<TypeContract, ServerReplacerContext>[]
     clientExtensions?: ReviverType<TypeContract, ClientReviverContext>[]
     abortController?: AbortController
+    onResponse?: (response: Response) => void
   } = {},
 ) {
   const extensionName = `ref-identity-spec-${nextExtensionId++}`
@@ -456,6 +457,7 @@ async function roundTrip(
         : new Response(result.body as ReadableStream<Uint8Array<ArrayBuffer>>, {
             headers: { 'content-type': 'application/octet-stream' },
           })
+    opts.onResponse?.(response)
     const abortController = opts.abortController ?? new AbortController()
     const parsed = (await parseResponse(
       response,
@@ -847,6 +849,78 @@ describe('an extension whose metadata holds a File', () => {
     expect(closed).toEqual(['live'])
     expect(unhandled).toEqual([])
   })
+
+  test('a reviver that throws fails the call while a sibling File still downloads, and cancels that download', async () => {
+    const { extension } = recordingPhotoExtension()
+    let cancellations = 0
+    class StalledFile extends File {
+      stream() {
+        return new ReadableStream<Uint8Array<ArrayBuffer>>({ cancel: () => void cancellations++ })
+      }
+    }
+    let response: Response | undefined
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      await expect(
+        roundTrip(
+          { checked: new Photo(file, 'throw'), other: new StalledFile(['q'], 'other.txt') },
+          { ...extension, onResponse: (r) => (response = r) },
+        ),
+      ).rejects.toThrow('photo reviver failed')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+
+    expect(cancellations).toBe(1)
+    expect(response?.body?.locked).toBe(false)
+    expect(unhandled).toEqual([])
+  })
+
+  test.each([false, true])(
+    'a File named by an extension value that holds a Blob reaches the app as that File (inside a Photo: %s)',
+    async (inPhoto) => {
+      const assetId = '8c58418a-f559-4ca5-a5e4-3c36ae19ae2c'
+      type AssetContract = TypeContract<string, unknown, { parts: string[]; thumbnail: Blob }>
+      const assetServer: ReplacerType<AssetContract, ServerReplacerContext> = {
+        prefix: '!TestAsset:',
+        detect: (value): value is string => value === assetId,
+        replace: (id) => ({
+          metadata: { parts: id.split('-'), thumbnail: new Blob(['icon']) },
+          close() {},
+          abort() {},
+        }),
+      }
+      const assetClient: ReviverType<AssetContract, ClientReviverContext> = {
+        prefix: '!TestAsset:',
+        revive: ({ parts, thumbnail }) => ({
+          value: { thumbnail, toString: () => parts.join('-') },
+          close() {},
+          abort() {},
+        }),
+      }
+      const { extension } = recordingPhotoExtension()
+      const named = new File(['payload'], assetId)
+      const { ret } = await roundTrip(inPhoto ? { file: named, photo: new Photo(named, 'parent') } : { file: named }, {
+        serverExtensions: [
+          ...extension.serverExtensions,
+          assetServer as ReplacerType<TypeContract, ServerReplacerContext>,
+        ],
+        clientExtensions: [
+          ...extension.clientExtensions,
+          assetClient as ReviverType<TypeContract, ClientReviverContext>,
+        ],
+      })
+      const retTyped = ret as { file: File; photo?: Photo }
+
+      expect(retTyped.file).toBeInstanceOf(File)
+      expect(retTyped.file.name).toBe(assetId)
+      expect(await retTyped.file.text()).toBe('payload')
+      expect(retTyped.photo?.file).toBe(inPhoto ? retTyped.file : undefined)
+    },
+  )
 
   test('once a reviver throws, every value revived for the call is closed, nested ones included', async () => {
     const { revived, closed, extension } = recordingPhotoExtension()
