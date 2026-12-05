@@ -1,4 +1,5 @@
 export { serve, serveDurableObject, serveNode, telefunc }
+export type { HttpRequestResolved, ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
@@ -14,6 +15,9 @@ import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
 
+/** The context object, or a function that computes it only for telefunction calls, see https://telefunc.com/getContext */
+type ServeContext = Telefunc.Context | (() => Telefunc.Context | Promise<Telefunc.Context>)
+
 type HttpRequestResolved = {
   request: Request
   /** Node `Readable` source for the request body, when the entry adapter has one
@@ -21,11 +25,13 @@ type HttpRequestResolved = {
    *  consumers read it directly: the request then has no Web body.
    *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
   readable?: Readable
-  context?: Telefunc.Context
+  context?: ServeContext
   /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
   gcRegistry?: GcRegistry
+  /** Whether another handler already answered, where the host lends its response: Node's `res`. */
+  isResponseSent?: () => boolean
 }
 
 type HttpRequest =
@@ -39,13 +45,13 @@ type HttpRequest =
       /** The HTTP request headers */
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      context?: ServeContext
     }
   | {
       /** The request object. */
       request: Request
       /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      context?: ServeContext
     }
   | {
       /** The URL of the HTTP Request */
@@ -57,7 +63,7 @@ type HttpRequest =
       /** The HTTP request headers */
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      context?: ServeContext
     }
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
@@ -78,9 +84,10 @@ async function serveDurableObject(httpRequest: HttpRequest, gcRegistry: GcRegist
 
 async function runRequest(
   httpRequest: HttpRequest,
-  { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
+  { response, gcRegistry }: { response?: ServerResponse; gcRegistry?: GcRegistry } = {},
 ): Promise<HttpResponse> {
-  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
+  const isResponseSent = response && (() => response.headersSent)
+  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry, isResponseSent }
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
@@ -115,7 +122,7 @@ function assertRequestSignalFlag(): void {
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  context?: Telefunc.Context,
+  context?: ServeContext,
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
@@ -125,6 +132,11 @@ async function serveNode(
   const httpRequest = context ? { ...input, context } : input
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
+  // Another handler can answer while `context()` runs, or while the telefunction does.
+  if (res.headersSent) {
+    httpResponse.getReadableNodeStream().destroy()
+    return false
+  }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)
@@ -210,8 +222,10 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     )
   }
   assertUsage(
-    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
-    '`serve({ context })`: argument `context` should be an object.',
+    !hasProp(httpRequest, 'context') ||
+      hasProp(httpRequest, 'context', 'object') ||
+      hasProp(httpRequest, 'context', 'function'),
+    '`serve({ context })`: argument `context` should be an object or a function.',
   )
   const allowedKeys = hasRequest
     ? ['request', 'context']
