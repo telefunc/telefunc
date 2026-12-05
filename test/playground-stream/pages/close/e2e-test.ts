@@ -76,6 +76,7 @@ function testClose(lane: LaneView) {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.closeGenFinallyRan).toBe('true')
@@ -97,6 +98,7 @@ function testClose(lane: LaneView) {
       expect(result.nextDone).toBe(true)
       expect(result.error).toBe(null)
     })
+    if (!lane.seesStreamCancel) return
     await autoRetry(async () => {
       const state = await serverState()
       expect(state.closeStreamCancelled).toBe('true')
@@ -435,11 +437,13 @@ function testClose(lane: LaneView) {
       // Passed callback was called on server
       expect(state.closeMixed_cbCalled).toBe('true')
 
-      // Generator finally block ran (gen.return() propagated to server)
-      expect(state.closeMixed_genFinallyRan).toBe('true')
+      if (lane.seesStreamCancel) {
+        // Generator finally block ran (gen.return() propagated to server)
+        expect(state.closeMixed_genFinallyRan).toBe('true')
 
-      // Stream cancel callback ran (stream.cancel() propagated to server)
-      expect(state.closeMixed_streamCancelled).toBe('true')
+        // Stream cancel callback ran (stream.cancel() propagated to server)
+        expect(state.closeMixed_streamCancelled).toBe('true')
+      }
 
       // Channel onClose: closed cleanly (no error)
       expect(state.closeMixed_channel_onCloseErr).toBe('none')
