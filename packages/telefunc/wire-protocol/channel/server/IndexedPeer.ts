@@ -165,6 +165,12 @@ class IndexedPeer {
     return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
   }
 
+  /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads them there, or skips them on a
+   *  reconnect. */
+  dropStale(): Dropped {
+    return this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
+  }
+
   /** As `dropUnhanded`, of those only the lossy ones its page isn't owed. */
   dropUnhandedLossy(): Dropped {
     return this.offWire(this.replay.dropLossy(this.unhanded()))

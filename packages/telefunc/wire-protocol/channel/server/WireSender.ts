@@ -227,11 +227,12 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.backlogRoom = 0
   }
 
-  /** The RECONCILED goes ahead of what was held, and that follows, in order. */
+  /** The RECONCILED goes ahead of what was held, and that follows, in order; then the lossy values that waited for it. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
     this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
+    this.roomWakes.wakeAll()
   }
 
   get isOpen(): boolean {

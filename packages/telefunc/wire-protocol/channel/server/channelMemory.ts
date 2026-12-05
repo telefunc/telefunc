@@ -24,8 +24,9 @@ const HELD_SEND_OVERHEAD_BYTES = 512
 type MemoryHolder = {
   shed?(toBytes: number): void
   replaceSuperseded?(stream: string): void
-  /** Lets go of all it holds where that is only the outcome of a close its page is in, having confirmed the server's
-   *  CLOSE: reclaiming asks it before anything sheds. */
+  /** Lets go of what its page can do without, ending nothing: all it holds where that is only the outcome of a close its
+   *  page is in, having confirmed the server's CLOSE, or the lossy publishes a newer one of their stream made stale.
+   *  Reclaiming asks it before anything sheds. */
   letGoKept?(): void
   readonly newestUnhanded?: PublishBody | undefined
 }
@@ -44,10 +45,18 @@ class PublishBody {
     this.frame = frame
   }
 
-  static from(payload: string | Uint8Array, info: WirePublishInfo, stream: string | null, lossy: boolean): PublishBody {
+  /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds and ends no other page:
+   *  no other page gets it, so where it can't fit, `to` ends (`fits`). */
+  static from(
+    payload: string | Uint8Array,
+    info: WirePublishInfo,
+    stream: string | null,
+    lossy: boolean,
+    to?: MemoryHolder,
+  ): PublishBody {
     const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
     const body = new PublishBody(frame, stream, lossy)
-    body.admit()
+    body.admit(to)
     return body
   }
 
@@ -60,9 +69,10 @@ class PublishBody {
     return this.frame.byteLength + HELD_PUBLISH_OVERHEAD_BYTES
   }
 
-  /** Releases superseded lossy publishes near the budget, then reclaims from the largest accounts. If the body still
-   *  cannot fit, it ends pages whose newest publish has no wire, starting with the fewest sharers. */
-  private admit(): void {
+  /** Releases superseded lossy publishes near the budget, then what pages can do without. One for every page reclaims
+   *  from the largest accounts, and if it still cannot fit, ends pages whose newest publish has no wire, starting with
+   *  the fewest sharers. */
+  private admit(to: MemoryHolder | undefined): void {
     const maxMemory = maxMemoryOf()
     const bytes = this.heldBytes
     // Nothing let go makes room for one that can't fit at all: its own pages end (`fits`), and no other page does.
@@ -70,9 +80,12 @@ class PublishBody {
     const target = shedTarget(maxMemory)
     const most = heldAtMost(maxMemory, memory.reserved)
     if (nearBudget(bytes)) {
-      if (this.lossy && this.stream !== null) {
-        for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(this.stream)
+      const { stream } = this
+      if (this.lossy && stream !== null) {
+        if (to) to.replaceSuperseded?.(stream)
+        else for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
       }
+      if (to) return letGoKept()
       if (memory.total + bytes > target) reclaim(bytes, target)
     }
     if (memory.total + bytes <= most) return
@@ -353,6 +366,7 @@ const channelMemory = {
   heldSendBytes,
   heldFrameBytes,
   heldAnswerBytes,
+  letGoKept,
 }
 
 /** Whether `maxMemory` has room for `bytes` more with what is held and what waits. */
@@ -484,7 +498,12 @@ function holdsEnough(): boolean {
   return memory.total + memory.reserved > shedTarget(maxMemoryOf())
 }
 
-/** What its page may already have goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
+/** Every holder lets go of what its page can do without (`MemoryHolder.letGoKept`). */
+function letGoKept(): void {
+  for (const account of memory.accounts) account.holder.letGoKept?.()
+}
+
+/** What its page can do without goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
  *  goes only with its last account, so the level drops until the total does. An account that can't reach it, its bytes on
  *  the wire, leaves this pass; 1, not 0, as its newest stays. */
 function reclaim(need: number, target: number): void {
