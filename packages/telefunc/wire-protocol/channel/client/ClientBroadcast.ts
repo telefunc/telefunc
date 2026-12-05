@@ -7,7 +7,8 @@ import type {
   ChannelPublishAck,
   ChannelPublishInfo,
 } from '../channel.js'
-import { Outcome, makePublishInfo, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
+import { Outcome, makePublishInfo, neverOpened, unsubscribeOf, type Unsubscribe } from '../channel.js'
+import { stringifyValue } from '../../wire/stringifyValue.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { encode, type ChannelCtrlFrame, type ChannelDataFrame, type SequencedEncoder } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'

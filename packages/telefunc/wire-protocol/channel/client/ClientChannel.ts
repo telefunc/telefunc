@@ -17,10 +17,10 @@ import {
   LOSSY_WITH_ACK_TEXT,
   neverOpened,
   serializeBoundedAbortReason,
-  stringifyValue,
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
+import { stringifyValue } from '../../wire/stringifyValue.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { resolveClientConfig } from '../../../client/clientConfig.js'
