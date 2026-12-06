@@ -280,6 +280,10 @@ describe('shield', () => {
       [{ name: t.string, ownerId: t.optional(t.number) }],
       async (_owner: { name: string; ownerId: number | undefined }) => {},
     )
+    const todo = t.tuple({ label: t.string, note: t.optional(t.string) })
+    const todoLabel = shield(todo, async ([row]) => row.label)
+    expectTypeOf(todoLabel([{ label: 'Todo' }])).toEqualTypeOf<Promise<string>>()
+    shield(async (_todo: { label: string; note: string | undefined }) => {}, todo)
   }
 
   function testTypescriptOverloads() {
@@ -318,6 +322,11 @@ describe('shield', () => {
     })
     expectTypeOf(label).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(label).thisParameter.toEqualTypeOf<{ prefix: string }>()
+    type Subprocess = Promise<string> & { kill(): void }
+    const run = shield([t.string], (arg: string): Subprocess => Object.assign(Promise.resolve(arg), { kill() {} }))
+    expectTypeOf(run).returns.toEqualTypeOf<Promise<string>>()
+    // @ts-expect-error The telefunction that shield() returns doesn't return the subprocess
+    run('--version').kill
     // @ts-expect-error The shield doesn't match the telefunction's arguments
     shield([t.number], async (_text: string) => {})
     // @ts-expect-error There is only one schema

@@ -116,6 +116,18 @@ describe('shield()', () => {
     await expect(count(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
+  it('passes the telefunction the arguments of a spread schema list, and its `this`', async () => {
+    const metrics = ['cpu', 'memory'].map(() => number)
+    const record = shield(string, ...metrics, async (host, ...readings) => [host, ...readings])
+    expect(await record('web', 0.3, 0.6)).toEqual(['web', 0.3, 0.6])
+    const greet = shield(string, async function (this: { prefix: string }, name) {
+      return this.prefix + name
+    })
+    expect(await greet.call({ prefix: 'hi ' }, 'alice')).toBe('hi alice')
+    // @ts-expect-error The telefunction needs its `this`
+    await expect(greet('alice')).rejects.toThrow(TypeError)
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()

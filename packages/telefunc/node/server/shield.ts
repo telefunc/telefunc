@@ -117,7 +117,10 @@ type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true } & (0 
     : [T] extends [null | undefined]
       ? unknown
       : T)
-type BuiltinTuple<T extends unknown[]> = BuiltinShield<T> & { [isVerifierTupleKey]: true }
+type BuiltinTuple<Legacy extends unknown[], Parsed extends unknown[] = Legacy> = StandardSchemaV1<Parsed, Parsed> & {
+  [isVerifierKey]: true
+  [isVerifierTupleKey]: true
+} & Legacy
 type LegacyShieldArgs<Args extends unknown[]> = [
   ...{ [I in keyof Args]: Args[I] | BuiltinShield<Args[I]> | BuiltinShield<any> },
 ] & { '~standard'?: never }
@@ -148,9 +151,13 @@ type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, in
  *
  * https://telefunc.com/shield
  */
-function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], Return extends TelefunctionReturn>(
-  ...args: [...shieldArgs: ShieldArgs, handler: (...args: InferOutputs<ShieldArgs>) => Return]
-): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+function shield<
+  const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]],
+  Return extends TelefunctionReturn,
+  This = unknown,
+>(
+  ...args: [...shieldArgs: ShieldArgs, handler: (this: This, ...args: InferOutputs<ShieldArgs>) => Return]
+): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
 /** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
 // `A` keeps the three type arguments that callers pass explicitly.
 function shield<
@@ -159,7 +166,7 @@ function shield<
   Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
 >(
   telefunction: Telefunction,
-  telefunctionShield: LegacyShieldArgs<TelefunctionArguments> | BuiltinTuple<TelefunctionArguments>,
+  telefunctionShield: LegacyShieldArgs<TelefunctionArguments> | BuiltinTuple<TelefunctionArguments, unknown[]>,
 ): Telefunction
 function shield<
   A extends unknown[],
@@ -168,7 +175,11 @@ function shield<
 >(
   telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
   telefunction: Telefunction,
-): [keyof Telefunction, ReturnType<Telefunction>] extends [never, TelefunctionReturn]
+): [keyof Telefunction, ReturnType<Telefunction>, ShieldedReturn<ReturnType<Telefunction>>] extends [
+  never,
+  TelefunctionReturn,
+  ReturnType<Telefunction>,
+]
   ? Telefunction
   : (
       this: ThisParameterType<Telefunction>,
@@ -272,10 +283,11 @@ function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => P
         [Symbol.asyncIterator]() {
           return this
         },
-        next: (sent?: unknown) =>
-          isFirstPull
-            ? ((isFirstPull = false), restoreContext(context, () => generator.next(sent)))
-            : generator.next(sent),
+        next(sent?: unknown) {
+          if (!isFirstPull) return generator.next(sent)
+          isFirstPull = false
+          return restoreContext(context, () => generator.next(sent))
+        },
         throw: (err?: unknown) => generator.throw(err),
         return: (value?: unknown) => generator.return(value),
       }
@@ -416,7 +428,7 @@ const shieldType = (() => {
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
-  const tuple = <T extends unknown[]>(...elements: T): BuiltinTuple<UnwrapBuiltin<T>> => {
+  const tuple = <T extends unknown[]>(...elements: T): BuiltinTuple<UnwrapBuiltin<T>, UnwrapBuiltin<T, true>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
