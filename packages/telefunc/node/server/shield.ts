@@ -110,8 +110,13 @@ const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
-/** What a shielded telefunction returns: a promise, or the async generator its handler returns. */
-type ShieldedReturn<Return> = Return extends AsyncGenerator<any, any, any> ? Return : Promise<Awaited<Return>>
+/** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
+ *  also an async generator, such as LangChain's `IterableReadableStream`, has its own methods once awaited. */
+type ShieldedReturn<Return> = [Return] extends [AsyncGenerator<infer Y, infer R, infer N>]
+  ? [AsyncGenerator<Y, R, N>] extends [Return]
+    ? Return
+    : Promise<Return>
+  : Promise<Awaited<Return>>
 
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.

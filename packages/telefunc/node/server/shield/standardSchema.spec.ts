@@ -230,39 +230,19 @@ describe('shield()', () => {
   })
 
   it('returns a stream that is also an async generator as it is', async () => {
-    // Like LangChain's `IterableReadableStream`
-    class IterableStream extends ReadableStream<string> {
-      private reader: ReadableStreamDefaultReader<string> | undefined
-      async next() {
-        const { done, value } = await (this.reader ??= this.getReader()).read()
-        return done ? ({ done, value: undefined } as const) : { done, value }
+    const openStream = (text: string) => new IterableStream({ start: (stream) => stream.enqueue(text) })
+    for (const open of [shield(string, async (text) => openStream(text)), shield(string, openStream)]) {
+      const outsideRequest = await open('a')
+      const insideRequest = await provideTelefuncContext({ user: 'Ann' }, () => open('b'))
+      for (const [stream, text] of [
+        [outsideRequest, 'a'],
+        [insideRequest, 'b'],
+      ] as const) {
+        expect(stream).toBeInstanceOf(IterableStream)
+        const reader = stream.getReader()
+        expect(await reader.read()).toEqual({ done: false, value: text })
+        await reader.cancel()
       }
-      async return() {
-        await (this.reader ??= this.getReader()).cancel()
-        return { done: true, value: undefined } as const
-      }
-      async throw(err: unknown): Promise<never> {
-        await this.return()
-        throw err
-      }
-      async [Symbol.asyncDispose]() {
-        await this.return()
-      }
-      [Symbol.asyncIterator]() {
-        return this
-      }
-    }
-    const open = shield(string, async (text) => new IterableStream({ start: (stream) => stream.enqueue(text) }))
-    const outsideRequest = await open('a')
-    const insideRequest = await provideTelefuncContext({ user: 'Ann' }, () => open('b'))
-    for (const [stream, text] of [
-      [outsideRequest, 'a'],
-      [insideRequest, 'b'],
-    ] as const) {
-      expect(stream).toBeInstanceOf(IterableStream)
-      const reader = stream.getReader()
-      expect(await reader.read()).toEqual({ done: false, value: text })
-      await reader.cancel()
     }
   })
 
@@ -281,8 +261,10 @@ describe('shield()', () => {
       yield 1
     })
     expectTypeOf(stream).returns.toEqualTypeOf<AsyncGenerator<number, void, any>>()
-    const telefunctions: Telefunctions = { addTodo, list, thenable, stream }
-    expect(Object.keys(telefunctions)).toHaveLength(4)
+    const open = shield(string, (text) => new IterableStream({ start: (stream) => stream.enqueue(text) }))
+    expectTypeOf(open).returns.toEqualTypeOf<Promise<IterableStream>>()
+    const telefunctions: Telefunctions = { addTodo, list, thenable, stream, open }
+    expect(Object.keys(telefunctions)).toHaveLength(5)
     const schemas = [string, string]
     // @ts-expect-error A spread array has no fixed length to check calls against
     shield(...schemas, async () => {})
@@ -299,6 +281,29 @@ async function collectGarbage() {
   // A WeakRef keeps its target until the current task ends
   await new Promise((resolve) => setTimeout(resolve, 0))
   gc()
+}
+
+// Like LangChain's `IterableReadableStream`
+class IterableStream extends ReadableStream<string> {
+  private reader: ReadableStreamDefaultReader<string> | undefined
+  async next() {
+    const { done, value } = await (this.reader ??= this.getReader()).read()
+    return done ? ({ done, value: undefined } as const) : { done, value }
+  }
+  async return() {
+    await (this.reader ??= this.getReader()).cancel()
+    return { done: true, value: undefined } as const
+  }
+  async throw(err: unknown): Promise<never> {
+    await this.return()
+    throw err
+  }
+  async [Symbol.asyncDispose]() {
+    await this.return()
+  }
+  [Symbol.asyncIterator]() {
+    return this
+  }
 }
 
 /** What TypeScript compiles an `async function*` to for ES2017: a plain object */
