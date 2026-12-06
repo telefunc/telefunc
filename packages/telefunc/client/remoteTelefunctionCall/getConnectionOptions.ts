@@ -13,12 +13,10 @@ function getConnectionOptions(callContext: {
   telefuncUrl: string
   session: Session
   fetch: typeof globalThis.fetch
-  usesCustomFetch: boolean
 }): ConnectionOptions {
   return {
     session: callContext.session,
     fetchImpl: callContext.fetch,
-    usesCustomFetch: callContext.usesCustomFetch,
     transports: callContext.channel.transports,
     connectionKey: callContext.connectionKey,
     headers: callContext.headers ?? undefined,

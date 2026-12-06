@@ -87,7 +87,7 @@ type UpgradeSource = ClientChannelTransport & {
 /** The wire an upgrade moves TO: it has to be openable without becoming the transport, and
  *  adoptable once the barrier commits. */
 type UpgradeTarget = ClientChannelTransport & {
-  probe(owner: ProbeOwner): Promise<ProbeWire | null>
+  probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null>
   adoptProbe(): void
 }
 
@@ -367,7 +367,7 @@ class Upgrade implements ProbeOwner {
     pingInterval: number,
     attempt: AbortController,
   ): Promise<ReadyUpgrade | 'no-probe' | 'not-ready'> {
-    const probe = await to.probe(this)
+    const probe = await to.probe(this, attempt.signal)
     if (attempt.signal.aborted || !probe) {
       probe?.close()
       return 'no-probe'

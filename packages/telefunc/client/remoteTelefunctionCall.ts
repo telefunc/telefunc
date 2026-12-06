@@ -40,8 +40,7 @@ function remoteTelefunctionCall(
     const telefuncUrl = resolveTelefuncUrl(pending?.telefuncUrl ?? explicit?.options.url ?? config.telefuncUrl)
     const nativeFetch = globalThis.fetch
     const rawFetch = explicit?.options.fetch ?? config.fetch ?? nativeFetch
-    const usesCustomFetch = rawFetch !== nativeFetch
-    const fetch = usesCustomFetch ? rawFetch : rawFetch.bind(globalThis)
+    const fetch = rawFetch === nativeFetch ? rawFetch.bind(globalThis) : rawFetch
     const overrides = mergeHeaders(explicit?.options.headers, pending?.headers)
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
@@ -58,7 +57,6 @@ function remoteTelefunctionCall(
       telefuncUrl,
       headers,
       fetch,
-      usesCustomFetch,
       abortController,
       session,
       connectionKey,

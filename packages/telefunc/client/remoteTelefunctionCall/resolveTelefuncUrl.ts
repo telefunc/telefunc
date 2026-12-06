@@ -1,4 +1,4 @@
-export { resolveTelefuncUrl, assertTelefuncUrl }
+export { resolveTelefuncUrl, assertTelefuncUrl, getHttpBaseUrl }
 
 import { assertUsage } from '../../utils/assert.js'
 
@@ -14,11 +14,16 @@ function assertTelefuncUrl(url: string): void {
 function resolveTelefuncUrl(url: string): string {
   if (ABSOLUTE_HTTP_URL_RE.test(url)) return url
   assertTelefuncUrl(url)
-  const location = globalThis.location?.href
-  const base = location && ABSOLUTE_HTTP_URL_RE.test(location) ? location : globalThis.document?.baseURI
   assertUsage(
-    base && ABSOLUTE_HTTP_URL_RE.test(base),
+    getHttpBaseUrl(),
     'There is no HTTP origin for this relative Telefunc URL. Pass a full URL to createClient({ url: "https://api.example.com/_telefunc" }) or set config.telefuncUrl.',
   )
-  return new URL(url, base).href
+  return url
+}
+
+function getHttpBaseUrl(): string | undefined {
+  const href = globalThis.location?.href
+  if (href && ABSOLUTE_HTTP_URL_RE.test(href)) return href
+  const baseURI = globalThis.document?.baseURI
+  if (baseURI && ABSOLUTE_HTTP_URL_RE.test(baseURI)) return baseURI
 }

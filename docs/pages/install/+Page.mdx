@@ -54,7 +54,7 @@ async function onClick(form) {
 
 The client works in any runtime with `fetch()`, including browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native. Pass a full `url` when calling from outside a browser.
 
-> During hydration, `useData(api.method, ...args)` reuses the server result for the same component, method, and arguments. If the account can change before hydration, pass the account identifier as an argument. After hydration, different client URLs, headers, or fetch functions use separate results.
+> During hydration, `useData(api.method, ...args)` reuses the server result for the same component, method, and arguments. After hydration, different client URLs, headers, or fetch functions use separate results.
 
 Example: <Link href="/nestjs" />.
 

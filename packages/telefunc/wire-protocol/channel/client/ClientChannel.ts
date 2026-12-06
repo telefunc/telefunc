@@ -78,7 +78,6 @@ type ConnectionOptions = {
   idleTimeout?: number
   session?: Session
   fetchImpl?: typeof globalThis.fetch
-  usesCustomFetch?: boolean
 }
 
 type ClientChannelOptions = {
@@ -156,13 +155,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
     this.isolated = connection.session?.isolated ?? false
     const fetchImpl = connection.fetchImpl ?? resolveClientConfig().fetch ?? globalThis.fetch.bind(globalThis)
-    const requiresFetch = connection.usesCustomFetch || !!(connection.headers && Object.keys(connection.headers).length)
-    assertUsage(
-      !requiresFetch || connection.transports.includes('sse'),
-      'This Telefunc channel uses HTTP headers or a custom fetch. Include "sse" in channel.transports.',
-    )
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
-      transports: requiresFetch ? ['sse'] : connection.transports,
+      transports: connection.transports,
       fetchImpl,
       session: connection.session,
       connectionKey: connection.connectionKey,

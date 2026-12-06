@@ -35,7 +35,6 @@ type CallContext = {
   telefuncUrl: string
   session: Session
   fetch: typeof globalThis.fetch
-  usesCustomFetch: boolean
 }
 
 type Replaced = Parameters<Parameters<typeof createRequestReplacer>[1]>[0]

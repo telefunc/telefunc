@@ -242,16 +242,17 @@ describe('createClient()', () => {
 
   // The page's fetch() reaches serve() directly.
   const stubPage = (telefunctions: Telefunctions, requests: Request[] = []) => {
-    const fetch = async (url: URL, init: RequestInit) => {
-      const request = new Request(url, init)
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      const request = new Request(new URL(url, globalThis.location.href), init)
       requests.push(request)
       const res = await serve({ request, telefunctions })
       return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
-    }
+    })
     vi.stubGlobal('window', globalThis)
     vi.stubGlobal('scrollY', 0)
     vi.stubGlobal('location', { href: 'http://localhost/' })
     vi.stubGlobal('fetch', fetch)
+    return fetch
   }
 
   it('calls the telefunctions passed to serve()', async () => {
@@ -262,10 +263,11 @@ describe('createClient()', () => {
         yield 2
       },
     }
-    stubPage(api)
+    const fetch = stubPage(api)
     const client = createClient<typeof api>({ url: '/_telefunc' })
     expect((client as { then?: unknown }).then).toBe(undefined)
     expect(await client.greet('Alice')).toBe('Hello Alice')
+    expect(fetch.mock.calls[0]?.[0]).toMatch(/^\/_telefunc\?/)
     const counted: number[] = []
     for await (const n of client.count()) counted.push(n)
     expect(counted).toEqual([1, 2])

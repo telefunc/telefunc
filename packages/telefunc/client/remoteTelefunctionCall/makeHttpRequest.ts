@@ -33,7 +33,6 @@ async function makeHttpRequest(callContext: {
   telefuncFilePath: string
   headers?: Record<string, string>
   fetch: typeof globalThis.fetch
-  usesCustomFetch: boolean
   session: Session
   retain?: () => () => void
   abortController: AbortController

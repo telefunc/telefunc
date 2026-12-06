@@ -1,6 +1,7 @@
 export { WsTransport }
 
 import { assert } from '../../../utils/assert.js'
+import { getHttpBaseUrl } from '../../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
@@ -175,7 +176,8 @@ class WsTransport implements UpgradeTarget {
 
   /** Read at each connect: the session's URL names its home once the server named it. */
   private wsUrl(): string {
-    const url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
+    let url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
+    if (url.startsWith('/')) url = new URL(url, getHttpBaseUrl()).href
     return url.split('#', 1)[0]!.replace(HTTP_SCHEME_RE, 'ws')
   }
 
@@ -190,7 +192,8 @@ class WsTransport implements UpgradeTarget {
     this.probed?.pageLeft()
   }
 
-  async probe(owner: ProbeOwner): Promise<ProbeWire | null> {
+  async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
+    if (signal.aborted) return null
     let ws: WebSocket
     try {
       ws = new WebSocket(this.wsUrl())
@@ -202,7 +205,13 @@ class WsTransport implements UpgradeTarget {
       if (this.probed === ended) this.probed = null
     })
     this.probed = probe
-    if ((await probe.opened()) === false) return null
+    const onAbort = () => probe.close()
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      if ((await probe.opened()) === false) return null
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
     // Use the latest ping interval in case it changed while the probe opened.
     probe.setPingInterval(this.pingInterval)
     return probe
