@@ -1,10 +1,10 @@
-export { createClient }
-export type { Client, ClientOptions }
+export { createClient, getClientCallerMeta }
+export type { Client, ClientOptions, ClientRenderConfig }
 
-import { remoteTelefunctionCall, mergeHeaders } from './remoteTelefunctionCall.js'
-import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
-import { randomUuid } from '../utils/randomUuid.js'
-import { defineClientCallerMeta } from './clientCallerMeta.js'
+import { remoteTelefunctionCall, mergeHeaders, canonicalHeaders } from './remoteTelefunctionCall.js'
+import { config } from './clientConfig.js'
+import { resolveTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
+import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
 type Promisify<T> = T extends PromiseLike<infer U>
@@ -23,17 +23,23 @@ type ClientMethod<F> = F extends (...args: infer Args) => infer Return
   : never
 
 type Client<Api> = {
-  [K in keyof Api as K extends 'then' ? never : K]: ClientMethod<Api[K]>
+  [K in keyof Api as K extends 'then' | symbol ? never : K]: ClientMethod<Api[K]>
 }
 
 type ClientOptions = {
   url?: string
   headers?: Record<string, string>
+  fetch?: typeof globalThis.fetch
 }
 
 function createClient<Api extends object = Record<string, any>>(options: ClientOptions = {}): Client<Api> {
-  const instanceConnectionKey = randomUuid()
+  const sessions: ClientSessions = new WeakMap()
   const callers = new Map<string, Function>()
+  const readConfig = (): ClientRenderConfig => ({
+    url: resolveTelefuncUrl(options.url ?? config.telefuncUrl ?? '/_telefunc'),
+    canonicalHeaders: canonicalHeaders(mergeHeaders(config.headers ?? config.httpHeaders, options.headers)),
+    fetch: options.fetch ?? config.fetch ?? globalThis.fetch,
+  })
 
   return new Proxy({} as Client<Api>, {
     get(_target, prop) {
@@ -46,24 +52,23 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
 
       let caller = callers.get(prop)
       if (!caller) {
-        caller = (...args: unknown[]) => {
-          const pending = getPendingContext()
-          const mergedContext: ClientCallContext = {
-            ...pending,
-            telefuncUrl: pending?.telefuncUrl ?? options.url,
-            headers: mergeHeaders(options.headers, pending?.headers),
-            channel: {
-              ...pending?.channel,
-              connectionKey: pending?.channel?.connectionKey ?? instanceConnectionKey,
-            },
-          }
-          return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
-        }
-        defineClientCallerMeta(caller, prop, options)
+        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, { options, sessions })
+        Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
+        Object.defineProperty(caller, 'name', { value: prop })
+        clientCallers.set(caller, { prop, readConfig })
         callers.set(prop, caller)
       }
 
       return caller
     },
   })
+}
+
+type ClientRenderConfig = { url: string; canonicalHeaders: string; fetch: typeof globalThis.fetch }
+type ClientCallerMeta = { prop: string; readConfig: () => ClientRenderConfig }
+
+const clientCallers = new WeakMap<Function, ClientCallerMeta>()
+
+function getClientCallerMeta(caller: Function): ClientCallerMeta | undefined {
+  return clientCallers.get(caller)
 }

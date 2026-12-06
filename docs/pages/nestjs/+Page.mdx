@@ -82,7 +82,7 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Without `url`, `createClient()` sends its requests to <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. It also takes `headers`, sent with each call.
+> Without `url`, `createClient()` sends its requests to <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. It also takes `headers` and a custom `fetch`. Pass a full `url` to call it from outside a browser.
 
 ## Different domain
 

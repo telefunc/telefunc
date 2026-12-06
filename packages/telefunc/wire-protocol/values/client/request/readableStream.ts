@@ -7,12 +7,12 @@ import { assertUsage } from '../../../../utils/assert.js'
 
 const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_STREAM,
-  detect: (value) => value instanceof ReadableStream,
+  detect: (value): value is ReadableStream<Uint8Array<ArrayBuffer>> =>
+    typeof ReadableStream !== 'undefined' && value instanceof ReadableStream,
   replace: (value, context) => {
     // Before its channel opens: a stream that can't be read opens none.
     assertUsage(!value.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')
-    const { metadata, close, abort } = context.sendStream(() => readableStreamReplacer.createProducer(value))
-    return { metadata, close, abort }
+    return context.sendStream(() => readableStreamReplacer.createProducer(value))
   },
   createProducer: (value) =>
     createStreamProducer(value, (chunk) => {

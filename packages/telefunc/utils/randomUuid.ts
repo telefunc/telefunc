@@ -1,9 +1,15 @@
 export { randomUuid }
 
+import { assertUsage } from './assert.js'
+
 /** A v4 UUID. The browser gives `crypto.randomUUID()` only to secure pages (HTTPS or localhost); `getRandomValues()` to a
  *  page served over plain http too. */
 function randomUuid(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  assertUsage(
+    typeof globalThis.crypto?.getRandomValues === 'function',
+    'Telefunc channels require crypto.getRandomValues() in this runtime.',
+  )
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')

@@ -10,7 +10,6 @@ import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
-import * as serverClient from '../client.js'
 import { withContext } from '../../client/withContext.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
@@ -249,7 +248,9 @@ describe('createClient()', () => {
       const res = await serve({ request, telefunctions })
       return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
     }
-    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch, addEventListener() {} })
+    vi.stubGlobal('window', globalThis)
+    vi.stubGlobal('scrollY', 0)
+    vi.stubGlobal('location', { href: 'http://localhost/' })
     vi.stubGlobal('fetch', fetch)
   }
 
@@ -279,18 +280,17 @@ describe('createClient()', () => {
     expect(awaitCounted).toEqual([1, 2])
   })
 
-  it('uses the same typed callers and keys on the server and in the browser', () => {
+  it('caches a typed client method by name outside a browser', () => {
     interface InterfaceApi {
       identify(): Promise<string>
+      then(): Promise<void>
+      [Symbol.iterator](): Iterator<unknown>
     }
-    const options: serverClient.ClientOptions = { url: '/api', headers: { 'X-Units': 'metric' } }
-    const client = createClient<InterfaceApi>(options)
-    const server = serverClient.createClient<InterfaceApi>(options)
+    const client = createClient<InterfaceApi>({ url: '/api', headers: { 'X-Units': 'metric' } })
     expectTypeOf(client.identify).returns.toEqualTypeOf<Promise<string>>()
-    expectTypeOf(server.identify).toEqualTypeOf<typeof client.identify>()
-    expect(server.identify).toBe(server.identify)
-    expect(server.identify.name).toBe('identify')
-    expect(server.identify).toHaveProperty('_key', (client.identify as { _key?: string })._key)
+    expectTypeOf<keyof typeof client>().toEqualTypeOf<'identify'>()
+    expect(client.identify).toBe(client.identify)
+    expect(client.identify.name).toBe('identify')
   })
 
   it('identifies an aborted call to an explicitly registered telefunction', async () => {
@@ -336,62 +336,54 @@ describe('createClient()', () => {
     expect(requests[0]!.headers.get('x-keep')).toBe('yes')
   })
 
-  it("sends the page's headers as the app updates them on the wire a call's callback opens", async () => {
-    const api = { subscribe: shield([shield.type.function], async (_onMessage: Function) => 'subscribed') }
+  it('snapshots explicit client headers and keeps live headers for transformed file stubs', async () => {
+    const api = { subscribe: shield([shield.type.function], async (_onMessage: unknown) => 'subscribed') }
+    const path = '/subscribe.telefunc.ts'
+    registerTelefunction(api.subscribe, 'subscribe', path)
     onTestFinished(() => {
       clientConfig.headers = {}
     })
     const isWire = (request: Request) => request.headers.get('x-telefunc-request') === 'sse'
-    for (const getSubscribe of [
-      () => createClient<typeof api>().subscribe,
-      () => createClient<typeof api>({ headers: {} }).subscribe,
-      () => withContext(createClient<typeof api>().subscribe, { headers: {} }),
-      // As the transformer compiles a `.telefunc.ts` export for the client
-      () => withContext((...args: unknown[]) => remoteTelefunctionCall('', 'subscribe', args), { headers: {} }),
+    for (const { subscribe, language } of [
+      { subscribe: createClient<typeof api>().subscribe, language: 'en' },
+      { subscribe: createClient<typeof api>({ headers: {} }).subscribe, language: 'en' },
+      { subscribe: withContext(createClient<typeof api>().subscribe, { headers: {} }), language: 'en' },
+      {
+        subscribe: withContext((...args: unknown[]) => remoteTelefunctionCall(path, 'subscribe', args), {
+          headers: {},
+        }),
+        language: 'fr',
+      },
     ]) {
       const requests: Request[] = []
       stubPage(api, requests)
       const headers = { 'x-language': 'en' }
       clientConfig.headers = headers
-      const subscribed = getSubscribe()(() => {})
+      const subscribed = subscribe(() => {})
       headers['x-language'] = 'fr'
       expect(await subscribed).toBe('subscribed')
       await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
       expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
-        new Set(['fr']),
+        new Set([language]),
       )
     }
   })
 
-  it('reads no symbol as a telefunction, on the server as in the browser', () => {
-    for (const client of [createClient(), serverClient.createClient()] as Record<symbol, unknown>[]) {
-      expect(client[Symbol.iterator]).toBe(undefined)
-      expect(client[Symbol.toPrimitive]).toBe(undefined)
-    }
+  it('reads no symbol as a telefunction', () => {
+    const client = createClient() as Record<symbol, unknown>
+    expect(client[Symbol.iterator]).toBe(undefined)
+    expect(client[Symbol.toPrimitive]).toBe(undefined)
   })
 
-  it('gives useData() a key per server, default headers and function', () => {
+  it('gives each method a key containing only its name', () => {
     type Api = { identify: () => Promise<string>; locate: () => Promise<string> }
     const keyOf = (options: ClientOptions, name: keyof Api = 'identify') =>
       (createClient<Api>(options)[name] as { _key?: string })._key
-    expect(keyOf({})).toBeTypeOf('string')
-    expect(keyOf({})).not.toBe(keyOf({}, 'locate'))
-    expect(keyOf({ url: 'https://a.example/_telefunc' })).not.toBe(keyOf({ url: 'https://b.example/_telefunc' }))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({ headers: { 'X-Units': 'imperial' } }))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({}))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).toBe(keyOf({ headers: { 'x-units': 'metric' } }))
-    expect(keyOf({ headers: { 'X-Units': 'metric', 'Accept-Language': 'en' } })).toBe(
-      keyOf({ headers: { 'accept-language': 'en', 'x-units': 'metric' } }),
+    expect(keyOf({ url: 'https://a.example/_telefunc', headers: { Authorization: 'Bearer secret' } })).toBe(
+      'telefunc:client:identify',
     )
-    expect(keyOf({ headers: { 'Accept-Language': 'en', 'accept-language': 'fr' } })).not.toBe(
-      keyOf({ headers: { 'accept-language': 'fr' } }),
-    )
-    const options = { headers: { 'accept-language': 'de' } }
-    const { identify } = createClient<Api>(options) as { identify: { _key?: string } }
-    const germanKey = identify._key
-    options.headers['accept-language'] = 'en'
-    expect(identify._key).not.toBe(germanKey)
-    expect(createClient<Api>().identify.name).toBe('identify')
+    expect(keyOf({})).toBe('telefunc:client:identify')
+    expect(keyOf({}, 'locate')).toBe('telefunc:client:locate')
   })
 
   it("types a promise's own properties out of the call's result", () => {
@@ -421,11 +413,9 @@ describe('getMarkedRequestUrl()', () => {
     )
   })
 
-  it('requires a base for protocol-relative URLs', () => {
-    vi.stubGlobal('window', undefined)
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
-    expect(() => getMarkedRequestUrl('//example.com/_telefunc', 'txt')).toThrow('Invalid URL')
+  it('replaces duplicate request markers and keeps the remaining URL', () => {
+    expect(getMarkedRequestUrl('/_telefunc?existing=1&_telefunc=ws&%5Ftelefunc=bin#fragment', 'txt')).toBe(
+      '/_telefunc?existing=1&_telefunc=txt#fragment',
+    )
   })
 })
