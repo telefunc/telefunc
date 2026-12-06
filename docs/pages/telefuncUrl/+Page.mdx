@@ -1,30 +1,14 @@
-import { Link, Warning } from '@brillout/docpress'
-import { ConfigWhereClient, ConfigWhereServer } from '../../components'
+import { Link } from '@brillout/docpress'
+import { ConfigWhereClient } from '../../components'
 
-**Environment**: server, client.<br/>
+**Environment**: client.<br/>
 
-By default, Telefunc uses the URL pathname `/_telefunc` to communicate between client and server.
+By default, the Telefunc client sends its requests to the URL pathname `/_telefunc`.
 
 You can use `config.telefuncUrl` to change that URL.
 
 
 ## Basic usage
-
-You always need to set the value twice: on the server- and client-side.
-
-On the server-side:
-
-```ts
-// Environment: server
-
-import { config } from 'telefunc'
-
-config.telefuncUrl = '/api/_telefunc'
-```
-
-<ConfigWhereServer />
-
-On the client-side:
 
 ```ts
 // Environment: client
@@ -36,30 +20,23 @@ config.telefuncUrl = '/api/_telefunc'
 
 <ConfigWhereClient />
 
+> If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>. The server needs no other setting: `telefunc.serve()` answers Telefunc's requests at any URL.
+
 
 ## Different domain
 
-If you deploy your frontend and backend at different domain names, then do the following.
+Set the full backend URL on the client and enable CORS on the backend. Register any CORS middleware before Telefunc.
 
 ```ts
 // Environment: client
 
 import { config } from 'telefunc/client'
 
-// The client-side value can be:
+// The value can be:
 // - a URL pathname (such as '/_telefunc')
 // - a URL with origin (such as 'https://example.org/api/_telefunc')
-// - an IP address (such as '192.158.1.38')
+// - a URL with an IP address (such as 'http://192.158.1.38/_telefunc')
 config.telefuncUrl = 'https://example.org/api/_telefunc'
 ```
 
-```ts
-// Environment: server
-
-import { config } from 'telefunc'
-
-// The server-side value always needs to be a URL pathname (such as '/_telefunc')
-config.telefuncUrl = '/api/_telefunc'
-```
-
-For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server — see <Link href="/transport#websocket" />.
+For cross-origin WebSocket channels, also add the frontend origin to <Link href="/transport#websocket">`config.channel.allowedOrigins`</Link> on the server.

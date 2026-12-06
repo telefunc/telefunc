@@ -2,8 +2,10 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/deno'
 import { serve } from '../node/server/telefunc.js'
+import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
@@ -24,12 +26,13 @@ interface TelefuncServe {
 
 interface Telefunc extends TelefuncServe {}
 class Telefunc {
-  constructor() {
-    return telefunc()
+  constructor(options?: TelefunctionsOption) {
+    return telefunc(options)
   }
 }
 
-function telefunc(): TelefuncServe {
+function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   const { hooks, ...options } = getTelefuncChannelOptions({
     terminate: terminateDenoPeer,
     copiesOnSend: true,
@@ -39,13 +42,14 @@ function telefunc(): TelefuncServe {
   return {
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
-      const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
-        if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
+        await configReady()
+        const { transports } = getServerConfig().channel
+        if (!transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, info) as Response | Promise<Response>
       }
 
-      const httpResponse = await serve(context ? { request, context } : { request })
+      const httpResponse = await serve(context ? { request, context, telefunctions } : { request, telefunctions })
       return toResponse(httpResponse)
     },
   }

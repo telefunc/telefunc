@@ -9,7 +9,12 @@ function handleError(err: unknown) {
   if (isPeerGone(err)) return
 
   // We ensure we print a string; Cloudflare Workers doesn't seem to properly stringify `Error` objects.
-  const errStr = (hasProp(err, 'stack') && String(err.stack)) || String(err)
+  let errStr: string
+  try {
+    errStr = (hasProp(err, 'stack') && String(err.stack)) || String(err)
+  } catch {
+    errStr = 'The thrown value could not be converted to a string.'
+  }
 
   const viteDevServer = getViteDevServer()
   if (viteAlreadyLoggedError(err, viteDevServer)) {

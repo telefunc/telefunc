@@ -23,9 +23,13 @@ import type { OutboundFrame } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { getWireUrl } from './getSessionUrl.js'
+import type { Session } from './Session.js'
+import { isBrowser } from '../../../utils/isBrowser.js'
+import { REQUEST_KIND, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
+
+const HTTP_SCHEME_RE = /^http/i
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
 /** The frames a message completes, each with its bytes. */
@@ -137,6 +141,7 @@ const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
   telefuncUrl: string
+  session: Session
   owner: TransportOwner
 }
 
@@ -157,23 +162,21 @@ class WsTransport implements UpgradeTarget {
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
   private readonly telefuncUrl: string
+  private readonly session: Session
+  private readonly page = isBrowser()
   private readonly owner: TransportOwner
 
-  constructor({ telefuncUrl, owner }: WsTransportOptions) {
+  constructor({ telefuncUrl, session, owner }: WsTransportOptions) {
     this.owner = owner
     this.telefuncUrl = telefuncUrl
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
+    this.session = session
+    if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** Read at each connect: the session's URL names its home once the server named it. */
   private wsUrl(): string {
-    const base = typeof window === 'undefined' ? undefined : window.location.href
-    const url = new URL(getWireUrl(this.telefuncUrl), base)
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    // A WebSocket URL may have no fragment.
-    url.hash = ''
-    return url.href
+    const url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
+    return url.split('#', 1)[0]!.replace(HTTP_SCHEME_RE, 'ws')
   }
 
   /** A page that leaves for good says so in its sockets' close code, and opens none it was opening; one kept in the
@@ -444,7 +447,7 @@ class WsTransport implements UpgradeTarget {
   }
 
   dispose(): void {
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
+    if (this.page) globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
