@@ -127,10 +127,14 @@ describe('serve({ telefunctions })', () => {
     const currency = shield([t.const('EUR')], async (code: string) => code)
     const eurOnly = shield([t.const('EUR')], currency)
     const raw = async (code: string) => code
+    const validate = vi.spyOn(trimmed['~standard'], 'validate')
+    onTestFinished(() => validate.mockRestore())
+    const normalize = shield(trimmed, async (text) => text)
     shield(currency, [t.string])
     shield(raw, [t.string])
-    const answer = async (name: string, code: string) => {
-      const res = await call({ file: '', name, args: [code] }, { currency, eurOnly, raw })
+    shield(normalize, [t.string])
+    const answer = async (name: string, input: string) => {
+      const res = await call({ file: '', name, args: [input] }, { currency, eurOnly, raw, normalize })
       return [res.statusCode, await res.getBody()]
     }
 
@@ -138,6 +142,8 @@ describe('serve({ telefunctions })', () => {
     expect(await answer('raw', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
     expect(await answer('eurOnly', 'USD')).toEqual([422, 'Shield Validation Error'])
     expect(await answer('eurOnly', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])
+    expect(await answer('normalize', '  tea  ')).toEqual([200, '{"ret":"tea"}'])
+    expect(validate).toHaveBeenCalledTimes(1)
   })
 
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
@@ -529,9 +535,9 @@ describe('createClient()', () => {
 
     const service = {
       prefix: 'Dr. ',
-      greetWithPrefix: shield(string, async function (this: { prefix: string }, name) {
+      async greetWithPrefix(this: { prefix: string }, name: string) {
         return this.prefix + name
-      }),
+      },
     }
     const api = {
       greet: shield(string, async function (this: { prefix: string } | undefined, name) {
@@ -540,8 +546,14 @@ describe('createClient()', () => {
       greetNullable: shield(string, async function (this: { prefix: string } | null, name) {
         return (this?.prefix ?? 'Hello ') + name
       }),
-      greetWithPrefix: service.greetWithPrefix,
-      boundGreet: service.greetWithPrefix.bind(service),
+      greetWithPrefix: shield(string, service.greetWithPrefix),
+      boundGreet: shield(string, service.greetWithPrefix.bind(service)),
+      async getName() {
+        return 'Ada'
+      },
+      async greetFromSibling(this: { getName(): Promise<string> }) {
+        return 'Hello ' + (await this.getName())
+      },
       identity: async <T>(value: T) => value,
       echo,
       convert,
@@ -552,6 +564,8 @@ describe('createClient()', () => {
     expectTypeOf(() => client.boundGreet('Ada')).returns.toEqualTypeOf<Promise<string>>()
     // @ts-expect-error An unbound method requires a receiver
     expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    // @ts-expect-error A sibling client method cannot serve as the server receiver
+    expectTypeOf(() => client.greetFromSibling()).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
     expectTypeOf(() => client.echo(42 as const)).returns.toEqualTypeOf<Promise<42>>()
     expectTypeOf(() => client.convert('Ada')).returns.toEqualTypeOf<Promise<number>>()

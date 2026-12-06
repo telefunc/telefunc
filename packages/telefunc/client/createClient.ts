@@ -20,7 +20,7 @@ type ClientThis<F> = void extends ThisParameterType<F>
     ? unknown
     : null extends ThisParameterType<F>
       ? unknown
-      : ThisParameterType<F>
+      : never
 
 // Keep generics and overloads when the client can use the original promise-returning signature.
 type ClientMethod<F> = F extends (...args: infer Args) => infer Return

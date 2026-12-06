@@ -174,7 +174,10 @@ function shield(...args: unknown[]): Function {
     const verifier = Array.isArray(arg2) ? shieldType.tuple(...arg2) : arg2
     installShield(arg1, verifier)
     const wrapper = shieldWrappers.get(arg1)
-    if (wrapper) shieldWrappers.set(arg1, { handler: wrapper.handler, layers: [{ kind: 'types', verifier }] })
+    if (wrapper) {
+      const schemaLayers = wrapper.layers.filter((layer) => layer.kind === 'schemas')
+      shieldWrappers.set(arg1, { handler: wrapper.handler, layers: [{ kind: 'types', verifier }, ...schemaLayers] })
+    }
     return arg1
   }
   if (args.length === 2 && isTelefunction(arg2) && (Array.isArray(arg1) || isVerifier(arg1))) {
