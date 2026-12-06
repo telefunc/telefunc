@@ -46,17 +46,19 @@ async function executeTelefunction(runContext: {
     }
   }
 
+  const wrapper = getShieldWrapper(telefunction)
   let resultSync: unknown
   try {
     // A shield() already validated the arguments: its handler runs without validating them again
-    const handler = getShieldWrapper(telefunction)?.handler ?? telefunction
+    const handler = wrapper?.handler ?? telefunction
     resultSync = withContext(() => handler.apply(null, telefunctionArgs))
   } catch (err: unknown) {
     onTopLevelError(err)
   }
 
   if (!telefunctionHasErrored && !telefunctionAborted) {
-    assertTelefunctionResult(resultSync, runContext)
+    // The telefunction that shield() returns is async, whatever its handler returns
+    if (!wrapper) assertTelefunctionResult(resultSync, runContext)
     if (isPromise(resultSync)) {
       try {
         telefunctionReturn = await resultSync

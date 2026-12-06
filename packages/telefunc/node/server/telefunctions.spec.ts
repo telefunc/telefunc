@@ -122,12 +122,32 @@ describe('serve({ telefunctions })', () => {
 
   it('validates arguments with shield() given its type arguments, in either order', async () => {
     const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
+    const legacyOrder = async (sku: string, quantity: number) => `${quantity} ${sku}`
     type Args = Parameters<typeof order>
     const telefunctions = {
-      order: shield<Args, Args, typeof order>([shield.type.string, shield.type.number], order),
+      shieldFirst: shield<Args, Args, typeof order>([shield.type.string, shield.type.number], order),
+      shieldLast: shield<Args, Args, typeof legacyOrder>(legacyOrder, [shield.type.string, shield.type.number]),
     }
-    expect(await (await call({ file: '', name: 'order', args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
-    expect((await call({ file: '', name: 'order', args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
+    for (const name of ['shieldFirst', 'shieldLast']) {
+      expect(await (await call({ file: '', name, args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
+      expect((await call({ file: '', name, args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
+    }
+  })
+
+  it('serves the telefunction that shield() returns for a sync handler, and refuses a sync telefunction', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const trim = shield([shield.type.string], (text) => text.trim())
+    expect(await trim(' ok ')).toBe('ok')
+    const res = await call({ file: '', name: 'trim', args: [' ok '] }, { trim })
+    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"ok"}'])
+    expect((await call({ file: '', name: 'trim', args: [1] }, { trim })).statusCode).toBe(422)
+    const count = (() => 1) as unknown as () => Promise<number>
+    const refused = await call({ file: '', name: 'count', args: [] }, { count })
+    expect(refused.statusCode).toBe(500)
+    expect(refused.err).toMatchObject({
+      message: expect.stringContaining('count() (`telefunctions`) did not return a promise'),
+    })
   })
 
   it('validates the arguments once, and calls the telefunction with what the schemas parsed', async () => {
