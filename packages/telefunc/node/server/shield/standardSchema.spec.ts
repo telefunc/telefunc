@@ -325,6 +325,45 @@ describe('shield()', () => {
     expect(read).toEqual([{ reason: 'retired' }])
   })
 
+  it('iterates generators with own properties and awaits streams after sync or async validation', async () => {
+    async function* rows(text: string): AsyncGenerator<string, number, boolean | undefined> {
+      yield text
+      return 1
+    }
+
+    for (const validation of [string, delayedString]) {
+      const readRows = shield(validation, (text) => Object.assign(rows(text), { label: 'orders' }))
+      const result = readRows('order')
+      expectTypeOf(result).toEqualTypeOf<AsyncGenerator<string, number, boolean | undefined>>()
+      if (1 !== 1) {
+        // @ts-expect-error A generator with an own property is still iterable directly
+        result.then(() => {})
+      }
+      const read: string[] = []
+      for await (const row of result) read.push(row)
+      expect(read).toEqual(['order'])
+
+      const plain = new ReadableStream<string>()
+      const iterable = new IterableStream()
+      const openPlain = shield(validation, () => plain)
+      const openIterable = shield(validation, () => iterable)
+      expectTypeOf(openPlain).returns.toEqualTypeOf<Promise<ReadableStream<string>>>()
+      expectTypeOf(openIterable).returns.toEqualTypeOf<Promise<IterableStream>>()
+      expect(await openPlain('order')).toBe(plain)
+      expect(await openIterable('order')).toBe(iterable)
+
+      const openPromise = shield(validation, async (text) => text)
+      const openThenable = shield(validation, (text): PromiseLike<string> => {
+        const value = Promise.resolve(text)
+        return { then: value.then.bind(value) }
+      })
+      expectTypeOf(openPromise).returns.toEqualTypeOf<Promise<string>>()
+      expectTypeOf(openThenable).returns.toEqualTypeOf<Promise<string>>()
+      expect(await openPromise('order')).toBe('order')
+      expect(await openThenable('order')).toBe('order')
+    }
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()

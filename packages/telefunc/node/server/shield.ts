@@ -112,22 +112,26 @@ const argumentShieldsKey = '__telefunc_argumentShields'
 const AsyncFunction = (async () => {}).constructor
 const AsyncGeneratorFunction = async function* () {}.constructor
 
-type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
+type TelefunctionReturn = PromiseLike<unknown> | ReadableStream<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
  *  also an async generator, such as LangChain's `IterableReadableStream`, has its own methods once awaited. */
-type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, infer N>
-  ? [AsyncGenerator<Y, R, N>] extends [Return]
-    ? Return
-    : Promise<Return>
-  : Promise<Awaited<Return>>
+type ShieldedReturn<Return> = Return extends PromiseLike<unknown>
+  ? Promise<Awaited<Return>>
+  : Return extends ReadableStream<unknown>
+    ? Promise<Return>
+    : Return extends AsyncGenerator<infer Y, infer R, infer N>
+      ? AsyncGenerator<Y, R, N>
+      : Promise<Awaited<Return>>
 // An object field may be omitted when both the handler and the shield accept undefined
 type OptionalFieldKeys<Arg, ShieldArg> = {
   [K in keyof Arg & keyof ShieldArg]-?: undefined extends Arg[K] ? (undefined extends ShieldArg[K] ? K : never) : never
 }[keyof Arg & keyof ShieldArg]
 type OptionalFields<Arg, ShieldArg> = 0 extends 1 & ShieldArg
   ? Arg
-  : Arg extends Record<string, unknown>
-    ? OptionalUndefined<Arg, OptionalFieldKeys<Arg, ShieldArg>>
+  : Arg extends object
+    ? [OptionalFieldKeys<Arg, ShieldArg>] extends [never]
+      ? Arg
+      : OptionalUndefined<Arg, OptionalFieldKeys<Arg, ShieldArg>>
     : Arg
 type OptionalArguments<Args extends unknown[], ShieldArgs extends unknown[]> = {
   [I in keyof Args]: I extends keyof ShieldArgs ? OptionalFields<Args[I], ShieldArgs[I]> : Args[I]
@@ -192,8 +196,12 @@ function shield(...args: unknown[]): Function {
     installShield(arg1, verifier)
     const wrapper = shieldWrappers.get(arg1)
     if (wrapper) {
-      const schemaLayers = wrapper.layers.filter((layer) => layer.kind === 'schemas')
-      shieldWrappers.set(arg1, { handler: wrapper.handler, layers: [{ kind: 'types', verifier }, ...schemaLayers] })
+      const first = wrapper.layers[0]
+      const layers = first?.kind === 'types' && first.legacy ? wrapper.layers.slice(1) : wrapper.layers
+      shieldWrappers.set(arg1, {
+        handler: wrapper.handler,
+        layers: [{ kind: 'types', verifier, legacy: true }, ...layers],
+      })
     }
     return arg1
   }
@@ -233,21 +241,27 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
   const rawHandler = getShieldedHandler(handler)
   const isAsyncHandler = rawHandler instanceof AsyncFunction
   const isAsyncGeneratorHandler = rawHandler instanceof AsyncGeneratorFunction
+  function reject(error: unknown) {
+    const rejected = Promise.reject(error)
+    return isAsyncHandler ? rejected : isAsyncGeneratorHandler ? toAsyncGenerator(rejected) : toCallResult(rejected)
+  }
   const telefunction = function (this: unknown, ...args: unknown[]) {
-    const verified = verifyOuter(verifier, args)
-    if (verified !== true) {
-      const rejected = Promise.reject(new ShieldValidationError(verified))
-      return isAsyncHandler ? rejected : isAsyncGeneratorHandler ? toAsyncGenerator(rejected) : toCallResult(rejected)
+    let verified: true | string
+    try {
+      verified = verifyOuter(verifier, args)
+    } catch (error) {
+      return reject(error)
     }
+    if (verified !== true) return reject(new ShieldValidationError(verified))
     return handler.apply(this, args)
   }
   registerWrapper(telefunction, handler, { kind: 'types', verifier })
-  // Keep the handler's own enumerable properties, such as the `cache` of a memoized function
+  // Keep the handler's own properties, such as the `cache` of a memoized function
   for (const key of Reflect.ownKeys(handler)) {
     const isInternal = typeof key === 'string' && key.startsWith('__telefunc_')
-    if (!isInternal && Object.prototype.propertyIsEnumerable.call(handler, key)) {
+    if (!isInternal && !Object.hasOwn(telefunction, key)) {
       Object.defineProperty(telefunction, key, {
-        enumerable: true,
+        enumerable: Object.prototype.propertyIsEnumerable.call(handler, key),
         configurable: true,
         get: () => (handler as any)[key],
         set: (value) => {
@@ -297,7 +311,7 @@ function shieldWithSchemas(args: unknown[]): Function {
 }
 
 type ShieldLayer =
-  | { kind: 'types'; verifier: TelefunctionShield }
+  | { kind: 'types'; verifier: TelefunctionShield; legacy?: true }
   | { kind: 'schemas'; shieldArgs: readonly ShieldArg[] }
 type ShieldWrapper = {
   handler: Function

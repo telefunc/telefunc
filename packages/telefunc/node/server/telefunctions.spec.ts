@@ -139,7 +139,8 @@ describe('serve({ telefunctions })', () => {
       return [res.statusCode, await res.getBody()]
     }
 
-    expect(await answer('currency', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
+    expect(await answer('currency', 'USD')).toEqual([422, 'Shield Validation Error'])
+    expect(await answer('currency', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])
     expect(await answer('raw', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
     expect(await answer('eurOnly', 'USD')).toEqual([422, 'Shield Validation Error'])
     expect(await answer('eurOnly', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])

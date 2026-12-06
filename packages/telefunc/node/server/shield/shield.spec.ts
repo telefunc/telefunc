@@ -1,11 +1,12 @@
 import { inspect } from 'node:util'
 import { checkType } from '../../../utils/checkType.js'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
+import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
 import { string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { createClient } from '../../../client/createClient.js'
-import { expect, expectTypeOf, describe, it, vi } from 'vitest'
+import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
 
 describe('shield', () => {
   it('shield - basic', () => {
@@ -38,6 +39,32 @@ describe('shield', () => {
     warn.mockRestore()
   })
 
+  it('replaces a legacy shield without dropping the inner built-in shield', async () => {
+    const t = shield.type
+    const inner = shield([t.const('ok')], async (text: string) => text)
+    const outer = shield(string, inner)
+    function call(text: string) {
+      return serve({
+        url: '/_telefunc',
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: JSON.stringify({ file: '', name: 'outer', args: [text] }),
+        telefunctions: { outer },
+      })
+    }
+
+    shield(outer, [t.const('other')])
+    expect((await call('ok')).statusCode).toBe(422)
+    expect((await call('other')).statusCode).toBe(422)
+
+    shield(outer, [t.string])
+    await expect(outer('other')).rejects.toBeInstanceOf(ShieldValidationError)
+    expect(await outer('ok')).toBe('ok')
+    expect((await call('other')).statusCode).toBe(422)
+    const accepted = await call('ok')
+    expect([accepted.statusCode, await accepted.getBody()]).toEqual([200, '{"ret":"ok"}'])
+  })
+
   it('shield - validates a call made on the server', async () => {
     const t = shield.type
     const upper = shield([t.string], async (text) => text.toUpperCase())
@@ -53,6 +80,35 @@ describe('shield', () => {
     })
     for await (const row of rows('a')) expect(row).toBe('a')
     await expect(rows(1 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('rejects async calls and generator reads when an extension verifier throws', async () => {
+    const error = new Error('Verifier failed')
+    const extension = {
+      name: 'test-throwing-verifier',
+      shieldTypes: {
+        throwingVerifier: () => {
+          throw error
+        },
+      },
+    }
+    config.extensions.push(extension)
+    onTestFinished(() => {
+      config.extensions.splice(config.extensions.indexOf(extension), 1)
+      Reflect.deleteProperty(shield.type, 'throwingVerifier')
+    })
+    const { throwingVerifier } = shield.type as typeof shield.type & { throwingVerifier: string }
+    const echo = shield([throwingVerifier], async (text) => text)
+    const rows = shield([throwingVerifier], async function* (text) {
+      yield text
+    })
+
+    const pending = echo('x')
+    expect(pending).toBeInstanceOf(Promise)
+    expect(await pending.catch((reason: unknown) => reason)).toBe(error)
+    const iterator = rows('x')
+    expect(iterator).not.toBeInstanceOf(Promise)
+    await expect(iterator.next()).rejects.toBe(error)
   })
 
   it("shield - keeps the telefunction's own properties", async () => {
@@ -88,6 +144,56 @@ describe('shield', () => {
     expect([direct, response.statusCode, await response.getBody()]).toEqual([4, 200, '{"ret":4}'])
     expect(getPrice.cache).toBe(loadPrice.cache)
     await expect(getPrice(1 as never)).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('forwards a non-enumerable own method and keeps the wrapper name and length', () => {
+    const clearCache = vi.fn()
+    const cached = Object.assign(
+      async function loadPrice(sku: string) {
+        return sku
+      },
+      { clearCache },
+    )
+    Object.defineProperty(cached, 'clearCache', { enumerable: false })
+    const getPrice = shield([shield.type.string], cached)
+
+    getPrice.clearCache()
+    expect(clearCache).toHaveBeenCalledOnce()
+    expect(Object.getOwnPropertyDescriptor(getPrice, 'clearCache')?.enumerable).toBe(false)
+    expect(getPrice.name).toBe('loadPrice')
+    expect(getPrice.length).toBe(0)
+  })
+
+  it('allows omitting only the interface fields accepted as undefined by the shield', async () => {
+    const t = shield.type
+    interface Filter {
+      name: string
+      ownerId: number | undefined
+    }
+    interface RequiredFilter {
+      name: string
+      ownerId: number | undefined
+    }
+    const optional = shield([{ name: t.string, ownerId: t.optional(t.number) }], async (filter: Filter) => filter)
+    const required = shield([{ name: t.string, ownerId: t.number }], async (filter: RequiredFilter) => filter)
+    expect(await optional({ name: 'Orders' })).toEqual({ name: 'Orders' })
+    expect(await optional({ name: 'Orders', ownerId: undefined })).toEqual({ name: 'Orders', ownerId: undefined })
+    expect(await required({ name: 'Orders', ownerId: 1 })).toEqual({ name: 'Orders', ownerId: 1 })
+    // @ts-expect-error The shield requires ownerId
+    await expect(required({ name: 'Orders' })).rejects.toBeInstanceOf(ShieldValidationError)
+
+    const values = shield(
+      [t.array(t.number), t.date, t.file, t.blob, t.nullable(t.number), t.or(t.number, t.string)],
+      async (...args) => args,
+    )
+    expectTypeOf(values).parameters.toEqualTypeOf<[number[], Date, File, Blob, number | null, number | string]>()
+
+    const personal = { kind: t.const('personal'), ownerId: t.optional(t.number) }
+    const shared = { kind: t.const('shared'), ownerId: t.number }
+    const list = shield([t.or(personal, shared)], async (filter: typeof personal | typeof shared) => filter)
+    expect(await list({ kind: 'personal' })).toEqual({ kind: 'personal' })
+    // @ts-expect-error Only the personal filter can omit ownerId
+    await expect(list({ kind: 'shared' })).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
   it('shield - wrong usage', () => {
