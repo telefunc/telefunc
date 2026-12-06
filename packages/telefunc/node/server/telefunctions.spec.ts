@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
-import { once } from 'node:events'
+import { getEventListeners, once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
@@ -15,6 +15,7 @@ import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
+import { getHttpBaseUrl } from '../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 import { getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
@@ -339,6 +340,48 @@ describe('createClient()', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('returns a native ReadableStream from a direct call', async () => {
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(65))
+        controller.close()
+      },
+    })
+    const telefunctions = { bytes: async () => source }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const stream = await client.bytes()
+    expect(stream).toBe(source)
+    const reader = stream.getReader()
+    expect(await reader.read()).toEqual({ value: Uint8Array.of(65), done: false })
+    expect(await reader.read()).toEqual({ value: undefined, done: true })
+    reader.releaseLock()
+  })
+
+  it('uses the direct call context when pulling and closing its generator', async () => {
+    const greetings: string[] = []
+    const greeting = () => getContext<{ greeting: string }>().greeting
+    const telefunctions = {
+      rows() {
+        const rows = (async function* () {
+          yield greeting()
+        })()
+        const finish = rows.return.bind(rows)
+        rows.return = (value) => {
+          greetings.push(greeting())
+          return finish(value)
+        }
+        return rows
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const rows = await provideTelefuncContext({ greeting: 'Ada' }, () => client.rows())
+    expect(await rows.next()).toEqual({ value: 'Ada', done: false })
+    await rows.return(undefined)
+    expect(greetings).toEqual(['Ada'])
+  })
+
   it('rejects headers and inherited methods on a bound direct call', async () => {
     const telefunctions = { ping: async () => 'pong' }
     const client = createClient<typeof telefunctions>({ headers: { authorization: 'secret' } })
@@ -527,12 +570,83 @@ describe('createClient()', () => {
     expect(requests.every(({ input }) => input.startsWith('/_telefunc?'))).toBe(true)
   })
 
+  it('drops the external abort listener when an isolated extension request has finished', async () => {
+    class Datum {}
+    const prefix = '!TelefuncSpecDatum:'
+    let aborts = 0
+    const clientExtension = {
+      name: prefix,
+      requestTypes: [
+        {
+          prefix,
+          detect: (value: unknown): value is Datum => value instanceof Datum,
+          replace: () => ({
+            metadata: {},
+            close() {},
+            abort() {
+              aborts++
+            },
+          }),
+        },
+      ],
+    }
+    const serverExtension = {
+      name: prefix,
+      requestTypes: [{ prefix, revive: () => ({ value: {}, close() {}, abort() {} }) }],
+    }
+    clientConfig.extensions.push(clientExtension)
+    config.extensions.push(serverExtension)
+    onTestFinished(() => {
+      clientConfig.extensions.splice(clientConfig.extensions.indexOf(clientExtension), 1)
+      config.extensions.splice(config.extensions.indexOf(serverExtension), 1)
+    })
+    const telefunctions = { echo: shield([{}], async (_value: Datum) => 'ok') }
+    const server = new Telefunc({ telefunctions })
+    const controller = new AbortController()
+    const { signal } = controller
+    const client = createClient<typeof telefunctions>({
+      fetch: async (url, init) => {
+        expect(getEventListeners(signal, 'abort')).toHaveLength(1)
+        return (await server.serve({ request: new Request(new URL(String(url), 'http://fixture.invalid'), init) }))!
+      },
+    })
+
+    expect(await withContext(client.echo, { signal })(new Datum())).toBe('ok')
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+    controller.abort()
+    expect(aborts).toBe(0)
+  })
+
+  it('refuses returning cached channels inside the result of a direct call', async () => {
+    const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
+    const feed = new Channel()
+    const room = new BroadcastChannel({ key: 'room-2' })
+    const telefunctions = {
+      feed: async () => [{ channel: feed.client }],
+      room: async () => new Map([['room', new Set([room])]]),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await expect(client.feed()).rejects.toThrow()
+    await expect(client.room()).rejects.toThrow()
+  })
+
+  it('uses an HTTP document base for relative URLs, with location as fallback', () => {
+    vi.stubGlobal('location', { href: 'http://page.example/' })
+    vi.stubGlobal('document', { baseURI: 'https://api.example/assets/' })
+    expect(getHttpBaseUrl()).toBe('https://api.example/assets/')
+    vi.stubGlobal('document', { baseURI: 'about:blank' })
+    expect(getHttpBaseUrl()).toBe('http://page.example/')
+    vi.stubGlobal('document', undefined)
+    expect(getHttpBaseUrl()).toBe('http://page.example/')
+  })
+
   it('refuses returning a Channel or BroadcastChannel from a bound in-process call', async () => {
     const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
     const telefunctions = {
       direct: async () => new Channel(),
       nested: async () => ({ channel: new Channel() }),
-      broadcast: async () => new BroadcastChannel('room-1'),
+      broadcast: async () => new BroadcastChannel({ key: 'room-1' }),
       file: async () => new File(['ok'], 'note.txt'),
     }
     const client = createClient<typeof telefunctions>()

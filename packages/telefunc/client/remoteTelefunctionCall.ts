@@ -54,8 +54,9 @@ function remoteTelefunctionCall(
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
     if (!page && explicit && !customFetch && url.startsWith('/')) {
-      const telefunctions = getLocalTelefunctions(explicit.client)
-      if (telefunctions) {
+      const local = getLocalTelefunctions(explicit.client)
+      if (local) {
+        const { telefunctions, captureContext } = local
         assertUsage(
           !headers || Object.keys(headers).length === 0,
           'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
@@ -65,7 +66,7 @@ function remoteTelefunctionCall(
           typeof fn === 'function',
           `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
         )
-        return callLocalTelefunction(fn, telefunctionArgs, abortController, signal, {
+        return callLocalTelefunction(fn, telefunctionArgs, abortController, signal, captureContext, {
           telefunctionName,
           telefuncFilePath,
         })

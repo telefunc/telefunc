@@ -10,6 +10,7 @@ import type { Catalog } from './catalog.js'
 import type { Client } from '../../../client/createClient.js'
 import { bindLocalTelefunctions } from '../../../shared/localTelefunctions.js'
 import { isObject } from '../../../utils/isObject.js'
+import { getRawContext, restoreContext } from '../context/context.js'
 
 type Telefunctions = Record<string, (...args: any[]) => unknown>
 
@@ -29,7 +30,10 @@ function configureTelefunctions<T extends Telefunctions>({ telefunctions, client
   if (client === undefined) return
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` requires `telefunctions` to be provided.')
   assertUsage(isObject(client), '`new Telefunc({ client })`: `client` must be created with `createClient()`.')
-  bindLocalTelefunctions(client, telefunctions)
+  bindLocalTelefunctions(client, telefunctions, () => {
+    const context = getRawContext()
+    return context ? (fn) => restoreContext(context, fn) : (fn) => fn()
+  })
 }
 
 /** The telefunctions passed to `serve({ telefunctions })`, which `createClient()` calls with the file key `''`. */

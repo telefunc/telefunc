@@ -21,8 +21,8 @@ function resolveTelefuncUrl(url: string, customFetch: boolean): string {
 }
 
 function getHttpBaseUrl(): string | undefined {
-  const href = globalThis.location?.href
-  if (href && ABSOLUTE_HTTP_URL_RE.test(href)) return href
   const baseURI = globalThis.document?.baseURI
   if (baseURI && ABSOLUTE_HTTP_URL_RE.test(baseURI)) return baseURI
+  const href = globalThis.location?.href
+  if (href && ABSOLUTE_HTTP_URL_RE.test(href)) return href
 }

@@ -1,7 +1,7 @@
 export { callLocalTelefunction }
 
 import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
-import { getServerChannelCount } from '../../shared/localTelefunctions.js'
+import { getServerChannelCount, type RunInContext } from '../../shared/localTelefunctions.js'
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
@@ -17,8 +17,10 @@ function callLocalTelefunction(
   args: unknown[],
   controller: AbortController,
   externalSignal: AbortSignal | undefined,
+  captureContext: () => RunInContext,
   id: TelefuncId,
 ): Promise<unknown> {
+  const runInContext = captureContext()
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
   const result = run()
   setAbortController(result, controller)
@@ -27,19 +29,18 @@ function callLocalTelefunction(
 
   async function run(): Promise<unknown> {
     if (signal.aborted) throw makeAbortError(undefined, id)
-    const channelsBefore = getServerChannelCount()
     const value: unknown = await waitForResult(fn(...args), signal, id)
-    assertNoServerChannel(value, channelsBefore, id)
+    assertNoServerChannel(value, id)
+    if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
     const iterable = value as AsyncIterable<unknown> | null | undefined
-    if (typeof iterable?.[Symbol.asyncIterator] === 'function') return iterate(iterable, signal, id)
+    if (typeof iterable?.[Symbol.asyncIterator] === 'function') return iterate(iterable, signal, runInContext, id)
     return value
   }
 }
 
-function assertNoServerChannel(value: unknown, channelsBefore: number, id: TelefuncId): void {
+function assertNoServerChannel(value: unknown, id: TelefuncId): void {
   const found =
-    hasProp(value, SERVER_CHANNEL_BRAND) ||
-    (getServerChannelCount() !== channelsBefore && containsServerChannel(value, new WeakSet()))
+    hasProp(value, SERVER_CHANNEL_BRAND) || (getServerChannelCount() > 0 && containsServerChannel(value, new WeakSet()))
   assertUsage(
     !found,
     `Telefunction ${formatTelefuncId(id)} returned a Channel from an in-process \`new Telefunc({ client })\` call. Call channels from the browser or through a full \`url\` or custom \`fetch\`.`,
@@ -84,12 +85,17 @@ async function waitForResult<T>(value: T | PromiseLike<T>, signal: AbortSignal, 
   }
 }
 
-async function* iterate(source: AsyncIterable<unknown>, signal: AbortSignal, id: TelefuncId): AsyncGenerator<unknown> {
+async function* iterate(
+  source: AsyncIterable<unknown>,
+  signal: AbortSignal,
+  runInContext: RunInContext,
+  id: TelefuncId,
+): AsyncGenerator<unknown> {
   const iterator = source[Symbol.asyncIterator]()
   let done = false
   let closing: Promise<IteratorResult<unknown> | undefined> | undefined
   const close = () => {
-    if (!done) closing ??= (async () => iterator.return?.())()
+    if (!done) closing ??= (async () => runInContext(() => iterator.return?.()))()
     return closing
   }
   const clear = abortOnSignal(
@@ -102,7 +108,11 @@ async function* iterate(source: AsyncIterable<unknown>, signal: AbortSignal, id:
   try {
     while (true) {
       if (signal.aborted) throw makeAbortError(undefined, id)
-      const next = await waitForResult(iterator.next(), signal, id)
+      const next = await waitForResult(
+        runInContext(() => iterator.next()),
+        signal,
+        id,
+      )
       if (next.done) {
         done = true
         return next.value

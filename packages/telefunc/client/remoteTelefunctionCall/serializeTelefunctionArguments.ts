@@ -110,6 +110,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
       released = true
       forget()
       forgetAbort()
+      forgetIdle?.()
       releaseSignal?.()
     }
     const closeValue = () => {
@@ -117,6 +118,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
       return close()
     }
     const forget = callContext.session.gcRegistry.register(value, closeValue)
+    const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
     forgetAbort = abortOnSignal(
       abortSignal,
       (error) => {
