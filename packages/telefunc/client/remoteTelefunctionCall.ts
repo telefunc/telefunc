@@ -62,7 +62,9 @@ function remoteTelefunctionCall(
     const overrides = mergeHeaders(undefined, pending?.headers)
     const headers =
       client || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
-    const invoke = !page && !customFetch && telefuncUrl.startsWith('/') ? client?.invoke : undefined
+    // A binding serves only its own endpoint: another URL may be another service.
+    const sameEndpoint = overrideUrl === undefined || overrideUrl === config.telefuncUrl
+    const invoke = !page && !customFetch && sameEndpoint && telefuncUrl.startsWith('/') ? client?.invoke : undefined
     if (invoke) {
       result = invoke({
         telefunctionName,
