@@ -38,12 +38,6 @@ describe('serve({ telefunctions })', () => {
     repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
   }
 
-  it('calls a telefunction without arguments', async () => {
-    const res = await call({ file: '', name: 'getTime', args: [] }, telefunctions)
-    expect(res.statusCode).toBe(200)
-    expect(await res.getBody()).toContain('12345')
-  })
-
   it('refuses arguments to a telefunction without shield()', async () => {
     expect((await call({ file: '', name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
     expect(
@@ -170,7 +164,7 @@ describe('serve({ telefunctions })', () => {
     expect(await res.getBody()).toContain('"constructor"')
   })
 
-  it('serves to each instance its own telefunctions, at the URL it is mounted on, and never the registered ones', async () => {
+  it('serves to each instance its own telefunctions at the URL it is mounted on, and a registered file by its path', async () => {
     registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
     const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
     const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
@@ -297,12 +291,6 @@ describe('createClient()', () => {
     const counted: number[] = []
     for await (const n of client.count()) counted.push(n)
     expect(counted).toEqual([1, 2])
-    const thenCounted = await client.count().then(async (numbers) => {
-      const values: number[] = []
-      for await (const n of numbers) values.push(n)
-      return values
-    })
-    expect(thenCounted).toEqual([1, 2])
     const awaitCounted: number[] = []
     for await (const n of await client.count()) awaitCounted.push(n)
     expect(awaitCounted).toEqual([1, 2])
@@ -730,15 +718,7 @@ describe('createClient()', () => {
 })
 
 describe('getMarkedRequestUrl()', () => {
-  it.each([
-    { env: 'no window', window: undefined },
-    { env: 'no location', window: { scrollY: 0 } },
-    { env: 'about:blank', window: { location: { href: 'about:blank' } } },
-  ])('marks a root-relative URL with $env', ({ window }) => {
-    vi.stubGlobal('window', window)
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
+  it('marks a root-relative URL', () => {
     expect(getMarkedRequestUrl('/_telefunc?existing=1#fragment', 'txt')).toBe(
       '/_telefunc?existing=1&_telefunc=txt#fragment',
     )

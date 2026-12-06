@@ -18,7 +18,6 @@ import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
-import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
@@ -128,7 +127,7 @@ async function reviveResponse(
         const channel = track(new ClientChannel({ channelId: metadata.channelId, connection }))
         return new ChannelStreamSource(channel, {
           throwError: (payload) => throwStreamError(payload, callContext),
-          isolated: connection.session?.isolated,
+          isolated: connection.session.isolated,
         })
       }
       assert(hasProp(metadata, '__index', 'number'))
@@ -154,7 +153,7 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = (connection.session?.gcRegistry ?? getGcRegistry()).register(wrapper, close)
+      const forget = connection.session.gcRegistry.register(wrapper, close)
       const forgetAbort = abortOnSignal(
         callContext.abortController.signal,
         (error) => {

@@ -28,7 +28,7 @@ import {
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
-import { getPageSession, type Session } from './Session.js'
+import type { Session } from './Session.js'
 import { isBrowser } from '../../../utils/isBrowser.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
@@ -89,7 +89,7 @@ const SSE_FOLD_BYTES = 1024 * 1024
 
 type SseTransportOptions = {
   telefuncUrl: string
-  session?: Session
+  session: Session
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
   owner: SseTransportOwner
@@ -158,13 +158,7 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({
-    telefuncUrl,
-    session = getPageSession(telefuncUrl),
-    fetchImpl,
-    userHeaders,
-    owner,
-  }: SseTransportOptions) {
+  constructor({ telefuncUrl, session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
     this.telefuncUrl = telefuncUrl
     this.session = session
     this.fetchImpl = fetchImpl

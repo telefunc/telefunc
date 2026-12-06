@@ -9,7 +9,7 @@ export type {
 }
 
 import type { ReceivedFrame } from './pairPublishes.js'
-import { getPageSession, type Session } from './Session.js'
+import type { Session } from './Session.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
@@ -107,7 +107,7 @@ interface MuxConnection {
 type ClientConnectionOptions = {
   transports: ChannelTransports
   fetchImpl: typeof fetch
-  session?: Session
+  session: Session
   /** Client-side cache-key extension — distinct values get distinct `ClientConnection` instances. Never sent on the wire. */
   connectionKey?: string
   /** User headers (config.headers + per-call `withContext({ headers })`) merged into every transport fetch. The first
@@ -166,12 +166,12 @@ type ClientChannelTransport = {
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
   static getOrCreate(telefuncUrl: string, channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
-    const session = options.session ?? getPageSession(telefuncUrl)
+    const { session } = options
     assertUsage(session.token, 'Telefunc channels require crypto.getRandomValues() in this runtime.')
     const key = JSON.stringify([options.transports, options.connectionKey])
     let connection = session.connections.get(key)
     if (!connection || !connection.lifecycle.takesChannels) {
-      connection = new ClientConnection({ telefuncUrl, options: { ...options, session }, cacheKey: key })
+      connection = new ClientConnection({ telefuncUrl, options, cacheKey: key })
       session.connections.set(key, connection)
     }
     connection.lifecycle.register(channel)
@@ -191,7 +191,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     telefuncUrl,
     options,
     cacheKey,
-  }: { telefuncUrl: string; options: ClientConnectionOptions & { session: Session }; cacheKey: string }) {
+  }: { telefuncUrl: string; options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
     this.lifecycle = new WireLifecycle({ owner: this, telefuncUrl, options })

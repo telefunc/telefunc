@@ -86,14 +86,11 @@ const order = await api.createOrder('product-xyz', 3)
 
 ## Different domain
 
-If your NestJS backend runs on another domain than your frontend, pass its URL to `createClient()`:
+If your NestJS backend runs on another domain than your frontend, pass its <Link href="/telefuncUrl">URL</Link> to `createClient()`:
 
 ```ts
 // client/api.ts
 // Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Api } from '../server/src/api'
 
 export const api = createClient<Api>({ url: 'https://api.example.com/_telefunc' })
 ```

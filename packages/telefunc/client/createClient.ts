@@ -1,4 +1,4 @@
-export { createClient, getClientCallerMeta }
+export { createClient, getClientConfigReader }
 export type { Client, ClientOptions, ClientRenderConfig }
 
 import { remoteTelefunctionCall, mergeHeaders, canonicalHeaders } from './remoteTelefunctionCall.js'
@@ -59,7 +59,7 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
         caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, { options, sessions, client })
         Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
         Object.defineProperty(caller, 'name', { value: prop })
-        clientCallers.set(caller, { prop, readConfig })
+        clientCallers.set(caller, readConfig)
         callers.set(prop, caller)
       }
 
@@ -70,12 +70,11 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
 }
 
 type ClientRenderConfig = { url: string; canonicalHeaders: string }
-type ClientCallerMeta = { prop: string; readConfig: () => ClientRenderConfig }
 
 const { clientCallers } = getGlobalObject('client/createClient.ts', () => ({
-  clientCallers: new WeakMap<Function, ClientCallerMeta>(),
+  clientCallers: new WeakMap<Function, () => ClientRenderConfig>(),
 }))
 
-function getClientCallerMeta(caller: Function): ClientCallerMeta | undefined {
+function getClientConfigReader(caller: Function): (() => ClientRenderConfig) | undefined {
   return clientCallers.get(caller)
 }

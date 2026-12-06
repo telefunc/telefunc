@@ -76,7 +76,7 @@ type ConnectionOptions = {
   headers?: Record<string, string>
   telefuncUrl: string
   idleTimeout?: number
-  session?: Session
+  session: Session
   fetchImpl?: typeof globalThis.fetch
 }
 
@@ -149,11 +149,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       owner,
       selfTime: this.selfTime,
       yieldBytes: FC_PAGE_YIELD_BYTES,
-      yieldScheduler: connection.session?.yieldScheduler,
+      yieldScheduler: connection.session.yieldScheduler,
     })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    this.isolated = connection.session?.isolated ?? false
+    this.isolated = connection.session.isolated
     const fetchImpl = connection.fetchImpl ?? resolveClientConfig().fetch ?? globalThis.fetch.bind(globalThis)
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
       transports: connection.transports,

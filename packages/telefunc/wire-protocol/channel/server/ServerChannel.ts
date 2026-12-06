@@ -32,7 +32,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { channelMemory, MemoryAccount, type RoomWait } from './channelMemory.js'
 import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
-import { noteServerChannelCreated } from '../../../shared/localTelefunctions.js'
+import { markServerChannelCreated } from '../../../shared/localTelefunctions.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { ShieldValidator, ShieldValidators } from '../../../node/server/shield.js'
@@ -281,7 +281,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const c = getChannelConfig()
     this.receiveCredit.capWindow(creditWindowOf(c.maxMemory, c.maxChannelMemory))
     this.sendCredit.capWindow(creditWindowOf(c.maxMemory, c.maxChannelMemory))
-    noteServerChannelCreated()
+    markServerChannelCreated()
   }
 
   get opened(): Promise<void> {

@@ -7,6 +7,7 @@ import { TAG } from '../../wire/tags.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
+import { Session } from './Session.js'
 import type { SseTransportOwner } from './WireLifecycle.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 
@@ -34,6 +35,7 @@ describe('SSE reconcile watchdog', () => {
       transports: [CHANNEL_TRANSPORT.SSE],
       fetchImpl,
       connectionKey: crypto.randomUUID(),
+      session: new Session(false),
     })
 
     // `start()` defers the first openStream by one reconcile window; let it connect.
@@ -110,6 +112,7 @@ function cappedTransport(
   }
   const transport = new SseTransport({
     telefuncUrl: 'http://test.local/_telefunc',
+    session: new Session(false),
     fetchImpl,
     userHeaders: undefined,
     owner,

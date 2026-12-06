@@ -1,36 +1,36 @@
-export { bindLocalTelefunctions, getLocalTelefunctions, noteServerChannelCreated, getServerChannelCount }
+export { bindLocalTelefunctions, getLocalTelefunctionInvoker, markServerChannelCreated, hasServerChannel }
 
-export type { RunInContext }
+export type { LocalTelefunctionCall }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 
-type RunInContext = <T>(fn: () => T) => T
-type LocalTelefunctions = {
-  telefunctions: Record<string, Function>
-  captureContext: () => RunInContext
+type LocalTelefunctionCall = {
+  telefunctionName: string
+  telefuncFilePath: string
+  args: unknown[]
+  headers: Record<string, string> | undefined
+  controller: AbortController
+  externalSignal: AbortSignal | undefined
 }
+type LocalTelefunctionInvoker = (call: LocalTelefunctionCall) => Promise<unknown>
 
 const state = getGlobalObject('shared/localTelefunctions.ts', () => ({
-  byClient: new WeakMap<object, LocalTelefunctions>(),
-  serverChannelCount: 0,
+  invokers: new WeakMap<object, LocalTelefunctionInvoker>(),
+  hasServerChannel: false,
 }))
 
-function bindLocalTelefunctions(
-  client: object,
-  telefunctions: Record<string, Function>,
-  captureContext: () => RunInContext,
-): void {
-  state.byClient.set(client, { telefunctions, captureContext })
+function bindLocalTelefunctions(client: object, invoke: LocalTelefunctionInvoker): void {
+  state.invokers.set(client, invoke)
 }
 
-function getLocalTelefunctions(client: object): LocalTelefunctions | undefined {
-  return state.byClient.get(client)
+function getLocalTelefunctionInvoker(client: object): LocalTelefunctionInvoker | undefined {
+  return state.invokers.get(client)
 }
 
-function noteServerChannelCreated(): void {
-  state.serverChannelCount++
+function markServerChannelCreated(): void {
+  state.hasServerChannel = true
 }
 
-function getServerChannelCount(): number {
-  return state.serverChannelCount
+function hasServerChannel(): boolean {
+  return state.hasServerChannel
 }

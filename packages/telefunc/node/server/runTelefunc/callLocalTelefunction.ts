@@ -1,42 +1,47 @@
 export { callLocalTelefunction }
 
-import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
-import { getServerChannelCount, type RunInContext } from '../../shared/localTelefunctions.js'
-import { assertUsage } from '../../utils/assert.js'
-import { hasProp } from '../../utils/hasProp.js'
-import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
-import { isPlainObject } from '../../utils/isPlainObject.js'
-import { isPromise } from '../../utils/isPromise.js'
-import { noop } from '../../utils/noop.js'
-import { setAbortController } from '../abort.js'
-import { setCloseHandlers, type CloseHandler } from '../close.js'
-import { addAsyncGeneratorInterface } from './asyncGeneratorInterface.js'
-import { abortOnSignal, makeAbortError } from './errors.js'
+import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
+import { hasServerChannel, type LocalTelefunctionCall } from '../../../shared/localTelefunctions.js'
+import { assertUsage } from '../../../utils/assert.js'
+import { isPlainObject } from '../../../utils/isPlainObject.js'
+import { noop } from '../../../utils/noop.js'
+import { setAbortController } from '../../../client/abort.js'
+import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
+import { addAsyncGeneratorInterface } from '../../../client/remoteTelefunctionCall/asyncGeneratorInterface.js'
+import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
+import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { getRawContext, restoreContext } from '../context/context.js'
+import { assertTelefunctionResult } from './executeTelefunction.js'
+import type { Telefunctions } from './valueCatalog.js'
 
-const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
+type RunInContext = <T>(fn: () => T) => T
 
 function callLocalTelefunction(
-  fn: Function,
-  args: unknown[],
-  controller: AbortController,
-  externalSignal: AbortSignal | undefined,
-  captureContext: () => RunInContext,
-  id: TelefuncId,
+  telefunctions: Telefunctions,
+  { telefunctionName, telefuncFilePath, args, headers, controller, externalSignal }: LocalTelefunctionCall,
 ): Promise<unknown> {
-  const runInContext = captureContext()
+  assertUsage(
+    !headers || Object.keys(headers).length === 0,
+    'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
+  )
+  const telefunction = Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
+  assertUsage(
+    typeof telefunction === 'function',
+    `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
+  )
+  const id = { telefunctionName, telefuncFilePath }
+  const context = getRawContext()
+  const runInContext: RunInContext = context ? (fn) => restoreContext(context, fn) : (fn) => fn()
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
-  const result = run()
+  const result = run(telefunction)
   setAbortController(result, controller)
   addAsyncGeneratorInterface(result, controller)
   return result
 
-  async function run(): Promise<unknown> {
+  async function run(telefunction: Function): Promise<unknown> {
     if (signal.aborted) throw makeAbortError(undefined, id)
-    const returned: unknown = fn(...args)
-    assertUsage(
-      isPromise(returned) || isAsyncGenerator(returned),
-      `The telefunction ${formatTelefuncId(id)} did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
-    )
+    const returned: unknown = telefunction(...args)
+    assertTelefunctionResult(returned, id)
     const value: unknown = await waitForResult(returned, signal, id)
     assertNoServerChannel(value, id)
     if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
@@ -50,7 +55,7 @@ function callLocalTelefunction(
 
 function assertNoServerChannel(value: unknown, id: TelefuncId): void {
   const found =
-    hasProp(value, SERVER_CHANNEL_BRAND) || (getServerChannelCount() > 0 && containsServerChannel(value, new WeakSet()))
+    ServerChannel.isServerChannel(value) || (hasServerChannel() && containsServerChannel(value, new WeakSet()))
   assertUsage(
     !found,
     `Telefunction ${formatTelefuncId(id)} returned a Channel from an in-process \`new Telefunc({ client })\` call. Call channels from the browser or through a full \`url\` or custom \`fetch\`.`,
@@ -59,7 +64,7 @@ function assertNoServerChannel(value: unknown, id: TelefuncId): void {
 
 function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
   if (typeof value !== 'object' || value === null) return false
-  if (hasProp(value, SERVER_CHANNEL_BRAND)) return true
+  if (ServerChannel.isServerChannel(value)) return true
   if (seen.has(value)) return false
   seen.add(value)
   if (value instanceof Map) {

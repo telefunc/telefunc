@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useSyncExternalStore } from 'react'
 import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
-import { getClientCallerMeta, type ClientRenderConfig } from '../../client/createClient.js'
+import { getClientConfigReader, type ClientRenderConfig } from '../../client/createClient.js'
 
 const CACHE_LIMIT = 256
 const globalObject = getGlobalObject('shared/react-streaming/useData.ts', () => ({
@@ -32,12 +32,11 @@ function useData<Telefunction extends (...args: any[]) => any>(
   const slotId = useId()
   const adopted = useRef<{ config: ClientRenderConfig; callKey?: string; slotId?: string } | undefined>(undefined)
   const active = useRef<{ config: ClientRenderConfig; id: number } | undefined>(undefined)
-  const meta = getClientCallerMeta(telefunction)
+  const readConfig = getClientConfigReader(telefunction)
   let callKey: string | undefined
-  if (meta) {
-    const config = meta.readConfig()
-    telefunctionKey = `telefunc:client:${meta.prop}`
-    // React gives a recovered Suspense boundary a new ID; match the request that started during hydration.
+  if (readConfig) {
+    const config = readConfig()
+    // TODO: remove once https://github.com/facebook/react/issues/24669 is fixed in React Streaming.
     if (typeof window !== 'undefined' && (isHydrating || (!adopted.current && hydratedSlots.size > 0))) {
       callKey = stringify([config.url, config.canonicalHeaders, telefunctionKey, ...args], { sortObjectKeys: true })
     }

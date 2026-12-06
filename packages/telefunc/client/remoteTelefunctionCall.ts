@@ -9,8 +9,7 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
-import { getLocalTelefunctions } from '../shared/localTelefunctions.js'
-import { callLocalTelefunction } from './remoteTelefunctionCall/callLocalTelefunction.js'
+import { getLocalTelefunctionInvoker } from '../shared/localTelefunctions.js'
 import { getPendingContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 import { Session, getPageSession, type ClientSessions } from '../wire-protocol/channel/client/Session.js'
@@ -54,21 +53,15 @@ function remoteTelefunctionCall(
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
     if (!page && explicit && !customFetch && url.startsWith('/')) {
-      const local = getLocalTelefunctions(explicit.client)
-      if (local) {
-        const { telefunctions, captureContext } = local
-        assertUsage(
-          !headers || Object.keys(headers).length === 0,
-          'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
-        )
-        const fn = Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
-        assertUsage(
-          typeof fn === 'function',
-          `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
-        )
-        return callLocalTelefunction(fn, telefunctionArgs, abortController, signal, captureContext, {
+      const invoke = getLocalTelefunctionInvoker(explicit.client)
+      if (invoke) {
+        return invoke({
           telefunctionName,
           telefuncFilePath,
+          args: telefunctionArgs,
+          headers,
+          controller: abortController,
+          externalSignal: signal,
         })
       }
     }

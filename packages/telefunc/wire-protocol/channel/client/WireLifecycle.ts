@@ -6,7 +6,6 @@ import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
-import type { Session } from './Session.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
@@ -150,12 +149,10 @@ interface WireLifecycleOwner {
   onDisposed(): void
 }
 
-type SessionConnectionOptions = ClientConnectionOptions & { session: Session }
-
 type WireLifecycleOptions = {
   owner: WireLifecycleOwner
   telefuncUrl: string
-  options: SessionConnectionOptions
+  options: ClientConnectionOptions
 }
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
@@ -163,7 +160,7 @@ type WireLifecycleOptions = {
 class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
   private readonly owner: WireLifecycleOwner
   private readonly telefuncUrl: string
-  private readonly connectionOptions: SessionConnectionOptions
+  private readonly connectionOptions: ClientConnectionOptions
   transport: ClientChannelTransport
 
   private state: ConnectionState = { tag: 'fresh' }
@@ -1016,7 +1013,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = { timer: undefined, confirming: false }
     this.idle = idle
-    if (this.connectionOptions.session.isolated && this.idleTimeoutMs === 0) {
+    if (this.connectionOptions.session.isolated) {
       void this.disposeOnceDrained(idle)
     } else {
       idle.timer = setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs)
@@ -1153,7 +1150,7 @@ function attemptAllowance(answeredMs: number): number {
 
 const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
-  (telefuncUrl: string, options: SessionConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
+  (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
   [CHANNEL_TRANSPORT.WS]: (telefuncUrl, options, owner) =>
     new WsTransport({ telefuncUrl, session: options.session, owner }),
