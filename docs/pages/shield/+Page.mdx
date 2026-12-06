@@ -35,6 +35,8 @@ You pass `shield()` one schema per argument, then the telefunction.
 
 ## Parsed values
 
+With a field map, the telefunction receives only the fields you declare.
+
 The telefunction receives the values your schemas return, so a schema can also clean up an argument:
 
 ```js
@@ -104,6 +106,7 @@ In other words: telefunction argument types are automatically validated at runti
 
 ```ts ts-only
 // hello.telefunc.ts
+// Environment: server
 
 // No need to define a shield() when using TypeScript: Telefunc automatically generates
 // it. For example here, Telefunc automatically aborts the telefunction call if the
@@ -131,6 +134,9 @@ Your frontend and backend share the telefunction's types, and Telefunc checks th
 If you define `shield()` manually (instead of using Telefunc's automatic `shield()` generator as described in <Link href="#typescript-automatic" />), then note that you don't need to define the arguments type twice:
 
 ```ts ts-only
+// CreateTodo.telefunc.ts
+// Environment: server
+
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
@@ -142,6 +148,9 @@ export const onNewTodo = shield(z.string(), async (text) => {
 The same goes for the built-in types:
 
 ```ts ts-only
+// CreateTodo.telefunc.ts
+// Environment: server
+
 import { shield } from 'telefunc'
 
 export const onNewTodo = shield(

@@ -381,7 +381,7 @@ export const onNewTodo = shield([{ text: t.string, isCompleted: t.boolean }], as
 })
 ```
 
-Not only does `shield()` call `throw Abort()` on your behalf, but it also infers the type of the arguments for TypeScript and IntelliSense.
+Invalid arguments raise a `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
 
 > You can also write the schemas of the arguments with a [Standard Schema](https://standardschema.dev) library such as Zod, Valibot or ArkType, see <Link href="/shield" />.
 
