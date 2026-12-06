@@ -26,7 +26,7 @@ const onNewTodo = shield(z.string(), async (text) => {
 })
 ```
 
-You pass `shield()` one schema per argument, then the telefunction.
+You pass `shield()` one schema (or a plain `{ field: schema }` object) per argument, then the telefunction.
 
 > The telefunction that `shield()` returns validates the calls from the client and from your server code, with a Standard Schema or with the built-in types.
 
@@ -34,8 +34,6 @@ You pass `shield()` one schema per argument, then the telefunction.
 
 
 ## Parsed values
-
-With a field map, the telefunction receives only the fields you declare.
 
 The telefunction receives the values your schemas return, so a schema can also clean up an argument:
 
@@ -54,7 +52,7 @@ export const onNewTodo = shield(
 )
 ```
 
-> The same goes for a call from your server code: `await onNewTodo({ text: '  Buy milk ' })` also validates and parses the argument.
+> With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
 
 
 ## Files
