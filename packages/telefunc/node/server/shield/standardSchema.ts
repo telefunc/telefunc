@@ -68,19 +68,7 @@ type Simplify<T> = { [K in keyof T]: T[K] } & {}
 type UndefinedKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T]
 // A field whose type accepts `undefined` may be omitted
 type OptionalUndefined<T, Keys extends keyof T = UndefinedKeys<T>> = Simplify<Omit<T, Keys> & { [K in Keys]?: T[K] }>
-type AllAcceptUndefined<T extends readonly unknown[]> = T extends readonly [infer Head, ...infer Rest]
-  ? undefined extends Head
-    ? AllAcceptUndefined<Rest>
-    : false
-  : T extends readonly [...infer Init, infer Last]
-    ? undefined extends Last
-      ? AllAcceptUndefined<Init>
-      : false
-    : T extends readonly []
-      ? true
-      : undefined extends T[number]
-        ? true
-        : false
+type AllAcceptUndefined<T extends readonly unknown[]> = { [K in keyof T]: undefined } extends T ? true : false
 type TrailingOptional<T extends readonly unknown[], Leading extends unknown[] = []> = T extends readonly [
   infer Head,
   ...infer Rest,
