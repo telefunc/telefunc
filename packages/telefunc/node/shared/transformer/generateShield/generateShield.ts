@@ -322,43 +322,33 @@ function walkSites(
     // non-TS client bypass the type contract for positions TypeScript marks uninhabited.
     for (const entry of shieldsProp.getTypeAtLocation(locationNode).getProperties()) {
       const name = entry.getName()
-      out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, '${name}'>>}]\`` })
+      out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, ${JSON.stringify(name)}>>}]\`` })
     }
     return
   }
   // A recursive type is walked once per path, since its nested occurrences never end
   if (ancestors.has(type.compilerType)) return
   ancestors.add(type.compilerType)
+  function visitChild(childType: Type, segment: string, childRef: string) {
+    walkSites(
+      childType,
+      childRef,
+      locationNode,
+      callableName,
+      callableExpr,
+      out,
+      shieldsEscapedName,
+      [...segments, segment],
+      ancestors,
+    )
+  }
   if (type.isTuple()) {
-    type.getTupleElements().forEach((el, i) => {
-      walkSites(
-        el,
-        `${typeRef}[${i}]`,
-        locationNode,
-        callableName,
-        callableExpr,
-        out,
-        shieldsEscapedName,
-        [...segments, String(i)],
-        ancestors,
-      )
-    })
+    type.getTupleElements().forEach((el, i) => visitChild(el, String(i), `${typeRef}[${i}]`))
   } else if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
     // A mapped type is what a `shield()` field map's argument type resolves to
     for (const prop of type.getProperties()) {
       const name = prop.getName()
-      const propType = prop.getTypeAtLocation(locationNode)
-      walkSites(
-        propType,
-        `${typeRef}['${name}']`,
-        locationNode,
-        callableName,
-        callableExpr,
-        out,
-        shieldsEscapedName,
-        [...segments, name],
-        ancestors,
-      )
+      visitChild(prop.getTypeAtLocation(locationNode), name, `${typeRef}[${JSON.stringify(name)}]`)
     }
   }
   ancestors.delete(type.compilerType)
