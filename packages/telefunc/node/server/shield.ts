@@ -155,53 +155,56 @@ function getShieldMeta(telefunction: Telefunction): ShieldMeta | undefined {
 /** A call made on the server: the handler gets the parsed arguments, as for a call from a client. The result is a
  *  promise that can also be iterated, so it works for a handler that returns a promise or an async generator. */
 function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
-  const call: ShieldedCall = { context: getRawContext() }
-  const result = validateAndCall(call, shieldMeta, thisArg, args)
+  const result = validateAndCall(getRawContext(), shieldMeta, thisArg, args)
   // Whoever awaits or iterates the result gets its error, however late they start
   result.catch(noop)
-  addAsyncGeneratorInterface(result, call)
+  addAsyncGeneratorInterface(result)
   return result
 }
 
-/** The context is cleared once the handler's code can no longer run, so that a result kept in a cache holds no request. */
-type ShieldedCall = { context: Context | null }
-
-async function validateAndCall(call: ShieldedCall, shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
-  try {
-    const validated = await validateArguments(shieldMeta.shieldArgs, args)
-    if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
-    const callHandler = () => shieldMeta.handler.apply(thisArg, validated.value)
-    // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-    const returned = await (call.context ? restoreContext(call.context, callHandler) : callHandler())
-    if (!isAsyncGenerator(returned)) call.context = null
-    return returned
-  } catch (err) {
-    call.context = null
-    throw err
-  }
+async function validateAndCall(context: Context | null, shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
+  const validated = await validateArguments(shieldMeta.shieldArgs, args)
+  if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
+  const callHandler = () => shieldMeta.handler.apply(thisArg, validated.value)
+  // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
+  const returned = await (context ? restoreContext(context, callHandler) : callHandler())
+  return isAsyncGenerator(returned) ? withContext(returned, context) : returned
 }
 
-function addAsyncGeneratorInterface(result: Promise<unknown>, call: ShieldedCall) {
-  let generatorPromise: Promise<AsyncGenerator<unknown>> | undefined
-  async function step(advance: (gen: AsyncGenerator<unknown>) => Promise<IteratorResult<unknown>>) {
-    const gen = await (generatorPromise ??= getGenerator(result))
+/** Runs each step of the generator with the context of its call, and drops the context once the generator ends. */
+function withContext(generator: AsyncGenerator<unknown>, context: Context | null): AsyncGenerator<unknown> {
+  async function step(advance: () => Promise<IteratorResult<unknown>>) {
     try {
       // We restore the caller's context because the generator's body runs in `next()`, like the pumps of a call from a client
-      const stepped = await (call.context ? restoreContext(call.context, () => advance(gen)) : advance(gen))
-      if (stepped.done) call.context = null
+      const stepped = await (context ? restoreContext(context, advance) : advance())
+      if (stepped.done) context = null
       return stepped
     } catch (err) {
-      call.context = null
+      context = null
       throw err
     }
   }
-  const return_ = (value?: unknown) => step((gen) => gen.return(value))
-  objectAssign(result, {
-    next: (...args: [] | [unknown]) => step((gen) => gen.next(...args)),
-    return: return_,
-    throw: (err?: unknown) => step((gen) => gen.throw(err)),
+  const wrapped: AsyncGenerator<unknown> = {
+    next: (...args: [] | [unknown]) => step(() => generator.next(...args)),
+    return: (value?: unknown) => step(() => generator.return(value)),
+    throw: (err?: unknown) => step(() => generator.throw(err)),
     [Symbol.asyncDispose]: async () => {
-      await return_(undefined)
+      await wrapped.return(undefined)
+    },
+    [Symbol.asyncIterator]: () => wrapped,
+  }
+  return wrapped
+}
+
+function addAsyncGeneratorInterface(result: Promise<unknown>) {
+  let generatorPromise: Promise<AsyncGenerator<unknown>> | undefined
+  const generator = () => (generatorPromise ??= getGenerator(result))
+  objectAssign(result, {
+    next: async (...args: [] | [unknown]) => (await generator()).next(...args),
+    return: async (value?: unknown) => (await generator()).return(value),
+    throw: async (err?: unknown) => (await generator()).throw(err),
+    [Symbol.asyncDispose]: async () => {
+      await (await generator()).return(undefined)
     },
     [Symbol.asyncIterator]: () => result,
   })

@@ -205,6 +205,29 @@ describe('shield()', () => {
     expect(users.map((user) => user.deref())).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
 
+  it('runs the async generator that the caller awaited with the context of the call, and keeps no context once it ends', async () => {
+    async function* rows(id: string) {
+      yield `${getContext<{ user: { name: string } }>().user.name} ${id}`
+    }
+    const open = shield(string, async (id) => rows(id))
+    const cache: unknown[] = []
+    const users: WeakRef<object>[] = []
+    async function readAs(name: string) {
+      const user = { name }
+      users.push(new WeakRef(user))
+      const pending = provideTelefuncContext({ user }, () => open('1'))
+      cache.push(pending)
+      const iterator = await pending
+      const read: string[] = []
+      for await (const row of iterator) read.push(row)
+      return read
+    }
+    for (let i = 0; i < 50; i++) expect(await readAs(`user${i}`)).toEqual([`user${i} 1`])
+    await collectGarbage()
+    expect(cache).toHaveLength(50)
+    expect(users.filter((user) => user.deref()).length).toBe(0)
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()
