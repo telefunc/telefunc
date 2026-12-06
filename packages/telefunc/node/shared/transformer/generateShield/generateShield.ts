@@ -224,8 +224,8 @@ function generateShieldCode({
   }
 
   let shieldCode = [
-    'import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";',
-    'const __telefunc_t = __shieldType;',
+    'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
+    'const __telefunc_t = __telefunc_shield.type;',
   ].join('\n')
 
   const processSide = (d: Discovered, sites: Site[], aliasSuffix: string, applyFn: string) => {

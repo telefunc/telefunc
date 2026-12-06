@@ -1,6 +1,6 @@
 export { shield }
 export { getShieldWrapper }
-export { __applyShield, shieldType }
+export { __applyShield }
 export { shieldIsMissing }
 export { shieldApply }
 export { shieldToHumandReadable }
