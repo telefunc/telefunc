@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
+import { config } from './serverConfig.js'
 import { Abort } from './Abort.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
@@ -52,6 +53,50 @@ describe('serve({ telefunctions })', () => {
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ file: '', name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('repeat() (`telefunctions`) has the wrong type'))
+  })
+
+  it('reports a usage error for a thrown symbol', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const res = await call(
+      { file: '', name: 'fail', args: [] },
+      {
+        fail: async () => {
+          throw Symbol('failure')
+        },
+      },
+    )
+    expect(res.statusCode).toBe(500)
+    expect(res.err).toMatchObject({ message: expect.stringMatching(/Wrong Usage.*Symbol\(failure\)/) })
+  })
+
+  it('returns a 500 with the original thrown null-prototype object', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const error = Object.create(null)
+    const res = await call(
+      { file: '', name: 'fail', args: [] },
+      {
+        fail: async () => {
+          throw error
+        },
+      },
+    )
+    expect(res.statusCode).toBe(500)
+    expect(res.err).toBe(error)
+  })
+
+  it('rejects invalid arguments without logging when shieldErrors is false', async () => {
+    const previous = config.log
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => {
+      config.log = previous ?? {}
+      consoleError.mockRestore()
+    })
+    config.log = { shieldErrors: false }
+    const res = await call({ file: '', name: 'repeat', args: [2, 'ab'] }, telefunctions)
+    expect(res.statusCode).toBe(422)
+    expect(consoleError).not.toHaveBeenCalled()
   })
 
   it('validates arguments with shield() given its type arguments, in either order', async () => {
