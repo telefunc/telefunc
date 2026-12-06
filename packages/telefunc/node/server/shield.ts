@@ -256,7 +256,27 @@ function getShieldedHandler(telefunction: Telefunction): Function {
 function toCallResult(result: Promise<unknown>) {
   // Whoever awaits or iterates the result gets its error, however late they start
   result.catch(noop)
-  addAsyncGeneratorInterface(result)
+  let generator: AsyncGenerator<unknown> | undefined
+  function step<T>(advance: (generator: AsyncGenerator<unknown>) => Promise<T>): Promise<T> {
+    return generator ? advance(generator) : stepOnceResolved(getRawContext(), advance)
+  }
+  async function stepOnceResolved<T>(
+    context: Context | null,
+    advance: (generator: AsyncGenerator<unknown>) => Promise<T>,
+  ): Promise<T> {
+    const resolved = (generator = await getGenerator(result))
+    // We restore the caller's context because the step waited for the call, outside of the caller's synchronous call
+    return context ? restoreContext(context, () => advance(resolved)) : advance(resolved)
+  }
+  objectAssign(result, {
+    next: (...args: [] | [unknown]) => step((g) => g.next(...args)),
+    return: (value?: unknown) => step((g) => g.return(value)),
+    throw: (err?: unknown) => step((g) => g.throw(err)),
+    [Symbol.asyncDispose]: async () => {
+      await step((g) => g.return(undefined))
+    },
+    [Symbol.asyncIterator]: () => result,
+  })
   return result
 }
 
@@ -271,65 +291,7 @@ async function validateAndCall(
   if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
   const callHandler = () => handler.apply(thisArg, validated.value)
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-  const returned = await (context ? restoreContext(context, callHandler) : callHandler())
-  return context && isGeneratorOfAsyncFunction(returned) ? withContext(returned, context) : returned
-}
-
-/** The generator of an `async function*`, from any realm or compiled to a plain object for ES2017: an iterable stream
- *  keeps its own methods, so it isn't wrapped. */
-function isGeneratorOfAsyncFunction(value: unknown): value is AsyncGenerator<unknown> {
-  return (
-    Object.prototype.toString.call(value) === '[object AsyncGenerator]' ||
-    (isPlainObject(value) && isAsyncGenerator(value))
-  )
-}
-
-/** Runs each step of the generator with the context of its call, and drops the context once the generator ends. */
-function withContext(generator: AsyncGenerator<unknown>, context: Context | null): AsyncGenerator<unknown> {
-  async function step(advance: () => Promise<IteratorResult<unknown>>) {
-    try {
-      // We restore the caller's context because the generator's body runs in `next()`, like the pumps of a call from a client
-      const stepped = await (context ? restoreContext(context, advance) : advance())
-      if (stepped.done) context = null
-      return stepped
-    } catch (err) {
-      context = null
-      throw err
-    }
-  }
-  const wrapped: AsyncGenerator<unknown> = {
-    next: (...args: [] | [unknown]) => step(() => generator.next(...args)),
-    return: (value?: unknown) => step(() => generator.return(value)),
-    throw: (err?: unknown) => step(() => generator.throw(err)),
-    [Symbol.asyncDispose]: async () => {
-      await wrapped.return(undefined)
-    },
-    [Symbol.asyncIterator]: () => wrapped,
-  }
-  return wrapped
-}
-
-function addAsyncGeneratorInterface(result: Promise<unknown>) {
-  let generator: AsyncGenerator<unknown> | undefined
-  let generatorPromise: Promise<AsyncGenerator<unknown>> | undefined
-  async function resolveGenerator() {
-    generator = await getGenerator(result)
-    return generator
-  }
-  async function stepOnceResolved<T>(advance: (generator: AsyncGenerator<unknown>) => Promise<T>) {
-    return advance(await (generatorPromise ??= resolveGenerator()))
-  }
-  // Once the generator is resolved, each step goes to it directly
-  const return_ = (value?: unknown) => (generator ? generator.return(value) : stepOnceResolved((g) => g.return(value)))
-  objectAssign(result, {
-    next: (...args: [] | [unknown]) => (generator ? generator.next(...args) : stepOnceResolved((g) => g.next(...args))),
-    return: return_,
-    throw: (err?: unknown) => (generator ? generator.throw(err) : stepOnceResolved((g) => g.throw(err))),
-    [Symbol.asyncDispose]: async () => {
-      await return_(undefined)
-    },
-    [Symbol.asyncIterator]: () => result,
-  })
+  return context ? restoreContext(context, callHandler) : callHandler()
 }
 
 function noop() {}

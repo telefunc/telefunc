@@ -146,7 +146,8 @@ describe('shield()', () => {
       })
       const factory = shield(validation, (name) => greet(name))
       const compiled = shield(validation, (name) => compiledForEs2017(greet(name)))
-      for (const greeter of [native, factory, compiled]) {
+      const babel = shield(validation, (name) => compiledByBabel(greet(name)))
+      for (const greeter of [native, factory, compiled, babel]) {
         const first = await provideTelefuncContext({ greeting: 'Hi' }, () => greeter('Ann').next())
         expect(first).toEqual({ value: 'Hi Ann', done: false })
       }
@@ -206,9 +207,10 @@ describe('shield()', () => {
     expect(users.map((user) => user.deref())).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
 
-  it('runs the async generator that the caller awaited with the context of the call, and keeps no context once it ends', async () => {
+  it('returns the async generator that the caller awaited, whose steps run with the context of their caller', async () => {
     async function* rows(id: string) {
       yield `${getContext<{ user: { name: string } }>().user.name} ${id}`
+      yield id
     }
     const open = shield(string, async (id) => rows(id))
     const cache: unknown[] = []
@@ -219,11 +221,12 @@ describe('shield()', () => {
       const pending = provideTelefuncContext({ user }, () => open('1'))
       cache.push(pending)
       const iterator = await pending
-      const read: string[] = []
+      const first = await provideTelefuncContext({ user }, () => iterator.next())
+      const read = [first.value]
       for await (const row of iterator) read.push(row)
       return read
     }
-    for (let i = 0; i < 50; i++) expect(await readAs(`user${i}`)).toEqual([`user${i} 1`])
+    for (let i = 0; i < 50; i++) expect(await readAs(`user${i}`)).toEqual([`user${i} 1`, '1'])
     await collectGarbage()
     expect(cache).toHaveLength(50)
     expect(users.filter((user) => user.deref()).length).toBe(0)
@@ -315,4 +318,27 @@ function compiledForEs2017<T>(generator: AsyncGenerator<T>): AsyncGenerator<T> {
     [Symbol.asyncIterator]: () => compiled,
   }
   return compiled as AsyncGenerator<T>
+}
+
+/** What Babel compiles an `async function*` to: an instance with its own `_invoke`, and the protocol on its prototype */
+function compiledByBabel<T>(generator: AsyncGenerator<T>): AsyncGenerator<T> {
+  return new BabelAsyncGenerator(generator) as unknown as AsyncGenerator<T>
+}
+class BabelAsyncGenerator<T> {
+  _invoke: (method: 'next' | 'return' | 'throw', arg: unknown) => Promise<IteratorResult<T>>
+  constructor(generator: AsyncGenerator<T>) {
+    this._invoke = (method, arg) => generator[method](arg as never)
+  }
+  next(arg?: unknown) {
+    return this._invoke('next', arg)
+  }
+  return(arg?: unknown) {
+    return this._invoke('return', arg)
+  }
+  throw(arg?: unknown) {
+    return this._invoke('throw', arg)
+  }
+  [Symbol.asyncIterator]() {
+    return this
+  }
 }
