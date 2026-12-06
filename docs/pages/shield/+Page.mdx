@@ -23,7 +23,8 @@ import { z } from 'zod'
 const onNewTodo = shield(z.string(), async (text) => {
   // `text` is guaranteed to be a `string`: if `onNewTodo(42)` is called then Telefunc
   // throws a `ShieldValidationError`. Its message says that `text` should be a `string`
-  // when your server code calls it; when the client calls it, the server logs that reason.
+  // when your server code calls it; when the client calls it, the server logs that reason
+  // if shield-error logging is enabled.
 })
 ```
 
@@ -51,7 +52,8 @@ const t = shield.type
 export const onNewTodo = shield([t.string], async (text) => {
   // `text` is guaranteed to be a `string`: if `onNewTodo(42)` is called then Telefunc
   // throws a `ShieldValidationError`. Its message says that `text` should be a `string`
-  // when your server code calls it; when the client calls it, the server logs that reason.
+  // when your server code calls it; when the client calls it, the server logs that reason
+  // if shield-error logging is enabled.
 })
 ```
 

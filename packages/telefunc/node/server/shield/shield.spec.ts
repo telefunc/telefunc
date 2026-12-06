@@ -288,6 +288,36 @@ describe('shield', () => {
     type Args = Parameters<typeof order>
     expectTypeOf(shield<Args, Args, typeof order>([t.string, t.number], order)).toEqualTypeOf<typeof order>()
     expectTypeOf(shield<Args, Args, typeof order>(order, [t.string, t.number])).toEqualTypeOf<typeof order>()
+
+    const settings = { language: 'en', pageSize: 10 }
+    const getSetting = shield(
+      [t.or(t.const('language'), t.const('pageSize'))],
+      async <K extends keyof typeof settings>(key: K) => settings[key],
+    )
+    expectTypeOf(getSetting('pageSize')).toEqualTypeOf<Promise<number>>()
+    function read(key: 'title'): Promise<string>
+    function read(key: 'count'): Promise<number>
+    function read(key: 'title' | 'count'): Promise<string | number>
+    async function read(key: 'title' | 'count'): Promise<string | number> {
+      return key === 'title' ? 'Title' : 1
+    }
+    const readShielded = shield([t.or(t.const('title'), t.const('count'))], read)
+    expectTypeOf(readShielded('title')).toEqualTypeOf<Promise<string>>()
+    expectTypeOf(readShielded('count')).toEqualTypeOf<Promise<number>>()
+    const greet = shield([t.string], async function (this: { prefix: string }, name: string) {
+      return `${this.prefix} ${name}`
+    })
+    expectTypeOf(greet).thisParameter.toEqualTypeOf<{ prefix: string }>()
+    // @ts-expect-error The telefunction needs its `this`
+    greet('Alice')
+    const lookup = Object.assign(async (sku: string) => sku, { cache: new Map<string, string>() })
+    // @ts-expect-error The telefunction that shield() returns has no `cache`
+    shield([t.string], lookup).cache
+    const label = shield([t.string], function (this: { prefix: string }, text: string) {
+      return `${this.prefix} ${text}`
+    })
+    expectTypeOf(label).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(label).thisParameter.toEqualTypeOf<{ prefix: string }>()
     // @ts-expect-error The shield doesn't match the telefunction's arguments
     shield([t.number], async (_text: string) => {})
     // @ts-expect-error There is only one schema

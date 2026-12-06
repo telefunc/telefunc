@@ -169,7 +169,12 @@ function shield<
 >(
   telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
   telefunction: Telefunction,
-): (...args: Parameters<Telefunction>) => ShieldedReturn<ReturnType<Telefunction>>
+): [keyof Telefunction, ReturnType<Telefunction>] extends [never, TelefunctionReturn]
+  ? Telefunction
+  : (
+      this: ThisParameterType<Telefunction>,
+      ...args: Parameters<Telefunction>
+    ) => ShieldedReturn<ReturnType<Telefunction>>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
