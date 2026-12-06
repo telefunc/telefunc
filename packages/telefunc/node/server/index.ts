@@ -13,7 +13,6 @@ export type { FileDownload, BlobDownload, DownloadProgress } from '../../wire-pr
 export { ShieldValidationError, isShieldValidationError } from '../../shared/ShieldValidationError.js'
 export { shield } from './shield.js'
 export type { ShieldValidator, ShieldValidators } from './shield.js'
-export type { StandardSchemaV1 } from './shield/standardSchema.js'
 export { onBug } from './runTelefunc/onBug.js'
 export { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 export { Broadcast, BroadcastChannel } from '../../wire-protocol/channel/server/ServerBroadcast.js'

@@ -10,7 +10,7 @@ import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { validateTelefunctionError } from './validateTelefunctionError.js'
-import { getShieldedHandler } from '../shield.js'
+import { getShieldWrapper } from '../shield.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
 async function executeTelefunction(runContext: {
@@ -49,7 +49,7 @@ async function executeTelefunction(runContext: {
   let resultSync: unknown
   try {
     // A shield() already validated the arguments: its handler runs without validating them again
-    const handler = getShieldedHandler(telefunction)
+    const handler = getShieldWrapper(telefunction)?.handler ?? telefunction
     resultSync = withContext(() => handler.apply(null, telefunctionArgs))
   } catch (err: unknown) {
     onTopLevelError(err)

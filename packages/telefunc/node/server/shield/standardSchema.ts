@@ -1,15 +1,13 @@
 export { validateArguments }
-export { validateArgumentsSyncOrAsync }
 export { assertShieldArg }
 export { isStandardSchema }
 export { formatIssues }
-export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
+export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs }
 
 import { assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
-import { isCallable } from '../../../utils/isCallable.js'
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -105,90 +103,40 @@ function assertShieldArg(shieldArg: unknown, path: string): asserts shieldArg is
     isPlainObject(shieldArg),
     `[shield()] ${path} should be a schema or a plain \`{ field: schema }\` object. See https://telefunc.com/shield`,
   )
-  assertUsage(
-    Object.getOwnPropertySymbols(shieldArg).length === 0,
-    `[shield()] ${path} should have string keys only. See https://telefunc.com/shield`,
-  )
   for (const field of Object.keys(shieldArg)) assertShieldArg(shieldArg[field], `${path}.${field}`)
 }
 
+/** Every validator starts before the first await, so each can read getContext(). */
 async function validateArguments(shieldArgs: readonly ShieldArg[], args: unknown[]): Promise<Validated<unknown[]>> {
-  return validateArgumentsSyncOrAsync(shieldArgs, args)
-}
-
-/** Every validator starts synchronously, so each can read getContext(). */
-function validateArgumentsSyncOrAsync(
-  shieldArgs: readonly ShieldArg[],
-  args: unknown[],
-): Validated<unknown[]> | Promise<Validated<unknown[]>> {
   if (args.length > shieldArgs.length) {
     return { issues: [{ message: `Expected at most ${shieldArgs.length} arguments, got ${args.length}` }] }
   }
-  return validateValues(
-    shieldArgs,
-    (shieldArg, i) => validateValue(shieldArg, args[i], [i]),
-    (results) => results.map((result) => result.value),
-  )
+  const results = await Promise.all(shieldArgs.map((shieldArg, i) => validateValue(shieldArg, args[i], [i])))
+  return combine(results, () => results.map((result) => result.value))
 }
 
-function validateValue(
-  shieldArg: ShieldArg,
-  input: unknown,
-  path: PropertyKey[],
-): Validated<unknown> | Promise<Validated<unknown>> {
-  if (isStandardSchema(shieldArg)) {
-    const result = shieldArg['~standard'].validate(input)
-    return isThenable(result)
-      ? Promise.resolve(result).then((settled) => prefixIssues(settled, path))
-      : prefixIssues(result, path)
-  }
+async function validateValue(shieldArg: ShieldArg, input: unknown, path: PropertyKey[]): Promise<Validated<unknown>> {
+  if (isStandardSchema(shieldArg)) return prefixIssues(await shieldArg['~standard'].validate(input), path)
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   // Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
   const fields = Object.keys(shieldArg)
-  return validateValues(
-    fields,
-    (field) =>
+  const results = await Promise.all(
+    fields.map((field) =>
       validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
-    (results) => {
-      const value = {}
-      results.forEach((result, i) => {
-        const field = fields[i]!
-        if (result.value === undefined && !Object.hasOwn(input, field)) return
-        // Unlike `value[field] = ...`, a field named `__proto__` becomes an own property, not the prototype
-        Object.defineProperty(value, field, {
-          value: result.value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
-      })
-      return value
-    },
+    ),
+  )
+  return combine(results, () =>
+    Object.fromEntries(
+      fields.flatMap((field, i) =>
+        results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
+      ),
+    ),
   )
 }
 
-function validateValues<Item, Value>(
-  items: readonly Item[],
-  validate: (item: Item, index: number) => Validated<unknown> | Promise<Validated<unknown>>,
-  collect: (results: Validated<unknown>[]) => Value,
-): Validated<Value> | Promise<Validated<Value>> {
-  const pending = items.map((item, index) => {
-    try {
-      return validate(item, index)
-    } catch (error) {
-      return Promise.reject(error)
-    }
-  })
-  function combine(results: Validated<unknown>[]): Validated<Value> {
-    const issues = results.flatMap((result) => result.issues ?? [])
-    return issues.length > 0 ? { issues } : { value: collect(results) }
-  }
-  if (pending.every((result): result is Validated<unknown> => !isThenable(result))) return combine(pending)
-  return Promise.all(pending).then(combine)
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return isObjectOrFunction(value) && 'then' in value && isCallable(value.then)
+function combine<Value>(results: Validated<unknown>[], collect: () => Value): Validated<Value> {
+  const issues = results.flatMap((result) => result.issues ?? [])
+  return issues.length > 0 ? { issues } : { value: collect() }
 }
 
 function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKey[]): Validated<unknown> {

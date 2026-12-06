@@ -1,12 +1,11 @@
 export { applyShield }
 
-import { getShieldLayers, shieldApply, shieldIsMissing, logShieldError, verifyOuter } from '../shield.js'
+import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
 import { formatIssues, validateArguments } from '../shield/standardSchema.js'
 import { restoreContext, type Context } from '../context/context.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertWarning } from '../../../utils/assert.js'
 import { isProduction } from '../../../utils/isProduction.js'
-import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
@@ -16,7 +15,6 @@ type RunContext = {
   telefuncFilePath: string
   telefunctionArgs: unknown[]
   context: Context
-  clientGone: AbortSignal
   serverConfig: Pick<ConfigResolved, 'log'>
 }
 
@@ -25,33 +23,17 @@ async function applyShield(
 ): Promise<{ isValidRequest: true; parsedArgs: unknown[] } | { isValidRequest: false }> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
-  const layers = getShieldLayers(telefunction)
-  if (layers) {
-    // Each layer validates what the layer around it passed on, as a call from the server does
-    let currentArgs = telefunctionArgs
-    for (const layer of layers) {
-      if (layer.kind === 'types') {
-        const applyResult = restoreContext(runContext.context, () => verifyOuter(layer.verifier, currentArgs))
-        if (applyResult === true) continue
-        logInvalidArguments(runContext, applyResult)
-        return { isValidRequest: false }
-      }
-      // Validators can read getContext(), as the telefunction can
-      const validating = restoreContext(runContext.context, () => validateArguments(layer.shieldArgs, currentArgs))
-      await settledOrAborted(validating, runContext.clientGone)
-      if (runContext.clientGone.aborted) {
-        // The client left during validation: the call ends without running the telefunction
-        validating.catch(() => {})
-        return { isValidRequest: false }
-      }
-      const validated = await validating
-      if (validated.issues !== undefined) {
-        logInvalidArguments(runContext, formatIssues(validated.issues))
-        return { isValidRequest: false }
-      }
-      currentArgs = validated.value
+  const wrapper = getShieldWrapper(telefunction)
+  if (wrapper?.kind === 'schemas') {
+    // Validators can read getContext(), as the telefunction can
+    const validated = await restoreContext(runContext.context, () =>
+      validateArguments(wrapper.shieldArgs, telefunctionArgs),
+    )
+    if (validated.issues !== undefined) {
+      logInvalidArguments(runContext, formatIssues(validated.issues))
+      return { isValidRequest: false }
     }
-    return { isValidRequest: true, parsedArgs: currentArgs }
+    return { isValidRequest: true, parsedArgs: validated.value }
   }
 
   const hasShield = !shieldIsMissing(telefunction)
@@ -74,7 +56,7 @@ async function applyShield(
     return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }
 
-  const applyResult = restoreContext(runContext.context, () => shieldApply(telefunction, telefunctionArgs))
+  const applyResult = shieldApply(telefunction, telefunctionArgs)
   if (applyResult === true) {
     return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }

@@ -9,9 +9,6 @@ import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { Hono } from 'hono'
 import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { shield } from './shield.js'
-import { createDeferred } from '../../utils/createDeferred.js'
-import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
-import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
@@ -142,79 +139,6 @@ describe('serve({ telefunctions })', () => {
     expect([refused.statusCode, await refused.getBody()]).toEqual([422, 'Shield Validation Error'])
   })
 
-  it('parses the arguments once when shield() wraps a telefunction that shield() already wraps', async () => {
-    // Like `z.string().transform((s) => 'SKU:' + s)`
-    const sku = schema<string>((value) => (typeof value === 'string' ? { value: 'SKU:' + value } : { issues: [] }))
-    const catalogId = shield(
-      [shield.type.string],
-      shield(sku, async (id) => id),
-    )
-    expect(await catalogId('123')).toBe('SKU:123')
-    const res = await call({ file: '', name: 'catalogId', args: ['123'] }, { catalogId })
-    expect(await res.getBody()).toContain('"SKU:123"')
-  })
-
-  it('runs a decorator that carries over the properties of a shielded telefunction, for a call from a client too', async () => {
-    const title = shield([shield.type.string], async (season: string) => season)
-    // Like a decorator that copies the callable's properties with `Object.assign()`
-    const shout = Object.assign(async (season: string) => (await title(season)).toUpperCase(), title)
-    expect(await shout('spring')).toBe('SPRING')
-    const res = await call({ file: '', name: 'shout', args: ['spring'] }, { shout })
-    expect([res.statusCode, await res.getBody()]).toEqual([200, expect.stringContaining('"SPRING"')])
-  })
-
-  it('keeps what a shielded telefunction accepts when shield() narrows it into another telefunction', async () => {
-    const title = shield([shield.type.string], async (season: string) => season.toUpperCase())
-    const summer = shield([shield.type.const('summer')], title)
-    const decoratedTitle = Object.assign(async (season: string) => title(season), title)
-    const answer = async (name: string, season: string) => {
-      const res = await call({ file: '', name, args: [season] }, { title, summer, decoratedTitle })
-      return [res.statusCode, await res.getBody()]
-    }
-    expect(await answer('title', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
-    expect(await answer('decoratedTitle', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
-    expect(await answer('summer', 'spring')).toEqual([422, 'Shield Validation Error'])
-    expect(await answer('summer', 'summer')).toEqual([200, expect.stringContaining('"SUMMER"')])
-  })
-
-  it('lets a raw telefunction declare its own shield after creating a narrower alias', async () => {
-    const rawTitle = async (season: string) => season.toUpperCase()
-    const winter = shield([shield.type.const('winter')], rawTitle)
-    shield([shield.type.string], rawTitle)
-    const answer = async (name: string, season: string) => {
-      const res = await call({ file: '', name, args: [season] }, { rawTitle, winter })
-      return [res.statusCode, await res.getBody()]
-    }
-    expect(await answer('winter', 'winter')).toEqual([200, expect.stringContaining('"WINTER"')])
-    expect(await answer('winter', 'spring')).toEqual([422, 'Shield Validation Error'])
-    expect(await answer('rawTitle', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
-  })
-
-  it('honors a function-first shield declaration on a wrapper and preserves its aliases', async () => {
-    const t = shield.type
-    const currency = shield([t.const('EUR')], async (code: string) => code)
-    const eurOnly = shield([t.const('EUR')], currency)
-    const raw = async (code: string) => code
-    const validate = vi.spyOn(trimmed['~standard'], 'validate')
-    onTestFinished(() => validate.mockRestore())
-    const normalize = shield(trimmed, async (text) => text)
-    shield(currency, [t.string])
-    shield(raw, [t.string])
-    shield(normalize, [t.string])
-    const answer = async (name: string, input: string) => {
-      const res = await call({ file: '', name, args: [input] }, { currency, eurOnly, raw, normalize })
-      return [res.statusCode, await res.getBody()]
-    }
-
-    expect(await answer('currency', 'USD')).toEqual([422, 'Shield Validation Error'])
-    expect(await answer('currency', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])
-    expect(await answer('raw', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
-    expect(await answer('eurOnly', 'USD')).toEqual([422, 'Shield Validation Error'])
-    expect(await answer('eurOnly', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])
-    expect(await answer('normalize', '  tea  ')).toEqual([200, '{"ret":"tea"}'])
-    expect(validate).toHaveBeenCalledTimes(1)
-  })
-
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwing = shield(
@@ -240,76 +164,6 @@ describe('serve({ telefunctions })', () => {
     })
     expect(await res.getBody()).toContain('Alice, welcome')
   })
-
-  it('lets built-in extension shields read the request context', async () => {
-    const extension = {
-      name: 'test-request-currency',
-      shieldTypes: {
-        requestCurrency: (value: unknown) => value === getContext<{ currency: string }>().currency,
-      },
-    }
-    config.extensions.push(extension)
-    onTestFinished(() => {
-      config.extensions.splice(config.extensions.indexOf(extension), 1)
-      Reflect.deleteProperty(shield.type, 'requestCurrency')
-    })
-    const { requestCurrency } = shield.type as typeof shield.type & { requestCurrency: string }
-    const quote = async (currency: string) => `priced in ${currency}`
-    const price = shield(trimmed, shield([requestCurrency], quote))
-    for (const [name, input] of [
-      ['price', ' EUR '],
-      ['quote', 'EUR'],
-    ] as const) {
-      const res = await serve({
-        url: '/_telefunc',
-        method: 'POST',
-        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-        body: stringify({ file: '', name, args: [input] }),
-        telefunctions: { price, quote },
-        context: { currency: 'EUR' },
-      })
-      expect([res.statusCode, await res.getBody()], name).toEqual([200, expect.stringContaining('priced in EUR')])
-    }
-  })
-
-  it.each([
-    { outer: 'no shield', wrap: (inner: (text: string) => Promise<string>) => inner },
-    { outer: 'shield.type', wrap: (inner: (text: string) => Promise<string>) => shield([shield.type.string], inner) },
-  ])(
-    'ends the call of a client that leaves during validation, without running the telefunction, under $outer',
-    async ({ wrap }) => {
-      const validating = createDeferred<void>()
-      const validated = createDeferred<void>()
-      const closed = vi.fn()
-      const handler = vi.fn(async () => 'ran')
-      const slow = wrap(
-        shield(
-          schema<string>(async (value) => {
-            getContext().onClose(closed)
-            validating.resolve()
-            await validated.promise
-            return { value: String(value) }
-          }),
-          handler,
-        ),
-      )
-      const leave = new AbortController()
-      const request = new Request('http://localhost/_telefunc', {
-        method: 'POST',
-        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-        body: stringify({ file: '', name: 'slow', args: ['a'] }),
-        signal: leave.signal,
-      })
-      const answered = serve({ request, telefunctions: { slow } })
-      await validating.promise
-      leave.abort()
-      expect((await answered).statusCode).toBe(422)
-      expect(closed).toHaveBeenCalledTimes(1)
-      validated.resolve()
-      await new Promise((resolve) => setTimeout(resolve, 10))
-      expect(handler).not.toHaveBeenCalled()
-    },
-  )
 
   it('answers 400 to what it was not passed', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -474,59 +328,6 @@ describe('createClient()', () => {
     const awaitCounted: number[] = []
     for await (const n of await client.count()) awaitCounted.push(n)
     expect(awaitCounted).toEqual([1, 2])
-  })
-
-  it('streams a promise from a shielded call in a response', async () => {
-    const fetchSummary = shield(trimmed, async (id) => ({ id, title: 'Summary ' + id }))
-    const fetchSummaryTypes = shield([shield.type.string], async (id) => ({ id }))
-    const fetchFromCache = shield(trimmed, (id) => Promise.resolve({ id }))
-    const api = {
-      dashboard: async () => ({ immediate: 'ok', summary: fetchSummary(' 42 ') }),
-    }
-    stubPage(api)
-    const result = await createClient<typeof api>().dashboard()
-    expect(result.immediate).toBe('ok')
-    expect(await result.summary).toEqual({ id: '42', title: 'Summary 42' })
-
-    expect(isAsyncGenerator(fetchSummary(' 42 '))).toBe(false)
-    const invalid = fetchSummaryTypes(123 as never)
-    await expect(invalid).rejects.toBeInstanceOf(ShieldValidationError)
-    expect(isAsyncGenerator(invalid)).toBe(false)
-    const fromCache = fetchFromCache(' 42 ')
-    expect(isAsyncGenerator(fromCache)).toBe(false)
-    expect(await fromCache).toEqual({ id: '42' })
-  })
-
-  it('streams a promise from a layered shield around an async handler', async () => {
-    const orderSummary = shield([shield.type.string], async (id) => 'Order ' + id)
-    const fetchSummary = shield(delayedString, orderSummary)
-    const api = { dashboard: async () => ({ summary: fetchSummary('42') }) }
-    stubPage(api)
-    const result = await createClient<typeof api>().dashboard()
-    expect(await result.summary).toBe('Order 42')
-    expect(isAsyncGenerator(fetchSummary('42'))).toBe(false)
-  })
-
-  it('streams a promise from a promise factory with an async schema', async () => {
-    const fetchSummary = shield(delayedString, (id) => Promise.resolve({ id }))
-    const api = { dashboard: async () => ({ summary: fetchSummary('42') }) }
-    stubPage(api)
-    const result = await createClient<typeof api>().dashboard()
-    expect(await result.summary).toEqual({ id: '42' })
-  })
-
-  it('streams an async generator with an async schema', async () => {
-    const countOrder = shield([shield.type.string], async function* (id) {
-      yield id
-      yield 'done'
-    })
-    const count = shield(delayedString, countOrder)
-    const api = { dashboard: async () => ({ stream: count('42') }) }
-    stubPage(api)
-    const { stream } = await createClient<typeof api>().dashboard()
-    const values: string[] = []
-    for await (const value of stream) values.push(value)
-    expect(values).toEqual(['42', 'done'])
   })
 
   it('calls each bound API directly with the supplied context and original results', async () => {
@@ -877,30 +678,8 @@ describe('createClient()', () => {
     const client = createClient<typeof api>()
     expectTypeOf(client.addTodo).parameters.toEqualTypeOf<[{ title: string; priority?: 'low' | 'high' | undefined }]>()
     expectTypeOf(client.addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
-    type Unshielded = { search: (query: string) => AsyncGenerator<number, void, any> }
+    type Unshielded = { search: (query: string) => AsyncGenerator<number, void, unknown> }
     expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
-  })
-
-  it('requires binding shielded methods that need a receiver', () => {
-    const service = {
-      prefix: 'Dr. ',
-      async greetWithPrefix(this: { prefix: string }, name: string) {
-        return this.prefix + name
-      },
-    }
-    const api = {
-      greetUndefined: shield(string, async function (this: { prefix: string } | undefined, name) {
-        return (this === undefined ? 'Hello ' : this.prefix) + name
-      }),
-      greetWithPrefix: shield(string, service.greetWithPrefix),
-      boundGreet: shield(string, service.greetWithPrefix.bind(service)),
-    }
-    const client = createClient<typeof api>()
-    expectTypeOf(() => client.boundGreet('Ada')).returns.toEqualTypeOf<Promise<string>>()
-    // @ts-expect-error An unbound method requires a receiver
-    expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
-    // @ts-expect-error RPC passes null as the receiver
-    expectTypeOf(() => client.greetUndefined('Ada')).returns.toEqualTypeOf<Promise<string>>()
   })
 
   it("types a promise's own properties out of the call's result", () => {
