@@ -11,7 +11,7 @@ export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigUser, ConfigResolved }
 
-import { assert, assertUsage } from '../../utils/assert.js'
+import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -139,7 +139,7 @@ type ChannelConfigResolved = {
 type ConfigUser = {
   /** See https://telefunc.com/event-based#naming-convention */
   disableNamingConvention?: boolean
-  /** Your `.telefunc.js` files */
+  /** @deprecated `config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
   telefuncFiles?: string[]
   /** Your project root directory, e.g. `/home/alice/code/my-app/` */
   root?: string
@@ -458,6 +458,12 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(pathIsAbsolute(val), 'config.root should be an absolute path')
     configState.root = val
   } else if (prop === 'telefuncFiles') {
+    // TO-DO/next-major-release: remove
+    assertWarning(
+      false,
+      '`config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer',
+      { onlyOnce: true },
+    )
     const wrongType = 'config.telefuncFiles should be a list of paths'
     assertUsage(Array.isArray(val), wrongType)
     val.forEach((item: unknown) => {
