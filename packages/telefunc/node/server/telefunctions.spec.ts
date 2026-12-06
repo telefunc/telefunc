@@ -9,7 +9,6 @@ import { config } from './serverConfig.js'
 import { createDeferred } from '../../utils/createDeferred.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
-import { isBlob, isFile } from '../../wire-protocol/values/LazyFile.js'
 import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
@@ -545,8 +544,12 @@ describe('createClient()', () => {
   })
 
   it('sends a File and a Blob to a telefunction that validates them', async () => {
-    const file = schema<File>((value) => (isFile(value) ? { value } : { issues: [{ message: 'Expected a file' }] }))
-    const blob = schema<Blob>((value) => (isBlob(value) ? { value } : { issues: [{ message: 'Expected a blob' }] }))
+    const file = schema<File>((value) =>
+      value instanceof File ? { value } : { issues: [{ message: 'Expected a file' }] },
+    )
+    const blob = schema<Blob>((value) =>
+      value instanceof Blob ? { value } : { issues: [{ message: 'Expected a blob' }] },
+    )
     const api = {
       upload: shield(
         file,

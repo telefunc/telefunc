@@ -57,16 +57,16 @@ export const onNewTodo = shield(
 
 ## Files
 
-Use `isFile()` and `isBlob()` to check a file or a blob that the client sends:
+Use `z.instanceof(File)` to check a file that the client sends.
 
 ```ts
 // Upload.telefunc.ts
 // Environment: server
 
-import { shield, isFile } from 'telefunc'
+import { shield } from 'telefunc'
 import { z } from 'zod'
 
-export const onUpload = shield(z.custom<File>(isFile), async (file) => {
+export const onUpload = shield(z.instanceof(File), async (file) => {
   // file.name, file.size, await file.text(), ...
 })
 ```
@@ -213,8 +213,8 @@ List of the built-in types:
 `t.number` | `number` | `typeof value === 'number'`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
 `t.date` | `Date` | `value.constructor === Date`
-`t.file` | `File` | `isFile(value)`
-`t.blob` | `Blob` | `isBlob(value)`
+`t.file` | `File` | `value instanceof File`
+`t.blob` | `Blob` | `value instanceof Blob`
 `t.readableStream` | `ReadableStream` | `value instanceof ReadableStream`
 `t.function` | `Function` | `typeof value === 'function'`
 `t.array(T)` | `T[]` | `value.every(element => isT(element))`

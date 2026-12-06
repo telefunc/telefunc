@@ -1,10 +1,12 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
+import { z } from 'zod/v4'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
+import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
 import type { Telefunctions } from '../runTelefunc/valueCatalog.js'
 import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
 
@@ -15,6 +17,23 @@ describe('shield()', () => {
     expect(await addTodo({ title: '  hi  ' })).toEqual({ title: 'hi', priority: 'low' })
     const repeat = shield(delayedString, number, async (text, times) => text.repeat(times))
     expect(await repeat('ab', 2)).toBe('abab')
+  })
+
+  it('validates streamed files and blobs with Zod instanceof schemas', async () => {
+    const upload = shield(z.instanceof(File), z.instanceof(Blob), async (file, blob) => ({
+      file: { name: file.name, size: file.size, type: file.type, text: await file.text() },
+      blob: { size: blob.size, type: blob.type, text: await blob.text() },
+    }))
+    const file = new LazyFile(5, 'text/plain', 'note.txt', 0, () => new Blob(['alpha']).stream())
+    const blob = new LazyBlob(4, 'text/plain', () => new Blob(['beta']).stream())
+
+    await expect(upload(file, {} as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(upload(blob as never, blob)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(upload('note.txt' as never, blob)).rejects.toBeInstanceOf(ShieldValidationError)
+    expect(await upload(file, blob)).toEqual({
+      file: { name: 'note.txt', size: 5, type: 'text/plain', text: 'alpha' },
+      blob: { size: 4, type: 'text/plain', text: 'beta' },
+    })
   })
 
   it('rejects invalid arguments with a ShieldValidationError that says where', async () => {
