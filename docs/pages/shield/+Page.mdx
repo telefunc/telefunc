@@ -93,6 +93,8 @@ export const onNewTodo = shield([t.string], async (text) => {
 
 > The built-in types pass the arguments unchanged.
 
+Use `shield.infer<typeof Schema>` to get the validated type of a schema, a built-in type, or a field map.
+
 See <Link href="#common-types" /> and <Link href="#all-types" />.
 
 

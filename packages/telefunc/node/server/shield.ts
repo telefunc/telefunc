@@ -33,6 +33,7 @@ import {
   isStandardSchema,
   validateArgumentsSyncOrAsync,
   type InferInputs,
+  type InferOutput,
   type InferOutputs,
   type OptionalUndefined,
   type ShieldArg,
@@ -232,6 +233,11 @@ function shield(...args: unknown[]): Function {
     return shieldWithTypes(arg2, arg1)
   }
   return shieldWithSchemas(args)
+}
+
+namespace shield {
+  /** The validated TypeScript type of a schema, a `shield.type.*` validator, or a `{ field: schema }` map. */
+  export type infer<T extends ShieldArg> = InferOutput<T>
 }
 
 function assertShield(

@@ -1,13 +1,11 @@
 import { inspect } from 'node:util'
-import { checkType } from '../../../utils/checkType.js'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
-import { string } from './schemas.fixture.js'
+import { priority, string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { createClient } from '../../../client/createClient.js'
 import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
-import type { StandardSchemaV1 } from './standardSchema.js'
 import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
 
 describe('shield', () => {
@@ -467,13 +465,24 @@ describe('shield', () => {
     ) {}
 
     shield(myTelefunctionInferred, myTelefunctionShield)
-    function myTelefunctionInferred(...[..._args]: StandardSchemaV1.InferInput<typeof myTelefunctionShield>) {
-      checkType<Parameters<typeof myTelefunction>>(_args)
+    function myTelefunctionInferred(...args: shield.infer<typeof myTelefunctionShield>) {
+      expectTypeOf(args).toEqualTypeOf<Parameters<typeof myTelefunction>>()
     }
   }
 
   function testTypescriptInferred() {
     const t = shield.type
+    const uploadShield = { title: string, file: t.file, count: t.optional(t.number) }
+    expectTypeOf<shield.infer<typeof uploadShield>>().toEqualTypeOf<{
+      title: string
+      file: File
+      count?: number | undefined
+    }>()
+    expectTypeOf<shield.infer<{ text: typeof t.string }>>().toEqualTypeOf<{ text: string }>()
+    expectTypeOf<shield.infer<typeof t.file>>().toEqualTypeOf<File>()
+    expectTypeOf<shield.infer<typeof t.blob>>().toEqualTypeOf<Blob>()
+    expectTypeOf<shield.infer<typeof priority>>().toEqualTypeOf<'low' | 'high'>()
+
     type Order = { sku: string; note: string | undefined }
     const save = shield([t.any], async (order: Order) => order.sku)
     expectTypeOf(save).parameters.toEqualTypeOf<[order: Order]>()
