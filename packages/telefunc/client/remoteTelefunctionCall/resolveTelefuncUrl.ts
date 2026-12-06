@@ -11,12 +11,11 @@ function assertTelefuncUrl(url: string): void {
   )
 }
 
-function resolveTelefuncUrl(url: string): string {
-  if (ABSOLUTE_HTTP_URL_RE.test(url)) return url
+function resolveTelefuncUrl(url: string, customFetch: boolean): string {
   assertTelefuncUrl(url)
   assertUsage(
-    getHttpBaseUrl(),
-    'There is no HTTP origin for this relative Telefunc URL. Pass a full URL to createClient({ url: "https://api.example.com/_telefunc" }) or set config.telefuncUrl.',
+    !url.startsWith('/') || customFetch || getHttpBaseUrl(),
+    'There is no HTTP origin for this relative Telefunc URL. Pass a full URL or a custom `fetch`, or bind the client with `new Telefunc({ telefunctions, client })`.',
   )
   return url
 }

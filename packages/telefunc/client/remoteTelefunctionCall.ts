@@ -9,6 +9,8 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
+import { getLocalTelefunctions } from '../shared/localTelefunctions.js'
+import { callLocalTelefunction } from './remoteTelefunctionCall/callLocalTelefunction.js'
 import { getPendingContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 import { Session, getPageSession, type ClientSessions } from '../wire-protocol/channel/client/Session.js'
@@ -18,7 +20,7 @@ function remoteTelefunctionCall(
   telefuncFilePath: string,
   telefunctionName: string,
   telefunctionArgs: unknown[],
-  explicit?: { options: ClientOptions; sessions: ClientSessions },
+  explicit?: { options: ClientOptions; sessions: ClientSessions; client: object },
 ): Promise<unknown> {
   const native = isReactNative()
   const page = isBrowser() && !native
@@ -44,13 +46,33 @@ function remoteTelefunctionCall(
     result = rejectAborted(telefunctionName, telefuncFilePath)
   } else {
     const config = resolveClientConfig()
-    const telefuncUrl = resolveTelefuncUrl(pending?.telefuncUrl ?? explicit?.options.url ?? config.telefuncUrl)
+    const url = pending?.telefuncUrl ?? explicit?.options.url ?? config.telefuncUrl
     const nativeFetch = globalThis.fetch
     const rawFetch = explicit?.options.fetch ?? config.fetch ?? nativeFetch
-    const fetch = rawFetch === nativeFetch ? rawFetch.bind(globalThis) : rawFetch
+    const customFetch = rawFetch !== nativeFetch
     const overrides = mergeHeaders(explicit?.options.headers, pending?.headers)
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
+    if (!page && explicit && !customFetch && url.startsWith('/')) {
+      const telefunctions = getLocalTelefunctions(explicit.client)
+      if (telefunctions) {
+        assertUsage(
+          !headers || Object.keys(headers).length === 0,
+          'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
+        )
+        const fn = Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
+        assertUsage(
+          typeof fn === 'function',
+          `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
+        )
+        return callLocalTelefunction(fn, telefunctionArgs, abortController, signal, {
+          telefunctionName,
+          telefuncFilePath,
+        })
+      }
+    }
+    const telefuncUrl = resolveTelefuncUrl(url, customFetch)
+    const fetch = customFetch ? rawFetch : rawFetch.bind(globalThis)
     const connectionKey = pending?.channel?.connectionKey
     const session = !page
       ? new Session(true)

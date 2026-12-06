@@ -5,7 +5,9 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { config } from './serverConfig.js'
 import { Abort } from './Abort.js'
-import { getContext } from './context/getContext.js'
+import { getContext, provideTelefuncContext } from './context/getContext.js'
+import { Hono } from 'hono'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
@@ -302,6 +304,77 @@ describe('createClient()', () => {
     expect(awaitCounted).toEqual([1, 2])
   })
 
+  it('calls each bound API directly with the supplied context and original results', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetch.mockRestore())
+    const denied = Abort('denied')
+    const telefunctions = {
+      sync: () => getContext<{ greeting: string }>().greeting,
+      async ping() {
+        return 'first'
+      },
+      async *numbers() {
+        yield 1
+        yield 2
+      },
+      denied() {
+        throw denied
+      },
+    }
+    const first = createClient<typeof telefunctions>()
+    const other = { ping: async () => 'second' }
+    const second = createClient<typeof other>()
+    new Telefunc({ telefunctions, client: first })
+    new Telefunc({ telefunctions: other, client: second })
+
+    expect(await provideTelefuncContext({ greeting: 'hello' }, () => first.sync())).toBe('hello')
+    expect(await Promise.all([first.ping(), second.ping()])).toEqual(['first', 'second'])
+    for (const iterable of [first.numbers(), await first.numbers()]) {
+      const values = []
+      for await (const number of iterable) values.push(number)
+      expect(values).toEqual([1, 2])
+    }
+    await expect(first.denied()).rejects.toBe(denied)
+    await expect(withContext(first.ping, { signal: AbortSignal.abort() })()).rejects.toMatchObject({ name: 'Abort' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects headers and inherited methods on a bound direct call', async () => {
+    const telefunctions = { ping: async () => 'pong' }
+    const client = createClient<typeof telefunctions>({ headers: { authorization: 'secret' } })
+    new Telefunc({ telefunctions, client })
+    expect(() => client.ping()).toThrow('Cannot send HTTP `headers`')
+
+    const plain = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client: plain })
+    expect(() => withContext(plain.ping, { headers: { authorization: 'secret' } })()).toThrow(
+      'Cannot send HTTP `headers`',
+    )
+    expect(() => (plain as unknown as { toString: () => unknown }).toString()).toThrow('No in-process telefunction')
+  })
+
+  it('sends bound calls through the HTTP handler when a URL or custom fetch is given', async () => {
+    const telefunctions = { ping: async () => 'local' }
+    const server = new Telefunc({ telefunctions: { ping: async () => 'wire' } })
+    const requests: string[] = []
+    const handler = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      requests.push(String(input))
+      const request = new Request(new URL(String(input), 'http://fixture.invalid'), init)
+      return (await server.serve({ request }))!
+    }
+    const absolute = createClient<typeof telefunctions>({ url: 'http://fixture.invalid/rpc' })
+    const custom = createClient<typeof telefunctions>({ fetch: handler })
+    new Telefunc({ telefunctions, client: absolute })
+    new Telefunc({ telefunctions, client: custom })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(handler)
+    onTestFinished(() => fetch.mockRestore())
+
+    expect(await absolute.ping()).toBe('wire')
+    expect(await custom.ping()).toBe('wire')
+    expect(requests[0]).toMatch(/^http:\/\/fixture\.invalid\/rpc\?/)
+    expect(requests[1]).toMatch(/^\/_telefunc\?/)
+  })
+
   it('caches a typed client method by name outside a browser', () => {
     interface InterfaceApi {
       identify(): Promise<string>
@@ -417,6 +490,41 @@ describe('createClient()', () => {
     type Query = PromiseLike<string[]> & AsyncIterable<string> & { exec: () => Promise<string[]> }
     type Api = { orders: () => Query }
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
+  })
+  it('passes relative RPC and event-stream requests to config.fetch outside the browser', async () => {
+    const telefunctions = {
+      ping: async () => 'pong',
+      open: async () => {
+        const channel = new Channel<string, string>()
+        channel.listen((message) => channel.send(message))
+        return channel
+      },
+    }
+    const server = new Telefunc({ telefunctions })
+    const app = new Hono()
+    app.all('*', async (context) => (await server.serve({ request: context.req.raw })) ?? context.notFound())
+    const previousFetch = clientConfig.fetch
+    onTestFinished(() => {
+      clientConfig.fetch = previousFetch ?? globalThis.fetch
+    })
+    const requests: { input: string; kind: string | null }[] = []
+    clientConfig.fetch = (input, init) => {
+      requests.push({ input: String(input), kind: new Headers(init?.headers).get('x-telefunc-request') })
+      return Promise.resolve(app.request(input, init))
+    }
+    const client = createClient<typeof telefunctions>()
+    expect(await client.ping()).toBe('pong')
+    const channel = await client.open()
+    try {
+      await channel.opened
+      const echoed = new Promise((resolve) => channel.listen(resolve))
+      await channel.send('echo')
+      expect(await echoed).toBe('echo')
+    } finally {
+      await channel.close()
+    }
+    expect(requests.some(({ kind }) => kind === 'sse')).toBe(true)
+    expect(requests.every(({ input }) => input.startsWith('/_telefunc?'))).toBe(true)
   })
 })
 

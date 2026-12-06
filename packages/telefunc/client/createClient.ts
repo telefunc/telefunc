@@ -4,7 +4,7 @@ export type { Client, ClientOptions, ClientRenderConfig }
 import { remoteTelefunctionCall, mergeHeaders, canonicalHeaders } from './remoteTelefunctionCall.js'
 import { config } from './clientConfig.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { resolveTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
 import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
@@ -36,12 +36,16 @@ type ClientOptions = {
 function createClient<Api extends object = Record<string, any>>(options: ClientOptions = {}): Client<Api> {
   const sessions: ClientSessions = new WeakMap()
   const callers = new Map<string, Function>()
-  const readConfig = (): ClientRenderConfig => ({
-    url: resolveTelefuncUrl(options.url ?? config.telefuncUrl ?? '/_telefunc'),
-    canonicalHeaders: canonicalHeaders(mergeHeaders(config.headers ?? config.httpHeaders, options.headers)),
-  })
+  const readConfig = (): ClientRenderConfig => {
+    const url = options.url ?? config.telefuncUrl ?? '/_telefunc'
+    assertTelefuncUrl(url)
+    return {
+      url,
+      canonicalHeaders: canonicalHeaders(mergeHeaders(config.headers ?? config.httpHeaders, options.headers)),
+    }
+  }
 
-  return new Proxy({} as Client<Api>, {
+  const client = new Proxy({} as Client<Api>, {
     get(_target, prop) {
       if (prop === 'then') {
         return undefined
@@ -52,7 +56,7 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
 
       let caller = callers.get(prop)
       if (!caller) {
-        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, { options, sessions })
+        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, { options, sessions, client })
         Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
         Object.defineProperty(caller, 'name', { value: prop })
         clientCallers.set(caller, { prop, readConfig })
@@ -62,6 +66,7 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
       return caller
     },
   })
+  return client
 }
 
 type ClientRenderConfig = { url: string; canonicalHeaders: string }

@@ -1,6 +1,6 @@
 export { WsTransport }
 
-import { assert } from '../../../utils/assert.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
 import { getHttpBaseUrl } from '../../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
@@ -177,7 +177,11 @@ class WsTransport implements UpgradeTarget {
   /** Read at each connect: the session's URL names its home once the server named it. */
   private wsUrl(): string {
     let url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
-    if (url.startsWith('/')) url = new URL(url, getHttpBaseUrl()).href
+    if (url.startsWith('/')) {
+      const base = getHttpBaseUrl()
+      assertUsage(base, 'A relative Telefunc WebSocket URL requires an HTTP origin. Pass a full URL to use WebSocket.')
+      url = new URL(url, base).href
+    }
     return url.split('#', 1)[0]!.replace(HTTP_SCHEME_RE, 'ws')
   }
 

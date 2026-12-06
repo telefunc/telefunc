@@ -2,7 +2,11 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
 import { serve } from '../node/server/telefunc.js'
-import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
+import {
+  configureTelefunctions,
+  type Telefunctions,
+  type TelefunctionsOption,
+} from '../node/server/runTelefunc/valueCatalog.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
@@ -25,15 +29,16 @@ interface TelefuncServe {
   serve(input: ServeInput): Promise<Response | undefined>
 }
 
-interface Telefunc extends TelefuncServe {}
-class Telefunc {
-  constructor(options?: TelefunctionsOption) {
+interface Telefunc<T extends Telefunctions = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions = Telefunctions> {
+  constructor(options?: TelefunctionsOption<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+function telefunc<T extends Telefunctions>(options: TelefunctionsOption<T> = {}): TelefuncServe {
+  configureTelefunctions(options)
+  const { telefunctions } = options
   const ws = crossws(getTelefuncChannelOptions({ copiesOnSend: true }))
 
   return {
