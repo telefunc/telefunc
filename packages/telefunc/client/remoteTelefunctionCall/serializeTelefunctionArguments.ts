@@ -1,5 +1,6 @@
 export { serializeTelefunctionArguments }
 
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -114,7 +115,7 @@ function serialize(dataMain: Record<string, unknown>, callContext: CallContext, 
     assertUsage(
       false,
       [
-        `Cannot serialize arguments for telefunction ${callContext.telefunctionName}() (${callContext.telefuncFilePath}).`,
+        `Cannot serialize arguments for telefunction ${formatTelefuncId(callContext)}.`,
         'Make sure that the arguments passed to telefunction calls are always serializable.',
         `Serialization error: ${lowercaseFirstLetter(err.message)}`,
       ].join(' '),

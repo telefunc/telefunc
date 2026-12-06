@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
+import { Abort } from './Abort.js'
 import { shield } from './shield.js'
 import { getContext } from './context/getContext.js'
 import { config } from './serverConfig.js'
@@ -19,6 +20,7 @@ import { withContext } from '../../client/withContext.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
+import { getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
@@ -52,7 +54,10 @@ describe('serve({ telefunctions })', () => {
     const res = await call({ file: '', name: 'repeat', args: ['ab', 2] }, telefunctions)
     expect(res.statusCode).toBe(200)
     expect(await res.getBody()).toContain('abab')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
     expect((await call({ file: '', name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('repeat() (`telefunctions`) has the wrong type'))
   })
 
   it('validates arguments with shield() given its type arguments', async () => {
@@ -464,6 +469,44 @@ describe('createClient()', () => {
     expect(values).toEqual(['42', 'done'])
   })
 
+  it('uses the same typed callers and keys on the server and in the browser', () => {
+    interface InterfaceApi {
+      identify(): Promise<string>
+    }
+    const options: serverClient.ClientOptions = { url: '/api', headers: { 'X-Units': 'metric' } }
+    const client = createClient<InterfaceApi>(options)
+    const server = serverClient.createClient<InterfaceApi>(options)
+    expectTypeOf(client.identify).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(server.identify).toEqualTypeOf<typeof client.identify>()
+    expect(server.identify).toBe(server.identify)
+    expect(server.identify.name).toBe('identify')
+    expect(server.identify).toHaveProperty('_key', (client.identify as { _key?: string })._key)
+  })
+
+  it('identifies an aborted call to an explicitly registered telefunction', async () => {
+    const api = {
+      deny: async () => {
+        throw Abort('denied')
+      },
+    }
+    stubPage(api)
+    await expect(createClient<typeof api>().deny()).rejects.toMatchObject({
+      name: 'Abort',
+      abortValue: 'denied',
+      message: 'Aborted telefunction call deny() (`telefunctions`).',
+    })
+  })
+
+  it('identifies an explicitly registered telefunction when its arguments cannot be serialized', () => {
+    const api = { echo: async (value: unknown) => value }
+    stubPage(api)
+    const circular = { self: {} }
+    circular.self = circular
+    expect(() => createClient<typeof api>().echo(circular)).toThrow(
+      'Cannot serialize arguments for telefunction echo() (`telefunctions`).',
+    )
+  })
+
   it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
     const api = { meta: async () => 'meta' }
     onTestFinished(() => {
@@ -615,5 +658,29 @@ describe('createClient()', () => {
     type Query = PromiseLike<string[]> & AsyncIterable<string> & { exec: () => Promise<string[]> }
     type Api = { orders: () => Query }
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
+  })
+})
+
+describe('getMarkedRequestUrl()', () => {
+  it.each([
+    { env: 'no window', window: undefined },
+    { env: 'no location', window: { scrollY: 0 } },
+    { env: 'about:blank', window: { location: { href: 'about:blank' } } },
+  ])('marks a root-relative URL with $env', ({ window }) => {
+    vi.stubGlobal('window', window)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    expect(getMarkedRequestUrl('/_telefunc?existing=1#fragment', 'txt')).toBe(
+      '/_telefunc?existing=1&_telefunc=txt#fragment',
+    )
+  })
+
+  it('requires a base for protocol-relative URLs', () => {
+    vi.stubGlobal('window', undefined)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    expect(() => getMarkedRequestUrl('//example.com/_telefunc', 'txt')).toThrow('Invalid URL')
   })
 })
