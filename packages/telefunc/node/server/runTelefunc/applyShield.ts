@@ -1,7 +1,6 @@
 export { applyShield }
 
 import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
-import { formatIssues, validateArguments } from '../shield/standardSchema.js'
 import { restoreContext, type Context } from '../context/context.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertWarning } from '../../../utils/assert.js'
@@ -24,16 +23,14 @@ async function applyShield(
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
   const wrapper = getShieldWrapper(telefunction)
-  if (wrapper?.kind === 'schemas') {
+  if (wrapper?.parse) {
     // Validators can read getContext(), as the telefunction can
-    const validated = await restoreContext(runContext.context, () =>
-      validateArguments(wrapper.shieldArgs, telefunctionArgs),
-    )
-    if (validated.issues !== undefined) {
-      logInvalidArguments(runContext, formatIssues(validated.issues))
+    const parsed = await restoreContext(runContext.context, () => wrapper.parse!(telefunctionArgs))
+    if (typeof parsed === 'string') {
+      logInvalidArguments(runContext, parsed)
       return { isValidRequest: false }
     }
-    return { isValidRequest: true, parsedArgs: validated.value }
+    return { isValidRequest: true, parsedArgs: parsed }
   }
 
   const hasShield = !shieldIsMissing(telefunction)

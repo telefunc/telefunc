@@ -28,7 +28,6 @@ import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { getRawContext, restoreContext } from './context/context.js'
 import {
   assertShieldArg,
-  formatIssues,
   isStandardSchema,
   validateArguments,
   type InferInputs,
@@ -195,7 +194,7 @@ function shield(...args: unknown[]): Function {
     installShield(arg1, Array.isArray(arg2) ? shieldType.tuple(...arg2) : arg2)
     return arg1
   }
-  if (args.length === 2 && Array.isArray(arg1) && !isStandardSchema(arg1) && isTelefunction(arg2)) {
+  if (args.length === 2 && Array.isArray(arg1) && isTelefunction(arg2)) {
     return shieldWithTypes(arg2, arg1)
   }
   return shieldWithSchemas(args)
@@ -230,7 +229,7 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): 
     if (verified !== true) throw new ShieldValidationError(verified)
     return args
   })
-  shieldWrappers.set(telefunction, { kind: 'types', handler })
+  shieldWrappers.set(telefunction, { handler })
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   installShield(handler, verifier)
   installShield(telefunction, verifier)
@@ -250,12 +249,13 @@ function shieldWithSchemas(args: unknown[]): Function {
   assertNotShielded(handler)
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
   const shieldArgs = args as ShieldArg[]
+  const parse = (telefunctionArgs: unknown[]) => validateArguments(shieldArgs, telefunctionArgs)
   const telefunction = wrapShieldedHandler(handler, async (telefunctionArgs) => {
-    const validated = await validateArguments(shieldArgs, telefunctionArgs)
-    if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
-    return validated.value
+    const parsed = await parse(telefunctionArgs)
+    if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
+    return parsed
   })
-  shieldWrappers.set(telefunction, { kind: 'schemas', handler, shieldArgs })
+  shieldWrappers.set(telefunction, { handler, parse })
   return telefunction
 }
 
@@ -289,9 +289,7 @@ function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => P
   }
 }
 
-type ShieldWrapper =
-  | { kind: 'types'; handler: Function }
-  | { kind: 'schemas'; handler: Function; shieldArgs: readonly ShieldArg[] }
+type ShieldWrapper = { handler: Function; parse?: (args: unknown[]) => Promise<unknown[] | string> }
 const { shieldWrappers } = getGlobalObject('shield.ts', {
   shieldWrappers: new WeakMap<Function, ShieldWrapper>(),
 })

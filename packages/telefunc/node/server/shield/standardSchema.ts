@@ -1,7 +1,6 @@
 export { validateArguments }
 export { assertShieldArg }
 export { isStandardSchema }
-export { formatIssues }
 export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -106,13 +105,12 @@ function assertShieldArg(shieldArg: unknown, path: string): asserts shieldArg is
   for (const field of Object.keys(shieldArg)) assertShieldArg(shieldArg[field], `${path}.${field}`)
 }
 
-/** Every validator starts before the first await, so each can read getContext(). */
-async function validateArguments(shieldArgs: readonly ShieldArg[], args: unknown[]): Promise<Validated<unknown[]>> {
-  if (args.length > shieldArgs.length) {
-    return { issues: [{ message: `Expected at most ${shieldArgs.length} arguments, got ${args.length}` }] }
-  }
+/** Returns the parsed arguments, or why they are invalid. Every validator starts before the first await, so each can read getContext(). */
+async function validateArguments(shieldArgs: readonly ShieldArg[], args: unknown[]): Promise<unknown[] | string> {
+  if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
   const results = await Promise.all(shieldArgs.map((shieldArg, i) => validateValue(shieldArg, args[i], [i])))
-  return combine(results, () => results.map((result) => result.value))
+  const validated = combine(results, () => results.map((result) => result.value))
+  return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
 }
 
 async function validateValue(shieldArg: ShieldArg, input: unknown, path: PropertyKey[]): Promise<Validated<unknown>> {
