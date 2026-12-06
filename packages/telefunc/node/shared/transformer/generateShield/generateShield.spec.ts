@@ -1,6 +1,7 @@
 import { testGenerateShield } from './generateShield.js'
 import { expect, describe, it } from 'vitest'
 import { parse } from '@babel/parser'
+import { __applyShield, __applyArgumentShields, getArgumentShields, shieldType } from '../../../server/shield.js'
 
 describe('generateShield', () => {
   it('generateShield, one telefunction', async () => {
@@ -138,8 +139,8 @@ export function onDogArg(d: { __brand_animal: true; __brand_dog: true }) {}
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onAnimalArg, [__telefunc_t.animal]);
-      __applyShield(onDogArg, [__telefunc_t.dog]);
+      __applyShield(onAnimalArg, [__telefunc_t['animal']]);
+      __applyShield(onDogArg, [__telefunc_t['dog']]);
       "
     `)
   })
@@ -527,7 +528,7 @@ describe('ShieldTypeMap extensions', () => {
   // so every `declare global { … ShieldTypeMap … }` accumulates across tests. Each test
   // below therefore uses a UNIQUE brand so its arg matches only its own key, keeping the
   // snapshots order-independent. Reuse a brand across tests and they'll cross-contaminate.
-  it('basic single match → __telefunc_t.<key>', async () => {
+  it('basic single match', async () => {
     const code = `declare global {
   namespace Telefunc {
     interface ShieldTypeMap {
@@ -539,7 +540,7 @@ export function onWidget(a: { __brand_widget: true }) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onWidget, [__telefunc_t.widget]);
+      __applyShield(onWidget, [__telefunc_t['widget']]);
       "
     `)
   })
@@ -557,9 +558,33 @@ export function onGizmoCb(cb: () => Promise<{ __brand_gizmo: true }>) {}`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
       __applyShield(onGizmoCb, [__telefunc_t.function]);
-      __applyArgumentShields(onGizmoCb, { "0": { return: [__telefunc_t.gizmo] } });
+      __applyArgumentShields(onGizmoCb, { "0": { return: [__telefunc_t['gizmo']] } });
       "
     `)
+  })
+
+  it('installs a hyphenated extension verifier for an optional callback return', async () => {
+    const code = `declare global {
+  namespace Telefunc {
+    interface ShieldTypeMap {
+      'market-quote': { __brand_market_quote: true }
+    }
+  }
+}
+export async function publish(getQuote?: () => Promise<{ __brand_market_quote: true }>) {}`
+    const generated = await testGenerateShield(code)
+    const publish = async () => {}
+    const quoteVerifier = { __brand_market_quote: shieldType.const(true) }
+    const applyShields = new Function(
+      'publish',
+      '__applyShield',
+      '__applyArgumentShields',
+      '__shieldType',
+      generated.replace(/^import .*$/m, ''),
+    )
+    applyShields(publish, __applyShield, __applyArgumentShields, { ...shieldType, 'market-quote': quoteVerifier })
+    expect(getArgumentShields(publish)?.['0']?.return?.[0]).toBe(quoteVerifier)
+    expect(generated).toContain("__telefunc_t['market-quote']")
   })
 })
 

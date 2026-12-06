@@ -32,7 +32,7 @@ type ExtensionType<T, Acc extends any[] = [], Keys = keyof Telefunc.ShieldTypeMa
     ? T extends Telefunc.ShieldTypeMap[K]
       ? true extends HasStricterMatch<T, K>
         ? never
-        : ShieldRes<`__telefunc_t.${K}`, Acc>
+        : ShieldRes<`__telefunc_t['${EscapeString<K>}']`, Acc>
       : never
     : false
 // prettier-ignore

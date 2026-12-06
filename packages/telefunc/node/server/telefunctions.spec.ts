@@ -523,6 +523,13 @@ describe('createClient()', () => {
   })
 
   it('requires a receiver for unbound methods and preserves generic and overloaded client calls', () => {
+    type Directory = { getName(): Promise<string> }
+    async function greet(this: void, name: string): Promise<string>
+    async function greet(this: Directory, name?: string): Promise<string>
+    async function greet(this: Directory | void, name?: string): Promise<string> {
+      return 'Hello ' + (name ?? (await this!.getName()))
+    }
+
     async function echo<T extends string | number>(this: void, value: T): Promise<T> {
       return value
     }
@@ -540,32 +547,23 @@ describe('createClient()', () => {
       },
     }
     const api = {
-      greet: shield(string, async function (this: { prefix: string } | undefined, name) {
-        return (this?.prefix ?? 'Hello ') + name
-      }),
-      greetNullable: shield(string, async function (this: { prefix: string } | null, name) {
-        return (this?.prefix ?? 'Hello ') + name
+      greet,
+      greetUndefined: shield(string, async function (this: { prefix: string } | undefined, name) {
+        return (this === undefined ? 'Hello ' : this.prefix) + name
       }),
       greetWithPrefix: shield(string, service.greetWithPrefix),
       boundGreet: shield(string, service.greetWithPrefix.bind(service)),
-      async getName() {
-        return 'Ada'
-      },
-      async greetFromSibling(this: { getName(): Promise<string> }) {
-        return 'Hello ' + (await this.getName())
-      },
       identity: async <T>(value: T) => value,
       echo,
       convert,
     }
     const client = createClient<typeof api>()
     expectTypeOf(() => client.greet('Ada')).returns.toEqualTypeOf<Promise<string>>()
-    expectTypeOf(() => client.greetNullable('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.boundGreet('Ada')).returns.toEqualTypeOf<Promise<string>>()
     // @ts-expect-error An unbound method requires a receiver
     expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
-    // @ts-expect-error A sibling client method cannot serve as the server receiver
-    expectTypeOf(() => client.greetFromSibling()).returns.toEqualTypeOf<Promise<string>>()
+    // @ts-expect-error RPC passes null as the receiver
+    expectTypeOf(() => client.greetUndefined('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
     expectTypeOf(() => client.echo(42 as const)).returns.toEqualTypeOf<Promise<42>>()
     expectTypeOf(() => client.convert('Ada')).returns.toEqualTypeOf<Promise<number>>()
