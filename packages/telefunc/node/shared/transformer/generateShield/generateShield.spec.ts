@@ -383,6 +383,26 @@ export const onDefaulted = shield({ cb: defaultedCb }, async ({ cb }) => cb('a')
     `)
   })
 
+  it('recursive optional types → walked once per path, while siblings of one optional type are each walked', async () => {
+    const code = `type Callback = (s: string) => Promise<number>
+type Category = { name: string; parent?: Category; onRename?: Callback }
+type A = { b?: B }
+type B = { a?: A }
+type Handlers = { onDone?: Callback }
+export async function onCategory(category: Category): Promise<Category> { return category }
+export async function onMutual(a: A) {}
+export async function onSiblings(opts: { first?: Handlers; second?: Handlers }) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __shieldType;
+      __applyReturnShields(onCategory, { "onRename": { args: [__telefunc_t.string] } });
+      __applyArgumentShields(onCategory, { "0.onRename": { return: [__telefunc_t.number] } });
+      __applyShield(onSiblings, [{ second: __telefunc_t.optional({ onDone: __telefunc_t.optional(__telefunc_t.function) }), first: __telefunc_t.optional({ onDone: __telefunc_t.optional(__telefunc_t.function) }) }]);
+      __applyArgumentShields(onSiblings, { "0.first.onDone": { return: [__telefunc_t.number] }, "0.second.onDone": { return: [__telefunc_t.number] } });
+      "
+    `)
+  })
+
   it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`

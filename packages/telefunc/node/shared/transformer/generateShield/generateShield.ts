@@ -302,6 +302,7 @@ function walkSites(
   out: { segments: string[]; name: string; expr: string }[],
   shieldsEscapedName: string,
   segments: string[] = [],
+  ancestors = new Set<ts.Type>(),
 ): void {
   // An optional or defaulted value is shielded wherever it is given
   const nonNullable = type.getNonNullableType()
@@ -325,26 +326,42 @@ function walkSites(
     }
     return
   }
+  // A recursive type is walked once per path, since its nested occurrences never end
+  if (ancestors.has(type.compilerType)) return
+  ancestors.add(type.compilerType)
   if (type.isTuple()) {
     type.getTupleElements().forEach((el, i) => {
-      walkSites(el, `${typeRef}[${i}]`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
-        ...segments,
-        String(i),
-      ])
+      walkSites(
+        el,
+        `${typeRef}[${i}]`,
+        locationNode,
+        callableName,
+        callableExpr,
+        out,
+        shieldsEscapedName,
+        [...segments, String(i)],
+        ancestors,
+      )
     })
-    return
-  }
-  // A mapped type is what a `shield()` field map's argument type resolves to
-  if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
+  } else if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
+    // A mapped type is what a `shield()` field map's argument type resolves to
     for (const prop of type.getProperties()) {
       const name = prop.getName()
       const propType = prop.getTypeAtLocation(locationNode)
-      walkSites(propType, `${typeRef}['${name}']`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
-        ...segments,
-        name,
-      ])
+      walkSites(
+        propType,
+        `${typeRef}['${name}']`,
+        locationNode,
+        callableName,
+        callableExpr,
+        out,
+        shieldsEscapedName,
+        [...segments, name],
+        ancestors,
+      )
     }
   }
+  ancestors.delete(type.compilerType)
 }
 
 /** Group parallel `sites` + `values` by path-key, returning `"path": { name: value, ... }` fragments
