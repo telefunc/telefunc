@@ -145,7 +145,8 @@ describe('shield()', () => {
         yield `${getContext<{ greeting: string }>().greeting} ${name}`
       })
       const factory = shield(validation, (name) => greet(name))
-      for (const greeter of [native, factory]) {
+      const compiled = shield(validation, (name) => compiledForEs2017(greet(name)))
+      for (const greeter of [native, factory, compiled]) {
         const first = await provideTelefuncContext({ greeting: 'Hi' }, () => greeter('Ann').next())
         expect(first).toEqual({ value: 'Hi Ann', done: false })
       }
@@ -298,4 +299,15 @@ async function collectGarbage() {
   // A WeakRef keeps its target until the current task ends
   await new Promise((resolve) => setTimeout(resolve, 0))
   gc()
+}
+
+/** What TypeScript compiles an `async function*` to for ES2017: a plain object */
+function compiledForEs2017<T>(generator: AsyncGenerator<T>): AsyncGenerator<T> {
+  const compiled = {
+    next: (...args: [] | [unknown]) => generator.next(...args),
+    return: (value?: unknown) => generator.return(value),
+    throw: (err?: unknown) => generator.throw(err),
+    [Symbol.asyncIterator]: () => compiled,
+  }
+  return compiled as AsyncGenerator<T>
 }

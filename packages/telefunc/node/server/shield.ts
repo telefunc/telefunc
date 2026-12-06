@@ -256,12 +256,16 @@ async function validateAndCall(
   const callHandler = () => handler.apply(thisArg, validated.value)
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
   const returned = await (context ? restoreContext(context, callHandler) : callHandler())
-  return context && isNativeAsyncGenerator(returned) ? withContext(returned, context) : returned
+  return context && isGeneratorOfAsyncFunction(returned) ? withContext(returned, context) : returned
 }
 
-/** The generator of an `async function*`, from any realm: an iterable stream keeps its own methods, so it isn't wrapped. */
-function isNativeAsyncGenerator(value: unknown): value is AsyncGenerator<unknown> {
-  return Object.prototype.toString.call(value) === '[object AsyncGenerator]'
+/** The generator of an `async function*`, from any realm or compiled to a plain object for ES2017: an iterable stream
+ *  keeps its own methods, so it isn't wrapped. */
+function isGeneratorOfAsyncFunction(value: unknown): value is AsyncGenerator<unknown> {
+  return (
+    Object.prototype.toString.call(value) === '[object AsyncGenerator]' ||
+    (isPlainObject(value) && isAsyncGenerator(value))
+  )
 }
 
 /** Runs each step of the generator with the context of its call, and drops the context once the generator ends. */
