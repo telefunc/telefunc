@@ -127,13 +127,17 @@ type OptionalFields<T> = T extends Record<string, unknown> ? OptionalUndefined<T
  *
  * https://telefunc.com/shield
  */
-function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], Return extends TelefunctionReturn>(
+function shield<
+  const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]],
+  Return extends TelefunctionReturn,
+  This = unknown,
+>(
   ...args: [
     ...shieldArgs: ShieldArgs,
     // A spread array of schemas, with no fixed length, has no parameter list to check calls against
-    handler: number extends ShieldArgs['length'] ? never : (...args: InferOutputs<ShieldArgs>) => Return,
+    handler: number extends ShieldArgs['length'] ? never : (this: This, ...args: InferOutputs<ShieldArgs>) => Return,
   ]
-): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
 /** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
 // `A` keeps the three type arguments that callers pass explicitly.
 function shield<

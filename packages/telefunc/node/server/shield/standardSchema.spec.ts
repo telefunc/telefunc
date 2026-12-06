@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { shield } from '../shield.js'
@@ -10,10 +10,6 @@ import { delayedString, number, optionalNumber, priority, schema, string, trimme
 const addTodo = shield({ title: trimmed, priority }, async (todo) => todo)
 
 describe('shield()', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-
   it('passes the telefunction what the schemas parsed, on a call made on the server', async () => {
     expect(await addTodo({ title: '  hi  ' })).toEqual({ title: 'hi', priority: 'low' })
     const repeat = shield(delayedString, number, async (text, times) => text.repeat(times))
@@ -35,6 +31,14 @@ describe('shield()', () => {
       issues: [{ message: 'Bad', path: [Symbol('a'), { key: Symbol('b') }] }],
     }))
     await expect(shield(symbolPath, async () => {})('a')).rejects.toThrow('0.Symbol(a).Symbol(b): Bad')
+    // Like ArkType, whose issues read their message through a getter
+    class Issue {
+      get message() {
+        return 'must be a string (was a number)'
+      }
+    }
+    const getterMessage = schema<string>(() => ({ issues: [new Issue()] }))
+    await expect(shield(getterMessage, async () => {})('a')).rejects.toThrow('0: must be a string (was a number)')
   })
 
   it('refuses more arguments than it has schemas, before any validator runs', async () => {
@@ -97,6 +101,9 @@ describe('shield()', () => {
     const contextOfValidator = schema<string>((value) => ({ value: `${value}:${getContext<{ user: string }>().user}` }))
     const greetValidated = shield(contextOfValidator, async (name) => name)
     expect(await provideTelefuncContext({ user: 'Alice' }, () => owner.greet('Bob'))).toBe('>Bob Alice')
+    const extracted = owner.greet
+    // @ts-expect-error The telefunction reads its `this`, which a call without its receiver lacks
+    await expect(extracted('Bob')).rejects.toThrow(TypeError)
     expect(await provideTelefuncContext({ user: 'Alice' }, () => greetValidated('Bob'))).toBe('Bob:Alice')
   })
 
@@ -148,7 +155,8 @@ describe('shield()', () => {
       const compiled = shield(validation, (name) => compiledForEs2017(greet(name)))
       const babel = shield(validation, (name) => compiledByBabel(greet(name)))
       for (const greeter of [native, factory, compiled, babel]) {
-        const first = await provideTelefuncContext({ greeting: 'Hi' }, () => greeter('Ann').next())
+        const iterator = provideTelefuncContext({ greeting: 'Created' }, () => greeter('Ann'))
+        const first = await provideTelefuncContext({ greeting: 'Hi' }, () => iterator.next())
         expect(first).toEqual({ value: 'Hi Ann', done: false })
       }
     })

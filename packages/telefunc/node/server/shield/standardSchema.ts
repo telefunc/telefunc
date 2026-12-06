@@ -128,7 +128,9 @@ async function validateValue(shieldArg: ShieldArg, input: unknown, path: Propert
     const result = await shieldArg['~standard'].validate(input)
     if (result.issues === undefined) return { value: result.value }
     if (result.issues.length === 0) return { issues: [{ message: 'Validation failed', path }] }
-    return { issues: result.issues.map((issue) => ({ ...issue, path: [...path, ...(issue.path ?? [])] })) }
+    return {
+      issues: result.issues.map((issue) => ({ message: issue.message, path: [...path, ...(issue.path ?? [])] })),
+    }
   }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   // Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
