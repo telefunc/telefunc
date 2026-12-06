@@ -32,7 +32,7 @@ type ExtensionType<T, Acc extends any[] = [], Keys = keyof Telefunc.ShieldTypeMa
     ? T extends Telefunc.ShieldTypeMap[K]
       ? true extends HasStricterMatch<T, K>
         ? never
-        : ShieldRes<`__telefunc_t.${K}`, Acc>
+        : ShieldRes<`__telefunc_t['${EscapeString<K>}']`, Acc>
       : never
     : false
 // prettier-ignore
@@ -94,10 +94,16 @@ type ReplaceAll<S extends string, From extends string, To extends string> = From
   ? `${Before}${To}${ReplaceAll<After, From, To>}`
   : S
 
+type EscapeString<S extends string> = ReplaceAll<
+  ReplaceAll<ReplaceAll<ReplaceAll<S, '\\', '\\\\'>, "'", "\\'">, '\n', '\\n'>,
+  '\r',
+  '\\r'
+>
+
 // prettier-ignore
 // biome-ignore format:
 type Literal<T, Acc extends any[]> = T extends string
-  ? ShieldRes<`__telefunc_t.const('${ReplaceAll<T, "'", "\\'">}')`, Acc>
+  ? ShieldRes<`__telefunc_t.const('${EscapeString<T>}')`, Acc>
   : T extends boolean
   ? ShieldRes<`__telefunc_t.const(${T})`, Acc>
   : T extends number
@@ -120,11 +126,13 @@ type ArrayLike<T extends any[], Acc extends any[] = []> = T extends [...infer U]
     : never
   : never
 
+type RecordKey<K extends string> = K extends '__proto__' ? "['__proto__']" : `'${EscapeString<K>}'`
+
 type JoinRecord<T extends Record<string, ShieldRes<any, any>>, Acc extends any[]> = ShieldRes<
   JoinStrings<
     UnionToTuple<
       {
-        [K in Extract<keyof T, string>]: `${K}: ${WrapShieldRes<T[K]>}`
+        [K in Extract<keyof T, string>]: `${RecordKey<K>}: ${WrapShieldRes<T[K]>}`
       }[Extract<keyof T, string>]
     >
   >,
@@ -314,31 +322,45 @@ type _test = [
     >
   >,
   Expect<
-    Equals<ShieldStr<{ age: number; hasBike: boolean }>, '{ hasBike: __telefunc_t.boolean, age: __telefunc_t.number }'>
+    Equals<
+      ShieldStr<{ age: number; hasBike: boolean }>,
+      "{ 'hasBike': __telefunc_t.boolean, 'age': __telefunc_t.number }"
+    >
   >,
   Expect<
     Equals<
       ShieldStr<{ age: number; hasBike?: boolean }>,
-      '{ hasBike: __telefunc_t.optional(__telefunc_t.boolean), age: __telefunc_t.number }'
+      "{ 'hasBike': __telefunc_t.optional(__telefunc_t.boolean), 'age': __telefunc_t.number }"
     >
   >,
+  Expect<
+    EqualsAnyOf<
+      ShieldStr<{ 'display-name': string; "a'b": number }>,
+      [
+        "{ 'display-name': __telefunc_t.string, 'a\\'b': __telefunc_t.number }",
+        "{ 'a\\'b': __telefunc_t.number, 'display-name': __telefunc_t.string }",
+      ]
+    >
+  >,
+  Expect<Equals<ShieldStr<{ __proto__: string }>, "{ ['__proto__']: __telefunc_t.string }">>,
   Expect<Equals<ShieldStr<'test'>, "__telefunc_t.const('test')">>,
   Expect<Equals<ShieldStr<"'test'">, "__telefunc_t.const('\\'test\\'')">>,
+  Expect<Equals<ShieldStr<"a\\'\n\r">, "__telefunc_t.const('a\\\\\\'\\n\\r')">>,
   Expect<Equals<ShieldStr<true>, '__telefunc_t.const(true)'>>,
   Expect<Equals<ShieldStr<false>, '__telefunc_t.const(false)'>>,
   Expect<Equals<ShieldStr<123>, '__telefunc_t.const(123)'>>,
   Expect<
     Equals<
       ShieldStr<{ isGood: boolean } | string>,
-      '__telefunc_t.or({ isGood: __telefunc_t.boolean }, __telefunc_t.string)'
+      "__telefunc_t.or({ 'isGood': __telefunc_t.boolean }, __telefunc_t.string)"
     >
   >,
-  Expect<Equals<ShieldStr<{ age: number }[]>, '__telefunc_t.array({ age: __telefunc_t.number })'>>,
+  Expect<Equals<ShieldStr<{ age: number }[]>, "__telefunc_t.array({ 'age': __telefunc_t.number })">>,
   Expect<Equals<ShieldStr<Record<string, number>>, '__telefunc_t.object(__telefunc_t.number)'>>,
   Expect<
     Equals<
       ShieldStr<Record<string, { age?: number }>>,
-      '__telefunc_t.object({ age: __telefunc_t.optional(__telefunc_t.number) })'
+      "__telefunc_t.object({ 'age': __telefunc_t.optional(__telefunc_t.number) })"
     >
   >,
   Expect<Equals<ShieldStr<Record<string, number>[]>, '__telefunc_t.array(__telefunc_t.object(__telefunc_t.number))'>>,

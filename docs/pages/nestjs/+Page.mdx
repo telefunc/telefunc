@@ -7,7 +7,7 @@ Call your NestJS services from the client through telefunctions.
 ## 1. Install
 
 ```bash
-npm install telefunc
+npm install telefunc zod
 ```
 
 ## 2. Telefunctions
@@ -17,14 +17,13 @@ npm install telefunc
 // Environment: server
 
 import { shield } from 'telefunc'
+import { z } from 'zod'
 import type { OrdersService } from './orders.service'
 
 export function createApi(orders: OrdersService) {
   return {
     listOrders: async () => orders.list(),
-    createOrder: shield([shield.type.string, shield.type.number], async (sku: string, quantity: number) =>
-      orders.create(sku, quantity)
-    )
+    createOrder: shield(z.string(), z.number(), async (sku, quantity) => orders.create(sku, quantity))
   }
 }
 
@@ -32,6 +31,8 @@ export type Api = ReturnType<typeof createApi>
 ```
 
 > A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument: a call with arguments fails with a `ShieldValidationError`.
+
+> Without Zod, you can use Telefunc's built-in types, see <Link href="/shield#built-in-types" />.
 
 ## 3. Middleware
 
