@@ -66,7 +66,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
-  const abortSignal = callContext.abortController.signal
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
@@ -102,36 +101,45 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    const releaseSignal = callContext.retain?.()
-    let released = false
-    let forgetAbort = noop
-    const release = () => {
-      if (released) return
-      released = true
-      forget()
-      forgetAbort()
-      forgetIdle?.()
-      releaseSignal?.()
-    }
-    const closeValue = () => {
-      release()
-      return close()
-    }
-    const forget = callContext.session.gcRegistry.register(value, closeValue)
-    const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
-    forgetAbort = abortOnSignal(
-      abortSignal,
-      (error) => {
-        release()
-        abort(error)
-      },
-      callContext,
-    )
-    onEnd?.(release)
-    requestCloseHandlers.push(closeValue)
+    requestCloseHandlers.push(registerRequestCleanup(value, { close, abort, onEnd }, callContext))
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }
+}
+
+// Outside serializeTelefunctionArguments() and never capturing `value`: the GC registry keeps these closures, so they must not retain the value it tracks.
+function registerRequestCleanup(
+  value: object,
+  { close, abort, onEnd }: Omit<Replaced, 'value'>,
+  callContext: CallContext,
+): CloseHandler {
+  const releaseSignal = callContext.retain?.()
+  let released = false
+  let forgetAbort = noop
+  const release = () => {
+    if (released) return
+    released = true
+    forget()
+    forgetAbort()
+    forgetIdle?.()
+    releaseSignal?.()
+  }
+  const closeValue = () => {
+    release()
+    return close()
+  }
+  const forget = callContext.session.gcRegistry.register(value, closeValue)
+  const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
+  forgetAbort = abortOnSignal(
+    callContext.abortController.signal,
+    (error) => {
+      release()
+      abort(error)
+    },
+    callContext,
+  )
+  onEnd?.(release)
+  return closeValue
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
