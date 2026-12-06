@@ -239,11 +239,19 @@ describe('shield', () => {
 
   function testTypescriptInferred() {
     const t = shield.type
-    type Order = { sku: string }
+    type Order = { sku: string; note: string | undefined }
     const save = shield([t.any], async (order: Order) => order.sku)
     expectTypeOf(save).parameters.toEqualTypeOf<[order: Order]>()
     // @ts-expect-error The handler still requires an Order
     save(42)
+    // @ts-expect-error The built-in any shield preserves the handler's required fields
+    save({ sku: 'A' })
+
+    type Product = { sku: string | undefined }
+    const load = shield([{ sku: t.string }], async (item: Product) => item.sku ?? 'default')
+    load({ sku: 'A' })
+    // @ts-expect-error The shield requires sku
+    load({})
 
     shield([t.string, t.optional(t.number)], async (text, times) => {
       expectTypeOf(text).toEqualTypeOf<string>()

@@ -116,7 +116,7 @@ export async function hello({ name }: { name: string }) {
 
 Your frontend and backend share the telefunction's types, and Telefunc checks them at runtime. With a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), the types reach from the database to the frontend.
 
-> The generated `shield()` also validates the values the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
+> The generated `shield()` also validates callback return values and channel messages sent through <Link href="/stream">streaming primitives</Link>.
 
 > For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
 > Telefunc only generates `shield()` upon building your app for production.

@@ -110,6 +110,7 @@ const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
 const AsyncFunction = (async () => {}).constructor
+const AsyncGeneratorFunction = async function* () {}.constructor
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
@@ -119,15 +120,25 @@ type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, in
     ? Return
     : Promise<Return>
   : Promise<Awaited<Return>>
-// A field of an object argument whose type accepts `undefined` may be omitted
-type OptionalFields<T> = T extends Record<string, unknown> ? OptionalUndefined<T> : T
-type WidenOptionalFields<F extends (...args: any[]) => unknown> = F extends (
+// An object field may be omitted when both the handler and the shield accept undefined
+type OptionalFieldKeys<Arg, ShieldArg> = {
+  [K in keyof Arg & keyof ShieldArg]-?: undefined extends Arg[K] ? (undefined extends ShieldArg[K] ? K : never) : never
+}[keyof Arg & keyof ShieldArg]
+type OptionalFields<Arg, ShieldArg> = 0 extends 1 & ShieldArg
+  ? Arg
+  : Arg extends Record<string, unknown>
+    ? OptionalUndefined<Arg, OptionalFieldKeys<Arg, ShieldArg>>
+    : Arg
+type OptionalArguments<Args extends unknown[], ShieldArgs extends unknown[]> = {
+  [I in keyof Args]: I extends keyof ShieldArgs ? OptionalFields<Args[I], ShieldArgs[I]> : Args[I]
+}
+type WidenOptionalFields<F extends (...args: any[]) => unknown, ShieldArgs extends unknown[]> = F extends (
   this: infer This,
   ...args: infer Args
 ) => infer Return
-  ? { [I in keyof Args]: OptionalFields<Args[I]> } extends Args
+  ? OptionalArguments<Args, ShieldArgs> extends Args
     ? F
-    : F & ((this: This, ...args: { [I in keyof Args]: OptionalFields<Args[I]> }) => Return)
+    : F & ((this: This, ...args: OptionalArguments<Args, ShieldArgs>) => Return)
   : F
 
 /**
@@ -160,7 +171,10 @@ function shield<
   A extends unknown[],
   TelefunctionArguments extends [...A],
   Telefunction extends (...args: TelefunctionArguments) => unknown,
->(telefunctionShield: [...TelefunctionArguments], telefunction: Telefunction): WidenOptionalFields<Telefunction>
+>(
+  telefunctionShield: [...TelefunctionArguments],
+  telefunction: Telefunction,
+): WidenOptionalFields<Telefunction, TelefunctionArguments>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
@@ -216,12 +230,14 @@ function installShield(telefunction: Telefunction, telefunctionShield: Telefunct
 function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
-  const isAsyncHandler = handler instanceof AsyncFunction
+  const rawHandler = getShieldedHandler(handler)
+  const isAsyncHandler = rawHandler instanceof AsyncFunction
+  const isAsyncGeneratorHandler = rawHandler instanceof AsyncGeneratorFunction
   const telefunction = function (this: unknown, ...args: unknown[]) {
     const verified = verifyOuter(verifier, args)
     if (verified !== true) {
       const rejected = Promise.reject(new ShieldValidationError(verified))
-      return isAsyncHandler ? rejected : toCallResult(rejected)
+      return isAsyncHandler ? rejected : isAsyncGeneratorHandler ? toAsyncGenerator(rejected) : toCallResult(rejected)
     }
     return handler.apply(this, args)
   }
@@ -258,19 +274,23 @@ function shieldWithSchemas(args: unknown[]): Function {
   )
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
   const shieldArgs = args as ShieldArg[]
-  const isAsyncHandler = handler instanceof AsyncFunction
+  const rawHandler = getShieldedHandler(handler)
+  const isAsyncHandler = rawHandler instanceof AsyncFunction
+  const isAsyncGeneratorHandler = rawHandler instanceof AsyncGeneratorFunction
+  const defer = isAsyncGeneratorHandler ? toAsyncGenerator : toCallResult
   const telefunction = function (this: unknown, ...telefunctionArgs: unknown[]) {
     const context = getRawContext()
     const validated = validateArgumentsSyncOrAsync(shieldArgs, telefunctionArgs)
     if (isAsyncHandler) return validateAndCall(context, validated, handler, this)
-    if (isPromise(validated)) return toCallResult(validateAndCall(context, validated, handler, this))
+    if (isPromise(validated)) return defer(validateAndCall(context, validated, handler, this))
     if (validated.issues !== undefined) {
-      return toCallResult(Promise.reject(new ShieldValidationError(formatIssues(validated.issues))))
+      return defer(Promise.reject(new ShieldValidationError(formatIssues(validated.issues))))
     }
     try {
-      return handler.apply(this, validated.value)
+      const returned = handler.apply(this, validated.value)
+      return isPureAsyncGenerator(returned) ? returned : Promise.resolve(returned)
     } catch (error) {
-      return toCallResult(Promise.reject(error))
+      return defer(Promise.reject(error))
     }
   }
   return registerWrapper(telefunction, handler, { kind: 'schemas', shieldArgs })
@@ -306,8 +326,24 @@ function getShieldedHandler(telefunction: Telefunction): Function {
   return shieldWrappers.get(telefunction)?.handler ?? telefunction
 }
 
+function isPureAsyncGenerator(value: unknown): boolean {
+  return (
+    isAsyncGenerator(value) &&
+    !isPromise(value) &&
+    !(typeof ReadableStream !== 'undefined' && value instanceof ReadableStream)
+  )
+}
+
+function toAsyncGenerator(result: Promise<unknown>) {
+  return attachGenerator({}, result)
+}
+
 /** Lets a caller await or iterate when validation is async or the call fails before its return shape is known. */
 function toCallResult(result: Promise<unknown>) {
+  return attachGenerator(result, result)
+}
+
+function attachGenerator<Target extends object>(target: Target, result: Promise<unknown>) {
   // Whoever awaits or iterates the result gets its error, however late they start
   result.catch(noop)
   let generator: AsyncGenerator<unknown> | undefined
@@ -322,16 +358,16 @@ function toCallResult(result: Promise<unknown>) {
     // We restore the caller's context because the step waited for the call, outside of the caller's synchronous call
     return context ? restoreContext(context, () => advance(resolved)) : advance(resolved)
   }
-  objectAssign(result, {
+  objectAssign(target, {
     next: (...args: [] | [unknown]) => step((g) => g.next(...args)),
     return: (value?: unknown) => step((g) => g.return(value)),
     throw: (err?: unknown) => step((g) => g.throw(err)),
     [Symbol.asyncDispose]: async () => {
       await step((g) => g.return(undefined))
     },
-    [Symbol.asyncIterator]: () => result,
+    [Symbol.asyncIterator]: () => target,
   })
-  return result
+  return target
 }
 
 async function validateAndCall(

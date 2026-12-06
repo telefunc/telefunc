@@ -70,9 +70,7 @@ type InferOutputs<Args extends readonly ShieldArg[]> = { -readonly [I in keyof A
 type Simplify<T> = { [K in keyof T]: T[K] } & {}
 type UndefinedKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T]
 // A field whose type accepts `undefined` may be omitted
-type OptionalUndefined<T> = Simplify<
-  { [K in Exclude<keyof T, UndefinedKeys<T>>]: T[K] } & { [K in UndefinedKeys<T>]?: T[K] }
->
+type OptionalUndefined<T, Keys extends keyof T = UndefinedKeys<T>> = Simplify<Omit<T, Keys> & { [K in Keys]?: T[K] }>
 type AllAcceptUndefined<T extends readonly unknown[]> = T extends readonly [infer Head, ...infer Rest]
   ? undefined extends Head
     ? AllAcceptUndefined<Rest>

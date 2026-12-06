@@ -52,6 +52,19 @@ describe('shield()', () => {
     await expect(pending).rejects.toThrow('boom')
   })
 
+  it('returns a promise with catch and finally when the handler returns a thenable', async () => {
+    const lookup = shield(string, (id) => {
+      const result = id === 'missing' ? Promise.reject(new Error('Missing order')) : Promise.resolve({ id })
+      return { then: result.then.bind(result) }
+    })
+    const found = lookup('42')
+    const done = vi.fn()
+    expect(await found.finally(done)).toEqual({ id: '42' })
+    expect(done).toHaveBeenCalledOnce()
+    expect(await lookup('missing').catch((error: Error) => error.message)).toBe('Missing order')
+    expect(found).toBeInstanceOf(Promise)
+  })
+
   it('refuses more arguments than it has schemas, before any validator runs', async () => {
     const validate = vi.fn(() => ({ value: 'a' }))
     const greet = shield(schema<string>(validate), async () => {})
@@ -118,8 +131,9 @@ describe('shield()', () => {
     expect(await provideTelefuncContext({ user: 'Alice' }, () => greetValidated('Bob'))).toBe('Bob:Alice')
   })
 
+  const hasNativeAsyncDispose = Symbol.asyncDispose in (async function* () {})()
   for (const validation of [string, delayedString]) {
-    const timing = validation === string ? 'at once' : 'later'
+    const timing = validation === string ? 'at once' : 'after an await'
     it(`returns the async generator of the telefunction, whose arguments validate ${timing}`, async () => {
       const done = vi.fn()
       async function* count(n: number) {
@@ -146,13 +160,13 @@ describe('shield()', () => {
         await thrown.next()
         expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'caught stop', done: false })
         expect(await thrown.next()).toEqual({ value: undefined, done: true })
-        {
+        if (hasNativeAsyncDispose || timing === 'after an await') {
           await using disposed = counter('3')
           expect(await disposed.next()).toEqual({ value: 1, done: false })
         }
         await expect(counter(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
       }
-      expect(done).toHaveBeenCalledTimes(8)
+      expect(done).toHaveBeenCalledTimes(hasNativeAsyncDispose || timing === 'after an await' ? 8 : 6)
     })
 
     it(`runs the async generator with the context of the call, whose arguments validate ${timing}`, async () => {
@@ -266,6 +280,23 @@ describe('shield()', () => {
         await reader.cancel()
       }
     }
+  })
+
+  it.each([
+    { schema: string, timing: 'at once' },
+    { schema: delayedString, timing: 'after an await' },
+  ])('returns a promise for an iterable readable stream when validation finishes $timing', async ({ schema }) => {
+    const open = shield(schema, (text) => new IterableStream({ start: (stream) => stream.enqueue(text) }))
+    const first = await open('order').then(async (stream) => {
+      const reader = stream.getReader()
+      try {
+        return await reader.read()
+      } finally {
+        await reader.cancel()
+        reader.releaseLock()
+      }
+    })
+    expect(first).toEqual({ done: false, value: 'order' })
   })
 
   it('returns either of two async generators as it is', async () => {

@@ -432,6 +432,38 @@ describe('createClient()', () => {
     expect(await fromCache).toEqual({ id: '42' })
   })
 
+  it('streams a promise from a layered shield around an async handler', async () => {
+    const orderSummary = shield([shield.type.string], async (id) => 'Order ' + id)
+    const fetchSummary = shield(delayedString, orderSummary)
+    const api = { dashboard: async () => ({ summary: fetchSummary('42') }) }
+    stubPage(api)
+    const result = await createClient<typeof api>().dashboard()
+    expect(await result.summary).toBe('Order 42')
+    expect(isAsyncGenerator(fetchSummary('42'))).toBe(false)
+  })
+
+  it('streams a promise from a promise factory with an async schema', async () => {
+    const fetchSummary = shield(delayedString, (id) => Promise.resolve({ id }))
+    const api = { dashboard: async () => ({ summary: fetchSummary('42') }) }
+    stubPage(api)
+    const result = await createClient<typeof api>().dashboard()
+    expect(await result.summary).toEqual({ id: '42' })
+  })
+
+  it('streams an async generator with an async schema', async () => {
+    const countOrder = shield([shield.type.string], async function* (id) {
+      yield id
+      yield 'done'
+    })
+    const count = shield(delayedString, countOrder)
+    const api = { dashboard: async () => ({ stream: count('42') }) }
+    stubPage(api)
+    const { stream } = await createClient<typeof api>().dashboard()
+    const values: string[] = []
+    for await (const value of stream) values.push(value)
+    expect(values).toEqual(['42', 'done'])
+  })
+
   it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
     const api = { meta: async () => 'meta' }
     onTestFinished(() => {
