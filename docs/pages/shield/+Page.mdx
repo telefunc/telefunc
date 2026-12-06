@@ -27,51 +27,13 @@ const onNewTodo = shield(z.string(), async (text) => {
 ```
 
 You pass `shield()` one schema (or a plain `{ field: schema }` object) per argument, then the telefunction.
+The telefunction receives the values your schemas return, so a schema can also clean up an argument, for example with `z.string().trim()`.
+
+> With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
 
 > The telefunction that `shield()` returns validates the calls from the client and from your server code, with a Standard Schema or with the built-in types.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
-
-
-## Parsed values
-
-The telefunction receives the values your schemas return, so a schema can also clean up an argument:
-
-```js
-// CreateTodo.telefunc.js
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-
-export const onNewTodo = shield(
-  { text: z.string().trim(), priority: z.enum(['low', 'high']).default('low') },
-  async ({ text, priority }) => {
-    // onNewTodo({ text: '  Buy milk ' }) passes { text: 'Buy milk', priority: 'low' }
-  }
-)
-```
-
-> With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
-
-
-## Files
-
-Use `shield.type.file` to check a file that the client sends. You can combine it with other schemas.
-
-```ts
-// Upload.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-
-export const onUpload = shield({ title: z.string(), file: shield.type.file }, async ({ title, file }) => {
-  // file.name, file.size, await file.text(), ...
-})
-```
-
-> Use `shield.type.blob` to accept either a blob or a file. Read uploaded content in the telefunction, which can read it once.
 
 
 ## Built-in types
@@ -93,6 +55,8 @@ export const onNewTodo = shield([t.string], async (text) => {
 
 > The built-in types pass the arguments unchanged.
 
+> Use `t.file` and `t.blob` to accept uploads, also inside a field map.
+
 Use `shield.infer<typeof Schema>` to get the validated type of a schema, a built-in type, or a field map.
 
 See <Link href="#common-types" /> and <Link href="#all-types" />.
@@ -106,27 +70,26 @@ In other words: telefunction argument types are automatically validated at runti
 
 ```ts ts-only
 // hello.telefunc.ts
-// Environment: server
 
 // No need to define a shield() when using TypeScript: Telefunc automatically generates
 // it. For example here, Telefunc automatically aborts the telefunction call if the
-// argument is `hello({ name: 42 })` and throws an error that `name` should be a `string`.
+// argument is `hello({ name: 42 })` and throws an error that `name` should be a `number`.
 export async function hello({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
 ```
 
-Your frontend and backend share the telefunction's types, and Telefunc checks them at runtime. With a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), the types reach from the database to the frontend.
+With Telefunc, not only can you seamlessly re-use types across your frontend and backend code, but you also get automatic type-safety at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
-> The generated `shield()` also validates callback return values and channel messages sent through <Link href="/stream">streaming primitives</Link>.
+> Telefunc guarantees that **every** value arriving at the server is validated — not just a telefunction's top-level arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
 
 > For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
 > Telefunc only generates `shield()` upon building your app for production.
 > You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
 
-> Telefunc generates `shield()` for the `.telefunc.ts` files that its <Link href="/vite-plugin">Vite plugin</Link> or <Link href="/webpack-plugin">webpack plugin</Link> transforms (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
+> Telefunc's automatic `shield()` generation only works for stacks that transpile server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
 >
-> Otherwise, you need to define `shield()` manually, see <Link href="#typescript-manual" />: for example with React Native, Parcel, or telefunctions you pass as `serve({ telefunctions })` (see <Link href="/install#without-transformer" />).
+> For stacks that don't transpile server-side code (e.g. React Native and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
 
 
 ## TypeScript - Manual
@@ -144,23 +107,6 @@ export const onNewTodo = shield(z.string(), async (text) => {
   // ✅ TypeScript knows that `text` is of type `string`
 })
 ```
-
-The same goes for the built-in types:
-
-```ts ts-only
-// CreateTodo.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-
-export const onNewTodo = shield(
-  [shield.type.string],
-  async function (text) {
-    // ✅ TypeScript knows that `text` is of type `string`
-  }
-)
-```
-
 
 ## Common types
 
@@ -217,8 +163,6 @@ List of the built-in types:
 `t.date` | `Date` | `value.constructor === Date`
 `t.file` | `File` | A native or uploaded `File`
 `t.blob` | `Blob` | A native or uploaded `Blob` (including `File`)
-`t.readableStream` | `ReadableStream` | `value instanceof ReadableStream`
-`t.function` | `Function` | `typeof value === 'function'`
 `t.array(T)` | `T[]` | `value.every(element => isT(element))`
 `t.object(T)` | `Record<string, T>` | `Object.values(value).every(v => isT(v))`
 `{ k1: T1, k2: T2, ... }` | <code>{'{ k1: T1, k2: T2, ... }'}</code> | <code>isT1(value.k1) && isT2(value.k2) && ...</code>
