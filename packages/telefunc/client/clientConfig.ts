@@ -1,12 +1,11 @@
 export { configUser as config }
-export { resolveClientConfig }
+export { resolveClientConfig, getClientExtensionTypes }
 export { getStreamTransport }
 
 import { assertUsage, assertWarning } from '../utils/assert.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
-import type { ClientOptions } from './createClient.js'
 import type {
   ReplacerType,
   ReviverType,
@@ -124,21 +123,15 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
-/** A `createClient()` client reads only `config.extensions`: its own options replace the rest. */
-function resolveClientConfig(client?: ClientOptions): ConfigResolved {
-  const extensions = {
+function getClientExtensionTypes() {
+  return {
     extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
     extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
   }
-  if (client) {
-    return {
-      headers: client.headers ?? null,
-      telefuncUrl: client.url ?? '/_telefunc',
-      fetch: client.fetch ?? null,
-      channel: { transports: [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
-      ...extensions,
-    }
-  }
+}
+
+function resolveClientConfig(): ConfigResolved {
+  const extensions = getClientExtensionTypes()
   return {
     headers: configState.headers ?? configState.httpHeaders ?? null,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',

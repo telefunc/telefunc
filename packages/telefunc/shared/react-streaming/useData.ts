@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useSyncExternalStore } from 'react'
 import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
-import { getClientRenderConfig, type ClientRenderConfig } from '../../client/createClient.js'
+import { getClientRenderConfig, type ClientRenderConfig } from '../clientState.js'
 
 const CACHE_LIMIT = 256
 const globalObject = getGlobalObject('shared/react-streaming/useData.ts', () => ({

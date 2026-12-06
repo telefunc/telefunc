@@ -1,6 +1,4 @@
-export { Channel, ServerChannel, assertFitsPage, passesPage }
-
-const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
+export { Channel, ServerChannel, assertFitsPage, passesPage, hasServerChannel }
 
 import type {
   ChannelBase,
@@ -32,7 +30,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { channelMemory, MemoryAccount, type RoomWait } from './channelMemory.js'
 import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
-import { markServerChannelCreated } from '../../../shared/localTelefunctions.js'
+import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { ShieldValidator, ShieldValidators } from '../../../node/server/shield.js'
@@ -87,6 +85,17 @@ import type {
   SequencedEncoder,
 } from '../../wire/frame.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
+
+const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
+const serverChannelState = getGlobalObject('ServerChannel.ts', { created: false })
+
+function markServerChannelCreated(): void {
+  serverChannelState.created = true
+}
+
+function hasServerChannel(): boolean {
+  return serverChannelState.created
+}
 
 /** Throws where a message of `bytes`, in a frame that adds at most `overhead`, a channel message's header by default,
  *  makes a frame larger than a page reads: the page ends the wire it arrives on, and the replay would send it again on

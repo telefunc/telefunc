@@ -8,8 +8,7 @@ import { isCallable } from '../../../utils/isCallable.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import type { Catalog } from './catalog.js'
 import type { Client } from '../../../client/createClient.js'
-import { bindLocalTelefunctions } from '../../../shared/localTelefunctions.js'
-import { isObject } from '../../../utils/isObject.js'
+import { getClientState } from '../../../shared/clientState.js'
 import { callLocalTelefunction } from './callLocalTelefunction.js'
 
 type Telefunctions<T = Record<string, unknown>> = {
@@ -31,8 +30,9 @@ function configureTelefunctions<T extends Telefunctions<T>>({ telefunctions, cli
   if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   if (client === undefined) return
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` requires `telefunctions` to be provided.')
-  assertUsage(isObject(client), '`new Telefunc({ client })`: `client` must be created with `createClient()`.')
-  bindLocalTelefunctions(client, (call) => callLocalTelefunction(telefunctions, call))
+  const state = getClientState(client)
+  assertUsage(state, '`new Telefunc({ client })`: `client` must be created with `createClient()`.')
+  state.invoke = (call) => callLocalTelefunction(telefunctions, call)
 }
 
 /** The telefunctions passed to `serve({ telefunctions })`, which `createClient()` calls with the file key `''`. */

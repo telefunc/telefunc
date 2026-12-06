@@ -1,13 +1,13 @@
 export { callLocalTelefunction }
 
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
-import { hasServerChannel, type LocalTelefunctionCall } from '../../../shared/localTelefunctions.js'
+import type { LocalTelefunctionCall } from '../../../shared/clientState.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { noop } from '../../../utils/noop.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
-import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { ServerChannel, hasServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { getRawContext, restoreContext } from '../context/context.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './valueCatalog.js'

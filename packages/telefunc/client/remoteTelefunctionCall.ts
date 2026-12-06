@@ -4,22 +4,22 @@ import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { throwAbortError } from './remoteTelefunctionCall/errors.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
-import { resolveClientConfig } from './clientConfig.js'
+import { getClientExtensionTypes, resolveClientConfig } from './clientConfig.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
-import { getLocalTelefunctionInvoker } from '../shared/localTelefunctions.js'
+import type { ClientState } from '../shared/clientState.js'
 import { getPendingContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 import { Session, getPageSession, type ClientSessions } from '../wire-protocol/channel/client/Session.js'
-import type { ClientOptions } from './createClient.js'
+import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../wire-protocol/constants.js'
 
 function remoteTelefunctionCall(
   telefuncFilePath: string,
   telefunctionName: string,
   telefunctionArgs: unknown[],
-  explicit?: { options: ClientOptions; sessions: ClientSessions; client: object },
+  client?: ClientState,
 ): Promise<unknown> {
   const native = isReactNative()
   const page = isBrowser() && !native
@@ -44,18 +44,24 @@ function remoteTelefunctionCall(
     abortController.abort()
     result = rejectAborted(telefunctionName, telefuncFilePath)
   } else {
-    const config = resolveClientConfig(explicit?.options)
+    const config = client
+      ? {
+          telefuncUrl: client.url,
+          headers: client.headers,
+          fetch: client.fetch,
+          channel: { transports: [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
+          stream: undefined,
+          ...getClientExtensionTypes(),
+        }
+      : resolveClientConfig()
     const url = pending?.telefuncUrl ?? config.telefuncUrl
     const nativeFetch = globalThis.fetch
     const rawFetch = config.fetch ?? nativeFetch
     const customFetch = rawFetch !== nativeFetch
     const overrides = mergeHeaders(undefined, pending?.headers)
     const headers =
-      explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
-    const invoke =
-      !page && explicit && !customFetch && url.startsWith('/')
-        ? getLocalTelefunctionInvoker(explicit.client)
-        : undefined
+      client || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
+    const invoke = !page && !customFetch && url.startsWith('/') ? client?.invoke : undefined
     if (invoke) {
       result = invoke({
         telefunctionName,
@@ -70,8 +76,8 @@ function remoteTelefunctionCall(
       const connectionKey = pending?.channel?.connectionKey
       const session = !page
         ? new Session(true)
-        : explicit
-          ? getExplicitSession(explicit.sessions, rawFetch, telefuncUrl, connectionKey, headers)
+        : client
+          ? getExplicitSession(client.sessions, rawFetch, telefuncUrl, connectionKey, headers)
           : getPageSession(telefuncUrl)
       const callContext = {
         ...config,
