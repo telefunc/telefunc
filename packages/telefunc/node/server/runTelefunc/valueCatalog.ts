@@ -1,5 +1,5 @@
 export { valueCatalog }
-export { assertTelefunctions }
+export { assertTelefunctions, configureTelefunctions }
 export type { Telefunctions, TelefunctionsOption }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -7,17 +7,33 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import type { Catalog } from './catalog.js'
+import type { Client } from '../../../client/createClient.js'
+import { getClientState } from '../../../shared/clientState.js'
+import { callLocalTelefunction } from './callLocalTelefunction.js'
 
-type Telefunctions = Record<string, (...args: any[]) => PromiseLike<unknown> | AsyncGenerator<unknown>>
+type Telefunctions<T = Record<string, unknown>> = {
+  [K in keyof T]: (...args: any[]) => PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
+}
 
-type TelefunctionsOption = {
+type TelefunctionsOption<T extends Telefunctions<T> = Telefunctions> = {
   /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-  telefunctions?: Telefunctions
+  telefunctions?: T
+  /** A client that can call these telefunctions directly on the server. */
+  client?: Client<NoInfer<T>>
 }
 
 const globalObject = getGlobalObject('valueCatalog.ts', {
   checked: new WeakSet<object>(),
 })
+
+function configureTelefunctions<T extends Telefunctions<T>>({ telefunctions, client }: TelefunctionsOption<T>): void {
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  if (client === undefined) return
+  assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` requires `telefunctions` to be provided.')
+  const state = getClientState(client)
+  assertUsage(state, '`new Telefunc({ client })`: `client` must be created with `createClient()`.')
+  state.invoke = (call) => callLocalTelefunction(telefunctions, call)
+}
 
 /** The telefunctions passed to `serve({ telefunctions })`, which `createClient()` calls with the file key `''`. */
 function valueCatalog(telefunctions: Telefunctions): Catalog {

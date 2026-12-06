@@ -38,9 +38,7 @@
     },
     "./client": {
       "types": "./dist/client/index.d.ts",
-      "worker": "./dist/node/client.js",
-      "browser": "./dist/client/index.js",
-      "default": "./dist/node/client.js"
+      "default": "./dist/client/index.js"
     },
     "./react": {
       "browser": "./dist/client/react/index.js",

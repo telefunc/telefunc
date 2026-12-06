@@ -10,6 +10,7 @@ import { Telefunc } from './node.js'
 import { getChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
 import { ServerChannel } from '../wire-protocol/channel/server/ServerChannel.js'
 import { ClientChannel } from '../wire-protocol/channel/client/ClientChannel.js'
+import { Session } from '../wire-protocol/channel/client/Session.js'
 
 // Its own file, so its own process: on Node 22 the first `AsyncLocalStorage.run()` of a process turns on an async hook
 // for the whole process, after which every promise of it gets an async id.
@@ -56,8 +57,10 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
     connection: {
       telefuncUrl: `http://127.0.0.1:${address.port}/_telefunc`,
       transports: ['sse'],
+      fetchImpl: globalThis.fetch.bind(globalThis),
       idleTimeout: 0,
       connectionKey: crypto.randomUUID(),
+      session: new Session(false),
     },
   })
   expect(await client.send('page', { ack: true })).toBe('ack:page')

@@ -23,7 +23,6 @@ import {
 } from '../channel.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
-import { resolveClientConfig } from '../../../client/clientConfig.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {
   ACK_STATUS,
@@ -42,6 +41,7 @@ import { toError } from '../../../utils/toError.js'
 import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ChannelOverflowError } from '../channelErrors.js'
+import type { Session } from './Session.js'
 import { ClientConnection } from './ClientConnection.js'
 import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES, type ChannelTransports } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
@@ -75,6 +75,8 @@ type ConnectionOptions = {
   headers?: Record<string, string>
   telefuncUrl: string
   idleTimeout?: number
+  session: Session
+  fetchImpl: typeof globalThis.fetch
 }
 
 type ClientChannelOptions = {
@@ -99,6 +101,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   readonly key: string | undefined
   readonly _maxFrameBytes: number
   protected connection: MuxConnection
+  private readonly isolated: boolean
   private readonly listeners = new Listeners<ChannelListener<ServerToClient>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected readonly lifecycle = new ChannelLifecycle({
@@ -141,13 +144,19 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       demand: (axes) => this.connection.demand(this, axes),
       rideMs: () => this.connection.rideMs(),
     }
-    this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
+    this.sendCredit = new SendCredit({
+      owner,
+      selfTime: this.selfTime,
+      yieldBytes: FC_PAGE_YIELD_BYTES,
+      yieldScheduler: connection.session.yieldScheduler,
+    })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    const config = resolveClientConfig()
+    this.isolated = connection.session.isolated
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
       transports: connection.transports,
-      fetchImpl: (config.fetch ?? globalThis.fetch).bind(globalThis),
+      fetchImpl: connection.fetchImpl,
+      session: connection.session,
       connectionKey: connection.connectionKey,
       headers: connection.headers,
       idleTimeout: connection.idleTimeout,
@@ -285,7 +294,16 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
-    return this.lifecycle.close(normalizeCloseTimeout(opts?.timeout))
+    const timeout = normalizeCloseTimeout(opts?.timeout)
+    if (!this.isolated) return this.lifecycle.close(timeout)
+    return this.closeIsolated(timeout)
+  }
+
+  private async closeIsolated(timeout: number): Promise<ChannelCloseResult> {
+    const deadline = Date.now() + timeout
+    const result = await this.lifecycle.close(timeout)
+    await this.connection.waitForDisposal(deadline)
+    return result
   }
 
   /** @internal */
@@ -322,11 +340,15 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Ends the channel with `reason`, sent to the server, unless serializing it, which runs the app's getters and
    *  `toJSON`, ended it already. */
   private abortWith(reason: AbortReason, message?: string): void {
-    this.lifecycle.endWith(createAbortError(reason.value, message), () => {
-      // Drop the lossy sends that wait, and the newest that went if it is still queued.
-      this.lossySends.dispose()
-      this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
-    })
+    try {
+      this.lifecycle.endWith(createAbortError(reason.value, message), () => {
+        // Drop the lossy sends that wait, and the newest that went if it is still queued.
+        this.lossySends.dispose()
+        this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
+      })
+    } finally {
+      if (this.isolated) this.connection.disposeIfIsolatedAndIdle()
+    }
   }
 
   // ── Called by transport connection ──

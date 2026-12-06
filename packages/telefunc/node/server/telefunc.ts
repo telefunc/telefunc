@@ -30,7 +30,7 @@ type HttpRequestResolved = {
   telefunctions?: Telefunctions
 }
 
-type HttpRequest =
+type HttpRequest<T extends Telefunctions<T> = Telefunctions> =
   | {
       /** The URL of the HTTP Request */
       url: string
@@ -43,7 +43,7 @@ type HttpRequest =
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
       /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
+      telefunctions?: T
     }
   | {
       /** The request object. */
@@ -51,7 +51,7 @@ type HttpRequest =
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
       /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
+      telefunctions?: T
     }
   | {
       /** The URL of the HTTP Request */
@@ -65,13 +65,13 @@ type HttpRequest =
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
       /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-      telefunctions?: Telefunctions
+      telefunctions?: T
     }
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
  * @returns HTTP Response
  */
-async function serve(httpRequest: HttpRequest): Promise<HttpResponse> {
+async function serve<T extends Telefunctions<T>>(httpRequest: HttpRequest<T>): Promise<HttpResponse> {
   assertHttpRequest(httpRequest, arguments.length)
   assertRequestSignalFlag()
   return runRequest(httpRequest)

@@ -16,7 +16,8 @@ import { abortOnSignal, makeAbortError } from './errors.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
-import { getGcRegistry } from '../../utils/GcRegistry.js'
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
+import { noop } from '../../utils/noop.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 import type { AbortError } from '../../shared/Abort.js'
 
@@ -26,15 +27,18 @@ type CallContext = {
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
   abortController: AbortController
+  retain?: () => () => void
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
   headers?: Record<string, string> | null
   telefuncUrl: string
+  session: Session
+  fetch: typeof globalThis.fetch
 }
 
-type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+type Replaced = Parameters<Parameters<typeof createRequestReplacer>[1]>[0]
 
 type SerializeResult = {
   httpRequestBody: string | Blob
@@ -58,11 +62,10 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMain.extensions = callContext.extensions
   }
 
-  const wants = ClientConnection.unconfirmedWants(callContext.telefuncUrl)
+  const wants = ClientConnection.unconfirmedWants(callContext.session)
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
-  const abortSignal = callContext.abortController.signal
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
@@ -92,17 +95,51 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
-  for (const { value, close, abort } of replacedValues) {
+  for (const { value, close, abort, onEnd } of replacedValues) {
+    if (close === noop) continue
     // Track the user's actual value — when they drop all references to it, close.
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    getGcRegistry().register(value, close)
-    abortOnSignal(abortSignal, abort, callContext)
-    requestCloseHandlers.push(close)
+    requestCloseHandlers.push(registerRequestCleanup(value, { close, abort, onEnd }, callContext))
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }
+}
+
+// Outside serializeTelefunctionArguments() and never capturing `value`: the GC registry keeps these closures, so they must not retain the value it tracks.
+function registerRequestCleanup(
+  value: object,
+  { close, abort, onEnd }: Omit<Replaced, 'value'>,
+  callContext: CallContext,
+): CloseHandler {
+  const releaseSignal = callContext.retain?.()
+  let released = false
+  let forgetAbort = noop
+  const release = () => {
+    if (released) return
+    released = true
+    forget()
+    forgetAbort()
+    forgetIdle?.()
+    releaseSignal?.()
+  }
+  const closeValue = () => {
+    release()
+    return close()
+  }
+  const forget = callContext.session.gcRegistry.register(value, closeValue)
+  const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
+  forgetAbort = abortOnSignal(
+    callContext.abortController.signal,
+    (error) => {
+      release()
+      abort(error)
+    },
+    callContext,
+  )
+  onEnd?.(release)
+  return closeValue
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never

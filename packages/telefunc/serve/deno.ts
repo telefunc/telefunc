@@ -2,7 +2,11 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/deno'
 import { serve } from '../node/server/telefunc.js'
-import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
+import {
+  configureTelefunctions,
+  type Telefunctions,
+  type TelefunctionsOption,
+} from '../node/server/runTelefunc/valueCatalog.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
@@ -24,20 +28,21 @@ interface TelefuncServe {
   serve(input: ServeInput): Promise<Response | undefined>
 }
 
-interface Telefunc extends TelefuncServe {}
-class Telefunc {
-  constructor(options?: TelefunctionsOption) {
+interface Telefunc<T extends Telefunctions<T> = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions<T> = Telefunctions> {
+  constructor(options?: TelefunctionsOption<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc({ telefunctions }: TelefunctionsOption = {}): TelefuncServe {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
-  const { hooks, ...options } = getTelefuncChannelOptions({
+function telefunc<T extends Telefunctions<T>>(options: TelefunctionsOption<T> = {}): TelefuncServe {
+  configureTelefunctions(options)
+  const { telefunctions } = options
+  const { hooks, ...wsOptions } = getTelefuncChannelOptions({
     terminate: terminateDenoPeer,
     copiesOnSend: true,
   })
-  const ws = crossws({ ...options, hooks: denoHooks(hooks) })
+  const ws = crossws({ ...wsOptions, hooks: denoHooks(hooks) })
 
   return {
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {

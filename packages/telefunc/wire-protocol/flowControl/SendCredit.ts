@@ -1,7 +1,7 @@
 export { SendCredit }
 
 import { BYTES_AXIS, MESSAGES_AXIS, type CreditOwner } from './credit.js'
-import { macrotaskYield } from './macrotaskYield.js'
+import { macrotaskYield, type MacrotaskYield } from './macrotaskYield.js'
 import type { SelfTime } from './SelfTime.js'
 import { CREDIT_MSG_WINDOW_INITIAL, CREDIT_WINDOW_INITIAL_BYTES, FC_SELF_UTIL_THRESHOLD } from '../constants.js'
 import { Fifo } from '../../utils/Fifo.js'
@@ -11,6 +11,7 @@ type SendCreditOptions = {
   selfTime: SelfTime
   /** A page's: Chromium takes what a page queued on a socket only between tasks, so its sender yields past this. */
   yieldBytes?: number
+  yieldScheduler?: MacrotaskYield
 }
 
 /** What a channel may send: the byte and message limits its peer granted, as cumulative limits, as QUIC's MAX_DATA. */
@@ -34,14 +35,16 @@ class SendCredit {
   /** Bytes sent since this side's sender last yielded or waited. */
   private unyieldedBytes = 0
   private readonly yieldBytes: number
+  private readonly yieldScheduler: MacrotaskYield
   /** Set once it shut down, with the error its waiters get, if any. */
   private shutDown: { error: Error | undefined } | null = null
 
-  constructor({ owner, selfTime, yieldBytes }: SendCreditOptions) {
+  constructor({ owner, selfTime, yieldBytes, yieldScheduler = macrotaskYield }: SendCreditOptions) {
     this.owner = owner
     this.selfTime = selfTime
     this.yieldBytes = yieldBytes ?? Infinity
-    macrotaskYield.assertSupported()
+    this.yieldScheduler = yieldScheduler
+    yieldScheduler.assertSupported()
   }
 
   /** Keeps what it lets be in flight within what the server's `maxMemory` allows. */
@@ -62,7 +65,7 @@ class SendCredit {
     this.unyieldedBytes += bytes
     if (this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.unyieldedBytes >= this.yieldBytes) {
       this.unyieldedBytes = 0
-      return macrotaskYield.yield()
+      return this.yieldScheduler.yield()
     }
   }
 
@@ -150,7 +153,7 @@ class SendCredit {
   }
 
   private async passTurnOn(release: number): Promise<void> {
-    await macrotaskYield.yield()
+    await this.yieldScheduler.yield()
     if (!this.released || this.releases !== release) return
     this.released = false
     this.tryWakeCreditWaiters()

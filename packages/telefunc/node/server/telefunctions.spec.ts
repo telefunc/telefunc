@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
-import { once } from 'node:events'
+import { EventEmitter, getEventListeners, on, once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
-import { Abort } from './Abort.js'
-import { shield } from './shield.js'
-import { getContext } from './context/getContext.js'
 import { config } from './serverConfig.js'
+import { Abort } from './Abort.js'
+import { getContext, provideTelefuncContext } from './context/getContext.js'
+import { Hono } from 'hono'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
+import { shield } from './shield.js'
 import { createDeferred } from '../../utils/createDeferred.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
@@ -15,12 +17,15 @@ import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
-import * as serverClient from '../client.js'
 import { withContext } from '../../client/withContext.js'
+import { close } from '../../client/close.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
+import { getHttpBaseUrl } from '../../utils/getHttpBaseUrl.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 import { getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
+
+const { gc } = globalThis as { gc?: () => void }
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
@@ -36,12 +41,6 @@ describe('serve({ telefunctions })', () => {
     getTime: async () => 12345,
     repeat: shield(string, number, async (text, times) => text.repeat(times)),
   }
-
-  it('calls a telefunction without arguments', async () => {
-    const res = await call({ file: '', name: 'getTime', args: [] }, telefunctions)
-    expect(res.statusCode).toBe(200)
-    expect(await res.getBody()).toContain('12345')
-  })
 
   it('refuses arguments to a telefunction without shield()', async () => {
     expect((await call({ file: '', name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
@@ -60,7 +59,70 @@ describe('serve({ telefunctions })', () => {
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('repeat() (`telefunctions`) has the wrong type'))
   })
 
-  it('validates arguments with shield() given its type arguments', async () => {
+  it('reports a usage error for a thrown symbol', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const res = await call(
+      { file: '', name: 'fail', args: [] },
+      {
+        fail: async () => {
+          throw Symbol('failure')
+        },
+      },
+    )
+    expect(res.statusCode).toBe(500)
+    expect(res.err).toMatchObject({ message: expect.stringContaining('throw new Error("Symbol(failure)")') })
+  })
+
+  it('returns the completed response when onClose throws a null-prototype object', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const res = await call(
+      { file: '', name: 'cleanup', args: [] },
+      {
+        cleanup: async () => {
+          getContext().onClose(() => {
+            throw Object.create(null)
+          })
+          return 'complete'
+        },
+      },
+    )
+    expect(res.statusCode).toBe(200)
+    expect(await res.getBody()).toContain('"complete"')
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('returns a 500 with the original thrown null-prototype object', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const error = Object.create(null)
+    const res = await call(
+      { file: '', name: 'fail', args: [] },
+      {
+        fail: async () => {
+          throw error
+        },
+      },
+    )
+    expect(res.statusCode).toBe(500)
+    expect(res.err).toBe(error)
+  })
+
+  it('rejects invalid arguments without logging when shieldErrors is false', async () => {
+    const previous = config.log
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => {
+      config.log = previous ?? {}
+      consoleError.mockRestore()
+    })
+    config.log = { shieldErrors: false }
+    const res = await call({ file: '', name: 'repeat', args: [2, 'ab'] }, telefunctions)
+    expect(res.statusCode).toBe(422)
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('validates arguments with shield() given its type arguments, in either order', async () => {
     const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
     type Args = Parameters<typeof order>
     const telefunctions = {
@@ -282,7 +344,7 @@ describe('serve({ telefunctions })', () => {
     expect(await res.getBody()).toContain('"constructor"')
   })
 
-  it('serves to each instance its own telefunctions, at the URL it is mounted on, and never the registered ones', async () => {
+  it('serves to each instance its own telefunctions at the URL it is mounted on, and a registered file by its path', async () => {
     registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
     const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
     const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
@@ -380,14 +442,17 @@ describe('createClient()', () => {
 
   // The page's fetch() reaches serve() directly.
   const stubPage = (telefunctions: Telefunctions, requests: Request[] = []) => {
-    const fetch = async (url: URL, init: RequestInit) => {
-      const request = new Request(url, init)
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      const request = new Request(new URL(url, globalThis.location.href), init)
       requests.push(request)
       const res = await serve({ request, telefunctions })
       return new Response(res.getReadableWebStream(), { status: res.statusCode, headers: res.headers })
-    }
-    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' }, fetch, addEventListener() {} })
+    })
+    vi.stubGlobal('window', globalThis)
+    vi.stubGlobal('scrollY', 0)
+    vi.stubGlobal('location', { href: 'http://localhost/' })
     vi.stubGlobal('fetch', fetch)
+    return fetch
   }
 
   it('calls the telefunctions passed to serve()', async () => {
@@ -398,19 +463,14 @@ describe('createClient()', () => {
         yield 2
       },
     }
-    stubPage(api)
+    const fetch = stubPage(api)
     const client = createClient<typeof api>({ url: '/_telefunc' })
     expect((client as { then?: unknown }).then).toBe(undefined)
     expect(await client.greet('Alice')).toBe('Hello Alice')
+    expect(fetch.mock.calls[0]?.[0]).toMatch(/^\/_telefunc\?/)
     const counted: number[] = []
     for await (const n of client.count()) counted.push(n)
     expect(counted).toEqual([1, 2])
-    const thenCounted = await client.count().then(async (numbers) => {
-      const values: number[] = []
-      for await (const n of numbers) values.push(n)
-      return values
-    })
-    expect(thenCounted).toEqual([1, 2])
     const awaitCounted: number[] = []
     for await (const n of await client.count()) awaitCounted.push(n)
     expect(awaitCounted).toEqual([1, 2])
@@ -469,18 +529,226 @@ describe('createClient()', () => {
     expect(values).toEqual(['42', 'done'])
   })
 
-  it('uses the same typed callers and keys on the server and in the browser', () => {
+  it('calls each bound API directly with the supplied context and original results', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetch.mockRestore())
+    const denied = Abort('denied')
+    const telefunctions = {
+      greet: async () => getContext<{ greeting: string }>().greeting,
+      async ping() {
+        return 'first'
+      },
+      async *numbers() {
+        yield 1
+        yield 2
+      },
+      denied() {
+        throw denied
+      },
+    }
+    const first = createClient<typeof telefunctions>()
+    const other = { ping: async () => 'second' }
+    const second = createClient<typeof other>()
+    new Telefunc({ telefunctions, client: first })
+    new Telefunc({ telefunctions: other, client: second })
+
+    expect(await provideTelefuncContext({ greeting: 'hello' }, () => first.greet())).toBe('hello')
+    expect(await Promise.all([first.ping(), second.ping()])).toEqual(['first', 'second'])
+    for (const iterable of [first.numbers(), await first.numbers()]) {
+      const values = []
+      for await (const number of iterable) values.push(number)
+      expect(values).toEqual([1, 2])
+    }
+    await expect(first.denied()).rejects.toBe(denied)
+    await expect(withContext(first.ping, { signal: AbortSignal.abort() })()).rejects.toMatchObject({ name: 'Abort' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('returns a native ReadableStream from a direct call', async () => {
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(65))
+        controller.close()
+      },
+    })
+    const telefunctions = { bytes: async () => source }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const stream = await client.bytes()
+    expect(stream).toBe(source)
+    const reader = stream.getReader()
+    expect(await reader.read()).toEqual({ value: Uint8Array.of(65), done: false })
+    expect(await reader.read()).toEqual({ value: undefined, done: true })
+    reader.releaseLock()
+  })
+
+  it('uses the direct call context when pulling and closing its generator', async () => {
+    const greetings: string[] = []
+    const greeting = () => getContext<{ greeting: string }>().greeting
+    const telefunctions = {
+      rows() {
+        const rows = (async function* () {
+          try {
+            yield greeting()
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve))
+            greetings.push('closed')
+          }
+        })()
+        const finish = rows.return.bind(rows)
+        rows.return = (value) => {
+          greetings.push(greeting())
+          return finish(value)
+        }
+        return rows
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const rows = await provideTelefuncContext({ greeting: 'Ada' }, () => client.rows())
+    expect(await rows.next()).toEqual({ value: 'Ada', done: false })
+    await close(rows)
+    expect(greetings).toEqual(['Ada', 'closed'])
+  })
+
+  it('closes an unread direct generator and waits for its cleanup', async () => {
+    const cleanups: string[] = []
+    const telefunctions = {
+      async rows() {
+        const rows = (async function* () {
+          try {
+            yield 'header'
+            yield 'row'
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve))
+            cleanups.push('closed')
+          }
+        })()
+        await rows.next()
+        return rows
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await close(await client.rows())
+    expect(cleanups).toEqual(['closed'])
+  })
+
+  it('closes a direct generator while a pull waits for its next value', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = { updates: async () => on(bus, 'update') }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const updates = await client.updates()
+    const pending = updates.next()
+    await close(updates)
+    expect(bus.listenerCount('update')).toBe(0)
+    expect(await pending).toEqual({ value: undefined, done: true })
+  })
+
+  it('subscribes to a direct async iterable only when it is read', async () => {
+    const bus = new EventEmitter()
+    const listeners = () => bus.listenerCount('update') + bus.listenerCount('error')
+    let subscriptions = 0
+    const telefunctions = {
+      async updates() {
+        return {
+          [Symbol.asyncIterator]: () => {
+            subscriptions++
+            return on(bus, 'update')
+          },
+        }
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const controller = new AbortController()
+    const updates = withContext(client.updates, { signal: controller.signal })
+    for (let i = 0; i < 16; i++) await updates()
+    expect(listeners()).toBe(0)
+    controller.abort()
+    expect(listeners()).toBe(0)
+    await close(await client.updates())
+    expect(subscriptions).toBe(0)
+    const reading = await client.updates()
+    const pending = reading[Symbol.asyncIterator]().next()
+    expect(listeners()).toBe(2)
+    await close(reading)
+    expect(listeners()).toBe(0)
+    expect(await pending).toEqual({ value: undefined, done: true })
+    expect(subscriptions).toBe(1)
+  })
+
+  it('types telefunctions as async functions, declared by an interface too, and refuses a sync one', async () => {
+    interface Orders {
+      listOrders(): Promise<string[]>
+    }
+    const orders: Orders = { listOrders: async () => ['order'] }
+    const client = createClient<Orders>()
+    new Telefunc({ telefunctions: orders, client })
+    expect(await client.listOrders()).toEqual(['order'])
+    const typeOnly = () => {
+      void serve({ request: new Request('http://localhost/_telefunc'), telefunctions: orders })
+      // @ts-expect-error A telefunction returns a promise or an async generator.
+      new Telefunc({ telefunctions: { count: () => 1 } })
+      // @ts-expect-error A telefunction is a function.
+      new Telefunc({ telefunctions: { count: 1 } })
+    }
+    void typeOnly
+
+    const sync = { count: (() => 1) as unknown as () => Promise<number> }
+    const syncClient = createClient<typeof sync>()
+    new Telefunc({ telefunctions: sync, client: syncClient })
+    await expect(syncClient.count()).rejects.toThrow('count() (`telefunctions`) did not return a promise')
+  })
+
+  it('rejects headers and inherited methods on a bound direct call', async () => {
+    const telefunctions = { ping: async () => 'pong' }
+    const client = createClient<typeof telefunctions>({ headers: { authorization: 'secret' } })
+    new Telefunc({ telefunctions, client })
+    expect(() => client.ping()).toThrow('Cannot send HTTP `headers`')
+
+    const plain = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client: plain })
+    expect(() => withContext(plain.ping, { headers: { authorization: 'secret' } })()).toThrow(
+      'Cannot send HTTP `headers`',
+    )
+    expect(() => (plain as unknown as { toString: () => unknown }).toString()).toThrow('No in-process telefunction')
+  })
+
+  it('sends bound calls through the HTTP handler when a URL or custom fetch is given', async () => {
+    const telefunctions = { ping: async () => 'local' }
+    const server = new Telefunc({ telefunctions: { ping: async () => 'wire' } })
+    const requests: string[] = []
+    const handler = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      requests.push(String(input))
+      const request = new Request(new URL(String(input), 'http://fixture.invalid'), init)
+      return (await server.serve({ request }))!
+    }
+    const absolute = createClient<typeof telefunctions>({ url: 'http://fixture.invalid/rpc' })
+    const custom = createClient<typeof telefunctions>({ fetch: handler })
+    new Telefunc({ telefunctions, client: absolute })
+    new Telefunc({ telefunctions, client: custom })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(handler)
+    onTestFinished(() => fetch.mockRestore())
+
+    expect(await absolute.ping()).toBe('wire')
+    expect(await custom.ping()).toBe('wire')
+    expect(requests[0]).toMatch(/^http:\/\/fixture\.invalid\/rpc\?/)
+    expect(requests[1]).toMatch(/^\/_telefunc\?/)
+  })
+
+  it('caches a typed client method by name outside a browser', () => {
     interface InterfaceApi {
       identify(): Promise<string>
+      then(): Promise<void>
+      [Symbol.iterator](): Iterator<unknown>
     }
-    const options: serverClient.ClientOptions = { url: '/api', headers: { 'X-Units': 'metric' } }
-    const client = createClient<InterfaceApi>(options)
-    const server = serverClient.createClient<InterfaceApi>(options)
+    const client = createClient<InterfaceApi>({ url: '/api', headers: { 'X-Units': 'metric' } })
     expectTypeOf(client.identify).returns.toEqualTypeOf<Promise<string>>()
-    expectTypeOf(server.identify).toEqualTypeOf<typeof client.identify>()
-    expect(server.identify).toBe(server.identify)
-    expect(server.identify.name).toBe('identify')
-    expect(server.identify).toHaveProperty('_key', (client.identify as { _key?: string })._key)
+    expectTypeOf<keyof typeof client>().toEqualTypeOf<'identify'>()
+    expect(client.identify).toBe(client.identify)
+    expect(client.identify.name).toBe('identify')
   })
 
   it('identifies an aborted call to an explicitly registered telefunction', async () => {
@@ -507,84 +775,70 @@ describe('createClient()', () => {
     )
   })
 
-  it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
+  it("replaces a client's default header with a more specific one, whatever its case", async () => {
     const api = { meta: async () => 'meta' }
-    onTestFinished(() => {
-      clientConfig.headers = {}
-    })
-    clientConfig.headers = { 'X-Units': 'metric', 'x-keep': 'yes' }
     const requests: Request[] = []
     stubPage(api, requests)
-    const client = createClient<typeof api>({
-      url: '/_telefunc',
-      headers: { 'X-Custom': 'default', 'x-base': 'base', 'x-units': 'imperial' },
-    })
+    const client = createClient<typeof api>({ url: '/_telefunc', headers: { 'X-Custom': 'default', 'x-base': 'base' } })
     await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
     expect(requests[0]!.headers.get('x-custom')).toBe('override')
     expect(requests[0]!.headers.get('x-base')).toBe('base')
-    expect(requests[0]!.headers.get('x-units')).toBe('imperial')
-    expect(requests[0]!.headers.get('x-keep')).toBe('yes')
   })
 
-  it("sends the page's headers as the app updates them on the wire a call's callback opens", async () => {
-    const onMessage = schema<() => void>((value) =>
-      typeof value === 'function' ? { value: value as () => void } : { issues: [{ message: 'Expected a function' }] },
-    )
-    const api = { subscribe: shield(onMessage, async (_onMessage) => 'subscribed') }
+  it("snapshots a client's headers and keeps live headers for transformed file stubs", async () => {
+    const api = { subscribe: shield([shield.type.function], async (_onMessage: unknown) => 'subscribed') }
+    const path = '/subscribe.telefunc.ts'
+    registerTelefunction(api.subscribe, 'subscribe', path)
     onTestFinished(() => {
       clientConfig.headers = {}
     })
     const isWire = (request: Request) => request.headers.get('x-telefunc-request') === 'sse'
-    for (const getSubscribe of [
-      () => createClient<typeof api>().subscribe,
-      () => createClient<typeof api>({ headers: {} }).subscribe,
-      () => withContext(createClient<typeof api>().subscribe, { headers: {} }),
-      // As the transformer compiles a `.telefunc.ts` export for the client
-      () => withContext((...args: unknown[]) => remoteTelefunctionCall('', 'subscribe', args), { headers: {} }),
+    const fileStub = (...args: unknown[]) => remoteTelefunctionCall(path, 'subscribe', args)
+    for (const { subscribe, language } of [
+      {
+        subscribe: (headers: Record<string, string>) => createClient<typeof api>({ headers }).subscribe,
+        language: 'en',
+      },
+      {
+        subscribe: (headers: Record<string, string>) => withContext(createClient<typeof api>().subscribe, { headers }),
+        language: 'en',
+      },
+      {
+        subscribe: (headers: Record<string, string>) => {
+          clientConfig.headers = headers
+          return withContext(fileStub, { headers: {} })
+        },
+        language: 'fr',
+      },
     ]) {
       const requests: Request[] = []
       stubPage(api, requests)
       const headers = { 'x-language': 'en' }
-      clientConfig.headers = headers
-      const subscribed = getSubscribe()(() => {})
+      const subscribed = subscribe(headers)(() => {})
       headers['x-language'] = 'fr'
       expect(await subscribed).toBe('subscribed')
       await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
       expect(new Set(requests.filter(isWire).map((request) => request.headers.get('x-language')))).toEqual(
-        new Set(['fr']),
+        new Set([language]),
       )
     }
   })
 
-  it('reads no symbol as a telefunction, on the server as in the browser', () => {
-    for (const client of [createClient(), serverClient.createClient()] as Record<symbol, unknown>[]) {
-      expect(client[Symbol.iterator]).toBe(undefined)
-      expect(client[Symbol.toPrimitive]).toBe(undefined)
-    }
+  it('reads no symbol as a telefunction', () => {
+    const client = createClient() as Record<symbol, unknown>
+    expect(client[Symbol.iterator]).toBe(undefined)
+    expect(client[Symbol.toPrimitive]).toBe(undefined)
   })
 
-  it('gives useData() a key per server, default headers and function', () => {
+  it('gives each method a key containing only its name', () => {
     type Api = { identify: () => Promise<string>; locate: () => Promise<string> }
     const keyOf = (options: ClientOptions, name: keyof Api = 'identify') =>
       (createClient<Api>(options)[name] as { _key?: string })._key
-    expect(keyOf({})).toBeTypeOf('string')
-    expect(keyOf({})).not.toBe(keyOf({}, 'locate'))
-    expect(keyOf({ url: 'https://a.example/_telefunc' })).not.toBe(keyOf({ url: 'https://b.example/_telefunc' }))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({ headers: { 'X-Units': 'imperial' } }))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).not.toBe(keyOf({}))
-    expect(keyOf({ headers: { 'X-Units': 'metric' } })).toBe(keyOf({ headers: { 'x-units': 'metric' } }))
-    expect(keyOf({ headers: { 'X-Units': 'metric', 'Accept-Language': 'en' } })).toBe(
-      keyOf({ headers: { 'accept-language': 'en', 'x-units': 'metric' } }),
+    expect(keyOf({ url: 'https://a.example/_telefunc', headers: { Authorization: 'Bearer secret' } })).toBe(
+      'telefunc:client:identify',
     )
-    expect(keyOf({ headers: { 'Accept-Language': 'en', 'accept-language': 'fr' } })).not.toBe(
-      keyOf({ headers: { 'accept-language': 'fr' } }),
-    )
-    const options = { headers: { 'accept-language': 'de' } }
-    const { identify } = createClient<Api>(options) as { identify: { _key?: string } }
-    const germanKey = identify._key
-    options.headers['accept-language'] = 'en'
-    expect(identify._key).not.toBe(germanKey)
-    expect(createClient<Api>().identify.name).toBe('identify')
+    expect(keyOf({})).toBe('telefunc:client:identify')
+    expect(keyOf({}, 'locate')).toBe('telefunc:client:locate')
   })
 
   it('sends a File and a Blob to a telefunction that validates them', async () => {
@@ -659,28 +913,229 @@ describe('createClient()', () => {
     type Api = { orders: () => Query }
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
   })
+  it("passes relative RPC and event-stream requests to a client's fetch outside the browser", async () => {
+    const telefunctions = {
+      ping: async () => 'pong',
+      open: async () => {
+        const channel = new Channel<string, string>()
+        channel.listen((message) => channel.send(message))
+        return channel
+      },
+    }
+    const server = new Telefunc({ telefunctions })
+    const app = new Hono()
+    app.all('*', async (context) => (await server.serve({ request: context.req.raw })) ?? context.notFound())
+    const requests: { input: string; kind: string | null }[] = []
+    const client = createClient<typeof telefunctions>({
+      fetch: (input, init) => {
+        requests.push({ input: String(input), kind: new Headers(init?.headers).get('x-telefunc-request') })
+        return Promise.resolve(app.request(input, init))
+      },
+    })
+    expect(await client.ping()).toBe('pong')
+    const channel = await client.open()
+    try {
+      await channel.opened
+      const echoed = new Promise((resolve) => channel.listen(resolve))
+      await channel.send('echo')
+      expect(await echoed).toBe('echo')
+    } finally {
+      await channel.close()
+    }
+    expect(requests.some(({ kind }) => kind === 'sse')).toBe(true)
+    expect(requests.every(({ input }) => input.startsWith('/_telefunc?'))).toBe(true)
+  })
+
+  it('drops the external abort listener when an isolated extension request has finished', async () => {
+    class Datum {}
+    const prefix = '!TelefuncSpecDatum:'
+    let aborts = 0
+    const clientExtension = {
+      name: prefix,
+      requestTypes: [
+        {
+          prefix,
+          detect: (value: unknown): value is Datum => value instanceof Datum,
+          replace: () => ({
+            metadata: {},
+            close() {},
+            abort() {
+              aborts++
+            },
+          }),
+        },
+      ],
+    }
+    const serverExtension = {
+      name: prefix,
+      requestTypes: [{ prefix, revive: () => ({ value: { revived: true }, close() {}, abort() {} }) }],
+    }
+    clientConfig.extensions.push(clientExtension)
+    config.extensions.push(serverExtension)
+    onTestFinished(() => {
+      clientConfig.extensions.splice(clientConfig.extensions.indexOf(clientExtension), 1)
+      config.extensions.splice(config.extensions.indexOf(serverExtension), 1)
+    })
+    const telefunctions = { echo: shield([{ revived: shield.type.const(true) }], async (_value: Datum) => 'ok') }
+    const server = new Telefunc({ telefunctions })
+    const controller = new AbortController()
+    const { signal } = controller
+    const client = createClient<typeof telefunctions>({
+      fetch: async (url, init) => {
+        expect(getEventListeners(signal, 'abort')).toHaveLength(1)
+        return (await server.serve({ request: new Request(new URL(String(url), 'http://fixture.invalid'), init) }))!
+      },
+    })
+
+    expect(await withContext(client.echo, { signal })(new Datum())).toBe('ok')
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+    controller.abort()
+    expect(aborts).toBe(0)
+  })
+
+  it.skipIf(!gc)('cancels the stream of an isolated call once the app drops it unread', async () => {
+    let cancels = 0
+    const telefunctions = {
+      bytes: async () =>
+        new ReadableStream<Uint8Array>({
+          pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+          cancel: () => {
+            cancels++
+          },
+        }),
+    }
+    const server = new Telefunc({ telefunctions })
+    const client = createClient<typeof telefunctions>({
+      fetch: async (url, init) =>
+        (await server.serve({ request: new Request(new URL(String(url), 'http://fixture.invalid'), init) }))!,
+    })
+    const { signal } = new AbortController()
+    const readOne = async () => {
+      const reader = (await withContext(client.bytes, { signal })()).getReader()
+      await reader.read()
+      reader.releaseLock()
+    }
+    await readOne()
+    for (let i = 0; i < 20 && cancels === 0; i++) {
+      gc!()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(cancels).toBe(1)
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+  })
+
+  it('refuses returning cached channels inside the result of a direct call', async () => {
+    const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
+    const feed = new Channel()
+    const room = new BroadcastChannel({ key: 'room-2' })
+    let reads = 0
+    const telefunctions = {
+      feed: async () => [{ channel: feed.client }],
+      room: async () => new Map([['room', new Set([room])]]),
+      summary: async () => ({
+        get total() {
+          reads++
+          return 1
+        },
+      }),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await expect(client.feed()).rejects.toThrow()
+    await expect(client.room()).rejects.toThrow()
+    await client.summary()
+    expect(reads).toBe(0)
+  })
+
+  it('rejects an invalid Telefunc URL when wrapping a call with context', () => {
+    const { ping } = createClient<{ ping: () => Promise<string> }>()
+    expect(() => withContext(ping, { telefuncUrl: 'relative-without-slash' })).toThrow()
+  })
+
+  it('uses an HTTP document base for relative URLs, with location as fallback', () => {
+    vi.stubGlobal('location', { href: 'http://page.example/' })
+    vi.stubGlobal('document', { baseURI: 'https://api.example/assets/' })
+    expect(getHttpBaseUrl()).toBe('https://api.example/assets/')
+    vi.stubGlobal('document', { baseURI: 'about:blank' })
+    expect(getHttpBaseUrl()).toBe('http://page.example/')
+    vi.stubGlobal('document', undefined)
+    expect(getHttpBaseUrl()).toBe('http://page.example/')
+  })
+
+  it('refuses returning a Channel or BroadcastChannel from a bound in-process call', async () => {
+    const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
+    const telefunctions = {
+      direct: async () => new Channel(),
+      nested: async () => ({ channel: new Channel() }),
+      broadcast: async () => new BroadcastChannel({ key: 'room-1' }),
+      file: async () => new File(['ok'], 'note.txt'),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await expect(client.direct()).rejects.toThrow('returned a Channel from an in-process')
+    await expect(client.nested()).rejects.toThrow('returned a Channel from an in-process')
+    await expect(client.broadcast()).rejects.toThrow('returned a Channel from an in-process')
+    expect(await (await client.file()).text()).toBe('ok')
+  })
+
+  it("ignores the page's client config", async () => {
+    const telefunctions = {
+      where: async () => 'wire',
+      open: async () => {
+        const channel = new Channel<string, string>()
+        channel.listen((message) => channel.send(message))
+        return channel
+      },
+    }
+    const server = new Telefunc({ telefunctions })
+    const requests: { url: string; headers: Headers }[] = []
+    const fetch = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      requests.push({ url: String(input), headers: new Headers(init?.headers) })
+      return (await server.serve({ request: new Request(new URL(String(input), 'http://fixture.invalid'), init) }))!
+    }
+    const pageFetch = vi.fn(fetch)
+    onTestFinished(() => {
+      clientConfig.telefuncUrl = '/_telefunc'
+      clientConfig.headers = {}
+      clientConfig.fetch = globalThis.fetch
+      clientConfig.channel.transports = ['sse', 'ws']
+    })
+    clientConfig.telefuncUrl = 'http://page.invalid/_telefunc'
+    clientConfig.headers = { authorization: 'page' }
+    clientConfig.fetch = pageFetch
+    clientConfig.channel.transports = ['ws']
+
+    const bound = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions: { ...telefunctions, where: async () => 'direct' }, client: bound })
+    expect(await bound.where()).toBe('direct')
+    const client = createClient<typeof telefunctions>({ fetch })
+    expect(await client.where()).toBe('wire')
+    const channel = await client.open()
+    try {
+      const echoed = new Promise((resolve) => channel.listen(resolve))
+      await channel.send('echo')
+      expect(await echoed).toBe('echo')
+    } finally {
+      await channel.close()
+    }
+    expect(pageFetch).not.toHaveBeenCalled()
+    expect(requests.some(({ headers }) => headers.get('x-telefunc-request') === 'sse')).toBe(true)
+    expect(requests.every(({ url, headers }) => url.startsWith('/_telefunc?') && !headers.has('authorization'))).toBe(
+      true,
+    )
+  })
 })
 
 describe('getMarkedRequestUrl()', () => {
-  it.each([
-    { env: 'no window', window: undefined },
-    { env: 'no location', window: { scrollY: 0 } },
-    { env: 'about:blank', window: { location: { href: 'about:blank' } } },
-  ])('marks a root-relative URL with $env', ({ window }) => {
-    vi.stubGlobal('window', window)
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
+  it('marks a root-relative URL', () => {
     expect(getMarkedRequestUrl('/_telefunc?existing=1#fragment', 'txt')).toBe(
       '/_telefunc?existing=1&_telefunc=txt#fragment',
     )
   })
 
-  it('requires a base for protocol-relative URLs', () => {
-    vi.stubGlobal('window', undefined)
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
-    expect(() => getMarkedRequestUrl('//example.com/_telefunc', 'txt')).toThrow('Invalid URL')
+  it('replaces duplicate request markers and keeps the remaining URL', () => {
+    expect(getMarkedRequestUrl('/_telefunc?existing=1&_telefunc=ws&%5Ftelefunc=bin#fragment', 'txt')).toBe(
+      '/_telefunc?existing=1&_telefunc=txt#fragment',
+    )
   })
 })

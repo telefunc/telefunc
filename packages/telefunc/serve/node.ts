@@ -6,7 +6,11 @@ import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
-import { assertTelefunctions, type TelefunctionsOption } from '../node/server/runTelefunc/valueCatalog.js'
+import {
+  configureTelefunctions,
+  type Telefunctions,
+  type TelefunctionsOption,
+} from '../node/server/runTelefunc/valueCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -58,18 +62,26 @@ const globalObject = getGlobalObject('serve/node.ts', {
   ws: undefined as ReturnType<typeof crossws> | undefined,
 })
 
-interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
-  extends TelefuncServe<Req, Res> {}
-class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor(options?: TelefunctionsOption) {
-    return telefunc<Req, Res>(options)
+interface Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> extends TelefuncServe<Req, Res> {}
+class Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> {
+  constructor(options?: TelefunctionsOption<T>) {
+    return telefunc<Req, Res, T>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
-  telefunctions,
-}: TelefunctionsOption = {}): TelefuncServe<Req, Res> {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions<T>>(
+  options: TelefunctionsOption<T> = {},
+): TelefuncServe<Req, Res> {
+  configureTelefunctions(options)
+  const { telefunctions } = options
 
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>

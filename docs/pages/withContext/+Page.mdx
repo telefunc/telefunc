@@ -39,8 +39,8 @@ for await (const message of gen) {
 | `telefuncUrl` | `string` | Override <Link href="/telefuncUrl"><code>config.telefuncUrl</code></Link> for this call and its channels. |
 | `stream.transport` | <Link href="/transport#stream-transport">Stream transport</Link> | Override `config.stream.transport` for streaming. |
 | `channel.transports` | <Link href="/transport#channel-transport">Channel transport</Link> | Override `config.channel.transports` for channels. |
-| `channel.connectionKey` | `string` | By default, all channel calls to the same URL share one connection. Set a key to split calls across separate connections: calls with the same key share a connection, while different keys each get their own (keyless calls all share the default connection). |
-| `channel.idleTimeout` | `number` | How long (ms) to keep the underlying connection open after all channels close. Default: `60_000` (or `reconnectTimeout` if shorter); `0` closes it immediately. |
+| `channel.connectionKey` | `string` | On a browser page, calls on the same client with the same key share a connection. Calls from generated `.telefunc` files also share by key. Keyless calls use the default connection for their client. Outside a browser page, each call has its own connection. |
+| `channel.idleTimeout` | `number` | How long (ms) a browser page keeps its connection open after all channels close. Default: `60_000` (or `reconnectTimeout` if shorter); `0` closes it immediately. |
 
 
 ## See also

@@ -7,7 +7,7 @@ Call your NestJS services from the client through telefunctions.
 ## 1. Install
 
 ```bash
-npm install telefunc zod
+npm install telefunc
 ```
 
 ## 2. Telefunctions
@@ -17,13 +17,14 @@ npm install telefunc zod
 // Environment: server
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
 import type { OrdersService } from './orders.service'
 
 export function createApi(orders: OrdersService) {
   return {
     listOrders: async () => orders.list(),
-    createOrder: shield(z.string(), z.number(), async (sku, quantity) => orders.create(sku, quantity))
+    createOrder: shield([shield.type.string, shield.type.number], async (sku: string, quantity: number) =>
+      orders.create(sku, quantity)
+    )
   }
 }
 
@@ -31,8 +32,6 @@ export type Api = ReturnType<typeof createApi>
 ```
 
 > A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument: a call with arguments fails with a `ShieldValidationError`.
-
-> Without Zod, you can use Telefunc's built-in types, see <Link href="/shield#built-in-types" />.
 
 ## 3. Middleware
 
@@ -83,18 +82,15 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Without `url`, `createClient()` sends its requests to <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. It also takes `headers`, sent with each call.
+> Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
 
 ## Different domain
 
-If your NestJS backend runs on another domain than your frontend, pass its URL to `createClient()`:
+If your NestJS backend runs on another domain than your frontend, pass its URL to <Link href="/createClient">`createClient()`</Link>:
 
 ```ts
 // client/api.ts
 // Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Api } from '../server/src/api'
 
 export const api = createClient<Api>({ url: 'https://api.example.com/_telefunc' })
 ```
@@ -112,6 +108,7 @@ app.use(/* ... */)
 
 ## See also
 
+- <Link href="/createClient" />
 - <Link href="/Telefunc" />
 - <Link href="/shield" />
 - <Link href="/getContext" />

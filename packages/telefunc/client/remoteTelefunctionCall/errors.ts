@@ -23,7 +23,8 @@ function abortOnSignal(
   { telefunctionName, telefuncFilePath }: TelefuncId,
 ): () => void {
   const onAbort = () => abort(makeAbortError(undefined, { telefunctionName, telefuncFilePath }))
-  signal.addEventListener('abort', onAbort, { once: true })
+  if (signal.aborted) onAbort()
+  else signal.addEventListener('abort', onAbort, { once: true })
   return () => signal.removeEventListener('abort', onAbort)
 }
 

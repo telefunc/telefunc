@@ -1,10 +1,9 @@
 export { createClient }
 export type { Client, ClientOptions }
 
-import { remoteTelefunctionCall, mergeHeaders } from './remoteTelefunctionCall.js'
-import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
-import { randomUuid } from '../utils/randomUuid.js'
-import { defineClientCallerMeta } from './clientCallerMeta.js'
+import { remoteTelefunctionCall, canonicalHeaders } from './remoteTelefunctionCall.js'
+import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
 type Promisify<T> = T extends PromiseLike<infer U>
@@ -23,19 +22,49 @@ type ClientMethod<F> = F extends (...args: infer Args) => infer Return
   : never
 
 type Client<Api> = {
-  [K in keyof Api as K extends 'then' ? never : K]: ClientMethod<Api[K]>
+  [K in keyof Api as K extends 'then' | symbol ? never : K]: ClientMethod<Api[K]>
 }
 
 type ClientOptions = {
+  /**
+   * The URL of your Telefunc server: a pathname or a full URL.
+   *
+   * @default /_telefunc
+   *
+   * https://telefunc.com/createClient
+   */
   url?: string
+  /** HTTP headers sent with every call. https://telefunc.com/createClient */
   headers?: Record<string, string>
+  /**
+   * The function that sends the HTTP requests.
+   *
+   * @default globalThis.fetch
+   *
+   * https://telefunc.com/createClient
+   */
+  fetch?: typeof globalThis.fetch
 }
 
-function createClient<Api extends object = Record<string, any>>(options: ClientOptions = {}): Client<Api> {
-  const instanceConnectionKey = randomUuid()
+function createClient<Api extends object = Record<string, any>>({
+  url,
+  headers,
+  fetch,
+}: ClientOptions = {}): Client<Api> {
+  if (url !== undefined) assertTelefuncUrl(url)
+  const endpoint = url ?? '/_telefunc'
+  const headersCopy = headers && { ...headers }
+  const normalizedHeaders = headersCopy && Object.keys(headersCopy).length > 0 ? headersCopy : undefined
+  const state: ClientState = {
+    url: endpoint,
+    headers: normalizedHeaders,
+    fetch,
+    sessions: new WeakMap(),
+    renderConfig: { url: endpoint, canonicalHeaders: canonicalHeaders(normalizedHeaders) },
+  }
   const callers = new Map<string, Function>()
 
-  return new Proxy({} as Client<Api>, {
+  const client = new Proxy({} as Client<Api>, {
     get(_target, prop) {
       if (prop === 'then') {
         return undefined
@@ -46,24 +75,16 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
 
       let caller = callers.get(prop)
       if (!caller) {
-        caller = (...args: unknown[]) => {
-          const pending = getPendingContext()
-          const mergedContext: ClientCallContext = {
-            ...pending,
-            telefuncUrl: pending?.telefuncUrl ?? options.url,
-            headers: mergeHeaders(options.headers, pending?.headers),
-            channel: {
-              ...pending?.channel,
-              connectionKey: pending?.channel?.connectionKey ?? instanceConnectionKey,
-            },
-          }
-          return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
-        }
-        defineClientCallerMeta(caller, prop, options)
+        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, state)
+        Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
+        Object.defineProperty(caller, 'name', { value: prop })
+        registerClientCaller(caller, state.renderConfig)
         callers.set(prop, caller)
       }
 
       return caller
     },
   })
+  registerClientProxy(client, state)
+  return client
 }

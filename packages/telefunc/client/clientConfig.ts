@@ -1,8 +1,9 @@
 export { configUser as config }
-export { resolveClientConfig }
+export { resolveClientConfig, getClientExtensionTypes }
 export { getStreamTransport }
 
 import { assertUsage, assertWarning } from '../utils/assert.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
 import type {
@@ -122,15 +123,22 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
+function getClientExtensionTypes() {
+  return {
+    extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
+    extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
+  }
+}
+
 function resolveClientConfig(): ConfigResolved {
+  const extensions = getClientExtensionTypes()
   return {
     headers: configState.headers ?? configState.httpHeaders ?? null,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',
     fetch: configState.fetch ?? null,
     stream: configState.stream.transport ? { ...configState.stream } : undefined,
     channel: { transports: configState.channel.transports ?? [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
-    extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
-    extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
+    ...extensions,
   }
 }
 
@@ -143,11 +151,7 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
 
   if (prop === 'telefuncUrl') {
     assertUsage(typeof val === 'string', 'config.telefuncUrl should be a string')
-    const isIpAddress = (value: string) => /^\d/.test(value)
-    assertUsage(
-      val.startsWith('/') || val.startsWith('http') || isIpAddress(val),
-      `config.telefuncUrl (client-side) is '${val}' but it should be one of the following: a URL pathname (such as '/_telefunc'), a URL with origin (such as 'https://example.org/_telefunc'), or an IP address (such as '192.158.1.38') — see https://telefunc.com/telefuncUrl`,
-    )
+    assertTelefuncUrl(val)
     configState.telefuncUrl = val
   } else if (prop === 'headers') {
     assertUsage(
