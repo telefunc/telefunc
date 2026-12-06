@@ -26,11 +26,10 @@ export type Telefunctions = typeof telefunctions
 ```
 
 ```ts
-// server/index.ts
+// server/app.ts
 // Environment: server
 
 import { Hono } from 'hono'
-import { serve } from '@hono/node-server'
 import { Telefunc } from 'telefunc/node'
 import { telefunctions } from './telefunctions'
 
@@ -38,6 +37,14 @@ export const app = new Hono()
 const telefunc = new Telefunc({ telefunctions })
 
 app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+```
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { serve } from '@hono/node-server'
+import { app } from './app'
 
 serve({ fetch: app.fetch, port: 3000 })
 ```
@@ -84,7 +91,7 @@ const api = createClient<Telefunctions>({
 | `headers` | `Record<string, string>` | HTTP headers sent with every call, such as `Authorization`. |
 | `fetch` | `typeof fetch` | The function that sends the HTTP requests. Default: the global `fetch()`. |
 
-> A pathname `url` resolves against the page's URL. Outside a browser, use a full `url`, a custom `fetch`, or a <Link href="#server-side-rendering">bound client</Link>.
+> A pathname `url` resolves against the document's base URL. Outside a browser, use a full `url`, a custom `fetch`, or a <Link href="#server-side-rendering">bound client</Link>.
 
 > A client keeps the options it was created with. For a header that changes, such as a refreshed token, use <Link href="/withContext">`withContext()`</Link> or create a new client.
 
@@ -106,7 +113,7 @@ export const api = createClient<Telefunctions>()
 Bind it to your telefunctions:
 
 ```ts
-// server/index.ts
+// server/app.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
@@ -135,7 +142,7 @@ export function TodoList() {
 }
 ```
 
-> To give the telefunctions a context, wrap your page in `<TelefuncSSR context={{ user }}>` from `telefunc/react-streaming/server`. Outside a render, use <Link href="/provideTelefuncContext" />.
+> To give the telefunctions a context, wrap your page in `<TelefuncSSR context={{ user }}>` from `telefunc/react-streaming/server`. Outside a render, or when using `telefunc/async_hooks`, use <Link href="/provideTelefuncContext" />.
 
 > During hydration, `useData()` reuses the server's result for the same component, method, and arguments.
 
@@ -197,15 +204,15 @@ To go through your own app's middleware without a network request, pass the `app
 // Environment: server
 
 import { createClient } from 'telefunc/client'
-import { app } from './index'
+import { app } from './app'
 import type { Telefunctions } from './telefunctions'
 
 export const api = createClient<Telefunctions>({
-  fetch: (url, init) => app.request(url, init)
+  fetch: async (url, init) => app.request(url, init)
 })
 ```
 
-> Your `fetch` receives the `url` as is, here `'/_telefunc'`.
+> Your `fetch` receives the relative pathname with Telefunc's query parameters (for example `'/_telefunc?_telefunc=txt'`).
 
 
 ## Multiple clients
