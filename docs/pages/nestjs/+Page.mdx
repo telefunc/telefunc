@@ -82,11 +82,11 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Without `url`, `createClient()` sends its requests to <Link href="/telefuncUrl">`config.telefuncUrl`</Link>, by default `/_telefunc` on the page's own server. It also takes `headers` and a custom `fetch`. Pass a full `url` to call it from outside a browser.
+> Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
 
 ## Different domain
 
-If your NestJS backend runs on another domain than your frontend, pass its <Link href="/telefuncUrl">URL</Link> to `createClient()`:
+If your NestJS backend runs on another domain than your frontend, pass its URL to <Link href="/createClient">`createClient()`</Link>:
 
 ```ts
 // client/api.ts
@@ -108,6 +108,7 @@ app.use(/* ... */)
 
 ## See also
 
+- <Link href="/createClient" />
 - <Link href="/Telefunc" />
 - <Link href="/shield" />
 - <Link href="/getContext" />

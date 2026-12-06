@@ -52,52 +52,9 @@ async function onClick(form) {
 
 > Over HTTP, a telefunction without <Link href="/shield">`shield()`</Link> accepts no argument. The low-level <Link href="/serve">`serve()`</Link> takes `telefunctions` too.
 
-The client works in any runtime with `fetch()`, including browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native. Use a full `url` to call a remote server from an environment without an HTTP origin.
-
-> During hydration, `useData(api.method, ...args)` reuses the server result for the same component, method, and arguments. After hydration, different client URLs or headers use separate results.
+For the client's options, server-side rendering, calls from other servers, and multiple clients, see <Link href="/createClient" />.
 
 Example: <Link href="/nestjs" />.
-
-### Call during server-side rendering
-
-When the renderer and the telefunctions run in the same process, define a client that your server and components can import.
-
-```ts
-// api.ts
-// Environment: server & client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server/telefunctions'
-
-export const api = createClient<Telefunctions>()
-```
-
-Bind that client in your server setup.
-
-```ts
-// server/telefunc.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import { api } from '../api'
-import { telefunctions } from './telefunctions'
-
-export const telefunc = new Telefunc({ telefunctions, client: api })
-```
-
-With a relative URL and native Fetch, the bound client invokes the telefunctions directly on the server. Provide request data with <Link href="/provideTelefuncContext" />. A full URL or a custom Fetch function sends the call through the HTTP handler (required for returning a `Channel` or `BroadcastChannel`).
-
-To run through your app's HTTP handler in the same process, pass the relative URL to its Fetch API. For example, with Hono:
-
-```ts
-// server/telefunc-fetch.ts
-// Environment: server
-
-import { config } from 'telefunc/client'
-import { app } from './app'
-
-config.fetch = (url, init) => app.request(url, init)
-```
 
 ## Vite plugin
 

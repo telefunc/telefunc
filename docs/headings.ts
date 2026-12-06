@@ -316,6 +316,15 @@ const headings = [
   },
   {
     level: 4,
+    title: 'Client',
+  },
+  {
+    level: 2,
+    title: '`createClient()`',
+    url: '/createClient',
+  },
+  {
+    level: 4,
     title: 'Stream',
   },
   {
