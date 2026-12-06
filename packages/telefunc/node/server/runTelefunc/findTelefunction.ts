@@ -1,5 +1,6 @@
 export { findTelefunction }
 
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assert, assertUsage, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import type { Telefunction } from '../types.js'
@@ -51,7 +52,7 @@ function getNotFoundErrMsg(
   fileExports: Record<string, unknown> | null,
 ): string {
   const { catalog, telefuncFilePath, telefunctionName } = runContext
-  let errMsg = `Telefunction ${telefunctionName}() (${telefuncFilePath || '`telefunctions`'}) not found: `
+  let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
   if (!catalog) {
     errMsg +=
       telefuncFilePath === ''

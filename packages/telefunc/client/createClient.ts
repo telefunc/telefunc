@@ -4,6 +4,7 @@ export type { Client, ClientOptions }
 import { remoteTelefunctionCall, mergeHeaders } from './remoteTelefunctionCall.js'
 import { withContext, getPendingContext, type ClientCallContext } from './withContext.js'
 import { randomUuid } from '../utils/randomUuid.js'
+import { defineClientCallerMeta } from './clientCallerMeta.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
 type Promisify<T> = T extends PromiseLike<infer U>
@@ -30,7 +31,7 @@ type ClientOptions = {
   headers?: Record<string, string>
 }
 
-function createClient<Api extends Record<string, any>>(options: ClientOptions = {}): Client<Api> {
+function createClient<Api extends object = Record<string, any>>(options: ClientOptions = {}): Client<Api> {
   const instanceConnectionKey = randomUuid()
   const callers = new Map<string, Function>()
 
@@ -58,12 +59,7 @@ function createClient<Api extends Record<string, any>>(options: ClientOptions = 
           }
           return withContext(remoteTelefunctionCall, mergedContext)('', prop, args)
         }
-        // `useData()` caches a call by its `_key`: clients of different servers or default headers mustn't share it.
-        Object.defineProperty(caller, '_key', {
-          enumerable: true,
-          get: () => JSON.stringify([options.url ?? '', Array.from(new Headers(options.headers)), prop]),
-        })
-        Object.defineProperty(caller, 'name', { value: prop })
+        defineClientCallerMeta(caller, prop, options)
         callers.set(prop, caller)
       }
 

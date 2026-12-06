@@ -19,10 +19,21 @@ type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'in
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
 
 function getMarkedRequestUrl(telefuncUrl: string, requestKind: RequestKind): string {
-  const base = typeof window === 'undefined' ? undefined : window.location.href
-  const url = new URL(telefuncUrl, base)
-  url.searchParams.set(REQUEST_KIND_PARAM, requestKind)
-  return url.href
+  const base = typeof window === 'undefined' ? undefined : window.location?.href
+  const rootRelative = telefuncUrl.startsWith('/') && !telefuncUrl.startsWith('//')
+  let url: URL | undefined
+  if (!rootRelative) {
+    url = new URL(telefuncUrl, base)
+  } else if (base) {
+    try {
+      url = new URL(telefuncUrl, base)
+    } catch {
+      // A base such as `about:blank` cannot resolve a root-relative URL.
+    }
+  }
+  const marked = url ?? new URL(telefuncUrl, 'http://localhost')
+  marked.searchParams.set(REQUEST_KIND_PARAM, requestKind)
+  return url ? marked.href : `${marked.pathname}${marked.search}${marked.hash}`
 }
 
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {

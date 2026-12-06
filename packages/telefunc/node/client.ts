@@ -1,4 +1,6 @@
 import type { config as ClientConfig } from '../client/clientConfig.js'
+import type { Client, ClientOptions, createClient as ClientCreateClient } from '../client/createClient.js'
+import { defineClientCallerMeta } from '../client/clientCallerMeta.js'
 
 // no-op
 /** The client's config, which code shared with the client writes to on the server too: here, writes do nothing. */
@@ -17,17 +19,21 @@ export {
   ChannelCloseUnknownError,
 } from '../wire-protocol/channel/channelErrors.js'
 export const withContext = <F extends (...args: any[]) => any>(fn: F, _ctx?: any): F => fn
-export const createClient = () => {
-  return new Proxy(
-    {},
-    {
-      get(_target, prop) {
-        if (prop === 'then' || typeof prop !== 'string') return undefined
-        return () => {}
-      },
+export const createClient: typeof ClientCreateClient = <Api>(options: ClientOptions = {}) => {
+  const callers = new Map<string, () => void>()
+  return new Proxy({} as Client<Api>, {
+    get(_target, prop) {
+      if (prop === 'then' || typeof prop !== 'string') return undefined
+      let caller = callers.get(prop)
+      if (!caller) {
+        caller = () => {}
+        defineClientCallerMeta(caller, prop, options)
+        callers.set(prop, caller)
+      }
+      return caller
     },
-  )
+  })
 }
-export type { Client, ClientOptions } from '../client/createClient.js'
+export type { Client, ClientOptions }
 /** @deprecated */
 export const onTelefunctionRemoteCallError = () => {}

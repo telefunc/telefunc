@@ -1,13 +1,11 @@
 export { throwAbortError, makeAbortError, abortOnSignal, throwBugError, makeBugError }
 
+import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import { createAbortError, type AbortError } from '../../shared/Abort.js'
 import { callOnAbortListeners } from './onAbort.js'
 import { STATUS_BODY_INTERNAL_SERVER_ERROR } from '../../shared/constants.js'
 
-function makeAbortError(
-  abortValue: unknown,
-  messageOrContext?: string | { telefunctionName: string; telefuncFilePath: string },
-) {
+function makeAbortError(abortValue: unknown, messageOrContext?: string | TelefuncId) {
   return createAbortError(abortValue, getAbortMessage(messageOrContext))
 }
 
@@ -22,17 +20,17 @@ function throwAbortError(telefunctionName: string, telefuncFilePath: string, abo
 function abortOnSignal(
   signal: AbortSignal,
   abort: (abortError: AbortError) => void,
-  { telefunctionName, telefuncFilePath }: { telefunctionName: string; telefuncFilePath: string },
+  { telefunctionName, telefuncFilePath }: TelefuncId,
 ): () => void {
   const onAbort = () => abort(makeAbortError(undefined, { telefunctionName, telefuncFilePath }))
   signal.addEventListener('abort', onAbort, { once: true })
   return () => signal.removeEventListener('abort', onAbort)
 }
 
-function getAbortMessage(messageOrContext?: string | { telefunctionName: string; telefuncFilePath: string }) {
+function getAbortMessage(messageOrContext?: string | TelefuncId) {
   if (!messageOrContext) return undefined
   if (typeof messageOrContext === 'string') return messageOrContext
-  return `Aborted telefunction call ${messageOrContext.telefunctionName}() (${messageOrContext.telefuncFilePath}).`
+  return `Aborted telefunction call ${formatTelefuncId(messageOrContext)}.`
 }
 
 function makeBugError(errMsg = `${STATUS_BODY_INTERNAL_SERVER_ERROR} — see server logs`): Error {

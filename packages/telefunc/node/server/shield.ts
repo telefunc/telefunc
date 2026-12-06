@@ -10,6 +10,7 @@ export { buildShieldValidators }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
 
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
@@ -45,7 +46,7 @@ type ShieldErrorDetail = {
 function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig): void {
   if (!((shieldErrors.dev && !isProduction()) || (shieldErrors.prod && isProduction()))) return
   const parts = [
-    `Shield Validation Error: ${detail.subject} on telefunction ${detail.telefunctionName}() (${detail.telefuncFilePath}) has the wrong type.`,
+    `Shield Validation Error: ${detail.subject} on telefunction ${formatTelefuncId(detail)} has the wrong type.`,
   ]
   if (detail.extra) parts.push(detail.extra)
   parts.push(`Wrong type: ${detail.wrongType}`)
