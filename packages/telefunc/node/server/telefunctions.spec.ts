@@ -505,6 +505,15 @@ describe('createClient()', () => {
     expect(requests[1]).toMatch(/^\/_telefunc\?/)
   })
 
+  it('calls a bound client only at its own URL', async () => {
+    const telefunctions = { store: async () => 'north' }
+    const api = createClient<typeof telefunctions>({ url: '/one' })
+    new Telefunc({ telefunctions, client: api })
+    expect(await api.store()).toBe('north')
+    expect(await withContext(api.store, { telefuncUrl: '/one' })()).toBe('north')
+    expect(() => withContext(api.store, { telefuncUrl: '/two' })()).toThrow('There is no HTTP origin')
+  })
+
   it('caches a typed client method by name outside a browser', () => {
     interface InterfaceApi {
       identify(): Promise<string>
