@@ -59,14 +59,14 @@ export const onNewTodo = shield(
 
 Use `isFile()` and `isBlob()` to check a file or a blob that the client sends:
 
-```js
-// Upload.telefunc.js
+```ts
+// Upload.telefunc.ts
 // Environment: server
 
 import { shield, isFile } from 'telefunc'
 import { z } from 'zod'
 
-export const onUpload = shield(z.custom(isFile), async (file) => {
+export const onUpload = shield(z.custom<File>(isFile), async (file) => {
   // file.name, file.size, await file.text(), ...
 })
 ```
