@@ -1,7 +1,5 @@
 import { testGenerateShield } from './generateShield.js'
 import { expect, describe, it } from 'vitest'
-import { parse } from '@babel/parser'
-import { __applyShield, __applyArgumentShields, getArgumentShields, shieldType } from '../../../server/shield.js'
 
 describe('generateShield', () => {
   it('generateShield, one telefunction', async () => {
@@ -30,7 +28,7 @@ export function doSomethingElse(arg: string | number, arg2: { val?: number }) {
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
       __applyShield(doSomething, [__telefunc_t.string]);
-      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.number, __telefunc_t.string), { 'val': __telefunc_t.optional(__telefunc_t.number) }]);
+      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.number, __telefunc_t.string), { val: __telefunc_t.optional(__telefunc_t.number) }]);
       "
     `)
   })
@@ -66,7 +64,7 @@ const someFunc = async ({ name }: { name: string }) => {
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(someFunc, [{ 'name': __telefunc_t.string }]);
+      __applyShield(someFunc, [{ name: __telefunc_t.string }]);
       "
     `)
   })
@@ -147,8 +145,8 @@ export function onDogArg(d: { __brand_animal: true; __brand_dog: true }) {}
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onAnimalArg, [__telefunc_t['animal']]);
-      __applyShield(onDogArg, [__telefunc_t['dog']]);
+      __applyShield(onAnimalArg, [__telefunc_t.animal]);
+      __applyShield(onDogArg, [__telefunc_t.dog]);
       "
     `)
   })
@@ -244,7 +242,7 @@ export function onClassArg(foo: Foo) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onClassArg, [{ 'x': __telefunc_t.number }]);
+      __applyShield(onClassArg, [{ x: __telefunc_t.number }]);
       "
     `)
   })
@@ -306,7 +304,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
       __applyShield(onCbNestedReturn, [__telefunc_t.function]);
-      __applyArgumentShields(onCbNestedReturn, { "0": { return: [{ 'inner': __telefunc_t.function }] } });
+      __applyArgumentShields(onCbNestedReturn, { "0": { return: [{ inner: __telefunc_t.function }] } });
       "
     `)
   })
@@ -327,7 +325,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onAnonOpts, [{ 'onProgress': __telefunc_t.function }]);
+      __applyShield(onAnonOpts, [{ onProgress: __telefunc_t.function }]);
       __applyArgumentShields(onAnonOpts, { "0.onProgress": { return: [__telefunc_t.const(undefined)] } });
       "
     `)
@@ -344,18 +342,6 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     `)
   })
 
-  it('callback nested in a MAPPED object arg → compound path key "0.cb"', async () => {
-    const code = `type Fields<T> = { [K in keyof T]: T[K] }
-export function onMappedOpts(opts: Fields<{ cb: (s: string) => Promise<number> }>) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __shieldType;
-      __applyShield(onMappedOpts, [{ 'cb': __telefunc_t.function }]);
-      __applyArgumentShields(onMappedOpts, { "0.cb": { return: [__telefunc_t.number] } });
-      "
-    `)
-  })
-
   it('callback in a shield() field map → compound path key "0.cb", as for the plain nested parameter', async () => {
     const code = `import { shield } from '../../../server/shield.js'
 import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
@@ -366,61 +352,10 @@ export async function onPlain({ cb }: { cb: Callback }) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onShielded, [{ 'cb': __telefunc_t.function }]);
+      __applyShield(onShielded, [{ cb: __telefunc_t.function }]);
       __applyArgumentShields(onShielded, { "0.cb": { return: [__telefunc_t.number] } });
-      __applyShield(onPlain, [{ 'cb': __telefunc_t.function }]);
+      __applyShield(onPlain, [{ cb: __telefunc_t.function }]);
       __applyArgumentShields(onPlain, { "0.cb": { return: [__telefunc_t.number] } });
-      "
-    `)
-  })
-
-  it('quotes field map keys in generated shields, including a nested callback', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
-declare const text: StandardSchemaV1<string>
-declare const callback: StandardSchemaV1<(s: string) => Promise<number>>
-export const onShielded = shield({ 'display-name': text, "a'b": callback }, async () => {})`
-    const shieldedSrc = await testGenerateShield(code)
-    expect(() => new Function(shieldedSrc.replace(/^import .*$/m, ''))).not.toThrow()
-    expect(shieldedSrc).toContain(`'display-name': __telefunc_t.string`)
-    expect(shieldedSrc).toContain(`"0.a'b": { return: [__telefunc_t.number] }`)
-  })
-
-  it('optional or defaulted callback in a shield() field map → compound path key "0.cb"', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
-type Callback = (s: string) => Promise<number>
-declare const optionalCb: StandardSchemaV1<Callback | undefined>
-declare const defaultedCb: StandardSchemaV1<Callback | undefined, Callback>
-export const onOptional = shield({ cb: optionalCb }, async ({ cb }) => cb?.('a'))
-export const onDefaulted = shield({ cb: defaultedCb }, async ({ cb }) => cb('a'))`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __shieldType;
-      __applyShield(onOptional, [{ 'cb': __telefunc_t.optional(__telefunc_t.function) }]);
-      __applyArgumentShields(onOptional, { "0.cb": { return: [__telefunc_t.number] } });
-      __applyShield(onDefaulted, [{ 'cb': __telefunc_t.optional(__telefunc_t.function) }]);
-      __applyArgumentShields(onDefaulted, { "0.cb": { return: [__telefunc_t.number] } });
-      "
-    `)
-  })
-
-  it('recursive optional types → walked once per path, while siblings of one optional type are each walked', async () => {
-    const code = `type Callback = (s: string) => Promise<number>
-type Category = { name: string; parent?: Category; onRename?: Callback }
-type A = { b?: B }
-type B = { a?: A }
-type Handlers = { onDone?: Callback }
-export async function onCategory(category: Category): Promise<Category> { return category }
-export async function onMutual(a: A) {}
-export async function onSiblings(opts: { first?: Handlers; second?: Handlers }) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __shieldType;
-      __applyReturnShields(onCategory, { "onRename": { args: [__telefunc_t.string] } });
-      __applyArgumentShields(onCategory, { "0.onRename": { return: [__telefunc_t.number] } });
-      __applyShield(onSiblings, [{ 'second': __telefunc_t.optional({ 'onDone': __telefunc_t.optional(__telefunc_t.function) }), 'first': __telefunc_t.optional({ 'onDone': __telefunc_t.optional(__telefunc_t.function) }) }]);
-      __applyArgumentShields(onSiblings, { "0.first.onDone": { return: [__telefunc_t.number] }, "0.second.onDone": { return: [__telefunc_t.number] } });
       "
     `)
   })
@@ -431,7 +366,7 @@ export function onNamedOpts(opts: NamedOpts) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onNamedOpts, [{ 'onProgress': __telefunc_t.function }]);
+      __applyShield(onNamedOpts, [{ onProgress: __telefunc_t.function }]);
       "
     `)
   })
@@ -519,15 +454,6 @@ export function onMultiMarker(arg: Multi) {}`
       "
     `)
   })
-
-  it('emits valid JavaScript for a hyphenated extension shield name', async () => {
-    const code = `import type { TELEFUNC_SHIELDS } from './shieldKey.js'
-type QuoteStream = { readonly [TELEFUNC_SHIELDS]: { 'price-update': number } }
-export async function subscribe(): Promise<QuoteStream> { throw Error('unused') }`
-    const generated = await testGenerateShield(code)
-    expect(generated).toContain('"price-update": [__telefunc_t.number]')
-    expect(parse(generated, { sourceType: 'module' }).errors).toEqual([])
-  })
 })
 
 describe('ShieldTypeMap extensions', () => {
@@ -536,7 +462,7 @@ describe('ShieldTypeMap extensions', () => {
   // so every `declare global { … ShieldTypeMap … }` accumulates across tests. Each test
   // below therefore uses a UNIQUE brand so its arg matches only its own key, keeping the
   // snapshots order-independent. Reuse a brand across tests and they'll cross-contaminate.
-  it('basic single match', async () => {
+  it('basic single match → __telefunc_t.<key>', async () => {
     const code = `declare global {
   namespace Telefunc {
     interface ShieldTypeMap {
@@ -548,7 +474,7 @@ export function onWidget(a: { __brand_widget: true }) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
-      __applyShield(onWidget, [__telefunc_t['widget']]);
+      __applyShield(onWidget, [__telefunc_t.widget]);
       "
     `)
   })
@@ -566,33 +492,9 @@ export function onGizmoCb(cb: () => Promise<{ __brand_gizmo: true }>) {}`
       "import { __applyShield, __shieldType, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __shieldType;
       __applyShield(onGizmoCb, [__telefunc_t.function]);
-      __applyArgumentShields(onGizmoCb, { "0": { return: [__telefunc_t['gizmo']] } });
+      __applyArgumentShields(onGizmoCb, { "0": { return: [__telefunc_t.gizmo] } });
       "
     `)
-  })
-
-  it('installs a hyphenated extension verifier for an optional callback return', async () => {
-    const code = `declare global {
-  namespace Telefunc {
-    interface ShieldTypeMap {
-      'market-quote': { __brand_market_quote: true }
-    }
-  }
-}
-export async function publish(getQuote?: () => Promise<{ __brand_market_quote: true }>) {}`
-    const generated = await testGenerateShield(code)
-    const publish = async () => {}
-    const quoteVerifier = { __brand_market_quote: shieldType.const(true) }
-    const applyShields = new Function(
-      'publish',
-      '__applyShield',
-      '__applyArgumentShields',
-      '__shieldType',
-      generated.replace(/^import .*$/m, ''),
-    )
-    applyShields(publish, __applyShield, __applyArgumentShields, { ...shieldType, 'market-quote': quoteVerifier })
-    expect(getArgumentShields(publish)?.['0']?.return?.[0]).toBe(quoteVerifier)
-    expect(generated).toContain("__telefunc_t['market-quote']")
   })
 })
 

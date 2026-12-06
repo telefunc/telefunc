@@ -18,7 +18,6 @@ import path from 'node:path'
 import pc from '@brillout/picocolors'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
-const JS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 /** The three code outputs shield generation emits per telefunction:
  *  - `Main`   — `__applyShield(fn, [...verifiers])` — arg-shape validator tuple.
@@ -303,14 +302,7 @@ function walkSites(
   out: { segments: string[]; name: string; expr: string }[],
   shieldsEscapedName: string,
   segments: string[] = [],
-  ancestors = new Set<ts.Type>(),
 ): void {
-  // An optional or defaulted value is shielded wherever it is given
-  const nonNullable = type.getNonNullableType()
-  if (nonNullable.compilerType !== type.compilerType) {
-    type = nonNullable
-    typeRef = `NonNullable<${typeRef}>`
-  }
   if (type.getCallSignatures().length > 0) {
     out.push({ segments, name: callableName, expr: callableExpr(typeRef) })
     return
@@ -323,36 +315,30 @@ function walkSites(
     // non-TS client bypass the type contract for positions TypeScript marks uninhabited.
     for (const entry of shieldsProp.getTypeAtLocation(locationNode).getProperties()) {
       const name = entry.getName()
-      out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, ${JSON.stringify(name)}>>}]\`` })
+      out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, '${name}'>>}]\`` })
     }
     return
   }
-  // A recursive type is walked once per path, since its nested occurrences never end
-  if (ancestors.has(type.compilerType)) return
-  ancestors.add(type.compilerType)
-  function visitChild(childType: Type, segment: string, childRef: string) {
-    walkSites(
-      childType,
-      childRef,
-      locationNode,
-      callableName,
-      callableExpr,
-      out,
-      shieldsEscapedName,
-      [...segments, segment],
-      ancestors,
-    )
-  }
   if (type.isTuple()) {
-    type.getTupleElements().forEach((el, i) => visitChild(el, String(i), `${typeRef}[${i}]`))
-  } else if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
-    // A mapped type is what a `shield()` field map's argument type resolves to
+    type.getTupleElements().forEach((el, i) => {
+      walkSites(el, `${typeRef}[${i}]`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
+        ...segments,
+        String(i),
+      ])
+    })
+    return
+  }
+  // A mapped type is what a `shield()` field map's argument type resolves to
+  if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
     for (const prop of type.getProperties()) {
       const name = prop.getName()
-      visitChild(prop.getTypeAtLocation(locationNode), name, `${typeRef}[${JSON.stringify(name)}]`)
+      const propType = prop.getTypeAtLocation(locationNode)
+      walkSites(propType, `${typeRef}['${name}']`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
+        ...segments,
+        name,
+      ])
     }
   }
-  ancestors.delete(type.compilerType)
 }
 
 /** Group parallel `sites` + `values` by path-key, returning `"path": { name: value, ... }` fragments
@@ -368,8 +354,7 @@ function formatEntries(
     const key = toPathKey(segments)
     let entries = byKey.get(key)
     if (!entries) byKey.set(key, (entries = []))
-    const propName = JS_IDENTIFIER_RE.test(name) ? name : JSON.stringify(name)
-    entries.push(`${propName}: ${values[i]}`)
+    entries.push(`${name}: ${values[i]}`)
   }
   return Array.from(byKey, ([key, entries]) => `${JSON.stringify(key)}: { ${entries.join(', ')} }`).join(', ')
 }
