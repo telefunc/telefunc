@@ -241,6 +241,20 @@ describe('shield', () => {
     createClient<{ onNewMilestone: typeof onNewMilestone }>().onNewMilestone({ name: 'Release', deadline: null })
     type Milestone = { name: string; ownerId: number | undefined }
     shield([{ name: t.string, ownerId: t.optional(t.number) }], async (milestone: Milestone) => milestone)
+
+    const holder = {
+      prefix: 'lang:',
+      show: shield(
+        [{ locale: t.string, precision: t.optional(t.number) }],
+        async function (this: { prefix: string }, { locale }: { locale: string; precision: number | undefined }) {
+          return this.prefix + locale
+        },
+      ),
+    }
+    holder.show({ locale: 'en' })
+    const show = holder.show
+    // @ts-expect-error Omitting an optional field still requires the receiver
+    show({ locale: 'en' })
   }
 
   // Let TS believe that `testTypescript*` are not dangling

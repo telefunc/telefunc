@@ -122,6 +122,24 @@ describe('serve({ telefunctions })', () => {
     expect(await answer('rawTitle', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
   })
 
+  it('honors a function-first shield declaration on a wrapper and preserves its aliases', async () => {
+    const t = shield.type
+    const currency = shield([t.const('EUR')], async (code: string) => code)
+    const eurOnly = shield([t.const('EUR')], currency)
+    const raw = async (code: string) => code
+    shield(currency, [t.string])
+    shield(raw, [t.string])
+    const answer = async (name: string, code: string) => {
+      const res = await call({ file: '', name, args: [code] }, { currency, eurOnly, raw })
+      return [res.statusCode, await res.getBody()]
+    }
+
+    expect(await answer('currency', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
+    expect(await answer('raw', 'USD')).toEqual([200, expect.stringContaining('"USD"')])
+    expect(await answer('eurOnly', 'USD')).toEqual([422, 'Shield Validation Error'])
+    expect(await answer('eurOnly', 'EUR')).toEqual([200, expect.stringContaining('"EUR"')])
+  })
+
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwing = shield(
@@ -498,7 +516,7 @@ describe('createClient()', () => {
     expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
   })
 
-  it('types client calls without the server receiver and preserves generic methods', () => {
+  it('requires a receiver for unbound methods and preserves generic and overloaded client calls', () => {
     async function echo<T extends string | number>(this: void, value: T): Promise<T> {
       return value
     }
@@ -509,19 +527,30 @@ describe('createClient()', () => {
       return typeof value === 'string' ? value.length : String(value)
     }
 
+    const service = {
+      prefix: 'Dr. ',
+      greetWithPrefix: shield(string, async function (this: { prefix: string }, name) {
+        return this.prefix + name
+      }),
+    }
     const api = {
       greet: shield(string, async function (this: { prefix: string } | undefined, name) {
         return (this?.prefix ?? 'Hello ') + name
       }),
-      greetWithPrefix: shield(string, async function (this: { prefix: string }, name) {
-        return this.prefix + name
+      greetNullable: shield(string, async function (this: { prefix: string } | null, name) {
+        return (this?.prefix ?? 'Hello ') + name
       }),
+      greetWithPrefix: service.greetWithPrefix,
+      boundGreet: service.greetWithPrefix.bind(service),
       identity: async <T>(value: T) => value,
       echo,
       convert,
     }
     const client = createClient<typeof api>()
     expectTypeOf(() => client.greet('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(() => client.greetNullable('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(() => client.boundGreet('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    // @ts-expect-error An unbound method requires a receiver
     expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
     expectTypeOf(() => client.echo(42 as const)).returns.toEqualTypeOf<Promise<42>>()

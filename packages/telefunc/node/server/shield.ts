@@ -155,6 +155,7 @@ function shield<
   telefunction: Telefunction,
 ): Telefunction &
   ((
+    this: ThisParameterType<Telefunction>,
     ...args: { [I in keyof TelefunctionArguments]: OptionalFields<TelefunctionArguments[I]> }
   ) => ReturnType<Telefunction>)
 function shield(...args: unknown[]): Function {
@@ -170,7 +171,10 @@ function shield(...args: unknown[]): Function {
       '[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example `export const onNewTodo = shield([shield.type.string], async (text) => {})`. See https://telefunc.com/shield',
       { onlyOnce: true },
     )
-    installShield(arg1, arg2)
+    const verifier = Array.isArray(arg2) ? shieldType.tuple(...arg2) : arg2
+    installShield(arg1, verifier)
+    const wrapper = shieldWrappers.get(arg1)
+    if (wrapper) shieldWrappers.set(arg1, { handler: wrapper.handler, layers: [{ kind: 'types', verifier }] })
     return arg1
   }
   if (args.length === 2 && isTelefunction(arg2) && (Array.isArray(arg1) || isVerifier(arg1))) {

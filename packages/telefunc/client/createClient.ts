@@ -14,6 +14,14 @@ type Promisify<T> = T extends PromiseLike<infer U>
 
 type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
 
+type ClientThis<F> = void extends ThisParameterType<F>
+  ? unknown
+  : undefined extends ThisParameterType<F>
+    ? unknown
+    : null extends ThisParameterType<F>
+      ? unknown
+      : ThisParameterType<F>
+
 // Keep generics and overloads when the client can use the original promise-returning signature.
 type ClientMethod<F> = F extends (...args: infer Args) => infer Return
   ? [F, keyof F | ExtraPromiseKeys<Return>, void] extends [
@@ -22,7 +30,7 @@ type ClientMethod<F> = F extends (...args: infer Args) => infer Return
       ThisParameterType<F>,
     ]
     ? F
-    : (...args: Args) => Promisify<Return>
+    : (this: ClientThis<F>, ...args: Args) => Promisify<Return>
   : never
 
 type Client<Api> = {
