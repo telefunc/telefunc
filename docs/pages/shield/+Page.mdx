@@ -21,10 +21,7 @@ import { shield } from 'telefunc'
 import { z } from 'zod'
 
 const onNewTodo = shield(z.string(), async (text) => {
-  // `text` is guaranteed to be a `string`: if `onNewTodo(42)` is called then Telefunc
-  // throws a `ShieldValidationError`. Its message says that `text` should be a `string`
-  // when your server code calls it; when the client calls it, the server logs that reason
-  // if shield-error logging is enabled.
+  // `text` is guaranteed to be a `string`
 })
 ```
 
@@ -33,7 +30,7 @@ The telefunction receives the values your schemas return, so a schema can also c
 
 > With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
 
-> When you pass the schemas or built-in types before the telefunction, the telefunction that `shield()` returns validates the calls from the client and the calls from your server code.
+> The telefunction that `shield()` returns validates the calls from the client and the calls from your server code. A call from your server code rejects with a `ShieldValidationError` that says which argument is wrong, while a call from the client receives a generic error and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
@@ -50,14 +47,11 @@ import { shield } from 'telefunc'
 const t = shield.type
 
 export const onNewTodo = shield([t.string], async (text) => {
-  // `text` is guaranteed to be a `string`: if `onNewTodo(42)` is called then Telefunc
-  // throws a `ShieldValidationError`. Its message says that `text` should be a `string`
-  // when your server code calls it; when the client calls it, the server logs that reason
-  // if shield-error logging is enabled.
+  // `text` is guaranteed to be a `string`
 })
 ```
 
-> The built-in types pass the arguments unchanged.
+> When you pass the built-in types as an array, the telefunction receives the arguments unchanged, and an object argument with a field you didn't declare is rejected.
 
 > Use `t.file` and `t.blob` to accept uploads, also inside a field map.
 
