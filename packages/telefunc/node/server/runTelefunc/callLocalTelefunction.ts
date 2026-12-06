@@ -5,9 +5,7 @@ import { hasServerChannel, type LocalTelefunctionCall } from '../../../shared/lo
 import { assertUsage } from '../../../utils/assert.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { noop } from '../../../utils/noop.js'
-import { setAbortController } from '../../../client/abort.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
-import { addAsyncGeneratorInterface } from '../../../client/remoteTelefunctionCall/asyncGeneratorInterface.js'
 import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { getRawContext, restoreContext } from '../context/context.js'
@@ -18,10 +16,10 @@ type RunInContext = <T>(fn: () => T) => T
 
 function callLocalTelefunction(
   telefunctions: Telefunctions,
-  { telefunctionName, telefuncFilePath, args, headers, controller, externalSignal }: LocalTelefunctionCall,
+  { telefunctionName, args, headers, controller, externalSignal }: LocalTelefunctionCall,
 ): Promise<unknown> {
   assertUsage(
-    !headers || Object.keys(headers).length === 0,
+    !headers,
     'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
   )
   const telefunction = Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
@@ -29,17 +27,14 @@ function callLocalTelefunction(
     typeof telefunction === 'function',
     `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
   )
-  const id = { telefunctionName, telefuncFilePath }
+  const id = { telefunctionName, telefuncFilePath: '' }
   const context = getRawContext()
   const runInContext: RunInContext = context ? (fn) => restoreContext(context, fn) : (fn) => fn()
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
-  const result = run(telefunction)
-  setAbortController(result, controller)
-  addAsyncGeneratorInterface(result, controller)
-  return result
+  if (signal.aborted) return Promise.reject(makeAbortError(undefined, id))
+  return run(telefunction)
 
   async function run(telefunction: Function): Promise<unknown> {
-    if (signal.aborted) throw makeAbortError(undefined, id)
     const returned: unknown = telefunction(...args)
     assertTelefunctionResult(returned, id)
     const value: unknown = await waitForResult(returned, signal, id)

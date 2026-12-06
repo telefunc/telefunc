@@ -6,7 +6,6 @@ import { getGlobalObject } from '../utils/getGlobalObject.js'
 
 type LocalTelefunctionCall = {
   telefunctionName: string
-  telefuncFilePath: string
   args: unknown[]
   headers: Record<string, string> | undefined
   controller: AbortController

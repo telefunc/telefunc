@@ -52,71 +52,71 @@ function remoteTelefunctionCall(
     const overrides = mergeHeaders(undefined, pending?.headers)
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
-    if (!page && explicit && !customFetch && url.startsWith('/')) {
-      const invoke = getLocalTelefunctionInvoker(explicit.client)
-      if (invoke) {
-        return invoke({
-          telefunctionName,
-          telefuncFilePath,
-          args: telefunctionArgs,
-          headers,
-          controller: abortController,
-          externalSignal: signal,
-        })
+    const invoke =
+      !page && explicit && !customFetch && url.startsWith('/')
+        ? getLocalTelefunctionInvoker(explicit.client)
+        : undefined
+    if (invoke) {
+      result = invoke({
+        telefunctionName,
+        args: telefunctionArgs,
+        headers,
+        controller: abortController,
+        externalSignal: signal,
+      })
+    } else {
+      const telefuncUrl = resolveTelefuncUrl(url, customFetch)
+      const fetch = customFetch ? rawFetch : rawFetch.bind(globalThis)
+      const connectionKey = pending?.channel?.connectionKey
+      const session = !page
+        ? new Session(true)
+        : explicit
+          ? getExplicitSession(explicit.sessions, rawFetch, telefuncUrl, connectionKey, headers)
+          : getPageSession(telefuncUrl)
+      const callContext = {
+        ...config,
+        telefuncFilePath,
+        telefunctionName,
+        telefuncUrl,
+        headers,
+        fetch,
+        abortController,
+        session,
+        connectionKey,
+        channelIdleTimeout: pending?.channel?.idleTimeout,
+        channel: { transports: pending?.channel?.transports ?? config.channel.transports },
+        stream: pending?.stream?.transport ? pending.stream : config.stream,
+        extensions: pending?.extensions,
       }
-    }
-    const telefuncUrl = resolveTelefuncUrl(url, customFetch)
-    const fetch = customFetch ? rawFetch : rawFetch.bind(globalThis)
-    const connectionKey = pending?.channel?.connectionKey
-    const session = !page
-      ? new Session(true)
-      : explicit
-        ? getExplicitSession(explicit.sessions, rawFetch, telefuncUrl, connectionKey, headers)
-        : getPageSession(telefuncUrl)
-    const callContext = {
-      ...config,
-      telefuncFilePath,
-      telefunctionName,
-      telefuncUrl,
-      headers,
-      fetch,
-      abortController,
-      session,
-      connectionKey,
-      channelIdleTimeout: pending?.channel?.idleTimeout,
-      channel: { transports: pending?.channel?.transports ?? config.channel.transports },
-      stream: pending?.stream?.transport ? pending.stream : config.stream,
-      extensions: pending?.extensions,
-    }
 
-    session.startCall()
-    const externalAbort = () => abortController.abort()
-    let owners = 1
-    const release = () => {
-      if (--owners === 0) signal?.removeEventListener('abort', externalAbort)
-    }
-    const retain = () => {
-      owners++
-      return release
-    }
-    signal?.addEventListener('abort', externalAbort, { once: true })
-    if (signal?.aborted) externalAbort()
-
-    try {
-      if (abortController.signal.aborted) {
-        result = rejectAborted(telefunctionName, telefuncFilePath)
+      session.startCall()
+      const externalAbort = () => abortController.abort()
+      let owners = 1
+      const release = () => {
+        if (--owners === 0) signal?.removeEventListener('abort', externalAbort)
+      }
+      const retain = () => {
+        owners++
+        return release
+      }
+      try {
+        if (signal?.aborted) {
+          abortController.abort()
+          result = rejectAborted(telefunctionName, telefuncFilePath)
+          release()
+          session.finishCall()
+        } else {
+          signal?.addEventListener('abort', externalAbort, { once: true })
+          const context = { ...callContext, retain: signal ? retain : undefined }
+          const request = serializeTelefunctionArguments(context, telefunctionArgs)
+          result = runCall({ ...context, ...request }, release)
+        }
+      } catch (error) {
         release()
         session.finishCall()
-      } else {
-        const context = { ...callContext, retain: signal ? retain : undefined }
-        const request = serializeTelefunctionArguments(context, telefunctionArgs)
-        result = runCall({ ...context, ...request }, release)
+        abortController.abort()
+        throw error
       }
-    } catch (error) {
-      release()
-      session.finishCall()
-      abortController.abort()
-      throw error
     }
   }
 
