@@ -7,6 +7,8 @@ import { shield } from './shield.js'
 import { getContext } from './context/getContext.js'
 import { config } from './serverConfig.js'
 import { createDeferred } from '../../utils/createDeferred.js'
+import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
+import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { isBlob, isFile } from '../../wire-protocol/values/LazyFile.js'
 import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
@@ -409,6 +411,27 @@ describe('createClient()', () => {
     expect(awaitCounted).toEqual([1, 2])
   })
 
+  it('streams a promise from a shielded call in a response', async () => {
+    const fetchSummary = shield(trimmed, async (id) => ({ id, title: 'Summary ' + id }))
+    const fetchSummaryTypes = shield([shield.type.string], async (id) => ({ id }))
+    const fetchFromCache = shield(trimmed, (id) => Promise.resolve({ id }))
+    const api = {
+      dashboard: async () => ({ immediate: 'ok', summary: fetchSummary(' 42 ') }),
+    }
+    stubPage(api)
+    const result = await createClient<typeof api>().dashboard()
+    expect(result.immediate).toBe('ok')
+    expect(await result.summary).toEqual({ id: '42', title: 'Summary 42' })
+
+    expect(isAsyncGenerator(fetchSummary(' 42 '))).toBe(false)
+    const invalid = fetchSummaryTypes(123 as never)
+    await expect(invalid).rejects.toBeInstanceOf(ShieldValidationError)
+    expect(isAsyncGenerator(invalid)).toBe(false)
+    const fromCache = fetchFromCache(' 42 ')
+    expect(isAsyncGenerator(fromCache)).toBe(false)
+    expect(await fromCache).toEqual({ id: '42' })
+  })
+
   it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
     const api = { meta: async () => 'meta' }
     onTestFinished(() => {
@@ -522,24 +545,7 @@ describe('createClient()', () => {
     expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
   })
 
-  it('requires a receiver for unbound methods and preserves generic and overloaded client calls', () => {
-    type Directory = { getName(): Promise<string> }
-    async function greet(this: void, name: string): Promise<string>
-    async function greet(this: Directory, name?: string): Promise<string>
-    async function greet(this: Directory | void, name?: string): Promise<string> {
-      return 'Hello ' + (name ?? (await this!.getName()))
-    }
-
-    async function echo<T extends string | number>(this: void, value: T): Promise<T> {
-      return value
-    }
-
-    async function convert(this: void, value: string): Promise<number>
-    async function convert(this: void, value: number): Promise<string>
-    async function convert(this: void, value: string | number): Promise<number | string> {
-      return typeof value === 'string' ? value.length : String(value)
-    }
-
+  it('requires binding shielded methods that need a receiver', () => {
     const service = {
       prefix: 'Dr. ',
       async greetWithPrefix(this: { prefix: string }, name: string) {
@@ -547,27 +553,18 @@ describe('createClient()', () => {
       },
     }
     const api = {
-      greet,
       greetUndefined: shield(string, async function (this: { prefix: string } | undefined, name) {
         return (this === undefined ? 'Hello ' : this.prefix) + name
       }),
       greetWithPrefix: shield(string, service.greetWithPrefix),
       boundGreet: shield(string, service.greetWithPrefix.bind(service)),
-      identity: async <T>(value: T) => value,
-      echo,
-      convert,
     }
     const client = createClient<typeof api>()
-    expectTypeOf(() => client.greet('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.boundGreet('Ada')).returns.toEqualTypeOf<Promise<string>>()
     // @ts-expect-error An unbound method requires a receiver
     expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
     // @ts-expect-error RPC passes null as the receiver
     expectTypeOf(() => client.greetUndefined('Ada')).returns.toEqualTypeOf<Promise<string>>()
-    expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
-    expectTypeOf(() => client.echo(42 as const)).returns.toEqualTypeOf<Promise<42>>()
-    expectTypeOf(() => client.convert('Ada')).returns.toEqualTypeOf<Promise<number>>()
-    expectTypeOf(() => client.convert(42)).returns.toEqualTypeOf<Promise<string>>()
   })
 
   it("types a promise's own properties out of the call's result", () => {

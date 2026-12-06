@@ -22,6 +22,7 @@ import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isFile, isBlob } from '../../wire-protocol/values/LazyFile.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
@@ -30,7 +31,7 @@ import {
   assertShieldArg,
   formatIssues,
   isStandardSchema,
-  validateArguments,
+  validateArgumentsSyncOrAsync,
   type InferInputs,
   type InferOutputs,
   type OptionalUndefined,
@@ -108,6 +109,7 @@ const isVerifierKey = '__telefunc_isVerifier'
 const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
+const AsyncFunction = (async () => {}).constructor
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
@@ -119,6 +121,14 @@ type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, in
   : Promise<Awaited<Return>>
 // A field of an object argument whose type accepts `undefined` may be omitted
 type OptionalFields<T> = T extends Record<string, unknown> ? OptionalUndefined<T> : T
+type WidenOptionalFields<F extends (...args: any[]) => unknown> = F extends (
+  this: infer This,
+  ...args: infer Args
+) => infer Return
+  ? { [I in keyof Args]: OptionalFields<Args[I]> } extends Args
+    ? F
+    : F & ((this: This, ...args: { [I in keyof Args]: OptionalFields<Args[I]> }) => Return)
+  : F
 
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
@@ -150,14 +160,7 @@ function shield<
   A extends unknown[],
   TelefunctionArguments extends [...A],
   Telefunction extends (...args: TelefunctionArguments) => unknown,
->(
-  telefunctionShield: [...TelefunctionArguments],
-  telefunction: Telefunction,
-): Telefunction &
-  ((
-    this: ThisParameterType<Telefunction>,
-    ...args: { [I in keyof TelefunctionArguments]: OptionalFields<TelefunctionArguments[I]> }
-  ) => ReturnType<Telefunction>)
+>(telefunctionShield: [...TelefunctionArguments], telefunction: Telefunction): WidenOptionalFields<Telefunction>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
@@ -213,22 +216,34 @@ function installShield(telefunction: Telefunction, telefunctionShield: Telefunct
 function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
+  const isAsyncHandler = handler instanceof AsyncFunction
   const telefunction = function (this: unknown, ...args: unknown[]) {
     const verified = verifyOuter(verifier, args)
-    if (verified !== true) return toCallResult(Promise.reject(new ShieldValidationError(verified)))
+    if (verified !== true) {
+      const rejected = Promise.reject(new ShieldValidationError(verified))
+      return isAsyncHandler ? rejected : toCallResult(rejected)
+    }
     return handler.apply(this, args)
   }
+  registerWrapper(telefunction, handler, { kind: 'types', verifier })
   // Keep the handler's own enumerable properties, such as the `cache` of a memoized function
   for (const key of Reflect.ownKeys(handler)) {
     const isInternal = typeof key === 'string' && key.startsWith('__telefunc_')
     if (!isInternal && Object.prototype.propertyIsEnumerable.call(handler, key)) {
-      ;(telefunction as any)[key] = (handler as any)[key]
+      Object.defineProperty(telefunction, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => (handler as any)[key],
+        set: (value) => {
+          ;(handler as any)[key] = value
+        },
+      })
     }
   }
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   if (!shieldWrappers.has(handler)) installShield(handler, verifier)
   installShield(telefunction, verifier)
-  return registerWrapper(telefunction, handler, { kind: 'types', verifier })
+  return telefunction
 }
 
 function shieldWithSchemas(args: unknown[]): Function {
@@ -243,9 +258,20 @@ function shieldWithSchemas(args: unknown[]): Function {
   )
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
   const shieldArgs = args as ShieldArg[]
+  const isAsyncHandler = handler instanceof AsyncFunction
   const telefunction = function (this: unknown, ...telefunctionArgs: unknown[]) {
-    // The handler gets the parsed arguments, as for a call from a client
-    return toCallResult(validateAndCall(getRawContext(), shieldArgs, handler, this, telefunctionArgs))
+    const context = getRawContext()
+    const validated = validateArgumentsSyncOrAsync(shieldArgs, telefunctionArgs)
+    if (isAsyncHandler) return validateAndCall(context, validated, handler, this)
+    if (isPromise(validated)) return toCallResult(validateAndCall(context, validated, handler, this))
+    if (validated.issues !== undefined) {
+      return toCallResult(Promise.reject(new ShieldValidationError(formatIssues(validated.issues))))
+    }
+    try {
+      return handler.apply(this, validated.value)
+    } catch (error) {
+      return toCallResult(Promise.reject(error))
+    }
   }
   return registerWrapper(telefunction, handler, { kind: 'schemas', shieldArgs })
 }
@@ -280,8 +306,7 @@ function getShieldedHandler(telefunction: Telefunction): Function {
   return shieldWrappers.get(telefunction)?.handler ?? telefunction
 }
 
-/** The result of a call made on the server: a promise that can also be iterated, so it works for a handler that
- *  returns a promise or an async generator. */
+/** Lets a caller await or iterate when validation is async or the call fails before its return shape is known. */
 function toCallResult(result: Promise<unknown>) {
   // Whoever awaits or iterates the result gets its error, however late they start
   result.catch(noop)
@@ -311,12 +336,11 @@ function toCallResult(result: Promise<unknown>) {
 
 async function validateAndCall(
   context: Context | null,
-  shieldArgs: readonly ShieldArg[],
+  validation: ReturnType<typeof validateArgumentsSyncOrAsync>,
   handler: Function,
   thisArg: unknown,
-  args: unknown[],
 ) {
-  const validated = await validateArguments(shieldArgs, args)
+  const validated = await validation
   if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
   const callHandler = () => handler.apply(thisArg, validated.value)
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call

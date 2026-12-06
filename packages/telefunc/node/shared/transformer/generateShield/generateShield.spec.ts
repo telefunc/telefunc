@@ -91,6 +91,14 @@ export function onWithTypedCallback(cb: (n: number) => Promise<number>) {}
     `)
   })
 
+  it('generates the callback return shield from an annotated handler parameter', async () => {
+    const code = `import { shield } from '../../../server/shield.js'
+export const getQuote = shield([shield.type.any], async (cb: () => Promise<number>) => cb())`
+    expect(await testGenerateShield(code)).toContain(
+      '__applyArgumentShields(getQuote, { "0": { return: [__telefunc_t.number] } });',
+    )
+  })
+
   it('shielded-marker entries: every type (void, never, unknown) yields a concrete runtime shield', async () => {
     const code = `
 import type { TELEFUNC_SHIELDS } from './shieldKey.js'

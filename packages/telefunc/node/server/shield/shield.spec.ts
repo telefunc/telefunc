@@ -1,6 +1,7 @@
 import { inspect } from 'node:util'
 import { checkType } from '../../../utils/checkType.js'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
+import { serve } from '../telefunc.js'
 import { string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { createClient } from '../../../client/createClient.js'
@@ -58,16 +59,34 @@ describe('shield', () => {
     // Like lodash's `memoize()`
     const cache = new Map<string, Promise<number>>()
     const byRegion = Symbol('byRegion')
-    const loadPrice = Object.assign(async (sku: string) => sku.length, {
-      cache,
-      [byRegion]: new Map<string, number>(),
-      [inspect.custom]: () => '<price lookup>',
-    })
+    let price = 3
+    const loadPrice = Object.assign(
+      async (sku: string) => {
+        const hit = loadPrice.cache.get(sku)
+        if (hit) return hit
+        const result = Promise.resolve(price)
+        loadPrice.cache.set(sku, result)
+        return result
+      },
+      { cache, [byRegion]: new Map<string, number>(), [inspect.custom]: () => '<price lookup>' },
+    )
     const getPrice = shield([shield.type.string], loadPrice)
     expect(getPrice.cache).toBe(cache)
     expect(getPrice[byRegion]).toBe(loadPrice[byRegion])
     expect(inspect(getPrice)).toBe('<price lookup>')
     expect(await getPrice('SKU')).toBe(3)
+    price = 4
+    getPrice.cache = new Map()
+    const direct = await getPrice('SKU')
+    const response = await serve({
+      url: '/_telefunc',
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+      body: JSON.stringify({ file: '', name: 'getPrice', args: ['SKU'] }),
+      telefunctions: { getPrice },
+    })
+    expect([direct, response.statusCode, await response.getBody()]).toEqual([4, 200, '{"ret":4}'])
+    expect(getPrice.cache).toBe(loadPrice.cache)
     await expect(getPrice(1 as never)).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
@@ -220,6 +239,12 @@ describe('shield', () => {
 
   function testTypescriptInferred() {
     const t = shield.type
+    type Order = { sku: string }
+    const save = shield([t.any], async (order: Order) => order.sku)
+    expectTypeOf(save).parameters.toEqualTypeOf<[order: Order]>()
+    // @ts-expect-error The handler still requires an Order
+    save(42)
+
     shield([t.string, t.optional(t.number)], async (text, times) => {
       expectTypeOf(text).toEqualTypeOf<string>()
       expectTypeOf(times).toEqualTypeOf<number | undefined>()

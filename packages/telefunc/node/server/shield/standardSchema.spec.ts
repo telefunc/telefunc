@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import type { Telefunctions } from '../runTelefunc/valueCatalog.js'
 import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
 
@@ -39,6 +40,16 @@ describe('shield()', () => {
     }
     const getterMessage = schema<string>(() => ({ issues: [new Issue()] }))
     await expect(shield(getterMessage, async () => {})('a')).rejects.toThrow('0: must be a string (was a number)')
+  })
+
+  it('returns a plain promise when an async handler rejects', async () => {
+    const fail = shield(string, async () => {
+      throw new Error('boom')
+    })
+    const pending = fail('x')
+    expect(pending.constructor).toBe(Promise)
+    expect(isAsyncGenerator(pending)).toBe(false)
+    await expect(pending).rejects.toThrow('boom')
   })
 
   it('refuses more arguments than it has schemas, before any validator runs', async () => {
@@ -187,7 +198,7 @@ describe('shield()', () => {
       schema<{ name: string }>((value) => ({ value: value as { name: string } })),
       async (user) => user.name,
     )
-    const rows = shield(string, async function* (id) {
+    const rows = shield(delayedString, async function* (id) {
       yield id
     })
     const failing = shield(string, async function* (id) {
