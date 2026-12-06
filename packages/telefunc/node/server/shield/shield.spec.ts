@@ -2,6 +2,7 @@ import { checkType } from '../../../utils/checkType.js'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { createClient } from '../../../client/createClient.js'
 import { expect, expectTypeOf, describe, it, vi } from 'vitest'
 
 describe('shield', () => {
@@ -220,6 +221,18 @@ describe('shield', () => {
     expectTypeOf(shield<Args, Args, typeof order>(order, [t.string, t.number])).toEqualTypeOf<typeof order>()
     // @ts-expect-error The shield doesn't match the telefunction's arguments
     shield([t.number], async (_text: string) => {})
+    // @ts-expect-error The telefunction accepts fewer values than its shield
+    shield([t.or(t.string, t.number)], async (_text: string) => {})
+    const onNewMilestone = shield(
+      [{ name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) }],
+      async ({ ownerId }) => {
+        expectTypeOf(ownerId).toEqualTypeOf<number | undefined>()
+      },
+    )
+    onNewMilestone({ name: 'Release', deadline: null })
+    createClient<{ onNewMilestone: typeof onNewMilestone }>().onNewMilestone({ name: 'Release', deadline: null })
+    type Milestone = { name: string; ownerId: number | undefined }
+    shield([{ name: t.string, ownerId: t.optional(t.number) }], async (milestone: Milestone) => milestone)
   }
 
   // Let TS believe that `testTypescript*` are not dangling

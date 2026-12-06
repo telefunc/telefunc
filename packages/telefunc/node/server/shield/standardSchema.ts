@@ -2,7 +2,7 @@ export { validateArguments }
 export { assertShieldArg }
 export { isStandardSchema }
 export { formatIssues }
-export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutputs }
+export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutputs, OptionalUndefined }
 
 import { assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'

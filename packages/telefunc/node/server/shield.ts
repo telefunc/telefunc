@@ -32,6 +32,7 @@ import {
   validateArguments,
   type InferInputs,
   type InferOutputs,
+  type OptionalUndefined,
   type ShieldArg,
 } from './shield/standardSchema.js'
 
@@ -117,6 +118,8 @@ type ShieldedReturn<Return> = [Return] extends [AsyncGenerator<infer Y, infer R,
     ? Return
     : Promise<Return>
   : Promise<Awaited<Return>>
+// A field of an object argument whose type accepts `undefined` may be omitted
+type OptionalFields<T> = T extends Record<string, unknown> ? OptionalUndefined<T> : T
 
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
@@ -144,7 +147,13 @@ function shield<
   A extends unknown[],
   TelefunctionArguments extends [...A],
   Telefunction extends (...args: TelefunctionArguments) => unknown,
->(telefunctionShield: [...TelefunctionArguments], telefunction: Telefunction): Telefunction
+>(
+  telefunctionShield: [...TelefunctionArguments],
+  telefunction: Telefunction,
+): Telefunction &
+  ((
+    ...args: { [I in keyof TelefunctionArguments]: OptionalFields<TelefunctionArguments[I]> }
+  ) => ReturnType<Telefunction>)
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
