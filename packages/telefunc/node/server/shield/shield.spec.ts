@@ -2,6 +2,7 @@ import { inspect } from 'node:util'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
+import type { StandardSchemaV1 } from '../index.js'
 import { priority, string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { createClient } from '../../../client/createClient.js'
@@ -306,24 +307,68 @@ describe('shield', () => {
     await expect(repeat('Notes', '2' as never)).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
-  it('validates a built-in array as one argument and a tuple in both forms', async () => {
+  it('validates a built-in array as one argument', async () => {
     const t = shield.type
     const join = shield(t.array(t.string), async (values) => {
       expectTypeOf(values).toEqualTypeOf<string[]>()
       return values.join(',')
     })
+    expect(await join(['A', 'B'])).toBe('A,B')
+    await expect(join(['A', 2 as never])).rejects.toBeInstanceOf(ShieldValidationError)
+
+    const address = { street: t.string, unit: t.optional(t.number) }
+    const addresses = t.array(address)
+    const route = shield(addresses, async (rows) => rows[0]?.street)
+    const rows: shield.infer<typeof addresses> = [{ street: 'Main' }]
+    expect(await route(rows)).toBe('Main')
+    // @ts-expect-error The street is required
+    await expect(route([{ unit: 1 }])).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('accepts one argument with the built-in any schema, even when the handler needs none', async () => {
+    const t = shield.type
+    const echo = shield(t.any, async (value) => {
+      expectTypeOf(value).toBeAny()
+      return value
+    })
+    const ack = shield(t.any, async () => 'ack')
+    expect(await echo(42)).toBe(42)
+    expect(await ack({ event: 'finished' })).toBe('ack')
+  })
+
+  it('validates a built-in tuple as one argument or field', async () => {
+    const t = shield.type
     const pair = t.tuple(t.string, t.number)
-    const inArguments = shield(pair, async (name, count) => `${name}:${count}`)
+    const schema: StandardSchemaV1<[string, number]> = pair
+    const direct = shield(pair, async ([name, count]) => `${name}:${count}`)
+    const typed = shield(schema, async ([name, count]) => `${name}:${count}`)
+    const telefunctions = { direct, typed }
+
+    for (const name of ['direct', 'typed'] as const) {
+      const format = telefunctions[name]
+      expect(await format(['A', 2])).toBe('A:2')
+      // @ts-expect-error The tuple is one argument
+      await expect(format('A', 2)).rejects.toBeInstanceOf(ShieldValidationError)
+
+      function call(args: unknown[]) {
+        return serve({
+          url: '/_telefunc',
+          method: 'POST',
+          headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+          body: JSON.stringify({ file: '', name, args }),
+          telefunctions,
+        })
+      }
+      const accepted = await call([['A', 2]])
+      expect([accepted.statusCode, await accepted.getBody()]).toEqual([200, '{"ret":"A:2"}'])
+      expect((await call(['A', 2])).statusCode).toBe(422)
+    }
+
     const inField = shield({ pair }, async ({ pair }) => {
       expectTypeOf(pair).toEqualTypeOf<[string, number]>()
       return pair.join(':')
     })
-    expectTypeOf(inArguments).parameters.toEqualTypeOf<[string, number]>()
-    expect(await join(['A', 'B'])).toBe('A,B')
-    expect(await inArguments('A', 2)).toBe('A:2')
     expect(await inField({ pair: ['A', 2] })).toBe('A:2')
-    await expect(join(['A', 2 as never])).rejects.toBeInstanceOf(ShieldValidationError)
-    await expect(inArguments('A', '2' as never)).rejects.toBeInstanceOf(ShieldValidationError)
     await expect(inField({ pair: ['A', '2' as never] })).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
@@ -435,7 +480,7 @@ describe('shield', () => {
     t.optional(t.array(t.number)),
   )
   it('shield - full', () => {
-    shield(myTelefunctionShield, myTelefunction)
+    shield(myTelefunction, myTelefunctionShield)
     function myTelefunction(...[]: any) {}
     expect(shieldApply(myTelefunction, [{ a: 1 }, 'b', [22, 33]])).toBe(true)
     expect(shieldApply(myTelefunction, [{ a: 0 }, null, []])).toBe(true)
@@ -534,10 +579,60 @@ describe('shield', () => {
     show({ locale: 'en' })
   }
 
+  function testTypescriptOverloads() {
+    const t = shield.type
+    // @ts-expect-error An array schema expects one array argument
+    shield(t.array(t.string), async (name: string) => name.toUpperCase())
+    // @ts-expect-error An array schema doesn't validate positional strings
+    shield(t.array(t.string), async (...names: string[]) => names.join(','))
+    // @ts-expect-error A standalone array schema can't use the synchronous legacy overload
+    shield(t.array(t.string), () => 'ack')
+    // @ts-expect-error There is only one schema
+    shield(t.any, async (a: string, b: number) => a + b)
+    // @ts-expect-error A schema-first handler must return a promise or async generator
+    const stream: ReadableStream = shield(t.any, () => new ReadableStream())()
+    expectTypeOf(stream).toEqualTypeOf<ReadableStream>()
+    // @ts-expect-error A tuple schema expects a single tuple argument
+    shield(t.tuple(t.string, t.number), async (a: string, b: number) => a + b)
+
+    const handler = async (value: null) => value
+    type Args = Parameters<typeof handler>
+    shield<Args, Args, typeof handler>([t.const(null)], handler)
+    shield<Args, Args, typeof handler>(handler, [t.const(null)])
+
+    const undefinedHandler = async (value: undefined) => value
+    type UndefinedArgs = Parameters<typeof undefinedHandler>
+    shield<UndefinedArgs, UndefinedArgs, typeof undefinedHandler>([t.const(undefined)], undefinedHandler)
+    shield<UndefinedArgs, UndefinedArgs, typeof undefinedHandler>(undefinedHandler, [t.const(undefined)])
+
+    const anyHandler = async (value: any) => value
+    type AnyArgs = Parameters<typeof anyHandler>
+    shield<AnyArgs, AnyArgs, typeof anyHandler>([t.any], anyHandler)
+    shield<AnyArgs, AnyArgs, typeof anyHandler>(anyHandler, [t.any])
+
+    const orderHandler = async (value: { sku: string }) => value.sku
+    type OrderArgs = Parameters<typeof orderHandler>
+    shield<OrderArgs, OrderArgs, typeof orderHandler>([t.any], orderHandler)
+    shield<OrderArgs, OrderArgs, typeof orderHandler>(orderHandler, [t.any])
+    // @ts-expect-error A number schema can't validate an order
+    shield<OrderArgs, OrderArgs, typeof orderHandler>([t.number], orderHandler)
+
+    const nullOnly = shield([t.const(null)], async (value) => {
+      expectTypeOf(value).toEqualTypeOf<null>()
+    })
+    expectTypeOf(nullOnly).parameters.toEqualTypeOf<[null]>()
+    const add = shield([{ text: t.string, done: t.optional(t.boolean) }], async (todo) => {
+      expectTypeOf(todo.done).toEqualTypeOf<boolean | undefined>()
+      todo.text = todo.text.trim()
+    })
+    add({ text: 'Read' })
+  }
+
   // Let TS believe that `testTypescript*` are not dangling
   if (1 !== 1) {
     testTypescriptBasics()
     testTypescriptFull()
     testTypescriptInferred()
+    testTypescriptOverloads()
   }
 })
