@@ -30,7 +30,7 @@ The telefunction receives the values your schemas return, so a schema can also c
 
 > With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
 
-> The telefunction that `shield()` returns validates the calls from the client and the calls from your server code. A call from your server code rejects with a `ShieldValidationError` that says which argument is wrong, while a call from the client receives a generic error and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
+> When you pass the schemas or built-in types before the telefunction, the returned function validates calls from both client and server code before the handler runs. Server calls reject with a `ShieldValidationError` that says which argument is wrong. Client calls receive a generic error, and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
@@ -51,7 +51,7 @@ export const onNewTodo = shield([t.string], async (text) => {
 })
 ```
 
-> When you pass the built-in types as an array, the telefunction receives the arguments unchanged, and an object argument with a field you didn't declare is rejected.
+> The built-in types pass arguments unchanged. In the array form, a plain object literal like `[{ title: t.string }]` rejects extra defined fields such as `{ title: 'Todo', count: 1 }`.
 
 > Use `t.file` and `t.blob` to accept uploads, also inside a field map.
 
