@@ -471,14 +471,14 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     )
     const wrongType = 'config.telefuncFiles should be a list of paths'
     assertUsage(Array.isArray(val), wrongType)
-    val.forEach((item: unknown) => {
+    for (const item of val) {
       assertUsage(typeof item === 'string', wrongType)
       assertUsage(pathIsAbsolute(item), `[config.telefuncFiles] ${item} should be an absolute path`)
       assertUsage(
         isTelefuncFilePath(toPosixPath(item)),
         `[config.telefuncFiles] ${item} doesn't contain \`.telefunc.\``,
       )
-    })
+    }
     configState.telefuncFiles = val
   } else if (prop === 'disableEtag') {
     assertUsage(typeof val === 'boolean', 'config.disableEtag should be a boolean')
