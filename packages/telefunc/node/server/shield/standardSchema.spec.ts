@@ -137,6 +137,14 @@ describe('shield()', () => {
     expectTypeOf(addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
     const list = shield(string, optionalNumber, async (_id, _limit) => [1])
     expectTypeOf(list).parameters.toEqualTypeOf<[string, (number | undefined)?]>()
+    const filters = ['project', 'area'].map(() => optionalNumber)
+    const byPriority = shield(priority, ...filters, async (group, ...ids) => [group, ...ids])
+    expectTypeOf(byPriority).parameters.toEqualTypeOf<[('low' | 'high' | undefined)?, ...(number | undefined)[]]>()
+    const byPage = shield(optionalNumber, ...filters, async (...pages) => pages)
+    expectTypeOf(byPage).parameters.toEqualTypeOf<[(number | undefined)?, ...(number | undefined)[]]>()
+    expectTypeOf(byPriority).toBeCallableWith()
+    expectTypeOf(byPriority).toBeCallableWith('high', 1, 2)
+    expectTypeOf(byPage).toBeCallableWith()
     const stream = shield(string, async function* (_id) {
       yield 1
     })

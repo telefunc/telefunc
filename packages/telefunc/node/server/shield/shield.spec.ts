@@ -284,6 +284,16 @@ describe('shield', () => {
     const todoLabel = shield(todo, async ([row]) => row.label)
     expectTypeOf(todoLabel([{ label: 'Todo' }])).toEqualTypeOf<Promise<string>>()
     shield(async (_todo: { label: string; note: string | undefined }) => {}, todo)
+    const change = t.tuple(t.string, { label: t.string, note: t.optional(t.string) })
+    const update = async ([id, row]: [string, { label: string; note: string | undefined }]) => id + row.label
+    shield([change], update)
+    shield(update, [change])
+    shield(update, t.tuple(change))
+    const titles = t.tuple({ title: t.string, note: t.optional(t.string) })
+    const firstTitle = async (rows: [{ title: string; note: string | undefined }]) => rows[0].title
+    shield([titles], firstTitle)
+    shield(firstTitle, [titles])
+    shield(firstTitle, t.tuple(titles))
   }
 
   function testTypescriptOverloads() {

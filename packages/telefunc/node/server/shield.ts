@@ -122,20 +122,24 @@ type BuiltinTuple<Legacy extends unknown[], Parsed extends unknown[] = Legacy> =
   [isVerifierTupleKey]: true
 } & Legacy
 type LegacyShieldArgs<Args extends unknown[]> = [
-  ...{ [I in keyof Args]: Args[I] | BuiltinShield<Args[I]> | BuiltinShield<any> },
+  ...{ [I in keyof Args]: Args[I] | BuiltinShield<NoInfer<Args[I]>> | BuiltinShield<any> },
 ] & { '~standard'?: never }
 // `OptionalFields` lets an object omit a field whose type accepts `undefined`, as the built-in schemas do
 type UnwrapBuiltin<T, OptionalFields = false> = 0 extends 1 & T
   ? T
-  : T extends StandardSchemaV1<infer Value, unknown> & { [isVerifierKey]: true }
-    ? Value
-    : T extends readonly unknown[]
-      ? { [K in keyof T]: UnwrapBuiltin<T[K], OptionalFields> }
-      : T extends Record<string, unknown>
-        ? OptionalFields extends true
-          ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K], true> }>
-          : { -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }
-        : T
+  : T extends BuiltinTuple<infer Legacy, infer Parsed>
+    ? OptionalFields extends true
+      ? Parsed
+      : Legacy
+    : T extends StandardSchemaV1<infer Value, unknown> & { [isVerifierKey]: true }
+      ? Value
+      : T extends readonly unknown[]
+        ? { [K in keyof T]: UnwrapBuiltin<T[K], OptionalFields> }
+        : T extends Record<string, unknown>
+          ? OptionalFields extends true
+            ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K], true> }>
+            : { -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }
+          : T
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
