@@ -23,7 +23,6 @@ import {
 } from '../channel.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
-import { resolveClientConfig } from '../../../client/clientConfig.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {
   ACK_STATUS,
@@ -77,7 +76,7 @@ type ConnectionOptions = {
   telefuncUrl: string
   idleTimeout?: number
   session: Session
-  fetchImpl?: typeof globalThis.fetch
+  fetchImpl: typeof globalThis.fetch
 }
 
 type ClientChannelOptions = {
@@ -154,10 +153,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
     this.isolated = connection.session.isolated
-    const fetchImpl = connection.fetchImpl ?? resolveClientConfig().fetch ?? globalThis.fetch.bind(globalThis)
     this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
       transports: connection.transports,
-      fetchImpl,
+      fetchImpl: connection.fetchImpl,
       session: connection.session,
       connectionKey: connection.connectionKey,
       headers: connection.headers,

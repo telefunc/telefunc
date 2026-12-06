@@ -106,7 +106,7 @@ interface MuxConnection {
 
 type ClientConnectionOptions = {
   transports: ChannelTransports
-  fetchImpl: typeof fetch
+  fetchImpl: typeof globalThis.fetch
   session: Session
   /** Client-side cache-key extension — distinct values get distinct `ClientConnection` instances. Never sent on the wire. */
   connectionKey?: string

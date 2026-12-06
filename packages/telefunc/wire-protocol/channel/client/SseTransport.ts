@@ -90,7 +90,7 @@ const SSE_FOLD_BYTES = 1024 * 1024
 type SseTransportOptions = {
   telefuncUrl: string
   session: Session
-  fetchImpl: typeof fetch
+  fetchImpl: typeof globalThis.fetch
   userHeaders: Record<string, string> | undefined
   owner: SseTransportOwner
 }
@@ -101,7 +101,7 @@ class SseTransport implements UpgradeSource {
   private readonly session: Session
   private readonly page = isBrowser()
   private readonly pingTimers = new Set<ReturnType<typeof setTimeout>>()
-  private readonly fetchImpl: typeof fetch
+  private readonly fetchImpl: typeof globalThis.fetch
   private readonly userHeaders: Record<string, string> | undefined
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE

@@ -57,6 +57,7 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
     connection: {
       telefuncUrl: `http://127.0.0.1:${address.port}/_telefunc`,
       transports: ['sse'],
+      fetchImpl: globalThis.fetch.bind(globalThis),
       idleTimeout: 0,
       connectionKey: crypto.randomUUID(),
       session: new Session(false),
