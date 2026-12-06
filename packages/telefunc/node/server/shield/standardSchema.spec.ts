@@ -148,6 +148,25 @@ describe('shield()', () => {
         expect(first).toEqual({ value: 'Hi Ann', done: false })
       }
     })
+
+    it(`rejects the first read of an async generator whose arguments fail ${timing}, however late it comes`, async () => {
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      async function* echo(text: string) {
+        yield text
+      }
+      const native = shield(validation, async function* (text) {
+        yield text
+      })
+      const factory = shield(validation, (text) => echo(text))
+      for (const rows of [native, factory]) {
+        const iterator = rows(3 as never)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        await expect(iterator.next()).rejects.toBeInstanceOf(ShieldValidationError)
+      }
+      process.off('unhandledRejection', unhandled)
+      expect(unhandled).not.toHaveBeenCalled()
+    })
   }
 
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {

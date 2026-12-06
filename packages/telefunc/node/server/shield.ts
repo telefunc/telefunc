@@ -157,6 +157,8 @@ function getShieldMeta(telefunction: Telefunction): ShieldMeta | undefined {
 function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
   const context = getRawContext()
   const result = validateAndCall()
+  // Whoever awaits or iterates the result gets its error, however late they start
+  result.catch(noop)
   addAsyncGeneratorInterface(result, context)
   return result
 
@@ -187,6 +189,8 @@ function addAsyncGeneratorInterface(result: Promise<unknown>, context: Context |
     [Symbol.asyncIterator]: () => result,
   })
 }
+
+function noop() {}
 
 async function getGenerator(result: Promise<unknown>): Promise<AsyncGenerator<unknown>> {
   const returned = await result
