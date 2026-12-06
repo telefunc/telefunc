@@ -474,26 +474,17 @@ describe('createClient()', () => {
     )
   })
 
-  it("replaces the page's and a client's default header with a more specific one, whatever their case", async () => {
+  it("replaces a client's default header with a more specific one, whatever its case", async () => {
     const api = { meta: async () => 'meta' }
-    onTestFinished(() => {
-      clientConfig.headers = {}
-    })
-    clientConfig.headers = { 'X-Units': 'metric', 'x-keep': 'yes' }
     const requests: Request[] = []
     stubPage(api, requests)
-    const client = createClient<typeof api>({
-      url: '/_telefunc',
-      headers: { 'X-Custom': 'default', 'x-base': 'base', 'x-units': 'imperial' },
-    })
+    const client = createClient<typeof api>({ url: '/_telefunc', headers: { 'X-Custom': 'default', 'x-base': 'base' } })
     await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
     expect(requests[0]!.headers.get('x-custom')).toBe('override')
     expect(requests[0]!.headers.get('x-base')).toBe('base')
-    expect(requests[0]!.headers.get('x-units')).toBe('imperial')
-    expect(requests[0]!.headers.get('x-keep')).toBe('yes')
   })
 
-  it('snapshots explicit client headers and keeps live headers for transformed file stubs', async () => {
+  it("snapshots a client's headers and keeps live headers for transformed file stubs", async () => {
     const api = { subscribe: shield([shield.type.function], async (_onMessage: unknown) => 'subscribed') }
     const path = '/subscribe.telefunc.ts'
     registerTelefunction(api.subscribe, 'subscribe', path)
@@ -501,22 +492,28 @@ describe('createClient()', () => {
       clientConfig.headers = {}
     })
     const isWire = (request: Request) => request.headers.get('x-telefunc-request') === 'sse'
+    const fileStub = (...args: unknown[]) => remoteTelefunctionCall(path, 'subscribe', args)
     for (const { subscribe, language } of [
-      { subscribe: createClient<typeof api>().subscribe, language: 'en' },
-      { subscribe: createClient<typeof api>({ headers: {} }).subscribe, language: 'en' },
-      { subscribe: withContext(createClient<typeof api>().subscribe, { headers: {} }), language: 'en' },
       {
-        subscribe: withContext((...args: unknown[]) => remoteTelefunctionCall(path, 'subscribe', args), {
-          headers: {},
-        }),
+        subscribe: (headers: Record<string, string>) => createClient<typeof api>({ headers }).subscribe,
+        language: 'en',
+      },
+      {
+        subscribe: (headers: Record<string, string>) => withContext(createClient<typeof api>().subscribe, { headers }),
+        language: 'en',
+      },
+      {
+        subscribe: (headers: Record<string, string>) => {
+          clientConfig.headers = headers
+          return withContext(fileStub, { headers: {} })
+        },
         language: 'fr',
       },
     ]) {
       const requests: Request[] = []
       stubPage(api, requests)
       const headers = { 'x-language': 'en' }
-      clientConfig.headers = headers
-      const subscribed = subscribe(() => {})
+      const subscribed = subscribe(headers)(() => {})
       headers['x-language'] = 'fr'
       expect(await subscribed).toBe('subscribed')
       await vi.waitFor(() => expect(requests.some(isWire)).toBe(true))
@@ -553,7 +550,7 @@ describe('createClient()', () => {
     type Api = { orders: () => Query }
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
   })
-  it('passes relative RPC and event-stream requests to config.fetch outside the browser', async () => {
+  it("passes relative RPC and event-stream requests to a client's fetch outside the browser", async () => {
     const telefunctions = {
       ping: async () => 'pong',
       open: async () => {
@@ -565,16 +562,13 @@ describe('createClient()', () => {
     const server = new Telefunc({ telefunctions })
     const app = new Hono()
     app.all('*', async (context) => (await server.serve({ request: context.req.raw })) ?? context.notFound())
-    const previousFetch = clientConfig.fetch
-    onTestFinished(() => {
-      clientConfig.fetch = previousFetch ?? globalThis.fetch
-    })
     const requests: { input: string; kind: string | null }[] = []
-    clientConfig.fetch = (input, init) => {
-      requests.push({ input: String(input), kind: new Headers(init?.headers).get('x-telefunc-request') })
-      return Promise.resolve(app.request(input, init))
-    }
-    const client = createClient<typeof telefunctions>()
+    const client = createClient<typeof telefunctions>({
+      fetch: (input, init) => {
+        requests.push({ input: String(input), kind: new Headers(init?.headers).get('x-telefunc-request') })
+        return Promise.resolve(app.request(input, init))
+      },
+    })
     expect(await client.ping()).toBe('pong')
     const channel = await client.open()
     try {
@@ -611,7 +605,7 @@ describe('createClient()', () => {
     }
     const serverExtension = {
       name: prefix,
-      requestTypes: [{ prefix, revive: () => ({ value: {}, close() {}, abort() {} }) }],
+      requestTypes: [{ prefix, revive: () => ({ value: { revived: true }, close() {}, abort() {} }) }],
     }
     clientConfig.extensions.push(clientExtension)
     config.extensions.push(serverExtension)
@@ -619,7 +613,7 @@ describe('createClient()', () => {
       clientConfig.extensions.splice(clientConfig.extensions.indexOf(clientExtension), 1)
       config.extensions.splice(config.extensions.indexOf(serverExtension), 1)
     })
-    const telefunctions = { echo: shield([{}], async (_value: Datum) => 'ok') }
+    const telefunctions = { echo: shield([{ revived: shield.type.const(true) }], async (_value: Datum) => 'ok') }
     const server = new Telefunc({ telefunctions })
     const controller = new AbortController()
     const { signal } = controller
@@ -714,6 +708,53 @@ describe('createClient()', () => {
     await expect(client.nested()).rejects.toThrow('returned a Channel from an in-process')
     await expect(client.broadcast()).rejects.toThrow('returned a Channel from an in-process')
     expect(await (await client.file()).text()).toBe('ok')
+  })
+
+  it("ignores the page's client config", async () => {
+    const telefunctions = {
+      where: async () => 'wire',
+      open: async () => {
+        const channel = new Channel<string, string>()
+        channel.listen((message) => channel.send(message))
+        return channel
+      },
+    }
+    const server = new Telefunc({ telefunctions })
+    const requests: { url: string; headers: Headers }[] = []
+    const fetch = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      requests.push({ url: String(input), headers: new Headers(init?.headers) })
+      return (await server.serve({ request: new Request(new URL(String(input), 'http://fixture.invalid'), init) }))!
+    }
+    const pageFetch = vi.fn(fetch)
+    onTestFinished(() => {
+      clientConfig.telefuncUrl = '/_telefunc'
+      clientConfig.headers = {}
+      clientConfig.fetch = globalThis.fetch
+      clientConfig.channel.transports = ['sse', 'ws']
+    })
+    clientConfig.telefuncUrl = 'http://page.invalid/_telefunc'
+    clientConfig.headers = { authorization: 'page' }
+    clientConfig.fetch = pageFetch
+    clientConfig.channel.transports = ['ws']
+
+    const bound = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions: { ...telefunctions, where: async () => 'direct' }, client: bound })
+    expect(await bound.where()).toBe('direct')
+    const client = createClient<typeof telefunctions>({ fetch })
+    expect(await client.where()).toBe('wire')
+    const channel = await client.open()
+    try {
+      const echoed = new Promise((resolve) => channel.listen(resolve))
+      await channel.send('echo')
+      expect(await echoed).toBe('echo')
+    } finally {
+      await channel.close()
+    }
+    expect(pageFetch).not.toHaveBeenCalled()
+    expect(requests.some(({ headers }) => headers.get('x-telefunc-request') === 'sse')).toBe(true)
+    expect(requests.every(({ url, headers }) => url.startsWith('/_telefunc?') && !headers.has('authorization'))).toBe(
+      true,
+    )
   })
 })
 

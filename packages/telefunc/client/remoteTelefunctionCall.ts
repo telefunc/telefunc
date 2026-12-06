@@ -1,4 +1,4 @@
-export { remoteTelefunctionCall, mergeHeaders, canonicalHeaders }
+export { remoteTelefunctionCall, canonicalHeaders }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { throwAbortError } from './remoteTelefunctionCall/errors.js'
@@ -44,12 +44,12 @@ function remoteTelefunctionCall(
     abortController.abort()
     result = rejectAborted(telefunctionName, telefuncFilePath)
   } else {
-    const config = resolveClientConfig()
-    const url = pending?.telefuncUrl ?? explicit?.options.url ?? config.telefuncUrl
+    const config = resolveClientConfig(explicit?.options)
+    const url = pending?.telefuncUrl ?? config.telefuncUrl
     const nativeFetch = globalThis.fetch
-    const rawFetch = explicit?.options.fetch ?? config.fetch ?? nativeFetch
+    const rawFetch = config.fetch ?? nativeFetch
     const customFetch = rawFetch !== nativeFetch
-    const overrides = mergeHeaders(explicit?.options.headers, pending?.headers)
+    const overrides = mergeHeaders(undefined, pending?.headers)
     const headers =
       explicit || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
     if (!page && explicit && !customFetch && url.startsWith('/')) {

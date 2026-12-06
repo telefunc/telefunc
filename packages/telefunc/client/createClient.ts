@@ -1,8 +1,7 @@
-export { createClient, getClientConfigReader }
+export { createClient, getClientRenderConfig }
 export type { Client, ClientOptions, ClientRenderConfig }
 
-import { remoteTelefunctionCall, mergeHeaders, canonicalHeaders } from './remoteTelefunctionCall.js'
-import { config } from './clientConfig.js'
+import { remoteTelefunctionCall, canonicalHeaders } from './remoteTelefunctionCall.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
 import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
@@ -28,22 +27,40 @@ type Client<Api> = {
 }
 
 type ClientOptions = {
+  /**
+   * The URL of your Telefunc server: a pathname or a full URL.
+   *
+   * @default /_telefunc
+   *
+   * https://telefunc.com/createClient
+   */
   url?: string
+  /** HTTP headers sent with every call. https://telefunc.com/createClient */
   headers?: Record<string, string>
+  /**
+   * The function that sends the HTTP requests.
+   *
+   * @default globalThis.fetch
+   *
+   * https://telefunc.com/createClient
+   */
   fetch?: typeof globalThis.fetch
 }
 
-function createClient<Api extends object = Record<string, any>>(options: ClientOptions = {}): Client<Api> {
+function createClient<Api extends object = Record<string, any>>({
+  url,
+  headers,
+  fetch,
+}: ClientOptions = {}): Client<Api> {
+  if (url !== undefined) assertTelefuncUrl(url)
+  // Copied so that a client keeps the headers it was created with.
+  const options: ClientOptions = { url, headers: headers && { ...headers }, fetch }
+  const renderConfig: ClientRenderConfig = {
+    url: url ?? '/_telefunc',
+    canonicalHeaders: canonicalHeaders(options.headers),
+  }
   const sessions: ClientSessions = new WeakMap()
   const callers = new Map<string, Function>()
-  const readConfig = (): ClientRenderConfig => {
-    const url = options.url ?? config.telefuncUrl ?? '/_telefunc'
-    assertTelefuncUrl(url)
-    return {
-      url,
-      canonicalHeaders: canonicalHeaders(mergeHeaders(config.headers ?? config.httpHeaders, options.headers)),
-    }
-  }
 
   const client = new Proxy({} as Client<Api>, {
     get(_target, prop) {
@@ -59,7 +76,7 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
         caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, { options, sessions, client })
         Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
         Object.defineProperty(caller, 'name', { value: prop })
-        clientCallers.set(caller, readConfig)
+        clientCallers.set(caller, renderConfig)
         callers.set(prop, caller)
       }
 
@@ -72,9 +89,9 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
 type ClientRenderConfig = { url: string; canonicalHeaders: string }
 
 const { clientCallers } = getGlobalObject('client/createClient.ts', () => ({
-  clientCallers: new WeakMap<Function, () => ClientRenderConfig>(),
+  clientCallers: new WeakMap<Function, ClientRenderConfig>(),
 }))
 
-function getClientConfigReader(caller: Function): (() => ClientRenderConfig) | undefined {
+function getClientRenderConfig(caller: Function): ClientRenderConfig | undefined {
   return clientCallers.get(caller)
 }
