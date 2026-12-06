@@ -499,6 +499,16 @@ describe('createClient()', () => {
   })
 
   it('types client calls without the server receiver and preserves generic methods', () => {
+    async function echo<T extends string | number>(this: void, value: T): Promise<T> {
+      return value
+    }
+
+    async function convert(this: void, value: string): Promise<number>
+    async function convert(this: void, value: number): Promise<string>
+    async function convert(this: void, value: string | number): Promise<number | string> {
+      return typeof value === 'string' ? value.length : String(value)
+    }
+
     const api = {
       greet: shield(string, async function (this: { prefix: string } | undefined, name) {
         return (this?.prefix ?? 'Hello ') + name
@@ -507,11 +517,16 @@ describe('createClient()', () => {
         return this.prefix + name
       }),
       identity: async <T>(value: T) => value,
+      echo,
+      convert,
     }
     const client = createClient<typeof api>()
     expectTypeOf(() => client.greet('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
+    expectTypeOf(() => client.echo(42 as const)).returns.toEqualTypeOf<Promise<42>>()
+    expectTypeOf(() => client.convert('Ada')).returns.toEqualTypeOf<Promise<number>>()
+    expectTypeOf(() => client.convert(42)).returns.toEqualTypeOf<Promise<string>>()
   })
 
   it("types a promise's own properties out of the call's result", () => {

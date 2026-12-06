@@ -16,7 +16,7 @@ type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promi
 
 // Keep generics and overloads when the client can use the original promise-returning signature.
 type ClientMethod<F> = F extends (...args: infer Args) => infer Return
-  ? [F, keyof F | ExtraPromiseKeys<Return>, unknown] extends [
+  ? [F, keyof F | ExtraPromiseKeys<Return>, void] extends [
       (...args: any[]) => Promise<any>,
       never,
       ThisParameterType<F>,
