@@ -72,7 +72,15 @@ type AllAcceptUndefined<T extends readonly unknown[]> = T extends readonly [infe
   ? undefined extends Head
     ? AllAcceptUndefined<Rest>
     : false
-  : true
+  : T extends readonly [...infer Init, infer Last]
+    ? undefined extends Last
+      ? AllAcceptUndefined<Init>
+      : false
+    : T extends readonly []
+      ? true
+      : undefined extends T[number]
+        ? true
+        : false
 type TrailingOptional<T extends readonly unknown[], Leading extends unknown[] = []> = T extends readonly [
   infer Head,
   ...infer Rest,

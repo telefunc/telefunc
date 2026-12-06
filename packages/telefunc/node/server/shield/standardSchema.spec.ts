@@ -145,6 +145,15 @@ describe('shield()', () => {
     expectTypeOf(byPriority).toBeCallableWith()
     expectTypeOf(byPriority).toBeCallableWith('high', 1, 2)
     expectTypeOf(byPage).toBeCallableWith()
+    const search = shield(optionalNumber, ...filters, number, async (...args) => args)
+    expectTypeOf(search).toBeCallableWith(1, 2, 3, 100)
+    // @ts-expect-error The limit after the optional filters is required
+    expectTypeOf(search).toBeCallableWith(1)
+    const metrics = ['cpu', 'memory'].map(() => number)
+    const record = shield(optionalNumber, ...metrics, async (...args) => args)
+    expectTypeOf(record).toBeCallableWith(1, 2, 3)
+    // @ts-expect-error A reading is required
+    expectTypeOf(record).toBeCallableWith(1, undefined, 2)
     const stream = shield(string, async function* (_id) {
       yield 1
     })
