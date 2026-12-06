@@ -199,11 +199,11 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
     if (verified !== true) return toCallResult(Promise.reject(new ShieldValidationError(verified)))
     return handler.apply(this, args)
   }
-  // The telefunction has the handler's properties, as its type says, such as the `cache` of a memoized function
+  // Keep the handler's own properties, such as the `cache` of a memoized function
   Object.assign(telefunction, handler)
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
-  installShield(handler, telefunctionShield)
-  installShield(telefunction, telefunctionShield)
+  installShield(handler, verifier)
+  installShield(telefunction, verifier)
   return wrapHandler(telefunction, handler)
 }
 
