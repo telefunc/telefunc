@@ -1,24 +1,59 @@
-import { shield, shieldApply, shieldToHumandReadable, __applyShield, shieldType } from '../shield.js'
+import { checkType } from '../../../utils/checkType.js'
+import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { string } from './schemas.fixture.js'
-import { expect, describe, it } from 'vitest'
+import { expect, expectTypeOf, describe, it } from 'vitest'
 
 describe('shield', () => {
   it('shield - basic', () => {
-    __applyShield(onNewTodoItem, [shieldType.string])
+    shield(onNewTodoItem, [shield.type.string])
     function onNewTodoItem(_text: string) {}
     expect(shieldApply(onNewTodoItem, ['a'])).toBe(true)
     expect(shieldApply(onNewTodoItem, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
     expect(shieldApply(onNewTodoItem, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `string`.')
   })
 
+  it('shield - either order, with or without arguments', () => {
+    const t = shield.type
+    const shieldFirst = shield([t.string], async (text) => text)
+    const shieldLast = shield(async (text: string) => text, [t.string])
+    for (const telefunction of [shieldFirst, shieldLast]) {
+      expect(shieldApply(telefunction, ['a'])).toBe(true)
+      expect(shieldApply(telefunction, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
+    }
+    for (const telefunction of [shield([], async () => {}), shield(async () => {}, [])]) {
+      expect(shieldApply(telefunction, [])).toBe(true)
+      expect(shieldApply(telefunction, ['a'])).toBe('[root] > [tuple: element 0] is `a` but should be `undefined`.')
+    }
+  })
+
+  it('shield - wrong usage', () => {
+    const telefunction = async (_text: string) => {}
+    // @ts-expect-error The shield is missing its `[]`
+    expect(() => shield(telefunction, shield.type.string)).toThrow(
+      '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`.',
+    )
+    // @ts-expect-error The shield is missing its `[]`
+    expect(() => shield(shield.type.string, telefunction)).toThrow(
+      '[shield(args, telefunction)] `args` should be an array. Example of correct usage: `shield([shield.type.string], telefunction)`.',
+    )
+    // @ts-expect-error Schemas go before the telefunction
+    expect(() => shield(telefunction, string)).toThrow('Pass the schemas before the telefunction')
+    // @ts-expect-error A string is no schema
+    expect(() => shield('not-a-schema', telefunction)).toThrow('argument 0 should be a schema')
+  })
+
   it("__applyShield() installs no generated shield on a telefunction that has the user's shield()", () => {
-    const telefunction = shield(string, async () => {})
-    __applyShield(telefunction, [shieldType.number])
-    expect(telefunction).not.toHaveProperty('__telefunc_shield')
+    const t = shield.type
+    const typeShielded = shield([t.string], async (_text) => {})
+    __applyShield(typeShielded, [t.number])
+    expect(shieldApply(typeShielded, ['a'])).toBe(true)
+    const schemaShielded = shield(string, async () => {})
+    __applyShield(schemaShielded, [t.number])
+    expect(schemaShielded).not.toHaveProperty('__telefunc_shield')
   })
 
   it('shield - human readable', () => {
-    const t = shieldType
+    const t = shield.type
     expect(shieldToHumandReadable([t.string, t.number])).toBe('[string,number]')
     expect(shieldToHumandReadable([t.string, t.optional(t.number)])).toBe('[string,number|undefined]')
     expect(shieldToHumandReadable([{ a: t.string, b: t.nullable(t.number) }])).toBe('[{a:string,b:number|null}]')
@@ -28,11 +63,11 @@ describe('shield', () => {
   })
 
   it('shield - unit', () => {
-    const t = shieldType
+    const t = shield.type
 
     {
       const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.string, t.optional(t.number)])
+      shield(telefunction, [t.string, t.optional(t.number)])
       expect(shieldApply(telefunction, ['a', 1])).toBe(true)
       expect(shieldApply(telefunction, ['a', undefined])).toBe(true)
       expect(shieldApply(telefunction, ['a', undefined, undefined])).toBe(true)
@@ -42,7 +77,7 @@ describe('shield', () => {
 
     {
       const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.string, t.nullable(t.number)])
+      shield(telefunction, [t.string, t.nullable(t.number)])
       expect(shieldApply(telefunction, ['a', 1])).toBe(true)
       expect(shieldApply(telefunction, ['a', null])).toBe(true)
       expect(shieldApply(telefunction, ['a', null, undefined])).toBe(true)
@@ -52,7 +87,7 @@ describe('shield', () => {
 
     {
       const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.or(t.string, t.number)])
+      shield(telefunction, [t.or(t.string, t.number)])
       expect(shieldApply(telefunction, ['a'])).toBe(true)
       expect(shieldApply(telefunction, [1])).toBe(true)
       expect(shieldApply(telefunction, [1, 1])).toBe('[root] > [tuple: element 1] is `1` but should be `undefined`.')
@@ -60,7 +95,7 @@ describe('shield', () => {
 
     {
       const telefunction = (...[]: [{ a: [string, number] }]) => {}
-      __applyShield(telefunction, [{ a: t.tuple(t.string, t.number) }])
+      shield(telefunction, [{ a: t.tuple(t.string, t.number) }])
       expect(shieldApply(telefunction, [{ a: ['', 0] }])).toBe(true)
       expect(shieldApply(telefunction, [{}])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] is `undefined` but should be `tuple`.',
@@ -68,36 +103,32 @@ describe('shield', () => {
     }
 
     {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [t.object(t.number)])
+      const telefunction = shield([t.object(t.number)], (_a) => {})
       expect(shieldApply(telefunction, [{ k: 'some string' }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `k`] is `string` but should be `number`.',
       )
     }
     {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
+      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
       expect(shieldApply(telefunction, [{ a: { b: { c: 'some string' } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `some string` but should be `42`.',
       )
     }
     {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
+      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
       expect(shieldApply(telefunction, [{ a: { b: { d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `undefined` but should be `42`.',
       )
     }
     {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
+      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
       )
     }
   })
 
-  const t = shieldType
+  const t = shield.type
   const myTelefunctionShield = t.tuple(
     { a: t.number },
     t.or(t.string, t.number, t.const(null), {
@@ -107,7 +138,7 @@ describe('shield', () => {
     t.optional(t.array(t.number)),
   )
   it('shield - full', () => {
-    __applyShield(myTelefunction, myTelefunctionShield)
+    shield(myTelefunction, myTelefunctionShield)
     function myTelefunction(...[]: any) {}
     expect(shieldApply(myTelefunction, [{ a: 1 }, 'b', [22, 33]])).toBe(true)
     expect(shieldApply(myTelefunction, [{ a: 0 }, null, []])).toBe(true)
@@ -121,4 +152,44 @@ describe('shield', () => {
     expect(shieldApply(myTelefunction, [{ a: 0 }])).toBe('[root] > [tuple: element 1] is of wrong type')
     expect(shieldApply(myTelefunction, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `object`.')
   })
+
+  function testTypescriptBasics() {
+    shield(onNewTodoItem, [shield.type.string])
+    function onNewTodoItem(_text: string) {}
+  }
+
+  function testTypescriptFull() {
+    shield(myTelefunction, myTelefunctionShield)
+
+    function myTelefunction(
+      _a: { a: number },
+      _b: string | number | null | { b: number; arr: [number, undefined, 1 | true] },
+      _c: number[] | undefined,
+    ) {}
+
+    shield(myTelefunctionInferred, myTelefunctionShield)
+    function myTelefunctionInferred(...[..._args]: typeof myTelefunctionShield) {
+      checkType<Parameters<typeof myTelefunction>>(_args)
+    }
+  }
+
+  function testTypescriptInferred() {
+    const t = shield.type
+    shield([t.string, t.optional(t.number)], async (text, times) => {
+      expectTypeOf(text).toEqualTypeOf<string>()
+      expectTypeOf(times).toEqualTypeOf<number | undefined>()
+    })
+    const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
+    type Args = Parameters<typeof order>
+    expectTypeOf(shield<Args, Args, typeof order>(order, [t.string, t.number])).toEqualTypeOf<typeof order>()
+    // @ts-expect-error The shield doesn't match the telefunction's arguments
+    shield([t.number], async (_text: string) => {})
+  }
+
+  // Let TS believe that `testTypescript*` are not dangling
+  if (1 !== 1) {
+    testTypescriptBasics()
+    testTypescriptFull()
+    testTypescriptInferred()
+  }
 })

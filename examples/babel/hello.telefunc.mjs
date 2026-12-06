@@ -1,9 +1,9 @@
 export { hello }
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
+const t = shield.type
 
-const hello = shield({ name: z.string() }, async function ({ name }) {
+const hello = shield([{ name: t.string }], async function ({ name }) {
   const message = `Welcome ${name}`
   return { message }
 })

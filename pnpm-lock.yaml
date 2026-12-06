@@ -140,9 +140,6 @@ importers:
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@24.0.10)(esbuild@0.28.1)(jiti@2.7.0)
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
 
   examples/babel:
     dependencies:
@@ -167,9 +164,6 @@ importers:
       telefunc:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
 
   examples/cloudflare-workers:
     dependencies:
@@ -188,9 +182,6 @@ importers:
       wrangler:
         specifier: ^4.28.0
         version: 4.31.0(@cloudflare/workers-types@4.20260615.1)
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
 
   examples/next:
     dependencies:

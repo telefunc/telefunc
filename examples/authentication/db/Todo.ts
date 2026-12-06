@@ -1,13 +1,16 @@
-import { z } from 'zod'
+import { shield } from 'telefunc'
 import { data } from './data'
 import { UserId } from './User'
 
 export { TodoModel }
-export { TodoItemSchema }
+export { TodoItemShield }
 export type { TodoItem }
 
-const TodoItemSchema = { text: z.string() }
-type TodoItem = { text: string }
+const t = shield.type
+const TodoItemShield = {
+  text: t.string,
+}
+type TodoItem = typeof TodoItemShield
 
 class TodoModel {
   static add(userId: UserId, todoItemNew: TodoItem) {
