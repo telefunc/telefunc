@@ -261,14 +261,18 @@ function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => P
       const context = getRawContext()
       const generator: AsyncGenerator<unknown> = handler.apply(this, await validate(telefunctionArgs))
       if (!context) return yield* generator
-      try {
-        // We restore the caller's context because the first pull runs the handler up to its first `yield`
-        const first = await restoreContext(context, () => generator.next())
-        if (first.done) return first.value
-        yield first.value
-        return yield* generator
-      } finally {
-        await generator.return(undefined)
+      // The first pull runs the handler up to its first `yield`, in the context of that pull's caller
+      let isFirstPull = true
+      return yield* {
+        [Symbol.asyncIterator]() {
+          return this
+        },
+        next: (sent?: unknown) =>
+          isFirstPull
+            ? ((isFirstPull = false), restoreContext(context, () => generator.next(sent)))
+            : generator.next(sent),
+        throw: (err?: unknown) => generator.throw(err),
+        return: (value?: unknown) => generator.return(value),
       }
     }
   }

@@ -2,6 +2,7 @@ import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../s
 import { serve } from '../telefunc.js'
 import { priority, string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { expect, expectTypeOf, describe, it, vi } from 'vitest'
 
 describe('shield', () => {
@@ -50,6 +51,39 @@ describe('shield', () => {
     })
     for await (const row of rows('a')) expect(row).toBe('a')
     await expect(rows(1 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('passes next(), throw() and return() of a server call through to the async generator', async () => {
+    const t = shield.type
+    const user = () => getContext<{ user: string }>().user
+    const rows = shield([t.string], async function* (cursor): AsyncGenerator<unknown, string | void, unknown> {
+      try {
+        const sent = yield `${cursor} ${user()}`
+        yield sent
+        yield user()
+      } catch (err) {
+        yield (err as Error).message
+      } finally {
+        yield 'cleanup'
+      }
+    })
+    const firstPull = (generator: AsyncGenerator<unknown>) =>
+      provideTelefuncContext({ user: 'Alice' }, () => generator.next())
+
+    const sent = rows('cursor-1')
+    expect(await firstPull(sent)).toEqual({ value: 'cursor-1 Alice', done: false })
+    expect(await sent.next('cursor-2')).toEqual({ value: 'cursor-2', done: false })
+    // The context of the first pull doesn't leak into later pulls
+    expect((await sent.next()).value).toContain('[getContext()] Cannot access context object')
+
+    const thrown = rows('cursor-1')
+    await firstPull(thrown)
+    expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'stop', done: false })
+
+    const returned = rows('cursor-1')
+    await firstPull(returned)
+    expect(await returned.return('early')).toEqual({ value: 'cleanup', done: false })
+    expect(await returned.next()).toEqual({ value: 'early', done: true })
   })
 
   it('refuses a second shield() on a telefunction', () => {
