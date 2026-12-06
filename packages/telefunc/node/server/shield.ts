@@ -11,6 +11,7 @@ export { logShieldError }
 export { buildShieldValidators }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
+export type { BuiltinShield, BuiltinTuple }
 
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
@@ -33,6 +34,7 @@ import {
   type InferInputs,
   type InferOutput,
   type InferOutputs,
+  type OptionalUndefined,
   type ShieldArg,
   type StandardSchemaV1,
 } from './shield/standardSchema.js'
@@ -120,14 +122,17 @@ type BuiltinTuple<T extends unknown[]> = BuiltinShield<T> & { [isVerifierTupleKe
 type LegacyShieldArgs<Args extends unknown[]> = [
   ...{ [I in keyof Args]: Args[I] | BuiltinShield<Args[I]> | BuiltinShield<any> },
 ] & { '~standard'?: never }
-type UnwrapBuiltin<T> = 0 extends 1 & T
+// `OptionalFields` lets an object omit a field whose type accepts `undefined`, as the built-in schemas do
+type UnwrapBuiltin<T, OptionalFields = false> = 0 extends 1 & T
   ? T
   : T extends StandardSchemaV1<infer Value, unknown> & { [isVerifierKey]: true }
     ? Value
     : T extends readonly unknown[]
-      ? { [K in keyof T]: UnwrapBuiltin<T[K]> }
+      ? { [K in keyof T]: UnwrapBuiltin<T[K], OptionalFields> }
       : T extends Record<string, unknown>
-        ? { -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }
+        ? OptionalFields extends true
+          ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K], true> }>
+          : { -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }
         : T
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
@@ -161,7 +166,10 @@ function shield<
   A extends unknown[],
   const TelefunctionArguments extends [...A],
   Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
->(telefunctionShield: LegacyShieldArgs<TelefunctionArguments>, telefunction: Telefunction): Telefunction
+>(
+  telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
+  telefunction: Telefunction,
+): (...args: Parameters<Telefunction>) => ShieldedReturn<ReturnType<Telefunction>>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
@@ -217,7 +225,7 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): 
     if (verified !== true) throw new ShieldValidationError(verified)
     return args
   })
-  shieldWrappers.set(telefunction, { kind: 'types', handler, verifier })
+  shieldWrappers.set(telefunction, { kind: 'types', handler })
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   installShield(handler, verifier)
   installShield(telefunction, verifier)
@@ -250,7 +258,18 @@ function shieldWithSchemas(args: unknown[]): Function {
 function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => Promise<unknown[]>): Function {
   if (handler instanceof AsyncGeneratorFunction) {
     return async function* (this: unknown, ...telefunctionArgs: unknown[]) {
-      return yield* handler.apply(this, await validate(telefunctionArgs))
+      const context = getRawContext()
+      const generator: AsyncGenerator<unknown> = handler.apply(this, await validate(telefunctionArgs))
+      if (!context) return yield* generator
+      try {
+        // We restore the caller's context because the first pull runs the handler up to its first `yield`
+        const first = await restoreContext(context, () => generator.next())
+        if (first.done) return first.value
+        yield first.value
+        return yield* generator
+      } finally {
+        await generator.return(undefined)
+      }
     }
   }
   return async function (this: unknown, ...telefunctionArgs: unknown[]) {
@@ -262,7 +281,7 @@ function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => P
 }
 
 type ShieldWrapper =
-  | { kind: 'types'; handler: Function; verifier: TelefunctionShield }
+  | { kind: 'types'; handler: Function }
   | { kind: 'schemas'; handler: Function; shieldArgs: readonly ShieldArg[] }
 const { shieldWrappers } = getGlobalObject('shield.ts', {
   shieldWrappers: new WeakMap<Function, ShieldWrapper>(),
@@ -378,7 +397,7 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
 }
 
 const shieldType = (() => {
-  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
+  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number], true>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
       if (typeTargets.includes(true)) {
@@ -414,7 +433,7 @@ const shieldType = (() => {
     verifier.toString = () => StringBetter(elements)
     return verifier as any
   }
-  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
+  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T, true>[]> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'array')
@@ -438,7 +457,7 @@ const shieldType = (() => {
     }
     return verifier as any
   }
-  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
+  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T, true>>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (typeof input !== 'object' || input === null || input.constructor !== Object) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')

@@ -238,6 +238,14 @@ describe('shield', () => {
       expectTypeOf(text).toEqualTypeOf<string>()
       expectTypeOf(times).toEqualTypeOf<number | undefined>()
     })
+    const rows = t.array({ title: t.string, note: t.optional(t.string) })
+    type Rows = { title: string; note?: string | undefined }[]
+    expectTypeOf<shield.infer<typeof rows>>().toEqualTypeOf<Rows>()
+    expectTypeOf(shield(rows, async (rows) => rows)).parameters.toEqualTypeOf<[Rows]>()
+    shield(
+      [{ name: t.string, ownerId: t.optional(t.number) }],
+      async (_owner: { name: string; ownerId: number | undefined }) => {},
+    )
   }
 
   function testTypescriptOverloads() {

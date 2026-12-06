@@ -97,6 +97,13 @@ describe('shield()', () => {
     const greetValidated = shield(contextOfValidator, async (name) => name)
     expect(await provideTelefuncContext({ user: 'Alice' }, () => greet('Bob'))).toBe('Bob Alice')
     expect(await provideTelefuncContext({ user: 'Alice' }, () => greetValidated('Bob'))).toBe('Bob:Alice')
+    const rows = shield(delayedString, async function* (name) {
+      yield `${name} ${getContext<{ user: string }>().user}`
+    })
+    expect(await provideTelefuncContext({ user: 'Alice' }, () => rows('Bob').next())).toEqual({
+      value: 'Bob Alice',
+      done: false,
+    })
   })
 
   it('returns the async generator of the telefunction, whose first read rejects invalid arguments', async () => {
