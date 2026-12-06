@@ -42,9 +42,7 @@ function callLocalTelefunction(
     if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
     const iterable = value as AsyncIterable<unknown> | null | undefined
     if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
-    const generator = iterate(iterable, signal, runInContext, id)
-    setCloseHandlers(generator, new WeakMap<object, CloseHandler>([[generator, () => generator.return(undefined)]]))
-    return generator
+    return wrapAsyncIterable(iterable, signal, runInContext, id)
   }
 }
 
@@ -95,42 +93,53 @@ async function waitForResult<T>(value: T | PromiseLike<T>, signal: AbortSignal, 
   }
 }
 
-async function* iterate(
+function wrapAsyncIterable(
   source: AsyncIterable<unknown>,
   signal: AbortSignal,
   runInContext: RunInContext,
   id: TelefuncId,
 ): AsyncGenerator<unknown> {
+  // Acquired before the first pull: closing an unread or a pending generator must reach the source.
   const iterator = source[Symbol.asyncIterator]()
-  let done = false
-  let closing: Promise<IteratorResult<unknown> | undefined> | undefined
-  const close = () => {
-    if (!done) closing ??= (async () => runInContext(() => iterator.return?.()))()
-    return closing
-  }
-  const clear = abortOnSignal(
-    signal,
-    () => {
-      void close()?.catch(noop)
-    },
-    id,
-  )
-  try {
-    while (true) {
-      if (signal.aborted) throw makeAbortError(undefined, id)
-      const next = await waitForResult(
-        runInContext(() => iterator.next()),
-        signal,
-        id,
-      )
-      if (next.done) {
-        done = true
-        return next.value
-      }
-      yield next.value
+  let closed = false
+  let closing: Promise<unknown> | undefined
+  const closeSource = async () => {
+    if (!closed) {
+      closed = true
+      closing = (async () => runInContext(() => iterator.return?.()))()
     }
-  } finally {
-    clear()
-    if (!signal.aborted) await close()
+    await closing
   }
+  const generator = (async function* () {
+    const clear = abortOnSignal(
+      signal,
+      () => {
+        void closeSource().catch(noop)
+      },
+      id,
+    )
+    try {
+      while (true) {
+        if (signal.aborted) throw makeAbortError(undefined, id)
+        const next = await waitForResult(
+          runInContext(() => iterator.next()),
+          signal,
+          id,
+        )
+        if (next.done) {
+          closed = true
+          return next.value
+        }
+        yield next.value
+      }
+    } finally {
+      clear()
+      if (!signal.aborted) await closeSource()
+    }
+  })()
+  const closeGenerator = async () => {
+    await Promise.all([closeSource(), generator.return(undefined)])
+  }
+  setCloseHandlers(generator, new WeakMap<object, CloseHandler>([[generator, closeGenerator]]))
+  return generator
 }

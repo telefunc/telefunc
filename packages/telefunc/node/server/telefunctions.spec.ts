@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
-import { getEventListeners, once } from 'node:events'
+import { EventEmitter, getEventListeners, on, once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
@@ -376,6 +376,41 @@ describe('createClient()', () => {
     expect(await rows.next()).toEqual({ value: 'Ada', done: false })
     await close(rows)
     expect(greetings).toEqual(['Ada', 'closed'])
+  })
+
+  it('closes an unread direct generator and waits for its cleanup', async () => {
+    const cleanups: string[] = []
+    const telefunctions = {
+      async rows() {
+        const rows = (async function* () {
+          try {
+            yield 'header'
+            yield 'row'
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve))
+            cleanups.push('closed')
+          }
+        })()
+        await rows.next()
+        return rows
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await close(await client.rows())
+    expect(cleanups).toEqual(['closed'])
+  })
+
+  it('closes a direct generator while a pull waits for its next value', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = { updates: async () => on(bus, 'update') }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const updates = await client.updates()
+    const pending = updates.next()
+    await close(updates)
+    expect(bus.listenerCount('update')).toBe(0)
+    expect(await pending).toEqual({ value: undefined, done: true })
   })
 
   it('types telefunctions as async functions, declared by an interface too, and refuses a sync one', async () => {
