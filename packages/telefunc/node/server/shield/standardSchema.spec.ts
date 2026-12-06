@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
@@ -169,6 +171,40 @@ describe('shield()', () => {
     })
   }
 
+  it('keeps neither the context nor the arguments of the call in a kept result, once it settles or its async generator ends', async () => {
+    const lookup = shield(string, async (id) => id)
+    const nameOf = shield(
+      schema<{ name: string }>((value) => ({ value: value as { name: string } })),
+      async (user) => user.name,
+    )
+    const rows = shield(string, async function* (id) {
+      yield id
+    })
+    const failing = shield(string, async function* (id) {
+      yield id
+      throw new Error('Gone')
+    })
+    const cache: unknown[] = []
+    const users: WeakRef<object>[] = []
+    function callAs<Result>(call: (user: { name: string }) => Result): Result {
+      const user = { name: 'Ann' }
+      users.push(new WeakRef(user))
+      const result = provideTelefuncContext({ user }, () => call(user))
+      cache.push(result)
+      return result
+    }
+    expect(await callAs(() => lookup('a'))).toBe('a')
+    expect(await callAs((user) => nameOf(user))).toBe('Ann')
+    await expect(callAs(() => lookup(1 as never))).rejects.toBeInstanceOf(ShieldValidationError)
+    for await (const id of callAs(() => rows('b'))) expect(id).toBe('b')
+    const failed = callAs(() => failing('c'))
+    await failed.next()
+    await expect(failed.next()).rejects.toThrow('Gone')
+    await collectGarbage()
+    expect(cache).toHaveLength(5)
+    expect(users.map((user) => user.deref())).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()
@@ -195,3 +231,11 @@ describe('shield()', () => {
     shield(string, async (_id: number) => {})
   })
 })
+
+async function collectGarbage() {
+  setFlagsFromString('--expose-gc')
+  const gc: () => void = runInNewContext('gc')
+  // A WeakRef keeps its target until the current task ends
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  gc()
+}
