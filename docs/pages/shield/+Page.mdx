@@ -37,7 +37,7 @@ The telefunction receives the values your schemas return, so a schema can also c
 
 ## Built-in types
 
-Telefunc's built-in types validate arguments without a schema library. You can pass them as individual schemas, use them in a field map, or pass them as an array:
+Telefunc's built-in types validate arguments without a schema library. You can pass them as individual schemas, use them in a plain `{ field: schema }` object, or pass them as an array:
 
 ```js
 // CreateTodo.telefunc.js
@@ -53,9 +53,25 @@ export const onNewTodo = shield([t.string], async (text) => {
 
 > The built-in types pass arguments unchanged. In the array form, a plain object literal like `[{ title: t.string }]` rejects extra defined fields such as `{ title: 'Todo', count: 1 }`.
 
-> Use `t.file` and `t.blob` to accept uploads, also inside a field map.
+> Use `t.file` and `t.blob` to accept uploads, also inside a plain `{ field: schema }` object.
 
-Use `shield.infer<typeof Schema>` to get the validated type of a schema, a built-in type, or a field map.
+Use `shield.infer<typeof Schema>` to get the validated type of a schema, a built-in type, or a plain `{ field: schema }` object:
+
+```ts ts-only
+// CreateTodo.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+const Todo = { title: z.string(), image: shield.type.file }
+// { title: string; image: File }
+type Todo = shield.infer<typeof Todo>
+
+export const onNewTodo = shield(Todo, async (todo) => {
+  // `todo` is guaranteed to be a `Todo`
+})
+```
 
 See <Link href="#common-types" /> and <Link href="#common-built-in-types" />.
 
