@@ -1,5 +1,6 @@
 import { testGenerateShield } from './generateShield.js'
 import { expect, describe, it } from 'vitest'
+import { parse } from '@babel/parser'
 
 describe('generateShield', () => {
   it('generateShield, one telefunction', async () => {
@@ -508,6 +509,15 @@ export function onMultiMarker(arg: Multi) {}`
       __applyArgumentShields(onMultiMarker, { "0": { a: [__telefunc_t.string], b: [__telefunc_t.number], c: [__telefunc_t.boolean] } });
       "
     `)
+  })
+
+  it('emits valid JavaScript for a hyphenated extension shield name', async () => {
+    const code = `import type { TELEFUNC_SHIELDS } from './shieldKey.js'
+type QuoteStream = { readonly [TELEFUNC_SHIELDS]: { 'price-update': number } }
+export async function subscribe(): Promise<QuoteStream> { throw Error('unused') }`
+    const generated = await testGenerateShield(code)
+    expect(generated).toContain('"price-update": [__telefunc_t.number]')
+    expect(parse(generated, { sourceType: 'module' }).errors).toEqual([])
   })
 })
 

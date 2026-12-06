@@ -18,6 +18,7 @@ import path from 'node:path'
 import pc from '@brillout/picocolors'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
+const JS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 /** The three code outputs shield generation emits per telefunction:
  *  - `Main`   — `__applyShield(fn, [...verifiers])` — arg-shape validator tuple.
@@ -367,7 +368,8 @@ function formatEntries(
     const key = toPathKey(segments)
     let entries = byKey.get(key)
     if (!entries) byKey.set(key, (entries = []))
-    entries.push(`${name}: ${values[i]}`)
+    const propName = JS_IDENTIFIER_RE.test(name) ? name : JSON.stringify(name)
+    entries.push(`${propName}: ${values[i]}`)
   }
   return Array.from(byKey, ([key, entries]) => `${JSON.stringify(key)}: { ${entries.join(', ')} }`).join(', ')
 }

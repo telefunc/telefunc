@@ -14,9 +14,13 @@ type Promisify<T> = T extends PromiseLike<infer U>
 
 type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
 
-// A method returning a promise keeps its generics and overloads, unless it or its promise has properties the client's lack.
+// Keep generics and overloads when the client can use the original promise-returning signature.
 type ClientMethod<F> = F extends (...args: infer Args) => infer Return
-  ? [F, keyof F | ExtraPromiseKeys<Return>] extends [(...args: any[]) => Promise<any>, never]
+  ? [F, keyof F | ExtraPromiseKeys<Return>, unknown] extends [
+      (...args: any[]) => Promise<any>,
+      never,
+      ThisParameterType<F>,
+    ]
     ? F
     : (...args: Args) => Promisify<Return>
   : never

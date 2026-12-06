@@ -31,7 +31,7 @@ async function applyShield(
     let currentArgs = telefunctionArgs
     for (const layer of layers) {
       if (layer.kind === 'types') {
-        const applyResult = verifyOuter(layer.verifier, currentArgs)
+        const applyResult = restoreContext(runContext.context, () => verifyOuter(layer.verifier, currentArgs))
         if (applyResult === true) continue
         logInvalidArguments(runContext, applyResult)
         return { isValidRequest: false }
@@ -74,7 +74,7 @@ async function applyShield(
     return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }
 
-  const applyResult = shieldApply(telefunction, telefunctionArgs)
+  const applyResult = restoreContext(runContext.context, () => shieldApply(telefunction, telefunctionArgs))
   if (applyResult === true) {
     return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }

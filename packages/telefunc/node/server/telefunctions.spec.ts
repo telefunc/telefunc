@@ -5,6 +5,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { getContext } from './context/getContext.js'
+import { config } from './serverConfig.js'
 import { createDeferred } from '../../utils/createDeferred.js'
 import { isBlob, isFile } from '../../wire-protocol/values/LazyFile.js'
 import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
@@ -145,6 +146,37 @@ describe('serve({ telefunctions })', () => {
       context: { greeting: 'welcome' },
     })
     expect(await res.getBody()).toContain('Alice, welcome')
+  })
+
+  it('lets built-in extension shields read the request context', async () => {
+    const extension = {
+      name: 'test-request-currency',
+      shieldTypes: {
+        requestCurrency: (value: unknown) => value === getContext<{ currency: string }>().currency,
+      },
+    }
+    config.extensions.push(extension)
+    onTestFinished(() => {
+      config.extensions.splice(config.extensions.indexOf(extension), 1)
+      Reflect.deleteProperty(shield.type, 'requestCurrency')
+    })
+    const { requestCurrency } = shield.type as typeof shield.type & { requestCurrency: string }
+    const quote = async (currency: string) => `priced in ${currency}`
+    const price = shield(trimmed, shield([requestCurrency], quote))
+    for (const [name, input] of [
+      ['price', ' EUR '],
+      ['quote', 'EUR'],
+    ] as const) {
+      const res = await serve({
+        url: '/_telefunc',
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: stringify({ file: '', name, args: [input] }),
+        telefunctions: { price, quote },
+        context: { currency: 'EUR' },
+      })
+      expect([res.statusCode, await res.getBody()], name).toEqual([200, expect.stringContaining('priced in EUR')])
+    }
   })
 
   it.each([
@@ -464,6 +496,22 @@ describe('createClient()', () => {
     expectTypeOf(client.addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
     type Unshielded = { search: (query: string) => AsyncGenerator<number, void, any> }
     expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
+  })
+
+  it('types client calls without the server receiver and preserves generic methods', () => {
+    const api = {
+      greet: shield(string, async function (this: { prefix: string } | undefined, name) {
+        return (this?.prefix ?? 'Hello ') + name
+      }),
+      greetWithPrefix: shield(string, async function (this: { prefix: string }, name) {
+        return this.prefix + name
+      }),
+      identity: async <T>(value: T) => value,
+    }
+    const client = createClient<typeof api>()
+    expectTypeOf(() => client.greet('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(() => client.greetWithPrefix('Ada')).returns.toEqualTypeOf<Promise<string>>()
+    expectTypeOf(() => client.identity('Ada' as const)).returns.toEqualTypeOf<Promise<'Ada'>>()
   })
 
   it("types a promise's own properties out of the call's result", () => {
