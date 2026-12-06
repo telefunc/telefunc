@@ -15,6 +15,7 @@ import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
+import { abort } from '../../client/abort.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { getHttpBaseUrl } from '../../utils/getHttpBaseUrl.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
@@ -399,6 +400,8 @@ describe('createClient()', () => {
     new Telefunc({ telefunctions, client })
     await close(await client.rows())
     expect(cleanups).toEqual(['closed'])
+    await close(client.rows())
+    expect(cleanups).toEqual(['closed', 'closed'])
   })
 
   it('closes a direct generator while a pull waits for its next value', async () => {
@@ -411,6 +414,74 @@ describe('createClient()', () => {
     await close(updates)
     expect(bus.listenerCount('update')).toBe(0)
     expect(await pending).toEqual({ value: undefined, done: true })
+  })
+
+  it('unsubscribes a direct iterator closed through its call or returned during a pending read', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = { updates: async () => on(bus, 'update') }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await close(client.updates())
+    expect(bus.listenerCount('update')).toBe(0)
+
+    const updates = await client.updates()
+    const pending = updates.next()
+    const returned = updates.return!(undefined)
+    expect(bus.listenerCount('update')).toBe(0)
+    expect(await Promise.all([pending, returned])).toEqual([
+      { value: undefined, done: true },
+      { value: undefined, done: true },
+    ])
+  })
+
+  it('ends a direct iterator when its call is aborted, unread or during a read that never settles', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = {
+      updates: async () => on(bus, 'update'),
+      async *stuck() {
+        yield 1
+        await new Promise(() => {})
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const call = client.updates()
+    await call
+    expect(bus.listenerCount('update')).toBe(1)
+    abort(call)
+    expect(bus.listenerCount('update')).toBe(0)
+
+    const controller = new AbortController()
+    await withContext(client.updates, { signal: controller.signal })()
+    expect(bus.listenerCount('update')).toBe(1)
+    controller.abort()
+    expect(bus.listenerCount('update')).toBe(0)
+
+    const stuck = client.stuck()
+    await (await stuck).next()
+    const read = (await stuck).next()
+    abort(stuck)
+    await expect(read).rejects.toMatchObject({ name: 'Abort' })
+  })
+
+  it.skipIf(!gc)('unsubscribes a direct iterable once the app drops it half read', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = { updates: async () => ({ [Symbol.asyncIterator]: () => on(bus, 'update') }) }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const readOne = async () => {
+      const updates = (await client.updates())[Symbol.asyncIterator]()
+      const next = updates.next()
+      bus.emit('update', 1)
+      expect(await next).toEqual({ value: [1], done: false })
+    }
+    await readOne()
+    expect(bus.listenerCount('update')).toBe(1)
+    for (let i = 0; i < 20 && bus.listenerCount('update') > 0; i++) {
+      gc!()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(bus.listenerCount('update')).toBe(0)
   })
 
   it('subscribes to a direct async iterable only when it is read', async () => {

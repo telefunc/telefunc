@@ -5,6 +5,7 @@ import type { LocalTelefunctionCall } from '../../../shared/clientState.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { noop } from '../../../utils/noop.js'
+import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ServerChannel, hasServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
@@ -93,64 +94,125 @@ async function waitForResult<T>(value: T | PromiseLike<T>, signal: AbortSignal, 
   }
 }
 
+// Holds no reference to the wrapping generator, so the abort and GC callbacks that close over it let it be collected.
+type DirectIterableState = {
+  iterator: AsyncIterator<unknown> | undefined
+  closed: boolean
+  closing: Promise<unknown> | undefined
+  clearAbort: () => void
+  forgetGc: () => void
+}
+
 function wrapAsyncIterable(
   source: AsyncIterable<unknown>,
   signal: AbortSignal,
   runInContext: RunInContext,
   id: TelefuncId,
 ): AsyncGenerator<unknown> {
-  let iterator: AsyncIterator<unknown> | undefined
-  let closed = false
-  let closing: Promise<unknown> | undefined
-  const closeSource = async () => {
-    if (!closed) {
-      closed = true
-      // An unread iterable has no iterator to close; an unread generator may hold resources.
-      const unread = source as Partial<AsyncIterator<unknown>>
-      const target = iterator ?? (typeof unread.next === 'function' ? unread : undefined)
-      closing = (async () => runInContext(() => target?.return?.()))()
-    }
-    await closing
+  // An iterator (an async generator, `events.on()`) may already hold resources; an iterable subscribes on first read.
+  const unread = source as AsyncIterable<unknown> & Partial<AsyncIterator<unknown>>
+  const isIterator = typeof unread.next === 'function'
+  const state: DirectIterableState = {
+    iterator: isIterator ? (unread as AsyncIterator<unknown>) : undefined,
+    closed: false,
+    closing: undefined,
+    clearAbort: noop,
+    forgetGc: noop,
   }
-  const generator = (async function* () {
-    const clear = abortOnSignal(
-      signal,
-      () => {
-        void closeSource().catch(noop)
-      },
-      id,
-    )
+  const generator = read()
+  // Like a wire generator's return(), this releases the source first, which also settles a pending read.
+  const origReturn = generator.return.bind(generator)
+  generator.return = async (...args: Parameters<typeof origReturn>) => {
+    const closedSource = closeDirectIterable(state, runInContext)
+    try {
+      return await origReturn(...args)
+    } finally {
+      await closedSource
+    }
+  }
+  setCloseHandlers(
+    generator,
+    new WeakMap<object, CloseHandler>([[generator, () => closeDirectIterable(state, runInContext)]]),
+  )
+  if (isIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
+  return generator
+
+  async function* read() {
     try {
       if (signal.aborted) throw makeAbortError(undefined, id)
-      if (closed) return
-      const acquired = runInContext(() => source[Symbol.asyncIterator]())
-      if (closed || signal.aborted) {
-        await runInContext(() => acquired.return?.())
-        if (signal.aborted) throw makeAbortError(undefined, id)
-        return
+      if (state.closed) return
+      if (!state.iterator) {
+        const acquired = runInContext(() => source[Symbol.asyncIterator]())
+        if (state.closed || signal.aborted) {
+          await runInContext(() => acquired.return?.())
+          if (signal.aborted) throw makeAbortError(undefined, id)
+          return
+        }
+        state.iterator = acquired
+        attachDirectLifecycle(generator, state, signal, runInContext, id)
       }
-      iterator = acquired
+      const iterator = state.iterator
       while (true) {
         if (signal.aborted) throw makeAbortError(undefined, id)
+        if (state.closed) return
         const next = await waitForResult(
-          runInContext(() => acquired.next()),
+          runInContext(() => iterator.next()),
           signal,
           id,
         )
         if (next.done) {
-          closed = true
+          state.closed = true
+          state.iterator = undefined
+          releaseDirectLifecycle(state)
           return next.value
         }
         yield next.value
       }
     } finally {
-      clear()
-      if (!signal.aborted) await closeSource()
+      // An aborted source may never settle its pending read, so the abort error doesn't wait for its return().
+      const closed = closeDirectIterable(state, runInContext)
+      if (signal.aborted) closed.catch(noop)
+      else await closed
     }
-  })()
-  const closeGenerator = async () => {
-    await Promise.all([closeSource(), generator.return(undefined)])
   }
-  setCloseHandlers(generator, new WeakMap<object, CloseHandler>([[generator, closeGenerator]]))
-  return generator
+}
+
+// Closes the source when the call is aborted or `target` is collected unread or half read.
+function attachDirectLifecycle(
+  target: object,
+  state: DirectIterableState,
+  signal: AbortSignal,
+  runInContext: RunInContext,
+  id: TelefuncId,
+): void {
+  if (state.closed) return
+  state.forgetGc = getGcRegistry().register(target, () => {
+    void closeDirectIterable(state, runInContext).catch(noop)
+  })
+  // Last: an already aborted signal closes at once, which also forgets the GC entry.
+  state.clearAbort = abortOnSignal(
+    signal,
+    () => {
+      void closeDirectIterable(state, runInContext).catch(noop)
+    },
+    id,
+  )
+}
+
+function releaseDirectLifecycle(state: DirectIterableState): void {
+  state.forgetGc()
+  state.forgetGc = noop
+  state.clearAbort()
+  state.clearAbort = noop
+}
+
+async function closeDirectIterable(state: DirectIterableState, runInContext: RunInContext): Promise<void> {
+  releaseDirectLifecycle(state)
+  if (!state.closed) {
+    state.closed = true
+    const iterator = state.iterator
+    state.iterator = undefined
+    state.closing = iterator ? (async () => runInContext(() => iterator.return?.()))() : undefined
+  }
+  await state.closing
 }
