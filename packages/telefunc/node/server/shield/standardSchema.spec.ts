@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
 import type { Telefunctions } from '../runTelefunc/valueCatalog.js'
 import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
@@ -114,6 +115,20 @@ describe('shield()', () => {
     for await (const n of count('3')) numbers.push(n)
     expect(numbers).toEqual([1, 2, 3])
     await expect(count(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('returns the async generator of a function that returns one', async () => {
+    async function* rows(prefix: string) {
+      yield prefix
+      yield `${prefix}2`
+    }
+    const list = shield(string, (prefix) => rows(prefix))
+    expect(await list('A').next()).toEqual({ value: 'A', done: false })
+    const all: string[] = []
+    for await (const row of list('A')) all.push(row)
+    expect(all).toEqual(['A', 'A2'])
+    await expect(list(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    expect(isAsyncGenerator(shield(string, async (text) => text)('a'))).toBe(false)
   })
 
   it('passes the telefunction the arguments of a spread schema list, and its `this`', async () => {

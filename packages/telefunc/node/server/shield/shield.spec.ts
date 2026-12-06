@@ -1,6 +1,6 @@
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { serve } from '../telefunc.js'
-import { priority, string } from './schemas.fixture.js'
+import { delayedString, priority, string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { expect, expectTypeOf, describe, it, vi } from 'vitest'
@@ -56,7 +56,7 @@ describe('shield', () => {
   it('passes next(), throw() and return() of a server call through to the async generator', async () => {
     const t = shield.type
     const user = () => getContext<{ user: string }>().user
-    const rows = shield([t.string], async function* (cursor): AsyncGenerator<unknown, string | void, unknown> {
+    async function* telefunction(cursor: string): AsyncGenerator<unknown, string | void, unknown> {
       try {
         const sent = yield `${cursor} ${user()}`
         yield sent
@@ -66,24 +66,54 @@ describe('shield', () => {
       } finally {
         yield 'cleanup'
       }
-    })
+    }
     const firstPull = (generator: AsyncGenerator<unknown>) =>
       provideTelefuncContext({ user: 'Alice' }, () => generator.next())
 
-    const sent = rows('cursor-1')
-    expect(await firstPull(sent)).toEqual({ value: 'cursor-1 Alice', done: false })
-    expect(await sent.next('cursor-2')).toEqual({ value: 'cursor-2', done: false })
-    // The context of the first pull doesn't leak into later pulls
-    expect((await sent.next()).value).toContain('[getContext()] Cannot access context object')
+    for (const rows of [shield([t.string], telefunction), shield(delayedString, telefunction)]) {
+      const sent = rows('cursor-1')
+      expect(await firstPull(sent)).toEqual({ value: 'cursor-1 Alice', done: false })
+      expect(await sent.next('cursor-2')).toEqual({ value: 'cursor-2', done: false })
+      // The context of the first pull doesn't leak into later pulls
+      expect((await sent.next()).value).toContain('[getContext()] Cannot access context object')
 
-    const thrown = rows('cursor-1')
-    await firstPull(thrown)
-    expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'stop', done: false })
+      const thrown = rows('cursor-1')
+      await firstPull(thrown)
+      expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'stop', done: false })
 
-    const returned = rows('cursor-1')
-    await firstPull(returned)
-    expect(await returned.return('early')).toEqual({ value: 'cleanup', done: false })
-    expect(await returned.next()).toEqual({ value: 'early', done: true })
+      const returned = rows('cursor-1')
+      await firstPull(returned)
+      expect(await returned.return('early')).toEqual({ value: 'cleanup', done: false })
+      expect(await returned.next()).toEqual({ value: 'early', done: true })
+    }
+  })
+
+  it('returns the async generator of a function that returns one, and a promise of any other result', async () => {
+    const t = shield.type
+    async function* rows(prefix: string) {
+      yield prefix
+      yield `${prefix}2`
+    }
+    const list = shield([t.string], (prefix) => rows(prefix))
+    expect(await list('A').next()).toEqual({ value: 'A', done: false })
+    const all: string[] = []
+    for await (const row of list('A')) all.push(row)
+    expect(all).toEqual(['A', 'A2'])
+    await expect(list(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    const listOfUser = shield([t.string], (prefix) => rows(`${prefix} ${getContext<{ user: string }>().user}`))
+    const generator = provideTelefuncContext({ user: 'Alice' }, () => listOfUser('A'))
+    expect(await generator.next()).toEqual({ value: 'A Alice', done: false })
+
+    const trim = shield([t.string], (text) => text.trim())
+    const trimmed = trim(' ok ')
+    expect(trimmed).toBeInstanceOf(Promise)
+    expect(await trimmed).toBe('ok')
+    const fail = shield([t.string], (text): string => {
+      throw new Error(`Failed ${text}`)
+    })
+    const failed = fail('a')
+    expect(failed).toBeInstanceOf(Promise)
+    await expect(failed).rejects.toThrow('Failed a')
   })
 
   it('refuses a second shield() on a telefunction', () => {

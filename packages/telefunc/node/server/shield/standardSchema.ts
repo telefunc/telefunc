@@ -7,6 +7,7 @@ import { assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
+import { isPromise } from '../../../utils/isPromise.js'
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -101,31 +102,56 @@ function assertShieldArg(shieldArg: unknown, path: string): asserts shieldArg is
   for (const field of Object.keys(shieldArg)) assertShieldArg(shieldArg[field], `${path}.${field}`)
 }
 
-/** Returns the parsed arguments, or why they are invalid. Every validator starts before the first await, so each can read getContext(). */
-async function validateArguments(shieldArgs: readonly ShieldArg[], args: unknown[]): Promise<unknown[] | string> {
+/** Returns the parsed arguments, or why they are invalid; a promise only if a schema validates asynchronously. Every validator starts before the first await, so each can read getContext(). */
+function validateArguments(
+  shieldArgs: readonly ShieldArg[],
+  args: unknown[],
+): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
-  const results = await Promise.all(shieldArgs.map((shieldArg, i) => validateValue(shieldArg, args[i], [i])))
-  const validated = combine(results, () => results.map((result) => result.value))
-  return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
+  const results = shieldArgs.map((shieldArg, i) => validateValue(shieldArg, args[i], [i]))
+  return whenAll(results, (results) => {
+    const validated = combine(results, () => results.map((result) => result.value))
+    return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
+  })
 }
 
-async function validateValue(shieldArg: ShieldArg, input: unknown, path: PropertyKey[]): Promise<Validated<unknown>> {
-  if (isStandardSchema(shieldArg)) return prefixIssues(await shieldArg['~standard'].validate(input), path)
+function validateValue(
+  shieldArg: ShieldArg,
+  input: unknown,
+  path: PropertyKey[],
+): Validated<unknown> | Promise<Validated<unknown>> {
+  if (isStandardSchema(shieldArg)) {
+    return whenAll([shieldArg['~standard'].validate(input)], ([result]) => prefixIssues(result!, path))
+  }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   // Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
   const fields = Object.keys(shieldArg)
-  const results = await Promise.all(
-    fields.map((field) =>
-      validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
-    ),
+  const results = fields.map((field) =>
+    validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
   )
-  return combine(results, () =>
-    Object.fromEntries(
-      fields.flatMap((field, i) =>
-        results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
+  return whenAll(results, (results) =>
+    combine(results, () =>
+      Object.fromEntries(
+        fields.flatMap((field, i) =>
+          results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
+        ),
       ),
     ),
   )
+}
+
+/** Calls `done` with the results, once they resolve if one of them is a promise. */
+function whenAll<Result, Value>(
+  results: (Result | Promise<Result>)[],
+  done: (results: Result[]) => Value,
+): Value | Promise<Value> {
+  return results.some(isPromise) ? whenAllResolved(results, done) : done(results as Result[])
+}
+async function whenAllResolved<Result, Value>(
+  results: (Result | Promise<Result>)[],
+  done: (results: Result[]) => Value,
+): Promise<Value> {
+  return done(await Promise.all(results))
 }
 
 function combine<Value>(results: Validated<unknown>[], collect: () => Value): Validated<Value> {

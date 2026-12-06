@@ -15,17 +15,19 @@ export type { BuiltinShield, BuiltinTuple }
 
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
-import { getRawContext, restoreContext } from './context/context.js'
+import { getRawContext, restoreContext, type Context } from './context/context.js'
 import {
   assertShieldArg,
   isStandardSchema,
@@ -239,7 +241,7 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): 
   assertNotShielded(handler)
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = shieldType.tuple(...telefunctionShield)
-  const telefunction = wrapShieldedHandler(handler, async (args) => {
+  const telefunction = wrapShieldedHandler(handler, (args) => {
     const verified = verifyOuter(verifier, args)
     if (verified !== true) throw new ShieldValidationError(verified)
     return args
@@ -265,17 +267,26 @@ function shieldWithSchemas(args: unknown[]): Function {
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
   const shieldArgs = args as ShieldArg[]
   const parse = (telefunctionArgs: unknown[]) => validateArguments(shieldArgs, telefunctionArgs)
-  const telefunction = wrapShieldedHandler(handler, async (telefunctionArgs) => {
-    const parsed = await parse(telefunctionArgs)
-    if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
-    return parsed
+  const telefunction = wrapShieldedHandler(handler, (telefunctionArgs) => {
+    const parsed = parse(telefunctionArgs)
+    return isPromise(parsed) ? unwrapParsedAsync(parsed) : unwrapParsed(parsed)
   })
   shieldWrappers.set(telefunction, { handler, parse })
   return telefunction
 }
+function unwrapParsed(parsed: unknown[] | string): unknown[] {
+  if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
+  return parsed
+}
+async function unwrapParsedAsync(parsed: Promise<unknown[] | string>): Promise<unknown[]> {
+  return unwrapParsed(await parsed)
+}
 
 /** Validates a call from the server. `runTelefunc()` validates a call from a client, then calls the handler itself. */
-function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => Promise<unknown[]>): Function {
+function wrapShieldedHandler(
+  handler: Function,
+  validate: (args: unknown[]) => unknown[] | Promise<unknown[]>,
+): Function {
   if (handler instanceof AsyncGeneratorFunction) {
     return async function* (this: unknown, ...telefunctionArgs: unknown[]) {
       const context = getRawContext()
@@ -297,15 +308,33 @@ function wrapShieldedHandler(handler: Function, validate: (args: unknown[]) => P
       }
     }
   }
-  return async function (this: unknown, ...telefunctionArgs: unknown[]) {
-    const context = getRawContext()
-    const parsedArgs = await validate(telefunctionArgs)
-    // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-    return context ? restoreContext(context, () => handler.apply(this, parsedArgs)) : handler.apply(this, parsedArgs)
+  return function (this: unknown, ...telefunctionArgs: unknown[]) {
+    try {
+      const parsedArgs = validate(telefunctionArgs)
+      if (isPromise(parsedArgs)) return callAfterValidation(handler, this, parsedArgs, getRawContext())
+      const result = handler.apply(this, parsedArgs)
+      // A function that returns an async generator keeps returning it, as without shield()
+      return isAsyncGenerator(result) ? result : Promise.resolve(result)
+    } catch (err) {
+      return Promise.reject(err)
+    }
   }
 }
+async function callAfterValidation(
+  handler: Function,
+  thisArg: unknown,
+  parsedArgs: Promise<unknown[]>,
+  context: Context | null,
+) {
+  const args = await parsedArgs
+  // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
+  return context ? restoreContext(context, () => handler.apply(thisArg, args)) : handler.apply(thisArg, args)
+}
 
-type ShieldWrapper = { handler: Function; parse?: (args: unknown[]) => Promise<unknown[] | string> }
+type ShieldWrapper = {
+  handler: Function
+  parse?: (args: unknown[]) => unknown[] | string | Promise<unknown[] | string>
+}
 const { shieldWrappers } = getGlobalObject('shield.ts', {
   shieldWrappers: new WeakMap<Function, ShieldWrapper>(),
 })
