@@ -14,10 +14,9 @@ You pass your telefunctions to <Link href="/Telefunc">`new Telefunc()`</Link>, a
 // Environment: server
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
 
 export const telefunctions = {
-  onNewTodo: shield(z.string(), async (text) => {
+  onNewTodo: shield([shield.type.string], async (text: string) => {
     await Todo.create({ text })
   })
 }

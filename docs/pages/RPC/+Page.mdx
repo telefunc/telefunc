@@ -103,17 +103,17 @@ Telefunctions can also be used to mutate data:
 export { onNewTodo }
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
 
 // We'll explain shield() later
-const onNewTodo = shield(z.string(), async (text) => {
+shield(onNewTodo, [shield.type.string])
+async function onNewTodo(text) {
   // ORM
   const todoItem = new Task({ text })
   await todoItem.save()
 
   // SQL
   await execute('INSERT INTO todo_items VALUES (:text)', { text })
-})
+}
 ```
 
 ```jsx
@@ -365,11 +365,12 @@ For more convenience, you can use `shield()` instead:
 // Environment: server
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
+const t = shield.type
 
-export const onNewTodo = shield(z.string(), async (text) => {
+shield(onNewTodo, [t.string])
+export async function onNewTodo(text) {
   // ...
-})
+}
 ```
 
 ```js
@@ -377,14 +378,17 @@ export const onNewTodo = shield(z.string(), async (text) => {
 // Environment: server
 
 import { shield } from 'telefunc'
-import { z } from 'zod'
+const t = shield.type
 
-export const onNewTodo = shield({ text: z.string(), isCompleted: z.boolean() }, async ({ text, isCompleted }) => {
+shield(onNewTodo, [{ text: t.string, isCompleted: t.boolean }])
+export async function onNewTodo({ text, isCompleted }) {
   // ...
-})
+}
 ```
 
 Not only does `shield()` call `throw Abort()` on your behalf, but it also infers the type of the arguments for TypeScript and IntelliSense.
+
+> You can also write the schemas of the arguments with a [Standard Schema](https://standardschema.dev) library such as Zod, Valibot or ArkType, see <Link href="/shield" />.
 
 <Link href="/shield#typescript-automatic">When using TypeScript, Telefunc can automatically generate `shield()` for each telefunction.</Link>
 
@@ -422,9 +426,9 @@ But you still need to use `throw Abort()` in order to protect the telefunction a
 // Environment: server
 
 import { getContext, Abort, shield } from 'telefunc'
-import { z } from 'zod'
 
-export const onDelete = shield(z.number(), async (id) => {
+shield(onDelete, [shield.type.number])
+export async function onDelete(id) {
   const { user } = getContext()
 
   // onDelete() is public and anyone can call it without being an admin.
@@ -432,7 +436,7 @@ export const onDelete = shield(z.number(), async (id) => {
   if (!user.isAdmin) throw Abort()
 
   // ...
-})
+}
 ```
 
 ## Performance
@@ -447,14 +451,14 @@ For example, the following doesn't send a single byte of superfluous information
 // TodoList.telefunc.js
 // Environment: server
 
-import { getContext, shield } from 'telefunc'
-import { z } from 'zod'
+import { getContext } from 'telefunc'
 
-export const onTodoComplete = shield(z.number(), async (id) => {
+shield(onTodoComplete, [shield.type.number])
+export async function onTodoComplete(id) {
   const { user } = getContext()
   await Task.update({ completed: true }).where({ id, author: user.id })
   // No data is returned: the HTTP response status code 200 is enough information for the client
-})
+}
 ```
 
 > With REST, because API endpoints are generic you often end up returning superfluous data.
