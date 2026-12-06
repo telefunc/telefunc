@@ -3,7 +3,7 @@ export type { Client, ClientOptions }
 
 import { remoteTelefunctionCall, canonicalHeaders } from './remoteTelefunctionCall.js'
 import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
-import { assertTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
 type Promisify<T> = T extends PromiseLike<infer U>

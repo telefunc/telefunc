@@ -3,7 +3,7 @@ export { remoteTelefunctionCall, canonicalHeaders }
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { throwAbortError } from './remoteTelefunctionCall/errors.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
-import { resolveTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { assertTelefuncUrl, assertTelefuncUrlOrigin } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { getClientExtensionTypes, resolveClientConfig } from './clientConfig.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
@@ -54,14 +54,15 @@ function remoteTelefunctionCall(
           ...getClientExtensionTypes(),
         }
       : resolveClientConfig()
-    const url = pending?.telefuncUrl ?? config.telefuncUrl
+    const overrideUrl = pending?.telefuncUrl
+    const telefuncUrl = overrideUrl ?? config.telefuncUrl
     const nativeFetch = globalThis.fetch
     const rawFetch = config.fetch ?? nativeFetch
     const customFetch = rawFetch !== nativeFetch
     const overrides = mergeHeaders(undefined, pending?.headers)
     const headers =
       client || !page || overrides ? mergeHeaders(config.headers, overrides) : (config.headers ?? undefined)
-    const invoke = !page && !customFetch && url.startsWith('/') ? client?.invoke : undefined
+    const invoke = !page && !customFetch && telefuncUrl.startsWith('/') ? client?.invoke : undefined
     if (invoke) {
       result = invoke({
         telefunctionName,
@@ -71,7 +72,9 @@ function remoteTelefunctionCall(
         externalSignal: signal,
       })
     } else {
-      const telefuncUrl = resolveTelefuncUrl(url, customFetch)
+      // A caller can update the context object after wrapping.
+      if (overrideUrl !== undefined) assertTelefuncUrl(telefuncUrl)
+      assertTelefuncUrlOrigin(telefuncUrl, customFetch)
       const fetch = customFetch ? rawFetch : rawFetch.bind(globalThis)
       const connectionKey = pending?.channel?.connectionKey
       const session = !page

@@ -1,7 +1,7 @@
 export { WsTransport }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
-import { getHttpBaseUrl } from '../../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,

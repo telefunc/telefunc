@@ -16,7 +16,7 @@ import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
-import { getHttpBaseUrl } from '../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { getHttpBaseUrl } from '../../utils/getHttpBaseUrl.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 import { getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
@@ -682,6 +682,11 @@ describe('createClient()', () => {
     await expect(client.room()).rejects.toThrow()
     await client.summary()
     expect(reads).toBe(0)
+  })
+
+  it('rejects an invalid Telefunc URL when wrapping a call with context', () => {
+    const { ping } = createClient<{ ping: () => Promise<string> }>()
+    expect(() => withContext(ping, { telefuncUrl: 'relative-without-slash' })).toThrow()
   })
 
   it('uses an HTTP document base for relative URLs, with location as fallback', () => {

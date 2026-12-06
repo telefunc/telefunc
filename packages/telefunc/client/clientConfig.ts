@@ -3,7 +3,7 @@ export { resolveClientConfig, getClientExtensionTypes }
 export { getStreamTransport }
 
 import { assertUsage, assertWarning } from '../utils/assert.js'
-import { assertTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
 import type {
