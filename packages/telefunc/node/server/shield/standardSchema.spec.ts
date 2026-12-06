@@ -1,7 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { z } from 'zod/v4'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
@@ -19,8 +18,14 @@ describe('shield()', () => {
     expect(await repeat('ab', 2)).toBe('abab')
   })
 
-  it('validates streamed files and blobs with Zod instanceof schemas', async () => {
-    const upload = shield(z.instanceof(File), z.instanceof(Blob), async (file, blob) => ({
+  it('validates streamed files and blobs with instanceof schemas', async () => {
+    const fileSchema = schema<File>((value) =>
+      value instanceof File ? { value } : { issues: [{ message: 'Expected a File' }] },
+    )
+    const blobSchema = schema<Blob>((value) =>
+      value instanceof Blob ? { value } : { issues: [{ message: 'Expected a Blob' }] },
+    )
+    const upload = shield(fileSchema, blobSchema, async (file, blob) => ({
       file: { name: file.name, size: file.size, type: file.type, text: await file.text() },
       blob: { size: blob.size, type: blob.type, text: await blob.text() },
     }))
@@ -345,7 +350,7 @@ describe('shield()', () => {
 
       const plain = new ReadableStream<string>()
       const iterable = new IterableStream()
-      const openPlain = shield(validation, () => plain)
+      const openPlain = shield(validation, async () => plain)
       const openIterable = shield(validation, () => iterable)
       expectTypeOf(openPlain).returns.toEqualTypeOf<Promise<ReadableStream<string>>>()
       expectTypeOf(openIterable).returns.toEqualTypeOf<Promise<IterableStream>>()
@@ -388,6 +393,8 @@ describe('shield()', () => {
     shield(...schemas, async () => {})
     // @ts-expect-error A telefunction returns a promise or an async generator
     shield(string, (id) => id)
+    // @ts-expect-error A plain ReadableStream must be returned through a promise
+    shield(string, () => new ReadableStream())
     // @ts-expect-error The parsed argument is a string
     shield(string, async (_id: number) => {})
   })

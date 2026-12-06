@@ -161,7 +161,20 @@ describe('shield', () => {
     expect(clearCache).toHaveBeenCalledOnce()
     expect(Object.getOwnPropertyDescriptor(getPrice, 'clearCache')?.enumerable).toBe(false)
     expect(getPrice.name).toBe('loadPrice')
-    expect(getPrice.length).toBe(0)
+    expect(getPrice.length).toBe(1)
+  })
+
+  it('preserves the arity of a handler with built-in, Standard Schema and layered shields', () => {
+    const t = shield.type
+    async function loadPrice(currency: string, sku: string) {
+      return `${currency} ${sku}`
+    }
+    const builtIn = shield([t.string, t.string], loadPrice)
+    const standardSchema = shield(string, string, loadPrice)
+    const layered = shield(string, string, builtIn)
+    expect(builtIn.length).toBe(2)
+    expect(standardSchema.length).toBe(2)
+    expect(layered.length).toBe(2)
   })
 
   it('allows omitting only the interface fields accepted as undefined by the shield', async () => {
@@ -190,10 +203,35 @@ describe('shield', () => {
 
     const personal = { kind: t.const('personal'), ownerId: t.optional(t.number) }
     const shared = { kind: t.const('shared'), ownerId: t.number }
-    const list = shield([t.or(personal, shared)], async (filter: typeof personal | typeof shared) => filter)
+    const list = shield(
+      [t.or(personal, shared)],
+      async (filter: { kind: 'personal'; ownerId?: number } | typeof shared) => filter,
+    )
     expect(await list({ kind: 'personal' })).toEqual({ kind: 'personal' })
     // @ts-expect-error Only the personal filter can omit ownerId
     await expect(list({ kind: 'shared' })).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('keeps interface fields required when the shield is a union', async () => {
+    const t = shield.type
+    interface Filter {
+      kind: 'auto' | 'manual'
+      limit: number | undefined
+    }
+    const filter = shield(
+      [t.or({ kind: t.const('auto'), limit: t.optional(t.number) }, { kind: t.const('manual'), limit: t.number })],
+      async (value: Filter) => value.limit ?? 12,
+    )
+    expect(await filter({ kind: 'auto', limit: undefined })).toBe(12)
+    expect(await filter({ kind: 'manual', limit: 3 })).toBe(3)
+    // @ts-expect-error The manual filter requires limit
+    await expect(filter({ kind: 'manual' })).rejects.toBeInstanceOf(ShieldValidationError)
+    if (1 !== 1) {
+      const client = createClient<{ filter: typeof filter }>()
+      client.filter({ kind: 'manual', limit: 3 })
+      // @ts-expect-error The manual filter requires limit on the client too
+      client.filter({ kind: 'manual' })
+    }
   })
 
   it('shield - wrong usage', () => {

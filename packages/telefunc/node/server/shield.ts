@@ -112,7 +112,7 @@ const argumentShieldsKey = '__telefunc_argumentShields'
 const AsyncFunction = (async () => {}).constructor
 const AsyncGeneratorFunction = async function* () {}.constructor
 
-type TelefunctionReturn = PromiseLike<unknown> | ReadableStream<unknown> | AsyncGenerator<unknown, any, any>
+type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
  *  also an async generator, such as LangChain's `IterableReadableStream`, has its own methods once awaited. */
 type ShieldedReturn<Return> = Return extends PromiseLike<unknown>
@@ -126,13 +126,16 @@ type ShieldedReturn<Return> = Return extends PromiseLike<unknown>
 type OptionalFieldKeys<Arg, ShieldArg> = {
   [K in keyof Arg & keyof ShieldArg]-?: undefined extends Arg[K] ? (undefined extends ShieldArg[K] ? K : never) : never
 }[keyof Arg & keyof ShieldArg]
+type IsUnion<T, Whole = T> = T extends unknown ? ([Whole] extends [T] ? false : true) : never
 type OptionalFields<Arg, ShieldArg> = 0 extends 1 & ShieldArg
   ? Arg
-  : Arg extends object
-    ? [OptionalFieldKeys<Arg, ShieldArg>] extends [never]
-      ? Arg
-      : OptionalUndefined<Arg, OptionalFieldKeys<Arg, ShieldArg>>
-    : Arg
+  : true extends IsUnion<ShieldArg>
+    ? Arg
+    : Arg extends object
+      ? [OptionalFieldKeys<Arg, ShieldArg>] extends [never]
+        ? Arg
+        : OptionalUndefined<Arg, OptionalFieldKeys<Arg, ShieldArg>>
+      : Arg
 type OptionalArguments<Args extends unknown[], ShieldArgs extends unknown[]> = {
   [I in keyof Args]: I extends keyof ShieldArgs ? OptionalFields<Args[I], ShieldArgs[I]> : Args[I]
 }
@@ -324,6 +327,7 @@ const { shieldWrappers } = getGlobalObject('shield.ts', {
 /** `runTelefunc()` validates a call from a client with every layer, then calls the handler that the telefunction wraps. */
 function registerWrapper(telefunction: Function, handler: Function, layer: ShieldLayer): Function {
   Object.defineProperty(telefunction, 'name', { value: handler.name })
+  Object.defineProperty(telefunction, 'length', { value: handler.length })
   const inner = shieldWrappers.get(handler)
   shieldWrappers.set(telefunction, {
     handler: inner ? inner.handler : handler,
