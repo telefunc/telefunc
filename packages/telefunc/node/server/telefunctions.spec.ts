@@ -14,11 +14,14 @@ import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
+import { close } from '../../client/close.js'
 import { remoteTelefunctionCall } from '../../client/remoteTelefunctionCall.js'
 import { getHttpBaseUrl } from '../../client/remoteTelefunctionCall/resolveTelefuncUrl.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 import { getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
+
+const { gc } = globalThis as { gc?: () => void }
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
@@ -310,7 +313,7 @@ describe('createClient()', () => {
     onTestFinished(() => fetch.mockRestore())
     const denied = Abort('denied')
     const telefunctions = {
-      sync: () => getContext<{ greeting: string }>().greeting,
+      greet: async () => getContext<{ greeting: string }>().greeting,
       async ping() {
         return 'first'
       },
@@ -328,7 +331,7 @@ describe('createClient()', () => {
     new Telefunc({ telefunctions, client: first })
     new Telefunc({ telefunctions: other, client: second })
 
-    expect(await provideTelefuncContext({ greeting: 'hello' }, () => first.sync())).toBe('hello')
+    expect(await provideTelefuncContext({ greeting: 'hello' }, () => first.greet())).toBe('hello')
     expect(await Promise.all([first.ping(), second.ping()])).toEqual(['first', 'second'])
     for (const iterable of [first.numbers(), await first.numbers()]) {
       const values = []
@@ -364,7 +367,12 @@ describe('createClient()', () => {
     const telefunctions = {
       rows() {
         const rows = (async function* () {
-          yield greeting()
+          try {
+            yield greeting()
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve))
+            greetings.push('closed')
+          }
         })()
         const finish = rows.return.bind(rows)
         rows.return = (value) => {
@@ -378,8 +386,31 @@ describe('createClient()', () => {
     new Telefunc({ telefunctions, client })
     const rows = await provideTelefuncContext({ greeting: 'Ada' }, () => client.rows())
     expect(await rows.next()).toEqual({ value: 'Ada', done: false })
-    await rows.return(undefined)
-    expect(greetings).toEqual(['Ada'])
+    await close(rows)
+    expect(greetings).toEqual(['Ada', 'closed'])
+  })
+
+  it('types telefunctions as async functions, declared by an interface too, and refuses a sync one', async () => {
+    interface Orders {
+      listOrders(): Promise<string[]>
+    }
+    const orders: Orders = { listOrders: async () => ['order'] }
+    const client = createClient<Orders>()
+    new Telefunc({ telefunctions: orders, client })
+    expect(await client.listOrders()).toEqual(['order'])
+    const typeOnly = () => {
+      void serve({ request: new Request('http://localhost/_telefunc'), telefunctions: orders })
+      // @ts-expect-error A telefunction returns a promise or an async generator.
+      new Telefunc({ telefunctions: { count: () => 1 } })
+      // @ts-expect-error A telefunction is a function.
+      new Telefunc({ telefunctions: { count: 1 } })
+    }
+    void typeOnly
+
+    const sync = { count: (() => 1) as unknown as () => Promise<number> }
+    const syncClient = createClient<typeof sync>()
+    new Telefunc({ telefunctions: sync, client: syncClient })
+    await expect(syncClient.count()).rejects.toThrow('count() (`telefunctions`) did not return a promise')
   })
 
   it('rejects headers and inherited methods on a bound direct call', async () => {
@@ -617,18 +648,58 @@ describe('createClient()', () => {
     expect(aborts).toBe(0)
   })
 
+  it.skipIf(!gc)('cancels the stream of an isolated call once the app drops it unread', async () => {
+    let cancels = 0
+    const telefunctions = {
+      bytes: async () =>
+        new ReadableStream<Uint8Array>({
+          pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+          cancel: () => {
+            cancels++
+          },
+        }),
+    }
+    const server = new Telefunc({ telefunctions })
+    const client = createClient<typeof telefunctions>({
+      fetch: async (url, init) =>
+        (await server.serve({ request: new Request(new URL(String(url), 'http://fixture.invalid'), init) }))!,
+    })
+    const { signal } = new AbortController()
+    const readOne = async () => {
+      const reader = (await withContext(client.bytes, { signal })()).getReader()
+      await reader.read()
+      reader.releaseLock()
+    }
+    await readOne()
+    for (let i = 0; i < 20 && cancels === 0; i++) {
+      gc!()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(cancels).toBe(1)
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+  })
+
   it('refuses returning cached channels inside the result of a direct call', async () => {
     const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
     const feed = new Channel()
     const room = new BroadcastChannel({ key: 'room-2' })
+    let reads = 0
     const telefunctions = {
       feed: async () => [{ channel: feed.client }],
       room: async () => new Map([['room', new Set([room])]]),
+      summary: async () => ({
+        get total() {
+          reads++
+          return 1
+        },
+      }),
     }
     const client = createClient<typeof telefunctions>()
     new Telefunc({ telefunctions, client })
     await expect(client.feed()).rejects.toThrow()
     await expect(client.room()).rejects.toThrow()
+    await client.summary()
+    expect(reads).toBe(0)
   })
 
   it('uses an HTTP document base for relative URLs, with location as fallback', () => {

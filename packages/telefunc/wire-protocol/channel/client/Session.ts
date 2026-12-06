@@ -65,7 +65,6 @@ class Session {
       const callbacks = this.idleCallbacks
       this.idleCallbacks = undefined
       if (callbacks) for (const callback of callbacks) callback()
-      this.registry?.forgetAll()
     }
     this.scheduler?.dispose()
     this.evict?.()

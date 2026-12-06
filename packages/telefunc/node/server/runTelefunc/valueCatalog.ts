@@ -12,9 +12,11 @@ import { bindLocalTelefunctions } from '../../../shared/localTelefunctions.js'
 import { isObject } from '../../../utils/isObject.js'
 import { getRawContext, restoreContext } from '../context/context.js'
 
-type Telefunctions = Record<string, (...args: any[]) => unknown>
+type Telefunctions<T = Record<string, unknown>> = {
+  [K in keyof T]: (...args: any[]) => PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
+}
 
-type TelefunctionsOption<T extends Telefunctions = Telefunctions> = {
+type TelefunctionsOption<T extends Telefunctions<T> = Telefunctions> = {
   /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
   telefunctions?: T
   /** A client that can call these telefunctions directly on the server. */
@@ -25,7 +27,7 @@ const globalObject = getGlobalObject('valueCatalog.ts', {
   checked: new WeakSet<object>(),
 })
 
-function configureTelefunctions<T extends Telefunctions>({ telefunctions, client }: TelefunctionsOption<T>): void {
+function configureTelefunctions<T extends Telefunctions<T>>({ telefunctions, client }: TelefunctionsOption<T>): void {
   if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   if (client === undefined) return
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` requires `telefunctions` to be provided.')

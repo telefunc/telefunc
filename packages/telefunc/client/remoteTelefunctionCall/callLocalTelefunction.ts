@@ -4,9 +4,12 @@ import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import { getServerChannelCount, type RunInContext } from '../../shared/localTelefunctions.js'
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
+import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { noop } from '../../utils/noop.js'
 import { setAbortController } from '../abort.js'
+import { setCloseHandlers, type CloseHandler } from '../close.js'
 import { addAsyncGeneratorInterface } from './asyncGeneratorInterface.js'
 import { abortOnSignal, makeAbortError } from './errors.js'
 
@@ -29,12 +32,19 @@ function callLocalTelefunction(
 
   async function run(): Promise<unknown> {
     if (signal.aborted) throw makeAbortError(undefined, id)
-    const value: unknown = await waitForResult(fn(...args), signal, id)
+    const returned: unknown = fn(...args)
+    assertUsage(
+      isPromise(returned) || isAsyncGenerator(returned),
+      `The telefunction ${formatTelefuncId(id)} did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
+    )
+    const value: unknown = await waitForResult(returned, signal, id)
     assertNoServerChannel(value, id)
     if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
     const iterable = value as AsyncIterable<unknown> | null | undefined
-    if (typeof iterable?.[Symbol.asyncIterator] === 'function') return iterate(iterable, signal, runInContext, id)
-    return value
+    if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
+    const generator = iterate(iterable, signal, runInContext, id)
+    setCloseHandlers(generator, new WeakMap<object, CloseHandler>([[generator, () => generator.return(undefined)]]))
+    return generator
   }
 }
 
@@ -52,7 +62,6 @@ function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
   if (hasProp(value, SERVER_CHANNEL_BRAND)) return true
   if (seen.has(value)) return false
   seen.add(value)
-  if (Array.isArray(value)) return value.some((item) => containsServerChannel(item, seen))
   if (value instanceof Map) {
     for (const [k, v] of value) {
       if (containsServerChannel(k, seen) || containsServerChannel(v, seen)) return true
@@ -65,10 +74,11 @@ function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
     }
     return false
   }
-  if (isPlainObject(value)) {
-    for (const item of Object.values(value)) {
-      if (containsServerChannel(item, seen)) return true
-    }
+  if (!Array.isArray(value) && !isPlainObject(value)) return false
+  // A getter isn't run: it may do work or throw, and is the app's to call.
+  for (const key of Object.keys(value)) {
+    const property = Object.getOwnPropertyDescriptor(value, key)
+    if (!property?.get && containsServerChannel(property?.value, seen)) return true
   }
   return false
 }

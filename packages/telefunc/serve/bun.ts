@@ -29,14 +29,14 @@ interface TelefuncServe {
   serve(input: ServeInput): Promise<Response | undefined>
 }
 
-interface Telefunc<T extends Telefunctions = Telefunctions> extends TelefuncServe {}
-class Telefunc<T extends Telefunctions = Telefunctions> {
+interface Telefunc<T extends Telefunctions<T> = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions<T> = Telefunctions> {
   constructor(options?: TelefunctionsOption<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc<T extends Telefunctions>(options: TelefunctionsOption<T> = {}): TelefuncServe {
+function telefunc<T extends Telefunctions<T>>(options: TelefunctionsOption<T> = {}): TelefuncServe {
   configureTelefunctions(options)
   const { telefunctions } = options
   const ws = crossws(getTelefuncChannelOptions({ copiesOnSend: true }))

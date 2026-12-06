@@ -50,7 +50,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions<T extends Telefunctions = Telefunctions> = {
+type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   bindingName?: string
   kvBindingName?: string
   instanceName?: string
@@ -74,14 +74,14 @@ interface TelefuncServe {
   TelefuncDurableObject: new (ctx: DurableObjectState, env: Cloudflare.Env) => DurableObject
 }
 
-interface Telefunc<T extends Telefunctions = Telefunctions> extends TelefuncServe {}
-class Telefunc<T extends Telefunctions = Telefunctions> {
+interface Telefunc<T extends Telefunctions<T> = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions<T> = Telefunctions> {
   constructor(options?: CloudflareOptions<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc<T extends Telefunctions>(options: CloudflareOptions<T> = {}): TelefuncServe {
+function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}): TelefuncServe {
   setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const kvBindingName = options?.kvBindingName ?? 'TelefuncKV'

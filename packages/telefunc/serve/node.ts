@@ -65,19 +65,19 @@ const globalObject = getGlobalObject('serve/node.ts', {
 interface Telefunc<
   Req extends NodeRequest = NodeRequest,
   Res extends ServerResponse = ServerResponse,
-  T extends Telefunctions = Telefunctions,
+  T extends Telefunctions<T> = Telefunctions,
 > extends TelefuncServe<Req, Res> {}
 class Telefunc<
   Req extends NodeRequest = NodeRequest,
   Res extends ServerResponse = ServerResponse,
-  T extends Telefunctions = Telefunctions,
+  T extends Telefunctions<T> = Telefunctions,
 > {
   constructor(options?: TelefunctionsOption<T>) {
     return telefunc<Req, Res, T>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions>(
+function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions<T>>(
   options: TelefunctionsOption<T> = {},
 ): TelefuncServe<Req, Res> {
   configureTelefunctions(options)
