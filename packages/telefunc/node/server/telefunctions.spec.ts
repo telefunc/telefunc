@@ -517,6 +517,38 @@ describe('createClient()', () => {
     expect(subscriptions).toBe(1)
   })
 
+  it('reads a direct database cursor through its async iterator and closes it at the end', async () => {
+    // Like a Level cursor: next() resolves to an entry or undefined, and its async iterator closes it.
+    const entries = [
+      ['order/42', 'book'],
+      ['order/43', 'pen'],
+    ]
+    let open = true
+    const cursor = {
+      async next() {
+        if (!open) throw new Error('Cursor is closed')
+        return entries.shift()
+      },
+      async *[Symbol.asyncIterator]() {
+        try {
+          for (let entry = await cursor.next(); entry; entry = await cursor.next()) yield entry
+        } finally {
+          open = false
+        }
+      },
+    }
+    const telefunctions = { rows: async () => cursor }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const rows: unknown[] = []
+    for await (const row of await client.rows()) rows.push(row)
+    expect(rows).toEqual([
+      ['order/42', 'book'],
+      ['order/43', 'pen'],
+    ])
+    await expect(cursor.next()).rejects.toThrow('Cursor is closed')
+  })
+
   it('types telefunctions as async functions, declared by an interface too, and refuses a sync one', async () => {
     interface Orders {
       listOrders(): Promise<string[]>

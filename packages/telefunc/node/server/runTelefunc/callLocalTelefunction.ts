@@ -111,9 +111,12 @@ function wrapAsyncIterable(
 ): AsyncGenerator<unknown> {
   // An iterator (an async generator, `events.on()`) may already hold resources; an iterable subscribes on first read.
   const unread = source as AsyncIterable<unknown> & Partial<AsyncIterator<unknown>>
-  const isIterator = typeof unread.next === 'function'
+  const unreadIterator =
+    typeof unread.next === 'function' && typeof unread.return === 'function'
+      ? (unread as AsyncIterator<unknown>)
+      : undefined
   const state: DirectIterableState = {
-    iterator: isIterator ? (unread as AsyncIterator<unknown>) : undefined,
+    iterator: unreadIterator,
     closed: false,
     closing: undefined,
     clearAbort: noop,
@@ -134,24 +137,22 @@ function wrapAsyncIterable(
     generator,
     new WeakMap<object, CloseHandler>([[generator, () => closeDirectIterable(state, runInContext)]]),
   )
-  if (isIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
+  if (unreadIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
   return generator
 
   async function* read() {
     try {
       if (signal.aborted) throw makeAbortError(undefined, id)
       if (state.closed) return
-      if (!state.iterator) {
-        const acquired = runInContext(() => source[Symbol.asyncIterator]())
-        if (state.closed || signal.aborted) {
-          await runInContext(() => acquired.return?.())
-          if (signal.aborted) throw makeAbortError(undefined, id)
-          return
-        }
-        state.iterator = acquired
-        attachDirectLifecycle(generator, state, signal, runInContext, id)
+      // A cursor's own next() may not follow the iterator protocol (Level's returns an entry or undefined).
+      const iterator = runInContext(() => source[Symbol.asyncIterator]())
+      if (state.closed || signal.aborted) {
+        await runInContext(() => iterator.return?.())
+        if (signal.aborted) throw makeAbortError(undefined, id)
+        return
       }
-      const iterator = state.iterator
+      state.iterator = iterator
+      if (!unreadIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
       while (true) {
         if (signal.aborted) throw makeAbortError(undefined, id)
         if (state.closed) return
