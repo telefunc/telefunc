@@ -108,6 +108,19 @@ describe('serve({ telefunctions })', () => {
     expect(await answer('summer', 'summer')).toEqual([200, expect.stringContaining('"SUMMER"')])
   })
 
+  it('lets a raw telefunction declare its own shield after creating a narrower alias', async () => {
+    const rawTitle = async (season: string) => season.toUpperCase()
+    const winter = shield([shield.type.const('winter')], rawTitle)
+    shield([shield.type.string], rawTitle)
+    const answer = async (name: string, season: string) => {
+      const res = await call({ file: '', name, args: [season] }, { rawTitle, winter })
+      return [res.statusCode, await res.getBody()]
+    }
+    expect(await answer('winter', 'winter')).toEqual([200, expect.stringContaining('"WINTER"')])
+    expect(await answer('winter', 'spring')).toEqual([422, 'Shield Validation Error'])
+    expect(await answer('rawTitle', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
+  })
+
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwing = shield(

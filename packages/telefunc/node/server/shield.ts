@@ -23,6 +23,7 @@ import { fromPathKey } from '../../utils/pathKey.js'
 import { isFile, isBlob } from '../../wire-protocol/values/LazyFile.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { objectAssign } from '../../utils/objectAssign.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { getRawContext, restoreContext, type Context } from './context/context.js'
 import {
@@ -218,7 +219,7 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
     }
   }
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
-  if (!shieldWrappers.has(handler) && !getTelefunctionShield(handler)) installShield(handler, verifier)
+  if (!shieldWrappers.has(handler)) installShield(handler, verifier)
   installShield(telefunction, verifier)
   return registerWrapper(telefunction, handler, { kind: 'types', verifier })
 }
@@ -249,7 +250,9 @@ type ShieldWrapper = {
   handler: Function
   layers: readonly ShieldLayer[]
 }
-const shieldWrappers = new WeakMap<Function, ShieldWrapper>()
+const { shieldWrappers } = getGlobalObject('shield.ts', {
+  shieldWrappers: new WeakMap<Function, ShieldWrapper>(),
+})
 
 /** `runTelefunc()` validates a call from a client with every layer, then calls the handler that the telefunction wraps. */
 function registerWrapper(telefunction: Function, handler: Function, layer: ShieldLayer): Function {
