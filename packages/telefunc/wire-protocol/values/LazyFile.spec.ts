@@ -22,6 +22,12 @@ it('gives streaming files, blobs and slices their native and lazy brands', () =>
     expect(value instanceof LazyBlob).toBe(true)
     expect(isLazyFile(value)).toBe(value === file)
     expect(isLazyBlob(value)).toBe(true)
+    for (const method of ['arrayBuffer', 'bytes', 'text', 'slice'] as const) {
+      expect([
+        Object.hasOwn(value, method),
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(value), method),
+      ]).toEqual([false, expect.objectContaining({ value: value[method], enumerable: false })])
+    }
   }
 })
 

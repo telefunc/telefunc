@@ -42,12 +42,12 @@ class StreamBody {
   }
 }
 
-async function arrayBuffer(this: Blob): Promise<ArrayBuffer> {
-  return (await this.bytes()).buffer
+async function readArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+  return (await blob.bytes()).buffer
 }
 
-async function bytes(this: Blob): Promise<Uint8Array<ArrayBuffer>> {
-  const reader = this.stream().getReader()
+async function readBytes(blob: Blob): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = blob.stream().getReader()
   const chunks: Uint8Array<ArrayBuffer>[] = []
   try {
     while (true) {
@@ -61,15 +61,15 @@ async function bytes(this: Blob): Promise<Uint8Array<ArrayBuffer>> {
   return concatAll(chunks)
 }
 
-async function text(this: Blob): Promise<string> {
-  return textDecoder.decode(await this.bytes())
+async function readText(blob: Blob): Promise<string> {
+  return textDecoder.decode(await blob.bytes())
 }
 
-function slice(this: Blob, start = 0, end = this.size, contentType?: string): Blob {
-  const relStart = sliceIndex(start, this.size)
-  const relEnd = sliceIndex(end, this.size)
+function sliceBlob(blob: Blob, start: number, end = blob.size, contentType?: string): Blob {
+  const relStart = sliceIndex(start, blob.size)
+  const relEnd = sliceIndex(end, blob.size)
   const sliceSize = Math.max(relEnd - relStart, 0)
-  return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
+  return new SlicedBlob(blob, relStart, sliceSize, contentType ?? '')
 }
 
 /** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: converted as WebIDL's `[Clamp] long long` (NaN is
@@ -108,10 +108,21 @@ class LazyBlob extends Blob {
     return this.blobType
   }
 
-  override arrayBuffer = arrayBuffer
-  override bytes = bytes
-  override text = text
-  override slice = slice
+  override arrayBuffer(): Promise<ArrayBuffer> {
+    return readArrayBuffer(this)
+  }
+
+  override bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return readBytes(this)
+  }
+
+  override text(): Promise<string> {
+    return readText(this)
+  }
+
+  override slice(start = 0, end?: number, contentType?: string): Blob {
+    return sliceBlob(this, start, end, contentType)
+  }
 
   override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     return this.body.stream()
@@ -167,10 +178,21 @@ class LazyFile extends File {
     return ''
   }
 
-  override arrayBuffer = arrayBuffer
-  override bytes = bytes
-  override text = text
-  override slice = slice
+  override arrayBuffer(): Promise<ArrayBuffer> {
+    return readArrayBuffer(this)
+  }
+
+  override bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return readBytes(this)
+  }
+
+  override text(): Promise<string> {
+    return readText(this)
+  }
+
+  override slice(start = 0, end?: number, contentType?: string): Blob {
+    return sliceBlob(this, start, end, contentType)
+  }
 
   override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     return this.body.stream()
@@ -206,10 +228,21 @@ class SlicedBlob extends Blob {
     return this.blobType
   }
 
-  override arrayBuffer = arrayBuffer
-  override bytes = bytes
-  override text = text
-  override slice = slice
+  override arrayBuffer(): Promise<ArrayBuffer> {
+    return readArrayBuffer(this)
+  }
+
+  override bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return readBytes(this)
+  }
+
+  override text(): Promise<string> {
+    return readText(this)
+  }
+
+  override slice(start = 0, end?: number, contentType?: string): Blob {
+    return sliceBlob(this, start, end, contentType)
+  }
 
   override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     // An empty slice reads none of its parent, which stays readable.
