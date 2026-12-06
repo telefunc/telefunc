@@ -545,24 +545,27 @@ describe('createClient()', () => {
   })
 
   it('sends a File and a Blob to a telefunction that validates them', async () => {
-    const file = schema<File>((value) =>
-      value instanceof File ? { value } : { issues: [{ message: 'Expected a file' }] },
-    )
-    const blob = schema<Blob>((value) =>
-      value instanceof Blob ? { value } : { issues: [{ message: 'Expected a blob' }] },
-    )
     const api = {
       upload: shield(
-        file,
-        { blob },
-        async (file, { blob }) => `${file.name}:${await file.text()}:${await blob.text()}`,
+        { title: string, file: shield.type.file },
+        shield.type.blob,
+        async ({ title, file }, blob) => `${title}:${file.name}:${await file.text()}:${await blob.text()}`,
       ),
     }
-    stubPage(api)
-    const client = createClient<typeof api>({ url: '/_telefunc' })
-    const uploaded = client.upload(new File(['alpha'], 'file.txt'), { blob: new Blob(['beta']) })
-    expect(await uploaded).toBe('file.txt:alpha:beta')
-    await expect(client.upload(new Blob(['alpha']) as File, { blob: new Blob([]) })).rejects.toThrow(
+    const telefunc = new Telefunc({ telefunctions: api })
+    const server = createServer(async (req, res) => {
+      if (!(await telefunc.serve({ req, res }))) res.writeHead(404).end()
+    })
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as { port: number }
+    const url = `http://127.0.0.1:${port}/_telefunc`
+    vi.stubGlobal('window', { scrollY: 0, location: { href: url }, fetch, addEventListener() {} })
+    const client = createClient<typeof api>({ url })
+    const uploaded = client.upload({ title: 'notes', file: new File(['alpha'], 'file.txt') }, new Blob(['beta']))
+    expect(await uploaded).toBe('notes:file.txt:alpha:beta')
+    await expect(client.upload({ title: 'notes', file: new Blob(['alpha']) as File }, new Blob([]))).rejects.toThrow(
       'Shield Validation Error',
     )
   })

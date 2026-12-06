@@ -18,27 +18,31 @@ describe('shield()', () => {
     expect(await repeat('ab', 2)).toBe('abab')
   })
 
-  it('validates streamed files and blobs with instanceof schemas', async () => {
-    const fileSchema = schema<File>((value) =>
-      value instanceof File ? { value } : { issues: [{ message: 'Expected a File' }] },
-    )
-    const blobSchema = schema<Blob>((value) =>
-      value instanceof Blob ? { value } : { issues: [{ message: 'Expected a Blob' }] },
-    )
-    const upload = shield(fileSchema, blobSchema, async (file, blob) => ({
+  it('validates native and streamed files and blobs with built-in schemas', async () => {
+    const t = shield.type
+    const upload = shield(t.file, t.blob, async (file, blob) => ({
       file: { name: file.name, size: file.size, type: file.type, text: await file.text() },
       blob: { size: blob.size, type: blob.type, text: await blob.text() },
     }))
-    const file = new LazyFile(5, 'text/plain', 'note.txt', 0, () => new Blob(['alpha']).stream())
-    const blob = new LazyBlob(4, 'text/plain', () => new Blob(['beta']).stream())
+    const options = { type: 'text/plain' }
+    const nativeFile = new File(['alpha'], 'note.txt', options)
+    const nativeBlob = new Blob(['beta'], options)
+    const lazyFile = new LazyFile(5, 'text/plain', 'note.txt', 0, () => new Blob(['alpha']).stream())
+    const lazyBlob = new LazyBlob(4, 'text/plain', () => new Blob(['beta']).stream())
 
-    await expect(upload(file, {} as never)).rejects.toBeInstanceOf(ShieldValidationError)
-    await expect(upload(blob as never, blob)).rejects.toBeInstanceOf(ShieldValidationError)
-    await expect(upload('note.txt' as never, blob)).rejects.toBeInstanceOf(ShieldValidationError)
-    expect(await upload(file, blob)).toEqual({
-      file: { name: 'note.txt', size: 5, type: 'text/plain', text: 'alpha' },
-      blob: { size: 4, type: 'text/plain', text: 'beta' },
-    })
+    await expect(upload(lazyFile, {} as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(upload(nativeBlob as File, nativeBlob)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(upload(lazyBlob as never, lazyBlob)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(upload('note.txt' as never, lazyBlob)).rejects.toBeInstanceOf(ShieldValidationError)
+    for (const [file, blob] of [
+      [nativeFile, nativeBlob],
+      [lazyFile, lazyBlob],
+    ] as const) {
+      expect(await upload(file, blob)).toEqual({
+        file: { name: 'note.txt', size: 5, type: 'text/plain', text: 'alpha' },
+        blob: { size: 4, type: 'text/plain', text: 'beta' },
+      })
+    }
   })
 
   it('rejects invalid arguments with a ShieldValidationError that says where', async () => {

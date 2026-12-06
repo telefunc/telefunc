@@ -36,6 +36,7 @@ import {
   type InferOutputs,
   type OptionalUndefined,
   type ShieldArg,
+  type StandardSchemaV1,
 } from './shield/standardSchema.js'
 
 /** The subset of `config.log.shieldErrors` that gates server-side logging of shield failures. */
@@ -112,6 +113,20 @@ const argumentShieldsKey = '__telefunc_argumentShields'
 const AsyncFunction = (async () => {}).constructor
 const AsyncGeneratorFunction = async function* () {}.constructor
 
+// A nullish-only type can't carry properties through an intersection.
+type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true } & ([T] extends [null | undefined]
+    ? unknown
+    : T)
+type BuiltinTuple<T extends unknown[]> = BuiltinShield<T> & { [isVerifierTupleKey]: true }
+type BuiltinArguments<T extends unknown[]> = [...T] | BuiltinTuple<T>
+type UnwrapBuiltin<T> = 0 extends 1 & T
+  ? T
+  : T extends StandardSchemaV1<infer Value, unknown> & { [isVerifierKey]: true }
+    ? Value
+    : T extends readonly unknown[] | Record<string, unknown>
+      ? { [K in keyof T]: UnwrapBuiltin<T[K]> }
+      : T
+
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
  *  also an async generator, such as LangChain's `IterableReadableStream`, has its own methods once awaited. */
@@ -164,7 +179,11 @@ function shield<
   ...args: [
     ...shieldArgs: ShieldArgs,
     // A spread array of schemas, with no fixed length, has no parameter list to check calls against
-    handler: number extends ShieldArgs['length'] ? never : (this: This, ...args: InferOutputs<ShieldArgs>) => Return,
+    handler: number extends ShieldArgs['length']
+      ? never
+      : ShieldArgs extends readonly [BuiltinTuple<unknown[]>]
+        ? never
+        : (this: This, ...args: InferOutputs<ShieldArgs>) => Return,
   ]
 ): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
 /** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
@@ -172,21 +191,21 @@ function shield<
 function shield<
   A extends unknown[],
   TelefunctionArguments extends [...A],
-  Telefunction extends (...args: TelefunctionArguments) => unknown,
->(telefunction: Telefunction, telefunctionShield: [...TelefunctionArguments]): Telefunction
+  Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
+>(telefunction: Telefunction, telefunctionShield: BuiltinArguments<TelefunctionArguments>): Telefunction
 function shield<
   A extends unknown[],
   TelefunctionArguments extends [...A],
-  Telefunction extends (...args: TelefunctionArguments) => unknown,
+  Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
 >(
-  telefunctionShield: [...TelefunctionArguments],
+  telefunctionShield: BuiltinArguments<TelefunctionArguments>,
   telefunction: Telefunction,
-): WidenOptionalFields<Telefunction, TelefunctionArguments>
+): WidenOptionalFields<Telefunction, UnwrapBuiltin<TelefunctionArguments>>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) {
     assertUsage(
-      !isStandardSchema(arg2),
+      !isStandardSchema(arg2) || isVerifier(arg2),
       '[shield(telefunction, schema)] Pass the schemas before the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
     )
     assertShield(arg2, 'shield(telefunction, telefunctionShield)')
@@ -208,7 +227,7 @@ function shield(...args: unknown[]): Function {
     }
     return arg1
   }
-  if (args.length === 2 && isTelefunction(arg2) && (Array.isArray(arg1) || isVerifier(arg1))) {
+  if (args.length === 2 && isTelefunction(arg2) && (Array.isArray(arg1) || isVerifierTuple(arg1))) {
     assertShield(arg1, 'shield(telefunctionShield, telefunction)')
     return shieldWithTypes(arg2, arg1)
   }
@@ -515,7 +534,7 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
 }
 
 const shieldType = (() => {
-  const or = <T extends unknown[]>(...elements: T): T[number] => {
+  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
       if (typeTargets.includes(true)) {
@@ -527,7 +546,7 @@ const shieldType = (() => {
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
-  const tuple = <T extends unknown[]>(...elements: T): T => {
+  const tuple = <T extends unknown[]>(...elements: T): BuiltinTuple<UnwrapBuiltin<T>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
@@ -551,7 +570,7 @@ const shieldType = (() => {
     verifier.toString = () => StringBetter(elements)
     return verifier as any
   }
-  const array = <T>(arrayType: T): T[] => {
+  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'array')
@@ -575,7 +594,7 @@ const shieldType = (() => {
     }
     return verifier as any
   }
-  const object = <T>(objectType: T): Record<string, T> => {
+  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (typeof input !== 'object' || input === null || input.constructor !== Object) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
@@ -600,7 +619,9 @@ const shieldType = (() => {
     return verifier as any
   }
 
-  const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(val: T): T => {
+  const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(
+    val: T,
+  ): BuiltinShield<T> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       input === val ? true : errorMessage(breadcrumbs, String(input), String(val))
     markVerifier(verifier)
@@ -608,28 +629,28 @@ const shieldType = (() => {
     return verifier as any
   }
 
-  const string = ((): string => {
+  const string = ((): BuiltinShield<string> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       typeof input === 'string' ? true : errorMessage(breadcrumbs, getTypeName(input), 'string')
     markVerifier(verifier)
     verifier.toString = () => 'string'
     return verifier as any
   })()
-  const number = ((): number => {
+  const number = ((): BuiltinShield<number> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       typeof input === 'number' ? true : errorMessage(breadcrumbs, getTypeName(input), 'number')
     markVerifier(verifier)
     verifier.toString = () => 'number'
     return verifier as any
   })()
-  const boolean = ((): boolean => {
+  const boolean = ((): BuiltinShield<boolean> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       input === true || input === false ? true : errorMessage(breadcrumbs, getTypeName(input), 'boolean')
     markVerifier(verifier)
     verifier.toString = () => 'boolean'
     return verifier as any
   })()
-  const date = ((): Date => {
+  const date = ((): BuiltinShield<Date> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       typeof input === 'object' && input !== null && input.constructor === Date
         ? true
@@ -638,28 +659,28 @@ const shieldType = (() => {
     verifier.toString = () => 'date'
     return verifier as any
   })()
-  const file = ((): File => {
+  const file = ((): BuiltinShield<File> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       input instanceof File || isLazyFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
     markVerifier(verifier)
     verifier.toString = () => 'file'
     return verifier as any
   })()
-  const blob = ((): Blob => {
+  const blob = ((): BuiltinShield<Blob> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       input instanceof Blob || isLazyBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
     markVerifier(verifier)
     verifier.toString = () => 'blob'
     return verifier as any
   })()
-  const readableStream = ((): ReadableStream => {
+  const readableStream = ((): BuiltinShield<ReadableStream> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       input instanceof ReadableStream ? true : errorMessage(breadcrumbs, getTypeName(input), 'readableStream')
     markVerifier(verifier)
     verifier.toString = () => 'readableStream'
     return verifier as any
   })()
-  const function_ = ((): Function => {
+  const function_ = ((): BuiltinShield<Function> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
       isCallable(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'function')
     markVerifier(verifier)
@@ -675,11 +696,11 @@ const shieldType = (() => {
   // Matches TypeScript's `never`: no runtime value is permitted. Emitted by the generator
   // for positions whose type resolves to `never` (e.g. `ChannelData<never>` when a direction
   // is disabled). A malicious non-TS client bypassing the typed API gets rejected here.
-  const never_ = ((): never => {
+  const never_ = ((): BuiltinShield<never> => {
     const verifier = (input: unknown, breadcrumbs: string) => errorMessage(breadcrumbs, getTypeName(input), 'never')
     markVerifier(verifier)
     verifier.toString = () => 'never'
-    return verifier as unknown as never
+    return verifier as any
   })()
 
   return {
@@ -696,8 +717,8 @@ const shieldType = (() => {
     or,
     tuple,
     const: const_,
-    optional: <T>(param: T): T | undefined => or(param, const_(undefined)),
-    nullable: <T>(param: T): T | null => or(param, const_(null)),
+    optional: <T>(param: T) => or(param, const_(undefined)),
+    nullable: <T>(param: T) => or(param, const_(null)),
     any,
     never: never_,
   }
@@ -720,6 +741,7 @@ function errorMessage(breadcrumbs: string, is: string, should: string) {
 type Verifier = ((input: unknown, breadcrumbs: string) => true | string) & {
   [isVerifierKey]?: true
   [isVerifierTupleKey]?: true
+  '~standard'?: StandardSchemaV1.Props
 }
 
 function isVerifier(thing: unknown): thing is Verifier {
@@ -728,6 +750,14 @@ function isVerifier(thing: unknown): thing is Verifier {
 function markVerifier(verifier: Verifier) {
   assert(isCallable(verifier))
   verifier[isVerifierKey] = true
+  verifier['~standard'] = {
+    version: 1,
+    vendor: 'telefunc',
+    validate(value) {
+      const result = verifier(value, '[root]')
+      return result === true ? { value } : { issues: [{ message: result }] }
+    },
+  }
 }
 
 function isVerifierTuple(thing: unknown): thing is Verifier {

@@ -6,6 +6,8 @@ import { serve } from '../telefunc.js'
 import { string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { createClient } from '../../../client/createClient.js'
+import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
+import type { StandardSchemaV1 } from './standardSchema.js'
 import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
 
 describe('shield', () => {
@@ -205,7 +207,8 @@ describe('shield', () => {
     const shared = { kind: t.const('shared'), ownerId: t.number }
     const list = shield(
       [t.or(personal, shared)],
-      async (filter: { kind: 'personal'; ownerId?: number } | typeof shared) => filter,
+      async (filter: { kind: 'personal'; ownerId?: number | undefined } | { kind: 'shared'; ownerId: number }) =>
+        filter,
     )
     expect(await list({ kind: 'personal' })).toEqual({ kind: 'personal' })
     // @ts-expect-error Only the personal filter can omit ownerId
@@ -234,15 +237,103 @@ describe('shield', () => {
     }
   })
 
+  it('uses a single built-in string schema for direct and RPC calls', async () => {
+    const upper = shield(shield.type.string, async (text) => text.toUpperCase())
+    expectTypeOf(upper).parameters.toEqualTypeOf<[string]>()
+    expect(await upper('alpha')).toBe('ALPHA')
+    await expect(upper(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
+
+    function call(value: unknown) {
+      return serve({
+        url: '/_telefunc',
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: JSON.stringify({ file: '', name: 'upper', args: [value] }),
+        telefunctions: { upper },
+      })
+    }
+    const accepted = await call('alpha')
+    expect(accepted.statusCode).toBe(200)
+    expect(await accepted.getBody()).toBe('{"ret":"ALPHA"}')
+    expect((await call(42)).statusCode).toBe(422)
+  })
+
+  it('validates files and blobs as standalone schemas', async () => {
+    const t = shield.type
+    const upload = shield(t.file, async (file) => {
+      expectTypeOf(file).toEqualTypeOf<File>()
+      return `${file.name}:${await file.text()}`
+    })
+    const read = shield(t.blob, async (blob) => {
+      expectTypeOf(blob).toEqualTypeOf<Blob>()
+      return blob.text()
+    })
+    const client = createClient<{ upload: typeof upload; read: typeof read }>()
+    expectTypeOf(client.upload).parameters.toEqualTypeOf<[File]>()
+    expectTypeOf(client.read).parameters.toEqualTypeOf<[Blob]>()
+
+    const stream = () => new Blob(['alpha']).stream()
+    const file = new LazyFile(5, 'text/plain', 'note.txt', 0, stream)
+    const blob = new LazyBlob(5, 'text/plain', stream)
+    expect(await upload(file)).toBe('note.txt:alpha')
+    expect(await read(blob)).toBe('alpha')
+    await expect(upload(blob as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(read('alpha' as never)).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('combines built-in schemas with other schemas and optional arguments', async () => {
+    const t = shield.type
+    const label = shield(string, t.file, async (title, file) => {
+      expectTypeOf(title).toEqualTypeOf<string>()
+      expectTypeOf(file).toEqualTypeOf<File>()
+      return `${title}:${file.name}`
+    })
+    const summary = shield({ title: string, file: t.file, count: t.optional(t.number) }, async (entry) => {
+      expectTypeOf(entry).toEqualTypeOf<{ title: string; file: File; count?: number | undefined }>()
+      return `${entry.title}:${entry.file.name}:${entry.count ?? 1}`
+    })
+    const repeat = shield(t.string, t.optional(t.number), async (name, count) => {
+      expectTypeOf(name).toEqualTypeOf<string>()
+      expectTypeOf(count).toEqualTypeOf<number | undefined>()
+      return name.repeat(count ?? 1)
+    })
+    expectTypeOf(repeat).parameters.toEqualTypeOf<[string, (number | undefined)?]>()
+    const file = new File(['alpha'], 'note.txt')
+    expect(await label('Notes', file)).toBe('Notes:note.txt')
+    expect(await summary({ title: 'Notes', file })).toBe('Notes:note.txt:1')
+    expect(await summary({ title: 'Notes', file, count: 2 })).toBe('Notes:note.txt:2')
+    expect(await repeat('Notes')).toBe('Notes')
+    await expect(label('Notes', 'note.txt' as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(summary({ title: 'Notes', file, count: '2' as never })).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(repeat('Notes', '2' as never)).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
+  it('validates a built-in array as one argument and a tuple in both forms', async () => {
+    const t = shield.type
+    const join = shield(t.array(t.string), async (values) => {
+      expectTypeOf(values).toEqualTypeOf<string[]>()
+      return values.join(',')
+    })
+    const pair = t.tuple(t.string, t.number)
+    const inArguments = shield(pair, async (name, count) => `${name}:${count}`)
+    const inField = shield({ pair }, async ({ pair }) => {
+      expectTypeOf(pair).toEqualTypeOf<[string, number]>()
+      return pair.join(':')
+    })
+    expectTypeOf(inArguments).parameters.toEqualTypeOf<[string, number]>()
+    expect(await join(['A', 'B'])).toBe('A,B')
+    expect(await inArguments('A', 2)).toBe('A:2')
+    expect(await inField({ pair: ['A', 2] })).toBe('A:2')
+    await expect(join(['A', 2 as never])).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(inArguments('A', '2' as never)).rejects.toBeInstanceOf(ShieldValidationError)
+    await expect(inField({ pair: ['A', '2' as never] })).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
   it('shield - wrong usage', () => {
     const telefunction = async (_text: string) => {}
     // @ts-expect-error The shield is missing its `[]`
     expect(() => shield(telefunction, shield.type.string)).toThrow(
       '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`.',
-    )
-    // @ts-expect-error The shield is missing its `[]`
-    expect(() => shield(shield.type.string, telefunction)).toThrow(
-      '[shield(args, telefunction)] `args` should be an array. Example of correct usage: `shield([shield.type.string], telefunction)`.',
     )
     // @ts-expect-error Schemas go before the telefunction
     expect(() => shield(telefunction, string)).toThrow('Pass the schemas before the telefunction')
@@ -376,7 +467,7 @@ describe('shield', () => {
     ) {}
 
     shield(myTelefunctionInferred, myTelefunctionShield)
-    function myTelefunctionInferred(...[..._args]: typeof myTelefunctionShield) {
+    function myTelefunctionInferred(...[..._args]: StandardSchemaV1.InferInput<typeof myTelefunctionShield>) {
       checkType<Parameters<typeof myTelefunction>>(_args)
     }
   }
