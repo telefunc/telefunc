@@ -52,6 +52,16 @@ describe('shield', () => {
     await expect(rows(1 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
+  it("shield - keeps the telefunction's own properties", async () => {
+    // Like lodash's `memoize()`
+    const cache = new Map<string, Promise<number>>()
+    const loadPrice = Object.assign(async (sku: string) => sku.length, { cache })
+    const getPrice = shield([shield.type.string], loadPrice)
+    expect(getPrice.cache).toBe(cache)
+    expect(await getPrice('SKU')).toBe(3)
+    await expect(getPrice(1 as never)).rejects.toBeInstanceOf(ShieldValidationError)
+  })
+
   it('shield - wrong usage', () => {
     const telefunction = async (_text: string) => {}
     // @ts-expect-error The shield is missing its `[]`

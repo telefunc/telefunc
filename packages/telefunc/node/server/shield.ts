@@ -192,8 +192,6 @@ function installShield(telefunction: Telefunction, telefunctionShield: Telefunct
 }
 
 function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
-  // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
-  installShield(handler, telefunctionShield)
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
   const telefunction = function (this: unknown, ...args: unknown[]) {
@@ -201,6 +199,10 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
     if (verified !== true) return toCallResult(Promise.reject(new ShieldValidationError(verified)))
     return handler.apply(this, args)
   }
+  // The telefunction has the handler's properties, as its type says, such as the `cache` of a memoized function
+  Object.assign(telefunction, handler)
+  // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
+  installShield(handler, telefunctionShield)
   installShield(telefunction, telefunctionShield)
   return wrapHandler(telefunction, handler)
 }
