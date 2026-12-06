@@ -1,15 +1,24 @@
-export { bindLocalTelefunctions, getLocalTelefunctions }
+export { bindLocalTelefunctions, getLocalTelefunctions, noteServerChannelCreated, getServerChannelCount }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 
-const { byClient } = getGlobalObject('shared/localTelefunctions.ts', () => ({
+const state = getGlobalObject('shared/localTelefunctions.ts', () => ({
   byClient: new WeakMap<object, Record<string, Function>>(),
+  serverChannelCount: 0,
 }))
 
 function bindLocalTelefunctions(client: object, telefunctions: Record<string, Function>): void {
-  byClient.set(client, telefunctions)
+  state.byClient.set(client, telefunctions)
 }
 
 function getLocalTelefunctions(client: object): Record<string, Function> | undefined {
-  return byClient.get(client)
+  return state.byClient.get(client)
+}
+
+function noteServerChannelCreated(): void {
+  state.serverChannelCount++
+}
+
+function getServerChannelCount(): number {
+  return state.serverChannelCount
 }

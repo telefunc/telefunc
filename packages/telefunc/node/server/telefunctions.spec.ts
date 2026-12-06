@@ -526,6 +526,22 @@ describe('createClient()', () => {
     expect(requests.some(({ kind }) => kind === 'sse')).toBe(true)
     expect(requests.every(({ input }) => input.startsWith('/_telefunc?'))).toBe(true)
   })
+
+  it('refuses returning a Channel or BroadcastChannel from a bound in-process call', async () => {
+    const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
+    const telefunctions = {
+      direct: async () => new Channel(),
+      nested: async () => ({ channel: new Channel() }),
+      broadcast: async () => new BroadcastChannel('room-1'),
+      file: async () => new File(['ok'], 'note.txt'),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    await expect(client.direct()).rejects.toThrow('returned a Channel from an in-process')
+    await expect(client.nested()).rejects.toThrow('returned a Channel from an in-process')
+    await expect(client.broadcast()).rejects.toThrow('returned a Channel from an in-process')
+    expect(await (await client.file()).text()).toBe('ok')
+  })
 })
 
 describe('getMarkedRequestUrl()', () => {

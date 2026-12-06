@@ -85,7 +85,7 @@ import { telefunctions } from './telefunctions'
 export const telefunc = new Telefunc({ telefunctions, client: api })
 ```
 
-With a relative URL and native Fetch, the bound client invokes the telefunctions directly on the server. Provide request data with <Link href="/provideTelefuncContext" />. A full URL or a custom Fetch function sends the call through the HTTP handler.
+With a relative URL and native Fetch, the bound client invokes the telefunctions directly on the server. Provide request data with <Link href="/provideTelefuncContext" />. A full URL or a custom Fetch function sends the call through the HTTP handler (required for returning a `Channel` or `BroadcastChannel`).
 
 To run through your app's HTTP handler in the same process, pass the relative URL to its Fetch API. For example, with Hono:
 

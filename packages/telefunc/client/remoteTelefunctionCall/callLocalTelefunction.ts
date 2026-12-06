@@ -1,10 +1,16 @@
 export { callLocalTelefunction }
 
-import type { TelefuncId } from '../../shared/TelefuncId.js'
+import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
+import { getServerChannelCount } from '../../shared/localTelefunctions.js'
+import { assertUsage } from '../../utils/assert.js'
+import { hasProp } from '../../utils/hasProp.js'
+import { isPlainObject } from '../../utils/isPlainObject.js'
 import { noop } from '../../utils/noop.js'
 import { setAbortController } from '../abort.js'
 import { addAsyncGeneratorInterface } from './asyncGeneratorInterface.js'
 import { abortOnSignal, makeAbortError } from './errors.js'
+
+const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
 
 function callLocalTelefunction(
   fn: Function,
@@ -21,11 +27,49 @@ function callLocalTelefunction(
 
   async function run(): Promise<unknown> {
     if (signal.aborted) throw makeAbortError(undefined, id)
+    const channelsBefore = getServerChannelCount()
     const value: unknown = await waitForResult(fn(...args), signal, id)
+    assertNoServerChannel(value, channelsBefore, id)
     const iterable = value as AsyncIterable<unknown> | null | undefined
     if (typeof iterable?.[Symbol.asyncIterator] === 'function') return iterate(iterable, signal, id)
     return value
   }
+}
+
+function assertNoServerChannel(value: unknown, channelsBefore: number, id: TelefuncId): void {
+  const found =
+    hasProp(value, SERVER_CHANNEL_BRAND) ||
+    (getServerChannelCount() !== channelsBefore && containsServerChannel(value, new WeakSet()))
+  assertUsage(
+    !found,
+    `Telefunction ${formatTelefuncId(id)} returned a Channel from an in-process \`new Telefunc({ client })\` call. Call channels from the browser or through a full \`url\` or custom \`fetch\`.`,
+  )
+}
+
+function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  if (hasProp(value, SERVER_CHANNEL_BRAND)) return true
+  if (seen.has(value)) return false
+  seen.add(value)
+  if (Array.isArray(value)) return value.some((item) => containsServerChannel(item, seen))
+  if (value instanceof Map) {
+    for (const [k, v] of value) {
+      if (containsServerChannel(k, seen) || containsServerChannel(v, seen)) return true
+    }
+    return false
+  }
+  if (value instanceof Set) {
+    for (const item of value) {
+      if (containsServerChannel(item, seen)) return true
+    }
+    return false
+  }
+  if (isPlainObject(value)) {
+    for (const item of Object.values(value)) {
+      if (containsServerChannel(item, seen)) return true
+    }
+  }
+  return false
 }
 
 async function waitForResult<T>(value: T | PromiseLike<T>, signal: AbortSignal, id: TelefuncId): Promise<T> {
