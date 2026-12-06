@@ -1,5 +1,5 @@
 export { shield }
-export { getShieldMeta }
+export { getShieldArgs, getShieldedHandler }
 export { __applyShield, shieldType }
 export { shieldIsMissing }
 export { shieldApply }
@@ -12,7 +12,7 @@ export { buildShieldValidators }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
 
-import { assert, assertUsage } from '../../utils/assert.js'
+import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
@@ -20,7 +20,7 @@ import { isProduction } from '../../utils/isProduction.js'
 import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
-import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
+import { isFile, isBlob } from '../../wire-protocol/values/LazyFile.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
@@ -102,13 +102,12 @@ type ValueShields = WeakMap<object, ShieldMap>
 type ShieldMap = Record<string, unknown[]>
 
 const shieldKey = '__telefunc_shield'
-const shieldMetaKey = '__telefunc_shieldMeta'
+const shieldArgsKey = '__telefunc_shieldArgs'
+const handlerKey = '__telefunc_handler'
 const isVerifierKey = '__telefunc_isVerifier'
 const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
-
-type ShieldMeta = { shieldArgs: readonly ShieldArg[]; handler: Function }
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator its handler returns. */
@@ -117,7 +116,8 @@ type ShieldedReturn<Return> = Return extends AsyncGenerator<any, any, any> ? Ret
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
  *
- * With Standard Schemas, the telefunction receives what the schemas parsed, whether a client or the server calls it.
+ * The telefunction it returns validates the calls from a client and from the server. With Standard Schemas, the
+ * telefunction receives what the schemas parsed.
  *
  * https://telefunc.com/shield
  */
@@ -128,6 +128,7 @@ function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], R
     handler: number extends ShieldArgs['length'] ? never : (...args: InferOutputs<ShieldArgs>) => Return,
   ]
 ): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+/** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
 // `A` keeps the three type arguments that callers pass explicitly.
 function shield<
   A extends unknown[],
@@ -147,13 +148,17 @@ function shield(...args: unknown[]): Function {
       '[shield(telefunction, schema)] Pass the schemas before the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
     )
     assertShield(arg2, 'shield(telefunction, telefunctionShield)')
+    assertWarning(
+      false,
+      '[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example `export const onNewTodo = shield([shield.type.string], async (text) => {})`. See https://telefunc.com/shield',
+      { onlyOnce: true },
+    )
     installShield(arg1, arg2)
     return arg1
   }
   if (args.length === 2 && isTelefunction(arg2) && (Array.isArray(arg1) || isVerifier(arg1))) {
     assertShield(arg1, 'shield(telefunctionShield, telefunction)')
-    installShield(arg2, arg1)
-    return arg2
+    return shieldWithTypes(arg2, arg1)
   }
   return shieldWithSchemas(args)
 }
@@ -181,6 +186,20 @@ function installShield(telefunction: Telefunction, telefunctionShield: Telefunct
   ;(telefunction as any)[shieldKey] = telefunctionShield
 }
 
+function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
+  // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
+  installShield(handler, telefunctionShield)
+  // Built once, as `verifyOuter()` would build the tuple of an array on each call
+  const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
+  const telefunction = function (this: unknown, ...args: unknown[]) {
+    const verified = verifyOuter(verifier, args)
+    if (verified !== true) return toCallResult(Promise.reject(new ShieldValidationError(verified)))
+    return handler.apply(this, args)
+  }
+  installShield(telefunction, telefunctionShield)
+  return wrapHandler(telefunction, handler)
+}
+
 function shieldWithSchemas(args: unknown[]): Function {
   const handler = args.pop()
   assertUsage(
@@ -192,33 +211,49 @@ function shieldWithSchemas(args: unknown[]): Function {
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
-  const shieldMeta: ShieldMeta = { shieldArgs: args as ShieldArg[], handler }
+  const shieldArgs = args as ShieldArg[]
   const telefunction = function (this: unknown, ...telefunctionArgs: unknown[]) {
-    return callShielded(shieldMeta, this, telefunctionArgs)
+    // The handler gets the parsed arguments, as for a call from a client
+    return toCallResult(validateAndCall(getRawContext(), shieldArgs, handler, this, telefunctionArgs))
   }
+  ;(telefunction as any)[shieldArgsKey] = shieldArgs
+  return wrapHandler(telefunction, handler)
+}
+
+/** `runTelefunc()` validates a call from a client, then calls the handler that the telefunction wraps. */
+function wrapHandler(telefunction: Function, handler: Function): Function {
   Object.defineProperty(telefunction, 'name', { value: handler.name })
-  ;(telefunction as any)[shieldMetaKey] = shieldMeta
+  ;(telefunction as any)[handlerKey] = handler
   return telefunction
 }
 
-function getShieldMeta(telefunction: Telefunction): ShieldMeta | undefined {
-  return (telefunction as any)[shieldMetaKey]
+function getShieldArgs(telefunction: Telefunction): readonly ShieldArg[] | undefined {
+  return (telefunction as any)[shieldArgsKey]
 }
 
-/** A call made on the server: the handler gets the parsed arguments, as for a call from a client. The result is a
- *  promise that can also be iterated, so it works for a handler that returns a promise or an async generator. */
-function callShielded(shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
-  const result = validateAndCall(getRawContext(), shieldMeta, thisArg, args)
+function getShieldedHandler(telefunction: Telefunction): Function {
+  return (telefunction as any)[handlerKey] ?? telefunction
+}
+
+/** The result of a call made on the server: a promise that can also be iterated, so it works for a handler that
+ *  returns a promise or an async generator. */
+function toCallResult(result: Promise<unknown>) {
   // Whoever awaits or iterates the result gets its error, however late they start
   result.catch(noop)
   addAsyncGeneratorInterface(result)
   return result
 }
 
-async function validateAndCall(context: Context | null, shieldMeta: ShieldMeta, thisArg: unknown, args: unknown[]) {
-  const validated = await validateArguments(shieldMeta.shieldArgs, args)
+async function validateAndCall(
+  context: Context | null,
+  shieldArgs: readonly ShieldArg[],
+  handler: Function,
+  thisArg: unknown,
+  args: unknown[],
+) {
+  const validated = await validateArguments(shieldArgs, args)
   if (validated.issues !== undefined) throw new ShieldValidationError(formatIssues(validated.issues))
-  const callHandler = () => shieldMeta.handler.apply(thisArg, validated.value)
+  const callHandler = () => handler.apply(thisArg, validated.value)
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
   const returned = await (context ? restoreContext(context, callHandler) : callHandler())
   return context && isNativeAsyncGenerator(returned) ? withContext(returned, context) : returned
@@ -288,7 +323,7 @@ async function getGenerator(result: Promise<unknown>): Promise<AsyncGenerator<un
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
 function __applyShield(telefunction: Telefunction, telefunctionShield: unknown[]) {
   // The user's shield() validates the arguments
-  if (getShieldMeta(telefunction) || getTelefunctionShield(telefunction)) return
+  if (getShieldArgs(telefunction) || getTelefunctionShield(telefunction)) return
   installShield(telefunction, telefunctionShield)
 }
 
@@ -516,14 +551,14 @@ const shieldType = (() => {
   })()
   const file = ((): File => {
     const verifier = (input: unknown, breadcrumbs: string) =>
-      isLazyFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
+      isFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
     markVerifier(verifier)
     verifier.toString = () => 'file'
     return verifier as any
   })()
   const blob = ((): Blob => {
     const verifier = (input: unknown, breadcrumbs: string) =>
-      isLazyBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
+      isBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
     markVerifier(verifier)
     verifier.toString = () => 'blob'
     return verifier as any
@@ -626,10 +661,10 @@ function getTypeName(thing: unknown): string {
     if (thing.constructor === Date) {
       return 'date'
     }
-    if (isLazyFile(thing)) {
+    if (isFile(thing)) {
       return 'file'
     }
-    if (isLazyBlob(thing)) {
+    if (isBlob(thing)) {
       return 'blob'
     }
     if (thing instanceof ReadableStream) {

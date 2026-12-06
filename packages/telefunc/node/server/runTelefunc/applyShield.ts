@@ -1,6 +1,6 @@
 export { applyShield }
 
-import { getShieldMeta, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { getShieldArgs, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
 import { formatIssues, validateArguments } from '../shield/standardSchema.js'
 import { restoreContext, type Context } from '../context/context.js'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -25,12 +25,10 @@ async function applyShield(
 ): Promise<{ isValidRequest: true; parsedArgs: unknown[] } | { isValidRequest: false }> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
-  const shieldMeta = getShieldMeta(telefunction)
-  if (shieldMeta) {
+  const shieldArgs = getShieldArgs(telefunction)
+  if (shieldArgs) {
     // Validators can read getContext(), as the telefunction can
-    const validating = restoreContext(runContext.context, () =>
-      validateArguments(shieldMeta.shieldArgs, telefunctionArgs),
-    )
+    const validating = restoreContext(runContext.context, () => validateArguments(shieldArgs, telefunctionArgs))
     await settledOrAborted(validating, runContext.clientGone)
     if (runContext.clientGone.aborted) {
       // The client left during validation: the call ends without running the telefunction
