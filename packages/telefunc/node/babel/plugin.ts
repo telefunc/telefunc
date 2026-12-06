@@ -4,6 +4,7 @@ import { parse } from '@babel/parser'
 import { transformTelefuncFileClientSideSync } from '../shared/transformer/transformTelefuncFileClientSideSync.js'
 import { getExtensionImports } from '../shared/discoverExtensions.js'
 import { toPosixPath } from '../../utils/path.js'
+import { assertWarning } from '../../utils/assert.js'
 import type { PluginObj, NodePath } from '@babel/core'
 import type { types as BabelTypes } from '@babel/core'
 
@@ -64,7 +65,14 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
 
 let clientExtensionImports: string[] | undefined
 
+/** @deprecated `telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
 function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
+  // TO-DO/next-major-release: remove
+  assertWarning(
+    false,
+    '`telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer',
+    { onlyOnce: true },
+  )
   return {
     visitor: {
       Program(path, context) {
