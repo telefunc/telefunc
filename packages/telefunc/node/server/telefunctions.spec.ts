@@ -5,6 +5,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { config } from './serverConfig.js'
 import { Abort } from './Abort.js'
+import { getContext } from './context/getContext.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
@@ -66,7 +67,26 @@ describe('serve({ telefunctions })', () => {
       },
     )
     expect(res.statusCode).toBe(500)
-    expect(res.err).toMatchObject({ message: expect.stringMatching(/Wrong Usage.*Symbol\(failure\)/) })
+    expect(res.err).toMatchObject({ message: expect.stringContaining('throw new Error("Symbol(failure)")') })
+  })
+
+  it('returns the completed response when onClose throws a null-prototype object', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const res = await call(
+      { file: '', name: 'cleanup', args: [] },
+      {
+        cleanup: async () => {
+          getContext().onClose(() => {
+            throw Object.create(null)
+          })
+          return 'complete'
+        },
+      },
+    )
+    expect(res.statusCode).toBe(200)
+    expect(await res.getBody()).toContain('"complete"')
+    expect(consoleError).toHaveBeenCalled()
   })
 
   it('returns a 500 with the original thrown null-prototype object', async () => {

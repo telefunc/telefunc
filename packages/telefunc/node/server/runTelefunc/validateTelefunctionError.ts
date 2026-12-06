@@ -21,7 +21,7 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
     const value = String(err)
     assertUsage(
       false,
-      `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${value}\`. Make sure the telefunction does \`throw new Error(${value})\` instead.`,
+      `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${value}\`. Make sure the telefunction does \`throw new Error(${JSON.stringify(value)})\` instead.`,
     )
   }
 }

@@ -3,6 +3,7 @@ export type { Client, ClientOptions, ClientRenderConfig }
 
 import { remoteTelefunctionCall, mergeHeaders, canonicalHeaders } from './remoteTelefunctionCall.js'
 import { config } from './clientConfig.js'
+import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { resolveTelefuncUrl } from './remoteTelefunctionCall/resolveTelefuncUrl.js'
 import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
 
@@ -38,7 +39,6 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
   const readConfig = (): ClientRenderConfig => ({
     url: resolveTelefuncUrl(options.url ?? config.telefuncUrl ?? '/_telefunc'),
     canonicalHeaders: canonicalHeaders(mergeHeaders(config.headers ?? config.httpHeaders, options.headers)),
-    fetch: options.fetch ?? config.fetch ?? globalThis.fetch,
   })
 
   return new Proxy({} as Client<Api>, {
@@ -64,10 +64,12 @@ function createClient<Api extends object = Record<string, any>>(options: ClientO
   })
 }
 
-type ClientRenderConfig = { url: string; canonicalHeaders: string; fetch: typeof globalThis.fetch }
+type ClientRenderConfig = { url: string; canonicalHeaders: string }
 type ClientCallerMeta = { prop: string; readConfig: () => ClientRenderConfig }
 
-const clientCallers = new WeakMap<Function, ClientCallerMeta>()
+const { clientCallers } = getGlobalObject('client/createClient.ts', () => ({
+  clientCallers: new WeakMap<Function, ClientCallerMeta>(),
+}))
 
 function getClientCallerMeta(caller: Function): ClientCallerMeta | undefined {
   return clientCallers.get(caller)

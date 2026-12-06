@@ -18,7 +18,7 @@ type StreamCallContext = {
 type ChannelCallContext = {
   /** Channel transports — overrides `config.channel.transports` for this call. */
   transports?: ChannelTransports
-  /** Browser page calls with the same key share a connection. */
+  /** Browser page calls with the same key share a connection within one client or across generated `.telefunc` files. */
   connectionKey?: string
   /** Milliseconds for a browser page to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
    * https://telefunc.com/withContext

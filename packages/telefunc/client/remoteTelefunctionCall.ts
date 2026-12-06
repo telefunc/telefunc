@@ -22,10 +22,17 @@ function remoteTelefunctionCall(
 ): Promise<unknown> {
   const native = isReactNative()
   const page = isBrowser() && !native
-  assertUsage(
-    telefuncFilePath === '' || page || native,
-    'A browser-transformed .telefunc file was called on the server. Configure your bundler to keep the server telefunction implementation.',
-  )
+  if (telefuncFilePath !== '' && !page && !native) {
+    const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
+    assertUsage(
+      !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),
+      'A browser-transformed .telefunc file cannot be called inside a Web Worker. Use createClient() from "telefunc/client" instead.',
+    )
+    assertUsage(
+      false,
+      'A browser-transformed .telefunc file was called on the server. Configure your bundler to keep the server telefunction implementation.',
+    )
+  }
 
   const pending = getPendingContext()
   const abortController = new AbortController()
@@ -85,8 +92,9 @@ function remoteTelefunctionCall(
         release()
         session.finishCall()
       } else {
-        const request = serializeTelefunctionArguments(callContext, telefunctionArgs)
-        result = runCall({ ...callContext, ...request, retain: signal ? retain : undefined }, release)
+        const context = { ...callContext, retain: signal ? retain : undefined }
+        const request = serializeTelefunctionArguments(context, telefunctionArgs)
+        result = runCall({ ...context, ...request }, release)
       }
     } catch (error) {
       release()

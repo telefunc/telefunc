@@ -27,6 +27,7 @@ type CallContext = {
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
   abortController: AbortController
+  retain?: () => () => void
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
@@ -101,24 +102,31 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    const forget = callContext.session.gcRegistry.register(value, close)
-    const forgetAbort = abortOnSignal(
+    const releaseSignal = callContext.retain?.()
+    let released = false
+    let forgetAbort = noop
+    const release = () => {
+      if (released) return
+      released = true
+      forget()
+      forgetAbort()
+      releaseSignal?.()
+    }
+    const closeValue = () => {
+      release()
+      return close()
+    }
+    const forget = callContext.session.gcRegistry.register(value, closeValue)
+    forgetAbort = abortOnSignal(
       abortSignal,
       (error) => {
-        forget()
+        release()
         abort(error)
       },
       callContext,
     )
-    const release = () => {
-      forget()
-      forgetAbort()
-    }
     onEnd?.(release)
-    requestCloseHandlers.push(() => {
-      release()
-      return close()
-    })
+    requestCloseHandlers.push(closeValue)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }

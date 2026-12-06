@@ -52,6 +52,7 @@ class Session {
 
   evictIfIdle(): void {
     if (this.calls !== 0 || this.connections.size !== 0) return
+    if (this.isolated) this.registry?.forgetAll()
     this.scheduler?.dispose()
     this.evict?.()
   }
