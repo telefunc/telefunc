@@ -113,7 +113,7 @@ const argumentShieldsKey = '__telefunc_argumentShields'
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. A stream that is
  *  also an async generator, such as LangChain's `IterableReadableStream`, has its own methods once awaited. */
-type ShieldedReturn<Return> = [Return] extends [AsyncGenerator<infer Y, infer R, infer N>]
+type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, infer N>
   ? [AsyncGenerator<Y, R, N>] extends [Return]
     ? Return
     : Promise<Return>
@@ -209,7 +209,9 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
     return handler.apply(this, args)
   }
   // Keep the handler's own properties, such as the `cache` of a memoized function
-  Object.assign(telefunction, handler)
+  for (const key of Object.keys(handler)) {
+    if (!key.startsWith('__telefunc_')) (telefunction as any)[key] = (handler as any)[key]
+  }
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   installShield(handler, verifier)
   installShield(telefunction, verifier)

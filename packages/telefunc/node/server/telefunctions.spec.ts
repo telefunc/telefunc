@@ -73,6 +73,18 @@ describe('serve({ telefunctions })', () => {
     expect([refused.statusCode, await refused.getBody()]).toEqual([422, 'Shield Validation Error'])
   })
 
+  it('parses the arguments once when shield() wraps a telefunction that shield() already wraps', async () => {
+    // Like `z.string().transform((s) => 'SKU:' + s)`
+    const sku = schema<string>((value) => (typeof value === 'string' ? { value: 'SKU:' + value } : { issues: [] }))
+    const catalogId = shield(
+      [shield.type.string],
+      shield(sku, async (id) => id),
+    )
+    expect(await catalogId('123')).toBe('SKU:123')
+    const res = await call({ file: '', name: 'catalogId', args: ['123'] }, { catalogId })
+    expect(await res.getBody()).toContain('"SKU:123"')
+  })
+
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwing = shield(

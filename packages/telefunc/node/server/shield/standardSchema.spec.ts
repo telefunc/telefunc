@@ -249,6 +249,13 @@ describe('shield()', () => {
     }
   })
 
+  it('returns either of two async generators as it is', async () => {
+    const rows = shield(string, (id) => (id ? archivedRows() : liveRows()))
+    const read: unknown[] = []
+    for await (const row of rows('a')) read.push(row)
+    expect(read).toEqual([{ reason: 'retired' }])
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()
@@ -284,6 +291,13 @@ async function collectGarbage() {
   // A WeakRef keeps its target until the current task ends
   await new Promise((resolve) => setTimeout(resolve, 0))
   gc()
+}
+
+async function* liveRows() {
+  yield { stock: 3 }
+}
+async function* archivedRows() {
+  yield { reason: 'retired' }
 }
 
 // Like LangChain's `IterableReadableStream`
