@@ -413,6 +413,39 @@ describe('createClient()', () => {
     expect(await pending).toEqual({ value: undefined, done: true })
   })
 
+  it('subscribes to a direct async iterable only when it is read', async () => {
+    const bus = new EventEmitter()
+    const listeners = () => bus.listenerCount('update') + bus.listenerCount('error')
+    let subscriptions = 0
+    const telefunctions = {
+      async updates() {
+        return {
+          [Symbol.asyncIterator]: () => {
+            subscriptions++
+            return on(bus, 'update')
+          },
+        }
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const controller = new AbortController()
+    const updates = withContext(client.updates, { signal: controller.signal })
+    for (let i = 0; i < 16; i++) await updates()
+    expect(listeners()).toBe(0)
+    controller.abort()
+    expect(listeners()).toBe(0)
+    await close(await client.updates())
+    expect(subscriptions).toBe(0)
+    const reading = await client.updates()
+    const pending = reading[Symbol.asyncIterator]().next()
+    expect(listeners()).toBe(2)
+    await close(reading)
+    expect(listeners()).toBe(0)
+    expect(await pending).toEqual({ value: undefined, done: true })
+    expect(subscriptions).toBe(1)
+  })
+
   it('types telefunctions as async functions, declared by an interface too, and refuses a sync one', async () => {
     interface Orders {
       listOrders(): Promise<string[]>

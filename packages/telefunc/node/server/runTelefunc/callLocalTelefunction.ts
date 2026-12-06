@@ -99,14 +99,16 @@ function wrapAsyncIterable(
   runInContext: RunInContext,
   id: TelefuncId,
 ): AsyncGenerator<unknown> {
-  // Acquired before the first pull: closing an unread or a pending generator must reach the source.
-  const iterator = source[Symbol.asyncIterator]()
+  let iterator: AsyncIterator<unknown> | undefined
   let closed = false
   let closing: Promise<unknown> | undefined
   const closeSource = async () => {
     if (!closed) {
       closed = true
-      closing = (async () => runInContext(() => iterator.return?.()))()
+      // An unread iterable has no iterator to close; an unread generator may hold resources.
+      const unread = source as Partial<AsyncIterator<unknown>>
+      const target = iterator ?? (typeof unread.next === 'function' ? unread : undefined)
+      closing = (async () => runInContext(() => target?.return?.()))()
     }
     await closing
   }
@@ -119,10 +121,19 @@ function wrapAsyncIterable(
       id,
     )
     try {
+      if (signal.aborted) throw makeAbortError(undefined, id)
+      if (closed) return
+      const acquired = runInContext(() => source[Symbol.asyncIterator]())
+      if (closed || signal.aborted) {
+        await runInContext(() => acquired.return?.())
+        if (signal.aborted) throw makeAbortError(undefined, id)
+        return
+      }
+      iterator = acquired
       while (true) {
         if (signal.aborted) throw makeAbortError(undefined, id)
         const next = await waitForResult(
-          runInContext(() => iterator.next()),
+          runInContext(() => acquired.next()),
           signal,
           id,
         )
