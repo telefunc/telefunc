@@ -317,7 +317,7 @@ function testFileDownload(lane: LaneView) {
     })
   })
 
-  test('file download: dl.arrayBuffer() inherited from BaseStreamBlob', async () => {
+  test('file download: dl.arrayBuffer() reads the download', async () => {
     await page.click('#test-dl-arraybuffer')
     await autoRetry(async () => {
       const result = await getResult('#download-result')
@@ -328,16 +328,13 @@ function testFileDownload(lane: LaneView) {
     })
   })
 
-  test('file download: dl.slice() returns a Blob-shaped view that consumes the parent', async () => {
+  test('file download: dl.slice() returns a Blob that consumes the parent', async () => {
     await page.click('#test-dl-slice')
     await autoRetry(async () => {
       const result = await getResult('#download-result')
       // TEXT = 'Hello, file download!' — slice(7, 13) → 'file d'.
-      // `isBlob: false` is expected — SlicedBlob is Blob-shaped (has size/type/text/...) but
-      // doesn't `extends Blob`, same as LazyFile/LazyBlob. Use `saveToMemory()` first if you
-      // need a real Blob brand.
       expect(result).deep.equal({
-        isBlob: false,
+        isBlob: true,
         sliceSize: 6,
         sliceType: 'text/x-slice',
         sliceText: TEXT.slice(7, 13),

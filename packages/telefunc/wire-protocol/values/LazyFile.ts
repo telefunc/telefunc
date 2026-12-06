@@ -34,42 +34,54 @@ function isFile(value: unknown): value is File {
 // cancellation. We return it as-is from `stream()`.
 type GetStream = () => ReadableStream<Uint8Array<ArrayBuffer>>
 
-/** Shared Blob implementation — subclasses only provide `stream()`. */
-abstract class BaseStreamBlob implements Blob {
-  readonly [LAZY_BLOB_BRAND] = true
-  abstract readonly size: number
-  abstract readonly type: string
-  abstract stream(): ReadableStream<Uint8Array<ArrayBuffer>>
+class StreamBody {
+  private consumed = false
 
-  async arrayBuffer(): Promise<ArrayBuffer> {
-    return (await this.bytes()).buffer
+  constructor(private readonly getStream: GetStream) {}
+
+  markConsumed(): void {
+    assertUsage(!this.consumed, 'Stream has already been consumed — each streaming Blob/File can only be read once.')
+    this.consumed = true
   }
 
-  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    const reader = this.stream().getReader()
-    const chunks: Uint8Array<ArrayBuffer>[] = []
+  markUnconsumed(): void {
+    this.consumed = false
+  }
+
+  stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    this.markConsumed()
+    return this.getStream()
+  }
+}
+
+async function arrayBuffer(this: Blob): Promise<ArrayBuffer> {
+  return (await this.bytes()).buffer
+}
+
+async function bytes(this: Blob): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = this.stream().getReader()
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  try {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
       chunks.push(value)
     }
-    return concatAll(chunks)
+  } finally {
+    reader.releaseLock()
   }
+  return concatAll(chunks)
+}
 
-  async text(): Promise<string> {
-    return textDecoder.decode(await this.bytes())
-  }
+async function text(this: Blob): Promise<string> {
+  return textDecoder.decode(await this.bytes())
+}
 
-  slice(start = 0, end = this.size, contentType?: string): Blob {
-    const relStart = sliceIndex(start, this.size)
-    const relEnd = sliceIndex(end, this.size)
-    const sliceSize = Math.max(relEnd - relStart, 0)
-    return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
-  }
-
-  get [Symbol.toStringTag](): string {
-    return 'Blob'
-  }
+function slice(this: Blob, start = 0, end = this.size, contentType?: string): Blob {
+  const relStart = sliceIndex(start, this.size)
+  const relEnd = sliceIndex(end, this.size)
+  const sliceSize = Math.max(relEnd - relStart, 0)
+  return new SlicedBlob(this, relStart, sliceSize, contentType ?? '')
 }
 
 /** Where `index` falls in a blob of `size`, as `Blob.slice` takes it: converted as WebIDL's `[Clamp] long long` (NaN is
@@ -82,123 +94,178 @@ function sliceIndex(index: number, size: number): number {
   return whole < 0 ? Math.max(size + whole, 0) : Math.min(whole, size)
 }
 
-/**
- * A Blob backed by a stream callback that resolves a `ReadableStream` on first access.
- *
- * `size` and `type` are available immediately. Body data is pulled from the stream on
- * demand — no background pump. Each instance is **one-shot**: once consumed, further
- * reads throw. Subclasses that consume via a different path (e.g. StreamSource.bytes)
- * must call `markConsumed()` to enforce the guard.
- */
-class LazyBlob extends BaseStreamBlob {
-  readonly size: number
-  readonly type: string
+/** A Blob backed by a stream that can be read once. */
+class LazyBlob extends Blob {
+  readonly [LAZY_BLOB_BRAND] = true
+  private readonly body: StreamBody
 
-  private getStream: GetStream
-  private consumed = false
-
-  // Brand-checked `instanceof` — accepts any object carrying
-  // the brand symbol, including plain objects across realms / serialization.
   static [Symbol.hasInstance](value: unknown): boolean {
     return isLazyBlob(value)
   }
 
-  constructor(size: number, type: string, getStream: GetStream) {
-    super()
-    this.size = size
-    this.type = type
-    this.getStream = getStream
+  constructor(
+    private readonly blobSize: number,
+    private readonly blobType: string,
+    getStream: GetStream,
+  ) {
+    super([], { type: blobType })
+    this.body = new StreamBody(getStream)
   }
 
-  /** Subclasses overriding `bytes`/etc. that consume the source via a different path
-   *  must call this to keep the one-shot guard honest. */
+  override get size(): number {
+    return this.blobSize
+  }
+
+  override get type(): string {
+    return this.blobType
+  }
+
+  override arrayBuffer = arrayBuffer
+  override bytes = bytes
+  override text = text
+  override slice = slice
+
+  override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    return this.body.stream()
+  }
+
   protected markConsumed(): void {
-    assertUsage(!this.consumed, 'Stream has already been consumed — each streaming Blob/File can only be read once.')
-    this.consumed = true
+    this.body.markConsumed()
   }
 
-  /** Gives back a consumption that read nothing, so the blob can be read again. */
   protected markUnconsumed(): void {
-    this.consumed = false
+    this.body.markUnconsumed()
+  }
+}
+
+/** A File backed by a stream that can be read once. */
+class LazyFile extends File {
+  readonly [LAZY_BLOB_BRAND] = true
+  readonly [LAZY_FILE_BRAND] = true
+  private readonly body: StreamBody
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return isLazyFile(value)
   }
 
-  stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
-    this.markConsumed()
-    return this.getStream()
+  constructor(
+    private readonly fileSize: number,
+    private readonly fileType: string,
+    private readonly fileName: string,
+    private readonly fileLastModified: number,
+    getStream: GetStream,
+  ) {
+    super([], fileName, { type: fileType, lastModified: fileLastModified })
+    this.body = new StreamBody(getStream)
+  }
+
+  override get size(): number {
+    return this.fileSize
+  }
+
+  override get type(): string {
+    return this.fileType
+  }
+
+  override get name(): string {
+    return this.fileName
+  }
+
+  override get lastModified(): number {
+    return this.fileLastModified
+  }
+
+  override get webkitRelativePath(): string {
+    return ''
+  }
+
+  override arrayBuffer = arrayBuffer
+  override bytes = bytes
+  override text = text
+  override slice = slice
+
+  override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    return this.body.stream()
+  }
+
+  protected markConsumed(): void {
+    this.body.markConsumed()
+  }
+
+  protected markUnconsumed(): void {
+    this.body.markUnconsumed()
   }
 }
 
 /** A byte-range view over a parent stream blob. Consuming the slice consumes the parent. */
-class SlicedBlob extends BaseStreamBlob {
-  readonly size: number
-  readonly type: string
+class SlicedBlob extends Blob {
+  readonly [LAZY_BLOB_BRAND] = true
 
-  private parent: BaseStreamBlob
-  private start: number
-
-  constructor(parent: BaseStreamBlob, start: number, size: number, type: string) {
-    super()
-    this.parent = parent
-    this.start = start
-    this.size = size
-    this.type = type
+  constructor(
+    private readonly parent: Blob,
+    private readonly start: number,
+    private readonly blobSize: number,
+    private readonly blobType: string,
+  ) {
+    super([], { type: blobType })
   }
 
-  stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+  override get size(): number {
+    return this.blobSize
+  }
+
+  override get type(): string {
+    return this.blobType
+  }
+
+  override arrayBuffer = arrayBuffer
+  override bytes = bytes
+  override text = text
+  override slice = slice
+
+  override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     // An empty slice reads none of its parent, which stays readable.
     if (this.size === 0) return new ReadableStream({ start: (controller) => controller.close() })
     let parentReader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     let pos = 0
     const start = this.start
     const end = start + this.size
+    async function cancel(reason?: unknown): Promise<void> {
+      try {
+        await parentReader.cancel(reason)
+      } finally {
+        parentReader.releaseLock()
+      }
+    }
     return new ReadableStream<Uint8Array<ArrayBuffer>>({
       start: () => {
         parentReader = this.parent.stream().getReader()
       },
       // A chunk wholly before the slice enqueues nothing, so the pull reads on till one that does, or the end.
       pull: async (controller) => {
-        while (true) {
-          const { done, value } = await parentReader.read()
-          if (done) return controller.close()
-          const from = Math.max(start - pos, 0)
-          const to = Math.min(end - pos, value.byteLength)
-          pos += value.byteLength
-          if (to > from) controller.enqueue(value.subarray(from, to))
-          if (pos >= end) {
-            controller.close()
-            return parentReader.cancel()
+        try {
+          while (true) {
+            const { done, value } = await parentReader.read()
+            if (done) {
+              parentReader.releaseLock()
+              return controller.close()
+            }
+            const from = Math.max(start - pos, 0)
+            const to = Math.min(end - pos, value.byteLength)
+            pos += value.byteLength
+            if (to > from) controller.enqueue(value.subarray(from, to))
+            if (pos >= end) {
+              controller.close()
+              return cancel()
+            }
+            if (to > from) return
           }
-          if (to > from) return
+        } catch (error) {
+          parentReader.releaseLock()
+          throw error
         }
       },
-      cancel: async () => {
-        await parentReader?.cancel()
-      },
+      cancel,
     })
-  }
-}
-
-/**
- * A File implementation backed by a stream callback. Extends LazyBlob with `name`,
- * `lastModified`, and `webkitRelativePath`.
- */
-class LazyFile extends LazyBlob {
-  readonly name: string
-  readonly lastModified: number
-  readonly webkitRelativePath: string = ''
-  readonly [LAZY_FILE_BRAND] = true
-
-  static override [Symbol.hasInstance](value: unknown): boolean {
-    return isLazyFile(value)
-  }
-
-  constructor(size: number, type: string, name: string, lastModified: number, getStream: GetStream) {
-    super(size, type, getStream)
-    this.name = name
-    this.lastModified = lastModified
-  }
-
-  override get [Symbol.toStringTag](): string {
-    return 'File'
   }
 }

@@ -20,7 +20,7 @@ import { isProduction } from '../../utils/isProduction.js'
 import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
-import { isFile, isBlob } from '../../wire-protocol/values/LazyFile.js'
+import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { objectAssign } from '../../utils/objectAssign.js'
@@ -622,14 +622,14 @@ const shieldType = (() => {
   })()
   const file = ((): File => {
     const verifier = (input: unknown, breadcrumbs: string) =>
-      isFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
+      input instanceof File || isLazyFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
     markVerifier(verifier)
     verifier.toString = () => 'file'
     return verifier as any
   })()
   const blob = ((): Blob => {
     const verifier = (input: unknown, breadcrumbs: string) =>
-      isBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
+      input instanceof Blob || isLazyBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
     markVerifier(verifier)
     verifier.toString = () => 'blob'
     return verifier as any
@@ -732,10 +732,10 @@ function getTypeName(thing: unknown): string {
     if (thing.constructor === Date) {
       return 'date'
     }
-    if (isFile(thing)) {
+    if (thing instanceof File || isLazyFile(thing)) {
       return 'file'
     }
-    if (isBlob(thing)) {
+    if (thing instanceof Blob || isLazyBlob(thing)) {
       return 'blob'
     }
     if (thing instanceof ReadableStream) {
