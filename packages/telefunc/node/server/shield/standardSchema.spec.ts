@@ -228,6 +228,43 @@ describe('shield()', () => {
     expect(users.filter((user) => user.deref()).length).toBe(0)
   })
 
+  it('returns a stream that is also an async generator as it is', async () => {
+    // Like LangChain's `IterableReadableStream`
+    class IterableStream extends ReadableStream<string> {
+      private reader: ReadableStreamDefaultReader<string> | undefined
+      async next() {
+        const { done, value } = await (this.reader ??= this.getReader()).read()
+        return done ? ({ done, value: undefined } as const) : { done, value }
+      }
+      async return() {
+        await (this.reader ??= this.getReader()).cancel()
+        return { done: true, value: undefined } as const
+      }
+      async throw(err: unknown): Promise<never> {
+        await this.return()
+        throw err
+      }
+      async [Symbol.asyncDispose]() {
+        await this.return()
+      }
+      [Symbol.asyncIterator]() {
+        return this
+      }
+    }
+    const open = shield(string, async (text) => new IterableStream({ start: (stream) => stream.enqueue(text) }))
+    const outsideRequest = await open('a')
+    const insideRequest = await provideTelefuncContext({ user: 'Ann' }, () => open('b'))
+    for (const [stream, text] of [
+      [outsideRequest, 'a'],
+      [insideRequest, 'b'],
+    ] as const) {
+      expect(stream).toBeInstanceOf(IterableStream)
+      const reader = stream.getReader()
+      expect(await reader.read()).toEqual({ done: false, value: text })
+      await reader.cancel()
+    }
+  })
+
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()
