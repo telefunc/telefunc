@@ -1,3 +1,4 @@
+import { inspect } from 'node:util'
 import { checkType } from '../../../utils/checkType.js'
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
 import { string } from './schemas.fixture.js'
@@ -56,9 +57,16 @@ describe('shield', () => {
   it("shield - keeps the telefunction's own properties", async () => {
     // Like lodash's `memoize()`
     const cache = new Map<string, Promise<number>>()
-    const loadPrice = Object.assign(async (sku: string) => sku.length, { cache })
+    const byRegion = Symbol('byRegion')
+    const loadPrice = Object.assign(async (sku: string) => sku.length, {
+      cache,
+      [byRegion]: new Map<string, number>(),
+      [inspect.custom]: () => '<price lookup>',
+    })
     const getPrice = shield([shield.type.string], loadPrice)
     expect(getPrice.cache).toBe(cache)
+    expect(getPrice[byRegion]).toBe(loadPrice[byRegion])
+    expect(inspect(getPrice)).toBe('<price lookup>')
     expect(await getPrice('SKU')).toBe(3)
     await expect(getPrice(1 as never)).rejects.toBeInstanceOf(ShieldValidationError)
   })

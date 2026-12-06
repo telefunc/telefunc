@@ -1,5 +1,5 @@
 export { shield }
-export { getShieldArgs, getShieldedHandler }
+export { getShieldLayers, getShieldedHandler }
 export { __applyShield, shieldType }
 export { shieldIsMissing }
 export { shieldApply }
@@ -103,8 +103,6 @@ type ValueShields = WeakMap<object, ShieldMap>
 type ShieldMap = Record<string, unknown[]>
 
 const shieldKey = '__telefunc_shield'
-const shieldArgsKey = '__telefunc_shieldArgs'
-const handlerKey = '__telefunc_handler'
 const isVerifierKey = '__telefunc_isVerifier'
 const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
@@ -208,14 +206,17 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: Telefunction
     if (verified !== true) return toCallResult(Promise.reject(new ShieldValidationError(verified)))
     return handler.apply(this, args)
   }
-  // Keep the handler's own properties, such as the `cache` of a memoized function
-  for (const key of Object.keys(handler)) {
-    if (!key.startsWith('__telefunc_')) (telefunction as any)[key] = (handler as any)[key]
+  // Keep the handler's own enumerable properties, such as the `cache` of a memoized function
+  for (const key of Reflect.ownKeys(handler)) {
+    const isInternal = typeof key === 'string' && key.startsWith('__telefunc_')
+    if (!isInternal && Object.prototype.propertyIsEnumerable.call(handler, key)) {
+      ;(telefunction as any)[key] = (handler as any)[key]
+    }
   }
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
-  installShield(handler, verifier)
+  if (!shieldWrappers.has(handler) && !getTelefunctionShield(handler)) installShield(handler, verifier)
   installShield(telefunction, verifier)
-  return wrapHandler(telefunction, handler)
+  return registerWrapper(telefunction, handler, { kind: 'types', verifier })
 }
 
 function shieldWithSchemas(args: unknown[]): Function {
@@ -234,23 +235,35 @@ function shieldWithSchemas(args: unknown[]): Function {
     // The handler gets the parsed arguments, as for a call from a client
     return toCallResult(validateAndCall(getRawContext(), shieldArgs, handler, this, telefunctionArgs))
   }
-  ;(telefunction as any)[shieldArgsKey] = shieldArgs
-  return wrapHandler(telefunction, handler)
+  return registerWrapper(telefunction, handler, { kind: 'schemas', shieldArgs })
 }
 
-/** `runTelefunc()` validates a call from a client, then calls the handler that the telefunction wraps. */
-function wrapHandler(telefunction: Function, handler: Function): Function {
+type ShieldLayer =
+  | { kind: 'types'; verifier: TelefunctionShield }
+  | { kind: 'schemas'; shieldArgs: readonly ShieldArg[] }
+type ShieldWrapper = {
+  handler: Function
+  layers: readonly ShieldLayer[]
+}
+const shieldWrappers = new WeakMap<Function, ShieldWrapper>()
+
+/** `runTelefunc()` validates a call from a client with every layer, then calls the handler that the telefunction wraps. */
+function registerWrapper(telefunction: Function, handler: Function, layer: ShieldLayer): Function {
   Object.defineProperty(telefunction, 'name', { value: handler.name })
-  ;(telefunction as any)[handlerKey] = handler
+  const inner = shieldWrappers.get(handler)
+  shieldWrappers.set(telefunction, {
+    handler: inner ? inner.handler : handler,
+    layers: inner ? [layer, ...inner.layers] : [layer],
+  })
   return telefunction
 }
 
-function getShieldArgs(telefunction: Telefunction): readonly ShieldArg[] | undefined {
-  return (telefunction as any)[shieldArgsKey]
+function getShieldLayers(telefunction: Telefunction): readonly ShieldLayer[] | undefined {
+  return shieldWrappers.get(telefunction)?.layers
 }
 
 function getShieldedHandler(telefunction: Telefunction): Function {
-  return (telefunction as any)[handlerKey] ?? telefunction
+  return shieldWrappers.get(telefunction)?.handler ?? telefunction
 }
 
 /** The result of a call made on the server: a promise that can also be iterated, so it works for a handler that
@@ -307,7 +320,7 @@ async function getGenerator(result: Promise<unknown>): Promise<AsyncGenerator<un
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
 function __applyShield(telefunction: Telefunction, telefunctionShield: unknown[]) {
   // The user's shield() validates the arguments
-  if (getShieldArgs(telefunction) || getTelefunctionShield(telefunction)) return
+  if (getShieldLayers(telefunction) || getTelefunctionShield(telefunction)) return
   installShield(telefunction, telefunctionShield)
 }
 

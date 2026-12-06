@@ -85,6 +85,29 @@ describe('serve({ telefunctions })', () => {
     expect(await res.getBody()).toContain('"SKU:123"')
   })
 
+  it('runs a decorator that carries over the properties of a shielded telefunction, for a call from a client too', async () => {
+    const title = shield([shield.type.string], async (season: string) => season)
+    // Like a decorator that copies the callable's properties with `Object.assign()`
+    const shout = Object.assign(async (season: string) => (await title(season)).toUpperCase(), title)
+    expect(await shout('spring')).toBe('SPRING')
+    const res = await call({ file: '', name: 'shout', args: ['spring'] }, { shout })
+    expect([res.statusCode, await res.getBody()]).toEqual([200, expect.stringContaining('"SPRING"')])
+  })
+
+  it('keeps what a shielded telefunction accepts when shield() narrows it into another telefunction', async () => {
+    const title = shield([shield.type.string], async (season: string) => season.toUpperCase())
+    const summer = shield([shield.type.const('summer')], title)
+    const decoratedTitle = Object.assign(async (season: string) => title(season), title)
+    const answer = async (name: string, season: string) => {
+      const res = await call({ file: '', name, args: [season] }, { title, summer, decoratedTitle })
+      return [res.statusCode, await res.getBody()]
+    }
+    expect(await answer('title', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
+    expect(await answer('decoratedTitle', 'spring')).toEqual([200, expect.stringContaining('"SPRING"')])
+    expect(await answer('summer', 'spring')).toEqual([422, 'Shield Validation Error'])
+    expect(await answer('summer', 'summer')).toEqual([200, expect.stringContaining('"SUMMER"')])
+  })
+
   it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwing = shield(
@@ -111,36 +134,44 @@ describe('serve({ telefunctions })', () => {
     expect(await res.getBody()).toContain('Alice, welcome')
   })
 
-  it('ends the call of a client that leaves during validation, without running the telefunction', async () => {
-    const validating = createDeferred<void>()
-    const validated = createDeferred<void>()
-    const closed = vi.fn()
-    const handler = vi.fn(async () => 'ran')
-    const slow = shield(
-      schema<string>(async (value) => {
-        getContext().onClose(closed)
-        validating.resolve()
-        await validated.promise
-        return { value: String(value) }
-      }),
-      handler,
-    )
-    const leave = new AbortController()
-    const request = new Request('http://localhost/_telefunc', {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-      body: stringify({ file: '', name: 'slow', args: ['a'] }),
-      signal: leave.signal,
-    })
-    const answered = serve({ request, telefunctions: { slow } })
-    await validating.promise
-    leave.abort()
-    expect((await answered).statusCode).toBe(422)
-    expect(closed).toHaveBeenCalledTimes(1)
-    validated.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(handler).not.toHaveBeenCalled()
-  })
+  it.each([
+    { outer: 'no shield', wrap: (inner: (text: string) => Promise<string>) => inner },
+    { outer: 'shield.type', wrap: (inner: (text: string) => Promise<string>) => shield([shield.type.string], inner) },
+  ])(
+    'ends the call of a client that leaves during validation, without running the telefunction, under $outer',
+    async ({ wrap }) => {
+      const validating = createDeferred<void>()
+      const validated = createDeferred<void>()
+      const closed = vi.fn()
+      const handler = vi.fn(async () => 'ran')
+      const slow = wrap(
+        shield(
+          schema<string>(async (value) => {
+            getContext().onClose(closed)
+            validating.resolve()
+            await validated.promise
+            return { value: String(value) }
+          }),
+          handler,
+        ),
+      )
+      const leave = new AbortController()
+      const request = new Request('http://localhost/_telefunc', {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: stringify({ file: '', name: 'slow', args: ['a'] }),
+        signal: leave.signal,
+      })
+      const answered = serve({ request, telefunctions: { slow } })
+      await validating.promise
+      leave.abort()
+      expect((await answered).statusCode).toBe(422)
+      expect(closed).toHaveBeenCalledTimes(1)
+      validated.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(handler).not.toHaveBeenCalled()
+    },
+  )
 
   it('answers 400 to what it was not passed', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
