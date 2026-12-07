@@ -4,6 +4,19 @@ import { Link } from '@brillout/docpress'
 
 Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
 
+Choose the mode for your call:
+- **Browser calling your server** → `createClient<Telefunctions>()` (pass `{ url: 'https://...' }` in React Native or cross-origin), see <Link href="#setup">Setup</Link>.
+- **Server-side rendering calling your own telefunctions** → share that client and bind it with `new Telefunc({ telefunctions, client: api })`, so that calls on the server run directly, without HTTP. See <Link href="#server-side-rendering">Server-side rendering</Link>.
+- **Calling another server or a Cloudflare Worker** → `createClient<Telefunctions>({ url, headers, fetch })`, see <Link href="#call-another-server">Call another server</Link>.
+
+| Mode | Configuration | `shield()` | Context | Best for |
+|---|---|---|---|---|
+| Client → server | `createClient()` (pass `url` in React Native) | Validates every call<sup>†</sup> | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps |
+| Server → server (direct) | `createClient()` + `new Telefunc({ telefunctions, client })` | Not run: the call stays inside your server | <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> | Server-side rendering in the same process |
+| Server → server (`fetch`) | `createClient({ url, headers, fetch })` | Validates every call<sup>†</sup>, on the other server | The other server's `context` | Other servers, microservices, Cloudflare service bindings |
+
+<sup>†</sup> Over HTTP, a telefunction without <Link href="/shield">`shield()`</Link> accepts no argument.
+
 
 ## Setup
 
@@ -26,25 +39,18 @@ export type Telefunctions = typeof telefunctions
 ```
 
 ```ts
-// server/app.ts
-// Environment: server
-
-import { Hono } from 'hono'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions'
-
-export const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
-```
-
-```ts
 // server/index.ts
 // Environment: server
 
+import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
-import { app } from './app'
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions'
+
+const app = new Hono()
+const telefunc = new Telefunc({ telefunctions })
+
+app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
 
 serve({ fetch: app.fetch, port: 3000 })
 ```
@@ -66,9 +72,7 @@ async function onSubmit(text: string) {
 }
 ```
 
-> Over HTTP, a telefunction without <Link href="/shield">`shield()`</Link> accepts no argument.
-
-> A client is configured only by its <Link href="#options">options</Link>: the client-side `config` (`telefuncUrl`, `headers`, `fetch`, `channel`, `stream`) doesn't apply to it. You can still use extensions such as <Link href="/rxjs">`@telefunc/rxjs`</Link> with this client.
+> Pass options to `createClient()` itself (see <Link href="#options">Options</Link>): it ignores the client-side `config` (`telefuncUrl`, `headers`, `fetch`, `channel`, `stream`). You can still use extensions such as <Link href="/rxjs">`@telefunc/rxjs`</Link> with this client.
 
 
 ## Options
@@ -113,7 +117,7 @@ export const api = createClient<Telefunctions>()
 Bind it to your telefunctions:
 
 ```ts
-// server/app.ts
+// server/index.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
@@ -125,28 +129,21 @@ const telefunc = new Telefunc({ telefunctions, client: api })
 
 During server-side rendering, calling the bound client runs the telefunction directly, without HTTP:
 
-```tsx
-// TodoList.tsx
-// Environment: server & client
+```ts
+// render.ts
+// Environment: server
 
-import { useData } from 'telefunc/react-streaming'
+import { provideTelefuncContext } from 'telefunc'
 import { api } from './api'
 
-export function TodoList() {
-  const todos = useData(api.getTodos)
-  return (
-    <ul>
-      {todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}
-    </ul>
-  )
-}
+const todos = await provideTelefuncContext({ user }, () => api.getTodos())
 ```
 
-> To give the telefunctions a context, wrap your page in `<TelefuncSSR context={{ user }}>` from `telefunc/react-streaming/server`. Outside a render, or when using `telefunc/async_hooks`, use <Link href="/provideTelefuncContext" />.
+> Inside the telefunction, `getContext().user` reads the user you passed to `provideTelefuncContext()`. See <Link href="/provideTelefuncContext" />.
 
-> During hydration, `useData()` reuses the server's result for the same component, method, and arguments.
+> In the browser, the same `api` calls over HTTP.
 
-> A call that runs directly can't return a `Channel` or `BroadcastChannel`. For those, give the client a full `url` or a custom `fetch`, so that it calls over HTTP.
+> A call that runs directly can't send `headers` or return a `Channel` or `BroadcastChannel`. For those, give the client a full `url` or a custom `fetch`, so that it calls over HTTP.
 
 
 ## Call another server
@@ -168,7 +165,7 @@ export const billing = createClient<Telefunctions>({
 const invoice = await billing.createInvoice(orderId)
 ```
 
-On Cloudflare, call another Worker through its [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/):
+On Cloudflare, call another Worker through its [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/):
 
 ```ts
 // worker.ts
@@ -196,23 +193,6 @@ export default {
   "services": [{ "binding": "AUTH", "service": "auth-worker" }]
 }
 ```
-
-To go through your own app's middleware without a network request, pass the `app` exported in <Link href="#setup">Setup</Link> as `fetch`:
-
-```ts
-// server/api.ts
-// Environment: server
-
-import { createClient } from 'telefunc/client'
-import { app } from './app'
-import type { Telefunctions } from './telefunctions'
-
-export const api = createClient<Telefunctions>({
-  fetch: async (url, init) => app.request(url, init)
-})
-```
-
-> Your `fetch` receives the relative pathname with Telefunc's query parameters (for example `'/_telefunc?_telefunc=txt'`).
 
 
 ## Multiple clients
