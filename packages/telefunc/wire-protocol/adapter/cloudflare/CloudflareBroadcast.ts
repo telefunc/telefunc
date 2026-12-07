@@ -8,7 +8,7 @@ import {
   type CloudflareScale,
   type LocationBucket,
 } from './routing.js'
-import { Links, type CallOptions, type Invoke } from './linkQueue.js'
+import { Links, type CallOptions, type Invoke, type LossyOutcome } from './linkQueue.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
@@ -76,13 +76,21 @@ class CloudflareBroadcast {
       kind: route.kind,
       payload: typeof payload === 'string' ? payload : ownBinaryPayload(payload),
     }
+    const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
+    const frame = { kind: 'publish', request } as const
     try {
-      const answer = await links.send(
-        { name: this.authorityName(route.key), hint: member?.bucket ?? undefined },
-        { kind: 'publish', request },
-        { settled: isLossy(payload) ? undefined : 'publish' },
-      )
-      assert(answer !== undefined)
+      if (isLossy(payload)) {
+        const outcome = await links.send(authority, frame, { slot: broadcastRouteKey(route) })
+        if (outcome.kind === 'dropped') {
+          throw new Error(
+            `Cloudflare Broadcast dropped a lossy publish of '${route.key}' that its Durable Object had no room to queue`,
+          )
+        }
+        // The authority answers a lossy publish as it takes it.
+        assert(outcome.answer.kind === 'published')
+        return outcome.answer.info
+      }
+      const answer = await links.send(authority, frame, { settled: 'publish' })
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {
@@ -164,11 +172,16 @@ class CloudflareBroadcast {
           // The delivery already logged direct lossy member failures.
           if (mode === 'lossy-publish') return
         } else {
-          loss = await links.send(
-            { name: this.relayName(key, bucket, count), hint: bucket },
-            { kind: 'forward', request: { ...delivery, members, settled: mode === 'settled' ? true : undefined } },
-            { slot: delivery.slot, settled: mode === 'settled' ? 'forward' : undefined, payloadKey: delivery },
-          )
+          const relay = { name: this.relayName(key, bucket, count), hint: bucket }
+          const settled = mode === 'settled'
+          const frame = {
+            kind: 'forward',
+            request: { ...delivery, members, settled: settled ? true : undefined },
+          } as const
+          loss =
+            delivery.slot === undefined
+              ? await links.send(relay, frame, { settled: settled ? 'forward' : undefined, payloadKey: delivery })
+              : sentAnswer(await links.send(relay, frame, { slot: delivery.slot, payloadKey: delivery }))
         }
         if (loss == null) return
         lost += loss.lost
@@ -237,11 +250,21 @@ async function deliverToMembers(
   members: string[],
   delivery: BroadcastDelivery,
 ): Promise<ForwardLoss | null> {
+  const { slot } = delivery
   const outcomes = await Promise.allSettled(
-    members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery }, { slot: delivery.slot })),
+    members.map(async (name) => {
+      const target = { name, byId: true } as const
+      const frame = { kind: 'deliver', delivery } as const
+      return slot === undefined ? links.send(target, frame) : sentAnswer(await links.send(target, frame, { slot }))
+    }),
   )
   const keys = delivery.routes.map((route) => route.key).join("', '")
   return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)
+}
+
+/** What a lossy frame answered when it went itself: a newer frame that replaced it answers for both. */
+function sentAnswer<T>(outcome: LossyOutcome<T>): T | null {
+  return outcome.kind === 'sent' ? outcome.answer : null
 }
 
 async function reportUnexpectedLoss(delivering: Promise<ForwardLoss | null>): Promise<void> {
@@ -263,10 +286,7 @@ async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss |
 
 /** Logs the deliveries that failed, with the first one's reason; returns how many were lost, with the routes a member
  *  DO had no receiver for, and why, or null where none was. */
-function reportLostDeliveries(
-  delivery: string,
-  outcomes: PromiseSettledResult<number | undefined>[],
-): ForwardLoss | null {
+function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<number | null>[]): ForwardLoss | null {
   let failed = 0
   let missing = 0
   let reason: unknown

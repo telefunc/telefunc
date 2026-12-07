@@ -1,5 +1,5 @@
 export { Links }
-export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke }
+export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome }
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -42,6 +42,10 @@ type Answers = {
   deliver: number
 }
 
+/** How a lossy frame's call ended: it went and was answered, a newer one of its slot went in its place and was
+ *  answered, or it was dropped with nothing newer to send. */
+type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropped' }
+
 type LinkStub = {
   take(frame: Frame): Promise<unknown>
   [Symbol.dispose](): void
@@ -50,6 +54,8 @@ type LinkStub = {
 type Peer = TelefuncExtensionStub & { telefuncLink(): LinkStub }
 type Entry = PendingFrame & {
   answer: Deferred<unknown>
+  /** The calls of the frames this one replaced: they hear its answer. */
+  replaced: Deferred<unknown>[]
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
@@ -99,8 +105,19 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
+    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
+  ): Promise<Answers[F['kind']]>
+  /** A newer frame of `slot` replaces this one while both wait. Its receiver answers after O(1) work. */
+  send<F extends DataFrame>(
+    target: LinkTarget,
+    frame: F,
+    options: { slot: string; payloadKey?: object },
+  ): Promise<LossyOutcome<Answers[F['kind']]>>
+  send<F extends DataFrame>(
+    target: LinkTarget,
+    frame: F,
     options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
-  ): Promise<Answers[F['kind']] | undefined> {
+  ): Promise<unknown> {
     this.sweepPauses()
     const source = frame.kind === 'deliver' ? frame.delivery : frame.request
     const { payload } = source
@@ -113,13 +130,14 @@ class Links {
       slot: options?.slot,
       opens: true,
       answer: createDeferred(),
+      replaced: [],
       send: (carrier) => {
         assert(carrier.kind === 'open')
         return carrier.end.take(frame)
       },
     }
     this.enqueue(target, Symbol(), entry)
-    return entry.answer.promise as Promise<Answers[F['kind']] | undefined>
+    return entry.answer.promise
   }
 
   /** A deferred invoke reserves its position before its arguments are ready. */
@@ -132,12 +150,12 @@ class Links {
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options: CallOptions & { slot: string },
-  ): Promise<T | undefined>
+  ): Promise<LossyOutcome<T>>
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: string },
-  ): Promise<T | undefined> {
+  ): Promise<T | LossyOutcome<T>> {
     this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
@@ -146,6 +164,7 @@ class Links {
       opens: options?.opensLink === true,
       slot: options?.slot,
       answer: createDeferred(),
+      replaced: [],
       options,
     }
     const send = (fn: Invoke<TelefuncExtensionStub, T>) => (carrier: ActiveCarrier) => {
@@ -160,9 +179,9 @@ class Links {
     const line = this.enqueue(target, place, entry)
     const links = this
     if (typeof invoke !== 'function') void prepare(invoke)
-    const answer = entry.answer.promise as Promise<T | undefined>
+    const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
     if (options?.deadline === undefined) return answer
-    const result = createDeferred<T | undefined>()
+    const result = createDeferred<T | LossyOutcome<T>>()
     const timer = setTimeout(
       () => {
         if (line.queue.get(place) === entry) {
@@ -240,7 +259,7 @@ class Links {
     }
     const { slot } = entry
     if (!this.pressure.canEnqueue(entry)) {
-      entry.answer.resolve(undefined)
+      dropEntry(entry)
       return line
     }
     if (existing === undefined) {
@@ -254,7 +273,7 @@ class Links {
     } else {
       if (line.slots.has(slot)) {
         if (!this.pressure.canReplace(line, entry)) {
-          entry.answer.resolve(undefined)
+          dropEntry(entry)
           this.pump(line)
           return line
         }
@@ -293,7 +312,7 @@ class Links {
       try {
         this.checkWanted(line.target.name, entry.options)
       } catch (error) {
-        entry.answer.reject(error)
+        rejectEntry(entry, error)
         continue
       }
       try {
@@ -313,7 +332,7 @@ class Links {
         if (entry.slot !== undefined) line.pace.sent(entry, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
-        entry.answer.reject(error)
+        rejectEntry(entry, error)
         this.fail(line, error)
       }
     }
@@ -341,10 +360,10 @@ class Links {
     try {
       const answer = await send(carrier)
       if (entry.slot !== undefined) line.pace.answered(entry, Date.now(), line.queue.size)
-      entry.answer.resolve(answer)
+      answerEntry(entry, answer)
     } catch (error) {
       if (entry.slot !== undefined) line.pace.failed(entry)
-      entry.answer.reject(error)
+      rejectEntry(entry, error)
       if (isOverloaded(error)) {
         this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
       }
@@ -367,7 +386,7 @@ class Links {
   private cancel(line: Line, key: symbol, entry: Entry, error: unknown): void {
     if (line.queue.get(key) !== entry) return
     this.shift(line, key, entry)
-    entry.answer.reject(error)
+    rejectEntry(entry, error)
     this.pump(line)
   }
 
@@ -396,7 +415,7 @@ class Links {
           const superseded = line.queue.get(prior)
           if (superseded !== undefined) {
             this.shift(line, prior, superseded)
-            superseded.answer.resolve(undefined)
+            entry.replaced.push(superseded.answer, ...superseded.replaced)
           }
         }
         line.slots.set(slot, key)
@@ -407,7 +426,7 @@ class Links {
 
   private drop(line: Line, key: symbol, entry: Entry): void {
     this.shift(line, key, entry)
-    entry.answer.resolve(undefined)
+    dropEntry(entry)
   }
 
   private shed(line: Line): void {
@@ -415,7 +434,7 @@ class Links {
   }
 
   private fail(line: Line, error: unknown): void {
-    this.pressure.clear(line, (entry) => entry.answer.reject(error))
+    this.pressure.clear(line, (entry) => rejectEntry(entry, error))
     line.queue.clear()
     line.slots.clear()
     line.reliableQueued = 0
@@ -465,4 +484,22 @@ class Links {
       console.error(error)
     }
   }
+}
+
+/** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced hear it too. */
+function answerEntry(entry: Entry, answer: unknown): void {
+  if (entry.slot === undefined) return entry.answer.resolve(answer)
+  entry.answer.resolve({ kind: 'sent', answer })
+  for (const replaced of entry.replaced) replaced.resolve({ kind: 'replaced', answer })
+}
+
+function dropEntry(entry: Entry): void {
+  const dropped = { kind: 'dropped' }
+  entry.answer.resolve(dropped)
+  for (const replaced of entry.replaced) replaced.resolve(dropped)
+}
+
+function rejectEntry(entry: Entry, error: unknown): void {
+  entry.answer.reject(error)
+  for (const replaced of entry.replaced) replaced.reject(error)
 }

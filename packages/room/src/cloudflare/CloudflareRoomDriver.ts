@@ -121,7 +121,9 @@ class CloudflareRoomDriver implements RoomDriver {
         ? session.commitLane([roomId, inc, lane, new Uint8Array(payload), opts])
         : this.stub(roomId).commitLane(roomId, inc, lane, payload, opts),
     )
-    return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
+    if (wire.kind !== 'replaced') return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
+    const { by } = wire
+    return { kind: 'replaced', by: by.kind === 'accepted' ? acceptedCommit(lane, by) : by }
   }
 
   /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB where it is retained, so the

@@ -248,7 +248,9 @@ type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
 // A lossy commit did not reach the authority, so it took no sequence number.
 type DroppedCommit = { kind: 'dropped' }
-type CommitResult = CommitAccepted | StaleCommit | DroppedCommit
+/** A lossy commit that a newer one of its lane replaced before it reached the authority: it answers as the newer one. */
+type ReplacedCommit = { kind: 'replaced'; by: CommitAccepted | StaleCommit }
+type CommitResult = CommitAccepted | StaleCommit | DroppedCommit | ReplacedCommit
 
 /** What an operation's plan reads, the room's state as the operation found it, and the writes it records. */
 type OperationTx = {
