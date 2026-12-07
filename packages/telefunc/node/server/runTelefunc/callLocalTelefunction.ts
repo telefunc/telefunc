@@ -33,12 +33,12 @@ function callLocalTelefunction(
   const runInContext: RunInContext = (fn) => restoreContext(context, fn)
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
   if (signal.aborted) return Promise.reject(makeAbortError(undefined, id))
-  return run(telefunction)
+  return waitForResult(run(telefunction), signal, id)
 
   async function run(telefunction: Function): Promise<unknown> {
     const returned: unknown = telefunction(...args)
     assertTelefunctionResult(returned, id)
-    const value: unknown = await waitForResult(returned, signal, id)
+    const value: unknown = await returned
     assertNoServerChannel(value, id)
     if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
     const iterable = value as AsyncIterable<unknown> | null | undefined

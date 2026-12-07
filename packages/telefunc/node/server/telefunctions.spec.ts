@@ -434,10 +434,20 @@ describe('createClient()', () => {
     ])
   })
 
-  it('ends a direct iterator when its call is aborted, unread or during a read that never settles', async () => {
+  it('ends a direct iterator when its call is aborted, unread, before it is returned or during a read that never settles', async () => {
     const bus = new EventEmitter()
+    const setup = Promise.withResolvers<void>()
+    const failedSetup = Promise.withResolvers<void>()
     const telefunctions = {
       updates: async () => on(bus, 'update'),
+      async lateUpdates() {
+        await setup.promise
+        return on(bus, 'update')
+      },
+      async lateFailure() {
+        await failedSetup.promise
+        throw new Error('Setup failed')
+      },
       async *stuck() {
         yield 1
         await new Promise(() => {})
@@ -456,6 +466,25 @@ describe('createClient()', () => {
     expect(bus.listenerCount('update')).toBe(1)
     controller.abort()
     expect(bus.listenerCount('update')).toBe(0)
+
+    const late = client.lateUpdates()
+    abort(late)
+    await expect(late).rejects.toMatchObject({ name: 'Abort' })
+    setup.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bus.listenerCount('update') + bus.listenerCount('error')).toBe(0)
+
+    const unhandledRejection = vi.fn()
+    process.on('unhandledRejection', unhandledRejection)
+    onTestFinished(() => {
+      process.off('unhandledRejection', unhandledRejection)
+    })
+    const failing = client.lateFailure()
+    abort(failing)
+    await expect(failing).rejects.toMatchObject({ name: 'Abort' })
+    failedSetup.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(unhandledRejection).not.toHaveBeenCalled()
 
     const stuck = client.stuck()
     await (await stuck).next()
