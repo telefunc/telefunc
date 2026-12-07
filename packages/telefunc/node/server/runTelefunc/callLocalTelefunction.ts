@@ -33,21 +33,32 @@ function callLocalTelefunction(
   const runInContext: RunInContext = (fn) => restoreContext(context, fn)
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
   if (signal.aborted) return Promise.reject(makeAbortError(undefined, id))
-  return waitForResult(run(telefunction), signal, id)
-
-  async function run(telefunction: Function): Promise<unknown> {
-    const returned: unknown = telefunction(...args)
+  let returned: unknown
+  try {
+    returned = telefunction(...args)
     assertTelefunctionResult(returned, id)
-    const value: unknown = await returned
-    assertNoServerChannel(value, id)
-    if (typeof ReadableStream === 'function' && value instanceof ReadableStream) {
-      if (signal.aborted && !value.locked) void value.cancel().catch(noop)
-      return value
-    }
-    const iterable = value as AsyncIterable<unknown> | null | undefined
-    if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
-    return wrapAsyncIterable(iterable, signal, runInContext, id)
+  } catch (err) {
+    return Promise.reject(err)
   }
+  return waitForResult(resolveLocalResult(returned, signal, runInContext, id), signal, id)
+}
+
+// Top-level so that the pending result, which may outlive an aborted call, doesn't keep the call's arguments alive.
+async function resolveLocalResult(
+  returned: unknown,
+  signal: AbortSignal,
+  runInContext: RunInContext,
+  id: TelefuncId,
+): Promise<unknown> {
+  const value: unknown = await returned
+  assertNoServerChannel(value, id)
+  if (typeof ReadableStream === 'function' && value instanceof ReadableStream) {
+    if (signal.aborted && !value.locked) void value.cancel().catch(noop)
+    return value
+  }
+  const iterable = value as AsyncIterable<unknown> | null | undefined
+  if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
+  return wrapAsyncIterable(iterable, signal, runInContext, id)
 }
 
 function assertNoServerChannel(value: unknown, id: TelefuncId): void {

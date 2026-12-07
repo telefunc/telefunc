@@ -532,6 +532,30 @@ describe('createClient()', () => {
     expect(bus.listenerCount('update')).toBe(0)
   })
 
+  it.skipIf(!gc)('releases the arguments of an aborted direct call while its result is pending', async () => {
+    const pending = Promise.withResolvers<void>()
+    const telefunctions = { upload: async (_bytes: Uint8Array) => pending.promise }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const refs: WeakRef<Uint8Array>[] = []
+    const upload = async () => {
+      const bytes = new Uint8Array(1024 * 1024)
+      refs.push(new WeakRef(bytes))
+      const call = client.upload(bytes)
+      abort(call)
+      await expect(call).rejects.toMatchObject({ name: 'Abort' })
+    }
+    for (let i = 0; i < 4; i++) await upload()
+    // deref() keeps its target alive until the current job ends, so collect after a tick.
+    const live = () => refs.filter((ref) => ref.deref()).length
+    for (let i = 0; i < 20 && live() > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      gc!()
+    }
+    expect(live()).toBe(0)
+    pending.resolve()
+  })
+
   it('subscribes to a direct async iterable only when it is read', async () => {
     const bus = new EventEmitter()
     const listeners = () => bus.listenerCount('update') + bus.listenerCount('error')
