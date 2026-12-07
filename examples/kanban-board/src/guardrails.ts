@@ -1,4 +1,4 @@
-// What keeps a public board usable: bounds come from the `shield()` schemas, the 40-task cap from the insert itself.
+// What keeps a public board usable, next to the bounds in the `shield()` schemas and the 40-task cap.
 export { assertCanWrite, assertClean }
 
 import { Abort, getContext } from 'telefunc'

@@ -2,20 +2,17 @@ export { TaskModal, errorMessage }
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Abort } from 'telefunc/client'
-import { z } from 'zod'
 import {
   MAX_TAGS,
   PRIORITIES,
   PRIORITY_LABELS,
   STATUSES,
   STATUS_LABELS,
-  TaskFields,
+  type Priority,
   type Status,
   type Task,
   type TaskInput,
 } from './board'
-
-const TaskInputSchema = z.object(TaskFields)
 
 /** The dialog to create a task (`task` undefined) or edit one. */
 function TaskModal({
@@ -69,12 +66,18 @@ function TaskModal({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    const parsed = TaskInputSchema.safeParse({ ...draft, tags })
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]!.message)
-      return
+    const input: TaskInput = {
+      title: draft.title.trim(),
+      description: draft.description.trim(),
+      status: draft.status as Status,
+      priority: draft.priority as Priority,
+      assignee: draft.assignee.trim(),
+      tags,
     }
-    void run(() => onSave(parsed.data))
+    if (!input.title) return setError('Give the task a title.')
+    if (tags.length > MAX_TAGS) return setError(`Use at most ${MAX_TAGS} tags.`)
+    if (tags.some((tag) => tag.length > 20)) return setError('Keep each tag under 20 characters.')
+    void run(() => onSave(input))
   }
 
   const field = (name: keyof typeof draft) => ({

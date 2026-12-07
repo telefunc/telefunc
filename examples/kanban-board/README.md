@@ -2,11 +2,11 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 
 - Live updates with [`@telefunc/live`](https://telefunc.com/live): the board reads from one Drizzle query ending with `.live()`. When someone changes a card, every open tab fetches the updated board automatically.
 - Presence and cursors with [`@telefunc/room`](https://telefunc.com/room): each open tab joins a room with a server-picked name and color, and sends cursor positions with `lossy: true` so newer positions replace waiting ones.
-- Plain-object telefunctions with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`: call server functions defined in `src/telefunctions.ts` without `.telefunc.ts` files.
+- Plain-object telefunctions with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`: call server functions defined in `src/worker.ts` without `.telefunc.ts` files.
 - Argument validation with [`shield()`](https://telefunc.com/shield) and Zod schemas: invalid inputs are rejected before a telefunction runs.
 - Public-board limits: each board holds up to 40 tasks, a word filter rejects blocked words in task text, and each visitor is limited to 30 writes a minute per Worker isolate.
 
-The code is in `src/telefunctions.ts` (server) and `src/useBoard.ts` (browser). The board's "Code" button shows both.
+The code is in `src/worker.ts` (server) and `src/useBoard.ts` (browser). The board's "Code" button shows both.
 
 ## Run it locally
 

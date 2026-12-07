@@ -1,26 +1,11 @@
-// What the server and the browser share: the shape of a task, the bounds both of them check, and the names of the
-// participants.
-export {
-  STATUSES,
-  STATUS_LABELS,
-  PRIORITIES,
-  PRIORITY_LABELS,
-  MAX_TASKS,
-  MAX_TAGS,
-  TaskFields,
-  Cursor,
-  ANIMALS,
-  animalColors,
-}
-export type { Status, Priority, Task, TaskInput }
-
-import { z } from 'zod'
+// What the server and the browser share: the shape of a task, its bounds, and the names of the participants.
+export { STATUSES, STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, MAX_TASKS, MAX_TAGS, ANIMALS, animalColors }
+export type { Status, Priority, Task, TaskInput, Cursor }
 
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
 const MAX_TAGS = 5
-const TASK_ID_PATTERN = /^[a-z0-9-]{1,64}$/
 
 type Status = (typeof STATUSES)[number]
 type Priority = (typeof PRIORITIES)[number]
@@ -33,31 +18,20 @@ const STATUS_LABELS: Record<Status, string> = {
 }
 const PRIORITY_LABELS: Record<Priority, string> = { low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
 
-const TaskFields = {
-  title: z.string().trim().min(1, 'Give the task a title.').max(80, 'Keep the title under 80 characters.'),
-  description: z.string().trim().max(500, 'Keep the description under 500 characters.'),
-  status: z.enum(STATUSES),
-  priority: z.enum(PRIORITIES),
-  assignee: z.string().trim().max(40, 'Keep the assignee under 40 characters.'),
-  tags: z
-    .array(z.string().trim().min(1).max(20, 'Keep each tag under 20 characters.'))
-    .max(MAX_TAGS, `Use at most ${MAX_TAGS} tags.`)
-    .transform((tags) => [...new Set(tags)]),
+type TaskInput = {
+  title: string
+  description: string
+  status: Status
+  priority: Priority
+  assignee: string
+  tags: string[]
 }
-type TaskInput = z.infer<z.ZodObject<typeof TaskFields>>
 
-type Task = TaskInput & { id: string; code: string; version: number; createdAt: number }
+type Task = TaskInput & { id: string; boardId: string; code: string; createdAt: number }
 
 /** Where a participant's pointer is, and the task it drags. Each quarter of `x` is a column, in `STATUSES` order; the
  *  rest of `x`, and `y`, go from 0 to 1 across and down that column. */
-const Cursor = z
-  .object({
-    x: z.number().min(0).max(1),
-    y: z.number().min(0).max(1),
-    draggingId: z.string().regex(TASK_ID_PATTERN).nullable(),
-  })
-  .strict()
-type Cursor = z.infer<typeof Cursor>
+type Cursor = { x: number; y: number; draggingId: string | null }
 
 const WHITE = '#ffffff'
 const BLACK = '#09090b'

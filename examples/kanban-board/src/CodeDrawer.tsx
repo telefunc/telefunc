@@ -1,11 +1,11 @@
 export { CodeDrawer }
 
 import { useEffect, useRef, useState } from 'react'
-import serverCode from './telefunctions.ts?raw'
+import serverCode from './worker.ts?raw'
 import clientCode from './useBoard.ts?raw'
 
 const FILES = [
-  { name: 'src/telefunctions.ts', environment: 'Server', code: serverCode },
+  { name: 'src/worker.ts', environment: 'Server', code: serverCode },
   { name: 'src/useBoard.ts', environment: 'Browser', code: clientCode },
 ]
 

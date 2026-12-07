@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { close } from 'telefunc/client'
 import { RoomError } from '@telefunc/room/client'
 import { STATUSES, animalColors, type Cursor, type Status, type Task } from './board'
-import { api } from './api'
+import { api } from './useBoard'
 import { TaskCard } from './TaskCard'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
