@@ -435,8 +435,9 @@ describe('createClient()', () => {
     ])
   })
 
-  it('ends a direct iterator when its call is aborted, unread, before it is returned or during a read that never settles', async () => {
+  it('ends a direct iterator or stream when its call is aborted, unread, before it is returned or during a pending read', async () => {
     const bus = new EventEmitter()
+    const onBytes = () => {}
     const setup = Promise.withResolvers<void>()
     const failedSetup = Promise.withResolvers<void>()
     const telefunctions = {
@@ -444,6 +445,13 @@ describe('createClient()', () => {
       async lateUpdates() {
         await setup.promise
         return on(bus, 'update')
+      },
+      async lateStream() {
+        await setup.promise
+        return new ReadableStream({
+          start: () => void bus.on('bytes', onBytes),
+          cancel: () => void bus.off('bytes', onBytes),
+        })
       },
       async lateFailure() {
         await failedSetup.promise
@@ -468,12 +476,22 @@ describe('createClient()', () => {
     controller.abort()
     expect(bus.listenerCount('update')).toBe(0)
 
+    const reading = client.updates()
+    const pending = (await reading).next()
+    abort(reading)
+    await expect(pending).rejects.toMatchObject({ name: 'Abort' })
+    expect(bus.listenerCount('update')).toBe(0)
+
     const late = client.lateUpdates()
+    const lateStream = client.lateStream()
     abort(late)
+    abort(lateStream)
     await expect(late).rejects.toMatchObject({ name: 'Abort' })
+    await expect(lateStream).rejects.toMatchObject({ name: 'Abort' })
     setup.resolve()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(bus.listenerCount('update') + bus.listenerCount('error')).toBe(0)
+    expect(bus.listenerCount('bytes')).toBe(0)
 
     const unhandledRejection = vi.fn()
     process.on('unhandledRejection', unhandledRejection)

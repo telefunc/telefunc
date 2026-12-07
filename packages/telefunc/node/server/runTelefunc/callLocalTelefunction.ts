@@ -40,7 +40,10 @@ function callLocalTelefunction(
     assertTelefunctionResult(returned, id)
     const value: unknown = await returned
     assertNoServerChannel(value, id)
-    if (typeof ReadableStream === 'function' && value instanceof ReadableStream) return value
+    if (typeof ReadableStream === 'function' && value instanceof ReadableStream) {
+      if (signal.aborted && !value.locked) void value.cancel().catch(noop)
+      return value
+    }
     const iterable = value as AsyncIterable<unknown> | null | undefined
     if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
     return wrapAsyncIterable(iterable, signal, runInContext, id)
@@ -161,6 +164,7 @@ function wrapAsyncIterable(
           signal,
           id,
         )
+        if (signal.aborted) throw makeAbortError(undefined, id)
         if (next.done) {
           state.closed = true
           state.iterator = undefined
