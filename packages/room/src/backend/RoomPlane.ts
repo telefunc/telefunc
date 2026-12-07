@@ -8,7 +8,7 @@ import {
   type BackendSubscription,
   type SourceRules,
 } from 'telefunc/__internal'
-import type { EveryMemberLane, EveryTrackLane, LaneId, RoomDriver, RoomSubscriptionSource } from './contract.js'
+import type { RoomDriver, RoomSubscriptionSource } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { assert } from '../utils/assert.js'
 import { RoomStore, type RoomReads } from './RoomStore.js'
@@ -66,7 +66,7 @@ class RoomPlane {
   subscribeLane(
     roomId: string,
     inc: string,
-    lane: LaneId | EveryTrackLane | EveryMemberLane,
+    lane: RoomSubscriptionSource['lane'],
     listener: BackendListener<Uint8Array>,
     registeredBy?: RoomSubscriptionSource['registeredBy'],
   ): BackendSubscription {

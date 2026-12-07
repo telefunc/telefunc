@@ -26,6 +26,7 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
   OrderedStubs,
+  getOrCreate,
   grantHolder,
   leaseRegistered,
   liveLeases,
@@ -61,7 +62,8 @@ import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { ROOM_JOIN_DEADLINE_MS, openRegionDirectory, type RegionDirectoryStub } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { encodeRelays, laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
 import {
   advanceOrder,
   compareExchangeCells,
@@ -182,6 +184,7 @@ const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const CONTROL_LANE: LaneId = { kind: 'control' }
+const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 /** Room's part of a Durable Object that is a room's authority, fanning out through Broadcast's `regions`. Its tables are
  *  created on first use. */
@@ -202,6 +205,11 @@ class RoomAuthority {
   /** Whether this run handed on what an earlier one stored and didn't. */
   private resumed = false
   private schema = false
+  /** The presence each incarnation's sessions relayed since the last tick, which forwards it as one batch. */
+  private relays = new Map<string, Uint8Array[]>()
+  private readonly relayTick = new PresenceTick(() => this.forwardRelays())
+  /** The batches forwarded, which number them. */
+  private relayBatches = 0
 
   constructor(ctx: RoomAuthority['ctx'], { regions, getNamespace }: CloudflareExtensionKit) {
     this.ctx = ctx
@@ -268,6 +276,30 @@ class RoomAuthority {
     })
     if (outcome.kind !== 'accepted') return outcome
     return await this.deliver(roomId, inc, lane, payload, outcome)
+  }
+
+  /** Hands `payload` on to the sessions subscribed to the presence of `inc`, in the next tick's batch: it writes
+   *  nothing, so an eviction loses what waits. */
+  async relayPresence(inc: string, payload: Uint8Array): Promise<void> {
+    if (!isOpenIncarnation(readLiveHead(this.sql(), Date.now()), inc)) return
+    getOrCreate(this.relays, inc, () => []).push(payload)
+    this.relayTick.due()
+  }
+
+  /** One batch per incarnation still open, to the sessions subscribed to its presence now. */
+  private forwardRelays(): void {
+    const relays = this.relays
+    this.relays = new Map()
+    const sql = this.sql()
+    const now = Date.now()
+    const head = readLiveHead(sql, now)
+    for (const [inc, payloads] of relays) {
+      if (!isOpenIncarnation(head, inc)) continue
+      const routes = liveLeases(sql, [routeScope(inc, PRESENCE_LANE_KEY)], now, routeHolder)
+      const info = { seq: ++this.relayBatches, timestamp: now }
+      // Presence is at most once: a session that missed a relay shows the member's next one.
+      void this.forward(inc, [PRESENCE_LANE_KEY], routes, encodeRelays(payloads), info, false).catch(() => {})
+    }
   }
 
   /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit

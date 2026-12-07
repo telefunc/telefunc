@@ -38,6 +38,7 @@ export type {
   OperationOf,
   OperationResult,
   OperationTx,
+  PresenceLane,
   RoomDriver,
   RoomOperation,
   RoomHead,
@@ -65,7 +66,7 @@ type RoomPlaneKey = PlaneKey<'telefunc.room.plane', RoomPlaneKit, RoomDriver>
 /** Room's lane keys, page sizes, operation recorder and frame reader, which `backendPlane()` hands a backend's Room
  *  driver: a backend package imports Room for types only, as a Broadcast-only app doesn't install it. */
 type RoomPlaneKit = {
-  encodeLaneKey(lane: LaneId | EveryTrackLane | EveryMemberLane): string
+  encodeLaneKey(lane: RoomSubscriptionSource['lane']): string
   decodeLaneKey(key: string): LaneId
   everyMemberLaneKey(track: string): string
   everyTrackLaneKey(member: string): string
@@ -94,6 +95,9 @@ type EveryTrackLane = { kind: 'binary-all'; member: string }
 
 /** Subscribe-only: every binary commit on `track`, of any member, each with the seq of its own (member, track) lane. */
 type EveryMemberLane = { kind: 'binary-track'; track: string }
+
+/** Subscribe-only: the presence its incarnation's servers relay, which no commit carries and nothing stores. */
+type PresenceLane = { kind: 'presence' }
 
 type RoomHead = {
   /** The `rev` of the exchange that wrote this head, which the exchange's caller minted. Compared for equality only. */
@@ -292,7 +296,7 @@ type CommitTarget = { roomId: string; inc: string; lane: LaneId }
 type RoomSubscriptionSource = {
   roomId: string
   inc: string
-  lane: LaneId | EveryTrackLane | EveryMemberLane
+  lane: LaneId | EveryTrackLane | EveryMemberLane | PresenceLane
   /** Set where a member's admission opens its inbox: the caller promises to send the operation that carries the inbox
    *  (`JoinOperationOptions.inbox`) or to unsubscribe it, so a driver that registers the inbox in that operation sends no
    *  registration of its own. */
