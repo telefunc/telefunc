@@ -98,6 +98,7 @@ class Links {
       coalesce: (line) => this.coalesceSlots(line),
       drop: (line, key, entry) => this.drop(line, key, entry),
       shed: (line) => this.shed(line),
+      resume: (line) => this.pump(line),
       keepAlive,
     })
   }
@@ -105,7 +106,7 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
+    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; slot?: never },
   ): Promise<Answers[F['kind']]>
   /** A newer frame of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
@@ -378,6 +379,8 @@ class Links {
       else line.settledBytes -= entry.bytes
       if (line.inFlight === 0 && line.carrier.kind === 'draining') {
         line.carrier = { kind: 'closed' }
+        // The next carrier's round is its own.
+        line.pace = new LossyPace()
       }
       this.pump(line)
     }
@@ -415,8 +418,10 @@ class Links {
           const superseded = line.queue.get(prior)
           if (superseded !== undefined) {
             this.shift(line, prior, superseded)
-            superseded.replaced.push(superseded.answer, ...entry.replaced)
-            entry.replaced = superseded.replaced
+            this.pressure.recount(line, entry, () => {
+              superseded.replaced.push(superseded.answer, ...entry.replaced)
+              entry.replaced = superseded.replaced
+            })
           }
         }
         line.slots.set(slot, key)

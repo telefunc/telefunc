@@ -9,6 +9,8 @@ type PendingFrame = {
   payloadBytes: number
   settledCap?: number
   slot?: string
+  /** The calls of the frames this one replaced, which wait on its answer. */
+  replaced: readonly unknown[]
 }
 
 type PressureLine<Frame extends PendingFrame = PendingFrame> = {
@@ -25,6 +27,7 @@ type PressureActions<Frame, Line> = {
   coalesce(line: Line): void
   drop(line: Line, key: symbol, entry: Frame): void
   shed(line: Line): void
+  resume(line: Line): void
   keepAlive?: (task: Promise<void>) => void
 }
 
@@ -54,11 +57,13 @@ class QueueBudget {
 
   share(entry: PendingFrame): number {
     const { payload, payloadBytes } = entry
-    return ENTRY_BYTES + (payload === undefined ? payloadBytes : payloadBytes / (this.payloadRefs.get(payload) ?? 1))
+    return (
+      overhead(entry) + (payload === undefined ? payloadBytes : payloadBytes / (this.payloadRefs.get(payload) ?? 1))
+    )
   }
 
   count(entry: PendingFrame, delta: 1 | -1): void {
-    this.overheadBytes += delta * ENTRY_BYTES
+    this.overheadBytes += delta * overhead(entry)
     const { payload, payloadBytes } = entry
     if (payload === undefined) {
       this.payloadBytes += delta * payloadBytes
@@ -91,6 +96,8 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private readonly large = new QueueBudget()
   private readonly largeLines = new Set<Line>()
   private readonly settled = new Map<Line, { since: number; grace: number }>()
+  /** The lines a pressure pass dropped frames of, which it pumps once done. */
+  private readonly dropped = new Set<Line>()
   private pressureTimer?: { deadline: number; timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 
   constructor(
@@ -136,6 +143,14 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     }
     if (isLarge) this.largeLines.add(line)
     else this.largeLines.delete(line)
+  }
+
+  /** `change` hands `entry`, which stays queued, the calls of a frame it replaced. */
+  recount(line: Line, entry: Frame, change: () => void): void {
+    const budget = this.budget(this.largeLines.has(line))
+    budget.count(entry, -1)
+    change()
+    budget.count(entry, 1)
   }
 
   clear(line: Line, reject: (entry: Frame) => void): void {
@@ -235,6 +250,9 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       next = Math.min(next, Math.max(since, line.lastSentAt) + grace)
     }
     this.setPressureTimer(next)
+    const dropped = [...this.dropped]
+    this.dropped.clear()
+    for (const line of dropped) this.actions.resume(line)
   }
 
   private checkLargePressure(): void {
@@ -268,6 +286,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private drop({ line, key, entry }: Victim<Frame, Line>): void {
     this.actions.drop(line, key, entry)
     this.updateSettledPressure(line)
+    this.dropped.add(line)
   }
 
   private setPressureTimer(deadline: number): void {
@@ -296,6 +315,11 @@ function hasLargeFrame(line: PressureLine): boolean {
 
 function isLargeFrame(bytes: number, size: number): boolean {
   return bytes > QUEUE_BYTES && bytes <= MAX_FRAME_BYTES && size === 1
+}
+
+/** Each call waiting on a frame counts as one more entry. */
+function overhead(entry: PendingFrame): number {
+  return ENTRY_BYTES * (1 + entry.replaced.length)
 }
 
 function hopGrace(cap?: number): number {

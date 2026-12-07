@@ -200,6 +200,7 @@ describe("a Durable Object's call with a deadline, through Links", () => {
 })
 
 const MiB = 1024 * 1024
+const tiny = Uint8Array.of(1)
 /** How the stubs here answer a lossy frame that went, one a newer frame replaced, and one dropped. */
 const outcome = {
   sent: { kind: 'sent', answer: 0 },
@@ -397,6 +398,24 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     expect((await relay).filter(({ status }) => status === 'rejected')).toHaveLength(2)
   })
 
+  it('sends a settled publish once pressure drops the large lossy frame it waits behind', async () => {
+    const held = Promise.withResolvers<null>()
+    const take = vi.fn().mockResolvedValue(null).mockReturnValueOnce(held.promise)
+    const links = openLinks(take)
+    const target = { name: 'authority' }
+    const first = links.send(target, settledFrame('publish', new Uint8Array(MiB)))
+    const lossy = links.send(target, settledFrame('publish', new Uint8Array(16 * MiB)), { slot: 'video' })
+    const settled = links.send(target, settledFrame('publish', new Uint8Array(1024)), { settled: 'publish' })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(take).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await lossy).toEqual(outcome.dropped)
+    expect(take).toHaveBeenCalledTimes(2)
+    await expect(settled).resolves.toBe(null)
+    held.resolve(null)
+    await first
+  })
+
   it('clears every link timer when closed after a lossy intake receipt', async () => {
     const first = Promise.withResolvers<null>()
     const second = Promise.withResolvers<null>()
@@ -423,8 +442,6 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
 
 describe('the outgoing Cloudflare link queue', () => {
   beforeEach(useFakeTimers)
-
-  const tiny = Uint8Array.of(1)
 
   it.each(['binary', 'text'])('waits behind a small frame with a valid large %s frame', async (kind) => {
     const wire = deliveryLinks()
@@ -587,6 +604,20 @@ describe('the outgoing Cloudflare link queue', () => {
       ['viewer', 1],
       ['viewer', 16],
     ])
+  })
+
+  it('drops a stalled lossy frame once the calls it replaced fill the queue budget', async () => {
+    const wire = deliveryLinks()
+    const first = wire.send('peer', 1, new Uint8Array(MiB))
+    const payload = new Uint8Array(1024)
+    const waiting = Array.from({ length: 64 * 1024 }, (_, i) => wire.send('peer', i + 2, payload, 'cursor'))
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(await Promise.race([waiting[0], 'waiting'])).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await Promise.all(waiting)).toEqual(waiting.map(() => outcome.dropped))
+    expect(wire.disposed).toEqual([])
+    wire.release()
+    await first
   })
 
   const { sent, replaced } = outcome
@@ -1097,6 +1128,43 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   }
 }
 
+/** A peer whose `carrier`-th link answers a frame `answer(carrier)` ms after it went, or fails it where that is null. */
+function timedPeer(answer: (carrier: number) => number | null) {
+  let carriers = 0
+  const links = new Links(() => {
+    const carrier = ++carriers
+    return {
+      telefuncLink: () => ({
+        take: () => {
+          const ms = answer(carrier)
+          return new Promise((resolve, reject) => setTimeout(ms === null ? reject : resolve, ms ?? 300, 0))
+        },
+        [Symbol.dispose]() {},
+      }),
+      async telefuncDurableObjectCall() {},
+    }
+  })
+  onTestFinished(() => links.close())
+  let seq = 0
+  function publish(slot?: string) {
+    const frame = {
+      kind: 'deliver' as const,
+      delivery: { routes: [], payload: tiny, info: { seq: ++seq, timestamp: 0 } },
+    }
+    return slot === undefined ? links.send({ name: 'peer' }, frame) : links.send({ name: 'peer' }, frame, { slot })
+  }
+  /** Publishes cursor frames at 60 Hz for `ms`. */
+  async function stream(ms: number) {
+    const answers = []
+    for (let i = 0; i < (60 * ms) / 1000; i++) {
+      answers.push(publish('cursor'))
+      await vi.advanceTimersByTimeAsync(Math.round(((i + 1) * 1000) / 60) - Math.round((i * 1000) / 60))
+    }
+    return answers
+  }
+  return { publish, stream }
+}
+
 describe("the outgoing Cloudflare link's lossy frames, on a peer that serves them in its own time", () => {
   beforeEach(useFakeTimers)
 
@@ -1155,6 +1223,37 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     expect(peer.taken.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => peer.seq - 9 + i))
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await Promise.all(burst)).toEqual(burst.map(() => outcome.sent))
+  })
+
+  it('go freely on a carrier that replaced one whose frame failed late', async () => {
+    let failLate = false
+    // The first carrier answers in 10 ms, then fails a frame after 300 ms; the next answers in 100 ms.
+    const peer = timedPeer((carrier) => (carrier > 1 ? 100 : failLate ? null : 10))
+    void peer.publish('cursor')
+    await vi.advanceTimersByTimeAsync(20)
+    failLate = true
+    void peer.publish('cursor').catch(() => {})
+    await vi.advanceTimersByTimeAsync(200)
+    void peer.publish('cursor')
+    await vi.advanceTimersByTimeAsync(150)
+    const answers = await peer.stream(2_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
+  })
+
+  it('go freely on a slower path once the round they learned is older than its window', async () => {
+    let ms = 10
+    const peer = timedPeer(() => ms)
+    void peer.publish('cursor')
+    // Reliable frames keep the link open for 11 s.
+    for (let i = 0; i < 22; i++) {
+      void peer.publish()
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    ms = 500
+    const answers = await peer.stream(1_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
   })
 
   it('add no timer while they wait', async () => {

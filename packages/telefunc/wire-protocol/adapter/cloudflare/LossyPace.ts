@@ -23,9 +23,10 @@ class LossyPace {
   takes(now: number): boolean {
     const oldest = this.flight.values().next().value
     if (oldest === undefined) return true
-    const late = this.late()
-    if (now - oldest.at > late) this.behind = true
+    // A round older than its window marks no burst behind; a line already behind keeps the round it learned in time.
+    if (!this.behind) this.behind = now - oldest.at > this.late(this.round.leastAt(now))
     if (!this.behind) return true
+    const late = this.late(this.round.least)
     this.forgetAnswers(now, late)
     return this.flight.size < Math.max(1, (this.answers.length * this.round.least) / late)
   }
@@ -39,7 +40,7 @@ class LossyPace {
     const sent = this.remove(frame)
     if (!sent.behind) this.round.add(now - sent.at, now)
     this.answers.push(now)
-    this.forgetAnswers(now, this.late())
+    this.forgetAnswers(now, this.late(this.round.least))
     if (waiting === 0) this.behind = false
   }
 
@@ -55,8 +56,7 @@ class LossyPace {
   }
 
   /** In ms, how long a frame may go unanswered before the line counts as behind: unmeasured, never. */
-  private late(): number {
-    const round = this.round.least
+  private late(round: number): number {
     return round + Math.max(LATE_MS, round / 4)
   }
 
