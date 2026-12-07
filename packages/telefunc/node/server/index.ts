@@ -4,7 +4,7 @@ export { config }
 export { config as telefuncConfig }
 export { getContext, provideTelefuncContext } from './context/getContext.js'
 export { getRawContext } from './context/context.js'
-export { PROVIDED_CONTEXT } from './context/getContext.js'
+export { PROVIDED_CONTEXT } from './context/context.js'
 export { REQUEST_CONTEXT } from './context/requestContext.js'
 export type { Context } from './context/context.js'
 export { Abort } from './Abort.js'

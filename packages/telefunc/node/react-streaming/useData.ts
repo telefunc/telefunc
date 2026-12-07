@@ -1,8 +1,7 @@
 export { useData }
 
 import { useData as useData_ } from '../../shared/react-streaming/index.js'
-import { getRawContext, restoreContext, isAsyncMode } from '../server/context/context.js'
-import { composeContext } from '../server/context/getContext.js'
+import { composeContext, getRawContext, restoreContext, isAsyncMode } from '../server/context/context.js'
 
 import { useTelefuncContext } from './useTelefuncContext.js'
 
