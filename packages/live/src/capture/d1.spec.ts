@@ -1,7 +1,7 @@
 // D1 through a stand-in for its binding: what a write tells the live reads of its database, and of another one with
 // the same tables.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
@@ -11,8 +11,6 @@ import { describe, expect, it } from 'vitest'
 import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 
-const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -58,7 +56,7 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
 
 /** How many stale signals `read`, run in `.live()`, gets from now on. */
 async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
+  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()

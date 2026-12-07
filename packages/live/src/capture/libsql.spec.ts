@@ -1,7 +1,7 @@
 // libSQL on a local file: what a delete cascading through foreign keys tells the live reads, and writes at once through
 // one client.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,9 +47,8 @@ describe('a libSQL delete cascading two levels', () => {
       return tx
     }
     liveDatabaseOf(client, {})
-    const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
-    const read = async (text: string, id: number) => {
-      const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      const read = async (text: string, id: number) => {
+      const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(async () => (await client.execute({ sql: text, args: [id] })).rows, 'the spec'),
       )
       let stale = 0

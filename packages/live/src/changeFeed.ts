@@ -166,7 +166,7 @@ const INSTALLED_BROADCAST: Channel = {
 }
 
 /** An app's transport, as core's Broadcast takes it: a listener misses nothing from the moment `listen()` returns the
- *  function that stops it, or, where it returns `{ unsubscribe, ready }`, from the moment `ready` resolves. */
+ *  function that stops it, or, where it returns `{ unsubscribe, opened }`, from the moment `opened` resolves. */
 function channelOf(transport: BroadcastTransport): Channel {
   return {
     publish: (key, payload) => transport.send(key, payload),
@@ -187,7 +187,7 @@ function channelOf(transport: BroadcastTransport): Channel {
         for (const onState of listeners) onState(next)
       }
       const ready = markHandled(
-        listening.ready.then(
+        listening.opened.then(
           () => settle('ready'),
           async (error: unknown) => {
             // Released before the read hears of the refusal, so that its next attempt isn't refused for this one.

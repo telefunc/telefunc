@@ -98,7 +98,7 @@ describe('ChangeFeed', () => {
     const releaseErrors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const transport = {
       listen: (key: string) => {
-        if (held.has(key)) return { unsubscribe: () => {}, ready: Promise.reject(new Error(`${key} is held`)) }
+        if (held.has(key)) return { unsubscribe: () => {}, opened: Promise.reject(new Error(`${key} is held`)) }
         held.add(key)
         const { promise, resolve, reject } = Promise.withResolvers<void>()
         confirmations.push({ resolve, reject })
@@ -107,7 +107,7 @@ describe('ChangeFeed', () => {
           held.delete(key)
           throw new Error('connection lost while releasing')
         }
-        return { unsubscribe, ready: promise }
+        return { unsubscribe, opened: promise }
       },
     } as unknown as BroadcastTransport
     const feed = new ChangeFeed(transport, 'app', () => {})

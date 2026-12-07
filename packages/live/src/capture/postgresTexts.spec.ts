@@ -1,7 +1,7 @@
 // A text of several statements on each Postgres driver: Postgres runs it in one transaction, so it runs a statement at
 // a time in one, each captured as on its own, and gives the driver's own result.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import pg from 'pg'
@@ -63,11 +63,10 @@ function shapeOf(result: unknown): unknown {
   }
 }
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** How many stale signals a live read of `t`'s row `id` gets from now on. */
 async function signals(db: Driver, id: number): Promise<() => number> {
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => db.read(id), 'the spec'))
+  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => db.read(id), 'the spec'))
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()

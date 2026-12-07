@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { PGlite } from '@electric-sql/pglite'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
@@ -9,11 +9,10 @@ import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
 async function watched(pglite: PGlite, text: string) {
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pglite.query(text), 'the spec'),
   )
   let stale = 0
@@ -61,7 +60,7 @@ describe('PGlite capture', () => {
       'create table t (id int primary key, x int); insert into t select i, 0 from generate_series(1, 10002) i',
     )
     liveDatabaseOf(pglite, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select * from t where id = 1'), 'the spec'),
     )
     let stale = 0
@@ -83,7 +82,7 @@ describe('two in-memory PGlite databases', () => {
       await pglite.exec("create table t (id int primary key, x text); insert into t values (1, 'a')")
       liveDatabaseOf(pglite, {})
     }
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => one.query('select * from t where id = 1'), 'the spec'),
     )
     let stale = 0
@@ -124,7 +123,7 @@ describe('identical live reads on one PGlite', () => {
     liveDatabaseOf(pglite, {})
     // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
     const live = (text = READ) =>
-      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
+      runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
     return { pglite, live, reads: () => reads, hold: (until: Promise<void> | undefined) => (held = until) }
   }
 
@@ -178,7 +177,7 @@ describe('a delete cascading two levels on PGlite', () => {
     liveDatabaseOf(pglite, {})
     const counts = await Promise.all(
       reads.map(async (read) => {
-        const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+        const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
           readLive(() => pglite.query(read), 'the spec'),
         )
         let stale = 0
@@ -663,7 +662,7 @@ describe('a transaction writing through a rule, a default and a trigger of the a
       create trigger settles after insert on events for each row execute function settled_event();`)
     liveDatabaseOf(pglite, {})
     const live = async (text: string) => {
-      const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(() => pglite.query(text), 'the spec'),
       )
       let stale = 0

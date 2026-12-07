@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
@@ -24,8 +24,7 @@ async function staleAfterInsert(
   const db = liveDrizzle(drizzle(pglite))
   const read = () => db.select({ id: a.id }).from(a).innerJoin(b, sql`${a.v} = ${b.v}`).where(filter(b))
   // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-  const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
-  const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
+  const live = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
   expect(live.send()).toEqual([])
   let stale = false
   live.onStale(() => (stale = true))
@@ -105,8 +104,7 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   const pglite = await emptyPGlite()
   await pglite.exec(schema)
   const db = liveDb(pglite)
-  const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
-  const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
+  const live = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
   const [sent, before] = [live.send(), await read(db)]
   let stale = false
   live.onStale(() => (stale = true))

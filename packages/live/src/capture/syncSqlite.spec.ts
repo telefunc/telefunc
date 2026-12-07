@@ -1,7 +1,7 @@
 // node:sqlite through the capture every synchronous SQLite driver shares (better-sqlite3 and bun:sqlite too): a live
 // read goes stale when a committed write changes what it read, and only then.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,8 +26,6 @@ DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string, ...
 
 const folder = mkdtempSync(join(tmpdir(), 'live-sqlite-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
-const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
 
 let files = 0
 /** A connection on a new file, which `setup` creates; wrapped before it, unless `wrap` is `'later'`. */
@@ -41,7 +39,7 @@ function open(setup: string, wrap: 'now' | 'later' = 'now'): { db: DatabaseSync;
 
 /** Reads `text` live, as a telefunction does, and counts the stale signals its result gets. */
 async function watch(db: DatabaseSync, text: string): Promise<() => Promise<number>> {
-  const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
   )
   let stale = 0
@@ -235,7 +233,7 @@ describe('SQLite capture', () => {
   // The page's last row, a hidden column, tells that row 2 sorts after it.
   it('reads a live query through an iterator row by row, without its hidden columns', async () => {
     const { db } = open(TWO_ROWS)
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => [...db.prepare('select * from t order by id limit 1').iterate()], 'liveDatabaseOfFile()'),
     )
     let stale = 0

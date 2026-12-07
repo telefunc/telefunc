@@ -9,6 +9,7 @@ import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ServerChannel, hasServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { getRawContext, restoreContext } from '../context/context.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './valueCatalog.js'
@@ -47,9 +48,13 @@ function callLocalTelefunction(
   }
 }
 
+function isServerChannelOrBroadcast(value: unknown): boolean {
+  return ServerChannel.isServerChannel(value) || ServerBroadcast.isServerBroadcast(value)
+}
+
 function assertNoServerChannel(value: unknown, id: TelefuncId): void {
   const found =
-    ServerChannel.isServerChannel(value) || (hasServerChannel() && containsServerChannel(value, new WeakSet()))
+    isServerChannelOrBroadcast(value) || (hasServerChannel() && containsServerChannel(value, new WeakSet()))
   assertUsage(
     !found,
     `Telefunction ${formatTelefuncId(id)} returned a Channel from an in-process \`new Telefunc({ client })\` call. Call channels from the browser or through a full \`url\` or custom \`fetch\`.`,
@@ -58,7 +63,7 @@ function assertNoServerChannel(value: unknown, id: TelefuncId): void {
 
 function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
   if (typeof value !== 'object' || value === null) return false
-  if (ServerChannel.isServerChannel(value)) return true
+  if (isServerChannelOrBroadcast(value)) return true
   if (seen.has(value)) return false
   seen.add(value)
   if (value instanceof Map) {

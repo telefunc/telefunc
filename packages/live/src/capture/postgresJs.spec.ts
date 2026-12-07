@@ -1,7 +1,7 @@
 // Identical live reads of postgres.js clients share a result only when each caller gets the same rows from it as from its
 // own read.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runWithContext } from '../test/context.js'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import postgres from 'postgres'
 import { REQUEST_CONTEXT } from 'telefunc'
@@ -10,7 +10,6 @@ import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
 
 it('gives identical live reads of two postgres.js clients each its own rows, and shares those of one client', async () => {
   const pglite = await emptyPGlite()
@@ -33,7 +32,7 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   const [plain, camel] = clients()
   for (const sql of [plain, camel]) liveDatabaseOf(sql, {})
   const watched = (sql: postgres.Sql) =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => read(sql), 'the spec'))
+    runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => read(sql), 'the spec'))
   const rowsOf = async (sqls: postgres.Sql[]) => {
     sent.length = 0
     const cells = await Promise.all(sqls.map(watched))
@@ -64,7 +63,7 @@ it("gives identical live reads of one postgres.js client the values of its custo
   })
   liveDatabaseOf(sql, {})
   const watched = () =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select amount from t where id = ${1}`, 'the spec'),
     )
   const amounts = (await Promise.all([watched(), watched()])).map(
@@ -99,7 +98,7 @@ it('gives identical live reads of one postgres.js client the bytes of its custom
   })
   liveDatabaseOf(sql, {})
   const watched = () =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select body from t where id = ${1}`, 'the spec'),
     )
   const bodies = (await Promise.all([watched(), watched()])).map(
@@ -127,7 +126,7 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
   })
   liveDatabaseOf(sql, {})
   const watched = (id: Uint8Array) =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select bytes from t where id = ${id}`, 'the spec'),
     )
   const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).map(
