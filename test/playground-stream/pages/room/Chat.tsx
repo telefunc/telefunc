@@ -46,6 +46,8 @@ function Chat() {
 
 function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
   const { participants, count } = useSyncExternalStore(chat.onChange, chat.snapshot)
+  const typing = useSyncExternalStore(chat.onPresence, chat.presence)
+  const [draft, setDraft] = useState('')
   const [isConnected, setIsConnected] = useState(me.isConnected)
   const [activity, setActivity] = useState<string[]>([])
   const [online, setOnline] = useState<string[] | null>(null)
@@ -90,6 +92,28 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
           <li key={i}>{line}</li>
         ))}
       </ul>
+      <ul id="chat-typing">
+        {typing.map(({ participant, state }) =>
+          state.draft ? <li key={participant.id}>{`${participant.meta.name}: ${state.draft}`}</li> : null,
+        )}
+      </ul>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void me.publish(draft)
+          me.setPresence(null)
+          setDraft('')
+        }}
+      >
+        <input
+          id="chat-draft"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            me.updatePresence({ draft: event.target.value || undefined })
+          }}
+        />
+      </form>
     </div>
   )
 }

@@ -273,7 +273,9 @@ type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
   return anyoneCanJoin(
-    await Room.create<{ topic: string }, { name: string }, ChatMsg>(roomId, { meta: { topic: 'typed' } }),
+    await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+      meta: { topic: 'typed' },
+    }),
   )
 }
 

@@ -183,6 +183,8 @@ type ServerJoined = Awaited<ReturnType<typeof onJoinAsServerSelf>>
 let startAwayJoin: (() => void) | null = null
 /** The status the `join-only` card's member sets when its second button is clicked. */
 let goAway: (() => void) | null = null
+/** The listener the `presence-unused` card adds when its second button is clicked. */
+let listenToPresence: (() => void) | null = null
 /** The check the `member-keeps-room` card runs when its second button is clicked. */
 let checkKeptMember: (() => void) | null = null
 /** The removal the `removed-identity` card makes when its second button is clicked. */
@@ -675,8 +677,85 @@ function Room() {
             (err: Error) => err.name,
           )
 
-        await pollUntil(() => ({ result: { okAck, badError, trackBadError, received }, done: received.length >= 1 }))
+        // Presence too: the shield drops what a hostile page sends past the type, and a value over 4 KiB never leaves.
+        const watcher = await onGetRoom(roomId)
+        const presence: unknown[] = []
+        watcher.onPresence(() => presence.push(...watcher.presence().map(({ state }) => state)))
+        // @ts-expect-error The presence has no number `x`.
+        me.setPresence({ x: 'left' })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        let tooLarge: string | null = null
+        try {
+          // @ts-expect-error The presence has no `note`.
+          me.setPresence({ x: 1, note: 'x'.repeat(5000) })
+        } catch (err) {
+          tooLarge = messageOf(err)
+        }
+        me.setPresence({ x: 1 })
+
+        await pollUntil(() => ({
+          result: { okAck, badError, trackBadError, received, presence, tooLarge },
+          done: received.length >= 1 && presence.length >= 1,
+        }))
       })}
+
+      {scenario('presence-burst', 'Presence', 'A participant moves its cursor at 120 Hz', async () => {
+        const [roomId, room] = await createRoom('presence-burst')
+        const watcher = await onGetRoom(roomId)
+        const me = await room.join({ meta: { name: 'Mover' } })
+        await pollUntil(() => ({ done: watcher.count === 1 }))
+        let calls = 0
+        let changes = 0
+        watcher.onPresence(() => calls++)
+        watcher.onChange(() => changes++)
+        const start = performance.now()
+        for (let x = 1; x <= 120; x++) {
+          me.updatePresence({ x })
+          await new Promise((resolve) => setTimeout(resolve, 8))
+        }
+        const shown = () => watcher.presence().map(({ participant, state }) => [participant.meta.name, state])
+        await pollUntil(() => ({ done: watcher.presence()[0]?.state.x === 120 }))
+        const perSecond = Math.round(calls / ((performance.now() - start) / 1000))
+        setResult(JSON.stringify({ shown: shown(), perSecond, changes }))
+      })}
+
+      {scenario(
+        'presence-self',
+        null,
+        'Presence of selfDelivery: false, of a participant returned alone, and a leave',
+        async () => {
+          const [roomId, room] = await createRoom('presence-self')
+          const watcher = await onGetRoom(roomId)
+          const me = await room.join({ meta: { name: 'Quiet' }, selfDelivery: false })
+          const lone = await onJoinAsServer(roomId, 'Lone')
+          room.onPresence(() => {})
+          watcher.onPresence(() => {})
+          me.setPresence({ at: 1 })
+          lone.setPresence({ at: 2 })
+          const shown = (view: RoomView) =>
+            view.presence().map(({ participant, state }) => [participant.meta.name, state])
+          await pollUntil(() => ({ done: watcher.presence().length === 2 && room.presence().length === 1 }))
+          const before = { watcher: shown(watcher), own: shown(room), mine: me.presence }
+          await me.leave()
+          await pollUntil(() => ({ done: watcher.presence().length === 1 }))
+          setResult(JSON.stringify({ ...before, afterLeave: shown(watcher), mineAfterLeave: me.presence }))
+        },
+      )}
+
+      {scenario('presence-unused', null, 'A room nobody listens to presence in', async () => {
+        const [roomId, room] = await createRoom('presence-unused')
+        const me = await room.join({ meta: { name: 'Talker' } })
+        room.subscribe(() => {})
+        await me.publish('hi')
+        listenToPresence = () => {
+          room.onPresence(() => {})
+          setResult(JSON.stringify({ roomId, listening: true }))
+        }
+        setResult(JSON.stringify({ roomId, listening: false }))
+      })}
+      <button id="test-room-presence-unused-listen" onClick={() => listenToPresence?.()}>
+        Listen to presence
+      </button>
 
       {scenario('own-bytes', 'Bytes of its own', 'Listeners that write into or transfer their bytes', async () => {
         const roomId = await createRoomId('own-bytes')
