@@ -295,15 +295,8 @@ Publish frames as `Uint8Array` and subscribe to the tracks you show.
 // Video.js
 // Environment: client
 
-import { RoomError } from '@telefunc/room/client'
-
-encodeCamera(async (frame, isKeyframe) => {
-  try {
-    await me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
-  } catch (error) {
-    if (error instanceof RoomError && error.code === 'PUBLISH_DROPPED') return
-    console.error(error)
-  }
+encodeCamera((frame, isKeyframe) => {
+  me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
 })
 
 room.subscribeBinary((frame, { from, meta }) => {
