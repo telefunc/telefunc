@@ -59,7 +59,7 @@ async function executeTelefunction(runContext: {
   if (!telefunctionHasErrored && !telefunctionAborted) {
     // The telefunction that shield() returns is async, whatever its handler returns
     if (!wrapper) assertTelefunctionResult(resultSync, runContext)
-    if (isPromise(resultSync)) {
+    if (wrapper || isPromise(resultSync)) {
       try {
         telefunctionReturn = await resultSync
       } catch (err: unknown) {

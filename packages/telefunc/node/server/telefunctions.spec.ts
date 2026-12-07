@@ -150,6 +150,15 @@ describe('serve({ telefunctions })', () => {
     })
   })
 
+  it('answers the awaited value of a callable thenable that a sync shield() handler returns, as a direct call does', async () => {
+    const resolve = shield([shield.type.string], (text) =>
+      Object.assign(() => {}, { then: (onFulfilled: (value: string) => void) => onFulfilled(`resolved ${text}`) }),
+    )
+    expect(await resolve('hi')).toBe('resolved hi')
+    const res = await call({ file: '', name: 'resolve', args: ['hi'] }, { resolve })
+    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"resolved hi"}'])
+  })
+
   it('validates the arguments once, and calls the telefunction with what the schemas parsed', async () => {
     const validate = vi.fn(trimmed['~standard'].validate)
     const addTodo = shield({ title: schema<string>(validate), priority }, async (todo) => todo)
