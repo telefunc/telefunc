@@ -93,6 +93,9 @@ describe('serve({ telefunctions })', () => {
     expect(await (await b.serve({ request: request('http://localhost/api/admin') }))!.text()).toContain('"b"')
     const registered = request('http://localhost/api/public', '/hello.telefunc.ts')
     expect(await (await a.serve({ request: registered }))!.text()).toContain('"registered"')
+    expect(() => Object.assign(config, { telefuncUrl: '/api/_telefunc' })).toThrow(
+      'config.telefuncUrl is a client setting only',
+    )
   })
 
   it("leaves a request without Telefunc's header or URL parameter to the app, and refuses one with only the parameter", async () => {

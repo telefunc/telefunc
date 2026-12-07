@@ -215,7 +215,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     transports: ['sse', 'ws'],
     fetch: fetchImpl,
     connectionKey: crypto.randomUUID(),
-    session: new Session({ url: 'http://test.local/_telefunc', kind: 'page' }),
+    session: new Session({ url: 'http://test.local/_telefunc' }),
   })
 
   await settle()

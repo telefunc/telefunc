@@ -35,7 +35,7 @@ describe('SSE reconcile watchdog', () => {
       transports: [CHANNEL_TRANSPORT.SSE],
       fetch: fetchImpl,
       connectionKey: crypto.randomUUID(),
-      session: new Session({ url: 'http://test.local/_telefunc', kind: 'page' }),
+      session: new Session({ url: 'http://test.local/_telefunc' }),
     })
 
     // `start()` defers the first openStream by one reconcile window; let it connect.
@@ -111,7 +111,7 @@ function cappedTransport(
     onTransportHeadroom() {},
   }
   const transport = new SseTransport({
-    session: new Session({ url: 'http://test.local/_telefunc', kind: 'page' }),
+    session: new Session({ url: 'http://test.local/_telefunc' }),
     fetch: fetchImpl,
     headers: undefined,
     owner,

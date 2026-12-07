@@ -505,6 +505,11 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
   } else if (prop === 'extensions') {
     assertUsage(Array.isArray(val), 'config.extensions should be an array')
     configState.extensions = val as TelefuncServerExtension[]
+  } else if (prop === 'telefuncUrl') {
+    assertUsage(
+      false,
+      "config.telefuncUrl is a client setting only: remove it from your server code, as telefunc.serve() answers Telefunc's requests at any URL, see https://telefunc.com/telefuncUrl",
+    )
   } else {
     assertUsage(false, `Unknown config.${prop}`)
   }

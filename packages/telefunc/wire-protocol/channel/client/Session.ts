@@ -4,16 +4,13 @@ export type { ClientSessions }
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
-import { setUrlParams } from '../../../utils/setUrlParams.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { REQUEST_KIND, getMarkedRequestUrl, type RequestKind } from '../../wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_PARAM, type RequestKind } from '../../wire/requestKind.js'
 import { MacrotaskYield, macrotaskYield } from '../../flowControl/macrotaskYield.js'
 import type { CallWant } from '../../wire/payloads.js'
 import type { ClientConnection, MuxChannel } from './ClientConnection.js'
 
 type ClientSessions = WeakMap<typeof globalThis.fetch, Map<string, Session>>
-/** Whose session: the page's stubs', a `createClient()` client's on the page, or one off-page call's own. */
-type SessionKind = 'page' | 'client' | 'call'
 
 class Session {
   readonly token = typeof globalThis.crypto?.getRandomValues === 'function' ? randomUuid() : undefined
@@ -28,9 +25,9 @@ class Session {
   private scheduler?: MacrotaskYield
   private calls = 0
 
-  constructor({ url, kind, evict }: { url: string; kind: SessionKind; evict?: () => void }) {
+  constructor({ url, endsWhenIdle = false, evict }: { url: string; endsWhenIdle?: boolean; evict?: () => void }) {
     this.url = url
-    this.endsWhenIdle = kind === 'call'
+    this.endsWhenIdle = endsWhenIdle
     this.evict = evict
   }
 
@@ -45,12 +42,11 @@ class Session {
 
   /** The URL of a request of `kind` to this session's server. */
   requestUrl(kind: RequestKind): string {
-    const params: Record<string, string> = {}
-    if (this.token) params.session = this.token
-    if (this.home !== null) params.home = this.home
-    if (kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS) params.wire = String(WIRE_VERSION)
-    const url = setUrlParams(this.url, params)
-    return getMarkedRequestUrl(url, kind)
+    const params = [`${REQUEST_KIND_PARAM}=${kind}`]
+    if (this.token) params.push(`session=${this.token}`)
+    if (this.home !== null) params.push(`home=${encodeURIComponent(this.home)}`)
+    if (kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS) params.push(`wire=${WIRE_VERSION}`)
+    return withParams(this.url, params.join('&'))
   }
 
   /** The wants of this session's broadcasts that the server hasn't confirmed: a call carries them, so its server applies
@@ -94,14 +90,14 @@ function getCallSession(route: {
   onPage: boolean
 }): Session {
   const { url } = route
-  if (!route.onPage) return new Session({ url, kind: 'call' })
+  if (!route.onPage) return new Session({ url, endsWhenIdle: true })
   if (!route.sessions) return getPageSession(url)
   const key = JSON.stringify([url, route.connectionKey, canonicalHeaders(route.headers)])
   let sessions = route.sessions.get(route.fetch)
   if (!sessions) route.sessions.set(route.fetch, (sessions = new Map()))
   const existing = sessions.get(key)
   if (existing) return existing
-  const session = new Session({ url, kind: 'client', evict: () => sessions.delete(key) })
+  const session = new Session({ url, evict: () => sessions.delete(key) })
   sessions.set(key, session)
   return session
 }
@@ -110,10 +106,18 @@ function getPageSession(url: string): Session {
   const { sessions } = getGlobalObject('channel/client/Session.ts', () => ({ sessions: new Map<string, Session>() }))
   let session = sessions.get(url)
   if (!session) {
-    session = new Session({ url, kind: 'page' })
+    session = new Session({ url })
     sessions.set(url, session)
   }
   return session
+}
+
+/** `url` with `params` in its query, ahead of a fragment, which a request never sends. */
+function withParams(url: string, params: string): string {
+  const hashAt = url.indexOf('#')
+  const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt)
+  const hash = hashAt === -1 ? '' : url.slice(hashAt)
+  return `${beforeHash}${beforeHash.includes('?') ? '&' : '?'}${params}${hash}`
 }
 
 function canonicalHeaders(headers: Record<string, string> | undefined): string {

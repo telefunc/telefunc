@@ -60,7 +60,7 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
       fetch: globalThis.fetch.bind(globalThis),
       idleTimeout: 0,
       connectionKey: crypto.randomUUID(),
-      session: new Session({ url: `http://127.0.0.1:${address.port}/_telefunc`, kind: 'page' }),
+      session: new Session({ url: `http://127.0.0.1:${address.port}/_telefunc` }),
     },
   })
   expect(await client.send('page', { ack: true })).toBe('ack:page')

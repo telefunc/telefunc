@@ -2,9 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
-import { registerAsyncStorage } from '../node/server/context/context.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import {
   bindTelefunctions,
@@ -24,10 +22,6 @@ import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } 
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
-
-// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await` on Node.js 22.0 to 22.2, which lack
-// `process.getBuiltinModule()`.
-registerAsyncStorage(AsyncLocalStorage)
 
 declare module 'crossws' {
   interface PeerContext {

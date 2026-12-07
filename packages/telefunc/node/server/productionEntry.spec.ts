@@ -10,7 +10,7 @@ import { Telefunc } from '../../serve/node.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 
 // The build the server finds: none it may read (Deno without `--allow-read`), one of another Telefunc version, or one
-// of this version configured with `config.channel.transports = ['sse']`.
+// of this version configured with `config.channel.transports = ['sse']` and `config.stream.transport = 'sse-inline'`.
 type Build = 'unreadable' | 'stale' | 'sseOnly'
 const entry = vi.hoisted(() => ({ build: 'unreadable' as Build }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
@@ -19,7 +19,10 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
     const manifest =
       entry.build === 'stale'
         ? { version: '0.0.0', config: {} }
-        : { version: projectInfo.projectVersion, config: { channel: { transports: ['sse'] } } }
+        : {
+            version: projectInfo.projectVersion,
+            config: { channel: { transports: ['sse'] }, stream: { transport: 'sse-inline' } },
+          }
     setTelefuncLoaders({ loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }), loadManifest: () => manifest })
   },
 }))
@@ -46,8 +49,11 @@ it('fails every call of a `.telefunc.js` file and refuses a WebSocket upgrade wh
   expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
 })
 
-it("refuses a WebSocket upgrade when the build's transports exclude WebSocket", async () => {
+it("applies the build's settings to the first call, and refuses a WebSocket upgrade its transports exclude", async () => {
   useBuild('sseOnly')
+  const stream = await call(undefined, { hello: async () => new ReadableStream({ start: (c) => c.close() }) })
+  expect(new Headers(stream.headers).get('content-type')).toBe('text/event-stream')
+  await stream.getBody()
   expect(await upgradeStatus()).toBe(400)
   expect(await isBuildEntryReady()).toBe(true)
 })

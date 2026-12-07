@@ -1,9 +1,8 @@
-export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, namesWireVersion, getSessionToken }
+export { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM, getRequestKind, namesWireVersion, getSessionToken }
 export type { RequestKind }
 export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
 import { WIRE_VERSION } from '../constants.js'
-import { setUrlParams } from '../../utils/setUrlParams.js'
 import { readRequestUrl } from '../../utils/readRequestUrl.js'
 
 const REQUEST_KIND_PARAM = '_telefunc'
@@ -19,10 +18,6 @@ const REQUEST_KIND = {
 
 type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'invalid'>
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
-
-function getMarkedRequestUrl(telefuncUrl: string, requestKind: RequestKind): string {
-  return setUrlParams(telefuncUrl, { [REQUEST_KIND_PARAM]: requestKind })
-}
 
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
   return kind === REQUEST_KIND.TEXT || kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.BINARY

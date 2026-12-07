@@ -460,7 +460,7 @@ async function roundTrip(
       },
       {
         transports: ['sse'],
-        session: new Session({ url: 'http://localhost/_telefunc', kind: 'page' }),
+        session: new Session({ url: 'http://localhost/_telefunc' }),
         fetch: globalThis.fetch.bind(globalThis),
       },
     )) as { ret: unknown }
