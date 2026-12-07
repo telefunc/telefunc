@@ -302,6 +302,7 @@ function walkSites(
   out: { segments: string[]; name: string; expr: string }[],
   shieldsEscapedName: string,
   segments: string[] = [],
+  seen: Set<ts.Type> = new Set(),
 ): void {
   if (type.getCallSignatures().length > 0) {
     out.push({ segments, name: callableName, expr: callableExpr(typeRef) })
@@ -319,25 +320,46 @@ function walkSites(
     }
     return
   }
-  if (type.isTuple()) {
-    type.getTupleElements().forEach((el, i) => {
-      walkSites(el, `${typeRef}[${i}]`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
-        ...segments,
-        String(i),
-      ])
-    })
-    return
-  }
-  // A mapped type is what a `shield()` field map's argument type resolves to
-  if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
-    for (const prop of type.getProperties()) {
-      const name = prop.getName()
-      const propType = prop.getTypeAtLocation(locationNode)
-      walkSites(propType, `${typeRef}['${name}']`, locationNode, callableName, callableExpr, out, shieldsEscapedName, [
-        ...segments,
-        name,
-      ])
+  // Stops a self-referencing type on the current path; siblings sharing a type are still walked
+  if (seen.has(type.compilerType)) return
+  seen.add(type.compilerType)
+  try {
+    if (type.isTuple()) {
+      type.getTupleElements().forEach((el, i) => {
+        walkSites(
+          el,
+          `${typeRef}[${i}]`,
+          locationNode,
+          callableName,
+          callableExpr,
+          out,
+          shieldsEscapedName,
+          [...segments, String(i)],
+          seen,
+        )
+      })
+      return
     }
+    // A mapped type is what a `shield()` field map's argument type resolves to
+    if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
+      for (const prop of type.getProperties()) {
+        const name = prop.getName()
+        const propType = prop.getTypeAtLocation(locationNode)
+        walkSites(
+          propType,
+          `${typeRef}['${name}']`,
+          locationNode,
+          callableName,
+          callableExpr,
+          out,
+          shieldsEscapedName,
+          [...segments, name],
+          seen,
+        )
+      }
+    }
+  } finally {
+    seen.delete(type.compilerType)
   }
 }
 

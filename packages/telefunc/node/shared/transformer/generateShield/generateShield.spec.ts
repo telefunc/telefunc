@@ -426,6 +426,25 @@ describe('return sub-shields — values flowing out of a telefunction', () => {
       "
     `)
   })
+
+  it('self-referencing return type terminates; callables beside it and in siblings sharing a type are shielded', async () => {
+    const code = `type Link = { [K in 'next']: Link }
+export function onLink(): Link { throw new Error('unavailable') }
+type Node = { [K in 'next' | 'onEvent']: K extends 'next' ? Node : (x: string) => void }
+export function onNode(): Node { throw new Error('unavailable') }
+type Opts = { cb: () => Promise<number> }
+export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable') }`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onLink, []);
+      __applyShield(onNode, []);
+      __applyReturnShields(onNode, { "onEvent": { args: [__telefunc_t.string] } });
+      __applyShield(onShared, []);
+      __applyReturnShields(onShared, { "a.cb": { args: [] }, "b.cb": { args: [] } });
+      "
+    `)
+  })
 })
 
 describe('TELEFUNC_SHIELDS marker', () => {
