@@ -86,7 +86,8 @@ function restoreContext<T>(context: Context | null, fn: () => T): T {
 }
 
 /** `provideTelefuncContext(context, fn)`: the context then also reaches code that runs after an `await`, where the runtime has `AsyncLocalStorage`. */
-function runProvidedContext<T>(context: Context, fn: () => T): T {
+function runProvidedContext<T>(provided: object, fn: () => T): T {
+  const context = composeContext(getScopedContext(), provided)
   activateAsyncStorage()
   return restoreContext(context, fn)
 }
@@ -128,7 +129,7 @@ function restoreInStorage<T>(context: Context | null, fn: () => T): T {
 
 // ── AsyncLocalStorage ──────────────────────────────────────────────
 
-/** A server adapter hands over the runtime's `AsyncLocalStorage`; nothing uses it until `provideTelefuncContext(context, fn)` is first called. */
+/** Registers the runtime constructor without activating storage. */
 function registerAsyncStorage(ctor: StorageConstructor): void {
   globalObject.asyncStorageCtor ??= ctor
 }

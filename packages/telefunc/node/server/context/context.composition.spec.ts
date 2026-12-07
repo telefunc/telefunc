@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
 import { close } from '../../../client/close.js'
-import { getContext, provideTelefuncContext, PROVIDED_CONTEXT } from './getContext.js'
+import { getContext, provideTelefuncContext } from './getContext.js'
 import { getRawContext } from './context.js'
 
 // Its own file, so its own process: the app imports neither `telefunc/async_hooks` nor anything else that keeps context.
@@ -187,6 +187,9 @@ it('keeps concurrent requests apart', async () => {
   expect(results).toHaveLength(18)
 })
 
+// The key the published `telefunc@0.4.1` stores provided context under.
+const PUBLISHED_PROVIDED_CONTEXT = Symbol.for('telefunc.providedContext')
+
 // What a dependency's own copy of the published `telefunc@0.4.1` does with the objects all copies share.
 function loadPublishedCopy() {
   const shared = ((globalThis as { _telefunc?: Record<string, any> })._telefunc ??= {})
@@ -208,9 +211,9 @@ function loadPublishedCopy() {
     isAsyncMode: false,
   })
   return {
-    locale: () => globalObject.getContext()?.[PROVIDED_CONTEXT]?.locale,
+    locale: () => globalObject.getContext()?.[PUBLISHED_PROVIDED_CONTEXT]?.locale,
     provideTelefuncContext: (context: object, fn: () => unknown) =>
-      globalObject.restoreContext({ [PROVIDED_CONTEXT]: context }, fn),
+      globalObject.restoreContext({ [PUBLISHED_PROVIDED_CONTEXT]: context }, fn),
   }
 }
 
@@ -248,7 +251,8 @@ function enablePublishedAsyncHooks() {
   const store = () => (asyncState.asyncStore ??= new AsyncLocalStorage())
   const globalObject = shared['context.ts']
   globalObject.getContext = () => asyncState.asyncStore?.getStore() ?? null
-  globalObject.provideTelefuncContext = (context: object) => store().enterWith({ [PROVIDED_CONTEXT]: context })
+  globalObject.provideTelefuncContext = (context: object) =>
+    store().enterWith({ [PUBLISHED_PROVIDED_CONTEXT]: context })
   globalObject.restoreContext = (context: object | null, fn: () => unknown) => {
     if (context === null) throw new Error('[telefunc@0.4.1][Bug]')
     return store().run(context, fn)

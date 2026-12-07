@@ -8,12 +8,10 @@ import { isCallable } from '../../../utils/isCallable.js'
 import { isObject } from '../../../utils/isObject.js'
 import {
   getRawContext,
-  getScopedContext,
   restoreContext,
   runProvidedContext,
   provideContext,
   isAsyncMode,
-  composeContext,
   PROVIDED_CONTEXT,
 } from './context.js'
 import type { Context } from './context.js'
@@ -67,7 +65,7 @@ function provideTelefuncContext(context: object, fn?: () => unknown): unknown {
     arguments.length === 1 || isCallable(fn),
     '[provideTelefuncContext(context, fn)] Argument `fn` should be a function',
   )
-  if (fn) return runProvidedContext(composeContext(getScopedContext(), context), fn)
+  if (fn) return runProvidedContext(context, fn)
   assertUsage(
     isAsyncMode(),
     '[provideTelefuncContext(context, fn)] Argument `fn` missing, see https://telefunc.com/migration/provideTelefuncContext',
