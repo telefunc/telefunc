@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { EventEmitter, getEventListeners, on, once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { Readable } from 'node:stream'
+import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { config } from './serverConfig.js'
@@ -433,6 +434,29 @@ describe('createClient()', () => {
       { value: undefined, done: true },
       { value: undefined, done: true },
     ])
+  })
+
+  it('unsubscribes a direct iterator when a Node stream reading it is destroyed, unread or during a pending read', async () => {
+    const bus = new EventEmitter()
+    const telefunctions = { updates: async () => on(bus, 'update') }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const listeners = () => bus.listenerCount('update') + bus.listenerCount('error')
+
+    const unread = Readable.from(await client.updates())
+    expect(listeners()).toBe(2)
+    unread.destroy(new Error('downstream closed'))
+    await expect(finished(unread)).rejects.toThrow('downstream closed')
+    expect(listeners()).toBe(0)
+
+    const reading = Readable.from(await client.updates())
+    const first = once(reading, 'data')
+    bus.emit('update', 1)
+    expect(await first).toEqual([[1]])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    reading.destroy(new Error('downstream closed'))
+    await expect(finished(reading)).rejects.toThrow('downstream closed')
+    expect(listeners()).toBe(0)
   })
 
   it('ends a direct iterator or stream when its call is aborted, unread, before it is returned or during a pending read', async () => {

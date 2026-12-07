@@ -137,22 +137,26 @@ function wrapAsyncIterable(
     forgetGc: noop,
   }
   const generator = read()
-  // Like a wire generator's return(), this releases the source first, which also settles a pending read.
+  // Like a wire generator's return(), return() and throw() release the source first, which also settles a pending read.
   const origReturn = generator.return.bind(generator)
-  generator.return = async (...args: Parameters<typeof origReturn>) => {
-    const closedSource = closeDirectIterable(state, runInContext)
-    try {
-      return await origReturn(...args)
-    } finally {
-      await closedSource
-    }
-  }
+  const origThrow = generator.throw.bind(generator)
+  generator.return = (...args: Parameters<typeof origReturn>) => endAfterClosing(() => origReturn(...args))
+  generator.throw = (...args: Parameters<typeof origThrow>) => endAfterClosing(() => origThrow(...args))
   setCloseHandlers(
     generator,
     new WeakMap<object, CloseHandler>([[generator, () => closeDirectIterable(state, runInContext)]]),
   )
   if (unreadIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
   return generator
+
+  async function endAfterClosing<T>(end: () => Promise<T>): Promise<T> {
+    const closedSource = closeDirectIterable(state, runInContext)
+    try {
+      return await end()
+    } finally {
+      await closedSource
+    }
+  }
 
   async function* read() {
     try {
