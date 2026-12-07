@@ -5,8 +5,12 @@ import { createContext, useContext, createElement, type ReactNode } from 'react'
 import type { Telefunc } from '../../node/server/context/TelefuncNamespace.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
 
-const TelefuncReactContext = createContext<null | Telefunc.Context>(null)
+// Shared so a provider and a hook from two installed copies of telefunc meet.
+const { TelefuncReactContext } = getGlobalObject('node/react-streaming/useTelefuncContext.ts', () => ({
+  TelefuncReactContext: createContext<null | Telefunc.Context>(null),
+}))
 
 function TelefuncSSR({
   context,

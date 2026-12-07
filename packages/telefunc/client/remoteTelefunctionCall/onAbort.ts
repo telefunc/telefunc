@@ -4,6 +4,9 @@ export { onTelefunctionRemoteCallError }
 
 import type { AbortError } from '../../shared/Abort.js'
 import { assertWarning } from '../../utils/assert.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
+import { isBrowser } from '../../utils/isBrowser.js'
+import { isReactNative } from '../../utils/isReactNative.js'
 
 type Listener = (err: AbortError) => void
 
@@ -16,19 +19,12 @@ function onTelefunctionRemoteCallError(listener: (err: Error) => void) {
   onAbort(listener)
 }
 
+const { listeners } = getGlobalObject('client/onAbort.ts', () => ({ listeners: [] as Listener[] }))
+
 function onAbort(listener: Listener) {
-  window.__telefunc_errorListeners = window.__telefunc_errorListeners || []
-  window.__telefunc_errorListeners.push(listener)
+  if (isBrowser() || isReactNative()) listeners.push(listener)
 }
 
 function callOnAbortListeners(err: AbortError) {
-  ;(window.__telefunc_errorListeners || []).forEach((listener) => {
-    listener(err)
-  })
-}
-
-declare global {
-  interface Window {
-    __telefunc_errorListeners: Listener[]
-  }
+  for (const listener of listeners) listener(err)
 }

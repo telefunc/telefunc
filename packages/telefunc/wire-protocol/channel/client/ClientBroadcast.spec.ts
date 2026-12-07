@@ -5,6 +5,7 @@ import { TAG } from '../../wire/tags.js'
 import { END_CAUSE } from '../endCause.js'
 import { ClientBroadcast } from './ClientBroadcast.js'
 import { ClientConnection } from './ClientConnection.js'
+import { Session } from './Session.js'
 
 describe('a broadcast whose wire is stalled', () => {
   /** An SSE downstream that never sends a byte: the RECONCILED that would open sends never comes. */
@@ -87,7 +88,8 @@ describe('a broadcast whose wire is stalled', () => {
   // wants, each with every track subscribed so far.
   it('parts changed 4,096 times in one task are one want, read once, which a call made after them carries', () => {
     const telefuncUrl = `http://test.local/${crypto.randomUUID()}/_telefunc`
-    const page = new ClientBroadcast(channelOptions(telefuncUrl))
+    const options = channelOptions(telefuncUrl)
+    const page = new ClientBroadcast(options)
     const tracks: string[] = []
     let reads = 0
     for (let i = 0; i < 4_096; i++) {
@@ -97,7 +99,7 @@ describe('a broadcast whose wire is stalled', () => {
         return { tracks: [...tracks] }
       })
     }
-    expect(ClientConnection.unconfirmedWants(telefuncUrl)).toEqual([
+    expect(ClientConnection.unconfirmedWants(options.connection.session)).toEqual([
       { channel: page.id, version: 1, text: false, binary: false, parts: { tracks } },
     ])
     expect(reads).toBe(1)
@@ -121,6 +123,8 @@ describe('a broadcast whose wire is stalled', () => {
         transports: [CHANNEL_TRANSPORT.SSE],
         telefuncUrl,
         connectionKey: crypto.randomUUID(),
+        session: new Session(true),
+        fetchImpl: globalThis.fetch,
       },
     }
   }

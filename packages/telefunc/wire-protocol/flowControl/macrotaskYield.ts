@@ -1,10 +1,10 @@
-export { macrotaskYield, nextTurn }
+export { MacrotaskYield, macrotaskYield, nextTurn }
 
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { assertUsage } from '../../utils/assert.js'
 
 /**
- * Process-wide macrotask-boundary yield with sub-millisecond cost.
+ * Macrotask-boundary yield with sub-millisecond cost.
  *
  * `setTimeout(0)` would also yield to macrotasks but browsers clamp it to
  * ~4 ms after a few nested calls (HTML spec, "timer nesting level ≥ 5"),
@@ -39,17 +39,26 @@ class MacrotaskYield {
     })
   }
 
+  dispose(): void {
+    if (!this.channel) return
+    this.channel.port1.close()
+    this.channel.port2.close()
+    this.channel = null
+    this.resumeWaiters()
+  }
+
+  private resumeWaiters(): void {
+    this.posted = false
+    for (const resolve of this.waiters.splice(0)) resolve()
+  }
+
   /** Constructed on first yield, not at module load — some toolchains evaluate the
    *  module in a context without `MessageChannel` (Cloudflare Vite plugin
    *  pre-bundling). Workers / Node have it at runtime. */
   private ensureChannel(): MessageChannel {
     if (this.channel) return this.channel
     const channel = new MessageChannel()
-    channel.port1.onmessage = () => {
-      this.posted = false
-      const waiters = this.waiters.splice(0)
-      for (const w of waiters) w()
-    }
+    channel.port1.onmessage = () => this.resumeWaiters()
     // Node: don't keep the process alive just for this channel.
     const port = channel.port1 as { unref?: () => void }
     port.unref?.()

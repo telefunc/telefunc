@@ -1,130 +1,102 @@
 export { findTelefunction }
 
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assert, assertUsage, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
-import type { TelefuncFiles, Telefunction } from '../types.js'
+import { isCallable } from '../../../utils/isCallable.js'
+import type { Telefunction } from '../types.js'
+import type { Catalog } from './catalog.js'
+import type { Telefunctions } from './valueCatalog.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
 import { assertTelefunction } from './assertTelefunction.js'
-import { getServerConfig } from '../serverConfig.js'
 import pc from '@brillout/picocolors'
 
 async function findTelefunction(runContext: {
   telefuncFilePath: string
-  telefuncFilesLoaded: TelefuncFiles
-  telefuncFilesAll: string[]
   telefunctionName: string
+  catalog: Catalog | null
+  telefunctions: Telefunctions | undefined
   logMalformedRequests: boolean
   appRootDir: null | string
   serverConfig: {
     disableNamingConvention: boolean
+    telefuncFiles: string[] | null
   }
 }): Promise<null | Telefunction> {
-  assertUsage(
-    runContext.telefuncFilesAll.length > 0,
-    [
-      `Telefunction ${runContext.telefunctionName}() (${runContext.telefuncFilePath}) not found.`,
-      "Your app doesn't seem to have any `.telefunc.{js|ts|...}` file.",
-    ].join(' '),
-  )
-
-  const telefuncFile = findTelefuncFile(runContext)
-  const telefunction = await (async () => {
-    if (!telefuncFile) {
-      return null
-    }
-    if (!(runContext.telefunctionName in telefuncFile.fileExports)) {
-      return null
-    }
-    const telefunction = telefuncFile.fileExports[runContext.telefunctionName]
-    assertTelefunction(telefunction, runContext.telefunctionName, telefuncFile.filePath)
-    if (!runContext.serverConfig.disableNamingConvention) {
-      await assertNamingConvention(
-        telefunction,
-        runContext.telefunctionName,
-        telefuncFile.filePath,
-        runContext.appRootDir,
+  const { catalog, telefuncFilePath, telefunctionName } = runContext
+  const fileExports = catalog && (await catalog.load(telefuncFilePath))
+  const telefunction =
+    fileExports && Object.hasOwn(fileExports, telefunctionName) ? fileExports[telefunctionName] : null
+  if (!isCallable<Telefunction>(telefunction)) {
+    // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
+    if (catalog && !runContext.telefunctions) {
+      assertUsage(
+        catalog.keys().length > 0,
+        `No ${pc.code('.telefunc.{js|ts|...}')} file found. Did you create one? (Retrieval method: ${catalog.source}.)`,
       )
     }
-    return telefunction
-  })()
-
-  if (!telefunction) {
     if (runContext.logMalformedRequests) {
-      const errMsg = getNotFoundErrMsg()
-      console.error(`${projectErrorPrefix} ${errMsg}`)
+      console.error(`${projectErrorPrefix} ${getNotFoundErrMsg(runContext, fileExports)}`)
     }
+    if (telefunction !== null) assertTelefunction(telefunction, telefunctionName, telefuncFilePath)
     return null
   }
 
-  return telefunction
-
-  function getNotFoundErrMsg() {
-    let errMsg = `Telefunction ${runContext.telefunctionName}() (${runContext.telefuncFilePath}) not found: `
-    if (!telefuncFile) {
-      let extraMsg: string | null = null
-      const serverConfig = getServerConfig()
-      if (serverConfig.telefuncFiles) {
-        assert(serverConfig.telefuncFiles.length > 0)
-        assert(serverConfig.root)
-        extraMsg = `Did you set ${pc.cyan('config.root')} to the *client-side* root (see https://telefunc.com/root)?`
-      }
-      errMsg += [
-        `the file ${runContext.telefuncFilePath} doesn't exist.`,
-        // Hint about config.root
-        extraMsg,
-        'Found `.telefunc.js` files:',
-      ]
-        .filter(Boolean)
-        .join(' ')
-      assert(!runContext.telefuncFilesAll.includes(runContext.telefuncFilePath))
-      errMsg += [runContext.telefuncFilePath, ...runContext.telefuncFilesAll]
-        .sort()
-        .map(
-          (filePath) =>
-            `\n  ${filePath} ${runContext.telefuncFilesAll.includes(filePath) ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
-        )
-        .join('')
-    } else {
-      assert(!telefuncFile.fileExports[runContext.telefunctionName])
-      assert(telefuncFile.filePath === runContext.telefuncFilePath)
-      errMsg += `the file ${telefuncFile.filePath} doesn't export a telefunction named "${runContext.telefunctionName}". `
-      const telefuncFileExportNames = Object.keys(telefuncFile.fileExports)
-      if (telefuncFileExportNames.length === 0) {
-        errMsg += `(The file ${telefuncFile.filePath} doesn't export any telefunction.)`
-      } else {
-        errMsg += 'Found telefunctions:'
-        assert(!telefuncFileExportNames.includes(runContext.telefunctionName))
-        errMsg += [runContext.telefunctionName, ...telefuncFileExportNames]
-          .sort()
-          .map(
-            (exportName) =>
-              `\n  ${telefuncFile.filePath} ${
-                telefuncFileExportNames.includes(exportName)
-                  ? `exports telefunction ${exportName}() ✅`
-                  : `doesn't have an export "${exportName}" ❌`
-              }`,
-          )
-          .join('')
-      }
-    }
-    return errMsg
+  if (!runContext.serverConfig.disableNamingConvention && telefuncFilePath !== '') {
+    await assertNamingConvention(telefunction, telefunctionName, telefuncFilePath, runContext.appRootDir)
   }
+  return telefunction
 }
 
-function findTelefuncFile(runContext: {
-  telefuncFilesLoaded: TelefuncFiles
-  telefuncFilePath: string
-  telefuncFilesAll: string[]
-}) {
-  const found = Object.entries(runContext.telefuncFilesLoaded).filter(([telefuncFilePath]) => {
-    assert(runContext.telefuncFilesAll.includes(telefuncFilePath))
-    return telefuncFilePath === runContext.telefuncFilePath
-  })
-  if (found.length === 0) {
-    assert(!runContext.telefuncFilesAll.includes(runContext.telefuncFilePath))
-    return null
+function getNotFoundErrMsg(
+  runContext: Parameters<typeof findTelefunction>[0],
+  fileExports: Record<string, unknown> | null,
+): string {
+  const { catalog, telefuncFilePath, telefunctionName } = runContext
+  let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
+  if (!catalog) {
+    errMsg +=
+      telefuncFilePath === ''
+        ? 'no `telefunctions` were passed to serve().'
+        : `your app doesn't have any ${pc.code('.telefunc.{js|ts|...}')} file.`
+  } else if (!fileExports) {
+    const telefuncFilesAll = catalog.keys()
+    errMsg += [
+      `the file ${telefuncFilePath} doesn't exist.`,
+      // Hint about config.root
+      runContext.serverConfig.telefuncFiles &&
+        `Did you set ${pc.cyan('config.root')} to the *client-side* root (see https://telefunc.com/root)?`,
+      'Found `.telefunc.js` files:',
+    ]
+      .filter(Boolean)
+      .join(' ')
+    assert(!telefuncFilesAll.includes(telefuncFilePath))
+    errMsg += [telefuncFilePath, ...telefuncFilesAll]
+      .sort()
+      .map(
+        (filePath) => `\n  ${filePath} ${telefuncFilesAll.includes(filePath) ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
+      )
+      .join('')
+  } else {
+    const where = telefuncFilePath === '' ? '`telefunctions`' : `the file ${telefuncFilePath}`
+    errMsg += `${where} doesn't export a telefunction named "${telefunctionName}". `
+    const exportNames = Object.keys(fileExports).filter((exportName) => isCallable(fileExports[exportName]))
+    if (exportNames.length === 0) {
+      errMsg += `(${where} doesn't export any telefunction.)`
+    } else {
+      errMsg += 'Found telefunctions:'
+      assert(!exportNames.includes(telefunctionName))
+      errMsg += [telefunctionName, ...exportNames]
+        .sort()
+        .map(
+          (exportName) =>
+            `\n  ${where} ${
+              exportNames.includes(exportName)
+                ? `exports telefunction ${exportName}() ✅`
+                : `doesn't have an export "${exportName}" ❌`
+            }`,
+        )
+        .join('')
+    }
   }
-  assert(found.length === 1)
-  const [filePath, fileExports] = found[0]!
-  const telefuncFileFound = { filePath, fileExports }
-  return telefuncFileFound
+  return errMsg
 }

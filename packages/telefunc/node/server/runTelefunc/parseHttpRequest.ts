@@ -2,9 +2,8 @@ export { parseHttpRequest }
 
 import type { Readable } from 'node:stream'
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
-import { assertUsage, getProjectError, assert } from '../../../utils/assert.js'
+import { getProjectError, assert } from '../../../utils/assert.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
-import { getRequestPathname } from '../../../utils/getUrlPathname.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
@@ -33,6 +32,7 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
+import { isFileKey } from '../../../utils/toFileKey.js'
 
 /** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
  *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
@@ -51,7 +51,6 @@ type RunContext = {
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
-    telefuncUrl: string
     stream: { transport: StreamTransport }
     log: { shieldErrors: ShieldLogConfig }
   }
@@ -82,11 +81,10 @@ type ParseResult =
   | { isMalformedRequest: true; refusal?: Refusal }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
-  assertUrl(runContext)
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
 
-  const { request, readable, requestContext, serverConfig } = runContext
-  const requestKind = getRequestKind(request, serverConfig.telefuncUrl)
+  const { request, readable, requestContext } = runContext
+  const requestKind = getRequestKind(request)
 
   if (requestKind === REQUEST_KIND.INVALID) {
     logParseError(
@@ -298,7 +296,13 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 }
 
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
-  if (!hasProp(parsed, 'file', 'string') || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
+  if (
+    !hasProp(parsed, 'file', 'string') ||
+    !hasProp(parsed, 'name', 'string') ||
+    !hasProp(parsed, 'args', 'array') ||
+    (parsed.file !== '' && !isFileKey(parsed.file)) ||
+    parsed.name.includes(':')
+  ) {
     logParseError('Telefunc request body has unexpected content', runContext)
     return { isMalformedRequest: true }
   }
@@ -353,14 +357,6 @@ function isWrongMethod(runContext: { request: Request; logMalformedRequests: boo
   assert(typeof method === 'string')
   logParseError(`The HTTP request method should be \`POST\` (or \`post\`) but \`method === '${method}'\`.`, runContext)
   return true
-}
-
-function assertUrl(runContext: { request: Request; serverConfig: { telefuncUrl: string } }) {
-  const urlPathname = getRequestPathname(runContext.request.url)
-  assertUsage(
-    urlPathname === runContext.serverConfig.telefuncUrl,
-    `serve({ url }): The pathname of \`url\` is \`${urlPathname}\` but it's expected to be \`${runContext.serverConfig.telefuncUrl}\`. Either make sure that \`url\` is the HTTP request URL, or set \`config.telefuncUrl\` to \`${urlPathname}\`.`,
-  )
 }
 
 function logParseError(errMsg: string, runContext: { logMalformedRequests: boolean }) {

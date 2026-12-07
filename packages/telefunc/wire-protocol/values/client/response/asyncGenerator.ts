@@ -8,40 +8,47 @@ import { SERIALIZER_PREFIX_GENERATOR } from '../../../constants.js'
 const asyncGeneratorReviver: ReviverType<AsyncGeneratorContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_GENERATOR,
   revive: (metadata, context) => {
-    const { readNextChunk, cancel, abort } = context.receiveStream(metadata)
-    let onEnd: (() => void) | null = () => {}
-    // An explicit `return()` ends it, then its `finally` would again.
+    const source = context.receiveStream(metadata)
+    let ended = false
+    let onEnd: (() => void) | undefined
     const end = () => {
-      const ended = onEnd
-      if (ended === null) return
-      onEnd = null
-      cancel()
-      ended()
+      if (ended) return
+      ended = true
+      onEnd?.()
+      onEnd = undefined
     }
+    source.onEnd?.(end)
     const gen = (async function* () {
       try {
         while (true) {
-          const chunk = await readNextChunk()
+          const chunk = await source.readNextChunk()
           if (chunk === null) return
           yield parse(textDecoder.decode(chunk))
         }
       } finally {
+        await source.cancel()
         end()
       }
     })()
     const origReturn = gen.return.bind(gen)
-    gen.return = (...args: Parameters<(typeof gen)['return']>) => {
-      end()
-      return origReturn(...args)
+    gen.return = async (...args: Parameters<typeof origReturn>) => {
+      const cancelled = source.cancel()
+      try {
+        return await origReturn(...args)
+      } finally {
+        await cancelled
+        end()
+      }
     }
     return {
       value: gen,
       async close() {
         await gen.return()
       },
-      abort,
+      abort: source.abort,
       onEnd(callback) {
-        if (onEnd !== null) onEnd = callback
+        if (ended) callback()
+        else onEnd = callback
       },
     }
   },

@@ -2,17 +2,22 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
+import { registerAsyncStorage } from '../node/server/context/context.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
+import { getServerConfig } from '../node/server/serverConfig.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import {
-  isServerProductionEntryPending,
-  preloadServerProductionEntry,
-} from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+  configureTelefunctions,
+  type Telefunctions,
+  type TelefunctionsOption,
+} from '../node/server/runTelefunc/valueCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
+import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -22,6 +27,9 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
+
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+registerAsyncStorage(AsyncLocalStorage)
 
 declare module 'crossws' {
   interface PeerContext {
@@ -59,33 +67,43 @@ const globalObject = getGlobalObject('serve/node.ts', {
   ws: undefined as ReturnType<typeof crossws> | undefined,
 })
 
-interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
-  extends TelefuncServe<Req, Res> {}
-class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor() {
-    return telefunc<Req, Res>()
+interface Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> extends TelefuncServe<Req, Res> {}
+class Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> {
+  constructor(options?: TelefunctionsOption<T>) {
+    return telefunc<Req, Res, T>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>(): TelefuncServe<
-  Req,
-  Res
-> {
+function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions<T>>(
+  options: TelefunctionsOption<T> = {},
+): TelefuncServe<Req, Res> {
+  configureTelefunctions(options)
+  const { telefunctions } = options
+
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
-    await preloadServerProductionEntry()
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
-      const httpResponse = await serveTelefunc(context ? { request, context } : { request })
+      const httpResponse = await serveTelefunc(
+        context ? { request, context, telefunctions } : { request, telefunctions },
+      )
       return toResponse(httpResponse)
     }
 
     const { req, res, context } = input
     const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
     if (server) installWebSocket(server)
-    return serveNode(req, res, context)
+    return serveNode(req, res, { context, telefunctions })
   }
 
   return { installWebSocket, serve }
@@ -105,12 +123,12 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     }),
   ))
   const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    await preloadServerProductionEntry()
     const url = readRequestUrl(req.url ?? '')
-    if (url?.pathname !== getTelefuncUrl()) {
+    if (!url || !isTelefuncWebSocketUrl(url.href)) {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
+    await configReady()
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
       socket.once('finish', socket.destroy)
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -122,18 +140,11 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     normalizeCrosswsUpgradeUrl(req, url)
     void ws.handleUpgrade(req, socket, head, request)
   }
-  void preloadServerProductionEntry()
-  httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => {
-    const url = readRequestUrl(req.url ?? '')
-    if (url?.pathname === getTelefuncUrl()) return true
-    return (
-      isServerProductionEntryPending() &&
-      req.headers.upgrade?.toLowerCase() === 'websocket' &&
-      url?.searchParams.has('session') === true &&
-      /^\d+$/.test(url.searchParams.get('wire') ?? '')
-    )
-  })
+  // First: Node removes an app's `once('upgrade')` listener before calling it, so later it wouldn't be counted.
+  // vike-node's dev server is a stub with `on()` alone.
+  if (typeof httpServer.prependListener === 'function') httpServer.prependListener('upgrade', onUpgrade)
+  else httpServer.on('upgrade', onUpgrade)
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
   globalObject.registeredServers.add(httpServer)
 }
 

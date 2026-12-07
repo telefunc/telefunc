@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
+import { Session } from './Session.js'
 import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
@@ -214,6 +215,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     transports: ['sse', 'ws'],
     fetchImpl,
     connectionKey: crypto.randomUUID(),
+    session: new Session(false),
   })
 
   await settle()

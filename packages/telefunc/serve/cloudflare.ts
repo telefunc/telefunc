@@ -4,14 +4,16 @@ export { Telefunc }
 export type { CloudflareOptions }
 
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
-import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
+import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
+import { installAsyncMode } from '../node/server/context/context.js'
+import { configureTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { preloadServerProductionEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import type { Client } from '../client/createClient.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
 import {
@@ -43,7 +45,7 @@ import {
   type CloudflareSession,
 } from '../wire-protocol/adapter/cloudflare/session.js'
 import type { TelefuncDurableObjectNamespace } from '../wire-protocol/adapter/cloudflare/namespace.js'
-import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { readRequestUrl } from '../utils/getUrlPathname.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
@@ -57,11 +59,11 @@ const asyncHooksModule = 'node:async_hooks'
 const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
   () => null,
 )
-if (asyncHooks) installAsyncContext(asyncHooks.AsyncLocalStorage)
+if (asyncHooks?.AsyncLocalStorage) installAsyncMode(asyncHooks.AsyncLocalStorage)
 
 // At Worker start, so that the server entry (the build's config, the extensions' server entries) runs before the first
 // request and before a Durable Object's first call, which may be an alarm()
-await preloadServerProductionEntry()
+await configReady()
 
 /** The extension a Durable Object belongs to, kept in its storage so that its alarm() finds the extension after an
  *  eviction. */
@@ -73,13 +75,17 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions = {
+type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   bindingName?: string
   instanceName?: string
   context?: (request: Request, env: Cloudflare.Env) => TelefuncNamespace.Context | Promise<TelefuncNamespace.Context>
   scale?: CloudflareScale
   locationFallback?: LocationBucket
   jurisdiction?: DurableObjectJurisdiction
+  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
+  telefunctions?: T
+  /** A client that can call these telefunctions directly on the server. */
+  client?: Client<NoInfer<T>>
 }
 
 type ServeInput = {
@@ -92,14 +98,14 @@ interface TelefuncServe {
   TelefuncDurableObject: new (ctx: DurableObjectState, env: Cloudflare.Env) => DurableObject
 }
 
-interface Telefunc extends TelefuncServe {}
-class Telefunc {
-  constructor(options?: CloudflareOptions) {
+interface Telefunc<T extends Telefunctions<T> = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions<T> = Telefunctions> {
+  constructor(options?: CloudflareOptions<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc(options?: CloudflareOptions): TelefuncServe {
+function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}): TelefuncServe {
   setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const baseInstanceName = options?.instanceName ?? 'telefunc'
@@ -107,6 +113,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   const locationFallback = options?.locationFallback ?? 'weur'
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
+  configureTelefunctions(options)
+  const { telefunctions } = options
 
   const crosswsAdapter = crossws({
     bindingName,
@@ -187,12 +195,15 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const target = readForwardedTarget(request)
         if (target) session.broadcast.locate(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
+          // This object may run in another isolate than the Worker that forwarded the request.
+          await configReady()
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const response = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
+        const httpRequest = context ? { request, context, telefunctions } : { request, telefunctions }
+        const response = await serveDurableObject(httpRequest, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(response, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
@@ -280,9 +291,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
 
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
-      // A Fetch `Request` has an absolute URL without credentials.
+      if (!isTelefuncRequest(request)) return undefined
+      await configReady()
       const url = new URL(request.url)
-      if (url.pathname !== getTelefuncUrl()) return undefined
       const config = getServerConfig()
 
       const binding = telefuncNamespace(env)
@@ -292,7 +303,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         return new Response(null, { status: 400 })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
-      const requestKind = isWebSocketRequest ? null : getRequestKind(request, config.telefuncUrl)
+      const requestKind = isWebSocketRequest ? null : getRequestKind(request)
       if (requestKind === REQUEST_KIND.INVALID) {
         return new Response(REQUEST_KIND_REFUSAL.reason, {
           status: STATUS_CODE_MALFORMED_REQUEST,

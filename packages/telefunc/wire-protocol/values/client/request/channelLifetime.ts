@@ -10,6 +10,9 @@ function channelLifetime<ClientToServer, ServerToClient>(channel: ClientChannel<
     async close() {
       await channel.close()
     },
+    onEnd(callback: () => void) {
+      channel.onClose(callback)
+    },
     abort() {
       channel.abort()
     },

@@ -1,13 +1,12 @@
 export { pumpClientProducerToChannel }
 
-import { textEncoder } from '../../../wire/envelope.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import type { StreamingProducer } from '../../types.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 import { pumpToChannel } from '../../sendChunks.js'
 import { channelLifetime } from './channelLifetime.js'
 
-const NO_DETAIL = textEncoder.encode('{}')
+const NO_DETAIL = new Uint8Array([0x7b, 0x7d])
 
 /** Opens a ClientChannel for a producer, pumps its chunks to the server, and returns its metadata and lifetime handles. */
 function pumpClientProducerToChannel(createProducer: () => StreamingProducer, connection: ConnectionOptions) {

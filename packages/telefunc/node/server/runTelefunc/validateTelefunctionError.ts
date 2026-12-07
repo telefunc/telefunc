@@ -2,7 +2,7 @@ export { validateTelefunctionError }
 export { handleTelefunctionBug, handleCallbackBug }
 export { streamErrorFrame }
 
-import type { TelefuncId } from '../../../shared/TelefuncId.js'
+import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isObject } from '../../../utils/isObject.js'
@@ -15,12 +15,15 @@ import type { ResponseAbortSource } from '../context/requestContext.js'
 function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
   assertUsage(
     err !== Abort,
-    `Missing parentheses \`()\` in \`throw Abort\` (it should be \`throw Abort()\`) at telefunction ${telefuncId.telefunctionName}() (${telefuncId.telefuncFilePath}).`,
+    `Missing parentheses \`()\` in \`throw Abort\` (it should be \`throw Abort()\`) at telefunction ${formatTelefuncId(telefuncId)}.`,
   )
-  assertUsage(
-    isObject(err),
-    `The telefunction ${telefuncId.telefunctionName}() (${telefuncId.telefuncFilePath}) threw a non-object error: \`${err}\`. Make sure the telefunction does \`throw new Error(${err})\` instead.`,
-  )
+  if (!isObject(err)) {
+    const value = String(err)
+    assertUsage(
+      false,
+      `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${value}\`. Make sure the telefunction does \`throw new Error(${JSON.stringify(value)})\` instead.`,
+    )
+  }
 }
 
 function handleTelefunctionBug(err: unknown): void {

@@ -4,6 +4,8 @@ export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwne
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
+import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
@@ -124,7 +126,7 @@ type Recovery = { tries: number; deadline: number; lost: Error | null; timer: Re
 
 /** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its PING asked the
  *  server for what the closed channels sent (`disposeOnceDrained`). */
-type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
+type IdleTimer = { timer: ReturnType<typeof setTimeout> | undefined; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
 type Attempt = {
@@ -186,6 +188,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  fallback after it make new transports, behind the same proxy. */
   private postLimit = Infinity
   private idle: IdleTimer | null = null
+  private readonly disposal = createDeferred<void>()
+  private closePost?: AbortController
   get closed(): boolean {
     return this.state.tag === 'closed'
   }
@@ -222,7 +226,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.connectionOptions = options
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
-    this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
+    this.idleTimeoutMs = options.session.isolated ? 0 : (options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS)
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](telefuncUrl, options, this)
   }
 
@@ -774,7 +778,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
-    const to = new WsTransport({ telefuncUrl: this.telefuncUrl, owner: this })
+    const to = new WsTransport({ telefuncUrl: this.telefuncUrl, session: this.connectionOptions.session, owner: this })
     let end: AttemptEnd
     try {
       end = await this.upgrade.run(
@@ -1012,11 +1016,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
-    const idle: IdleTimer = {
-      timer: setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs),
-      confirming: false,
-    }
+    const idle: IdleTimer = { timer: undefined, confirming: false }
     this.idle = idle
+    if (this.connectionOptions.session.isolated) {
+      void this.disposeOnceDrained(idle)
+    } else {
+      idle.timer = setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs)
+    }
   }
 
   /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a PING. */
@@ -1034,7 +1040,28 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  private dispose(): void {
+  disposeIfIsolatedAndIdle(): void {
+    if (this.connectionOptions.session.isolated && this.channels.idle) this.dispose()
+  }
+
+  async waitForDisposal(deadline: number): Promise<void> {
+    if (!this.channels.idle) return
+    const remaining = deadline - Date.now()
+    const timeout = new AbortController()
+    const timer = remaining > 0 ? setTimeout(() => timeout.abort(), remaining) : undefined
+    if (timer === undefined) timeout.abort()
+    try {
+      await settledOrAborted(this.disposal.promise, timeout.signal)
+      if (timeout.signal.aborted && this.channels.idle) {
+        this.dispose(false)
+        this.closePost?.abort()
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private dispose(closeWire = true): void {
     if (this.closed) return
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
@@ -1045,7 +1072,12 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose()
+    if (this.connectionOptions.session.isolated) {
+      this.closePost = new AbortController()
+      if (!closeWire) this.closePost.abort()
+    }
+    const closed = this.transport.dispose(this.closePost?.signal)
+    this.disposal.resolve(closed)
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()
@@ -1061,7 +1093,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.reconnectTimeoutMs = ctrl.reconnectTimeout
     this.maxFrameBytes = ctrl.maxFrameBytes
     // A per-call `idleTimeout` (withContext) is kept over the server's.
-    if (this.connectionOptions.idleTimeout === undefined) this.idleTimeoutMs = ctrl.idleTimeout
+    if (!this.connectionOptions.session.isolated && this.connectionOptions.idleTimeout === undefined) {
+      this.idleTimeoutMs = ctrl.idleTimeout
+    }
     if (this.creditWindow === ctrl.creditWindow) return
     this.creditWindow = ctrl.creditWindow
     for (const { channel } of this.channels.values()) channel._attach.capWindows(ctrl.creditWindow)
@@ -1123,9 +1157,16 @@ const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
   (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
-  [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
+  [CHANNEL_TRANSPORT.WS]: (telefuncUrl, options, owner) =>
+    new WsTransport({ telefuncUrl, session: options.session, owner }),
   [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
-    new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
+    new SseTransport({
+      telefuncUrl,
+      session: options.session,
+      fetchImpl: options.fetchImpl,
+      userHeaders: options.headers,
+      owner,
+    }),
 }
 
 /** The page reports `err` as uncaught, on its own, and goes on. */
