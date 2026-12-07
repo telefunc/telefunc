@@ -386,7 +386,7 @@ describe('createClient()', () => {
     const requests: Request[] = []
     stubPage(api, requests)
     const client = createClient<typeof api>({ url: '/_telefunc', headers: { 'X-Custom': 'default', 'x-base': 'base' } })
-    await withContext(client.meta, { headers: { 'x-custom': 'override' } })()
+    await withContext(client.meta, { headers: { 'X-CUSTOM': 'override' } })()
     expect(requests[0]!.headers.get('x-custom')).toBe('override')
     expect(requests[0]!.headers.get('x-base')).toBe('base')
   })

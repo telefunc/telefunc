@@ -29,6 +29,8 @@ app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })
 
 > A `context` passed to <Link href="/serve">`serve({ context })`</Link> merges with the provided one and overrides its keys.
 
+> On a runtime without `AsyncLocalStorage`, the provided context lasts only while `next()` runs synchronously: pass it to `serve({ context })` instead.
+
 In a test or a script, provide it around the call:
 
 ```ts

@@ -60,7 +60,6 @@ import type { Telefunctions } from './server/telefunctions'
 const api = createClient<Telefunctions>()
 
 async function onSubmit(text: string) {
-  // Exactly as usual, including TypeScript support
   await api.onNewTodo(text)
 }
 ```
@@ -225,5 +224,4 @@ app.all('/admin/_telefunc', async (c) => (await adminTelefunc.serve({ request: c
 
 - <Link href="/Telefunc" />
 - <Link href="/withContext" />
-- <Link href="/shield" />
 - <Link href="/nestjs" />
