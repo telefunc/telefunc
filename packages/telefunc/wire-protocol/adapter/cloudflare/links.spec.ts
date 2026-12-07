@@ -646,6 +646,28 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
+  it.each([
+    ['video', [...Array(8).fill(outcome.dropped), outcome.sent]],
+    ['cursor', [...Array(7).fill(outcome.replaced), outcome.dropped, outcome.sent]],
+  ])("drops the calls video frames replaced, not a cursor's, past 32 MiB (%s first)", async (first, videoOutcomes) => {
+    const wire = deliveryLinks()
+    const held = [wire.send('peer', 1, new Uint8Array(MiB)), ...wire.holdWindow('peer')]
+    // Eight replaced frames of 4 MiB with their entries hold the 32 MiB.
+    const sendVideo = () =>
+      Array.from({ length: 9 }, (_, i) => wire.send('peer', i + 2, new Uint8Array(4 * MiB - 256), 'video'))
+    const sendCursor = () => [wire.send('peer', 11, tiny, 'cursor'), wire.send('peer', 12, tiny, 'cursor')]
+    const cursorFirst = first === 'cursor' ? sendCursor() : undefined
+    const video = sendVideo()
+    const cursor = cursorFirst ?? sendCursor()
+    await vi.advanceTimersByTimeAsync(50)
+    // A frame after the cursor's 50 ms wait replaces its older frame.
+    void wire.send('peer', 13, tiny, 'other')
+    wire.release()
+    await Promise.all(held)
+    expect(await Promise.all(video)).toEqual(videoOutcomes)
+    expect(await Promise.all(cursor)).toEqual([outcome.replaced, outcome.sent])
+  })
+
   const { sent, replaced } = outcome
   it.each([
     [49, false, [2, 3, 4, 5, 6], [sent, sent, sent, sent]],

@@ -81,7 +81,7 @@ class CloudflareBroadcast {
         const outcome = await links.send(authority, frame, { slot: broadcastRouteKey(route) })
         if (outcome.kind === 'dropped') {
           throw new Error(
-            `Cloudflare Broadcast dropped a lossy publish of '${route.key}' that its Durable Object had no room to queue`,
+            `Cloudflare Broadcast dropped a lossy publish of '${route.key}' that a newer one replaced or that had no room`,
           )
         }
         // The authority answers a lossy publish as it takes it.

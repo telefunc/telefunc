@@ -119,6 +119,8 @@ class Links {
   private sweepAt = 0
   /** The bytes of the frames whose calls wait on a newer frame's answer. */
   private replacedBytes = 0
+  /** The frames whose answer such calls wait on. */
+  private readonly replacedHolders = new Set<Entry>()
 
   constructor(
     private readonly peer: (target: LinkTarget) => Peer,
@@ -480,9 +482,20 @@ class Links {
   }
 
   /** `entry` takes on the calls waiting on `superseded`, and its call too while the frames of all waiting calls fit
-   *  `HARD_QUEUE_BYTES`; past that, the call is dropped now, so its caller lets go of the frame. */
+   *  `HARD_QUEUE_BYTES`. Past that, the calls waiting on a frame that holds more are dropped now, the most first, so
+   *  their callers let go of the frames; where none holds more, this call is. */
   private replace(superseded: Entry, entry: Entry): void {
     const { answer, bytes, replaced } = superseded
+    this.replacedHolders.delete(superseded)
+    const holds = entry.replacedBytes + superseded.replacedBytes + bytes
+    while (this.replacedBytes + bytes > HARD_QUEUE_BYTES) {
+      let victim: Entry | undefined
+      for (const holder of this.replacedHolders) {
+        if (holder !== entry && holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
+      }
+      if (victim === undefined) break
+      for (const waiter of this.release(victim)) waiter.resolve({ kind: 'dropped' })
+    }
     if (this.replacedBytes + bytes <= HARD_QUEUE_BYTES) {
       replaced.push(answer)
       this.replacedBytes += bytes
@@ -493,6 +506,7 @@ class Links {
     replaced.push(...entry.replaced)
     entry.replaced = replaced
     entry.replacedBytes += superseded.replacedBytes
+    if (entry.replacedBytes > 0) this.replacedHolders.add(entry)
   }
 
   private drop(line: Line, key: symbol, entry: Entry): void {
@@ -576,9 +590,12 @@ class Links {
 
   /** The calls of the frames `entry` replaced, which hear its outcome now: their frames stop counting. */
   private release(entry: Entry): Deferred<unknown>[] {
+    const { replaced } = entry
     this.replacedBytes -= entry.replacedBytes
+    this.replacedHolders.delete(entry)
     entry.replacedBytes = 0
-    return entry.replaced
+    entry.replaced = []
+    return replaced
   }
 }
 
