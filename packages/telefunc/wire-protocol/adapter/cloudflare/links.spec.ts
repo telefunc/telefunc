@@ -637,21 +637,21 @@ describe('the outgoing Cloudflare link queue', () => {
   const { sent, replaced } = outcome
   it.each([
     [49, false, [1, 2, 3, 4, 5, 6], [sent, sent, sent, sent]],
-    [50, false, [1, 3, 4, 6], [replaced, sent, replaced, sent]],
-    [50, true, [1, 3, 4, 7], [replaced, sent, replaced, replaced]],
+    [50, false, [1, 4, 6], [replaced, replaced, replaced, sent]],
+    [50, true, [1, 4, 7], [replaced, replaced, replaced, replaced]],
   ] as const)(
-    'orders waiting lossy frames after %i ms (enqueue = %s)',
+    'keeps the newest waiting lossy frame in its place after %i ms (enqueue = %s)',
     async (elapsed, enqueue, expected, outcomes) => {
       const wire = deliveryLinks()
       const first = wire.send('peer', 1, new Uint8Array(MiB))
-      const firstSegment = [wire.send('peer', 2, tiny, 'cursor'), wire.send('peer', 3, tiny, 'cursor')]
+      const before = [wire.send('peer', 2, tiny, 'cursor'), wire.send('peer', 3, tiny, 'cursor')]
       const reliable = wire.send('peer', 4, tiny)
-      const secondSegment = [wire.send('peer', 5, tiny, 'cursor'), wire.send('peer', 6, tiny, 'cursor')]
+      const after = [wire.send('peer', 5, tiny, 'cursor'), wire.send('peer', 6, tiny, 'cursor')]
       await vi.advanceTimersByTimeAsync(elapsed)
       const latest = enqueue ? wire.send('peer', 7, tiny, 'cursor') : undefined
       wire.release()
       await Promise.all([first, reliable, latest])
-      expect(await Promise.all([...firstSegment, ...secondSegment])).toEqual(outcomes)
+      expect(await Promise.all([...before, ...after])).toEqual(outcomes)
       expect(wire.received.map(([, seq]) => seq)).toEqual(expected)
     },
   )
@@ -1108,6 +1108,15 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
     publish: cursor.publish,
     stream: cursor.stream,
     taken,
+    lags,
+    /** Moves the peer `ms` away. */
+    set roundMs(ms: number) {
+      roundMs = ms
+    },
+    /** Serves each frame for `ms`. */
+    set serveMs(ms: number) {
+      serveMs = ms
+    },
     get answering() {
       return answering
     },
@@ -1251,12 +1260,10 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     let ms = 10
     const peer = timedPeer(() => ms)
     void peer.publish('cursor')
-    // Reliable frames keep the link open for 11 s.
-    for (let i = 0; i < 22; i++) {
-      void peer.publish()
-      await vi.advanceTimersByTimeAsync(500)
-    }
+    await vi.advanceTimersByTimeAsync(500)
     ms = 500
+    // The cursor keeps the link open while the 10 ms round ages out of its 10 s window.
+    await peer.stream(60, 11_000)
     const answers = await peer.stream(60, 1_000)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
@@ -1274,20 +1281,87 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('waiting before a reliable frame go with it, and those after it keep waiting', async () => {
+  it('share a peer that falls behind fairly between their slots, and go whole again once it catches up', async () => {
+    const peer = servingPeer(70, 1)
+    const slots = new Map<number, string>()
+    const outcomes = new Map<number, unknown>()
+    /** 20 members' cursors at 30 Hz, each in a turn of its own, and a chat message at 10 Hz, for `ms`. */
+    async function room(ms: number) {
+      const from = peer.seq
+      for (let tick = 0; tick < ms / 33; tick++) {
+        for (let member = 0; member < 20; member++) {
+          const answer = peer.publish(String(member))
+          const seq = peer.seq
+          slots.set(seq, String(member))
+          void answer.then((outcome) => outcomes.set(seq, outcome))
+          await vi.advanceTimersByTimeAsync(1)
+        }
+        if (tick % 3 === 0) void peer.publish()
+        await vi.advanceTimersByTimeAsync(13)
+      }
+      return { from, to: peer.seq }
+    }
+    await room(3_000)
+    // Each frame now takes the peer 10 ms: it serves 100 of the 630 a second.
+    peer.serveMs = 10
+    await room(4_000)
+    const behind = await room(2_000)
+    peer.serveMs = 1
+    await room(2_000)
+    const caughtUp = await room(2_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const seqs = ({ from, to }: { from: number; to: number }) =>
+      Array.from({ length: to - from }, (_, i) => from + 1 + i)
+    const perSlot = new Map<string, number>()
+    for (const seq of seqs(behind)) {
+      const slot = slots.get(seq)
+      if (slot === undefined) expect(peer.lags.get(seq)).toBeLessThan(600)
+      else if (peer.taken.includes(seq)) perSlot.set(slot, (perSlot.get(slot) ?? 0) + 1)
+    }
+    expect(Math.max(...perSlot.values()) - Math.min(...perSlot.values())).toBeLessThanOrEqual(2)
+    const cursors = seqs(caughtUp).filter((seq) => slots.has(seq))
+    expect(cursors.map((seq) => outcomes.get(seq))).toEqual(cursors.map(() => outcome.sent))
+  })
+
+  it('carry at most one frame of a slot per take while behind, however fast it publishes beside chat', async () => {
+    const take = vi.spyOn(LinkEnd.prototype, 'take')
+    onTestFinished(() => void take.mockRestore())
+    const peer = servingPeer(70, 1)
+    const blaster = new Set<number>()
+    async function publish(ms: number) {
+      for (let tick = 0; tick < ms; tick++) {
+        void peer.publish('blaster')
+        blaster.add(peer.seq)
+        // 19 members chatting at 10 Hz.
+        if (tick % 5 === 0) void peer.publish()
+        await vi.advanceTimersByTimeAsync(1)
+      }
+    }
+    await publish(1_000)
+    peer.roundMs = 500
+    peer.serveMs = 2
+    await publish(4_000)
+    const from = take.mock.calls.length
+    await publish(3_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const perTake = take.mock.calls
+      .slice(from)
+      .map(([frames]) => frames.filter((frame) => frame.kind === 'deliver' && blaster.has(frame.delivery.info.seq)))
+    // A take a 500 ms round: the chat waits for it too.
+    expect(perTake.length).toBeLessThanOrEqual(6)
+    expect(Math.max(...perTake.map((frames) => frames.length))).toBe(1)
+  })
+
+  it('wait with the reliable frames among them for the next take, in their order', async () => {
     const peer = servingPeer(70, 83)
     await peer.stream(60, 2_000)
-    const lossy = [peer.publish('cursor'), peer.publish('other')]
-    const seq = peer.seq + 1
-    expect(peer.taken).not.toContain(seq - 2)
-    expect(peer.taken).not.toContain(seq - 1)
-    const reliable = peer.publish()
-    void peer.publish('cursor')
+    const seq = peer.seq
+    const waiting = [peer.publish('other'), peer.publish(), peer.publish('cursor')]
     await Promise.resolve()
-    expect(peer.taken.slice(-3)).toEqual([seq - 2, seq - 1, seq])
-    expect(peer.taken).not.toContain(seq + 1)
+    expect(peer.taken).not.toContain(seq + 2)
     await vi.advanceTimersByTimeAsync(5_000)
-    expect(await Promise.all([...lossy, reliable])).toEqual([outcome.sent, outcome.sent, 0])
+    expect(peer.taken.slice(-3)).toEqual([seq + 1, seq + 2, seq + 3])
+    expect(await Promise.all(waiting)).toEqual([outcome.sent, 0, outcome.sent])
   })
 })
 

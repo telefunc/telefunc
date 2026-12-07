@@ -14,7 +14,7 @@ import {
   restoredError,
   type CarriedError,
 } from './transientRetry.js'
-import { LossyPace } from './LossyPace.js'
+import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,
@@ -73,6 +73,8 @@ type Entry = PendingFrame & {
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
+  /** Whether its receiver answers it at intake, without waiting on later hops: it shares its turn's take. */
+  atIntake: boolean
 }
 /** Frames that go as one take, and the calls their answers settle. */
 type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[] }
@@ -81,6 +83,8 @@ type OpenCarrier = {
   end: LinkStub
   /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
   pending: PendingTake | null
+  /** Paces the takes of those frames; a take whose answer waits on later hops goes unpaced. */
+  pace: TakePace
 }
 type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
@@ -90,9 +94,6 @@ type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 type Line = PressureLine<Entry> & {
   target: LinkTarget
   slots: Map<string, symbol>
-  /** The reliable frames waiting: the lossy frames before them go first. */
-  reliableQueued: number
-  pace: LossyPace
   inFlight: number
   windowBytes: number
   carrier: Carrier
@@ -155,12 +156,13 @@ class Links {
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
       opens: true,
+      atIntake: options?.settled === undefined,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
       send: (carrier) => {
         assert(carrier.kind === 'open')
-        return this.take(carrier, frame, options?.settled === undefined)
+        return this.take(carrier, frame, entry.atIntake)
       },
     }
     this.enqueue(target, Symbol(), entry)
@@ -191,6 +193,7 @@ class Links {
       payloadBytes,
       opens: options?.opensLink === true,
       slot: options?.slot,
+      atIntake: options?.slot !== undefined,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
@@ -200,7 +203,7 @@ class Links {
       if (carrier.kind === 'unary') return fn(carrier.peer)
       return fn({
         telefuncDurableObjectCall: (extension, method, args) =>
-          this.take(carrier, { kind: 'call', extension, method, args }, options?.slot !== undefined),
+          this.take(carrier, { kind: 'call', extension, method, args }, entry.atIntake),
       })
     }
     if (typeof invoke === 'function') entry.send = send(invoke)
@@ -274,8 +277,6 @@ class Links {
       target,
       queue: new Map(),
       slots: new Map(),
-      reliableQueued: 0,
-      pace: new LossyPace(),
       queued: 0,
       waitingSince: 0,
       hasDuplicates: false,
@@ -295,11 +296,7 @@ class Links {
       this.lastSends.delete(target.name)
       this.lines.set(target.name, line)
     }
-    if (slot === undefined) {
-      // Reliable frames mark an order boundary for subsequent lossy frames.
-      line.slots.clear()
-      line.reliableQueued++
-    } else {
+    if (slot !== undefined) {
       if (line.slots.has(slot)) {
         if (!this.pressure.canReplace(line, entry)) {
           this.dropEntry(entry)
@@ -336,7 +333,8 @@ class Links {
         if (line.inFlight > 0) break
         line.carrier = { kind: 'closed' }
       }
-      if (entry.slot !== undefined && line.reliableQueued === 0 && !line.pace.takes(now)) break
+      const { carrier } = line
+      if (entry.atIntake && carrier.kind === 'open' && carrier.pending === null && !carrier.pace.takes(now)) break
       this.shift(line, key, entry)
       try {
         this.checkWanted(line.target.name, entry.options)
@@ -348,7 +346,7 @@ class Links {
         if (line.carrier.kind === 'closed') {
           const peer = this.peer(line.target)
           if (entry.opens) {
-            line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null }
+            line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null, pace: new TakePace() }
           } else {
             line.carrier = { kind: 'unary', peer }
           }
@@ -358,7 +356,6 @@ class Links {
         else line.settledBytes += entry.bytes
         if (line.lastSentAt !== -Infinity) line.sparse = false
         line.lastSentAt = now
-        if (entry.slot !== undefined) line.pace.sent(entry, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
         this.rejectEntry(entry, error)
@@ -378,11 +375,12 @@ class Links {
     const answer = createDeferred<unknown>()
     if (!atIntake) {
       this.flush(carrier)
-      void sendTake(carrier.end, { frames: [frame], answers: [answer] })
+      void answerAlone(carrier.end.take([frame]), answer)
       return answer.promise
     }
     if (carrier.pending === null) {
       carrier.pending = { frames: [], answers: [] }
+      carrier.pace.sent(carrier.pending, Date.now())
       queueMicrotask(() => this.flush(carrier))
     }
     carrier.pending.frames.push(frame)
@@ -394,7 +392,7 @@ class Links {
     const { pending } = carrier
     if (pending === null) return
     carrier.pending = null
-    void sendTake(carrier.end, pending)
+    void sendTake(carrier, pending)
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -413,10 +411,8 @@ class Links {
   ): Promise<void> {
     try {
       const answer = await send(carrier)
-      if (entry.slot !== undefined) line.pace.answered(entry, Date.now(), line.queue.size)
       this.answerEntry(entry, answer)
     } catch (error) {
-      if (entry.slot !== undefined) line.pace.failed(entry)
       this.rejectEntry(entry, error)
       if (isOverloaded(error)) {
         this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
@@ -430,11 +426,7 @@ class Links {
       line.inFlight--
       if (entry.settledCap === undefined) line.windowBytes -= entry.bytes
       else line.settledBytes -= entry.bytes
-      if (line.inFlight === 0 && line.carrier.kind === 'draining') {
-        line.carrier = { kind: 'closed' }
-        // The next carrier's round is its own.
-        line.pace = new LossyPace()
-      }
+      if (line.inFlight === 0 && line.carrier.kind === 'draining') line.carrier = { kind: 'closed' }
       this.pump(line)
     }
   }
@@ -449,8 +441,7 @@ class Links {
   private shift(line: Line, key: symbol, entry: Entry): void {
     line.queue.delete(key)
     const { slot } = entry
-    if (slot === undefined) line.reliableQueued--
-    else if (line.slots.get(slot) === key) line.slots.delete(slot)
+    if (slot !== undefined && line.slots.get(slot) === key) line.slots.delete(slot)
     this.pressure.count(line, entry, -1)
     if (line.queue.size === 0) {
       line.waitingSince = 0
@@ -463,19 +454,16 @@ class Links {
     line.slots.clear()
     for (const [key, entry] of line.queue) {
       const { slot } = entry
-      if (slot === undefined) {
-        line.slots.clear()
-      } else {
-        const prior = line.slots.get(slot)
-        if (prior !== undefined) {
-          const superseded = line.queue.get(prior)
-          if (superseded !== undefined) {
-            this.shift(line, prior, superseded)
-            this.replace(superseded, entry)
-          }
+      if (slot === undefined) continue
+      const prior = line.slots.get(slot)
+      if (prior !== undefined) {
+        const superseded = line.queue.get(prior)
+        if (superseded !== undefined) {
+          this.shift(line, prior, superseded)
+          this.replace(superseded, entry)
         }
-        line.slots.set(slot, key)
       }
+      line.slots.set(slot, key)
     }
     line.hasDuplicates = false
   }
@@ -509,7 +497,6 @@ class Links {
     this.pressure.clear(line, (entry) => this.rejectEntry(entry, error))
     line.queue.clear()
     line.slots.clear()
-    line.reliableQueued = 0
     line.waitingSince = 0
     line.hasDuplicates = false
     if (line.inFlight === 0) this.lines.delete(line.target.name)
@@ -584,16 +571,30 @@ class Links {
   }
 }
 
-/** Settles each call of `take` as the peer answered its frame, or all where the take itself failed. */
-async function sendTake(end: LinkStub, { frames, answers }: PendingTake): Promise<void> {
+/** Sends `take` through `carrier`, which its pace sent, and settles each of its calls as the peer answered its frame, or
+ *  all where the take itself failed. */
+async function sendTake({ end, pace }: OpenCarrier, take: PendingTake): Promise<void> {
   try {
-    const results = await end.take(frames)
-    for (const [i, result] of results.entries()) {
-      const answer = answers[i]!
-      if (result.ok) answer.resolve(result.value)
-      else answer.reject(restoredError(result.error))
-    }
+    const results = await end.take(take.frames)
+    pace.answered(take, Date.now())
+    for (const [i, result] of results.entries()) settle(take.answers[i]!, result)
   } catch (error) {
-    for (const answer of answers) answer.reject(error)
+    pace.failed(take)
+    for (const answer of take.answers) answer.reject(error)
   }
+}
+
+/** Settles `answer` as the peer answered the only frame of `taking`, or as the take failed. */
+async function answerAlone(taking: Promise<TakeAnswer[]>, answer: Deferred<unknown>): Promise<void> {
+  try {
+    const [result] = await taking
+    settle(answer, result!)
+  } catch (error) {
+    answer.reject(error)
+  }
+}
+
+function settle(answer: Deferred<unknown>, result: TakeAnswer): void {
+  if (result.ok) answer.resolve(result.value)
+  else answer.reject(restoredError(result.error))
 }
