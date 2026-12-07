@@ -15,6 +15,9 @@ import {
   type RoomDmEnvelope,
   type RoomEnvelope,
   type RoomJoinedEvent,
+  type PresenceDeclaration,
+  type PresenceEntry,
+  type RoomPresenceEvent,
   type RoomRosterEvent,
   type RoomSnapshotMetadata,
   type RoomWantParts,
@@ -23,6 +26,7 @@ import { departureCause } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
@@ -31,14 +35,15 @@ import { addRoom } from './page.js'
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
-/** What a room's stub relays to its client on the text lane: none of the room's own demand asks, which pass only
- *  between its server instances. */
+/** What a room's stub relays to its client on the text lane: none of the room's own demand and presence asks, which
+ *  pass only between its server instances. */
 type ClientRoomEvent =
-  | Exclude<RoomEnvelope, { __r: 'demand-ask' }>
+  | Exclude<RoomEnvelope, { __r: 'demand-ask' | 'presence-ask' }>
   | RoomDmEnvelope
   | RoomRosterEvent
   | RoomJoinedEvent
   | RoomDemandEvent
+  | RoomPresenceEvent
 
 type ClientRoomHandleOptions = {
   end: ClientBroadcast<ClientRoomEvent, RoomDataPublish>
@@ -61,6 +66,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  want's parts. */
   private readonly memberTexts = new Set<string>()
   private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
+  /** Whether it wants the participants' presence: the last part of its want. */
+  private wantsPresence = false
+  /** Sends its members' presence at most once per interval, each member's newest. */
+  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
   constructor({ end, snapshot }: ClientRoomHandleOptions) {
     this.end = end
@@ -156,6 +165,23 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return publishAck(await roomResultValue(this.end._publishBinaryUnreported(framed, stream, lossy)))
   }
 
+  presenceChanged(): void {
+    this.presenceTick.due()
+  }
+
+  /** Its members' presence, applied here as their own messages are, then sent whole: a newer send takes the place of
+   *  one still waiting. */
+  private sendPresence(): void {
+    if (this.end.isClosed) return
+    const entries: PresenceEntry[] = []
+    for (const local of this.localParticipants.values()) {
+      const presence = local._presenceSerialized
+      if (local.selfDelivery) this.mirror.model.setPresence(local.id, presence)
+      entries.push([local.id, presence])
+    }
+    if (entries.length > 0) this.end.send({ __r: 'presence', entries } satisfies PresenceDeclaration, { lossy: true })
+  }
+
   get isConnected(): boolean {
     return this.end.isConnected
   }
@@ -191,7 +217,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   onWantChanged(change: WantChange): void {
     if (change.kind === 'listeners') return this.declare(change)
     const want = wantKey(change)
-    if (change.kind === 'text' ? change.on : change.change.on) {
+    if (change.kind === 'track' ? change.change.on : change.on) {
       if (!this.offsDue.delete(want)) this.declare(change)
       return
     }
@@ -226,11 +252,18 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         else this.tracks.delete(wantKey(change))
         return this.declareParts()
       }
+      case 'presence':
+        this.wantsPresence = change.on
+        return this.declareParts()
     }
   }
 
   private declareParts(): void {
-    this.end._setWantParts((): RoomWantParts => ({ members: [...this.memberTexts], tracks: [...this.tracks.values()] }))
+    this.end._setWantParts((): RoomWantParts => {
+      const parts: RoomWantParts = { members: [...this.memberTexts], tracks: [...this.tracks.values()] }
+      if (this.wantsPresence) parts.presence = true
+      return parts
+    })
   }
 
   /** Plain DM fires local listeners; ack DM returns their reply through the symmetric `dm-reply`/`dm-ack` path. */
@@ -261,6 +294,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       case 'demand-state':
         this.localParticipants.get(event.member)?._applyDemandState(event.tracks)
         return
+      case 'presence':
+        return this.applyPresence(event)
       case 'dm': {
         // Relayed from this member's private inbox: only its own stub ever receives it.
         const local = this.localParticipants.get(event.to)
@@ -276,6 +311,15 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         return
       }
     }
+  }
+
+  /** The other members' presence, as the server tells it, each of its own members showing what it sent. With `all`,
+   *  a member it doesn't list has none. */
+  private applyPresence({ entries, all }: RoomPresenceEvent): void {
+    const model = this.mirror.model
+    const told = new Map(entries)
+    if (all) for (const id of model.memberIds()) if (!told.has(id)) told.set(id, null)
+    for (const [id, presence] of told) if (!this.localParticipants.has(id)) model.setPresence(id, presence)
   }
 
   private onBinaryFrame(framed: Uint8Array, rawInfo: ChannelPublishInfo): void {
@@ -339,8 +383,9 @@ class PendingJoins {
   }
 }
 
-/** The one want a change turns on or off: the room's text, a member's text, or a track. */
+/** The one want a change turns on or off: the room's text, a member's text, a track, or the presence. */
 function wantKey(change: Exclude<WantChange, { kind: 'listeners' }>): string {
+  if (change.kind === 'presence') return JSON.stringify(['presence'])
   if (change.kind === 'text') return JSON.stringify(['text', change.member])
   const { member, track } = trackWantOnWire(change.change)
   return JSON.stringify(['track', member, track])

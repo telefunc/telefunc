@@ -1,0 +1,183 @@
+export { PresenceExchange }
+export type { PresenceExchangeOptions, PresencePage }
+
+import type { PublishBody } from 'telefunc/__internal'
+import { getRoomPlane } from '../../backend/plane.js'
+import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
+import { toggle } from '../../utils/sets.js'
+import { PresenceTick } from '../../shared/PresenceTick.js'
+import type { RoomModel } from '../../shared/RoomModel.js'
+import type { PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
+import type { RoomIncarnation } from '../protocol.js'
+import { presenceBody } from '../publishBodies.js'
+import { reportRoomError } from '../reportRoomError.js'
+import { commitLane, controlLane, decodeRoomText, encodeRoomRecord } from './lanes.js'
+assertIsNotBrowser()
+
+type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
+/** What a process relays of the members it owns. */
+type PresenceRelay = { instance: string; entries: PresenceEntry[] }
+
+/** A relay's entries, past which the tick relays the rest in another. */
+const PRESENCE_RELAY_MAX_CHARS = 64 * 1024
+
+/** A page's view of the room, as the exchange sends it presence. */
+interface PresencePage {
+  /** Whether its page takes a body now: it is attached, took the last one, and names every member a body names. */
+  takesPresence(): boolean
+  relayEventBody(body: PublishBody): void
+}
+
+type PresenceExchangeOptions = {
+  incarnation: RoomIncarnation
+  /** Where presence applies, which tells the handles here. */
+  model: RoomModel
+  /** This process, as its demand names it. */
+  instance: string
+}
+
+/** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
+ *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed, or
+ *  all of it once it caught up. A process whose presence lane delivers, from now on or again, asks the others for all of
+ *  theirs. Nothing is stored: a member's presence lives in the memory of the processes that follow the room. */
+class PresenceExchange {
+  private readonly incarnation: RoomIncarnation
+  private readonly model: RoomModel
+  private readonly instance: string
+  private readonly tick = new PresenceTick(() => this.flush())
+  /** The presence of each member this process owns that has one: what an ask relays again. */
+  private readonly owned = new Map<string, string>()
+  /** What the next tick relays. */
+  private readonly outgoing = new Map<string, string | null>()
+  /** What the next tick applies, set here or relayed. */
+  private readonly incoming = new Map<string, string | null>()
+  /** The pages that want presence. */
+  private readonly pages = new Set<PresencePage>()
+  /** The pages owed all of it: new, or behind. */
+  private readonly catchingUp = new Set<PresencePage>()
+
+  constructor({ incarnation, model, instance }: PresenceExchangeOptions) {
+    this.incarnation = incarnation
+    this.model = model
+    this.instance = instance
+  }
+
+  /** Whether a page wants presence. */
+  get wanted(): boolean {
+    return this.pages.size > 0
+  }
+
+  /** A member this process owns set its presence. */
+  set(member: string, presence: string | null): void {
+    if (presence === null) this.owned.delete(member)
+    else this.owned.set(member, presence)
+    this.outgoing.set(member, presence)
+    this.incoming.set(member, presence)
+    this.tick.due()
+  }
+
+  /** A relay of any process, this one's included. */
+  onRelay(payload: Uint8Array): void {
+    const relay: PresenceRelay = JSON.parse(decodeRoomText(payload))
+    if (relay.instance === this.instance) return
+    for (const [member, presence] of relay.entries) this.incoming.set(member, presence)
+    this.tick.due()
+  }
+
+  /** Another process asks for the presence of every member this one owns. */
+  onAsk({ instance }: PresenceAsk): void {
+    if (instance === this.instance || this.owned.size === 0) return
+    for (const [member, presence] of this.owned) this.outgoing.set(member, presence)
+    this.tick.due()
+  }
+
+  /** Asks every other process for its members' presence. */
+  ask(): void {
+    const ask: PresenceAsk = { __r: 'presence-ask', instance: this.instance }
+    const { id, inc } = this.incarnation
+    // A stale commit is a closed room's, which has no presence.
+    void commitLane(getRoomPlane().direct, controlLane(id, inc), encodeRoomRecord(ask)).catch(reportRoomError)
+  }
+
+  /** The member left: its presence went from the model with it, and no tick sends it again. */
+  forget(member: string): void {
+    this.owned.delete(member)
+    this.outgoing.delete(member)
+    this.incoming.delete(member)
+  }
+
+  /** A page wants presence or no longer: one that starts is sent all of it. */
+  want(page: PresencePage, on: boolean): void {
+    if (on === this.pages.has(page)) return
+    toggle(this.pages, page, on)
+    toggle(this.catchingUp, page, on)
+    if (on) this.tick.due()
+  }
+
+  close(): void {
+    this.tick.stop()
+    this.pages.clear()
+    this.catchingUp.clear()
+  }
+
+  private flush(): void {
+    this.relay()
+    this.send(this.apply())
+    // A page catches up once it took what it holds.
+    if (this.catchingUp.size > 0) this.tick.due()
+  }
+
+  /** What the members owned here set since the last tick, in relays of at most `PRESENCE_RELAY_MAX_CHARS`. */
+  private relay(): void {
+    let entries: PresenceEntry[] = []
+    let chars = 0
+    for (const entry of this.outgoing) {
+      const size = entry[0].length + (entry[1]?.length ?? 0)
+      if (chars + size > PRESENCE_RELAY_MAX_CHARS && entries.length > 0) {
+        this.relayEntries(entries)
+        entries = []
+        chars = 0
+      }
+      entries.push(entry)
+      chars += size
+    }
+    if (entries.length > 0) this.relayEntries(entries)
+    this.outgoing.clear()
+  }
+
+  private relayEntries(entries: PresenceEntry[]): void {
+    const relay: PresenceRelay = { instance: this.instance, entries }
+    getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodeRoomRecord(relay))
+  }
+
+  /** Applies what came since the last tick; returns what it changed. */
+  private apply(): PresenceEntry[] {
+    const changed: PresenceEntry[] = []
+    for (const entry of this.incoming) if (this.model.setPresence(...entry)) changed.push(entry)
+    this.incoming.clear()
+    return changed
+  }
+
+  /** Each page gets one body at a time: what changed, or, once it took one it held while more changed, all of it. A
+   *  body never takes the place of one its page didn't take, so a page that falls behind loses nothing. */
+  private send(changed: PresenceEntry[]): void {
+    let delta: PublishBody | null = null
+    let all: PublishBody | null = null
+    for (const page of this.pages) {
+      if (!page.takesPresence()) {
+        if (changed.length > 0) this.catchingUp.add(page)
+      } else if (this.catchingUp.delete(page)) {
+        page.relayEventBody((all ??= presenceBody({ __r: 'presence', entries: this.entries(), all: true })))
+      } else if (changed.length > 0) {
+        page.relayEventBody((delta ??= presenceBody({ __r: 'presence', entries: changed })))
+      }
+    }
+  }
+
+  /** Every member's presence that has one. */
+  private entries(): PresenceEntry[] {
+    const entries: PresenceEntry[] = []
+    for (const { id, presence } of this.model.entries()) if (presence !== null) entries.push([id, presence.serialized])
+    return entries
+  }
+}

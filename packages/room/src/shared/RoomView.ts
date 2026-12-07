@@ -2,9 +2,12 @@ export { RoomView, RoomRemotes, remoteBacking }
 
 import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
+import { parse } from '@brillout/json-serializer/parse'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
-import type { MemberEntry, ResolvedSender } from './RoomModel.js'
+import type { MemberEntry, MemberPresence, ResolvedSender } from './RoomModel.js'
+import { freezeMeta } from './freezeMeta.js'
+import { metaOf } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
 import { roomMessages } from './messages.js'
@@ -13,6 +16,8 @@ import type {
   BinaryFrameInfo,
   LeaveCause,
   ParticipantMeta,
+  ParticipantPresence,
+  PresenceState,
   RemoteParticipant,
   RoomMessage,
   RoomMeta,
@@ -69,6 +74,13 @@ class RoomRemotes {
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
+  /** Each member's entry `presence()` lists, with the presence it shows. */
+  private readonly presences = new WeakMap<MemberEntry, { presence: MemberPresence; value: ParticipantPresence }>()
+  private latestPresence: {
+    version: number
+    presenceVersion: number
+    value: WeakRef<readonly ParticipantPresence[]>
+  } | null = null
 
   constructor({ state, adder }: RoomRemotesOptions) {
     this.state = state
@@ -126,6 +138,38 @@ class RoomRemotes {
     })
     untether(value) // holding a snapshot must not keep the room's wrapper alive
     this.latestSnapshot = { version: model.version, value: new WeakRef(value) }
+    return value
+  }
+
+  /** The presence of each member `snapshot()` lists that has one and is connected, cached by the model's versions as
+   *  `snapshot()` is, and the same array while its entries are the same. */
+  presence(): readonly ParticipantPresence[] {
+    const { model } = this.state
+    const latest = this.latestPresence
+    const cached = latest?.value.deref()
+    if (latest?.version === model.version && latest.presenceVersion === model.presenceVersion && cached) return cached
+    const entries: ParticipantPresence[] = []
+    for (const entry of model.visibleEntries()) {
+      const { presence } = entry
+      if (presence === null || !model.isConnected(entry) || !this.state.showsPresenceOf(entry.id)) continue
+      entries.push(this.presenceOf(entry, presence))
+    }
+    const same = cached?.length === entries.length && entries.every((each, i) => each === cached[i])
+    const value = same ? cached : Object.freeze(entries)
+    untether(value)
+    this.latestPresence = { version: model.version, presenceVersion: model.presenceVersion, value: new WeakRef(value) }
+    return value
+  }
+
+  /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
+  private presenceOf(entry: MemberEntry, presence: MemberPresence): ParticipantPresence {
+    const participant = this.shownParticipant(entry)
+    const shown = this.presences.get(entry)
+    if (shown?.presence === presence && shown.value.participant === participant) return shown.value
+    // Read once per value, by whichever view shows it first.
+    const state = (presence.state ??= freezeMeta(metaOf(parse(presence.serialized), 'A presence')))
+    const value: ParticipantPresence = Object.freeze({ participant, state })
+    this.presences.set(entry, { presence, value })
     return value
   }
 
@@ -219,7 +263,7 @@ class RoomRemotes {
  *  lifecycle. */
 class RoomView {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown }
+  declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }
   protected readonly _remotes: RoomRemotes
 
   constructor(remotes: RoomRemotes) {
@@ -297,6 +341,14 @@ class RoomView {
 
   onChange(callback: () => void, options?: ListenerOptions): () => void {
     return this._remotes.state.onChange(callback, options, this._remotes.adder)
+  }
+
+  presence(): readonly ParticipantPresence[] {
+    return this._read.presence()
+  }
+
+  onPresence(callback: () => void, options?: ListenerOptions): () => void {
+    return this._remotes.state.onPresence(callback, options, this._remotes.adder)
   }
 }
 

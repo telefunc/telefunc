@@ -7,6 +7,8 @@ export type {
   JoinOptions,
   PublishOptions,
   ParticipantMeta,
+  PresenceState,
+  ParticipantPresence,
   ReadonlyMeta,
   LocalParticipant,
   RemoteParticipant,
@@ -30,10 +32,11 @@ export type {
 
 import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only publish shield, generated from `Pub` and enforced at server ingress. */
-type RoomShield<Pub> = {
+/** Type-only shields, generated from `Pub` and `Pres` and enforced at server ingress. */
+type RoomShield<Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
     data: Pub
+    presence: Pres
   }
 }
 
@@ -43,6 +46,9 @@ type RoomMeta = Record<string, unknown>
 /** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands it to you: build a new value
  *  to change any of it. */
 type ParticipantMeta = Record<string, unknown>
+/** A participant's presence (e.g. its cursor, selection or typing status): fast-changing state everyone in the room
+ *  sees, which Room keeps in memory only. Must be serializable. */
+type PresenceState = Record<string, unknown>
 /** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are frozen, the methods that
  *  change a `Map`, `Set` or `Date` in it throw, and each read of a typed array in it gets a copy of its own. */
 type ReadonlyMeta<T> = T extends Map<infer K, infer V>
@@ -159,6 +165,17 @@ type RoomSnapshotView<M extends RoomMeta = RoomMeta, P extends ParticipantMeta =
   readonly participants: readonly RemoteParticipant<P, Pub>[]
 }
 
+/** One participant's presence, as `room.presence()` lists it. */
+type ParticipantPresence<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
+  /** The participant as `snapshot()` lists it. */
+  readonly participant: RemoteParticipant<P, Pub>
+  readonly state: ReadonlyMeta<Pres>
+}
+
 /** Lightweight room snapshot returned by `Room.list()`. */
 type RoomInfo<M extends RoomMeta = RoomMeta> = {
   readonly id: string
@@ -224,7 +241,12 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
 /** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
  *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
  *  listen to it or have joined it. */
-type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type Room<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   /** The ID the room was created with. */
   readonly id: string
   readonly meta: ReadonlyMeta<M>
@@ -233,7 +255,7 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   readonly isClosed: boolean
 
   /** Join the room, optionally with your participant `meta`. Returns your own participant handle. */
-  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub>>
+  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub>[]
@@ -276,10 +298,20 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Immutable whole-room view, reference-stable until the next change. */
   snapshot(): RoomSnapshotView<M, P, Pub>
-} & RoomShield<Pub>
+
+  /** Someone's presence changed, at most about 30 times a second. Pairs with `presence()`. */
+  onPresence(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The presence of each participant that has one and is connected, in the order `snapshot()` lists them.
+   *  Immutable and reference-stable until someone's presence changes; an entry that didn't change is the same object. */
+  presence(): readonly ParticipantPresence<P, Pub, Pres>[]
+} & RoomShield<Pub, Pres>
 
 /** Your returnable participant handle, returned by `join()`. */
-type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type LocalParticipant<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -317,6 +349,15 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   /** Merge metadata per key; `undefined` deletes a key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
 
+  /** Your presence as you last set it, or `null`. */
+  readonly presence: ReadonlyMeta<Pres> | null
+  /** Share fast-changing state, such as your cursor or selection, with everyone in the room; `null` clears it. Call it
+   *  as often as you like: the room sends the newest at most about 30 times a second, keeps it in memory only, and
+   *  removes it when you leave. */
+  setPresence(presence: ReadonlyMeta<Pres> | null): void
+  /** Merge presence per key; `undefined` deletes a key. */
+  updatePresence(presence: Partial<ReadonlyMeta<Pres>>): void
+
   leave(): Promise<void>
   /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the kick's `reason`), `'closed'` (the
    *  room), `'disconnected'` (the connection died, or the server couldn't hold what it had to send you). */
@@ -325,7 +366,7 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
-} & RoomShield<Pub>
+} & RoomShield<Pub, Pres>
 
 /** Who receives some of your tracks: each person, and each page or server-side room with nobody to name, once. */
 type TracksWatchers<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {

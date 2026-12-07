@@ -82,11 +82,12 @@ type RoomStateOptions = {
 
 /** What its listeners want crossed: the first listener of a kind came, or the last one went. `listeners`: its
  *  listeners, or those besides the package fields'; `text`: the room-wide messages (`member` null) or one member's;
- *  `track`: a track. */
+ *  `track`: a track; `presence`: the participants' presence. */
 type WantChange =
   | { kind: 'listeners' }
   | { kind: 'text'; member: string | null; on: boolean }
   | { kind: 'track'; change: BinaryWantChange }
+  | { kind: 'presence'; on: boolean }
 
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
@@ -96,6 +97,9 @@ interface RoomStateOwner {
   onWantChanged(change: WantChange): void
   /** A user callback threw: the side reports it. */
   reportCallbackError(error: unknown): void
+  /** Whether `member` is one of its own whose own messages it doesn't get back (`selfDelivery: false`), and whose
+   *  presence it doesn't show; a page's room never applies such a member's presence. */
+  suppresses?(member: string): boolean
 }
 
 /** One side's listeners on a room model, the app's and the package fields', and the wants they amount to. Each
@@ -110,6 +114,9 @@ class RoomState {
   private readonly changeListeners: Listeners<() => void> = new Listeners()
   /** A change waits for the end of its task, so the changes of one task call `onChange` once. */
   private changeDue = false
+  private readonly presenceListeners: Listeners<() => void> = new Listeners()
+  /** As `changeDue`, for `onPresence`. */
+  private presenceDue = false
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */
   private readonly reportError: (error: unknown) => void
@@ -196,6 +203,16 @@ class RoomState {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
 
+  /** Whether a listener takes the participants' presence. */
+  get wantsPresence(): boolean {
+    return this.presenceListeners.size > 0
+  }
+
+  /** Whether its views show `member`'s presence. */
+  showsPresenceOf(member: string): boolean {
+    return this.owner.suppresses?.(member) !== true
+  }
+
   messageMemory(): QueueMemory | undefined {
     return this.owner.messageMemory?.()
   }
@@ -238,6 +255,10 @@ class RoomState {
 
   onChange(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
     return this.register(this.changeListeners, cb, { adder, options: opts })
+  }
+
+  onPresence(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    return this.register(this.presenceListeners, cb, { adder, options: opts })
   }
 
   // A member's own listeners: one added after the member left is never held, as its listeners went at its leave.
@@ -293,12 +314,23 @@ class RoomState {
   }
 
   // Each of these tells one change of the model, while this state has a listener.
+  /** What `snapshot()` shows changed, which may change who `presence()` lists. */
   changed(): void {
+    this.presenceChanged()
     if (this.changeDue) return
     this.changeDue = true
     queueMicrotask(() => {
       this.changeDue = false
       this.fireAll(this.changeListeners)
+    })
+  }
+
+  presenceChanged(): void {
+    if (this.presenceDue || this.presenceListeners.size === 0) return
+    this.presenceDue = true
+    queueMicrotask(() => {
+      this.presenceDue = false
+      this.fireAll(this.presenceListeners)
     })
   }
 
@@ -473,7 +505,8 @@ class RoomState {
       this.owner.onWantChanged({ kind: 'listeners' })
     }
     if (crossed(list.size)) {
-      if (list === this.roomDataListeners) this.owner.onWantChanged({ kind: 'text', member: null, on })
+      if (list === this.presenceListeners) this.owner.onWantChanged({ kind: 'presence', on })
+      else if (list === this.roomDataListeners) this.owner.onWantChanged({ kind: 'text', member: null, on })
       else if (entry !== undefined && list === this.memberListeners.get(entry)?.data) {
         toggle(this.textWanted, entry.id, on)
         this.owner.onWantChanged({ kind: 'text', member: entry.id, on })

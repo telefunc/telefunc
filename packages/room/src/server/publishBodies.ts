@@ -1,4 +1,4 @@
-export { unorderedEventBody, orderedBody, trackFrameBody, MemberMessageBodies }
+export { unorderedEventBody, presenceBody, orderedBody, trackFrameBody, MemberMessageBodies, PRESENCE_STREAM }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { PublishBody, type OrderingInfo, type ServerBroadcastEnd } from 'telefunc/__internal'
@@ -10,6 +10,7 @@ import type {
   RoomDemandEvent,
   RoomDmEnvelope,
   RoomJoinedEvent,
+  RoomPresenceEvent,
   RoomRosterEvent,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope } from './protocol.js'
@@ -21,6 +22,14 @@ function unorderedEventBody(
   event: RoomCtrlEnvelope | RoomRosterEvent | RoomJoinedEvent | RoomDemandEvent | ParticipantStubNotice,
 ): PublishBody {
   return PublishBody.from(stringify(event), { seq: 0, timestamp: Date.now() }, null, false)
+}
+
+/** The stream of a page's presence bodies, of which it holds at most one. */
+const PRESENCE_STREAM = 'presence'
+
+/** Presence, which a newer body replaces while no wire has taken it (the exchange sends none while one waits). */
+function presenceBody(event: RoomPresenceEvent): PublishBody {
+  return PublishBody.from(stringify(event), { seq: 0, timestamp: Date.now() }, PRESENCE_STREAM, true)
 }
 
 /** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays

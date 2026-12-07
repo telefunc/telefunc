@@ -1,6 +1,7 @@
 export {
   CONTROL_LANE,
   DEMAND_LANE,
+  PRESENCE_LANE,
   SEMANTIC_LANE,
   acceptedOrThrow,
   commitFitsBeforeWriting,
@@ -39,6 +40,7 @@ import type {
   CommitOptions,
   CommitTarget,
   LaneId,
+  PresenceLane,
   RoomHead,
   StaleIncarnation,
 } from '../../backend/contract.js'
@@ -77,6 +79,7 @@ const roomTextDecoder = new TextDecoder()
 const SEMANTIC_LANE = { kind: 'semantic' } as const satisfies LaneId
 const CONTROL_LANE = { kind: 'control' } as const satisfies LaneId
 const DEMAND_LANE = { kind: 'demand' } as const satisfies LaneId
+const PRESENCE_LANE = { kind: 'presence' } as const satisfies PresenceLane
 
 function decodeRoomText(value: Uint8Array): string {
   return roomTextDecoder.decode(value)

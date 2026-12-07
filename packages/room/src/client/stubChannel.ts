@@ -29,8 +29,8 @@ function deliverDm(end: ClientBroadcast, participant: ClientParticipant, msg: In
 }
 
 /** A request a page sends on a room's or a participant's channel and awaits the answer of. A DM's reply is sent by
- *  `deliverDm()`, and nothing answers it. */
-type PageRequest = Exclude<RoomStubRequest | ParticipantStubRequest, { __r: 'dm-reply' }>
+ *  `deliverDm()`, and presence at the page's tick: nothing answers either. */
+type PageRequest = Exclude<RoomStubRequest | ParticipantStubRequest, { __r: 'dm-reply' | 'presence' }>
 
 /** What the server answers each kind of request with: a join's member, a meta write's update, a publish's place. */
 type RequestAnswers = {

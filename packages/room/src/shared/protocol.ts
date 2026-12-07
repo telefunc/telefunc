@@ -25,6 +25,9 @@ export type {
   RoomResult,
   RoomStubRequest,
   RoomWantParts,
+  PresenceEntry,
+  RoomPresenceEvent,
+  PresenceDeclaration,
   ParticipantStubRequest,
   MemberMutationRequest,
   MemberRequest,
@@ -88,6 +91,8 @@ type RoomCtrlEnvelope =
   // An instance whose demand lane delivers, from now on or again, asks every other one for its demand; one that missed
   // a page of another's asks that one (`of`).
   | { __r: 'demand-ask'; instance: string; of?: string }
+  // An instance whose presence lane delivers, from now on or again, asks every other one for its members' presence.
+  | { __r: 'presence-ask'; instance: string }
   // The room closed, or, with `cause: 'removed'`, the page's last participant of it was removed.
   | ({ __r: 'closed' } & WireLeaveCause)
 
@@ -183,11 +188,27 @@ type RoomStubRequest =
   | { __r: 'req-join'; reqId: number; meta: ParticipantMeta; selfDelivery: boolean }
   | (MemberRequest & { id: string })
   | { __r: 'dm-reply'; ackId: string; reply: RoomResult }
+  | PresenceDeclaration
 
 /** What a page wants of its room besides the room-wide messages: the members whose messages it wants, and the member and
  *  track pairs whose bytes it wants, `null` naming every member or every track. The parts of its broadcast's want, which
  *  carries the room-wide one as its text. */
-type RoomWantParts = { members: string[]; tracks: Array<[member: string | null, track: string | null]> }
+type RoomWantParts = {
+  members: string[]
+  tracks: Array<[member: string | null, track: string | null]>
+  /** While the page has an `onPresence()` listener. */
+  presence?: true
+}
+
+/** A member's presence, serialized, or `null` for none. */
+type PresenceEntry = [id: string, presence: string | null]
+
+/** The presence that changed since the page's last one, or, with `all`, every member's that has one. */
+type RoomPresenceEvent = { __r: 'presence'; entries: PresenceEntry[]; all?: true }
+
+/** A page's presence, sent without an ack at its tick: the presence of each member it holds on the channel, so the
+ *  newest replaces one still waiting without losing another member's. */
+type PresenceDeclaration = { __r: 'presence'; entries: PresenceEntry[] }
 
 /** Client→server requests on a participant stub; an ack DM's reply is a `dm-reply`, as on a room stub. */
 type ParticipantStubRequest = { __r: 'req-publish'; data: unknown; retain?: boolean } | MemberRequest

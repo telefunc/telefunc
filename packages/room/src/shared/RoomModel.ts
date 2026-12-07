@@ -1,5 +1,14 @@
 export { RoomModel, departureCause }
-export type { MemberEntry, MembershipEvent, ResolvedSender, SenderClaim, RosterRead, RoomModelOwner, ServerModelOwner }
+export type {
+  MemberEntry,
+  MemberPresence,
+  MembershipEvent,
+  ResolvedSender,
+  SenderClaim,
+  RosterRead,
+  RoomModelOwner,
+  ServerModelOwner,
+}
 export type { RoomSeed }
 
 import { assert } from '../utils/assert.js'
@@ -16,7 +25,7 @@ import type {
   SenderStamp,
   WholeMemberUpdate,
 } from './protocol.js'
-import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
+import type { LeaveCause, ParticipantMeta, PresenceState, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
 /** A membership event as this model got it, whether it applied it or not. */
@@ -48,7 +57,12 @@ type MemberEntry = {
   leaveCause?: LeaveCause
   /** The values packages set on the member (`defineParticipantField()`), replaced whole on each set. */
   fields: Readonly<Record<string, unknown>>
+  /** Its presence, replaced whole on each change; `null` for none. */
+  presence: MemberPresence | null
 }
+
+/** A member's presence: as it is sent, and read once a view shows it. */
+type MemberPresence = { readonly serialized: string; state?: PresenceState }
 
 /** A message's sender: the member's entry, or the snapshot of a sender this model doesn't have. */
 type ResolvedSender = { kind: 'member'; entry: MemberEntry } | { kind: 'snapshot'; sender: Sender }
@@ -113,6 +127,8 @@ class RoomModel {
   /** Bumped on every observable change (membership, participant meta, room config, closure). Drives
    *  `onChange`/`snapshot()` cache invalidation. */
   private stateVersion = 0
+  /** Bumped on every presence change: `presence()` reads at one pair of versions list the same entries. */
+  private presenceChanges = 0
   /** The membership events the in-flight roster read has seen so far. */
   private recording: MembershipEvent[] | null = null
   private readonly members = new Map<string, MemberEntry>()
@@ -219,6 +235,21 @@ class RoomModel {
   /** Bumped on every observable change: a roster read at one version lists the same members as any other read at it. */
   get version(): number {
     return this.stateVersion
+  }
+
+  get presenceVersion(): number {
+    return this.presenceChanges
+  }
+
+  /** A member's presence, serialized, or `null` for none; returns whether it changed. One for a member this model doesn't
+   *  know is dropped: a leave took it with the member, and a member that joins sets its presence after the join. */
+  setPresence(id: string, serialized: string | null): boolean {
+    const entry = this.members.get(id)
+    if (!entry || (entry.presence?.serialized ?? null) === serialized) return false
+    entry.presence = serialized === null ? null : { serialized }
+    this.presenceChanges++
+    for (const state of [...this.states]) state.presenceChanged()
+    return true
   }
 
   /** The entry of a revived `RemoteParticipant`: the member's, where this room has it. A room arrives with its whole
@@ -531,6 +562,7 @@ function newEntry(
     hidden: hidden === true,
     left: false,
     fields: NO_FIELDS,
+    presence: null,
   }
 }
 
