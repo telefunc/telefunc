@@ -989,3 +989,159 @@ describe('the outgoing Cloudflare link queue', () => {
     ])
   })
 })
+
+/** A peer `roundMs` away that serves one frame at a time for `serveMs`, standing still for `stall.ms` every
+ *  `stall.every` ms. A frame's lag runs from its publish to the end of its service. */
+function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; ms: number }) {
+  const published = new Map<number, number>()
+  const lags = new Map<number, number>()
+  const taken: number[] = []
+  let free = 0
+  let answering = 0
+  const links = new Links(() => ({
+    telefuncLink: () => ({
+      take(frame) {
+        if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
+        const { seq } = frame.delivery.info
+        taken.push(seq)
+        let start = Math.max(Date.now() + roundMs / 2, free)
+        if (stall !== undefined) start = Math.max(start, Math.floor(start / stall.every) * stall.every + stall.ms)
+        free = start + serveMs
+        lags.set(seq, free - published.get(seq)!)
+        answering++
+        const { promise, resolve } = Promise.withResolvers<number>()
+        setTimeout(
+          () => {
+            answering--
+            resolve(0)
+          },
+          free + roundMs / 2 - Date.now(),
+        )
+        return promise
+      },
+      [Symbol.dispose]() {},
+    }),
+    async telefuncDurableObjectCall() {},
+  }))
+  onTestFinished(() => links.close())
+  let seq = 0
+  function publish(slot?: string) {
+    published.set(++seq, Date.now())
+    const delivery = { routes: [], payload: Uint8Array.of(1), info: { seq, timestamp: 0 } }
+    return links.send({ name: 'peer' }, { kind: 'deliver', delivery }, { slot })
+  }
+  /** Publishes cursor frames at `hz` for `ms`. */
+  async function stream(hz: number, ms: number) {
+    const answers = []
+    for (let i = 0; i < (hz * ms) / 1000; i++) {
+      answers.push(publish('cursor'))
+      await vi.advanceTimersByTimeAsync(Math.round(((i + 1) * 1000) / hz) - Math.round((i * 1000) / hz))
+    }
+    return answers
+  }
+  return {
+    publish,
+    stream,
+    taken,
+    get answering() {
+      return answering
+    },
+    /** The most lag of the frames published since `seq`, once each went. */
+    lagSince(since: number) {
+      expect(lags.has(seq)).toBe(true)
+      return Math.max(...Array.from(lags).flatMap(([each, lag]) => (each > since ? [lag] : [])))
+    },
+    get seq() {
+      return seq
+    },
+  }
+}
+
+describe("the outgoing Cloudflare link's lossy frames, on a peer that serves them in its own time", () => {
+  beforeEach(useFakeTimers)
+
+  it.each([
+    [70, 400],
+    [500, 900],
+  ])('keep the newest of a 60 Hz cursor that a peer %i ms away serves at 12/s within %i ms', async (roundMs, most) => {
+    const peer = servingPeer(roundMs, 83)
+    await peer.stream(60, 10_000)
+    const tail = peer.seq - 120
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(peer.lagSince(tail)).toBeLessThan(most)
+  })
+
+  it('learn their round only from frames sent in time, so the lag stays flat through 40 s of overload', async () => {
+    const peer = servingPeer(70, 83)
+    await peer.stream(60, 40_000)
+    const tail = peer.seq - 120
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(peer.lagSince(tail)).toBeLessThan(400)
+  })
+
+  it.each([
+    ['a burst of 30 that a peer 50 ms away serves at 100/s', () => servingPeer(50, 10), burst],
+    ['a 60 Hz cursor on a peer 900 ms away', () => servingPeer(900, 5), (peer: Peer) => peer.stream(60, 10_000)],
+    [
+      'a 60 Hz cursor through a 150 ms stall of its peer every 2 s',
+      () => servingPeer(70, 5, { every: 2_000, ms: 150 }),
+      (peer: Peer) => peer.stream(60, 10_000),
+    ],
+  ])('go whole in %s', async (_case, open, publish) => {
+    const peer = open()
+    const answers = await publish(peer)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await Promise.all(answers)).toEqual(answers.map(() => 0))
+    expect(peer.taken).toHaveLength(answers.length)
+  })
+
+  /** Three frames a second apart, then 30 at once. */
+  async function burst(peer: Peer) {
+    const answers = []
+    for (let i = 0; i < 3; i++) {
+      answers.push(peer.publish('cursor'))
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    return [...answers, ...Array.from({ length: 30 }, () => peer.publish('cursor'))]
+  }
+
+  it('go freely again once the peer answers one with nothing waiting', async () => {
+    const peer = servingPeer(70, 83)
+    await peer.stream(60, 3_000)
+    // Within the link's idle second, so the same link sends the burst.
+    await vi.advanceTimersByTimeAsync(500)
+    expect(peer.answering).toBe(0)
+    const burst = Array.from({ length: 10 }, () => peer.publish('cursor'))
+    expect(peer.taken.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => peer.seq - 9 + i))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await Promise.all(burst)).toEqual(burst.map(() => 0))
+  })
+
+  it('add no timer while they wait', async () => {
+    const peer = servingPeer(70, 83)
+    await peer.stream(60, 2_000)
+    void peer.publish('cursor')
+    expect(peer.taken).not.toContain(peer.seq)
+    // The peer's answers and the link's idle timer.
+    expect(vi.getTimerCount()).toBe(peer.answering + 1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('waiting before a reliable frame go with it, and those after it keep waiting', async () => {
+    const peer = servingPeer(70, 83)
+    await peer.stream(60, 2_000)
+    const lossy = [peer.publish('cursor'), peer.publish('other')]
+    const seq = peer.seq + 1
+    expect(peer.taken).not.toContain(seq - 2)
+    expect(peer.taken).not.toContain(seq - 1)
+    const reliable = peer.publish()
+    void peer.publish('cursor')
+    expect(peer.taken.slice(-3)).toEqual([seq - 2, seq - 1, seq])
+    expect(peer.taken).not.toContain(seq + 1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await Promise.all([...lossy, reliable])).toEqual([0, 0, 0])
+  })
+})
+
+type Peer = ReturnType<typeof servingPeer>

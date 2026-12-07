@@ -7,6 +7,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import { LossyPace } from './lossyPace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,
@@ -61,6 +62,9 @@ type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 type Line = PressureLine<Entry> & {
   target: LinkTarget
   slots: Map<string, symbol>
+  /** The reliable frames waiting: the lossy frames before them go first. */
+  reliableQueued: number
+  pace: LossyPace
   inFlight: number
   windowBytes: number
   carrier: Carrier
@@ -222,6 +226,8 @@ class Links {
       target,
       queue: new Map(),
       slots: new Map(),
+      reliableQueued: 0,
+      pace: new LossyPace(),
       queued: 0,
       waitingSince: 0,
       hasDuplicates: false,
@@ -244,6 +250,7 @@ class Links {
     if (slot === undefined) {
       // Reliable frames mark an order boundary for subsequent lossy frames.
       line.slots.clear()
+      line.reliableQueued++
     } else {
       if (line.slots.has(slot)) {
         if (!this.pressure.canReplace(line, entry)) {
@@ -270,6 +277,7 @@ class Links {
 
   private pump(line: Line): void {
     this.pressure.coalesceWhenBehind(line)
+    const now = Date.now()
     for (const [key, entry] of line.queue) {
       const { send } = entry
       if (send === undefined || line.carrier.kind === 'draining') break
@@ -280,6 +288,7 @@ class Links {
         if (line.inFlight > 0) break
         line.carrier = { kind: 'closed' }
       }
+      if (entry.slot !== undefined && line.reliableQueued === 0 && !line.pace.takes(now)) break
       this.shift(line, key, entry)
       try {
         this.checkWanted(line.target.name, entry.options)
@@ -300,7 +309,8 @@ class Links {
         if (cap === undefined) line.windowBytes += entry.bytes
         else line.settledBytes += entry.bytes
         if (line.lastSentAt !== -Infinity) line.sparse = false
-        line.lastSentAt = Date.now()
+        line.lastSentAt = now
+        if (entry.slot !== undefined) line.pace.sent(entry, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
         entry.answer.reject(error)
@@ -329,8 +339,11 @@ class Links {
     carrier: ActiveCarrier,
   ): Promise<void> {
     try {
-      entry.answer.resolve(await send(carrier))
+      const answer = await send(carrier)
+      if (entry.slot !== undefined) line.pace.answered(entry, Date.now(), line.queue.size)
+      entry.answer.resolve(answer)
     } catch (error) {
+      if (entry.slot !== undefined) line.pace.failed(entry)
       entry.answer.reject(error)
       if (isOverloaded(error)) {
         this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
@@ -361,7 +374,8 @@ class Links {
   private shift(line: Line, key: symbol, entry: Entry): void {
     line.queue.delete(key)
     const { slot } = entry
-    if (slot !== undefined && line.slots.get(slot) === key) line.slots.delete(slot)
+    if (slot === undefined) line.reliableQueued--
+    else if (line.slots.get(slot) === key) line.slots.delete(slot)
     this.pressure.count(line, entry, -1)
     if (line.queue.size === 0) {
       line.waitingSince = 0
@@ -404,6 +418,7 @@ class Links {
     this.pressure.clear(line, (entry) => entry.answer.reject(error))
     line.queue.clear()
     line.slots.clear()
+    line.reliableQueued = 0
     line.waitingSince = 0
     line.hasDuplicates = false
     if (line.inFlight === 0) this.lines.delete(line.target.name)
