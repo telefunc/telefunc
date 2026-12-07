@@ -128,7 +128,10 @@ type LegacyShieldArgs<Args extends unknown[]> = [
   ...{
     [I in keyof Args]: Args[I] extends { [isVerifierKey]: true }
       ? Args[I]
-      : (Args[I] & { [isVerifierKey]?: never }) | BuiltinShield<NoInfer<Args[I]>> | BuiltinShield<any>
+      :
+          | (Args[I] & ({ [isVerifierKey]?: never } | null | undefined))
+          | BuiltinShield<NoInfer<Args[I]>>
+          | BuiltinShield<any>
   },
 ] & { '~standard'?: never }
 // `OptionalFields` lets an object omit a field whose type accepts `undefined`, as the built-in schemas do

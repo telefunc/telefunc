@@ -339,6 +339,15 @@ describe('shield', () => {
     shield<UpperArgs, UpperArgs, typeof upper>([t.nullable(t.string)], upper)
     // @ts-expect-error `undefined` isn't a `string`
     shield<UpperArgs, UpperArgs, typeof upper>(upper, [t.optional(t.string)])
+    const normalize = async (label: string | null) => label?.toUpperCase()
+    type NormalizeArgs = Parameters<typeof normalize>
+    const validators: NormalizeArgs = [t.nullable(t.string)]
+    shield<NormalizeArgs, NormalizeArgs, typeof normalize>(validators, normalize)
+    shield(validators, normalize)
+    shield(normalize, validators)
+    const reserved = async (_unused: undefined, label: string) => label
+    shield([undefined, t.string], reserved)
+    shield(reserved, [undefined, t.string])
 
     const settings = { language: 'en', pageSize: 10 }
     const getSetting = shield(
