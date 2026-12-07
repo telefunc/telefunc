@@ -21,6 +21,7 @@
   --control-h: 28px;
   --radius-control: 6px;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%2371717a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -42,6 +43,7 @@
   --shadow-lifted: 0 16px 40px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
   --danger: #f87171;
   --danger-soft: rgb(248 113 113 / 0.1);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23a1a1aa' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: dark;
 }
 
@@ -675,6 +677,13 @@ dialog::backdrop {
   gap: 16px;
 }
 
+/* Hairlines across the whole dialog, under the title and over the buttons. */
+.modal__header {
+  margin: -16px -18px 0;
+  padding: 12px 12px 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
 .modal h2,
 .drawer h2 {
   margin: 0;
@@ -708,8 +717,14 @@ dialog::backdrop {
   height: 32px;
 }
 
+.modal select {
+  appearance: none;
+  padding-right: 32px;
+  background: var(--surface) var(--chevron) no-repeat right 10px center / 12px;
+}
+
 .modal textarea {
-  resize: vertical;
+  resize: none;
 }
 
 .modal input:focus,
@@ -747,7 +762,9 @@ dialog::backdrop {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: 2px;
+  margin: 2px -18px -18px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
 }
 
 .modal__footer .button--danger {
