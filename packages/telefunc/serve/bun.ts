@@ -1,7 +1,9 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve } from '../node/server/telefunc.js'
+import { registerAsyncStorage } from '../node/server/context/context.js'
 import {
   configureTelefunctions,
   type Telefunctions,
@@ -14,6 +16,9 @@ import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js
 import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+registerAsyncStorage(AsyncLocalStorage)
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]

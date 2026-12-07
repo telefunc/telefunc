@@ -1,12 +1,21 @@
 export { getContext }
 export { provideTelefuncContext }
 export { PROVIDED_CONTEXT }
+export { composeContext }
 export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isObject } from '../../../utils/isObject.js'
-import { getRawContext, provideContext, restoreContext, isAsyncMode } from './context.js'
+import {
+  getRawContext,
+  getScopedContext,
+  restoreContext,
+  runProvidedContext,
+  enterProvidedContext,
+  isAsyncMode,
+} from './context.js'
+import type { Context } from './context.js'
 import { REQUEST_CONTEXT } from './requestContext.js'
 import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
@@ -59,10 +68,21 @@ function provideTelefuncContext(context: object, fn?: () => unknown): unknown {
     arguments.length === 1 || isCallable(fn),
     '[provideTelefuncContext(context, fn)] Argument `fn` should be a function',
   )
-  if (fn) return restoreContext({ [PROVIDED_CONTEXT]: context }, fn)
+  if (fn) return runProvidedContext(composeContext(getScopedContext(), context), fn)
   assertUsage(
     isAsyncMode(),
     '[provideTelefuncContext(context, fn)] Argument `fn` missing, see https://telefunc.com/migration/provideTelefuncContext',
   )
-  provideContext(context)
+  enterProvidedContext(composeContext(getScopedContext(), context))
+}
+
+/** A new scope keeps every key of `parent`: its provided fields are merged with `provided`, and `request` replaces its request. */
+function composeContext(parent: Context | null, provided?: object | null, request?: RequestContext): Context {
+  const next: Context = parent ? { ...parent } : {}
+  if (provided != null) {
+    const outerProvided = parent?.[PROVIDED_CONTEXT] as object | undefined
+    next[PROVIDED_CONTEXT] = outerProvided ? { ...outerProvided, ...provided } : provided
+  }
+  if (request !== undefined) next[REQUEST_CONTEXT] = request
+  return next
 }

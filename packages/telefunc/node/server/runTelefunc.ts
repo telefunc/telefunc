@@ -6,8 +6,8 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
-import { REQUEST_CONTEXT } from './context/requestContext.js'
+import { Telefunc, composeContext } from './context/getContext.js'
+import { getScopedContext, type Context } from './context/context.js'
 import { configReady } from './runTelefunc/viteCatalog.js'
 import { getCatalog } from './runTelefunc/catalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
@@ -264,6 +264,8 @@ const malformedRequest = {
 } as const
 
 async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
+  // Read before the first `await`: a `provideTelefuncContext(context, fn)` around `serve()` may only last while it runs synchronously.
+  const parentContext = getScopedContext()
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
   // pipe/get helpers, `getStreamReadableNode`) can read it synchronously.
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
@@ -272,7 +274,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   const requestContext = createRequestContext(httpRequestResolved.request)
   let response: HttpResponseParts | undefined
   try {
-    response = await runTelefunc_(httpRequestResolved, requestContext)
+    response = await runTelefunc_(httpRequestResolved, requestContext, parentContext)
   } catch (err: unknown) {
     handleTelefunctionBug(err)
     response = { ...serverError, err }
@@ -302,6 +304,7 @@ async function runTelefunc_(
     telefunctions?: Telefunctions
   },
   requestContext: RequestContext,
+  parentContext: Context | null,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
@@ -326,12 +329,7 @@ async function runTelefunc_(
     objectAssign(runContext, { logMalformedRequests })
   }
 
-  objectAssign(runContext, {
-    context: {
-      [PROVIDED_CONTEXT]: context,
-      [REQUEST_CONTEXT]: requestContext,
-    },
-  })
+  objectAssign(runContext, { context: composeContext(parentContext, context, requestContext) })
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {

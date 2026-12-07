@@ -30,7 +30,7 @@ function callLocalTelefunction(
   )
   const id = { telefunctionName, telefuncFilePath: '' }
   const context = getRawContext()
-  const runInContext: RunInContext = context ? (fn) => restoreContext(context, fn) : (fn) => fn()
+  const runInContext: RunInContext = (fn) => restoreContext(context, fn)
   const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
   if (signal.aborted) return Promise.reject(makeAbortError(undefined, id))
   return run(telefunction)

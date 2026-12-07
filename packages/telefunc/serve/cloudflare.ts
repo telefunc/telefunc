@@ -9,6 +9,7 @@ import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js
 import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
+import { registerAsyncStorage } from '../node/server/context/context.js'
 import { configureTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import type { Client } from '../client/createClient.js'
@@ -43,6 +44,8 @@ const asyncHooksModule = 'node:async_hooks'
 const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
   () => null,
 )
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+if (asyncHooks?.AsyncLocalStorage) registerAsyncStorage(asyncHooks.AsyncLocalStorage)
 
 /** A Durable Object takes a WebSocket message of 32 MiB at most. */
 const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024

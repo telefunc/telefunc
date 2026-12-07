@@ -1,7 +1,9 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/deno'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve } from '../node/server/telefunc.js'
+import { registerAsyncStorage } from '../node/server/context/context.js'
 import {
   configureTelefunctions,
   type Telefunctions,
@@ -14,6 +16,9 @@ import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { denoHooks, terminateDenoPeer } from '../workarounds/crosswsDeno.js'
+
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+registerAsyncStorage(AsyncLocalStorage)
 
 type DenoWs = ReturnType<typeof crossws>
 type DenoInfo = Parameters<DenoWs['handleUpgrade']>[1]

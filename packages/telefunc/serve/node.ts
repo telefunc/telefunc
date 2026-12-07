@@ -2,7 +2,9 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
+import { registerAsyncStorage } from '../node/server/context/context.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
@@ -25,6 +27,9 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
+
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+registerAsyncStorage(AsyncLocalStorage)
 
 declare module 'crossws' {
   interface PeerContext {
