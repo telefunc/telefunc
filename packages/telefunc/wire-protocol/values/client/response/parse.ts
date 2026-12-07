@@ -12,7 +12,7 @@ import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { abortOnSignal } from '../../../../client/remoteTelefunctionCall/errors.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
@@ -30,9 +30,8 @@ import { PUMP_TAG } from '../../sendChunks.js'
 type CallContext = {
   telefunctionName: string
   telefuncFilePath: string
-  abortController: AbortController
+  abort: CallAbort
   requestCloseHandlers: CloseHandler[]
-  retain?: () => () => void
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
 }
 
@@ -59,12 +58,7 @@ async function parseResponse(
   if (isStreaming) {
     assert(response.body)
     const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-    const streamReader = new InlineStreamReader(
-      reader,
-      callContext,
-      contentType.includes('text/event-stream'),
-      callContext.retain?.(),
-    )
+    const streamReader = new InlineStreamReader(reader, callContext, { sse: contentType.includes('text/event-stream') })
     try {
       const metaText = textDecoder.decode(await streamReader.readMetadata())
       return await reviveResponse(metaText, callContext, connection, streamReader)
@@ -94,8 +88,7 @@ async function reviveResponse(
   let demuxer: FrameDemuxer | undefined
   const createdChannels: ClientChannel<any, any>[] = []
   function track<Channel extends ClientChannel<any, any>>(channel: Channel): Channel {
-    const release = callContext.retain?.()
-    if (release) channel.onClose(release)
+    channel.onClose(callContext.abort.hold())
     createdChannels.push(channel)
     return channel
   }
@@ -144,7 +137,7 @@ async function reviveResponse(
     function handOut(revived) {
       const { value, abort, close, onEnd } = revived
       if (value instanceof PendingValue) {
-        const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
+        const forgetAbort = callContext.abort.onAbort(abort)
         allCloseHandlers.push(close)
         void value.promise.then(forgetAbort, forgetAbort)
         pendingValues.push(value)
@@ -154,14 +147,10 @@ async function reviveResponse(
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
       const forget = connection.session.gcRegistry.register(wrapper, close)
-      const forgetAbort = abortOnSignal(
-        callContext.abortController.signal,
-        (error) => {
-          forget()
-          abort(error)
-        },
-        callContext,
-      )
+      const forgetAbort = callContext.abort.onAbort((error) => {
+        forget()
+        abort(error)
+      })
       const release = () => {
         forget()
         forgetAbort()
@@ -198,7 +187,7 @@ async function reviveResponse(
 
   const { ret } = parsed
   if (isObjectOrFunction(ret)) {
-    setAbortController(ret, callContext.abortController)
+    setAbortController(ret, callContext.abort.controller)
     setCloseHandlers(ret, closeHandlers)
     addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
   }

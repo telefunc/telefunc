@@ -1,7 +1,7 @@
 export { remoteTelefunctionCall, canonicalHeaders }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
-import { throwAbortError } from './remoteTelefunctionCall/errors.js'
+import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { assertTelefuncUrl, assertTelefuncUrlOrigin } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { getClientExtensionTypes, resolveClientConfig } from './clientConfig.js'
@@ -36,13 +36,11 @@ function remoteTelefunctionCall(
   }
 
   const pending = getPendingContext()
-  const abortController = new AbortController()
-  const signal = pending?.signal
+  const abort = new CallAbort({ telefunctionName, telefuncFilePath }, pending?.signal)
   let result: Promise<unknown>
-  if (signal?.aborted) {
+  if (abort.signal.aborted) {
     // An aborted call reads none of its arguments.
-    abortController.abort()
-    result = rejectAborted(telefunctionName, telefuncFilePath)
+    result = abort.rejectCall()
   } else {
     const config = client
       ? {
@@ -71,8 +69,7 @@ function remoteTelefunctionCall(
         telefunctionName,
         args: telefunctionArgs,
         headers,
-        controller: abortController,
-        externalSignal: signal,
+        abort,
       })
     } else {
       // A caller can update the context object after wrapping.
@@ -92,7 +89,7 @@ function remoteTelefunctionCall(
         telefuncUrl,
         headers,
         fetch,
-        abortController,
+        abort,
         session,
         connectionKey,
         channelIdleTimeout: pending?.channel?.idleTimeout,
@@ -102,55 +99,33 @@ function remoteTelefunctionCall(
       }
 
       session.startCall()
-      const externalAbort = () => abortController.abort()
-      let owners = 1
-      const release = () => {
-        if (--owners === 0) signal?.removeEventListener('abort', externalAbort)
-      }
-      const retain = () => {
-        owners++
-        return release
-      }
       try {
-        if (signal?.aborted) {
-          abortController.abort()
-          result = rejectAborted(telefunctionName, telefuncFilePath)
-          release()
-          session.finishCall()
-        } else {
-          signal?.addEventListener('abort', externalAbort, { once: true })
-          const context = { ...callContext, retain: signal ? retain : undefined }
-          const request = serializeTelefunctionArguments(context, telefunctionArgs)
-          result = runCall({ ...context, ...request }, release)
-        }
+        const request = serializeTelefunctionArguments(callContext, telefunctionArgs)
+        result = runCall({ ...callContext, ...request })
       } catch (error) {
-        release()
+        abort.release()
         session.finishCall()
-        abortController.abort()
+        abort.abort()
         throw error
       }
     }
   }
 
-  setAbortController(result, abortController)
-  addAsyncGeneratorInterface(result, abortController)
+  setAbortController(result, abort.controller)
+  addAsyncGeneratorInterface(result, abort.controller)
   return result
 }
 
-async function runCall(context: Parameters<typeof makeHttpRequest>[0], release: () => void): Promise<unknown> {
+async function runCall(context: Parameters<typeof makeHttpRequest>[0]): Promise<unknown> {
   try {
     return await makeHttpRequest(context)
   } catch (error) {
-    context.abortController.abort()
+    context.abort.abort()
     throw error
   } finally {
-    release()
+    context.abort.release()
     context.session.finishCall()
   }
-}
-
-async function rejectAborted(telefunctionName: string, telefuncFilePath: string): Promise<never> {
-  throwAbortError(telefunctionName, telefuncFilePath, undefined)
 }
 
 function getExplicitSession(

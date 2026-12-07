@@ -10,6 +10,7 @@ import { throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
+import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
@@ -34,8 +35,7 @@ async function makeHttpRequest(callContext: {
   headers?: Record<string, string>
   fetch: typeof globalThis.fetch
   session: Session
-  retain?: () => () => void
-  abortController: AbortController
+  abort: CallAbort
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
@@ -58,10 +58,10 @@ async function makeHttpRequest(callContext: {
         ...requestKindHeader,
         ...callContext.headers,
       },
-      signal: callContext.abortController.signal,
+      signal: callContext.abort.signal,
     })
   } catch (err) {
-    if (callContext.abortController.signal.aborted) {
+    if (callContext.abort.signal.aborted) {
       throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
     }
     throw new ConnectionError()

@@ -7,7 +7,8 @@ import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { noop } from '../../../utils/noop.js'
 import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
-import { abortOnSignal, makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
+import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
+import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ServerChannel, hasServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { getRawContext, restoreContext } from '../context/context.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
@@ -17,7 +18,7 @@ type RunInContext = <T>(fn: () => T) => T
 
 function callLocalTelefunction(
   telefunctions: Telefunctions,
-  { telefunctionName, args, headers, controller, externalSignal }: LocalTelefunctionCall,
+  { telefunctionName, args, headers, abort }: LocalTelefunctionCall,
 ): Promise<unknown> {
   assertUsage(
     !headers,
@@ -28,37 +29,31 @@ function callLocalTelefunction(
     typeof telefunction === 'function',
     `No in-process telefunction named "${telefunctionName}" was provided to \`new Telefunc()\`.`,
   )
-  const id = { telefunctionName, telefuncFilePath: '' }
   const context = getRawContext()
   const runInContext: RunInContext = (fn) => restoreContext(context, fn)
-  const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal
-  if (signal.aborted) return Promise.reject(makeAbortError(undefined, id))
   let returned: unknown
   try {
     returned = telefunction(...args)
-    assertTelefunctionResult(returned, id)
+    assertTelefunctionResult(returned, abort.id)
   } catch (err) {
+    abort.release()
     return Promise.reject(err)
   }
-  return waitForResult(resolveLocalResult(returned, signal, runInContext, id), signal, id)
+  const settled = resolveLocalResult(returned, abort, runInContext)
+  return waitForResult(settled, abort)
 }
 
 // Top-level so that the pending result, which may outlive an aborted call, doesn't keep the call's arguments alive.
-async function resolveLocalResult(
-  returned: unknown,
-  signal: AbortSignal,
-  runInContext: RunInContext,
-  id: TelefuncId,
-): Promise<unknown> {
+async function resolveLocalResult(returned: unknown, abort: CallAbort, runInContext: RunInContext): Promise<unknown> {
   const value: unknown = await returned
-  assertNoServerChannel(value, id)
+  assertNoServerChannel(value, abort.id)
   if (typeof ReadableStream === 'function' && value instanceof ReadableStream) {
-    if (signal.aborted && !value.locked) void value.cancel().catch(noop)
+    if (abort.signal.aborted && !value.locked) void value.cancel().catch(noop)
     return value
   }
   const iterable = value as AsyncIterable<unknown> | null | undefined
   if (typeof iterable?.[Symbol.asyncIterator] !== 'function') return value
-  return wrapAsyncIterable(iterable, signal, runInContext, id)
+  return wrapAsyncIterable(iterable, abort, runInContext)
 }
 
 function assertNoServerChannel(value: unknown, id: TelefuncId): void {
@@ -96,15 +91,11 @@ function containsServerChannel(value: unknown, seen: WeakSet<object>): boolean {
   return false
 }
 
-async function waitForResult<T>(value: T | PromiseLike<T>, signal: AbortSignal, id: TelefuncId): Promise<T> {
-  let clear = noop
-  const aborted = new Promise<never>((_, reject) => {
-    clear = abortOnSignal(signal, reject, id)
-  })
+async function waitForResult(settled: Promise<unknown>, abort: CallAbort): Promise<unknown> {
   try {
-    return await Promise.race([aborted, value])
+    return await abort.race(settled)
   } finally {
-    clear()
+    abort.release()
   }
 }
 
@@ -115,14 +106,15 @@ type DirectIterableState = {
   closing: Promise<unknown> | undefined
   clearAbort: () => void
   forgetGc: () => void
+  releaseSignal: () => void
 }
 
 function wrapAsyncIterable(
   source: AsyncIterable<unknown>,
-  signal: AbortSignal,
+  abort: CallAbort,
   runInContext: RunInContext,
-  id: TelefuncId,
 ): AsyncGenerator<unknown> {
+  const { signal, id } = abort
   // An iterator (an async generator, `events.on()`) may already hold resources; an iterable subscribes on first read.
   const unread = source as AsyncIterable<unknown> & Partial<AsyncIterator<unknown>>
   const unreadIterator =
@@ -135,6 +127,7 @@ function wrapAsyncIterable(
     closing: undefined,
     clearAbort: noop,
     forgetGc: noop,
+    releaseSignal: noop,
   }
   const generator = read()
   // Like a wire generator's return(), return() and throw() release the source first, allowing cooperative sources such as `events.on()` to settle a pending read.
@@ -146,7 +139,7 @@ function wrapAsyncIterable(
     generator,
     new WeakMap<object, CloseHandler>([[generator, () => closeDirectIterable(state, runInContext)]]),
   )
-  if (unreadIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
+  attachDirectLifecycle(generator, state, abort, runInContext)
   return generator
 
   async function endAfterClosing<T>(end: () => Promise<T>): Promise<T> {
@@ -170,15 +163,10 @@ function wrapAsyncIterable(
         return
       }
       state.iterator = iterator
-      if (!unreadIterator) attachDirectLifecycle(generator, state, signal, runInContext, id)
       while (true) {
         if (signal.aborted) throw makeAbortError(undefined, id)
         if (state.closed) return
-        const next = await waitForResult(
-          runInContext(() => iterator.next()),
-          signal,
-          id,
-        )
+        const next = await abort.race(runInContext(() => iterator.next()))
         if (signal.aborted) throw makeAbortError(undefined, id)
         if (next.done) {
           state.closed = true
@@ -201,22 +189,17 @@ function wrapAsyncIterable(
 function attachDirectLifecycle(
   target: object,
   state: DirectIterableState,
-  signal: AbortSignal,
+  abort: CallAbort,
   runInContext: RunInContext,
-  id: TelefuncId,
 ): void {
-  if (state.closed) return
+  state.releaseSignal = abort.hold()
   state.forgetGc = getGcRegistry().register(target, () => {
     void closeDirectIterable(state, runInContext).catch(noop)
   })
-  // Last: an already aborted signal closes at once, which also forgets the GC entry.
-  state.clearAbort = abortOnSignal(
-    signal,
-    () => {
-      void closeDirectIterable(state, runInContext).catch(noop)
-    },
-    id,
-  )
+  // Last: an already aborted call closes at once, which also forgets the GC entry.
+  state.clearAbort = abort.onAbort(() => {
+    void closeDirectIterable(state, runInContext).catch(noop)
+  })
 }
 
 function releaseDirectLifecycle(state: DirectIterableState): void {
@@ -224,6 +207,8 @@ function releaseDirectLifecycle(state: DirectIterableState): void {
   state.forgetGc = noop
   state.clearAbort()
   state.clearAbort = noop
+  state.releaseSignal()
+  state.releaseSignal = noop
 }
 
 async function closeDirectIterable(state: DirectIterableState, runInContext: RunInContext): Promise<void> {

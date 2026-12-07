@@ -12,6 +12,7 @@ import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest
 import { createRequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
+import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
 import { STREAM_TRANSPORT } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
 import type { AbortError } from '../../shared/Abort.js'
@@ -447,13 +448,13 @@ async function roundTrip(
         : new Response(result.body as ReadableStream<Uint8Array<ArrayBuffer>>, {
             headers: { 'content-type': 'application/octet-stream' },
           })
-    const abortController = new AbortController()
+    const id = { telefunctionName: 'testFn', telefuncFilePath: '/pages/spec/ref-identity.telefunc.ts' }
+    const abort = new CallAbort(id)
     const parsed = (await parseResponse(
       response,
       {
-        telefunctionName: 'testFn',
-        telefuncFilePath: '/pages/spec/ref-identity.telefunc.ts',
-        abortController,
+        ...id,
+        abort,
         requestCloseHandlers: [],
         extensionResponseTypes: opts.clientExtensions ?? [],
       },
@@ -464,7 +465,7 @@ async function roundTrip(
         fetchImpl: globalThis.fetch.bind(globalThis),
       },
     )) as { ret: unknown }
-    return { ret: parsed.ret, abortController }
+    return { ret: parsed.ret, abortController: abort.controller }
   } finally {
     const index = config.extensions.findIndex((extension) => extension.name === extensionName)
     if (index >= 0) config.extensions.splice(index, 1)

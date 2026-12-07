@@ -12,22 +12,21 @@ import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.
 import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { abortOnSignal, makeAbortError } from './errors.js'
+import { makeAbortError } from './errors.js'
+import type { CallAbort } from './CallAbort.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { noop } from '../../utils/noop.js'
 import { randomUuid } from '../../utils/randomUuid.js'
-import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
   telefuncFilePath: string
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
-  abortController: AbortController
-  retain?: () => () => void
+  abort: CallAbort
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
@@ -113,7 +112,7 @@ function registerRequestCleanup(
   { close, abort, onEnd }: Omit<Replaced, 'value'>,
   callContext: CallContext,
 ): CloseHandler {
-  const releaseSignal = callContext.retain?.()
+  const releaseSignal = callContext.abort.hold()
   let released = false
   let forgetAbort = noop
   const release = () => {
@@ -122,7 +121,7 @@ function registerRequestCleanup(
     forget()
     forgetAbort()
     forgetIdle?.()
-    releaseSignal?.()
+    releaseSignal()
   }
   const closeValue = () => {
     release()
@@ -130,14 +129,10 @@ function registerRequestCleanup(
   }
   const forget = callContext.session.gcRegistry.register(value, closeValue)
   const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
-  forgetAbort = abortOnSignal(
-    callContext.abortController.signal,
-    (error) => {
-      release()
-      abort(error)
-    },
-    callContext,
-  )
+  forgetAbort = callContext.abort.onAbort((error) => {
+    release()
+    abort(error)
+  })
   onEnd?.(release)
   return closeValue
 }

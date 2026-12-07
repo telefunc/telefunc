@@ -3,14 +3,14 @@ export type { ClientState, ClientRenderConfig, LocalTelefunctionCall }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
+import type { CallAbort } from '../client/remoteTelefunctionCall/CallAbort.js'
 
 type ClientRenderConfig = { url: string; canonicalHeaders: string }
 type LocalTelefunctionCall = {
   telefunctionName: string
   args: unknown[]
   headers?: Record<string, string>
-  controller: AbortController
-  externalSignal?: AbortSignal
+  abort: CallAbort
 }
 type LocalTelefunctionInvoker = (call: LocalTelefunctionCall) => Promise<unknown>
 type ClientState = {
