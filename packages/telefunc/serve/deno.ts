@@ -53,7 +53,7 @@ function telefunc<T extends Telefunctions<T>>(options: TelefunctionsOption<T> = 
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        await configReady()
+        if (!(await configReady())) return new Response(null, { status: 500 })
         const { transports } = getServerConfig().channel
         if (!transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, info) as Response | Promise<Response>

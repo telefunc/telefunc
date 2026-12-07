@@ -83,7 +83,7 @@ vi.mock('../../../node/server/telefunc.js', () => ({
 }))
 
 vi.mock('../../../node/server/runTelefunc/viteCatalog.js', () => ({
-  configReady: vi.fn(async () => {}),
+  configReady: vi.fn(async () => true),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({

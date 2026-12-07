@@ -151,7 +151,7 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
-          await configReady()
+          if (!(await configReady())) return new Response(null, { status: 500 })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -191,13 +191,15 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
-      await configReady()
+      const ready = await configReady()
       const config = getServerConfig()
 
       const binding = getBinding(env)
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
+      // A failed build entry leaves `config.channel` at its defaults; HTTP calls still answer per telefunction.
+      if (isWebSocketRequest && !ready) return new Response(null, { status: 500 })
       if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
         return new Response(null, { status: 400 })
       }

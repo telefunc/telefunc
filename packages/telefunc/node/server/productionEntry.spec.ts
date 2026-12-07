@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
+import { once } from 'node:events'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { setTelefuncLoaders } from './runTelefunc/viteCatalog/loadBuildEntry.js'
+import { configReady } from './runTelefunc/viteCatalog.js'
+import { Telefunc } from '../../serve/node.js'
 
 // A build made with another Telefunc version
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
@@ -32,4 +37,45 @@ describe('a production entry that fails to load', () => {
     expect((await call('', { hello: async () => 'passed' })).statusCode).toBe(200)
     consoleError.mockRestore()
   })
+
+  it('refuses a WebSocket upgrade, whose transports it cannot know, and still answers explicit telefunctions', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const telefunc = new Telefunc({ telefunctions: { hello: async () => 'passed' } })
+    const server = createServer(async (req, res) => {
+      if (!(await telefunc.serve({ req, res }))) res.writeHead(404).end()
+    })
+    telefunc.installWebSocket(server)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as AddressInfo
+    expect(await upgradeStatus(port)).toBe(500)
+    expect(await configReady()).toBe(false)
+    expect((await call('', { hello: async () => 'passed' })).statusCode).toBe(200)
+    expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
+    server.close()
+    consoleError.mockRestore()
+  })
 })
+
+async function upgradeStatus(port: number): Promise<number> {
+  const upgrade = request({
+    host: '127.0.0.1',
+    port,
+    path: '/_telefunc?_telefunc=ws',
+    headers: {
+      connection: 'Upgrade',
+      upgrade: 'websocket',
+      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      'sec-websocket-version': '13',
+    },
+  })
+  upgrade.end()
+  return new Promise((resolve, reject) => {
+    upgrade.once('response', (response) => resolve(response.resume().statusCode!))
+    upgrade.once('upgrade', (response, socket) => {
+      socket.destroy()
+      resolve(response.statusCode!)
+    })
+    upgrade.once('error', reject)
+  })
+}

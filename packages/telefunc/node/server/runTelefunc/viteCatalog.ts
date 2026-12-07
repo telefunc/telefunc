@@ -15,7 +15,7 @@ import type { Catalog } from './catalog.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 
 const globalObject = getGlobalObject<{
-  serverProductionEntry?: { imported: Promise<void>; ready: Promise<void> }
+  serverProductionEntry?: { imported: Promise<void>; ready: Promise<boolean> }
 }>('viteCatalog.ts', {})
 
 // Vite's import.meta.glob() returns promises
@@ -46,19 +46,29 @@ function globCatalog(telefuncFilesGlob: GlobFiles, source: string): Catalog {
 }
 
 /** The settings the build wrote (such as `config.channel`) arrive with the server entry; in a dev server outside
- *  Vite's process, with Vite's virtual entry. */
-async function configReady(): Promise<void> {
-  await getServerProductionEntry()?.ready
+ *  Vite's process, with Vite's virtual entry. `false` when they failed to load. */
+async function configReady(): Promise<boolean> {
+  return (await getServerProductionEntry()?.ready) ?? true
 }
 
-/** `ready` logs a failed import and resolves; `imported` rejects with its error, which a telefunction call answers. */
+/** `ready` logs a failed import and is false; `imported` rejects with its error, which a telefunction call answers. */
 function getServerProductionEntry() {
   if (getViteDevServer() || config.telefuncFiles) return null
   if (!globalObject.serverProductionEntry) {
     const imported = importServerEntry()
-    globalObject.serverProductionEntry = { imported, ready: imported.catch(handleError) }
+    globalObject.serverProductionEntry = { imported, ready: isImported(imported) }
   }
   return globalObject.serverProductionEntry
+}
+
+async function isImported(imported: Promise<void>): Promise<boolean> {
+  try {
+    await imported
+    return true
+  } catch (err) {
+    handleError(err)
+    return false
+  }
 }
 
 async function importServerEntry(): Promise<void> {

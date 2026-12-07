@@ -128,7 +128,11 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
-    await configReady()
+    if (!(await configReady())) {
+      socket.once('finish', socket.destroy)
+      socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
       socket.once('finish', socket.destroy)
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
