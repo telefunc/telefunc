@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,68 +7,67 @@ import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { setTelefuncLoaders } from './runTelefunc/viteCatalog/loadBuildEntry.js'
 import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
 import { Telefunc } from '../../serve/node.js'
+import { projectInfo } from '../../utils/projectInfo.js'
 
-const entry = vi.hoisted(() => ({ readDenied: true }))
-
-// Deno without `--allow-read` denies looking for `dist/server`; then a build made with another Telefunc version
+// The build the server finds: none it may read (Deno without `--allow-read`), one of another Telefunc version, or one
+// of this version configured with `config.channel.transports = ['sse']`.
+type Build = 'unreadable' | 'stale' | 'sseOnly'
+const entry = vi.hoisted(() => ({ build: 'unreadable' as Build }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   importServerProductionEntry: async () => {
-    if (entry.readDenied) throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
-    setTelefuncLoaders({
-      loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }),
-      loadManifest: () => ({ version: '0.0.0', config: {} }),
-    })
+    if (entry.build === 'unreadable') throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
+    const manifest =
+      entry.build === 'stale'
+        ? { version: '0.0.0', config: {} }
+        : { version: projectInfo.projectVersion, config: { channel: { transports: ['sse'] } } }
+    setTelefuncLoaders({ loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }), loadManifest: () => manifest })
   },
 }))
 
-const call = (file: string | undefined, telefunctions?: Record<string, () => Promise<unknown>>) =>
-  serve({
+it('takes WebSocket upgrades of explicit telefunctions when it may not read the build', async () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => consoleError.mockRestore())
+  useBuild('unreadable')
+  expect(await upgradeStatus()).toBe(101)
+  expect(await isBuildEntryReady()).toBe(true)
+  expect(consoleError).not.toHaveBeenCalled()
+})
+
+it('fails every call of a `.telefunc.js` file and refuses a WebSocket upgrade when the build fails to load, and still answers explicit telefunctions', async () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => consoleError.mockRestore())
+  useBuild('stale')
+  registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
+  expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
+  expect(String(consoleError.mock.calls[0]![0])).toContain('Re-build your app')
+  expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
+  expect(await upgradeStatus()).toBe(500)
+  expect(await isBuildEntryReady()).toBe(false)
+  expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
+})
+
+it("refuses a WebSocket upgrade when the build's transports exclude WebSocket", async () => {
+  useBuild('sseOnly')
+  expect(await upgradeStatus()).toBe(400)
+  expect(await isBuildEntryReady()).toBe(true)
+})
+
+function useBuild(build: Build): void {
+  entry.build = build
+  delete (globalThis as any)._telefunc['buildEntry.ts']?.buildEntry
+}
+
+function call(file: string | undefined, telefunctions?: Record<string, () => Promise<unknown>>) {
+  return serve({
     url: '/_telefunc',
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file, name: 'hello', args: [] }),
     telefunctions,
   })
+}
 
-describe('Deno without read access', () => {
-  it('takes WebSocket upgrades of explicit telefunctions', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { port, server } = await listen()
-    expect(await upgradeStatus(port)).toBe(101)
-    expect(await isBuildEntryReady()).toBe(true)
-    expect(consoleError).not.toHaveBeenCalled()
-    server.close()
-    consoleError.mockRestore()
-    // The next tests import the production entry again
-    entry.readDenied = false
-    delete (globalThis as any)._telefunc['buildEntry.ts'].buildEntry
-  })
-})
-
-describe('a production entry that fails to load', () => {
-  it('fails every call of a `.telefunc.js` file, also of one the server imported', async () => {
-    registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
-    expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
-    expect(String(consoleError.mock.calls[0]![0])).toContain('Re-build your app')
-    expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
-    consoleError.mockRestore()
-  })
-
-  it('refuses a WebSocket upgrade, whose transports it cannot know, and still answers explicit telefunctions', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { port, server } = await listen()
-    expect(await upgradeStatus(port)).toBe(500)
-    expect(await isBuildEntryReady()).toBe(false)
-    expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
-    expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
-    server.close()
-    consoleError.mockRestore()
-  })
-})
-
-async function listen() {
+async function upgradeStatus(): Promise<number> {
   const telefunc = new Telefunc({ telefunctions: { hello: async () => 'passed' } })
   const server = createServer(async (req, res) => {
     if (!(await telefunc.serve({ req, res }))) res.writeHead(404).end()
@@ -76,13 +75,10 @@ async function listen() {
   telefunc.installWebSocket(server)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  return { port: (server.address() as AddressInfo).port, server }
-}
-
-async function upgradeStatus(port: number): Promise<number> {
+  onTestFinished(() => void server.close())
   const upgrade = request({
     host: '127.0.0.1',
-    port,
+    port: (server.address() as AddressInfo).port,
     path: '/_telefunc?_telefunc=ws',
     headers: {
       connection: 'Upgrade',

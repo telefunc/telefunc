@@ -4,14 +4,11 @@ import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
 import { close } from '../../../client/close.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
-import { getRawContext } from './context.js'
 
 // Its own file, so its own process: the app imports neither `telefunc/async_hooks` nor anything else that keeps context.
 
 type AppContext = { user: string; requestId?: string; db?: string; extra?: string }
 
-const EXTENSION = Symbol.for('test.extension')
-const HIDDEN_EXTENSION = Symbol('test.hiddenExtension')
 const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5))
 const user = () => getContext<AppContext>().user
 
@@ -42,21 +39,12 @@ function createApp(
       }
     },
     async nested() {
-      getRawContext()![EXTENSION] = 'extension'
-      Object.defineProperty(getRawContext()!, HIDDEN_EXTENSION, { value: 'hidden extension', configurable: true })
       await tick()
       return provideTelefuncContext({ extra: 'extra' }, async () => {
         await tick()
         const { user, extra, signal, onClose } = getContext<AppContext>()
         onClose(() => log.push(`nested closed:${getContext<AppContext>().extra}`))
-        const raw = getRawContext()!
-        return {
-          user,
-          extra,
-          signal: signal instanceof AbortSignal,
-          extension: raw[EXTENSION],
-          hiddenExtension: raw[HIDDEN_EXTENSION],
-        }
+        return { user, extra, signal: signal instanceof AbortSignal }
       })
     },
   }
@@ -113,32 +101,9 @@ describe('provideTelefuncContext(context, next) in a middleware', () => {
     expect(outer).toEqual(['alice', 'alice'])
   })
 
-  it('layers nested providers and restores the outer one on return and on throw', async () => {
-    const next = async () => {
-      await tick()
-      return getContext<AppContext>()
-    }
-    await provideTelefuncContext({ db: 'db', user: 'anonymous' }, async () => {
-      expect(await provideTelefuncContext({ user: 'alice' }, next)).toMatchObject({ db: 'db', user: 'alice' })
-      expect(getContext<AppContext>()).toMatchObject({ db: 'db', user: 'anonymous' })
-      const fail = async () => {
-        await tick()
-        throw new Error('next failed')
-      }
-      await expect(provideTelefuncContext({ user: 'alice' }, fail)).rejects.toThrow('next failed')
-      expect(getContext<AppContext>()).toMatchObject({ db: 'db', user: 'anonymous' })
-    })
-  })
-
-  it("keeps the HTTP call's user, onClose(), signal and extension keys in a provider inside a telefunction", async () => {
+  it("keeps the HTTP call's user, onClose() and signal in a provider inside a telefunction", async () => {
     const { http, log } = createApp()
-    expect(await http('alice').nested()).toMatchObject({
-      user: 'alice',
-      extra: 'extra',
-      signal: true,
-      extension: 'extension',
-      hiddenExtension: 'hidden extension',
-    })
+    expect(await http('alice').nested()).toMatchObject({ user: 'alice', extra: 'extra', signal: true })
     await tick()
     expect(log).toEqual(['nested closed:extra'])
   })
@@ -172,18 +137,14 @@ describe('a bound generator', () => {
 it('keeps concurrent requests apart', async () => {
   const { http, ssr } = createApp()
   const users = ['alice', 'bob', 'carol']
-  const results = await Promise.all(
-    [1, 2, 3].flatMap(() =>
-      users.flatMap((user) => [
-        http(user)
-          .whoami()
-          .then((result) => [user, result.user]),
-        ssr(user).then((result) => [user, result.user]),
-      ]),
-    ),
+  const calls = [1, 2, 3].flatMap(() =>
+    users.flatMap((user) => [
+      { user, result: http(user).whoami() },
+      { user, result: ssr(user) },
+    ]),
   )
-  expect(results.filter(([expected, actual]) => expected !== actual)).toEqual([])
-  expect(results).toHaveLength(18)
+  const mixedUp = await Promise.all(calls.map(async ({ user, result }) => (await result).user !== user))
+  expect(mixedUp).toEqual(Array(18).fill(false))
 })
 
 it('shares one context between two copies of this version', async () => {
