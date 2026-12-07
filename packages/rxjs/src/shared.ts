@@ -8,7 +8,6 @@ export {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
-  isRxObservable,
   isRxSubject,
 }
 export type {
@@ -39,19 +38,14 @@ function markSwallowed(err: unknown) {
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
 const SERIALIZER_PREFIX_SUBJECT = '!TelefuncSubject:'
 
-// Cross-instance checks: bundlers like Next.js can load `rxjs` in separate layers (e.g. RSC vs SSR) in one process.
-function isRxObservable(value: unknown): value is Observable<unknown> {
-  return isObservable(value)
-}
-
+// Not `instanceof Subject`: bundlers like Next.js can load two copies of `rxjs` in one process (rxjs's own `isObservable()` is duck-typed too)
 function isRxSubject(value: unknown): value is Subject<unknown> {
   return (
     isObservable(value) &&
     typeof (value as Subject<unknown>).next === 'function' &&
     typeof (value as Subject<unknown>).error === 'function' &&
     typeof (value as Subject<unknown>).complete === 'function' &&
-    typeof (value as Subject<unknown>).asObservable === 'function' &&
-    typeof (value as { _subscribe?: unknown })._subscribe === 'function'
+    typeof (value as Subject<unknown>).asObservable === 'function'
   )
 }
 

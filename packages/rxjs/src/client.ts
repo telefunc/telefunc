@@ -6,7 +6,7 @@ import type {
   ClientReplacerContext,
   ClientReviverContext,
 } from 'telefunc/client'
-import { Observable, Subject, config as rxjsConfig } from 'rxjs'
+import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
@@ -15,7 +15,6 @@ import {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
-  isRxObservable,
   isRxSubject,
   type ObservableContract,
   type SubjectContract,
@@ -112,7 +111,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
 const observableReplacer: ReplacerType<ObservableContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return isRxObservable(value)
+    return isObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })

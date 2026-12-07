@@ -7,7 +7,7 @@ import type {
   ServerReviverContext,
 } from 'telefunc'
 import { isPeerGone, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
-import { Observable, Subject, config as rxjsConfig } from 'rxjs'
+import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
 
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
@@ -15,7 +15,6 @@ import {
   wireSubject,
   wireSourceObservable,
   wireProxyObservable,
-  isRxObservable,
   isRxSubject,
   type ObservableContract,
   type SubjectContract,
@@ -72,7 +71,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return isRxObservable(value)
+    return isObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
@@ -143,7 +142,7 @@ export const rxjsExtension = {
   responseTypes: [subjectReplacer, observableReplacer],
   requestTypes: [subjectReviver, observableReviver],
   shieldTypes: {
-    observable: isRxObservable,
+    observable: isObservable,
     subject: isRxSubject,
   },
 } satisfies TelefuncServerExtension
