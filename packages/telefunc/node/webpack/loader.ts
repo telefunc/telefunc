@@ -11,10 +11,6 @@ let extensions: Extensions | undefined
 
 export default async function (this: Loader, input: string, inputMap?: SourceMap): Promise<void> {
   this.async()
-  if (typeof this.resource === 'string' && !this.resource.includes('.telefunc.') && !input.includes('telefunc')) {
-    this.callback(null, input, inputMap)
-    return
-  }
   const { id, root, isClientSide, isServerSide, isDev } = getInfo(this)
   const posixId = toPosixPath(id)
   const isTelefuncFile = posixId.includes('.telefunc.')
@@ -31,7 +27,7 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
     if (!transformed) return
     res = transformed
   }
-  // The extension imports don't shift lines, so the source map stays valid
+  // The extension imports go on the first line of code, so the source map's lines stay valid
   const withExtensions = await addExtensionImports(res.code, posixId, extensions, isServerSide)
   this.callback(null, withExtensions?.code ?? res.code, res.map)
 }
