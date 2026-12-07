@@ -62,13 +62,13 @@ function getServerProductionEntry() {
 }
 
 async function importServerEntry(): Promise<void> {
+  await importBundledEntry()
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
     const moduleExports = await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
     assert(hasProp(moduleExports, 'manifest', 'object'))
     applyManifest(moduleExports.manifest)
     return
   }
-  await importBundledEntry()
   if ((await loadTelefuncFilesWithImportBuild()) === null) {
     await importServerProductionEntry({ tolerateDoesNotExist: true })
   }

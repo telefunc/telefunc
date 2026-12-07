@@ -629,17 +629,17 @@ importers:
         version: link:../../packages/live
       drizzle-orm:
         specifier: 0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260615.1)(@electric-sql/pglite@0.5.16)(@libsql/client@0.18.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@3.4.7)
+        version: 0.45.4(@cloudflare/workers-types@5.20261203.1)(@electric-sql/pglite@0.5.16)(@libsql/client@0.18.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@3.4.7)
       telefunc:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: ^1.67.0
-        version: 1.72.1(@types/node@26.1.2)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0))(workerd@1.20261201.1)(wrangler@4.171.0(@cloudflare/workers-types@4.20260615.1)(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.32.0)))
+        version: 1.72.1(@types/node@26.1.2)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0))(workerd@1.20261201.1)(wrangler@4.171.0(@cloudflare/workers-types@5.20261203.1)(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.32.0)))
       '@cloudflare/workers-types':
-        specifier: ^4.20260305.1
-        version: 4.20260615.1
+        specifier: ^5.20261203.1
+        version: 5.20261203.1
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -648,7 +648,7 @@ importers:
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)
       wrangler:
         specifier: ^4.157.0
-        version: 4.171.0(@cloudflare/workers-types@4.20260615.1)(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.32.0))
+        version: 4.171.0(@cloudflare/workers-types@5.20261203.1)(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.32.0))
 
   test/@cloudflare_vite-plugin_without-vike:
     dependencies:
@@ -13095,18 +13095,6 @@ snapshots:
   dotenv@16.3.1: {}
 
   dotenv@17.4.2: {}
-
-  drizzle-orm@0.45.4(@cloudflare/workers-types@4.20260615.1)(@electric-sql/pglite@0.5.16)(@libsql/client@0.18.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@3.4.7):
-    optionalDependencies:
-      '@cloudflare/workers-types': 4.20260615.1
-      '@electric-sql/pglite': 0.5.16
-      '@libsql/client': 0.18.0
-      '@types/better-sqlite3': 9.6.0
-      '@types/pg': 8.20.4
-      better-sqlite3: 13.0.3
-      kysely: 0.29.8
-      pg: 8.23.1
-      postgres: 3.4.7
 
   drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261203.1)(@electric-sql/pglite@0.5.16)(@libsql/client@0.18.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@3.4.7):
     optionalDependencies:

@@ -1,7 +1,8 @@
-import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
+import { expect, fetch, getServerUrl, test } from '@brillout/test-e2e'
 import { upgradeStatus } from '../utils'
+import { runPreview } from './previewTest'
 
-run('pnpm run preview')
+runPreview('pnpm run preview')
 
 test("the server's first request, a WebSocket handshake, is refused as the build's `config.channel` says", async () => {
   expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
