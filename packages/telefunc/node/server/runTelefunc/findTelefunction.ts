@@ -83,13 +83,11 @@ async function findInFiles(runContext: FindContext & { telefuncFilePath: string 
       ]
         .filter(Boolean)
         .join(' ')
-      assert(!telefuncFilesAll.includes(telefuncFilePath))
-      errMsg += [telefuncFilePath, ...telefuncFilesAll]
-        .sort()
-        .map(
-          (filePath) => `\n  ${filePath} ${telefuncFilesAll.includes(filePath) ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
-        )
-        .join('')
+      errMsg += formatAvailableList(
+        telefuncFilePath,
+        telefuncFilesAll,
+        (filePath, exists) => `${filePath} ${exists ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
+      )
     } else {
       errMsg += `the file ${telefuncFilePath} doesn't export a telefunction named "${telefunctionName}". `
       const exportNames = Object.keys(fileExports).filter((exportName) => isCallable(fileExports[exportName]))
@@ -97,20 +95,27 @@ async function findInFiles(runContext: FindContext & { telefuncFilePath: string 
         errMsg += `(The file ${telefuncFilePath} doesn't export any telefunction.)`
       } else {
         errMsg += 'Found telefunctions:'
-        assert(!exportNames.includes(telefunctionName))
-        errMsg += [telefunctionName, ...exportNames]
-          .sort()
-          .map(
-            (exportName) =>
-              `\n  ${telefuncFilePath} ${
-                exportNames.includes(exportName)
-                  ? `exports telefunction ${exportName}() ✅`
-                  : `doesn't have an export "${exportName}" ❌`
-              }`,
-          )
-          .join('')
+        errMsg += formatAvailableList(
+          telefunctionName,
+          exportNames,
+          (exportName, exists) =>
+            `${telefuncFilePath} ${exists ? `exports telefunction ${exportName}() ✅` : `doesn't have an export "${exportName}" ❌`}`,
+        )
       }
     }
     return errMsg
   }
+}
+
+/** One line per name, `missing` among `found`, sorted: `describe` says whether each exists. */
+function formatAvailableList(
+  missing: string,
+  found: string[],
+  describe: (name: string, exists: boolean) => string,
+): string {
+  assert(!found.includes(missing))
+  return [missing, ...found]
+    .sort()
+    .map((name) => `\n  ${describe(name, found.includes(name))}`)
+    .join('')
 }

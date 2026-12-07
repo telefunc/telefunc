@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { setTelefuncLoaders } from './runTelefunc/viteCatalog/loadBuildEntry.js'
-import { configReady } from './runTelefunc/viteCatalog.js'
+import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
 import { Telefunc } from '../../serve/node.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 
@@ -25,7 +25,7 @@ it("refuses a WebSocket upgrade when the build's transports exclude WebSocket", 
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address() as AddressInfo
-  expect(await configReady()).toBe(true)
+  expect(await isBuildEntryReady()).toBe(true)
   const upgrade = request({
     host: '127.0.0.1',
     port,

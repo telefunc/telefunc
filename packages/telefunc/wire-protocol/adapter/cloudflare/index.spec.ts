@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
     setAdapterLimits: vi.fn(),
-    getServerConfig: vi.fn(() => ({ channel: { transports: ['WS'] } })),
+    getServerConfig: vi.fn(() => ({ channel: { transports: ['ws'] } })),
     telefuncMock: vi.fn(async () => ({
       statusCode: 200,
       headers: [['content-type', 'application/json']] as HeadersInit,
@@ -82,8 +82,8 @@ vi.mock('../../../node/server/telefunc.js', () => ({
   serveDurableObject: mocks.telefuncMock,
 }))
 
-vi.mock('../../../node/server/runTelefunc/viteCatalog.js', () => ({
-  configReady: vi.fn(async () => true),
+vi.mock('../../../node/server/runTelefunc/buildEntry.js', () => ({
+  isBuildEntryReady: vi.fn(async () => true),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({
@@ -141,7 +141,7 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableClose.mockReset()
   mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
-  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['WS'] } })
+  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['ws'] } })
   mocks.telefuncMock.mockClear()
   mocks.telefuncMock.mockResolvedValue({
     statusCode: 200,

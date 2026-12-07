@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { Hono } from 'hono'
 import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
@@ -187,176 +186,22 @@ it('keeps concurrent requests apart', async () => {
   expect(results).toHaveLength(18)
 })
 
-// The key the published `telefunc@0.4.1` stores provided context under.
-const PUBLISHED_PROVIDED_CONTEXT = Symbol.for('telefunc.providedContext')
-
-// What a dependency's own copy of the published `telefunc@0.4.1` does with the objects all copies share.
-function loadPublishedCopy() {
-  const shared = ((globalThis as { _telefunc?: Record<string, any> })._telefunc ??= {})
-  const syncState = (shared['context/sync.ts'] ??= { context: null })
-  const restoreContext_sync = (context: object, fn: () => unknown) => {
-    const previous = syncState.context
-    syncState.context = context
-    try {
-      return fn()
-    } finally {
-      syncState.context = previous
-    }
-  }
-  const globalObject = (shared['context.ts'] ??= {
-    getContext: () => syncState.context,
-    restoreContext: restoreContext_sync,
-    provideTelefuncContext: null,
-    neverRestored: true,
-    isAsyncMode: false,
-  })
-  return {
-    locale: () => globalObject.getContext()?.[PUBLISHED_PROVIDED_CONTEXT]?.locale,
-    provideTelefuncContext: (context: object, fn: () => unknown) =>
-      globalObject.restoreContext({ [PUBLISHED_PROVIDED_CONTEXT]: context }, fn),
-  }
-}
-
-describe("a dependency's published Telefunc copy shares the app's context", () => {
-  for (const dependencyFirst of [false, true]) {
-    it(`when imported ${dependencyFirst ? 'before' : 'after'} the app's copy`, async () => {
-      const shared = (globalThis as { _telefunc?: unknown })._telefunc
-      ;(globalThis as { _telefunc?: unknown })._telefunc = {}
-      vi.resetModules()
-      try {
-        let dependency = dependencyFirst ? loadPublishedCopy() : undefined
-        const app = await import('./getContext.js')
-        dependency ??= loadPublishedCopy()
-        const locales = await app.provideTelefuncContext({ locale: 'fr' }, async () => {
-          await tick()
-          const outer = dependency.locale()
-          const inner = dependency.provideTelefuncContext(
-            { locale: 'de' },
-            () => app.getContext<{ locale: string }>().locale,
-          )
-          return [outer, inner]
-        })
-        expect(locales).toEqual(['fr', 'de'])
-      } finally {
-        ;(globalThis as { _telefunc?: unknown })._telefunc = shared
-      }
-    })
-  }
-})
-
-// What a dependency's `import 'telefunc/async_hooks'` of the published `telefunc@0.4.1` does to the objects all copies share.
-function enablePublishedAsyncHooks() {
-  const shared = ((globalThis as { _telefunc?: Record<string, any> })._telefunc ??= {})
-  const asyncState: { asyncStore?: AsyncLocalStorage<object> } = (shared['getContext/async.ts'] ??= {})
-  const store = () => (asyncState.asyncStore ??= new AsyncLocalStorage())
-  const globalObject = shared['context.ts']
-  globalObject.getContext = () => asyncState.asyncStore?.getStore() ?? null
-  globalObject.provideTelefuncContext = (context: object) =>
-    store().enterWith({ [PUBLISHED_PROVIDED_CONTEXT]: context })
-  globalObject.restoreContext = (context: object | null, fn: () => unknown) => {
-    if (context === null) throw new Error('[telefunc@0.4.1][Bug]')
-    return store().run(context, fn)
-  }
-  globalObject.isAsyncMode = true
-}
-
-// The app's own copy of Telefunc, loaded afresh into a process whose dependency then enables its published hook.
-async function loadAppCopy() {
-  ;(globalThis as { _telefunc?: unknown })._telefunc = {}
-  vi.resetModules()
-  const app = await import('./getContext.js')
-  const { Telefunc } = await import('../../../serve/node.js')
-  const { createClient } = await import('../../../client/createClient.js')
-  let closed = 0
-  const locale = () => app.getContext<{ locale?: string }>().locale ?? null
-  const telefunctions = {
-    async language() {
-      const before = locale()
-      enablePublishedAsyncHooks()
-      await tick()
-      return [before, locale()]
-    },
-    async *rows() {
-      yield 1
-      await tick()
-      yield 2
-    },
-    async format() {
-      const { signal } = app.getContext()
-      app.provideTelefuncContext({ format: 'pdf' })
-      await tick()
-      const context = app.getContext<{ format?: string }>()
-      context.onClose(() => closed++)
-      return { locale: locale(), format: context.format, signal: context.signal === signal }
-    },
-  }
-  const api = createClient<typeof telefunctions>()
-  const telefunc = new Telefunc({ telefunctions, client: api })
-  const http = createClient<typeof telefunctions>({
-    url: 'http://localhost/_telefunc',
-    fetch: async (input, init) => {
-      const response = await telefunc.serve({ request: new Request(input, init), context: { locale: 'fr' } })
-      return response ?? new Response(null, { status: 404 })
-    },
-  })
-  return { app, api, http, closed: () => closed }
-}
-
-describe("a dependency's Telefunc copy that enables `telefunc/async_hooks`", () => {
+it('shares one context between two copies of this version', async () => {
   const shared = (globalThis as { _telefunc?: unknown })._telefunc
-  const restoreShared = () => {
+  ;(globalThis as { _telefunc?: unknown })._telefunc = {}
+  try {
+    vi.resetModules()
+    await import('../async_hooks.js')
+    const first = await import('./getContext.js')
+    vi.resetModules()
+    const second = await import('./getContext.js')
+    expect(() => second.getContext()).toThrow('Make sure to call provideTelefuncContext()')
+    const locale = await first.provideTelefuncContext({ locale: 'fr' }, async () => {
+      await tick()
+      return second.getContext<{ locale: string }>().locale
+    })
+    expect(locale).toBe('fr')
+  } finally {
     ;(globalThis as { _telefunc?: unknown })._telefunc = shared
   }
-
-  it('published, and loaded by a lazy import during a call, leaves the call its context', async () => {
-    try {
-      const { app, api } = await loadAppCopy()
-      expect(await app.provideTelefuncContext({ locale: 'fr' }, () => api.language())).toEqual(['fr', 'fr'])
-    } finally {
-      restoreShared()
-    }
-  })
-
-  it('published, leaves a bound generator called without context its rows', async () => {
-    try {
-      const { api } = await loadAppCopy()
-      enablePublishedAsyncHooks()
-      const rows: number[] = []
-      for await (const row of await api.rows()) rows.push(row)
-      expect(rows).toEqual([1, 2])
-    } finally {
-      restoreShared()
-    }
-  })
-
-  it('of this version shares one context with the app', async () => {
-    try {
-      ;(globalThis as { _telefunc?: unknown })._telefunc = {}
-      vi.resetModules()
-      await import('../async_hooks.js')
-      const first = await import('./getContext.js')
-      vi.resetModules()
-      const second = await import('./getContext.js')
-      expect(() => second.getContext()).toThrow('Make sure to call provideTelefuncContext()')
-      const locale = await first.provideTelefuncContext({ locale: 'fr' }, async () => {
-        await tick()
-        return second.getContext<{ locale: string }>().locale
-      })
-      expect(locale).toBe('fr')
-    } finally {
-      restoreShared()
-    }
-  })
-
-  it("published, keeps the HTTP call's context, signal and onClose() in `provideTelefuncContext(context)`", async () => {
-    try {
-      const { http, closed } = await loadAppCopy()
-      enablePublishedAsyncHooks()
-      expect(await http.format()).toMatchObject({ locale: 'fr', format: 'pdf', signal: true })
-      await tick()
-      expect(closed()).toBe(1)
-    } finally {
-      restoreShared()
-    }
-  })
 })

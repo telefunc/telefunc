@@ -6,15 +6,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import { registerAsyncStorage } from '../node/server/context/context.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig } from '../node/server/serverConfig.js'
-import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import {
   bindTelefunctions,
   type Telefunctions,
   type TelefunctionsOption,
 } from '../node/server/runTelefunc/telefunctions.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
 import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
@@ -22,13 +19,14 @@ import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { isTelefuncRequest, toResponse } from './shared.js'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { getUpgradeRefusal, isTelefuncRequest, toResponse } from './shared.js'
+import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
 
-// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await` on Node.js 22.0 to 22.2, which lack
+// `process.getBuiltinModule()`.
 registerAsyncStorage(AsyncLocalStorage)
 
 declare module 'crossws' {
@@ -94,9 +92,7 @@ function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
-      const httpResponse = await serveTelefunc(
-        context ? { request, context, telefunctions } : { request, telefunctions },
-      )
+      const httpResponse = await serveTelefunc({ request, context, telefunctions })
       return toResponse(httpResponse)
     }
 
@@ -128,14 +124,10 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
-    if (!(await configReady())) {
+    const refusal = await getUpgradeRefusal()
+    if (refusal !== null) {
       socket.once('finish', socket.destroy)
-      socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-      return
-    }
-    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
-      socket.once('finish', socket.destroy)
-      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
       return
     }
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'

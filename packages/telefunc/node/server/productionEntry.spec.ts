@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { setTelefuncLoaders } from './runTelefunc/viteCatalog/loadBuildEntry.js'
-import { configReady } from './runTelefunc/viteCatalog.js'
+import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
 import { Telefunc } from '../../serve/node.js'
 
 const entry = vi.hoisted(() => ({ readDenied: true }))
@@ -35,13 +35,13 @@ describe('Deno without read access', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { port, server } = await listen()
     expect(await upgradeStatus(port)).toBe(101)
-    expect(await configReady()).toBe(true)
+    expect(await isBuildEntryReady()).toBe(true)
     expect(consoleError).not.toHaveBeenCalled()
     server.close()
     consoleError.mockRestore()
     // The next tests import the production entry again
     entry.readDenied = false
-    delete (globalThis as any)._telefunc['viteCatalog.ts'].serverProductionEntry
+    delete (globalThis as any)._telefunc['buildEntry.ts'].buildEntry
   })
 })
 
@@ -60,7 +60,7 @@ describe('a production entry that fails to load', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { port, server } = await listen()
     expect(await upgradeStatus(port)).toBe(500)
-    expect(await configReady()).toBe(false)
+    expect(await isBuildEntryReady()).toBe(false)
     expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
     expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
     server.close()

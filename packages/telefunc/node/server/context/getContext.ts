@@ -1,6 +1,5 @@
 export { getContext }
 export { provideTelefuncContext }
-export { PROVIDED_CONTEXT } from './context.js'
 export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'

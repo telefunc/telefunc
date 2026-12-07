@@ -6,10 +6,9 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import type { Telefunc } from './context/getContext.js'
 import { composeContext, getScopedContext, type Context } from './context/context.js'
-import { configReady } from './runTelefunc/viteCatalog.js'
-import type { Telefunctions } from './runTelefunc/telefunctions.js'
+import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
+import type { HttpRequestResolved } from './telefunc.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
@@ -37,7 +36,6 @@ import {
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
 import { createRequestContext, type RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
-import type { GcRegistry } from '../../utils/GcRegistry.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -262,7 +260,7 @@ const malformedRequest = {
   headers: [] as [string, string][],
 } as const
 
-async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
+async function runTelefunc(httpRequestResolved: HttpRequestResolved): Promise<HttpResponseParts> {
   // Read before the first `await`: a `provideTelefuncContext(context, fn)` around `serve()` may only last while it runs synchronously.
   const parentContext = getScopedContext()
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
@@ -287,27 +285,15 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 }
 
 async function runTelefunc_(
-  {
-    request,
-    readable,
-    context,
-    clientGone,
-    gcRegistry,
-    telefunctions,
-  }: {
-    request: Request
-    readable?: StreamReadableNode
-    context?: Telefunc.Context
-    clientGone: AbortSignal
-    gcRegistry?: GcRegistry
-    telefunctions?: Telefunctions
-  },
+  httpRequest: HttpRequestResolved,
   requestContext: RequestContext,
   parentContext: Context | null,
 ): Promise<HttpResponseParts> {
+  const { request, readable, context, clientGone, gcRegistry, telefunctions } = httpRequest
   const runContext = { requestContext }
 
-  await configReady()
+  // The settings the build wrote, read through `getServerConfig()`, arrive with its entry.
+  await isBuildEntryReady()
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0

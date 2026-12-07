@@ -1,4 +1,5 @@
 export { serve, serveDurableObject, serveNode, telefunc }
+export type { HttpRequestResolved }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
@@ -72,14 +73,15 @@ type HttpRequest<T extends Telefunctions<T> = Telefunctions> =
  * @returns HTTP Response
  */
 async function serve<T extends Telefunctions<T>>(httpRequest: HttpRequest<T>): Promise<HttpResponse> {
-  assertHttpRequest(httpRequest, arguments.length)
+  assertUsage(arguments.length === 1, '`serve()`: all arguments should be passed as a single argument object.')
+  assertHttpRequest(httpRequest)
   assertRequestSignalFlag()
   return runRequest(httpRequest)
 }
 
 /** `serve()` in a Cloudflare Durable Object, whose own `gcRegistry` cleans up the values its calls are passed. */
 async function serveDurableObject(httpRequest: HttpRequest, gcRegistry: GcRegistry): Promise<HttpResponse> {
-  assertHttpRequest(httpRequest, 1)
+  assertHttpRequest(httpRequest)
   assertRequestSignalFlag()
   return runRequest(httpRequest, { gcRegistry })
 }
@@ -88,7 +90,11 @@ async function runRequest(
   httpRequest: HttpRequest,
   { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
 ): Promise<HttpResponse> {
-  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
+  const httpRequestResolved = {
+    ...resolveHttpRequest(httpRequest, response),
+    telefunctions: httpRequest.telefunctions,
+    gcRegistry,
+  }
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
@@ -119,19 +125,20 @@ function assertRequestSignalFlag(): void {
   )
 }
 
+type ServeNodeOptions = { context?: Telefunc.Context; telefunctions?: Telefunctions }
+
 /** Handles matching requests for the Node adapter and Vite's middleware. */
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  { context, telefunctions }: { context?: Telefunc.Context; telefunctions?: Telefunctions } = {},
+  options: ServeNodeOptions = {},
 ): Promise<boolean> {
   if (res.headersSent) return true
   const url = req.originalUrl || req.url
   if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER]) || !readRequestUrl(url)) return false
 
-  const input = { url, method: req.method || 'GET', readable: req, headers: req.headers, telefunctions }
-  const httpRequest = context ? { ...input, context } : input
-  assertHttpRequest(httpRequest, 1)
+  const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, ...options }
+  assertHttpRequest(httpRequest)
   const httpResponse = await runRequest(httpRequest, { response: res })
   // Another request listener may answer while the call runs.
   if (res.headersSent) {
@@ -165,7 +172,6 @@ function resolveHttpRequest(
       request: httpRequest.request,
       context: httpRequest.context,
       clientGone: httpRequest.request.signal,
-      telefunctions: httpRequest.telefunctions,
     }
   }
   // `url` is either the full URL (e.g. `request.url`) or only its pathname (e.g. `req.originalUrl`)
@@ -185,7 +191,6 @@ function resolveHttpRequest(
       context: httpRequest.context,
       clientGone,
       unwatch,
-      telefunctions: httpRequest.telefunctions,
     }
   }
   // Backward compat: construct a Request from primitives
@@ -198,12 +203,10 @@ function resolveHttpRequest(
     request,
     context: httpRequest.context,
     clientGone: request.signal,
-    telefunctions: httpRequest.telefunctions,
   }
 }
 
-function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
-  assertUsage(numberOfArguments === 1, '`serve()`: all arguments should be passed as a single argument object.')
+function assertHttpRequest(httpRequest: unknown) {
   assertUsage(httpRequest, '`serve(httpRequest)`: argument `httpRequest` is missing.')
   assertUsage(isObject(httpRequest), '`serve(httpRequest)`: argument `httpRequest` should be an object.')
   const hasRequest = hasProp(httpRequest, 'request')
@@ -226,12 +229,10 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     )
   }
   assertUsage(
-    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
+    httpRequest.context === undefined || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
-  if (hasProp(httpRequest, 'telefunctions') && httpRequest.telefunctions !== undefined) {
-    assertTelefunctions(httpRequest.telefunctions)
-  }
+  if (httpRequest.telefunctions !== undefined) assertTelefunctions(httpRequest.telefunctions)
   const allowedKeys = hasRequest
     ? ['request', 'context', 'telefunctions']
     : hasReadable

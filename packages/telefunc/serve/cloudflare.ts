@@ -6,14 +6,16 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
+import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
-import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { registerAsyncStorage } from '../node/server/context/context.js'
-import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
+import {
+  bindTelefunctions,
+  type Telefunctions,
+  type TelefunctionsOption,
+} from '../node/server/runTelefunc/telefunctions.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import type { Client } from '../client/createClient.js'
-import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -30,7 +32,7 @@ import {
 import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
-import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
+import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
@@ -44,7 +46,8 @@ const asyncHooksModule = 'node:async_hooks'
 const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
   () => null,
 )
-// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
+// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await` in a Worker that has
+// `node:async_hooks` without `process.getBuiltinModule()`.
 if (asyncHooks?.AsyncLocalStorage) registerAsyncStorage(asyncHooks.AsyncLocalStorage)
 
 /** A Durable Object takes a WebSocket message of 32 MiB at most. */
@@ -53,7 +56,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
+type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = TelefunctionsOption<T> & {
   bindingName?: string
   kvBindingName?: string
   instanceName?: string
@@ -61,10 +64,6 @@ type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   scale?: CloudflareScale
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
-  /** Telefunctions to serve without `.telefunc.js` files: the client calls them with `createClient()`, see https://telefunc.com/nestjs */
-  telefunctions?: T
-  /** A client that can call these telefunctions directly on the server. */
-  client?: Client<NoInfer<T>>
 }
 
 type ServeInput = {
@@ -151,14 +150,14 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
-          if (!(await configReady())) return new Response(null, { status: 500 })
+          const refusal = await getUpgradeRefusal()
+          if (refusal !== null) return new Response(null, { status: refusal })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const httpRequest = context ? { request, context, telefunctions } : { request, telefunctions }
-        const httpResponse = await serveDurableObject(httpRequest, this.gcRegistry)
+        const httpResponse = await serveDurableObject({ request, context, telefunctions }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
@@ -191,17 +190,14 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
   return {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
-      const ready = await configReady()
-      const config = getServerConfig()
 
       const binding = getBinding(env)
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
-      // A failed build entry leaves build settings unavailable; HTTP calls still answer per telefunction.
-      if (isWebSocketRequest && !ready) return new Response(null, { status: 500 })
-      if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
-        return new Response(null, { status: 400 })
+      if (isWebSocketRequest) {
+        const refusal = await getUpgradeRefusal()
+        if (refusal !== null) return new Response(null, { status: refusal })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
       const requestKind = isWebSocketRequest ? null : getRequestKind(request)

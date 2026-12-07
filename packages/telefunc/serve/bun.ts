@@ -1,24 +1,17 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve } from '../node/server/telefunc.js'
-import { registerAsyncStorage } from '../node/server/context/context.js'
 import {
   bindTelefunctions,
   type Telefunctions,
   type TelefunctionsOption,
 } from '../node/server/runTelefunc/telefunctions.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig } from '../node/server/serverConfig.js'
-import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
+import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
-
-// Lets `provideTelefuncContext(context, fn)` reach code that runs after an `await`.
-registerAsyncStorage(AsyncLocalStorage)
+import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -57,15 +50,14 @@ function telefunc<T extends Telefunctions<T>>(options: TelefunctionsOption<T> = 
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        if (!(await configReady())) return new Response(null, { status: 500 })
-        const { transports } = getServerConfig().channel
-        if (!transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
+        const refusal = await getUpgradeRefusal()
+        if (refusal !== null) return new Response(null, { status: refusal })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
       const sse = request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
       if (sse) server.timeout(request, 0)
-      const httpResponse = await serve(context ? { request, context, telefunctions } : { request, telefunctions })
+      const httpResponse = await serve({ request, context, telefunctions })
       const response = toResponse(httpResponse)
       const type = response.headers.get('content-type')
       if (!sse && (type === 'application/octet-stream' || type === 'text/event-stream')) server.timeout(request, 0)
