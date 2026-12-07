@@ -3,7 +3,7 @@ export { LossyPace }
 import { assert } from '../../../utils/assert.js'
 import { RecentLeast } from '../../flowControl/RecentLeast.js'
 
-/** In ms, how much later than its round a lossy frame may be answered before the line counts as behind. */
+/** In ms, at least how much later than its round a lossy frame may be answered before the line counts as behind. */
 const LATE_MS = 150
 
 type Sent = { at: number; behind: boolean }

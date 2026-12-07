@@ -166,7 +166,7 @@ class CloudflareBroadcast {
       const bucket = readLocationBucket(name)
       const count = relayCount(this.scale, bucket)
       try {
-        let loss: ForwardLoss | null | undefined
+        let loss: ForwardLoss | null
         if (count === 0) {
           loss = await deliverToMembers(links, members, delivery)
           // The delivery already logged direct lossy member failures.
@@ -183,7 +183,7 @@ class CloudflareBroadcast {
               ? await links.send(relay, frame, { settled: settled ? 'forward' : undefined, payloadKey: delivery })
               : sentAnswer(await links.send(relay, frame, { slot: delivery.slot, payloadKey: delivery }))
         }
-        if (loss == null) return
+        if (loss === null) return
         lost += loss.lost
         reason ??= loss.reason
       } catch (error) {

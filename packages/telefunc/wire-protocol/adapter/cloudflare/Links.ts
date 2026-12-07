@@ -107,7 +107,7 @@ class Links {
     frame: F,
     options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
   ): Promise<Answers[F['kind']]>
-  /** A newer frame of `slot` replaces this one while both wait. Its receiver answers after O(1) work. */
+  /** A newer frame of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
@@ -415,7 +415,8 @@ class Links {
           const superseded = line.queue.get(prior)
           if (superseded !== undefined) {
             this.shift(line, prior, superseded)
-            entry.replaced.push(superseded.answer, ...superseded.replaced)
+            superseded.replaced.push(superseded.answer, ...entry.replaced)
+            entry.replaced = superseded.replaced
           }
         }
         line.slots.set(slot, key)
