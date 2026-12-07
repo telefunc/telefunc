@@ -15,6 +15,8 @@ import {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
+  isRxObservable,
+  isRxSubject,
   type ObservableContract,
   type SubjectContract,
   type ObservableMessage,
@@ -82,7 +84,7 @@ const observableReviver: ReviverType<ObservableContract, ClientReviverContext> =
 const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   detect(value): value is Subject<unknown> {
-    return value instanceof Subject
+    return isRxSubject(value)
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
@@ -110,7 +112,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
 const observableReplacer: ReplacerType<ObservableContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return value instanceof Observable
+    return isRxObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })

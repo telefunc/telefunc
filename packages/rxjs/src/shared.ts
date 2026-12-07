@@ -8,6 +8,8 @@ export {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
+  isRxObservable,
+  isRxSubject,
 }
 export type {
   ObservableMetadata,
@@ -21,7 +23,7 @@ export type {
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import type { Subject, Subscriber } from 'rxjs'
-import { Observable, type Subscription } from 'rxjs'
+import { Observable, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -36,6 +38,22 @@ function markSwallowed(err: unknown) {
 
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
 const SERIALIZER_PREFIX_SUBJECT = '!TelefuncSubject:'
+
+// Cross-instance checks: bundlers like Next.js can load `rxjs` in separate layers (e.g. RSC vs SSR) in one process.
+function isRxObservable(value: unknown): value is Observable<unknown> {
+  return isObservable(value)
+}
+
+function isRxSubject(value: unknown): value is Subject<unknown> {
+  return (
+    isObservable(value) &&
+    typeof (value as Subject<unknown>).next === 'function' &&
+    typeof (value as Subject<unknown>).error === 'function' &&
+    typeof (value as Subject<unknown>).complete === 'function' &&
+    typeof (value as Subject<unknown>).asObservable === 'function' &&
+    typeof (value as { _subscribe?: unknown })._subscribe === 'function'
+  )
+}
 
 type ObservableMetadata = {
   channelId: string

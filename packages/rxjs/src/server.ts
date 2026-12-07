@@ -15,6 +15,8 @@ import {
   wireSubject,
   wireSourceObservable,
   wireProxyObservable,
+  isRxObservable,
+  isRxSubject,
   type ObservableContract,
   type SubjectContract,
   type ObservableMessage,
@@ -49,7 +51,7 @@ rxjsConfig.onUnhandledError = (err) => {
 const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   detect(value): value is Subject<unknown> {
-    return value instanceof Subject
+    return isRxSubject(value)
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
@@ -70,7 +72,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return value instanceof Observable
+    return isRxObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
@@ -141,8 +143,8 @@ export const rxjsExtension = {
   responseTypes: [subjectReplacer, observableReplacer],
   requestTypes: [subjectReviver, observableReviver],
   shieldTypes: {
-    observable: (input: unknown) => input instanceof Observable,
-    subject: (input: unknown) => input instanceof Subject,
+    observable: isRxObservable,
+    subject: isRxSubject,
   },
 } satisfies TelefuncServerExtension
 
