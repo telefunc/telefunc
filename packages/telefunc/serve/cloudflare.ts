@@ -198,7 +198,7 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
-      // A failed build entry leaves `config.channel` at its defaults; HTTP calls still answer per telefunction.
+      // A failed build entry leaves build settings unavailable; HTTP calls still answer per telefunction.
       if (isWebSocketRequest && !ready) return new Response(null, { status: 500 })
       if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
         return new Response(null, { status: 400 })

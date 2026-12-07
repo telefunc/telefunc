@@ -79,8 +79,13 @@ async function importServerEntry(): Promise<void> {
     return
   }
   await importBundledEntry()
-  if ((await loadTelefuncFilesWithImportBuild()) === null) {
+  if ((await loadTelefuncFilesWithImportBuild()) !== null) return
+  try {
     await importServerProductionEntry({ tolerateDoesNotExist: true })
+  } catch (err) {
+    // Deno without `--allow-read` denies looking for the optional `dist/server`, which an app without a build doesn't need.
+    if (err instanceof Error && err.name === 'NotCapable') return
+    throw err
   }
 }
 
