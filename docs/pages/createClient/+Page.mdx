@@ -7,7 +7,7 @@ Use `createClient()` from `telefunc/client` to call the telefunctions you pass t
 | Mode | Configuration | `shield()` | Context | Best for |
 |---|---|---|---|---|
 | <Link href="#setup">Client → server</Link> | `createClient()` (pass a full `url` in React Native) | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps |
-| <Link href="#server-side-rendering">Server → server (direct)</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Server-side rendering |
+| <Link href="#server-side-rendering">Server → server (direct)</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Not run (in-process) | <Link href="/getContext">Your server's `context`</Link> | Server-side rendering |
 | <Link href="#call-another-server">Server → server (`fetch`)</Link> | `createClient({ url, headers, fetch })` | Validates every call, on the other server | The other server's `context` | Other servers, microservices, Cloudflare service bindings |
 
 
