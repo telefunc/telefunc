@@ -13,8 +13,8 @@ const globalObject = getGlobalObject<{ buildEntry?: Promise<void> }>('buildEntry
 
 /** Imports the build's server entry, once per process: it brings the `.telefunc.js` files and the settings the build
  *  wrote (such as `config.channel`); in a dev server outside Vite's process, Vite's virtual entry brings the settings.
- *  Null where Vite's dev server or `config.telefuncFiles` gives the files. A failure is logged once, and rejects every
- *  wait for it. */
+ *  Null where Vite's dev server or `config.telefuncFiles` gives the files. A failure is logged once here, and rejects
+ *  every wait for it: each call that loads the `.telefunc.js` files then fails with it, and logs it as its own error. */
 function importBuildEntry(): Promise<void> | null {
   if (getViteDevServer() || config.telefuncFiles) return null
   if (!globalObject.buildEntry) {
