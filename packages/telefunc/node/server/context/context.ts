@@ -3,6 +3,7 @@ export { getScopedContext }
 export { restoreContext }
 export { runProvidedContext }
 export { enterProvidedContext }
+export { provideContext }
 export { registerAsyncStorage }
 export { installAsyncMode }
 export { isAsyncMode }
@@ -23,43 +24,48 @@ type Context = {
 /** `current` is what `getRawContext()` returns; `scoped` is what a new scope (a provider, an HTTP request) starts from. */
 type Binding = { current: Context | null; scoped: Context | null }
 type StorageConstructor = typeof AsyncLocalStorage
+type ProvideContext = (context: object) => void
 
 const NOT_IMPLEMENTED = /not implemented/i
 
+// Every Telefunc copy in the process reads and restores context through the functions on this shared object.
 const globalObject = getGlobalObject<{
+  getContext: () => Context | null
+  restoreContext: <T>(context: Context | null, fn: () => T) => T
+  provideTelefuncContext: ProvideContext | null
+  isAsyncMode: boolean
   asyncStorageCtor: StorageConstructor | null
   asyncStore: AsyncLocalStorage<Binding> | null
-  isAsyncMode: boolean
 }>('context.ts', {
+  getContext: readCurrentContext,
+  restoreContext: restoreInStorage,
+  provideTelefuncContext: null,
+  isAsyncMode: false,
   asyncStorageCtor: null,
   asyncStore: null,
-  isAsyncMode: false,
 })
+// Another Telefunc copy may have created it with functions that miss contexts kept in `AsyncLocalStorage`.
+if (!globalObject.isAsyncMode) {
+  globalObject.getContext = readCurrentContext
+  globalObject.restoreContext = restoreInStorage
+}
 
 // ── Public accessors ───────────────────────────────────────────────
 
 /** Get the unified context object. Extensions use this to read/write their own symbol keys. */
 function getRawContext(): Context | null {
-  if (globalObject.asyncStore) {
-    const binding = globalObject.asyncStore.getStore()
-    if (binding !== undefined) return binding.current
-  }
-  return getContext_sync()
+  return globalObject.getContext()
 }
 
 function getScopedContext(): Context | null {
-  if (globalObject.asyncStore) {
-    const binding = globalObject.asyncStore.getStore()
-    if (binding !== undefined) return binding.scoped
-  }
-  return getContext_sync()
+  const binding = globalObject.asyncStore?.getStore()
+  if (binding !== undefined) return binding.scoped
+  return globalObject.getContext()
 }
 
 /** Run `fn` with exactly `context`: `null` hides the caller's context. */
 function restoreContext<T>(context: Context | null, fn: () => T): T {
-  const store = globalObject.isAsyncMode ? activateAsyncStorage() : globalObject.asyncStore
-  if (store) return store.run({ current: context, scoped: context }, fn)
-  return restoreContext_sync(context, fn)
+  return globalObject.restoreContext(context, fn)
 }
 
 /** `provideTelefuncContext(context, fn)`: the context then also reaches code that runs after an `await`, where the runtime has `AsyncLocalStorage`. */
@@ -69,6 +75,11 @@ function runProvidedContext<T>(context: Context, fn: () => T): T {
 }
 
 /** `provideTelefuncContext(context)` of `telefunc/async_hooks`. */
+function provideContext(context: object): void {
+  assert(globalObject.provideTelefuncContext)
+  globalObject.provideTelefuncContext(context)
+}
+
 function enterProvidedContext(context: Context): void {
   const store = activateAsyncStorage()
   assert(store)
@@ -84,6 +95,18 @@ function enterProvidedContext(context: Context): void {
   }
 }
 
+function readCurrentContext(): Context | null {
+  const binding = globalObject.asyncStore?.getStore()
+  if (binding !== undefined) return binding.current
+  return getContext_sync()
+}
+
+function restoreInStorage<T>(context: Context | null, fn: () => T): T {
+  const store = globalObject.isAsyncMode ? activateAsyncStorage() : globalObject.asyncStore
+  if (store) return store.run({ current: context, scoped: context }, fn)
+  return restoreContext_sync(context, fn)
+}
+
 // ── AsyncLocalStorage ──────────────────────────────────────────────
 
 /** A server adapter hands over the runtime's `AsyncLocalStorage`; nothing uses it until `provideTelefuncContext(context, fn)` is first called. */
@@ -92,7 +115,10 @@ function registerAsyncStorage(ctor: StorageConstructor): void {
 }
 
 /** `telefunc/async_hooks`: every context is kept in `AsyncLocalStorage`. */
-function installAsyncMode(ctor: StorageConstructor): void {
+function installAsyncMode(ctor: StorageConstructor, provideTelefuncContext: ProvideContext): void {
+  globalObject.getContext = readCurrentContext
+  globalObject.restoreContext = restoreInStorage
+  globalObject.provideTelefuncContext = provideTelefuncContext
   globalObject.isAsyncMode = true
   registerAsyncStorage(ctor)
 }

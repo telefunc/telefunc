@@ -12,7 +12,7 @@ import {
   getScopedContext,
   restoreContext,
   runProvidedContext,
-  enterProvidedContext,
+  provideContext,
   isAsyncMode,
 } from './context.js'
 import type { Context } from './context.js'
@@ -73,12 +73,12 @@ function provideTelefuncContext(context: object, fn?: () => unknown): unknown {
     isAsyncMode(),
     '[provideTelefuncContext(context, fn)] Argument `fn` missing, see https://telefunc.com/migration/provideTelefuncContext',
   )
-  enterProvidedContext(composeContext(getScopedContext(), context))
+  provideContext(context)
 }
 
 /** A new scope keeps every key of `parent`: its provided fields are merged with `provided`, and `request` replaces its request. */
 function composeContext(parent: Context | null, provided?: object | null, request?: RequestContext): Context {
-  const next: Context = parent ? { ...parent } : {}
+  const next: Context = parent ? Object.defineProperties({}, Object.getOwnPropertyDescriptors(parent)) : {}
   if (provided != null) {
     const outerProvided = parent?.[PROVIDED_CONTEXT] as object | undefined
     next[PROVIDED_CONTEXT] = outerProvided ? { ...outerProvided, ...provided } : provided

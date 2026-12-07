@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
 import { close } from '../../../client/close.js'
-import { getContext, provideTelefuncContext } from './getContext.js'
+import { getContext, provideTelefuncContext, PROVIDED_CONTEXT } from './getContext.js'
 import { getRawContext } from './context.js'
 
 // Its own file, so its own process: the app imports neither `telefunc/async_hooks` nor anything else that keeps context.
@@ -11,6 +11,7 @@ import { getRawContext } from './context.js'
 type AppContext = { user: string; requestId?: string; db?: string; extra?: string }
 
 const EXTENSION = Symbol.for('test.extension')
+const HIDDEN_EXTENSION = Symbol('test.hiddenExtension')
 const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5))
 const user = () => getContext<AppContext>().user
 
@@ -42,12 +43,20 @@ function createApp(
     },
     async nested() {
       getRawContext()![EXTENSION] = 'extension'
+      Object.defineProperty(getRawContext()!, HIDDEN_EXTENSION, { value: 'hidden extension', configurable: true })
       await tick()
       return provideTelefuncContext({ extra: 'extra' }, async () => {
         await tick()
         const { user, extra, signal, onClose } = getContext<AppContext>()
         onClose(() => log.push(`nested closed:${getContext<AppContext>().extra}`))
-        return { user, extra, signal: signal instanceof AbortSignal, extension: getRawContext()![EXTENSION] }
+        const raw = getRawContext()!
+        return {
+          user,
+          extra,
+          signal: signal instanceof AbortSignal,
+          extension: raw[EXTENSION],
+          hiddenExtension: raw[HIDDEN_EXTENSION],
+        }
       })
     },
   }
@@ -128,6 +137,7 @@ describe('provideTelefuncContext(context, next) in a middleware', () => {
       extra: 'extra',
       signal: true,
       extension: 'extension',
+      hiddenExtension: 'hidden extension',
     })
     await tick()
     expect(log).toEqual(['nested closed:extra'])
@@ -174,4 +184,58 @@ it('keeps concurrent requests apart', async () => {
   )
   expect(results.filter(([expected, actual]) => expected !== actual)).toEqual([])
   expect(results).toHaveLength(18)
+})
+
+// What a dependency's own copy of the published `telefunc@0.4.1` does with the objects all copies share.
+function loadPublishedCopy() {
+  const shared = ((globalThis as { _telefunc?: Record<string, any> })._telefunc ??= {})
+  const syncState = (shared['context/sync.ts'] ??= { context: null })
+  const restoreContext_sync = (context: object, fn: () => unknown) => {
+    const previous = syncState.context
+    syncState.context = context
+    try {
+      return fn()
+    } finally {
+      syncState.context = previous
+    }
+  }
+  const globalObject = (shared['context.ts'] ??= {
+    getContext: () => syncState.context,
+    restoreContext: restoreContext_sync,
+    provideTelefuncContext: null,
+    neverRestored: true,
+    isAsyncMode: false,
+  })
+  return {
+    locale: () => globalObject.getContext()?.[PROVIDED_CONTEXT]?.locale,
+    provideTelefuncContext: (context: object, fn: () => unknown) =>
+      globalObject.restoreContext({ [PROVIDED_CONTEXT]: context }, fn),
+  }
+}
+
+describe("a dependency's published Telefunc copy shares the app's context", () => {
+  for (const dependencyFirst of [false, true]) {
+    it(`when imported ${dependencyFirst ? 'before' : 'after'} the app's copy`, async () => {
+      const shared = (globalThis as { _telefunc?: unknown })._telefunc
+      ;(globalThis as { _telefunc?: unknown })._telefunc = {}
+      vi.resetModules()
+      try {
+        let dependency = dependencyFirst ? loadPublishedCopy() : undefined
+        const app = await import('./getContext.js')
+        dependency ??= loadPublishedCopy()
+        const locales = await app.provideTelefuncContext({ locale: 'fr' }, async () => {
+          await tick()
+          const outer = dependency.locale()
+          const inner = dependency.provideTelefuncContext(
+            { locale: 'de' },
+            () => app.getContext<{ locale: string }>().locale,
+          )
+          return [outer, inner]
+        })
+        expect(locales).toEqual(['fr', 'de'])
+      } finally {
+        ;(globalThis as { _telefunc?: unknown })._telefunc = shared
+      }
+    })
+  }
 })

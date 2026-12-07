@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { installAsyncMode } from './context.js'
+import { enterProvidedContext, getScopedContext, installAsyncMode } from './context.js'
+import { composeContext } from './getContext.js'
 
-installAsyncMode(AsyncLocalStorage)
+installAsyncMode(AsyncLocalStorage, (context) => enterProvidedContext(composeContext(getScopedContext(), context)))
