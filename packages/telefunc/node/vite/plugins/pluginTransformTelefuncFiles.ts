@@ -3,7 +3,7 @@ export { pluginTransformTelefuncFiles }
 import type { Plugin } from 'vite'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
 import { transformTelefuncFileServerSide } from '../../shared/transformer/transformTelefuncFileServerSide.js'
-import { getExtensionImports } from '../../shared/discoverExtensions.js'
+import { getExtensions } from '../../shared/extensionImports.js'
 import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { setRootFromVite } from '../../server/serverConfig.js'
@@ -11,8 +11,7 @@ import { setRootFromVite } from '../../server/serverConfig.js'
 function pluginTransformTelefuncFiles(): Plugin[] {
   let root: string
   let isDev: boolean = false
-  let serverExtensionImports: string[]
-  let clientExtensionImports: string[]
+  let serverExtensionSpecifiers: string[]
   return [
     {
       name: 'telefunc:pluginTransformTelefuncFiles',
@@ -23,8 +22,7 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           root = toPosixPath(config.root)
           assert(root)
           setRootFromVite(root)
-          serverExtensionImports = getExtensionImports(root, 'server')
-          clientExtensionImports = getExtensionImports(root, 'client')
+          serverExtensionSpecifiers = getExtensions(root).server
         },
       },
       configureServer: {
@@ -42,9 +40,9 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) {
-            return await transformTelefuncFileClientSide(code, id, root, clientExtensionImports)
+            return await transformTelefuncFileClientSide(code, id, root)
           } else {
-            return await transformTelefuncFileServerSide(code, id, root, isDev, serverExtensionImports)
+            return await transformTelefuncFileServerSide(code, id, root, isDev, serverExtensionSpecifiers)
           }
         },
       },

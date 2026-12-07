@@ -1,0 +1,32 @@
+export { pluginExtensions }
+
+import type { Plugin } from 'vite'
+import path from 'node:path'
+import { addExtensionImports, getExtensions, type Extensions } from '../../shared/extensionImports.js'
+import { toPosixPath } from '../../../utils/path.js'
+
+function pluginExtensions(): Plugin[] {
+  let extensions: Extensions
+  return [
+    {
+      name: 'telefunc:pluginExtensions',
+      // Runs after the modules are compiled to JavaScript, and before Vite rewrites their imports
+      enforce: 'post',
+      config(config) {
+        extensions = getExtensions(toPosixPath(path.resolve(config.root ?? '')))
+        return {
+          optimizeDeps: {
+            // Vite's scanner doesn't see the imports this plugin adds: without this, it re-runs its optimizer when it meets them
+            include: extensions.client,
+          },
+        }
+      },
+      transform: {
+        filter: { code: 'telefunc', id: { exclude: /node_modules/ } },
+        async handler(code, id, options) {
+          return await addExtensionImports(code, id, extensions, Boolean(options?.ssr))
+        },
+      },
+    },
+  ]
+}

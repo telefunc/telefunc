@@ -13,27 +13,24 @@ async function transformTelefuncFileServerSide(
   id: string,
   appRootDir: string,
   isDev: boolean,
-  extensionImports: string[],
+  serverExtensionSpecifiers: string[],
 ) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
 
-  // Prepend extension imports to the source so they're visible to:
-  //   1. shield generation (ts-morph follows them to load global namespace augmentations)
-  //   2. the magicString output (so the runtime extension registers at module load)
-  const srcWithImports = [...extensionImports, src].join('\n')
-
-  const exportList = await getExportList(srcWithImports, id)
+  const exportList = await getExportList(src, id)
   const codeDecoration = decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)
 
   let codeShield: string | undefined
   const config = getServerConfig()
   const isShieldEnabled = isDev ? config.shield.dev : config.shield.prod
   if (id.endsWith('.ts') && isShieldEnabled) {
+    // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
+    const srcWithImports = [...serverExtensionSpecifiers.map((specifier) => `import '${specifier}';`), src].join('\n')
     codeShield = generateShield(srcWithImports, id, appRootDir, exportList)
   }
 
-  const { magicString, getMagicStringResult } = getMagicString(srcWithImports, id)
+  const { magicString, getMagicStringResult } = getMagicString(src, id)
 
   // We append everything in order to avoid breaking source map lines for environments that don't support source maps
   magicString.append(['', codeDecoration, codeShield].filter(isNotNullish).join('\n\n'))

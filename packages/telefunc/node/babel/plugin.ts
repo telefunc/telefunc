@@ -2,7 +2,7 @@ export default BabelPluginTelefunc
 
 import { parse } from '@babel/parser'
 import { transformTelefuncFileClientSideSync } from '../shared/transformer/transformTelefuncFileClientSideSync.js'
-import { getExtensionImports } from '../shared/discoverExtensions.js'
+import { getExtensions, getMissingExtensionImports, type Extensions } from '../shared/extensionImports.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { PluginObj, NodePath } from '@babel/core'
 import type { types as BabelTypes } from '@babel/core'
@@ -62,7 +62,7 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
   return exported
 }
 
-let clientExtensionImports: string[] | undefined
+let extensions: Extensions | undefined
 
 function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
   return {
@@ -76,20 +76,40 @@ function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
         const exportNames = getExportsFromBabelAST(path, babel.types)
 
         const root: string = context.file.opts.root!
-        clientExtensionImports ??= getExtensionImports(toPosixPath(root), 'client')
         const code: string = transformTelefuncFileClientSideSync(
           toPosixPath(filename),
           toPosixPath(root),
           exportNames,
-          clientExtensionImports,
         ).code
 
         const parsed = parse(code, { sourceType: 'module' })
 
         path.replaceWith(parsed.program)
+
+        extensions ??= getExtensions(toPosixPath(root))
+        addExtensionImports(path, babel.types, toPosixPath(filename), extensions)
       },
     },
   }
+}
+
+function addExtensionImports(
+  path: NodePath<BabelTypes.Program>,
+  types: typeof BabelTypes,
+  id: string,
+  extensions: Extensions,
+) {
+  const imported = path.node.body.map((node) =>
+    types.isImportDeclaration(node) || types.isExportAllDeclaration(node) || types.isExportNamedDeclaration(node)
+      ? node.source?.value
+      : undefined,
+  )
+  const missing = getMissingExtensionImports(id, imported, extensions, false)
+  if (missing.length === 0) return
+  path.unshiftContainer(
+    'body',
+    missing.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
+  )
 }
 
 function isFileAlreadyTransformed(path: NodePath<BabelTypes.Program>, types: typeof BabelTypes): boolean {
