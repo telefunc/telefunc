@@ -9,6 +9,7 @@ import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { Hono } from 'hono'
 import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { shield } from './shield.js'
+import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import type { Telefunctions } from './runTelefunc/valueCatalog.js'
 import { Telefunc } from '../../serve/node.js'
@@ -36,7 +37,7 @@ const call = (body: unknown, telefunctions?: Telefunctions) =>
 describe('serve({ telefunctions })', () => {
   const telefunctions = {
     getTime: async () => 12345,
-    repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
+    repeat: shield(string, number, async (text, times) => text.repeat(times)),
   }
 
   it('refuses arguments to a telefunction without shield()', async () => {
@@ -121,15 +122,77 @@ describe('serve({ telefunctions })', () => {
 
   it('validates arguments with shield() given its type arguments, in either order', async () => {
     const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
+    const legacyOrder = async (sku: string, quantity: number) => `${quantity} ${sku}`
     type Args = Parameters<typeof order>
     const telefunctions = {
       shieldFirst: shield<Args, Args, typeof order>([shield.type.string, shield.type.number], order),
-      shieldLast: shield<Args, Args, typeof order>(order, [shield.type.string, shield.type.number]),
+      shieldLast: shield<Args, Args, typeof legacyOrder>(legacyOrder, [shield.type.string, shield.type.number]),
     }
     for (const name of ['shieldFirst', 'shieldLast']) {
       expect(await (await call({ file: '', name, args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
       expect((await call({ file: '', name, args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
     }
+  })
+
+  it('serves the telefunction that shield() returns for a sync handler, and refuses a sync telefunction', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const trim = shield([shield.type.string], (text) => text.trim())
+    expect(await trim(' ok ')).toBe('ok')
+    const res = await call({ file: '', name: 'trim', args: [' ok '] }, { trim })
+    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"ok"}'])
+    expect((await call({ file: '', name: 'trim', args: [1] }, { trim })).statusCode).toBe(422)
+    const count = (() => 1) as unknown as () => Promise<number>
+    const refused = await call({ file: '', name: 'count', args: [] }, { count })
+    expect(refused.statusCode).toBe(500)
+    expect(refused.err).toMatchObject({
+      message: expect.stringContaining('count() (`telefunctions`) did not return a promise'),
+    })
+  })
+
+  it('answers the awaited value of a callable thenable that a sync shield() handler returns, as a direct call does', async () => {
+    const resolve = shield([shield.type.string], (text) =>
+      Object.assign(() => {}, { then: (onFulfilled: (value: string) => void) => onFulfilled(`resolved ${text}`) }),
+    )
+    expect(await resolve('hi')).toBe('resolved hi')
+    const res = await call({ file: '', name: 'resolve', args: ['hi'] }, { resolve })
+    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"resolved hi"}'])
+  })
+
+  it('validates the arguments once, and calls the telefunction with what the schemas parsed', async () => {
+    const validate = vi.fn(trimmed['~standard'].validate)
+    const addTodo = shield({ title: schema<string>(validate), priority }, async (todo) => todo)
+    const res = await call({ file: '', name: 'addTodo', args: [{ title: '  hi  ', admin: true }] }, { addTodo })
+    expect(await res.getBody()).toContain('{"title":"hi","priority":"low"}')
+    expect(validate).toHaveBeenCalledTimes(1)
+    const refused = await call({ file: '', name: 'addTodo', args: [{ title: 5 }] }, { addTodo })
+    expect([refused.statusCode, await refused.getBody()]).toEqual([422, 'Shield Validation Error'])
+  })
+
+  it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const throwing = shield(
+      schema<string>(() => {
+        throw new Error('Validator bug')
+      }),
+      async () => 'unreachable',
+    )
+    const failed = await call({ file: '', name: 'throwing', args: ['a'] }, { throwing })
+    expect([failed.statusCode, await failed.getBody()]).toEqual([500, 'Internal Server Error'])
+    consoleError.mockRestore()
+    const greet = shield(
+      schema<string>((value) => ({ value: `${value}, ${getContext<{ greeting: string }>().greeting}` })),
+      async (text) => text,
+    )
+    const res = await serve({
+      url: '/_telefunc',
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+      body: stringify({ file: '', name: 'greet', args: ['Alice'] }),
+      telefunctions: { greet },
+      context: { greeting: 'welcome' },
+    })
+    expect(await res.getBody()).toContain('Alice, welcome')
   })
 
   it('answers 400 to what it was not passed', async () => {
@@ -278,7 +341,7 @@ describe('createClient()', () => {
 
   it('calls the telefunctions passed to serve()', async () => {
     const api = {
-      greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
+      greet: shield(string, async (name) => `Hello ${name}`),
       async *count() {
         yield 1
         yield 2
@@ -718,6 +781,46 @@ describe('createClient()', () => {
     )
     expect(keyOf({})).toBe('telefunc:client:identify')
     expect(keyOf({}, 'locate')).toBe('telefunc:client:locate')
+  })
+
+  it('sends a File and a Blob to a telefunction that validates them', async () => {
+    const api = {
+      upload: shield(
+        { title: string, file: shield.type.file },
+        shield.type.blob,
+        async ({ title, file }, blob) => `${title}:${file.name}:${await file.text()}:${await blob.text()}`,
+      ),
+    }
+    const telefunc = new Telefunc({ telefunctions: api })
+    const server = createServer(async (req, res) => {
+      if (!(await telefunc.serve({ req, res }))) res.writeHead(404).end()
+    })
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as { port: number }
+    const url = `http://127.0.0.1:${port}/_telefunc`
+    vi.stubGlobal('window', { scrollY: 0, location: { href: url }, fetch, addEventListener() {} })
+    const client = createClient<typeof api>({ url })
+    const uploaded = client.upload({ title: 'notes', file: new File(['alpha'], 'file.txt') }, new Blob(['beta']))
+    expect(await uploaded).toBe('notes:file.txt:alpha:beta')
+    await expect(client.upload({ title: 'notes', file: new Blob(['alpha']) as File }, new Blob([]))).rejects.toThrow(
+      'Shield Validation Error',
+    )
+  })
+
+  it('types the calls of shielded telefunctions with what their schemas accept', () => {
+    const api = {
+      addTodo: shield({ title: trimmed, priority }, async (todo) => todo),
+      search: shield(delayedString, async function* (query) {
+        yield query.length
+      }),
+    }
+    const client = createClient<typeof api>()
+    expectTypeOf(client.addTodo).parameters.toEqualTypeOf<[{ title: string; priority?: 'low' | 'high' | undefined }]>()
+    expectTypeOf(client.addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
+    type Unshielded = { search: (query: string) => AsyncGenerator<number, void, unknown> }
+    expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
   })
 
   it("types a promise's own properties out of the call's result", () => {

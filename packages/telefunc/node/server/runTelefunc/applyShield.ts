@@ -1,33 +1,44 @@
 export { applyShield }
 
-import { shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { restoreContext, type Context } from '../context/context.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertWarning } from '../../../utils/assert.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
-function applyShield(runContext: {
+type RunContext = {
   telefunction: Telefunction
   telefunctionName: string
   telefuncFilePath: string
   telefunctionArgs: unknown[]
+  context: Context
   serverConfig: Pick<ConfigResolved, 'log'>
-}): { isValidRequest: boolean } {
+}
+
+async function applyShield(
+  runContext: RunContext,
+): Promise<{ isValidRequest: true; parsedArgs: unknown[] } | { isValidRequest: false }> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
+
+  const wrapper = getShieldWrapper(telefunction)
+  if (wrapper?.parse) {
+    // Validators can read getContext(), as the telefunction can
+    const parsed = await restoreContext(runContext.context, () => wrapper.parse!(telefunctionArgs))
+    if (typeof parsed === 'string') {
+      logInvalidArguments(runContext, parsed)
+      return { isValidRequest: false }
+    }
+    return { isValidRequest: true, parsedArgs: parsed }
+  }
 
   const hasShield = !shieldIsMissing(telefunction)
   // No build generates a shield for the `telefunctions` passed to `serve()`: without shield(), they accept no argument.
   if (!hasShield && telefuncFilePath === '' && telefunctionArgs.length > 0) {
-    logShieldError(
-      {
-        telefunctionName,
-        telefuncFilePath,
-        subject: 'the arguments passed',
-        wrongType: `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`,
-        extra: `Arguments: \`${serializeArguments(telefunctionArgs)}\`.`,
-      },
-      runContext.serverConfig.log.shieldErrors,
+    logInvalidArguments(
+      runContext,
+      `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`,
     )
     return { isValidRequest: false }
   }
@@ -39,26 +50,28 @@ function applyShield(runContext: {
     )
   }
   if (!hasShield) {
-    return { isValidRequest: true }
+    return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }
 
   const applyResult = shieldApply(telefunction, telefunctionArgs)
   if (applyResult === true) {
-    return { isValidRequest: true }
+    return { isValidRequest: true, parsedArgs: telefunctionArgs }
   }
+  logInvalidArguments(runContext, applyResult)
+  return { isValidRequest: false }
+}
 
+function logInvalidArguments(runContext: RunContext, wrongType: string) {
   logShieldError(
     {
-      telefunctionName,
-      telefuncFilePath,
+      telefunctionName: runContext.telefunctionName,
+      telefuncFilePath: runContext.telefuncFilePath,
       subject: 'the arguments passed',
-      wrongType: applyResult,
-      extra: `Arguments: \`${serializeArguments(telefunctionArgs)}\`.`,
+      wrongType,
+      extra: `Arguments: \`${serializeArguments(runContext.telefunctionArgs)}\`.`,
     },
     runContext.serverConfig.log.shieldErrors,
   )
-
-  return { isValidRequest: false }
 }
 
 // The arguments may hold values JSON can't express, such as a `BigInt` or a callback.
