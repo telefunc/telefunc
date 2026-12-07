@@ -535,19 +535,16 @@ describe('the outgoing Cloudflare link queue', () => {
     const large = wire.sendDelivery('large', delivery)
     const mixed = Promise.allSettled([wire.sendDelivery('mixed', delivery), wire.send('mixed', 3, tiny)])
     expect(wire.disposed).toEqual([])
-    // The mixed line's frame now counts toward the 32 MiB hard budget, which this frame doesn't fit.
-    const ordinary = Promise.allSettled([wire.send('ordinary', 2, new Uint8Array(15 * MiB))])
+    // The mixed line's frame now counts toward the 32 MiB hard budget, more than its share beside this one.
+    const ordinary = wire.send('ordinary', 2, new Uint8Array(15 * MiB))
+    expect(wire.disposed).toEqual(['mixed'])
     const nextLarge = Promise.allSettled([
       wire.send('ordinary-large', 1, new Uint8Array(MiB)),
       wire.sendDelivery('ordinary-large', delivery),
     ])
     wire.release()
-    await expect(Promise.all([...first, large])).resolves.toEqual(Array(4).fill(0))
-    expect(await ordinary).toMatchObject([
-      { status: 'rejected', reason: { message: expect.stringContaining('queue budget') } },
-    ])
-    expect(await mixed).toEqual(Array(2).fill({ status: 'fulfilled', value: 0 }))
-    expect(wire.disposed).toEqual([])
+    await expect(Promise.all([...first, large, ordinary])).resolves.toEqual(Array(5).fill(0))
+    expect((await mixed).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
     expect(await nextLarge).toEqual(Array(2).fill({ status: 'fulfilled', value: 0 }))
   })
 
@@ -894,6 +891,25 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
+  it('keeps a shared fan-out whole past 32 MiB, shedding the slow live link holding the most', async () => {
+    const wire = deliveryLinks()
+    const slow = ['slow-0', 'slow-1'].map((name) => {
+      void wire.send(name, 1, new Uint8Array(MiB))
+      return Promise.allSettled(Array.from({ length: 20 }, (_, i) => wire.send(name, i + 2, new Uint8Array(MiB / 2))))
+    })
+    const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
+    for (const name of healthy) void wire.send(name, 1, new Uint8Array(MiB))
+    const shared = Array.from({ length: 32 }, () => new Uint8Array(MiB / 2))
+    const deliveries = Promise.allSettled(
+      shared.flatMap((payload, i) => healthy.map((name) => wire.send(name, i + 2, payload))),
+    )
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    expect(await deliveries).toEqual(Array(320).fill({ status: 'fulfilled', value: 0 }))
+    expect((await slow[0]!).every(({ status }) => status === 'rejected')).toBe(true)
+    expect(await slow[1]).toEqual(Array(20).fill({ status: 'fulfilled', value: 0 }))
+  })
+
   it.each([
     ['large reliable', 20, 17, undefined, 0],
     ['large lossy', 20, 17, 'video', 0],
@@ -935,7 +951,7 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
-  it('refuses a 5 MiB reliable frame past stalled links sharing 30 MiB, then sheds them', async () => {
+  it('sheds the links sharing 30 MiB for a 5 MiB reliable frame within its share', async () => {
     const wire = deliveryLinks()
     const shared = [new Uint8Array(15 * MiB), new Uint8Array(15 * MiB)]
     const slow = Promise.allSettled(
@@ -944,15 +960,10 @@ describe('the outgoing Cloudflare link queue', () => {
         return shared.map((payload, i) => wire.send(name, i + 2, payload))
       }),
     )
-    const healthy = wire.send('healthy', 1, new Uint8Array(MiB))
-    const refused = Promise.allSettled([wire.send('healthy', 2, new Uint8Array(5 * MiB))])
-    expect(await refused).toMatchObject([
-      { status: 'rejected', reason: { message: expect.stringContaining('queue budget') } },
-    ])
-    await vi.advanceTimersByTimeAsync(2000)
+    const healthy = [wire.send('healthy', 1, new Uint8Array(MiB)), wire.send('healthy', 2, new Uint8Array(5 * MiB))]
     expect(wire.disposed).toEqual(['slow-0', 'slow-1'])
     wire.release()
-    await expect(healthy).resolves.toBe(0)
+    await expect(Promise.all(healthy)).resolves.toEqual([0, 0])
     expect((await slow).map(({ status }) => status)).toEqual(Array(4).fill('rejected'))
   })
 
@@ -1008,17 +1019,21 @@ describe('the outgoing Cloudflare link queue', () => {
     await Promise.allSettled(sent)
   })
 
-  it('lets a small reliable frame wait alone on a full window past 32 MiB', async () => {
+  it('lets a small reliable frame wait alone on a full window past 32 MiB, shedding the line holding the most', async () => {
     const wire = deliveryLinks()
-    const slow = ['slow-0', 'slow-1'].flatMap((name) => [
-      wire.send(name, 1, new Uint8Array(MiB)),
-      wire.send(name, 2, new Uint8Array(HARD_QUEUE_BYTES / 2 - ENTRY_BYTES - 50)),
-    ])
+    const slow = Promise.allSettled(
+      ['slow-0', 'slow-1'].flatMap((name) => [
+        wire.send(name, 1, new Uint8Array(MiB)),
+        wire.send(name, 2, new Uint8Array(HARD_QUEUE_BYTES / 2 - ENTRY_BYTES - 50)),
+      ]),
+    )
     const held = wire.holdWindow('chat')
     const chat = wire.send('chat', 2, tiny)
+    expect(wire.disposed).toEqual(['slow-0'])
     wire.release()
-    await Promise.all([...slow, ...held])
+    await Promise.all(held)
     await expect(chat).resolves.toBe(0)
+    expect((await slow).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'fulfilled'])
   })
 
   it('counts a waiting large frame against the budget once a frame would wait behind it', async () => {

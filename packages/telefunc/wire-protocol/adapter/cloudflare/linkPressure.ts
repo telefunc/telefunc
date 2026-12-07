@@ -111,19 +111,21 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     private readonly actions: PressureActions<Frame, Line>,
   ) {}
 
-  /** Whether `entry` may join `line`, where it `waits` or leaves at once. A reliable frame that would wait past
-   *  `HARD_QUEUE_BYTES` is refused, so its caller fails instead of a live link; alone on its line, a small one waits only
-   *  on the line's window and a large one counts against the large budget. */
+  /** Whether `entry` may join `line`, where it `waits` or leaves at once. Past `HARD_QUEUE_BYTES` of waiting reliable
+   *  frames, a reliable frame is refused where its line would hold more than its share of them, so its caller fails
+   *  instead of a live link; elsewhere it joins, and the pressure sheds the line holding the most past its share. Alone
+   *  on its line, a small one waits only on the line's window and a large one counts against the large budget. */
   canEnqueue(entry: PendingFrame, line: Line | undefined, waits: boolean): boolean {
     if (entry.slot !== undefined) return entry.bytes <= MAX_FRAME_BYTES
-    if (!waits) return true
-    if ((line === undefined || line.queue.size === 0) && (entry.bytes <= LARGE_BYTES || isLargeFrame(entry.bytes, 1))) {
-      return true
-    }
+    if (!waits || line === undefined) return true
+    if (line.queue.size === 0 && (entry.bytes <= LARGE_BYTES || isLargeFrame(entry.bytes, 1))) return true
     // A line's large reliable frame joins the ordinary budget once another frame waits behind it.
-    const first = line?.queue.values().next().value
-    const joining = line !== undefined && hasLargeFrame(line) && first?.slot === undefined ? line.queued : 0
-    return this.reliable.bytesWith(entry) + joining <= HARD_QUEUE_BYTES
+    const first = line.queue.values().next().value
+    const joining = hasLargeFrame(line) && first?.slot === undefined ? line.queued : 0
+    if (this.reliable.bytesWith(entry) + joining <= HARD_QUEUE_BYTES) return true
+    let holders = 1
+    for (const other of this.lines.values()) if (other !== line && this.reliableShare(other) > 0) holders++
+    return this.reliableShare(line) + joining + entry.bytes <= HARD_QUEUE_BYTES / holders
   }
 
   canReplace(line: Line, entry: PendingFrame): boolean {
@@ -180,6 +182,29 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     if (large) return this.large.count(entry, delta)
     this.ordinary.count(entry, delta)
     if (entry.slot === undefined) this.reliable.count(entry, delta)
+  }
+
+  /** The bytes of `reliable` that `line`'s waiting frames hold, a shared payload counting once across its lines. */
+  private reliableShare(line: Line): number {
+    if (hasLargeFrame(line)) return 0
+    let bytes = 0
+    for (const entry of line.queue.values()) if (entry.slot === undefined) bytes += this.reliable.share(entry)
+    return bytes
+  }
+
+  /** The line holding the most of `reliable` while it exceeds `HARD_QUEUE_BYTES`: more than its share of them. */
+  private reliableHog(): Line | undefined {
+    if (this.reliable.bytes <= HARD_QUEUE_BYTES) return undefined
+    let hog: Line | undefined
+    let most = 0
+    for (const line of this.lines.values()) {
+      const bytes = this.reliableShare(line)
+      if (bytes > most) {
+        hog = line
+        most = bytes
+      }
+    }
+    return hog
   }
 
   private updateSettledPressure(line: Line): void {
@@ -251,11 +276,13 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       if (lossy !== undefined) {
         this.drop(lossy)
         this.checkLargePressure()
-      } else if (heaviestReliable !== undefined) {
-        this.actions.shed(heaviestReliable)
       } else {
-        next = Math.min(next, oldest)
-        break
+        const shed = heaviestReliable ?? this.reliableHog()
+        if (shed === undefined) {
+          next = Math.min(next, oldest)
+          break
+        }
+        this.actions.shed(shed)
       }
     }
     for (const [line, { since, grace }] of this.settled) {
