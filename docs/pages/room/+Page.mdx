@@ -114,7 +114,7 @@ room.subscribe((position, { from }) => drawCursor(from.id, position), { track: '
 onCursorMove((position) => me.publish(position, { track: 'cursor', lossy: true }))
 ```
 
-> A lossy publish that a newer one replaced resolves with the newer one's receipt.
+> A lossy publish that a newer one replaced shares its outcome: it resolves with the newer one's receipt on success, or rejects if the newer one fails or is dropped.
 
 ## Check the message type
 
