@@ -3,6 +3,7 @@ export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome, Ta
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { markHandled } from '../../../utils/markHandled.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
@@ -216,8 +217,12 @@ class Links {
     const place = Symbol()
     const line = this.enqueue(target, place, entry)
     const links = this
-    if (typeof invoke !== 'function') void prepare(invoke)
     const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
+    if (line === undefined) {
+      if (typeof invoke !== 'function') markHandled(invoke)
+      return answer
+    }
+    if (typeof invoke !== 'function') void prepare(line, invoke)
     if (options?.deadline === undefined) return answer
     const result = createDeferred<T | LossyOutcome<T>>()
     const timer = setTimeout(
@@ -233,14 +238,14 @@ class Links {
     void settle()
     return result.promise
 
-    async function prepare(deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
+    async function prepare(queued: Line, deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
       try {
         entry.send = send(await deferred)
       } catch (error) {
-        links.cancel(line, place, entry, error)
+        links.cancel(queued, place, entry, error)
         return
       }
-      if (line.queue.get(place) === entry) links.pump(line)
+      if (queued.queue.get(place) === entry) links.pump(queued)
     }
 
     async function settle(): Promise<void> {
@@ -276,8 +281,14 @@ class Links {
     this.keepAlive?.(task)
   }
 
-  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line {
+  /** Queues `entry` on the line to `target`, unless the pressure refuses it: then its call ends now. */
+  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line | undefined {
     const existing = this.lines.get(target.name)
+    if (!this.pressure.canEnqueue(entry, existing, existing !== undefined && waits(existing, entry))) {
+      if (entry.slot === undefined) this.rejectEntry(entry, queueBudgetError(target.name))
+      else this.dropEntry(entry)
+      return undefined
+    }
     const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
     const line = existing ?? {
       target,
@@ -295,10 +306,6 @@ class Links {
       sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
     }
     const { slot } = entry
-    if (!this.pressure.canEnqueue(entry)) {
-      this.dropEntry(entry)
-      return line
-    }
     if (existing === undefined) {
       this.lastSends.delete(target.name)
       this.lines.set(target.name, line)
@@ -515,7 +522,7 @@ class Links {
   }
 
   private shed(line: Line): void {
-    this.fail(line, new Error(`Cloudflare link to '${line.target.name}' exceeded the outgoing queue budget`))
+    this.fail(line, queueBudgetError(line.target.name))
   }
 
   private fail(line: Line, error: unknown): void {
@@ -597,6 +604,18 @@ class Links {
     entry.replaced = []
     return replaced
   }
+}
+
+/** Whether `entry` would wait on `line` instead of leaving in its next pump, as far as the line's queue and window
+ *  tell: a take's pace holds it a round at most. */
+function waits(line: Line, entry: Entry): boolean {
+  if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
+  const window = windowOf(entry)
+  return line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)
+}
+
+function queueBudgetError(target: string): Error {
+  return new Error(`Cloudflare link to '${target}' exceeded the outgoing queue budget`)
 }
 
 /** The bytes in flight `entry` counts against: a settled frame's, a large frame's, or the window's. */
