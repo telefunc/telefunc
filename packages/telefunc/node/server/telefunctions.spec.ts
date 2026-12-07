@@ -263,6 +263,35 @@ describe('createClient()', () => {
     expect(bus.listenerCount('bytes')).toBe(0)
   })
 
+  it('ends a pending read of a direct generator once it is closed, whether its source yields later or never', async () => {
+    const later = Promise.withResolvers<void>()
+    const telefunctions = {
+      async *slow() {
+        yield 1
+        await later.promise
+        yield 2
+      },
+      async *stuck() {
+        yield 1
+        await new Promise(() => {})
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const slow = await client.slow()
+    await slow.next()
+    const slowRead = slow.next()
+    await close(slow)
+    later.resolve()
+    expect(await slowRead).toEqual({ done: true, value: undefined })
+
+    const stuck = await client.stuck()
+    await stuck.next()
+    const stuckRead = stuck.next()
+    await stuck.return(undefined)
+    expect(await stuckRead).toEqual({ done: true, value: undefined })
+  })
+
   it('reads a direct database cursor through its async iterator and closes it at the end', async () => {
     // Like a Level cursor: next() resolves to an entry or undefined, and its async iterator closes it.
     const entries = ['book', 'pen']

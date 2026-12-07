@@ -5,6 +5,7 @@ import type { Call } from '../../../shared/clientState.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setCloseHandlers } from '../../../client/close.js'
 import { assertUsage } from '../../../utils/assert.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { noop } from '../../../utils/noop.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
@@ -67,9 +68,17 @@ function iterateInContext(source: AsyncIterable<unknown>, abort: CallAbort, cont
   // An iterator (an async generator, `events.on()`) may already hold resources; an iterable subscribes on first read.
   let iterator: AsyncIterator<unknown> | undefined = isAsyncIterator(source) ? source : undefined
   let closed = false
-  const readNext = () => {
+  // Set while a read is pending: closing ends that read, as the source's return() waits for it.
+  let endRead: (() => void) | undefined
+  const readNext = async () => {
     const reading = (iterator ??= inContext(() => source[Symbol.asyncIterator]()))
-    return inContext(() => reading.next())
+    const ended = createDeferred<typeof DONE>()
+    endRead = () => ended.resolve(DONE)
+    try {
+      return await Promise.race([ended.promise, inContext(() => reading.next())])
+    } finally {
+      endRead = undefined
+    }
   }
   // No closure here may keep `value`: the GC registry holds `close`.
   const { value, close, onEnd } = createSourceGenerator({
@@ -77,14 +86,16 @@ function iterateInContext(source: AsyncIterable<unknown>, abort: CallAbort, cont
       const next = closed || abort.signal.aborted ? DONE : await abort.race(readNext())
       // A read its call's abort ended rejects, like a read over HTTP.
       if (abort.signal.aborted) return abort.rejectCall()
-      return next
+      return closed ? DONE : next
     },
     async cancel() {
       closed = true
       release()
+      const pendingRead = endRead
+      pendingRead?.()
       const returned = Promise.resolve(inContext(() => iterator?.return?.()))
-      // An aborted source may never settle its pending read, so an aborted call doesn't wait for its return().
-      if (abort.signal.aborted) returned.catch(noop)
+      // An aborted source or a pending read may never settle, and the source's return() waits for that read.
+      if (abort.signal.aborted || pendingRead) returned.catch(noop)
       else await returned
     },
   })
