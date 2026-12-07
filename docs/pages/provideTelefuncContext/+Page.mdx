@@ -4,7 +4,7 @@ import { Link } from '@brillout/docpress'
 
 `provideTelefuncContext()` makes the `context` object available to the telefunctions called inside it (via <Link href="/getContext">`getContext()`</Link>).
 
-Provide the context once in a middleware, before `telefunc.serve()`: within the same server process, it lasts for the request, for both HTTP calls and <Link href="/createClient#server-side-rendering">server-side rendering</Link>. On Cloudflare Workers, HTTP calls run inside a Durable Object and receive context through the adapter's <Link href="/stream/cloudflare#context">context callback</Link>.
+Provide the context once in a middleware, before `telefunc.serve()`: within the same server process, it lasts for the request, for both HTTP calls and <Link href="/createClient#server-side-rendering">server-side rendering</Link>. With `telefunc/cloudflare`, HTTP calls run inside a Durable Object and receive context through the adapter's <Link href="/stream/cloudflare#context">context callback</Link>.
 
 ```ts
 // server/index.ts

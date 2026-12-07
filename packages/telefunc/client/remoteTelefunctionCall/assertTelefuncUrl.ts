@@ -12,8 +12,13 @@ function assertTelefuncUrl(url: string): void {
 }
 
 function assertTelefuncUrlOrigin(url: string, customFetch: boolean): void {
+  if (!url.startsWith('/') || customFetch || getHttpBaseUrl()) return
   assertUsage(
-    !url.startsWith('/') || customFetch || getHttpBaseUrl(),
+    !url.startsWith('//'),
+    'There is no HTTP origin for this protocol-relative Telefunc URL. Pass a full URL or a custom `fetch`.',
+  )
+  assertUsage(
+    false,
     'There is no HTTP origin for this relative Telefunc URL. Pass a full URL or a custom `fetch`, or bind the client with `new Telefunc({ telefunctions, client })`.',
   )
 }

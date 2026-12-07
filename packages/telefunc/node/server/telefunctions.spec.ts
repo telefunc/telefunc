@@ -718,6 +718,7 @@ describe('createClient()', () => {
     const remote = createClient<typeof telefunctions>({ url: '//billing-host/billing' })
     new Telefunc({ telefunctions, client: remote })
     expect(() => remote.store()).toThrow('There is no HTTP origin')
+    expect(() => remote.store()).not.toThrow('new Telefunc')
     expect(() => withContext(remote.store, { telefuncUrl: '//billing-host/billing' })()).toThrow(
       'There is no HTTP origin',
     )

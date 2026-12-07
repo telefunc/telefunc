@@ -137,7 +137,7 @@ function wrapAsyncIterable(
     forgetGc: noop,
   }
   const generator = read()
-  // Like a wire generator's return(), return() and throw() release the source first, which also settles a pending read.
+  // Like a wire generator's return(), return() and throw() release the source first, allowing cooperative sources such as `events.on()` to settle a pending read.
   const origReturn = generator.return.bind(generator)
   const origThrow = generator.throw.bind(generator)
   generator.return = (...args: Parameters<typeof origReturn>) => endAfterClosing(() => origReturn(...args))
