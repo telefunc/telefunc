@@ -249,6 +249,11 @@ button {
   cursor: default;
 }
 
+.avatar--offline {
+  outline: 1.5px dashed var(--muted);
+  outline-offset: 1px;
+}
+
 .avatar--more {
   background: var(--chip);
   color: var(--muted);

@@ -56,9 +56,9 @@ function Avatars({ joined }: { joined: Joined }) {
         return (
           <span
             key={id}
-            className="avatar"
-            style={{ background: color, color: ink, opacity: isConnected ? 1 : 0.4 }}
-            title={id === joined.me.id ? `${name} (you)` : name}
+            className={isConnected ? 'avatar' : 'avatar avatar--offline'}
+            style={{ background: color, color: ink }}
+            title={id === joined.me.id ? `${name} (you)` : isConnected ? name : `${name} (offline)`}
           >
             {initials(name)}
           </span>

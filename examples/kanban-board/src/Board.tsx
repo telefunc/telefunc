@@ -62,7 +62,11 @@ function Board({
   /** Where the pointer is, in the column under it or the nearest one: a peer may show other columns, or none. */
   function cursorAt(event: { clientX: number; clientY: number }, draggingId: string | null): Cursor {
     const shown = [...area.current!.querySelectorAll<HTMLElement>(':scope > [data-status]')]
-    const column = shown.find((element) => event.clientX < element.getBoundingClientRect().right) ?? shown.at(-1)!
+    const distance = (element: HTMLElement) => {
+      const { left, right } = element.getBoundingClientRect()
+      return Math.max(0, left - event.clientX, event.clientX - right)
+    }
+    const column = shown.reduce((best, next) => (distance(next) < distance(best) ? next : best))
     const rect = column.getBoundingClientRect()
     const index = STATUSES.indexOf(column.dataset.status as Status)
     const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value))

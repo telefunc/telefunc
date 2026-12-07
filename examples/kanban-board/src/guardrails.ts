@@ -90,8 +90,6 @@ const LEET: Record<string, string> = {
 }
 // spellcheck-ignore:off
 const LEET_CHARACTERS = /[013457@$]/g
-const EXCLAMATION = /!/g
-const EDGE_EXCLAMATIONS = /^!+|!+$/g
 const NOT_WORD = /[^\p{L}!]+/u
 const REPEATED_LETTERS = /(\p{L})\1+/gu
 
@@ -103,10 +101,14 @@ function assertClean({ title, description, assignee, tags }: TaskInput): void {
       .toLowerCase()
       .replace(LEET_CHARACTERS, (character) => LEET[character]!)
     for (const word of normalized.split(NOT_WORD)) {
-      // `!` can be punctuation at the edges ("shit!", "!sh!t!"), an `i` ("sh!t", "naz!"), or between words ("shit!you").
-      const unpunctuated = word.replace(EDGE_EXCLAMATIONS, '')
-      if ([unpunctuated.replace(EXCLAMATION, 'i'), word.replace(EXCLAMATION, 'i'), ...word.split('!')].some(isBlocked))
-        throw Abort("Please keep the public board clean — that text isn't allowed.")
+      // `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): check contiguous `!`-split runs joined by `i`.
+      const parts = word.split('!')
+      for (let i = 0; i < parts.length; i++) {
+        for (let j = i + 1; j <= Math.min(parts.length, i + 4); j++) {
+          if (isBlocked(parts.slice(i, j).join('i')))
+            throw Abort("Please keep the public board clean — that text isn't allowed.")
+        }
+      }
     }
   }
 }
