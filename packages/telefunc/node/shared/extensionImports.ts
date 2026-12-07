@@ -39,7 +39,10 @@ function getExtensions(root: string): Extensions {
   return extensions
 }
 
-/** Prepend the extension imports that the module's imports of Telefunc call for, see `getMissingExtensionImports()`. */
+/**
+ * Prepend the extension imports that the module's imports of Telefunc call for, see `getMissingExtensionImports()`.
+ * They are added to the first line of code, so that the module's lines don't move.
+ */
 async function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
   if (extensions.client.length === 0 && extensions.server.length === 0) return undefined
   await init
@@ -48,7 +51,7 @@ async function addExtensionImports(code: string, id: string, extensions: Extensi
   if (missing.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
   const prologue = code.match(PROLOGUE_RE)![0]
-  magicString.appendLeft(prologue.length, missing.map((specifier) => `import '${specifier}';\n`).join(''))
+  magicString.appendLeft(prologue.length, missing.map((specifier) => `import '${specifier}';`).join(''))
   return getMagicStringResult()
 }
 
