@@ -86,7 +86,7 @@ function setup(
   const delivered: string[] = []
   const listen = (
     channel: string,
-    readStarts: ReadStarts = async () => none(),
+    readStarts: ReadStarts | null = async () => none(),
     frames = { fanIn: false, placed: true, text: true, lanesEndWithMembers: false },
     holder = channel,
   ): DriverAttempt =>
@@ -184,6 +184,23 @@ describe('a start read whose reply Redis holds', () => {
       binary: 'ready',
       reads: 2,
     })
+  })
+})
+
+describe('a relay channel', () => {
+  it('is ready once subscribed, delivers each payload as it arrives, and is ready again after its connection drops', async () => {
+    const { listen, publish, close, delivered } = setup()
+    const attempt = listen(TEXT, null)
+    const states: string[] = []
+    attempt.onStateChange((state) => states.push(state))
+    await expect.poll(() => attempt.state()).toBe('ready')
+    publish(TEXT, Buffer.from('a'))
+    publish(TEXT, Buffer.from('b'))
+    close()
+    publish(TEXT, Buffer.from('lost'))
+    await expect.poll(() => attempt.state()).toBe('ready')
+    publish(TEXT, Buffer.from('c'))
+    expect({ delivered, states }).toEqual({ delivered: ['97', '98', '99'], states: ['ready', 'lost', 'ready'] })
   })
 })
 
