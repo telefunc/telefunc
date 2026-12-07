@@ -104,15 +104,51 @@ await me.publish({ text: 'hello' })
 
 > Join with `selfDelivery: false` to skip your own publishes. To read default-track messages and binary frames in a loop, use `for await (const { type, data, info } of room.messages())`.
 
-Use a named track for updates with their own audience. Where only the latest value matters, set `lossy: true`:
+Use a named track for updates with their own audience, such as a game's moves. Where only the latest value matters, set `lossy: true`:
 
 ```js
-// Drawing.js
+// Match.js
 // Environment: client
 
-room.subscribe((position, { from }) => drawCursor(from.id, position), { track: 'cursor' })
-onCursorMove((position) => me.publish(position, { track: 'cursor', lossy: true }))
+room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'ship' })
+onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
 ```
+
+For cursors and selections, use <Link href="#show-cursors-and-selections">presence</Link>.
+
+## Show cursors and selections
+
+Share fast-changing state, such as your cursor, selection or typing status, with `me.updatePresence()`. Call it as often as you like: the room sends the latest value about 30 times a second.
+
+```js
+// Board.js
+// Environment: client
+
+board.addEventListener('pointermove', (e) => me.updatePresence({ cursor: { x: e.clientX, y: e.clientY } }))
+board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefined }))
+room.onPresence(() => drawCursors(room.presence()))
+```
+
+`room.presence()` lists `{ participant, state }` for each connected participant that has presence, in the order of `snapshot()`. In React:
+
+```jsx
+// Board.jsx
+// Environment: client
+
+import { useSyncExternalStore } from 'react'
+
+function Cursors({ room }) {
+  const presence = useSyncExternalStore(room.onPresence, room.presence)
+  return presence.map(
+    ({ participant, state }) =>
+      state.cursor && <Cursor key={participant.id} name={participant.meta.name} {...state.cursor} />,
+  )
+}
+```
+
+Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to clear it. A participant who joins later sees everyone's presence at once. Your own presence is listed too, unless you joined with `selfDelivery: false`; `me.presence` reads it either way. Presence changes don't fire `room.onChange()`.
+
+> Presence is kept in memory only, up to 4 KiB per participant. A participant's presence goes when it leaves or loses its connection, and comes back when it reconnects.
 
 ## Check the message type
 
@@ -135,7 +171,7 @@ export async function onGetLobby() {
 }
 ```
 
-Client publishes are checked against `Message`, just like telefunction arguments (see <Link href="/shield" />).
+Client publishes are checked against `Message`, just like telefunction arguments (see <Link href="/shield" />). Pass a fourth type, such as `{ cursor?: { x: number; y: number } }`, to check presence too.
 
 ## Send a private message
 
@@ -458,6 +494,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
 | `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`. |
+| `presence()` / `onPresence(cb)` | Read or follow each connected participant's presence as `{ participant, state }`. |
 | `getParticipants()` | The participants. |
 | `getParticipant(id)` | One participant, or `null`. |
 | `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
@@ -485,12 +522,13 @@ Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`.
 | `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
 | `listen(cb)` | Receive private messages: `cb(message, { from })`; return a value to reply. |
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
+| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence; `setPresence(null)` clears it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed; once for the changes of one task. |
 | `leave()` | Leave the room. |
 | `onLeave(cb)` | Call `cb(cause)` when you leave. The type is `'left'`, `'removed'`, `'closed'`, `'disconnected'`, or `'unknown'` (reason unavailable). |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
 
-Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
+Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
 
 ### Other participants
 
