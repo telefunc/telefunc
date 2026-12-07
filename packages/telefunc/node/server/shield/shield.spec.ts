@@ -332,6 +332,13 @@ describe('shield', () => {
     type Args = Parameters<typeof order>
     expectTypeOf(shield<Args, Args, typeof order>([t.string, t.number], order)).toEqualTypeOf<typeof order>()
     expectTypeOf(shield<Args, Args, typeof order>(order, [t.string, t.number])).toEqualTypeOf<typeof order>()
+    const upper = async (label: string) => label.toUpperCase()
+    type UpperArgs = Parameters<typeof upper>
+    expectTypeOf(shield<UpperArgs, UpperArgs, typeof upper>([t.any], upper)).toEqualTypeOf<typeof upper>()
+    // @ts-expect-error `null` isn't a `string`
+    shield<UpperArgs, UpperArgs, typeof upper>([t.nullable(t.string)], upper)
+    // @ts-expect-error `undefined` isn't a `string`
+    shield<UpperArgs, UpperArgs, typeof upper>(upper, [t.optional(t.string)])
 
     const settings = { language: 'en', pageSize: 10 }
     const getSetting = shield(

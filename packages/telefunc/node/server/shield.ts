@@ -123,8 +123,13 @@ type BuiltinTuple<Legacy extends unknown[], Parsed extends unknown[] = Legacy> =
   [isVerifierKey]: true
   [isVerifierTupleKey]: true
 } & Legacy
+// An explicitly typed slot accepts a shield only if the shield's type matches the slot
 type LegacyShieldArgs<Args extends unknown[]> = [
-  ...{ [I in keyof Args]: Args[I] | BuiltinShield<NoInfer<Args[I]>> | BuiltinShield<any> },
+  ...{
+    [I in keyof Args]: Args[I] extends { [isVerifierKey]: true }
+      ? Args[I]
+      : (Args[I] & { [isVerifierKey]?: never }) | BuiltinShield<NoInfer<Args[I]>> | BuiltinShield<any>
+  },
 ] & { '~standard'?: never }
 // `OptionalFields` lets an object omit a field whose type accepts `undefined`, as the built-in schemas do
 type UnwrapBuiltin<T, OptionalFields = false> = 0 extends 1 & T
