@@ -12,6 +12,7 @@ import { cleanupState } from './cleanup-state'
 import { redis } from './redis'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
+import { telefunctions } from './pages/rxjs/client/telefunctions'
 
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
