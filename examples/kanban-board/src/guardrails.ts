@@ -83,21 +83,22 @@ const LEET: Record<string, string> = {
 }
 // spellcheck-ignore:off
 const LEET_CHARACTERS = /[013457@$]/g
-/** A `!` inside a word, as in "sh!t": one at its edge is punctuation. */
-const LEET_I = /(?<=\p{L})!(?=\p{L})/gu
+const EXCLAMATION = /!/g
 const NOT_LETTERS = /[^\p{L}]+/u
 const REPEATED_LETTERS = /(\p{L})\1+/gu
 
 /** Refuses a task with a blocked word in its text: whole words only, so that "class" and "assistant" pass. */
 function assertClean({ title, description, assignee, tags }: TaskInput): void {
   for (const text of [title, description, assignee, ...tags]) {
-    const words = text
+    const normalized = text
       .normalize('NFKC')
       .toLowerCase()
       .replace(LEET_CHARACTERS, (character) => LEET[character]!)
-      .replace(LEET_I, 'i')
-      .split(NOT_LETTERS)
-    if (words.some((word) => BLOCKED_WORDS.has(word) || BLOCKED_WORDS.has(word.replace(REPEATED_LETTERS, '$1'))))
-      throw Abort("Please keep the public board clean — that text isn't allowed.")
+    // Check `!` both as punctuation ("shit!") and as `i` ("sh!t", "naz!").
+    for (const candidate of [normalized, normalized.replace(EXCLAMATION, 'i')]) {
+      const words = candidate.split(NOT_LETTERS)
+      if (words.some((word) => BLOCKED_WORDS.has(word) || BLOCKED_WORDS.has(word.replace(REPEATED_LETTERS, '$1'))))
+        throw Abort("Please keep the public board clean — that text isn't allowed.")
+    }
   }
 }
