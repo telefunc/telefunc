@@ -17,7 +17,7 @@ npm install @telefunc/rxjs rxjs
 
 That's it.
 
-> The Telefunc bundler plugin (Vite, webpack, Next.js, Babel) detects `@telefunc/rxjs` in your dependencies and registers it automatically. Without a Telefunc bundler plugin, register it manually — `import '@telefunc/rxjs/server'` in your server entry and `import '@telefunc/rxjs/client'` in your client entry.
+> The Telefunc bundler plugin (Vite, webpack, Next.js, Babel) detects `@telefunc/rxjs` in your dependencies and registers it automatically. Where no Telefunc bundler plugin compiles your server (e.g. with <Link href="/nestjs">NestJS</Link>) or your client, register it manually — `import '@telefunc/rxjs/server'` in your server entry and `import '@telefunc/rxjs/client'` in your client entry.
 
 
 ## Example: live stock ticker
