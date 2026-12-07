@@ -20,6 +20,7 @@ const nav = [
   { href: '/gc', label: 'GC' },
   { href: '/video-chat', label: 'Video Chat' },
   { href: '/live-query', label: 'Live Query' },
+  { href: '/live-orm/drizzle', label: 'Live ORM' },
   { href: '/kitchen-sink', label: 'Kitchen Sink' },
   { href: '/tanstack-ai-chat', label: 'TanStack AI' },
   { href: '/rxjs', label: 'RxJS' },
