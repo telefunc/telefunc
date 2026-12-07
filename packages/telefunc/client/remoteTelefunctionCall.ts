@@ -1,6 +1,6 @@
 export { remoteTelefunctionCall, callTelefunction }
 
-import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
+import { makeHttpRequest, type HttpRequestContext } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveRoute, type HttpRoute } from './remoteTelefunctionCall/resolveRoute.js'
@@ -68,7 +68,7 @@ function callOverHttp(call: Call, route: HttpRoute): Promise<unknown> {
   return sendRequest({ ...context, ...request })
 }
 
-async function sendRequest(context: Parameters<typeof makeHttpRequest>[0]): Promise<unknown> {
+async function sendRequest(context: HttpRequestContext): Promise<unknown> {
   try {
     return await makeHttpRequest(context)
   } catch (error) {

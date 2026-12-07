@@ -273,6 +273,8 @@ describe('createClient()', () => {
     })
     vi.stubGlobal('window', globalThis)
     vi.stubGlobal('scrollY', 0)
+    vi.stubGlobal('addEventListener', () => {})
+    vi.stubGlobal('removeEventListener', () => {})
     vi.stubGlobal('location', { href: 'http://localhost/' })
     vi.stubGlobal('fetch', fetch)
     return fetch

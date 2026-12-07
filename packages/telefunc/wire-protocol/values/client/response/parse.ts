@@ -121,7 +121,6 @@ async function reviveResponse(
         const channel = track(new ClientChannel({ channelId: metadata.channelId, connection }))
         return new ChannelStreamSource(channel, {
           throwError: (payload) => throwStreamError(payload, callContext),
-          isolated: connection.session.endsWhenIdle,
         })
       }
       assert(hasProp(metadata, '__index', 'number'))

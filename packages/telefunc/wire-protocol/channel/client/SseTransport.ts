@@ -161,28 +161,24 @@ class SseTransport implements UpgradeSource {
     this.fetch = fetch
     this.headers = headers
     this.owner = owner
-    if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
+    if (this.page) globalThis.addEventListener('pagehide', this.onPageHide)
   }
 
   /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
    *  Nothing reads the answer of its POST: the page is gone, and the server's ping deadline ends a wire it never got. */
   private readonly onPageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) return
-    void this.postClose()
+    this.postClose()
     // The unload ends its requests next, which loses no wire: a WebSocket its upgrade opened says it closes for good.
     this.abandonActiveTransport()
   }
 
   /** Tells the server the wire closes for good. */
-  private async postClose(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) return
-    const body = encodeSseRequest({ connId: this.connId, close: true })
-    try {
-      if (signal) await this.postAndRead(body, signal)
-      else await this.post(body, undefined, { keepalive: true })
-    } catch {
-      // The server's deadline ends a wire it did not hear close.
-    }
+  private postClose(): void {
+    // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
+    void this.post(encodeSseRequest({ connId: this.connId, close: true }), undefined, { keepalive: true }).catch(
+      () => {},
+    )
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
@@ -937,6 +933,7 @@ class SseTransport implements UpgradeSource {
   private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<Response> {
     const post = new AbortController()
     const abort = () => {
+      // A custom fetch may ignore the signal, so the `finally` below may never run.
       clearTimeout(deadline)
       post.abort()
     }
@@ -991,6 +988,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
+    // Called without the transport as `this`: a browser's fetch refuses any receiver but the window.
     const { fetch } = this
     return fetch(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
@@ -1154,8 +1152,26 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(closeSignal?: AbortSignal): void | Promise<void> {
-    if (this.page) globalThis.removeEventListener?.('pagehide', this.onPageHide)
+  dispose(): void {
+    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
+    if (this.hasWire()) this.postClose()
+    this.stop()
+  }
+
+  async close(signal: AbortSignal): Promise<void> {
+    if (!this.hasWire() || signal.aborted) return this.stop()
+    const closing = this.postAndRead(encodeSseRequest({ connId: this.connId, close: true }), signal)
+    this.stop()
+    try {
+      await closing
+    } catch {
+      // The server's deadline ends a wire it did not hear close.
+    }
+  }
+
+  /** Ends the wire, dropping what waits to go. */
+  private stop(): void {
+    if (this.page) globalThis.removeEventListener('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
@@ -1163,12 +1179,9 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
-    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    const closing = abortController ? this.postClose(closeSignal) : undefined
     abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
-    return closing
   }
 
   // ── Persistent client→server stream-request POST (half-duplex streaming body) ──

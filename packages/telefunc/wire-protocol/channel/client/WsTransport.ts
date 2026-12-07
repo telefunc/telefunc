@@ -168,17 +168,19 @@ class WsTransport implements UpgradeTarget {
   constructor({ session, owner }: WsTransportOptions) {
     this.owner = owner
     this.session = session
-    if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
+    if (this.page) globalThis.addEventListener('pagehide', this.onPageHide)
   }
 
-  /** Read at each connect: the session's URL names its home once the server named it. */
-  private wsUrl(): string {
+  /** Read at each connect: the session's URL names its home once the server named it. Null for a relative URL with no
+   *  HTTP origin to resolve it against. */
+  private resolveWsUrl(): string | null {
     let url = this.session.requestUrl(REQUEST_KIND.WS)
     if (url.startsWith('/')) {
       const base = getHttpBaseUrl()
-      assertUsage(base, 'A relative Telefunc WebSocket URL requires an HTTP origin. Pass a full URL to use WebSocket.')
+      if (base === undefined) return null
       url = new URL(url, base).href
     }
+    // A WebSocket URL may have no fragment.
     return url.split('#', 1)[0]!.replace(HTTP_SCHEME_RE, 'ws')
   }
 
@@ -194,10 +196,11 @@ class WsTransport implements UpgradeTarget {
   }
 
   async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
-    if (signal.aborted) return null
+    const url = this.resolveWsUrl()
+    if (signal.aborted || url === null) return null
     let ws: WebSocket
     try {
-      ws = new WebSocket(this.wsUrl())
+      ws = new WebSocket(url)
     } catch {
       return null
     }
@@ -228,9 +231,11 @@ class WsTransport implements UpgradeTarget {
 
   start(): void {
     assert(this.socket.tag === 'idle')
+    const url = this.resolveWsUrl()
+    assertUsage(url, 'A relative Telefunc WebSocket URL requires an HTTP origin. Pass a full URL to use WebSocket.')
     let ws: WebSocket
     try {
-      ws = new WebSocket(this.wsUrl())
+      ws = new WebSocket(url)
     } catch {
       this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
       return
@@ -456,8 +461,13 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
+  /** Ends the wire as `dispose()` does: a socket's close needs no answer. */
+  async close(): Promise<void> {
+    this.dispose()
+  }
+
   dispose(): void {
-    if (this.page) globalThis.removeEventListener?.('pagehide', this.onPageHide)
+    if (this.page) globalThis.removeEventListener('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()

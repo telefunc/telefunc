@@ -10,7 +10,7 @@ export type {
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type { Session } from './Session.js'
-import { assert, assertUsage } from '../../../utils/assert.js'
+import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
@@ -100,7 +100,7 @@ interface MuxConnection {
   /** The server ended `channel`, which then sends nothing more: the server needs nothing more of what it sent. */
   serverEnded(channel: MuxChannel): void
   reconnectWindow(): number
-  disposeIfIsolatedAndIdle(): void
+  /** Settles once the wire of an off-page call has ended with its last channel, or at `deadline`, which ends it. */
   waitForDisposal(deadline: number): Promise<void>
 }
 
@@ -160,14 +160,16 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  dispose(closeSignal?: AbortSignal): void | Promise<void>
+  /** Ends the wire at once: a wire still on is told it closes for good, in a request that outlives the page. */
+  dispose(): void
+  /** Ends the wire as `dispose()` does, off the page: settles once its close request settled, or `signal` aborted. */
+  close(signal: AbortSignal): Promise<void>
 }
 
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
   static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
     const { session } = options
-    assertUsage(session.token, 'Telefunc channels require crypto.getRandomValues() in this runtime.')
     const key = JSON.stringify([options.transports, options.connectionKey])
     let connection = session.connections.get(key)
     if (!connection || !connection.lifecycle.takesChannels) {
@@ -213,10 +215,6 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     const record = this.lifecycle.channels.of(channel)
     if (record !== undefined && this.transport.hasWire()) this.transport.link.ingress.forget(record.ix)
     this.lifecycle.unregister(channel)
-  }
-
-  disposeIfIsolatedAndIdle(): void {
-    this.lifecycle.disposeIfIsolatedAndIdle()
   }
 
   waitForDisposal(deadline: number): Promise<void> {

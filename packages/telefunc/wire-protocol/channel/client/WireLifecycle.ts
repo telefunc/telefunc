@@ -126,7 +126,7 @@ type Recovery = { tries: number; deadline: number; lost: Error | null; timer: Re
 
 /** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its PING asked the
  *  server for what the closed channels sent (`disposeOnceDrained`). */
-type IdleTimer = { timer: ReturnType<typeof setTimeout> | undefined; confirming: boolean }
+type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
 type Attempt = {
@@ -186,8 +186,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  fallback after it make new transports, behind the same proxy. */
   private postLimit = Infinity
   private idle: IdleTimer | null = null
-  private readonly disposal = createDeferred<void>()
-  private closePost?: AbortController
+  /** An off-page call's wire ends with its last channel, once the server has what the channels sent: an abort's reason
+   *  reaches it. */
+  private readonly endsWhenIdle: boolean
+  /** Settles once such a wire ended and its close request settled. */
+  private readonly ended = createDeferred<void>()
+  /** Aborts at a channel's close deadline: a wire still on ends at once, and its close request stops. */
+  private readonly closeDeadline = new AbortController()
   get closed(): boolean {
     return this.state.tag === 'closed'
   }
@@ -223,7 +228,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.connectionOptions = options
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
-    this.idleTimeoutMs = options.session.endsWhenIdle ? 0 : (options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS)
+    this.endsWhenIdle = options.session.endsWhenIdle
+    this.idleTimeoutMs = this.endsWhenIdle ? 0 : (options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS)
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
   }
 
@@ -1008,13 +1014,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
-    const idle: IdleTimer = { timer: undefined, confirming: false }
-    this.idle = idle
-    if (this.connectionOptions.session.endsWhenIdle) {
-      void this.disposeOnceDrained(idle)
-    } else {
-      idle.timer = setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs)
+    const idle: IdleTimer = {
+      timer: setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs),
+      confirming: false,
     }
+    this.idle = idle
   }
 
   /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a PING. */
@@ -1032,28 +1036,19 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  disposeIfIsolatedAndIdle(): void {
-    if (this.connectionOptions.session.endsWhenIdle && this.channels.idle) this.dispose()
-  }
-
+  /** Settles once the wire of an off-page call has ended with its last channel, or at `deadline`, which ends it. */
   async waitForDisposal(deadline: number): Promise<void> {
-    if (!this.channels.idle) return
-    const remaining = deadline - Date.now()
-    const timeout = new AbortController()
-    const timer = remaining > 0 ? setTimeout(() => timeout.abort(), remaining) : undefined
-    if (timer === undefined) timeout.abort()
+    if (!this.endsWhenIdle || !this.channels.idle) return
+    const timer = setTimeout(() => this.closeDeadline.abort(), deadline - performance.now())
     try {
-      await settledOrAborted(this.disposal.promise, timeout.signal)
-      if (timeout.signal.aborted && this.channels.idle) {
-        this.dispose(false)
-        this.closePost?.abort()
-      }
+      await settledOrAborted(this.ended.promise, this.closeDeadline.signal)
     } finally {
       clearTimeout(timer)
     }
+    if (this.channels.idle) this.dispose()
   }
 
-  private dispose(closeWire = true): void {
+  private dispose(): void {
     if (this.closed) return
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
@@ -1064,12 +1059,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    if (this.connectionOptions.session.endsWhenIdle) {
-      this.closePost = new AbortController()
-      if (!closeWire) this.closePost.abort()
-    }
-    const closed = this.transport.dispose(this.closePost?.signal)
-    this.disposal.resolve(closed)
+    if (this.endsWhenIdle) this.ended.resolve(this.transport.close(this.closeDeadline.signal))
+    else this.transport.dispose()
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()
@@ -1085,9 +1076,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.reconnectTimeoutMs = ctrl.reconnectTimeout
     this.maxFrameBytes = ctrl.maxFrameBytes
     // A per-call `idleTimeout` (withContext) is kept over the server's.
-    if (!this.connectionOptions.session.endsWhenIdle && this.connectionOptions.idleTimeout === undefined) {
-      this.idleTimeoutMs = ctrl.idleTimeout
-    }
+    if (!this.endsWhenIdle && this.connectionOptions.idleTimeout === undefined) this.idleTimeoutMs = ctrl.idleTimeout
     if (this.creditWindow === ctrl.creditWindow) return
     this.creditWindow = ctrl.creditWindow
     for (const { channel } of this.channels.values()) channel._attach.capWindows(ctrl.creditWindow)

@@ -1,4 +1,5 @@
 export { makeHttpRequest }
+export type { HttpRequestContext }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertUsage } from '../../utils/assert.js'
@@ -27,7 +28,7 @@ import {
 
 const method = 'POST'
 
-async function makeHttpRequest(callContext: {
+type HttpRequestContext = {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
@@ -41,7 +42,9 @@ async function makeHttpRequest(callContext: {
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
-}): Promise<unknown> {
+}
+
+async function makeHttpRequest(callContext: HttpRequestContext): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
   const requestUrl = callContext.session.requestUrl(requestKind)

@@ -100,7 +100,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   readonly key: string | undefined
   readonly _maxFrameBytes: number
   protected connection: MuxConnection
-  private readonly isolated: boolean
   private readonly listeners = new Listeners<ChannelListener<ServerToClient>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected readonly lifecycle = new ChannelLifecycle({
@@ -151,7 +150,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    this.isolated = connection.session.endsWhenIdle
     this.connection = ClientConnection.getOrCreate(this, {
       transports: connection.transports,
       fetch: connection.fetch,
@@ -292,14 +290,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
-  close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
+  async close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     const timeout = normalizeCloseTimeout(opts?.timeout)
-    if (!this.isolated) return this.lifecycle.close(timeout)
-    return this.closeIsolated(timeout)
-  }
-
-  private async closeIsolated(timeout: number): Promise<ChannelCloseResult> {
-    const deadline = Date.now() + timeout
+    const deadline = performance.now() + timeout
     const result = await this.lifecycle.close(timeout)
     await this.connection.waitForDisposal(deadline)
     return result
@@ -339,15 +332,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Ends the channel with `reason`, sent to the server, unless serializing it, which runs the app's getters and
    *  `toJSON`, ended it already. */
   private abortWith(reason: AbortReason, message?: string): void {
-    try {
-      this.lifecycle.endWith(createAbortError(reason.value, message), () => {
-        // Drop the lossy sends that wait, and the newest that went if it is still queued.
-        this.lossySends.dispose()
-        this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
-      })
-    } finally {
-      if (this.isolated) this.connection.disposeIfIsolatedAndIdle()
-    }
+    this.lifecycle.endWith(createAbortError(reason.value, message), () => {
+      // Drop the lossy sends that wait, and the newest that went if it is still queued.
+      this.lossySends.dispose()
+      this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
+    })
   }
 
   // ── Called by transport connection ──

@@ -144,7 +144,6 @@ type StreamSource = {
    *  but callers can opt into graceful close with `cancelBehavior: 'close'`. */
   stream: (opts?: StreamReadOptions) => ReadableStream<Uint8Array<ArrayBuffer>>
   cancel: () => Promise<void> | void
-  cancelImmediately?: () => void
   onEnd: (callback: () => void) => void
   abort: (abortError: AbortError) => void
 }

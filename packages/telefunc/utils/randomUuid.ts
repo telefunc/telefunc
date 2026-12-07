@@ -7,7 +7,7 @@ import { assertUsage } from './assert.js'
 function randomUuid(): string {
   assertUsage(
     typeof globalThis.crypto?.getRandomValues === 'function',
-    'Telefunc channels require crypto.getRandomValues() in this runtime.',
+    'Telefunc needs crypto.getRandomValues(), which this runtime lacks: install a polyfill for it.',
   )
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
