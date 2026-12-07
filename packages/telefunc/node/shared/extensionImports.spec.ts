@@ -1,5 +1,5 @@
 import { addExtensionImports, getMissingExtensionImports } from './extensionImports.js'
-import { getInfo } from '../webpack/getInfo.js'
+import webpackLoader from '../webpack/loader.js'
 import type { Loader } from '../webpack/types.js'
 import { expect, describe, it } from 'vitest'
 
@@ -82,21 +82,31 @@ describe('addExtensionImports()', () => {
   })
 })
 
-describe('webpack getInfo()', () => {
-  const loaderFor = (name: string | undefined) =>
-    ({
+describe('webpack loader compiler handling', () => {
+  const runLoader = async (name: string | undefined, resource: string, input: string) => {
+    let result: { err: Error | null; code?: string } | undefined
+    const loader = {
       _compiler: { name, context: '/app' },
-      resource: '/app/a.telefunc.ts',
+      resource,
       mode: 'development',
       async: () => {},
-      callback: () => {},
-    }) as unknown as Loader
+      callback: (err: Error | null, code?: string) => {
+        result = { err, code }
+      },
+    } as unknown as Loader
+    await webpackLoader.call(loader, input)
+    return result
+  }
 
-  it('accepts client, server, and edge-server compilers and rejects unnamed ones', () => {
-    expect(getInfo(loaderFor('client')).isClientSide).toBe(true)
-    expect(getInfo(loaderFor('server')).isClientSide).toBe(false)
-    expect(getInfo(loaderFor('edge-server')).isClientSide).toBe(false)
-    expect(() => getInfo(loaderFor(undefined))).toThrow()
-    expect(() => getInfo(loaderFor(''))).toThrow()
+  it('rejects an unnamed compiler for .telefunc files', async () => {
+    await expect(runLoader(undefined, '/app/a.telefunc.ts', 'export async function hi() {}')).rejects.toThrow()
+    await expect(runLoader('', '/app/a.telefunc.ts', 'export async function hi() {}')).rejects.toThrow()
+  })
+
+  it('passes through non-telefunc files in child compilers (e.g. Workbox InjectManifest)', async () => {
+    const input = 'self.addEventListener("install", () => {})'
+    expect(await runLoader('InjectManifest', '/app/sw.js', input)).toEqual({ err: null, code: input })
+    const withClient = "import { createClient } from 'telefunc/client'"
+    expect(await runLoader('InjectManifest', '/app/sw.js', withClient)).toEqual({ err: null, code: withClient })
   })
 })
