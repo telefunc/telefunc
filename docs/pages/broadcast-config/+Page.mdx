@@ -18,7 +18,7 @@ config.broadcast.onDeliveryLost = ({ key, reason }) => console.warn(`Missed mess
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Set the optional `transport` to a <Link href="#custom-transports">`BroadcastTransport`</Link> for your own broker.
 
-> With Redis, `onDeliveryLost` runs on the server that missed messages, and on Cloudflare it runs when a subscription's presence lapses. On Cloudflare, a reliable publish rejects when a subscriber misses it.
+> With Redis, `onDeliveryLost` runs on the server that missed messages, and on Cloudflare it runs when a subscription's presence lapses. On Cloudflare, a reliable publish rejects when it can't reach a subscriber's Durable Object.
 
 <ConfigWhereServer />
 
