@@ -93,7 +93,7 @@ export type {
   TelefuncExtensionNamespace,
   TelefuncExtensionStub,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
-export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/linkQueue.js'
+export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   HolderGrants,
@@ -121,4 +121,4 @@ export type {
   SqlRow,
   SqlStore,
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'
-export { SequenceBlocks } from '../../wire-protocol/adapter/cloudflare/sequenceBlocks.js'
+export { SequenceBlocks } from '../../wire-protocol/adapter/cloudflare/SequenceBlocks.js'

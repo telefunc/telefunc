@@ -20,7 +20,8 @@ import {
   CloudflareBroadcast,
   BROADCAST_LEASE_EXTENSION,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
-import { LinkEnd, type Links } from '../wire-protocol/adapter/cloudflare/links.js'
+import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
+import type { Links } from '../wire-protocol/adapter/cloudflare/Links.js'
 import type { BroadcastLeaseMethods } from '../wire-protocol/adapter/cloudflare/broadcastRpc.js'
 import {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
@@ -37,6 +38,7 @@ import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/Cloudflar
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
+  type CloudflareExtensionMethods,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import {
   servesRequest,
@@ -243,20 +245,13 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
 
     /** The RPC method every extension's `durableObject` is called through. */
     async telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown> {
-      const broadcastLease = name === BROADCAST_LEASE_EXTENSION
-      const storedName = broadcastLease
-        ? undefined
-        : (this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY))
+      if (name === BROADCAST_LEASE_EXTENSION) return durableObjectMethod(this.leases, name, method)(args)
+      const storedName = this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY)
       assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
-      const methods = broadcastLease ? this.leases : this.extensionDurableObject(name).methods
-      const table: Readonly<Record<string, (...args: never[]) => Promise<unknown>>> = methods
-      const call = Object.hasOwn(table, method) ? table[method] : undefined
-      assertUsage(call, `The Cloudflare extension ${name} serves no Durable Object method ${method}()`)
-      if (!broadcastLease && this.storedExtension === undefined) {
-        if (storedName === undefined) this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
-        this.storedExtension = name
-      }
-      return Reflect.apply(call, methods, args)
+      const call = durableObjectMethod(this.extensionDurableObject(name).methods, name, method)
+      if (storedName === undefined) this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
+      this.storedExtension = name
+      return call(args)
     }
 
     /** An extension's `durableObject` schedules its alarms; a Broadcast key's authority, which belongs to no extension,
@@ -338,4 +333,11 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
     },
     TelefuncDurableObject,
   }
+}
+
+/** An own method only: an inherited one such as `toString()` isn't served. */
+function durableObjectMethod(methods: CloudflareExtensionMethods, name: string, method: string) {
+  const call = Object.hasOwn(methods, method) ? methods[method] : undefined
+  assertUsage(call, `The Cloudflare extension ${name} serves no Durable Object method ${method}()`)
+  return (args: unknown[]) => Reflect.apply(call, methods, args)
 }

@@ -114,6 +114,8 @@ room.subscribe((position, { from }) => drawCursor(from.id, position), { track: '
 onCursorMove((position) => me.publish(position, { track: 'cursor', lossy: true }))
 ```
 
+> A lossy publish that a newer one replaced resolves with the newer one's receipt, or rejects if dropped or if the newer one fails.
+
 ## Check the message type
 
 Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`:
@@ -293,15 +295,8 @@ Publish frames as `Uint8Array` and subscribe to the tracks you show.
 // Video.js
 // Environment: client
 
-import { RoomError } from '@telefunc/room/client'
-
-encodeCamera(async (frame, isKeyframe) => {
-  try {
-    await me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
-  } catch (error) {
-    if (error instanceof RoomError && error.code === 'PUBLISH_DROPPED') return
-    console.error(error)
-  }
+encodeCamera((frame, isKeyframe) => {
+  me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
 })
 
 room.subscribeBinary((frame, { from, meta }) => {

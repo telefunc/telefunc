@@ -3,13 +3,17 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { withWorker, waitFor, checkSequence, checkReceipts, checkDelivery, measure } from './workerd.mjs'
 
 const MiB = 1024 * 1024
+// How a link answers a lossy frame that went, and one that a newer frame of its slot replaced.
+const sent = { kind: 'sent', answer: 0 }
+const replaced = { kind: 'replaced', answer: 0 }
 
 async function exerciseLinks() {
   await withWorker(1, async (request) => {
     const peer = 'peer-slots'
-    assert.deepEqual(await request('exercise', { mode: 'slots', peer }), [0, 0, null, 0, 0])
+    assert.deepEqual(await request('exercise', { mode: 'slots', peer }), [0, 0, replaced, sent, sent])
     assert.deepEqual(await request('probes', { id: peer }), [1, 2, 4, 5])
-    assert.deepEqual(await request('exercise', { mode: 'large-siblings', peer: 'slow-large' }), [0, 0, 0, 0, 0, 0, 0])
+    const siblings = await request('exercise', { mode: 'large-siblings', peer: 'slow-large' })
+    assert.deepEqual(siblings, [...Array(6).fill(0), sent])
     assert.deepEqual(await request('probes', { id: 'slow-large' }), [1, 2])
     assert.deepEqual(await request('probes', { id: 'fast-sib' }), [1, 2, 3])
     assert.deepEqual(await request('probes', { id: 'fast-lossy' }), [1, 2])
@@ -21,7 +25,7 @@ async function exerciseLinks() {
     const after = await request('counters')
     assert.equal(after.opens - before.opens, 2)
     const cursor = await request('exercise', { mode: 'budget-slots', peer: 'peer-backlog' })
-    assert.deepEqual(cursor, { answers: [0, null, 0], shed: 32 })
+    assert.deepEqual(cursor, { answers: [0, replaced, sent], shed: 32 })
     assert.deepEqual(await request('probes', { id: 'peer-cursor' }), [1, 3])
     const ordinary = await request('exercise', { mode: 'ordinary-budget' })
     assert.deepEqual(ordinary, { immediate: 3, shed: 4 })
@@ -86,7 +90,8 @@ async function exerciseStalledRoomUplink() {
   await withWorker(1, async (request) => {
     const mode = 'room-uplink'
     const { answers, hooks } = await request('regression', { mode })
-    assert.deepEqual(answers.slice(1, -1), Array(34).fill('PUBLISH_DROPPED'))
+    // The publishes the last one replaced answer with its receipt, and their after-hooks don't run.
+    assert.deepEqual(answers.slice(1, -1), Array(34).fill(answers.at(-1)))
     const accepted = [answers[0], answers.at(-1)]
     const receipts = hooks.map(({ seq, timestamp }) => ({ key: mode, seq, timestamp }))
     assert.deepEqual(accepted, receipts)
@@ -95,8 +100,50 @@ async function exerciseStalledRoomUplink() {
       [1, 'video', 1],
       [2, 'video', 36],
     ])
-    console.log(JSON.stringify({ mode, dropped: answers.length - accepted.length, accepted, hooks }))
+    console.log(JSON.stringify({ mode, replaced: answers.length - accepted.length, accepted, hooks }))
   })
+}
+
+// A cursor published at 60 Hz with no cap of the app's own, to a receiver that serves 12 lossy deliveries a second and
+// one that keeps up: the slow one gets the newest within a bounded lag, and the other every position, as it does a burst.
+async function exerciseLossyFlood() {
+  for (const mode of ['room-flood', 'broadcast-flood']) {
+    await withWorker(1, async (request) => {
+      const slow = { mode, id: 'flood-slow' }
+      const healthy = { mode, id: 'flood-healthy' }
+      await request('flood-receiver', { ...slow, serve: 80 })
+      await request('flood-receiver', { ...healthy, serve: 0 })
+      const positions = async (target, count) => {
+        const all = await waitFor(
+          () => request('receiver-stats', target),
+          (frames) => frames.some(([i]) => i === count - 1),
+          400,
+        )
+        return all.filter(([i]) => i >= 0)
+      }
+      const count = 300
+      const flood = await request('flood', { mode, id: healthy.id, count, hz: 60 })
+      assert.deepEqual(flood.rejected, [])
+      const kept = await positions(slow, count)
+      // The positions published in the last 2 s.
+      const lag = Math.max(...kept.filter(([i]) => i >= count - 120).map(([, lag]) => lag))
+      assert(lag < 600, `${mode}: lag ${lag} ms at the end of the flood`)
+      checkSequence(
+        (await positions(healthy, count)).map(([i]) => i + 1),
+        count,
+      )
+
+      await sleep(1500)
+      await request('flood-receiver', { mode: mode + '-burst', id: healthy.id, serve: 0 })
+      const burst = await request('flood', { mode: mode + '-burst', id: healthy.id, count: 30, hz: 0 })
+      assert.deepEqual(burst.rejected, [])
+      checkSequence(
+        (await positions({ mode: mode + '-burst', id: healthy.id }, 30)).map(([i]) => i + 1),
+        30,
+      )
+      console.log(JSON.stringify({ mode, slowKept: kept.length, slowLagAtEnd: lag, healthy: count, burst: 30 }))
+    })
+  }
 }
 
 async function exerciseSharedRoomRelay() {
@@ -519,6 +566,7 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
 const [flag] = process.argv.slice(2)
 if (flag !== undefined) {
   if (flag === '--stalled-room-uplink') await exerciseStalledRoomUplink()
+  else if (flag === '--lossy-flood') await exerciseLossyFlood()
   else if (flag === '--shared-room-relay') await exerciseSharedRoomRelay()
   else assert.fail('Unknown Links test argument: ' + flag)
   process.exit(0)
@@ -528,6 +576,7 @@ await exerciseLinks()
 await exerciseRoom()
 await exerciseSharedRoomRelay()
 await exerciseStalledRoomUplink()
+await exerciseLossyFlood()
 await exerciseRelay()
 await exerciseFanout()
 await exerciseStalledHops()

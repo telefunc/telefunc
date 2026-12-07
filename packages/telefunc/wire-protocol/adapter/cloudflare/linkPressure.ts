@@ -1,4 +1,4 @@
-export { LinkPressure, WINDOW_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
+export { LinkPressure, WINDOW_BYTES, HARD_QUEUE_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
 export type { PendingFrame, PressureLine }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -25,6 +25,7 @@ type PressureActions<Frame, Line> = {
   coalesce(line: Line): void
   drop(line: Line, key: symbol, entry: Frame): void
   shed(line: Line): void
+  pump(line: Line): void
   keepAlive?: (task: Promise<void>) => void
 }
 
@@ -91,6 +92,8 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private readonly large = new QueueBudget()
   private readonly largeLines = new Set<Line>()
   private readonly settled = new Map<Line, { since: number; grace: number }>()
+  /** The lines a pressure pass dropped frames of, which it pumps once done. */
+  private readonly dropped = new Set<Line>()
   private pressureTimer?: { deadline: number; timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 
   constructor(
@@ -235,6 +238,9 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       next = Math.min(next, Math.max(since, line.lastSentAt) + grace)
     }
     this.setPressureTimer(next)
+    const dropped = [...this.dropped]
+    this.dropped.clear()
+    for (const line of dropped) this.actions.pump(line)
   }
 
   private checkLargePressure(): void {
@@ -268,6 +274,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private drop({ line, key, entry }: Victim<Frame, Line>): void {
     this.actions.drop(line, key, entry)
     this.updateSettledPressure(line)
+    this.dropped.add(line)
   }
 
   private setPressureTimer(deadline: number): void {

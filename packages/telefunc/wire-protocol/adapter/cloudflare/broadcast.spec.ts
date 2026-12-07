@@ -24,7 +24,7 @@ import type {
 } from './broadcastRpc.js'
 import { integerColumn } from './sqlStorage.js'
 import { LEASE_TTL_MS } from './leases.js'
-import { Links } from './linkQueue.js'
+import { Links } from './Links.js'
 import { PUBLISH_BYTES } from './linkPressure.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
@@ -808,7 +808,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         const frame = sending.mock.calls[0]?.[1]
         expect(payload).toEqual(Uint8Array.of(mark, first, 2))
         expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
-        expect(sending.mock.calls[0]?.[2]?.settled).toBe(lossy ? undefined : 'publish')
+        expect(sending.mock.calls[0]?.[2]).toEqual(lossy ? { slot: 'binary:room%3Abinary' } : { settled: 'publish' })
       },
     )
 
@@ -840,6 +840,34 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await Promise.all([blocker, first, second])
       expect(sentBeforeRelease).toBe(1)
       expect(received).toEqual([0, 1, 2])
+    })
+
+    it("a lossy publish that a newer one replaced while both waited resolves with the newer one's receipt, and one dropped rejects", async () => {
+      vi.useFakeTimers()
+      const key = 'room:binary'
+      const { inObject, sessions, state } = worker()
+      const remove = inObject(() => Broadcast.subscribeBinary(key, () => {}), sessions.second)
+      onTestFinished(() => remove())
+      await vi.advanceTimersByTimeAsync(0)
+      await remove.opened
+
+      const delivering = Promise.withResolvers<void>()
+      state.waitForDelivery = () => delivering.promise
+      const reliable = [new Uint8Array(PUBLISH_BYTES), Uint8Array.of(0)].map((data) =>
+        inObject(() => Broadcast.publishBinary(key, data)),
+      )
+      const lossy = [1, 2, 3].map((value) =>
+        inObject(() => Broadcast.publishBinary(key, Uint8Array.of(value), { lossy: true })),
+      )
+      const dropped = inObject(() =>
+        Broadcast.publishBinary('room:large', new Uint8Array(33 * 1024 * 1024), { lossy: true }),
+      )
+      await expect(dropped).rejects.toThrow("Cloudflare Broadcast dropped a lossy publish of 'room:large'")
+      await vi.advanceTimersByTimeAsync(50)
+      delivering.resolve()
+
+      expect((await Promise.all(reliable)).map(({ seq }) => seq)).toEqual([1, 2])
+      expect((await Promise.all(lossy)).map(({ seq }) => seq)).toEqual([3, 3, 3])
     })
 
     // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.

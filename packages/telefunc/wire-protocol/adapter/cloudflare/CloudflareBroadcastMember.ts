@@ -2,7 +2,7 @@
 export { CloudflareBroadcastMember }
 
 import type { LocationBucket } from './routing.js'
-import type { CallOptions, Invoke, Links } from './linkQueue.js'
+import type { CallOptions, Invoke, Links } from './Links.js'
 import { CallNotSent, TransientRetry } from './transientRetry.js'
 import { assert } from '../../../utils/assert.js'
 import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'

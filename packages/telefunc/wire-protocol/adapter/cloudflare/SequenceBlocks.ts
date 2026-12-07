@@ -4,6 +4,8 @@ import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { integerColumn, type SqlStore } from './sqlStorage.js'
 
 const BLOCK_SIZE = 65_536
+/** SQLite GLOB metacharacters, escaped before a prefix deletion. */
+const GLOB_SPECIAL_CHARS = /[?*\[]/g
 type Block = { mark: OrderingInfo; end: number }
 
 /** Reserves sequence numbers in SQLite and spends them in memory. Transactions can undo their in-memory changes. */
@@ -44,7 +46,7 @@ class SequenceBlocks {
   }
 
   forget(prefix: string, undo?: (() => void)[]): void {
-    this.sql.exec('DELETE FROM telefunc_sequence WHERE key GLOB ?', prefix.replace(/[?*\[]/g, '[$&]') + '*')
+    this.sql.exec('DELETE FROM telefunc_sequence WHERE key GLOB ?', prefix.replace(GLOB_SPECIAL_CHARS, '[$&]') + '*')
     for (const [key, block] of this.blocks) {
       if (key.startsWith(prefix) === false) continue
       this.remember(key, block, undo)

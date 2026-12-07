@@ -17,7 +17,7 @@ const hub = new Telefunc({
     throw sessionComplete
   },
 })
-export const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
+const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
 const linkOpens = new Map()
 const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
@@ -135,6 +135,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
+        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => link.take(frame))
         if (route.key === 'links-probe') return this.receiveProbe(delivery)
         if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
         if (this.paceMs) return takeAfterDelay(this.paceMs)
@@ -159,6 +160,16 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         return link.take(frame)
       }
     })
+  }
+  /** Serves a lossy delivery once those before it were served, `serveMs` each: a receiver slower than its sender. */
+  async serveInTurn(take) {
+    const previous = this.serving
+    const served = Promise.withResolvers()
+    this.serving = served.promise
+    await previous
+    await delay(this.serveMs)
+    served.resolve()
+    return take()
   }
   telefuncDurableObjectCall(name, method, args) {
     if (!linked) counters.unary++
@@ -308,6 +319,42 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       } else {
         await Broadcast.subscribeBinary(benchmarkKey[mode] ?? mode, deliver).opened
       }
+    })
+  }
+  /** Records each cursor position of `mode` it gets, with its lag, serving each lossy delivery for `serveMs`. */
+  async floodReceiver(mode, serveMs) {
+    this.serveMs = serveMs
+    return this.inSession('weur', async () => {
+      const positions = []
+      samples.set(this.ctx.id.name + ':' + mode, positions)
+      const record = ({ i, t }) => positions.push([i, Date.now() - t])
+      if (mode.startsWith('room')) (await Room.getOrCreate(mode)).subscribe(record, { track: 'cursor' })
+      else await Broadcast.subscribe(mode, record).opened
+    })
+  }
+  /** Publishes `count` cursor positions of `mode` at `hz`, or at once at 0, as an app does with no cap of its own, once
+   *  `receiver` got a first position. */
+  flood(mode, receiver, count, hz) {
+    return this.inSession('weur', async () => {
+      const me = mode.startsWith('room') ? await (await Room.getOrCreate(mode)).join() : null
+      const publish = (position) =>
+        me === null
+          ? Broadcast.publish(mode, position, { lossy: true })
+          : me.publish(position, { track: 'cursor', lossy: true })
+      const received = () => samples.get(receiver + ':' + mode) ?? []
+      while (received().length === 0) {
+        await publish({ i: -1, t: Date.now() })
+        await delay(25)
+      }
+      const start = Date.now()
+      const answers = []
+      for (let i = 0; i < count; i++) {
+        const remaining = hz > 0 ? (i * 1000) / hz - (Date.now() - start) : 0
+        if (remaining > 0) await delay(remaining)
+        answers.push(publish({ i, t: Date.now() }))
+      }
+      const rejected = (await Promise.allSettled(answers)).filter(({ status }) => status === 'rejected')
+      return { elapsed: Date.now() - start, rejected: rejected.map(({ reason }) => String(reason)) }
     })
   }
   async publish(mode, count, size, hz) {
@@ -547,6 +594,15 @@ export default {
             url.searchParams.get('track') ?? undefined,
           )
         break
+      case '/flood-receiver':
+        await ns.getByName(id).floodReceiver(mode, +url.searchParams.get('serve'))
+        break
+      case '/flood':
+        return Response.json(
+          await ns
+            .getByName('flood-publisher')
+            .flood(mode, id, +url.searchParams.get('count'), +url.searchParams.get('hz')),
+        )
       case '/publish': {
         const duration = await ns
           .getByName(id)
