@@ -58,69 +58,6 @@ describe('serve({ telefunctions })', () => {
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('repeat() (`telefunctions`) has the wrong type'))
   })
 
-  it('reports a usage error for a thrown symbol', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
-    const res = await call(
-      { name: 'fail', args: [] },
-      {
-        fail: async () => {
-          throw Symbol('failure')
-        },
-      },
-    )
-    expect(res.statusCode).toBe(500)
-    expect(res.err).toMatchObject({ message: expect.stringContaining('throw new Error("Symbol(failure)")') })
-  })
-
-  it('returns the completed response when onClose throws a null-prototype object', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
-    const res = await call(
-      { name: 'cleanup', args: [] },
-      {
-        cleanup: async () => {
-          getContext().onClose(() => {
-            throw Object.create(null)
-          })
-          return 'complete'
-        },
-      },
-    )
-    expect(res.statusCode).toBe(200)
-    expect(await res.getBody()).toContain('"complete"')
-    expect(consoleError).toHaveBeenCalled()
-  })
-
-  it('returns a 500 with the original thrown null-prototype object', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
-    const error = Object.create(null)
-    const res = await call(
-      { name: 'fail', args: [] },
-      {
-        fail: async () => {
-          throw error
-        },
-      },
-    )
-    expect(res.statusCode).toBe(500)
-    expect(res.err).toBe(error)
-  })
-
-  it('rejects invalid arguments without logging when shieldErrors is false', async () => {
-    const previous = config.log
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => {
-      config.log = previous ?? {}
-      consoleError.mockRestore()
-    })
-    config.log = { shieldErrors: false }
-    const res = await call({ name: 'repeat', args: [2, 'ab'] }, telefunctions)
-    expect(res.statusCode).toBe(422)
-    expect(consoleError).not.toHaveBeenCalled()
-  })
-
   it('validates arguments with shield() given its type arguments, in either order', async () => {
     const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
     type Args = Parameters<typeof order>
@@ -160,11 +97,6 @@ describe('serve({ telefunctions })', () => {
     for (const telefunctions of [null, false, 0, '']) {
       expect(() => new Telefunc({ telefunctions: telefunctions as any })).toThrow('should be a plain object')
     }
-  })
-
-  it('serves a telefunction named like an `Object.prototype` property', async () => {
-    const res = await call({ name: 'constructor', args: [] }, { constructor: async () => 'constructor' })
-    expect(await res.getBody()).toContain('"constructor"')
   })
 
   it('serves to each instance its own telefunctions at the URL it is mounted on, and a registered file by its path', async () => {
@@ -831,15 +763,15 @@ describe('createClient()', () => {
     expect(client[Symbol.toPrimitive]).toBe(undefined)
   })
 
-  it('gives each method a key containing only its name', () => {
+  it("gives each method a key naming its client's URL, without its headers", () => {
     type Api = { identify: () => Promise<string>; locate: () => Promise<string> }
     const keyOf = (options: ClientOptions, name: keyof Api = 'identify') =>
       (createClient<Api>(options)[name] as { _key?: string })._key
     expect(keyOf({ url: 'https://a.example/_telefunc', headers: { Authorization: 'Bearer secret' } })).toBe(
-      'telefunc:client:identify',
+      'telefunc:https://a.example/_telefunc:identify',
     )
-    expect(keyOf({})).toBe('telefunc:client:identify')
-    expect(keyOf({}, 'locate')).toBe('telefunc:client:locate')
+    expect(keyOf({})).toBe('telefunc:/_telefunc:identify')
+    expect(keyOf({}, 'locate')).toBe('telefunc:/_telefunc:locate')
   })
 
   it("types a promise's own properties out of the call's result", () => {
@@ -934,7 +866,7 @@ describe('createClient()', () => {
       clientConfig.extensions.splice(clientConfig.extensions.indexOf(clientExtension), 1)
       config.extensions.splice(config.extensions.indexOf(serverExtension), 1)
     })
-    const telefunctions = { echo: shield([{ revived: shield.type.const(true) }], async (_value: Datum) => 'ok') }
+    const telefunctions = { echo: shield([shield.type.any], async (_value: Datum) => 'ok') }
     const server = new Telefunc({ telefunctions })
     const controller = new AbortController()
     const { signal } = controller

@@ -1,4 +1,4 @@
-export { Session, getCallSession, canonicalHeaders }
+export { Session, getCallSession }
 export type { ClientSessions }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'

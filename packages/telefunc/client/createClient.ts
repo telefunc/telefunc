@@ -2,8 +2,7 @@ export { createClient }
 export type { Client, ClientOptions }
 
 import { callTelefunction } from './remoteTelefunctionCall.js'
-import { canonicalHeaders } from '../wire-protocol/channel/client/Session.js'
-import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
+import { registerClientProxy, type ClientState } from '../shared/clientState.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
@@ -61,7 +60,6 @@ function createClient<Api extends object = Record<string, any>>({
     headers: normalizedHeaders,
     fetch,
     sessions: new WeakMap(),
-    renderConfig: { url: endpoint, canonicalHeaders: canonicalHeaders(normalizedHeaders) },
   }
   const callers = new Map<string, Function>()
 
@@ -77,9 +75,9 @@ function createClient<Api extends object = Record<string, any>>({
       let caller = callers.get(prop)
       if (!caller) {
         caller = (...args: unknown[]) => callTelefunction({ telefunctionName: prop }, args, state)
-        Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
+        // `useData()`'s cache key, which the page's HTML carries: the client's URL and the method, never its headers.
+        Object.defineProperty(caller, '_key', { value: `telefunc:${endpoint}:${prop}`, enumerable: true })
         Object.defineProperty(caller, 'name', { value: prop })
-        registerClientCaller(caller, state.renderConfig)
         callers.set(prop, caller)
       }
 

@@ -17,13 +17,10 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
     err !== Abort,
     `Missing parentheses \`()\` in \`throw Abort\` (it should be \`throw Abort()\`) at telefunction ${formatTelefuncId(telefuncId)}.`,
   )
-  if (!isObject(err)) {
-    const value = String(err)
-    assertUsage(
-      false,
-      `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${value}\`. Make sure the telefunction does \`throw new Error(${JSON.stringify(value)})\` instead.`,
-    )
-  }
+  assertUsage(
+    isObject(err),
+    `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${err}\`. Make sure the telefunction does \`throw new Error(${err})\` instead.`,
+  )
 }
 
 function handleTelefunctionBug(err: unknown): void {
