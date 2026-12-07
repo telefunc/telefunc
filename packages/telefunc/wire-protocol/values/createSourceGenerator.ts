@@ -1,5 +1,4 @@
 export { createSourceGenerator }
-export type { GeneratorSource }
 
 type GeneratorSource = {
   next: () => Promise<IteratorResult<unknown>>

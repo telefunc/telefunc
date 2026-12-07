@@ -1,5 +1,4 @@
 export { ownValue }
-export type { ValueLifetime, ValueOwner }
 
 import type { AbortError } from '../../shared/Abort.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
