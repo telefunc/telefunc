@@ -23,12 +23,13 @@ class LossyPace {
   takes(now: number): boolean {
     const oldest = this.flight.values().next().value
     if (oldest === undefined) return true
-    // A round older than its window marks no burst behind; a line already behind keeps the round it learned in time.
-    if (!this.behind) this.behind = now - oldest.at > this.late(this.round.leastAt(now))
+    // A line behind keeps the round it learned in time; one that isn't forgets a round older than its window.
+    const round = this.behind ? this.round.least : this.round.leastAt(now)
+    const late = this.late(round)
+    this.behind ||= now - oldest.at > late
     if (!this.behind) return true
-    const late = this.late(this.round.least)
     this.forgetAnswers(now, late)
-    return this.flight.size < Math.max(1, (this.answers.length * this.round.least) / late)
+    return this.flight.size < Math.max(1, (this.answers.length * round) / late)
   }
 
   sent(frame: object, now: number): void {

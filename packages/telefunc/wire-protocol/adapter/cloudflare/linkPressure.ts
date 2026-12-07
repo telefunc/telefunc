@@ -25,7 +25,7 @@ type PressureActions<Frame, Line> = {
   coalesce(line: Line): void
   drop(line: Line, key: symbol, entry: Frame): void
   shed(line: Line): void
-  resume(line: Line): void
+  pump(line: Line): void
   keepAlive?: (task: Promise<void>) => void
 }
 
@@ -240,7 +240,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     this.setPressureTimer(next)
     const dropped = [...this.dropped]
     this.dropped.clear()
-    for (const line of dropped) this.actions.resume(line)
+    for (const line of dropped) this.actions.pump(line)
   }
 
   private checkLargePressure(): void {

@@ -103,7 +103,7 @@ class Links {
       coalesce: (line) => this.coalesceSlots(line),
       drop: (line, key, entry) => this.drop(line, key, entry),
       shed: (line) => this.shed(line),
-      resume: (line) => this.pump(line),
+      pump: (line) => this.pump(line),
       keepAlive,
     })
   }

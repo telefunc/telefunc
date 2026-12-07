@@ -1098,38 +1098,21 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
     async telefuncDurableObjectCall() {},
   }))
   onTestFinished(() => links.close())
-  let seq = 0
-  function publish(slot?: string) {
-    published.set(++seq, Date.now())
-    const frame = {
-      kind: 'deliver' as const,
-      delivery: { routes: [], payload: Uint8Array.of(1), info: { seq, timestamp: 0 } },
-    }
-    return slot === undefined ? links.send({ name: 'peer' }, frame) : links.send({ name: 'peer' }, frame, { slot })
-  }
-  /** Publishes cursor frames at `hz` for `ms`. */
-  async function stream(hz: number, ms: number) {
-    const answers = []
-    for (let i = 0; i < (hz * ms) / 1000; i++) {
-      answers.push(publish('cursor'))
-      await vi.advanceTimersByTimeAsync(Math.round(((i + 1) * 1000) / hz) - Math.round((i * 1000) / hz))
-    }
-    return answers
-  }
+  const cursor = publisher(links, published)
   return {
-    publish,
-    stream,
+    publish: cursor.publish,
+    stream: cursor.stream,
     taken,
     get answering() {
       return answering
     },
     /** The most lag of the frames published since `seq`, once each went. */
     lagSince(since: number) {
-      expect(lags.has(seq)).toBe(true)
+      expect(lags.has(cursor.seq)).toBe(true)
       return Math.max(...Array.from(lags).flatMap(([each, lag]) => (each > since ? [lag] : [])))
     },
     get seq() {
-      return seq
+      return cursor.seq
     },
   }
 }
@@ -1151,24 +1134,34 @@ function timedPeer(answer: (carrier: number) => number | null) {
     }
   })
   onTestFinished(() => links.close())
+  return publisher(links)
+}
+
+/** Publishes deliveries to the peer of `links`, noting when each went in `published`. */
+function publisher(links: Links, published?: Map<number, number>) {
   let seq = 0
   function publish(slot?: string) {
-    const frame = {
-      kind: 'deliver' as const,
-      delivery: { routes: [], payload: tiny, info: { seq: ++seq, timestamp: 0 } },
-    }
+    seq++
+    published?.set(seq, Date.now())
+    const frame = { kind: 'deliver' as const, delivery: { routes: [], payload: tiny, info: { seq, timestamp: 0 } } }
     return slot === undefined ? links.send({ name: 'peer' }, frame) : links.send({ name: 'peer' }, frame, { slot })
   }
-  /** Publishes cursor frames at 60 Hz for `ms`. */
-  async function stream(ms: number) {
+  /** Publishes cursor frames at `hz` for `ms`. */
+  async function stream(hz: number, ms: number) {
     const answers = []
-    for (let i = 0; i < (60 * ms) / 1000; i++) {
+    for (let i = 0; i < (hz * ms) / 1000; i++) {
       answers.push(publish('cursor'))
-      await vi.advanceTimersByTimeAsync(Math.round(((i + 1) * 1000) / 60) - Math.round((i * 1000) / 60))
+      await vi.advanceTimersByTimeAsync(Math.round(((i + 1) * 1000) / hz) - Math.round((i * 1000) / hz))
     }
     return answers
   }
-  return { publish, stream }
+  return {
+    publish,
+    stream,
+    get seq() {
+      return seq
+    },
+  }
 }
 
 describe("the outgoing Cloudflare link's lossy frames, on a peer that serves them in its own time", () => {
@@ -1242,7 +1235,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     await vi.advanceTimersByTimeAsync(200)
     void peer.publish('cursor')
     await vi.advanceTimersByTimeAsync(150)
-    const answers = await peer.stream(2_000)
+    const answers = await peer.stream(60, 2_000)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
   })
@@ -1257,7 +1250,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
       await vi.advanceTimersByTimeAsync(500)
     }
     ms = 500
-    const answers = await peer.stream(1_000)
+    const answers = await peer.stream(60, 1_000)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
   })
