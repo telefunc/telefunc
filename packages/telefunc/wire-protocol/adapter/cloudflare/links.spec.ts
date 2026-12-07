@@ -1498,20 +1498,21 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     const perTake = take.mock.calls
       .slice(from)
       .map(([frames]) => frames.filter((frame) => frame.kind === 'deliver' && blaster.has(frame.delivery.info.seq)))
-    // A take a 500 ms round: the chat waits for it too.
-    expect(perTake.length).toBeLessThanOrEqual(6)
+      .filter((frames) => frames.length > 0)
+    // A take a 500 ms round for 3 s, and one for the last frame: the chat leaves in takes of its own.
+    expect(perTake.length).toBeLessThanOrEqual(7)
     expect(Math.max(...perTake.map((frames) => frames.length))).toBe(1)
   })
 
-  it('wait with the reliable frames among them for the next take, in their order', async () => {
+  it('wait for the next take while the reliable frames among them leave at once', async () => {
     const peer = servingPeer(70, 83)
     await peer.stream(60, 2_000)
     const seq = peer.seq
     const waiting = [peer.publish('other'), peer.publish(), peer.publish('cursor')]
     await Promise.resolve()
-    expect(peer.taken).not.toContain(seq + 2)
+    expect(peer.taken.slice(-1)).toEqual([seq + 2])
     await vi.advanceTimersByTimeAsync(5_000)
-    expect(peer.taken.slice(-3)).toEqual([seq + 1, seq + 2, seq + 3])
+    expect(peer.taken.slice(-3)).toEqual([seq + 2, seq + 1, seq + 3])
     expect(await Promise.all(waiting)).toEqual([outcome.sent, 0, outcome.sent])
   })
 })

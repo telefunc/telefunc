@@ -75,18 +75,18 @@ type Entry = PendingFrame & {
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
-  /** Whether it goes in its turn's take, which its carrier paces: its receiver answers it at intake, without waiting on
-   *  later hops, and it is no larger than `LARGE_BYTES`. */
+  /** Whether it goes in its turn's take: its receiver answers it at intake, without waiting on later hops, and it is no
+   *  larger than `LARGE_BYTES`. */
   batched: boolean
 }
-/** Frames that go as one take, and the calls their answers settle. */
-type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[] }
+/** Frames that go as one take, the calls their answers settle, and whether its carrier's pace let it go. */
+type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boolean }
 type OpenCarrier = {
   kind: 'open'
   end: LinkStub
   /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
   pending: PendingTake | null
-  /** Paces the takes of those frames; a take whose answer waits on later hops goes unpaced. */
+  /** Paces the takes of those frames: one it holds back leaves its lossy frames waiting and its reliable ones unpaced. */
   pace: TakePace
 }
 type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: Peer }
@@ -340,11 +340,13 @@ class Links {
     // The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
     // their slots' later frames.
     let passed: Set<string> | undefined
+    // Whether the pace held this pass's take back: the lossy frames from there on wait for the next.
+    let held = false
     for (const [key, entry] of line.queue) {
       const { send, slot } = entry
       if (send === undefined || line.carrier.kind === 'draining') break
       if (passed !== undefined && slot === undefined) break
-      if (slot !== undefined && passed?.has(slot)) continue
+      if (slot !== undefined && (held || passed?.has(slot))) continue
       const window = windowOf(entry)
       if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
         if (window !== 'largeBytes' || slot === undefined) break
@@ -357,7 +359,12 @@ class Links {
         line.carrier = { kind: 'closed' }
       }
       const { carrier } = line
-      if (entry.batched && carrier.kind === 'open' && carrier.pending === null && !carrier.pace.takes(now)) break
+      let paced = entry.batched
+      if (paced && carrier.kind === 'open' && carrier.pending?.paced !== true) {
+        held ||= !carrier.pace.takes(now)
+        if (held && slot !== undefined) continue
+        paced = !held
+      }
       this.shift(line, key, entry)
       try {
         this.checkWanted(line.target.name, entry.options)
@@ -378,6 +385,7 @@ class Links {
         line[window] += entry.bytes
         if (line.lastSentAt !== -Infinity) line.sparse = false
         line.lastSentAt = now
+        if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
         this.rejectEntry(entry, error)
@@ -399,14 +407,27 @@ class Links {
       void answerAlone(carrier.end.take([frame]), answer)
       return answer.promise
     }
+    const pending = this.turnTake(carrier)
+    pending.frames.push(frame)
+    pending.answers.push(answer)
+    return answer.promise
+  }
+
+  /** The take through `carrier` of the frames of this turn, which goes as the turn ends. */
+  private turnTake(carrier: OpenCarrier): PendingTake {
     if (carrier.pending === null) {
-      carrier.pending = { frames: [], answers: [] }
-      carrier.pace.sent(carrier.pending, Date.now())
+      carrier.pending = { frames: [], answers: [], paced: false }
       queueMicrotask(() => this.flush(carrier))
     }
-    carrier.pending.frames.push(frame)
-    carrier.pending.answers.push(answer)
-    return answer.promise
+    return carrier.pending
+  }
+
+  /** Counts this turn's take through `carrier` against its pace, which let it go. */
+  private paceTake(carrier: OpenCarrier, now: number): void {
+    const take = this.turnTake(carrier)
+    if (take.paced) return
+    take.paced = true
+    carrier.pace.sent(take, now)
   }
 
   private flush(carrier: OpenCarrier): void {
@@ -624,15 +645,15 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
   return entry.bytes > LARGE_BYTES ? 'largeBytes' : 'windowBytes'
 }
 
-/** Sends `take` through `carrier`, which its pace sent, and settles each of its calls as the peer answered its frame, or
- *  all where the take itself failed. */
+/** Sends `take` through `carrier`, and settles each of its calls as the peer answered its frame, or all where the take
+ *  itself failed. */
 async function sendTake({ end, pace }: OpenCarrier, take: PendingTake): Promise<void> {
   try {
     const results = await end.take(take.frames)
-    pace.answered(take, Date.now())
+    if (take.paced) pace.answered(take, Date.now())
     for (const [i, result] of results.entries()) settle(take.answers[i]!, result)
   } catch (error) {
-    pace.failed(take)
+    if (take.paced) pace.failed(take)
     for (const answer of take.answers) answer.reject(error)
   }
 }
