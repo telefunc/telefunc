@@ -1,12 +1,19 @@
 export { Links }
-export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome }
+export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome, TakeAnswer }
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
-import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import {
+  CallNotSent,
+  CallTimedOut,
+  CLOUDFLARE_RETRY_WINDOW_MS,
+  isOverloaded,
+  restoredError,
+  type CarriedError,
+} from './transientRetry.js'
 import { LossyPace } from './LossyPace.js'
 import {
   LinkPressure,
@@ -47,8 +54,12 @@ type Answers = {
  *  answered, or it was dropped with nothing newer to send. */
 type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropped' }
 
+/** How the peer answered one frame of a take: with what it returned, or with what it threw. */
+type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: CarriedError }
+
 type LinkStub = {
-  take(frame: Frame): Promise<unknown>
+  /** Receives `frames` in order, and answers each once all are answered. */
+  take(frames: Frame[]): Promise<TakeAnswer[]>
   [Symbol.dispose](): void
 }
 
@@ -63,7 +74,15 @@ type Entry = PendingFrame & {
   options?: CallOptions
   opens: boolean
 }
-type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
+/** Frames that go as one take, and the calls their answers settle. */
+type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[] }
+type OpenCarrier = {
+  kind: 'open'
+  end: LinkStub
+  /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
+  pending: PendingTake | null
+}
+type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
 type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
@@ -85,7 +104,8 @@ const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 const IDLE_HISTORY = 4096
 
-/** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
+/** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. A frame goes in a
+ *  take, one RPC call: the frames of a turn that their receiver answers at intake share one. */
 class Links {
   private readonly lines = new Map<string, Line>()
   private readonly lastSends = new Map<string, number>()
@@ -140,7 +160,7 @@ class Links {
       replacedBytes: 0,
       send: (carrier) => {
         assert(carrier.kind === 'open')
-        return carrier.end.take(frame)
+        return this.take(carrier, frame, options?.settled === undefined)
       },
     }
     this.enqueue(target, Symbol(), entry)
@@ -153,6 +173,7 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: never },
   ): Promise<T>
+  /** A newer call of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
@@ -179,7 +200,7 @@ class Links {
       if (carrier.kind === 'unary') return fn(carrier.peer)
       return fn({
         telefuncDurableObjectCall: (extension, method, args) =>
-          carrier.end.take({ kind: 'call', extension, method, args }),
+          this.take(carrier, { kind: 'call', extension, method, args }, options?.slot !== undefined),
       })
     }
     if (typeof invoke === 'function') entry.send = send(invoke)
@@ -327,7 +348,7 @@ class Links {
         if (line.carrier.kind === 'closed') {
           const peer = this.peer(line.target)
           if (entry.opens) {
-            line.carrier = { kind: 'open', end: peer.telefuncLink() }
+            line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null }
           } else {
             line.carrier = { kind: 'unary', peer }
           }
@@ -349,6 +370,31 @@ class Links {
     }
     this.pressure.afterPump(line)
     this.checkIdle(line)
+  }
+
+  /** Sends `frame` through `carrier`. One that its receiver answers at intake joins this turn's take; any other goes
+   *  in a take of its own, after it. */
+  private take(carrier: OpenCarrier, frame: Frame, atIntake: boolean): Promise<unknown> {
+    const answer = createDeferred<unknown>()
+    if (!atIntake) {
+      this.flush(carrier)
+      void sendTake(carrier.end, { frames: [frame], answers: [answer] })
+      return answer.promise
+    }
+    if (carrier.pending === null) {
+      carrier.pending = { frames: [], answers: [] }
+      queueMicrotask(() => this.flush(carrier))
+    }
+    carrier.pending.frames.push(frame)
+    carrier.pending.answers.push(answer)
+    return answer.promise
+  }
+
+  private flush(carrier: OpenCarrier): void {
+    const { pending } = carrier
+    if (pending === null) return
+    carrier.pending = null
+    void sendTake(carrier.end, pending)
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -377,7 +423,7 @@ class Links {
       }
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
-        if (carrier.kind === 'open') this.dispose(line, carrier.end)
+        if (carrier.kind === 'open') this.dispose(line, carrier)
         else line.carrier = { kind: 'draining' }
       }
     } finally {
@@ -467,7 +513,7 @@ class Links {
     line.waitingSince = 0
     line.hasDuplicates = false
     if (line.inFlight === 0) this.lines.delete(line.target.name)
-    if (line.carrier.kind === 'open') this.dispose(line, line.carrier.end)
+    if (line.carrier.kind === 'open') this.dispose(line, line.carrier)
     else line.carrier = { kind: 'draining' }
   }
 
@@ -481,7 +527,7 @@ class Links {
       if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
       this.lastSends.set(line.target.name, line.lastSentAt)
       this.lines.delete(line.target.name)
-      this.dispose(line, line.carrier.end)
+      this.dispose(line, line.carrier)
       return
     }
     // A sparse link stays open through the awaiting caller's continuation.
@@ -499,20 +545,20 @@ class Links {
     this.track(done.promise)
   }
 
-  private dispose(line: Line, end: LinkStub): void {
+  private dispose(line: Line, carrier: OpenCarrier): void {
+    this.flush(carrier)
     clearTimeout(line.idle?.timer)
     line.idle?.done.resolve()
     line.idle = undefined
     line.carrier = { kind: 'draining' }
     try {
-      end[Symbol.dispose]()
+      carrier.end[Symbol.dispose]()
     } catch (error) {
       console.error(error)
     }
   }
 
-  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced hear it
-   *  too. */
+  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced too. */
   private answerEntry(entry: Entry, answer: unknown): void {
     if (entry.slot === undefined) return entry.answer.resolve(answer)
     entry.answer.resolve({ kind: 'sent', answer })
@@ -535,5 +581,19 @@ class Links {
     this.replacedBytes -= entry.replacedBytes
     entry.replacedBytes = 0
     return entry.replaced
+  }
+}
+
+/** Settles each call of `take` as the peer answered its frame, or all where the take itself failed. */
+async function sendTake(end: LinkStub, { frames, answers }: PendingTake): Promise<void> {
+  try {
+    const results = await end.take(frames)
+    for (const [i, result] of results.entries()) {
+      const answer = answers[i]!
+      if (result.ok) answer.resolve(result.value)
+      else answer.reject(restoredError(result.error))
+    }
+  } catch (error) {
+    for (const answer of answers) answer.reject(error)
   }
 }

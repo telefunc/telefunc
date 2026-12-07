@@ -1,7 +1,8 @@
 export { LinkEnd }
 
 import { RpcTarget } from 'cloudflare:workers'
-import type { Frame } from './Links.js'
+import type { Frame, TakeAnswer } from './Links.js'
+import { carriedError } from './transientRetry.js'
 
 class LinkEnd extends RpcTarget {
   private readonly receive: (frame: Frame) => unknown
@@ -11,7 +12,13 @@ class LinkEnd extends RpcTarget {
     this.receive = receive
   }
 
-  take(frame: Frame): unknown {
-    return this.receive(frame)
+  /** Starts receiving each of `frames` before the next, and answers each, a failure with its marks. */
+  async take(frames: Frame[]): Promise<TakeAnswer[]> {
+    const outcomes = await Promise.allSettled(frames.map(async (frame) => this.receive(frame)))
+    return outcomes.map((outcome) =>
+      outcome.status === 'fulfilled'
+        ? { ok: true, value: outcome.value }
+        : { ok: false, error: carriedError(outcome.reason) },
+    )
   }
 }

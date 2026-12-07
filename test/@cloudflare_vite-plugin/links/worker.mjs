@@ -4,6 +4,7 @@ import { Broadcast } from 'telefunc'
 import { HolderGrants, currentCloudflareMember } from 'telefunc/__internal'
 import { Room, RoomError } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
+import { carriedError } from '../../../packages/telefunc/dist/wire-protocol/adapter/cloudflare/transientRetry.js'
 
 const sessionRequests = new WeakMap()
 const sessionComplete = Symbol()
@@ -83,15 +84,15 @@ class MeasuredLink extends RpcTarget {
     super()
     this.read = read
   }
-  take(frame) {
-    if (frame.kind === 'forward') counters.forwards++
-    if (frame.kind === 'deliver') counters.deliveries++
-    linked = true
-    try {
-      return this.read(frame)
-    } finally {
-      linked = false
-    }
+  /** Reads each frame of a take as `LinkEnd.take()` does, starting all in order and answering each apart. */
+  take(frames) {
+    return Promise.all(
+      frames.map((frame) => {
+        if (frame.kind === 'forward') counters.forwards++
+        if (frame.kind === 'deliver') counters.deliveries++
+        return this.read(frame)
+      }),
+    )
   }
   [Symbol.dispose]() {
     counters.disposed++
@@ -102,8 +103,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     const id = this.ctx.id.name
     linkOpens.set(id, (linkOpens.get(id) ?? 0) + 1)
     counters.opens++
-    const link = super.telefuncLink()
+    const end = super.telefuncLink()
+    // A receiver starts frames in the order they came: one held here holds back those after it.
+    let started = Promise.resolve()
     return new MeasuredLink((frame) => {
+      const prior = started
+      const start = Promise.withResolvers()
+      started = start.promise
       const name = this.ctx.id.name
       if (
         frame.kind === 'forward' &&
@@ -111,11 +117,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         name?.startsWith('telefunc:broadcast:weur:')
       ) {
         heldCalls.relay++
-        return stallDelivery(name, delay(4800), () => link.take(frame))
+        return stallDelivery(name, delay(4800), () => take())
       }
       if (frame.kind === 'publish' && frame.request.key.startsWith('stalled-authority')) {
         heldCalls.authority++
-        return stallDelivery(name, Promise.all([delay(6800), releaseAuthority.promise]), () => link.take(frame))
+        return stallDelivery(name, Promise.all([delay(6800), releaseAuthority.promise]), () => take())
       }
       if (
         frame.kind === 'forward' &&
@@ -135,13 +141,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
-        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => link.take(frame))
-        if (route.key === 'links-probe') return this.receiveProbe(delivery)
+        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => take())
+        if (route.key === 'links-probe') return answered(() => this.receiveProbe(delivery))
         if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
         if (this.paceMs) return takeAfterDelay(this.paceMs)
         if (this.stallMs && delivery.info.seq === 1) {
           const hold = route.key === 'direct-reliable' ? releaseDelivery.promise : delay(this.stallMs)
-          return stallDelivery(name, hold, () => link.take(frame))
+          return stallDelivery(name, hold, () => take())
         }
         if (
           slowRoom &&
@@ -153,11 +159,34 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           return takeAfterDelay(350)
         }
       }
-      return link.take(frame)
+      return take()
 
       async function takeAfterDelay(ms) {
         await delay(ms)
-        return link.take(frame)
+        return take()
+      }
+
+      async function take() {
+        await prior
+        start.resolve()
+        linked = true
+        let answers
+        try {
+          answers = end.take([frame])
+        } finally {
+          linked = false
+        }
+        return (await answers)[0]
+      }
+
+      async function answered(receive) {
+        await prior
+        start.resolve()
+        try {
+          return { ok: true, value: await receive() }
+        } catch (error) {
+          return { ok: false, error: carriedError(error) }
+        }
       }
     })
   }
@@ -261,11 +290,16 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       const release = member.subscribeLocal(route, { deliver() {} })
       release()
       const link = super.telefuncLink()
-      const take = () =>
-        link.take({
-          kind: 'deliver',
-          delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
-        })
+      const take = async () => {
+        const [answer] = await link.take([
+          {
+            kind: 'deliver',
+            delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
+          },
+        ])
+        if (!answer.ok) throw answer.error.error
+        return answer.value
+      }
       const withinLease = await take()
       const clock = Date.now
       try {

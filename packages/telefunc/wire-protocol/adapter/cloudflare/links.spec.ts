@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { binaryPayload } from '../../channel/broadcastPayload.js'
-import { Links, type Frame, type Invoke, type CallOptions } from './Links.js'
+import { LinkEnd } from './LinkEnd.js'
+import { Links, type Frame, type Invoke, type CallOptions, type LinkStub } from './Links.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
 import type { TelefuncExtensionStub } from './extensions.js'
+
+vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
+
+/** A link to a peer that receives each frame as `receive` does. */
+function linkEnd(receive: (frame: Frame) => unknown, dispose = () => {}): LinkStub {
+  return Object.assign(new LinkEnd(receive), { [Symbol.dispose]: dispose })
+}
 
 type Stub = { send: (what: string) => Promise<void> }
 
@@ -216,17 +224,15 @@ function deliveryLinks() {
   const links = new Links(({ name }) => ({
     telefuncLink() {
       opened.push(name)
-      return {
-        async take(frame) {
+      return linkEnd(
+        (frame) => {
           if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
           const { seq } = frame.delivery.info
           received.push([name, seq])
           return seq === 1 ? first.promise : 0
         },
-        [Symbol.dispose]() {
-          disposed.push(name)
-        },
-      }
+        () => void disposed.push(name),
+      )
     },
     async telefuncDurableObjectCall() {},
   }))
@@ -268,7 +274,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
 
   function openLinks(take: (frame: Frame) => Promise<unknown>) {
     const links = new Links(() => ({
-      telefuncLink: () => ({ take, [Symbol.dispose]() {} }),
+      telefuncLink: () => linkEnd(take),
       async telefuncDurableObjectCall() {},
     }))
     onTestFinished(() => links.close())
@@ -449,6 +455,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(8.5 * MiB)
     const large = wire.send('peer', 2, payload)
     const queued = kind === 'text' ? [large, wire.send('peer', 3, tiny)] : [large]
+    await Promise.resolve()
     expect(wire.received).toEqual([['peer', 1]])
     wire.release()
     await expect(Promise.all([first, ...queued])).resolves.toEqual(kind === 'text' ? [0, 0, 0] : [0, 0])
@@ -493,6 +500,7 @@ describe('the outgoing Cloudflare link queue', () => {
           return names.map((name) => wire.send(name, i + 2, payload, slot))
         }).flat(),
       ])
+      await Promise.resolve()
       expect(wire.received).toEqual(names.map((name) => [name, 1]))
       expect(wire.disposed).toEqual([])
       wire.release()
@@ -652,11 +660,10 @@ describe('the outgoing Cloudflare link queue', () => {
     const held = Promise.withResolvers<number>()
     const reset = new Error('reset')
     const links = new Links(() => ({
-      telefuncLink: () => ({
-        take: (frame) =>
+      telefuncLink: () =>
+        linkEnd((frame) =>
           frame.kind === 'deliver' && frame.delivery.info.seq === 1 ? held.promise : Promise.reject(reset),
-        [Symbol.dispose]() {},
-      }),
+        ),
       async telefuncDurableObjectCall() {},
     }))
     onTestFinished(() => links.close())
@@ -1073,8 +1080,8 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   let free = 0
   let answering = 0
   const links = new Links(() => ({
-    telefuncLink: () => ({
-      take(frame) {
+    telefuncLink: () =>
+      linkEnd((frame) => {
         if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
         const { seq } = frame.delivery.info
         taken.push(seq)
@@ -1092,9 +1099,7 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
           free + roundMs / 2 - Date.now(),
         )
         return promise
-      },
-      [Symbol.dispose]() {},
-    }),
+      }),
     async telefuncDurableObjectCall() {},
   }))
   onTestFinished(() => links.close())
@@ -1117,19 +1122,20 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   }
 }
 
-/** A peer whose `carrier`-th link answers a frame `answer(carrier)` ms after it went, or fails it where that is null. */
+/** A peer whose `carrier`-th link answers a frame `answer(carrier)` ms after it went, or fails it 300 ms after where
+ *  that is null. */
 function timedPeer(answer: (carrier: number) => number | null) {
   let carriers = 0
   const links = new Links(() => {
     const carrier = ++carriers
     return {
-      telefuncLink: () => ({
-        take: () => {
+      telefuncLink: () =>
+        linkEnd(async () => {
           const ms = answer(carrier)
-          return new Promise((resolve, reject) => setTimeout(ms === null ? reject : resolve, ms ?? 300, 0))
-        },
-        [Symbol.dispose]() {},
-      }),
+          await new Promise((resolve) => setTimeout(resolve, ms ?? 300))
+          if (ms === null) throw new Error('The peer failed the frame')
+          return 0
+        }),
       async telefuncDurableObjectCall() {},
     }
   })
@@ -1219,6 +1225,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     await vi.advanceTimersByTimeAsync(500)
     expect(peer.answering).toBe(0)
     const burst = Array.from({ length: 10 }, () => peer.publish('cursor'))
+    await Promise.resolve()
     expect(peer.taken.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => peer.seq - 9 + i))
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await Promise.all(burst)).toEqual(burst.map(() => outcome.sent))
@@ -1259,6 +1266,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     const peer = servingPeer(70, 83)
     await peer.stream(60, 2_000)
     void peer.publish('cursor')
+    await Promise.resolve()
     expect(peer.taken).not.toContain(peer.seq)
     // The peer's answers and the link's idle timer.
     expect(vi.getTimerCount()).toBe(peer.answering + 1)
@@ -1275,6 +1283,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     expect(peer.taken).not.toContain(seq - 1)
     const reliable = peer.publish()
     void peer.publish('cursor')
+    await Promise.resolve()
     expect(peer.taken.slice(-3)).toEqual([seq - 2, seq - 1, seq])
     expect(peer.taken).not.toContain(seq + 1)
     await vi.advanceTimersByTimeAsync(5_000)
@@ -1283,3 +1292,71 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
 })
 
 type Peer = ReturnType<typeof servingPeer>
+
+describe("the outgoing Cloudflare link's takes", () => {
+  beforeEach(useFakeTimers)
+
+  /** A peer that answers each frame as `receive` does, and the frames of each take, by seq or kind. */
+  function peer(receive: (frame: Frame) => unknown = () => 0) {
+    const take = vi.spyOn(LinkEnd.prototype, 'take')
+    onTestFinished(() => void take.mockRestore())
+    const links = new Links(() => ({ telefuncLink: () => linkEnd(receive), async telefuncDurableObjectCall() {} }))
+    onTestFinished(() => links.close())
+    const takes = () =>
+      take.mock.calls.map(([frames]) =>
+        frames.map((frame) => (frame.kind === 'deliver' ? frame.delivery.info.seq : frame.kind)),
+      )
+    return { links, takes }
+  }
+  const target = { name: 'peer' }
+  const delivery = (seq: number) => ({
+    kind: 'deliver' as const,
+    delivery: { routes: [], payload: tiny, info: { seq, timestamp: 0 } },
+  })
+
+  it('send a lone frame as its turn ends, with no timer of their own', async () => {
+    const { links, takes } = peer()
+    const answer = links.send(target, delivery(1))
+    expect(takes()).toEqual([])
+    // The link's idle close.
+    expect(vi.getTimerCount()).toBe(1)
+    await Promise.resolve()
+    expect(takes()).toEqual([[1]])
+    expect(await answer).toBe(0)
+  })
+
+  it('carry every frame of a turn that its receiver answers at intake', async () => {
+    const { links, takes } = peer()
+    const answers = [
+      links.send(target, delivery(1)),
+      links.send(target, delivery(2), { slot: 'cursor' }),
+      links.send(target, delivery(3)),
+    ]
+    await Promise.resolve()
+    expect(takes()).toEqual([[1, 2, 3]])
+    expect(await Promise.all(answers)).toEqual([0, outcome.sent, 0])
+  })
+
+  it('send a frame whose answer waits in a take of its own, after the frames before it', async () => {
+    const { links, takes } = peer((frame) => (frame.kind === 'deliver' ? 0 : null))
+    void links.send(target, delivery(1), { slot: 'cursor' })
+    void links.send(target, settledFrame('publish', tiny), { settled: 'publish' })
+    void links.send(target, delivery(2), { slot: 'other' })
+    await Promise.resolve()
+    expect(takes()).toEqual([[1], ['publish'], [2]])
+  })
+
+  it('reject only the call whose frame its receiver failed', async () => {
+    const refused = new Error('refused')
+    const { links } = peer((frame) => {
+      if (frame.kind === 'deliver' && frame.delivery.info.seq === 2) throw refused
+      return 0
+    })
+    const answers = Promise.allSettled([1, 2, 3].map((seq) => links.send(target, delivery(seq))))
+    expect(await answers).toEqual([
+      { status: 'fulfilled', value: 0 },
+      { status: 'rejected', reason: refused },
+      { status: 'fulfilled', value: 0 },
+    ])
+  })
+})
