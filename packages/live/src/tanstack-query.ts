@@ -1,5 +1,6 @@
 export { live }
 
+import './wire/client.js'
 import type { Query, QueryClient, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
 import { withContext } from 'telefunc/client'
 import { assertUsage } from './assert.js'

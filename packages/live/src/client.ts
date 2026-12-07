@@ -1,5 +1,6 @@
 export { watch }
 
+import './wire/client.js'
 import { assertUsage } from './assert.js'
 import type { Live } from './live.js'
 import { Refetcher } from './refetcher.js'

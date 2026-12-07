@@ -1,7 +1,5 @@
 export { useBoard, api }
 
-import '@telefunc/live/wire'
-import '@telefunc/room/client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { live } from '@telefunc/live/tanstack-query'
 import { createClient } from 'telefunc/client'
