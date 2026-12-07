@@ -108,11 +108,14 @@ function validateArguments(
   args: unknown[],
 ): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
-  const results = shieldArgs.map((shieldArg, i) => validateValue(shieldArg, args[i], [i]))
-  return whenAll(results, (results) => {
-    const validated = combine(results, () => results.map((result) => result.value))
-    return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
-  })
+  return mapWhenAll(
+    shieldArgs,
+    (shieldArg, i) => validateValue(shieldArg, args[i], [i]),
+    (results) => {
+      const validated = combine(results, () => results.map((result) => result.value))
+      return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
+    },
+  )
 }
 
 function validateValue(
@@ -121,30 +124,41 @@ function validateValue(
   path: PropertyKey[],
 ): Validated<unknown> | Promise<Validated<unknown>> {
   if (isStandardSchema(shieldArg)) {
-    return whenAll([shieldArg['~standard'].validate(input)], ([result]) => prefixIssues(result!, path))
+    const result = shieldArg['~standard'].validate(input)
+    return isPromise(result) ? prefixIssuesAsync(result, path) : prefixIssues(result, path)
   }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   // Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
   const fields = Object.keys(shieldArg)
-  const results = fields.map((field) =>
-    validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
-  )
-  return whenAll(results, (results) =>
-    combine(results, () =>
-      Object.fromEntries(
-        fields.flatMap((field, i) =>
-          results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
+  return mapWhenAll(
+    fields,
+    (field) =>
+      validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
+    (results) =>
+      combine(results, () =>
+        Object.fromEntries(
+          fields.flatMap((field, i) =>
+            results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
+          ),
         ),
       ),
-    ),
   )
 }
 
-/** Calls `done` with the results, once they resolve if one of them is a promise. */
-function whenAll<Result, Value>(
-  results: (Result | Promise<Result>)[],
+/** Calls `fn` on each item, then `done` with the results, once they resolve if one of them is a promise. */
+function mapWhenAll<Item, Result, Value>(
+  items: readonly Item[],
+  fn: (item: Item, i: number) => Result | Promise<Result>,
   done: (results: Result[]) => Value,
 ): Value | Promise<Value> {
+  const results: (Result | Promise<Result>)[] = []
+  try {
+    for (let i = 0; i < items.length; i++) results.push(fn(items[i]!, i))
+  } catch (err) {
+    // Settle the earlier async validators so that none leaks as an unhandled rejection
+    if (results.some(isPromise)) void Promise.allSettled(results)
+    throw err
+  }
   return results.some(isPromise) ? whenAllResolved(results, done) : done(results as Result[])
 }
 async function whenAllResolved<Result, Value>(
@@ -163,6 +177,13 @@ function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKe
   if (result.issues === undefined) return { value: result.value }
   if (result.issues.length === 0) return { issues: [{ message: 'Validation failed', path }] }
   return { issues: result.issues.map((issue) => ({ message: issue.message, path: [...path, ...(issue.path ?? [])] })) }
+}
+
+async function prefixIssuesAsync(
+  result: Promise<StandardSchemaV1.Result<unknown>>,
+  path: PropertyKey[],
+): Promise<Validated<unknown>> {
+  return prefixIssues(await result, path)
 }
 
 function formatIssues(issues: Issue[]): string {

@@ -72,6 +72,32 @@ describe('shield()', () => {
     await expect(shield(throwing, async () => {})('a')).rejects.toThrow('Thrown')
   })
 
+  it('leaves no unhandled rejection when a validator throws after an async one rejected', async () => {
+    const asyncReject = schema<string>(async () => {
+      throw new Error('Async')
+    })
+    const syncThrow = schema<string>(() => {
+      throw new Error('Sync')
+    })
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const handler = vi.fn(async () => {})
+      const calls = [
+        () => shield(asyncReject, syncThrow, handler)('a', 'b'),
+        () => shield({ a: asyncReject, b: syncThrow }, handler)({ a: 'a', b: 'b' }),
+        () => shield({ outer: { a: asyncReject }, b: syncThrow }, handler)({ outer: { a: 'a' }, b: 'b' }),
+      ]
+      for (const call of calls) await expect(call()).rejects.toThrow('Sync')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(unhandled).toEqual([])
+      expect(handler).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
   it('takes only the declared fields of a plain object, as own properties', async () => {
     const payload = JSON.parse('{"title":"x","admin":true,"__proto__":{"polluted":true},"constructor":{"a":1}}')
     expect(await addTodo(payload)).toStrictEqual({ title: 'x', priority: 'low' })
