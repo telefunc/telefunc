@@ -1,4 +1,6 @@
-import { addExtensionImports } from './extensionImports.js'
+import { addExtensionImports, getMissingExtensionImports } from './extensionImports.js'
+import { getInfo } from '../webpack/getInfo.js'
+import type { Loader } from '../webpack/types.js'
 import { expect, describe, it } from 'vitest'
 
 const id = '/root/pages/index.js'
@@ -71,5 +73,30 @@ describe('addExtensionImports()', () => {
     expect(await add("import { config } from 'telefunc/client'", true, '/repo/packages/bb/dist/shared.js')).toBe(
       "import '@telefunc/a/client';import '@telefunc/b/client';import { config } from 'telefunc/client'",
     )
+  })
+
+  it('getMissingExtensionImports() returns only missing specifiers', () => {
+    expect(getMissingExtensionImports(id, ['telefunc/client', '@telefunc/a/client'], extensions, false)).toEqual([
+      '@telefunc/b/client',
+    ])
+  })
+})
+
+describe('webpack getInfo()', () => {
+  const loaderFor = (name: string | undefined) =>
+    ({
+      _compiler: { name, context: '/app' },
+      resource: '/app/a.telefunc.ts',
+      mode: 'development',
+      async: () => {},
+      callback: () => {},
+    }) as unknown as Loader
+
+  it('accepts client, server, and edge-server compilers and rejects unnamed ones', () => {
+    expect(getInfo(loaderFor('client')).isClientSide).toBe(true)
+    expect(getInfo(loaderFor('server')).isClientSide).toBe(false)
+    expect(getInfo(loaderFor('edge-server')).isClientSide).toBe(false)
+    expect(() => getInfo(loaderFor(undefined))).toThrow()
+    expect(() => getInfo(loaderFor(''))).toThrow()
   })
 })

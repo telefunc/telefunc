@@ -44,7 +44,9 @@ function getExtensions(root: string): Extensions {
  * They are added to the first line of code, so that the module's lines don't move.
  */
 async function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
-  if (extensions.client.length === 0 && extensions.server.length === 0) return undefined
+  if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
+    return undefined
+  }
   await init
   const imported = parse(code)[0].map((i) => i.n)
   const missing = getMissingExtensionImports(id, imported, extensions, isServerCompile)
