@@ -2,8 +2,9 @@ import './style.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BoardId } from './board'
 import { Board } from './Board'
+
+const BOARD_ID = /^[a-z0-9][a-z0-9-]{2,39}$/
 
 type Theme = 'light' | 'dark'
 
@@ -43,8 +44,8 @@ function App() {
 }
 
 function boardIdOfUrl() {
-  const parsed = BoardId.safeParse(new URLSearchParams(location.search).get('board'))
-  return parsed.success ? parsed.data : 'public'
+  const value = new URLSearchParams(location.search).get('board')?.trim().toLowerCase() ?? ''
+  return BOARD_ID.test(value) ? value : 'public'
 }
 
 function readStoredTheme() {

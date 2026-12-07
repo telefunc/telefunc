@@ -19,7 +19,7 @@ cd examples/kanban-board/
 pnpm run dev
 ```
 
-Then open http://localhost:3000 in two tabs. The first visit creates the D1 tables and the demo tasks in a local database.
+Then open http://localhost:3000 in two tabs. `pnpm run dev` applies the local D1 migration and seeds the demo tasks automatically.
 
 To run the production build in Wrangler's local runtime (no Cloudflare account needed):
 

@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev --port 3000",
+    "dev": "wrangler d1 migrations apply DB --local -y && vite dev --port 3000",
     "build": "vite build",
-    "preview": "vite build && wrangler dev --port 3000",
-    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "preview": "wrangler d1 migrations apply DB --local -y && vite build && wrangler dev --port 3000",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local -y",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "vite build && wrangler deploy"
   },

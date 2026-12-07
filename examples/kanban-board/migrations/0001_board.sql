@@ -1,4 +1,4 @@
--- Also run by the Worker on an empty database (`ensureSchema()`), so every statement can run twice.
+-- Initial schema and starter tasks for the kanban board (idempotent).
 CREATE TABLE IF NOT EXISTS boards (
   id TEXT PRIMARY KEY,
   revision INTEGER NOT NULL DEFAULT 1

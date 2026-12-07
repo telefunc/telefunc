@@ -1,14 +1,10 @@
-export { db, boards, tasks, ensureSchema, insertTask, updateTask, moveTask, deleteTask, resetTasks }
+export { db, boards, tasks, insertTask, updateTask, moveTask, deleteTask, resetTasks }
 
 import { env } from 'cloudflare:workers'
 import { drizzle } from 'drizzle-orm/d1'
 import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import { MAX_TASKS, type Priority, type Status, type TaskInput } from './board'
-import migration from '../migrations/0001_board.sql?raw'
-
-const SQL_COMMENT = /^--.*$/gm
-const SQL_STATEMENT_SEPARATOR = /;\s*$/m
 
 const boards = sqliteTable('boards', {
   id: text('id').primaryKey(),
@@ -36,27 +32,6 @@ const tasks = sqliteTable(
 // One for the whole isolate: the session Durable Objects in it share it.
 const db = liveDrizzle(drizzle(env.DB))
 const d1 = db.$client
-
-let schema: Promise<void> | undefined
-/** Creates the tables on an empty database (`vite dev`), then only reads: a write refetches every reader. */
-function ensureSchema(): Promise<void> {
-  schema ??= createSchema().catch((err) => {
-    schema = undefined
-    throw err
-  })
-  return schema
-}
-async function createSchema() {
-  const { results } = await d1
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('boards', 'tasks')")
-    .all()
-  if (results.length === 2) return
-  const statements = migration
-    .replace(SQL_COMMENT, '')
-    .split(SQL_STATEMENT_SEPARATOR)
-    .filter((statement) => statement.trim())
-  await d1.batch(statements.map((statement) => d1.prepare(statement)))
-}
 
 // Each write is one batch: its task statement and revision bump check the same condition, so both apply or neither.
 
@@ -150,8 +125,6 @@ function fieldValues(task: TaskInput) {
 
 /** Runs the statements as one transaction; returns the revision the first one returned. */
 async function commit(revision: D1PreparedStatement, ...writes: D1PreparedStatement[]): Promise<number | undefined> {
-  // A write can come before the first read has created the tables.
-  await ensureSchema()
   const [result] = await d1.batch<{ revision: number }>([revision, ...writes])
   return result!.results[0]?.revision
 }

@@ -5,28 +5,41 @@ import { Abort, shield } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { ANIMALS, BoardId, Cursor, MAX_TASKS, TaskFields, TaskId } from './board'
-import { boards, db, deleteTask, ensureSchema, insertTask, moveTask, resetTasks, tasks, updateTask } from './db'
+import { ANIMALS, Cursor, MAX_TAGS, MAX_TASKS, PRIORITIES, STATUSES } from './board'
+import { boards, db, deleteTask, insertTask, moveTask, resetTasks, tasks, updateTask } from './db'
 import { assertCanWrite, assertClean } from './guardrails'
 
 type Telefunctions = typeof telefunctions
 
-const Version = z.number().int().positive()
-const Task = z.object(TaskFields).strict()
+const BOARD_ID = /^[a-z0-9][a-z0-9-]{2,39}$/
+const TASK_ID = /^[a-z0-9-]{1,64}$/
+
+const taskSchema = z
+  .object({
+    title: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(500),
+    status: z.enum(STATUSES),
+    priority: z.enum(PRIORITIES),
+    assignee: z.string().trim().max(40),
+    tags: z
+      .array(z.string().trim().min(1).max(20))
+      .max(MAX_TAGS)
+      .transform((tags) => [...new Set(tags)]),
+  })
+  .strict()
 
 const telefunctions = {
-  getBoard: shield(BoardId, async (boardId) => {
-    await ensureSchema()
-    return await db
+  getBoard: shield(z.string().trim().toLowerCase().regex(BOARD_ID), async (boardId) =>
+    db
       .select({ revision: boards.revision, task: tasks })
       .from(boards)
       .leftJoin(tasks, eq(tasks.boardId, boards.id))
       .where(eq(boards.id, boardId))
       .orderBy(tasks.createdAt, tasks.id)
-      .live()
-  }),
+      .live(),
+  ),
 
-  joinBoard: shield(BoardId, async (boardId) => {
+  joinBoard: shield(z.string().trim().toLowerCase().regex(BOARD_ID), async (boardId) => {
     const room = await Room.getOrCreate<{}, {}, Cursor>(`kanban:${boardId}`)
     Room.guard(room, {
       onBeforePublish: (_from, message, { track }) => {
@@ -42,17 +55,29 @@ const telefunctions = {
     return { room, me }
   }),
 
-  createTask: shield({ boardId: BoardId, id: TaskId, task: Task }, async ({ boardId, id, task }) => {
-    assertCanWrite()
-    assertClean(task)
-    const revision = await insertTask(boardId, id, task)
-    if (revision === undefined)
-      throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task or start a new private board.`)
-    return revision
-  }),
+  createTask: shield(
+    {
+      boardId: z.string().trim().toLowerCase().regex(BOARD_ID),
+      id: z.string().regex(TASK_ID),
+      task: taskSchema,
+    },
+    async ({ boardId, id, task }) => {
+      assertCanWrite()
+      assertClean(task)
+      const revision = await insertTask(boardId, id, task)
+      if (revision === undefined)
+        throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task or start a new private board.`)
+      return revision
+    },
+  ),
 
   editTask: shield(
-    { boardId: BoardId, id: TaskId, version: Version, task: Task },
+    {
+      boardId: z.string().trim().toLowerCase().regex(BOARD_ID),
+      id: z.string().regex(TASK_ID),
+      version: z.number().int().positive(),
+      task: taskSchema,
+    },
     async ({ boardId, id, version, task }) => {
       assertCanWrite()
       assertClean(task)
@@ -61,19 +86,30 @@ const telefunctions = {
   ),
 
   moveTask: shield(
-    { boardId: BoardId, id: TaskId, version: Version, status: TaskFields.status },
+    {
+      boardId: z.string().trim().toLowerCase().regex(BOARD_ID),
+      id: z.string().regex(TASK_ID),
+      version: z.number().int().positive(),
+      status: z.enum(STATUSES),
+    },
     async ({ boardId, id, version, status }) => {
       assertCanWrite()
       return orConflict(await moveTask(boardId, id, version, status))
     },
   ),
 
-  deleteTask: shield({ boardId: BoardId, id: TaskId }, async ({ boardId, id }) => {
-    assertCanWrite()
-    return orConflict(await deleteTask(boardId, id))
-  }),
+  deleteTask: shield(
+    {
+      boardId: z.string().trim().toLowerCase().regex(BOARD_ID),
+      id: z.string().regex(TASK_ID),
+    },
+    async ({ boardId, id }) => {
+      assertCanWrite()
+      return orConflict(await deleteTask(boardId, id))
+    },
+  ),
 
-  resetBoard: shield(BoardId, async (boardId) => {
+  resetBoard: shield(z.string().trim().toLowerCase().regex(BOARD_ID), async (boardId) => {
     assertCanWrite()
     return await resetTasks(boardId)
   }),

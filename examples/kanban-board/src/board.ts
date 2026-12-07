@@ -7,8 +7,6 @@ export {
   PRIORITY_LABELS,
   MAX_TASKS,
   MAX_TAGS,
-  BoardId,
-  TaskId,
   TaskFields,
   Cursor,
   ANIMALS,
@@ -22,7 +20,6 @@ const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
 const MAX_TAGS = 5
-const BOARD_ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,39}$/
 const TASK_ID_PATTERN = /^[a-z0-9-]{1,64}$/
 
 type Status = (typeof STATUSES)[number]
@@ -35,14 +32,6 @@ const STATUS_LABELS: Record<Status, string> = {
   done: 'Done',
 }
 const PRIORITY_LABELS: Record<Priority, string> = { low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
-
-/** `public`, or the ID of a private board. */
-const BoardId = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(BOARD_ID_PATTERN, 'Board IDs are 3 to 40 lowercase letters, digits and dashes.')
-const TaskId = z.string().regex(TASK_ID_PATTERN)
 
 const TaskFields = {
   title: z.string().trim().min(1, 'Give the task a title.').max(80, 'Keep the title under 80 characters.'),
@@ -62,7 +51,11 @@ type Task = TaskInput & { id: string; code: string; version: number; createdAt: 
 /** Where a participant's pointer is, and the task it drags. Each quarter of `x` is a column, in `STATUSES` order; the
  *  rest of `x`, and `y`, go from 0 to 1 across and down that column. */
 const Cursor = z
-  .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), draggingId: TaskId.nullable() })
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    draggingId: z.string().regex(TASK_ID_PATTERN).nullable(),
+  })
   .strict()
 type Cursor = z.infer<typeof Cursor>
 
