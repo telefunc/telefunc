@@ -2,16 +2,19 @@ export { getRawContext }
 export { getScopedContext }
 export { restoreContext }
 export { runProvidedContext }
-export { enterProvidedContext }
 export { provideContext }
 export { registerAsyncStorage }
 export { installAsyncMode }
 export { isAsyncMode }
+export { composeContext }
+export { PROVIDED_CONTEXT }
 export type { Context }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { restoreContext_sync, getContext_sync } from './sync.js'
+import { REQUEST_CONTEXT } from './requestContext.js'
+import type { RequestContext } from './requestContext.js'
 import type { AsyncLocalStorage } from 'node:async_hooks'
 
 /** Unified context object. Symbol-keyed — each concern owns its own key. */
@@ -27,6 +30,8 @@ type StorageConstructor = typeof AsyncLocalStorage
 type ProvideContext = (context: object) => void
 
 const NOT_IMPLEMENTED = /not implemented/i
+const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
+const FUNCTIONS_PINNED: unique symbol = Symbol.for('telefunc.contextFunctionsPinned')
 
 // Every Telefunc copy in the process reads and restores context through the functions on this shared object.
 const globalObject = getGlobalObject<{
@@ -36,6 +41,9 @@ const globalObject = getGlobalObject<{
   isAsyncMode: boolean
   asyncStorageCtor: StorageConstructor | null
   asyncStore: AsyncLocalStorage<Binding> | null
+  /** The context reader of a published copy's `telefunc/async_hooks` that loaded first: its calls may still be running. */
+  legacyGetContext?: () => Context | null
+  [FUNCTIONS_PINNED]?: true
 }>('context.ts', {
   getContext: readCurrentContext,
   restoreContext: restoreInStorage,
@@ -44,10 +52,19 @@ const globalObject = getGlobalObject<{
   asyncStorageCtor: null,
   asyncStore: null,
 })
-// Another Telefunc copy may have created it with functions that miss contexts kept in `AsyncLocalStorage`.
-if (!globalObject.isAsyncMode) {
-  globalObject.getContext = readCurrentContext
-  globalObject.restoreContext = restoreInStorage
+// The first copy pins these functions, so a published `telefunc/async_hooks` can't swap in its own separate `AsyncLocalStorage`.
+if (!globalObject[FUNCTIONS_PINNED]) {
+  if (globalObject.isAsyncMode) globalObject.legacyGetContext = globalObject.getContext
+  Object.defineProperties(globalObject, {
+    [FUNCTIONS_PINNED]: { value: true, configurable: true },
+    getContext: pinned(() => readCurrentContext),
+    restoreContext: pinned(() => restoreInStorage),
+    provideTelefuncContext: pinned(() => (globalObject.isAsyncMode ? enterProvidedContext : null)),
+  })
+}
+
+function pinned(get: () => unknown): PropertyDescriptor {
+  return { get, set() {}, enumerable: true, configurable: true }
 }
 
 // ── Public accessors ───────────────────────────────────────────────
@@ -80,14 +97,16 @@ function provideContext(context: object): void {
   globalObject.provideTelefuncContext(context)
 }
 
-function enterProvidedContext(context: Context): void {
+/** `provideTelefuncContext(context)` of `telefunc/async_hooks`: the rest of the current call runs with `provided` added to its context. */
+function enterProvidedContext(provided: object): void {
   const store = activateAsyncStorage()
   assert(store)
   const unsupported =
     '[provideTelefuncContext()] This runtime does not support AsyncLocalStorage.enterWith(). Pass context directly to serve() instead.'
   assertUsage(typeof store.enterWith === 'function', unsupported)
+  const scoped = getScopedContext()
   try {
-    store.enterWith({ current: context, scoped: getScopedContext() })
+    store.enterWith({ current: composeContext(scoped, provided), scoped })
   } catch (err) {
     // Cloudflare Workers have `enterWith()` but it throws.
     assertUsage(!(err instanceof Error && NOT_IMPLEMENTED.test(err.message)), unsupported)
@@ -98,7 +117,7 @@ function enterProvidedContext(context: Context): void {
 function readCurrentContext(): Context | null {
   const binding = globalObject.asyncStore?.getStore()
   if (binding !== undefined) return binding.current
-  return getContext_sync()
+  return getContext_sync() ?? globalObject.legacyGetContext?.() ?? null
 }
 
 function restoreInStorage<T>(context: Context | null, fn: () => T): T {
@@ -115,10 +134,7 @@ function registerAsyncStorage(ctor: StorageConstructor): void {
 }
 
 /** `telefunc/async_hooks`: every context is kept in `AsyncLocalStorage`. */
-function installAsyncMode(ctor: StorageConstructor, provideTelefuncContext: ProvideContext): void {
-  globalObject.getContext = readCurrentContext
-  globalObject.restoreContext = restoreInStorage
-  globalObject.provideTelefuncContext = provideTelefuncContext
+function installAsyncMode(ctor: StorageConstructor): void {
   globalObject.isAsyncMode = true
   registerAsyncStorage(ctor)
 }
@@ -146,4 +162,17 @@ function activateAsyncStorage(): AsyncLocalStorage<Binding> | null {
   if (!ctor) return null
   globalObject.asyncStore = new ctor<Binding>()
   return globalObject.asyncStore
+}
+
+// ── Composition ────────────────────────────────────────────────────
+
+/** A new scope keeps every key of `parent`: its provided fields are merged with `provided`, and `request` replaces its request. */
+function composeContext(parent: Context | null, provided?: object | null, request?: RequestContext): Context {
+  const next: Context = parent ? Object.defineProperties({}, Object.getOwnPropertyDescriptors(parent)) : {}
+  if (provided != null) {
+    const outerProvided = parent?.[PROVIDED_CONTEXT] as object | undefined
+    next[PROVIDED_CONTEXT] = outerProvided ? { ...outerProvided, ...provided } : provided
+  }
+  if (request !== undefined) next[REQUEST_CONTEXT] = request
+  return next
 }
