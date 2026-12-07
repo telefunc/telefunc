@@ -689,6 +689,29 @@ describe('createClient()', () => {
     expect(() => withContext(api.store, { telefuncUrl: '/two' })()).toThrow('There is no HTTP origin')
   })
 
+  it('never calls a bound client locally at a URL naming another host', async () => {
+    const telefunctions = { store: async () => 'storefront' }
+    const remote = createClient<typeof telefunctions>({ url: '//billing-host/billing' })
+    new Telefunc({ telefunctions, client: remote })
+    expect(() => remote.store()).toThrow('There is no HTTP origin')
+    expect(() => withContext(remote.store, { telefuncUrl: '//billing-host/billing' })()).toThrow(
+      'There is no HTTP origin',
+    )
+
+    const billing = new Telefunc({ telefunctions: { store: async () => 'billing' } })
+    const requests: string[] = []
+    const fetch = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      requests.push(String(input))
+      return (await billing.serve({ request: new Request(new URL(String(input), 'http://page.invalid'), init) }))!
+    }
+    const custom = createClient<typeof telefunctions>({ url: '//billing-host/billing', fetch })
+    new Telefunc({ telefunctions, client: custom })
+    expect(await custom.store()).toBe('billing')
+    expect(await withContext(custom.store, { telefuncUrl: '//billing-host/billing' })()).toBe('billing')
+    expect(requests).toHaveLength(2)
+    expect(requests.every((input) => input.startsWith('//billing-host/billing?'))).toBe(true)
+  })
+
   it('caches a typed client method by name outside a browser', () => {
     interface InterfaceApi {
       identify(): Promise<string>
