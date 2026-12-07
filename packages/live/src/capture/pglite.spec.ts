@@ -9,7 +9,6 @@ import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
 async function watched(pglite: PGlite, text: string) {
   const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>

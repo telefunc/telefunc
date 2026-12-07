@@ -10,7 +10,6 @@ import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-
 it('gives identical live reads of two postgres.js clients each its own rows, and shares those of one client', async () => {
   const pglite = await emptyPGlite()
   await pglite.exec("create table t (id int primary key, full_name text); insert into t values (1, 'Alice')")

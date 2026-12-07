@@ -63,10 +63,11 @@ function shapeOf(result: unknown): unknown {
   }
 }
 
-
 /** How many stale signals a live read of `t`'s row `id` gets from now on. */
 async function signals(db: Driver, id: number): Promise<() => number> {
-  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => db.read(id), 'the spec'))
+  const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => db.read(id), 'the spec'),
+  )
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()

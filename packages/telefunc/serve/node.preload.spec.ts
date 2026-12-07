@@ -2,7 +2,6 @@ import { expect, onTestFinished, test } from 'vitest'
 import { once } from 'node:events'
 import { createServer, get, Server } from 'node:http'
 import { hasProp } from '../utils/hasProp.js'
-import { config } from '../node/server/serverConfig.js'
 import { WS_CLOSE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { Telefunc } from './node.js'
 
@@ -39,10 +38,9 @@ test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
     }
 
     const atServer = once(server, 'upgrade')
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/_telefunc?session=abc&wire=1`)
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/_telefunc?_telefunc=ws&session=abc&wire=1`)
     const closed = once(ws, 'close')
     await atServer
-    config.telefuncUrl = '/api/_telefunc'
     entry.resolve({})
     await once(ws, 'open')
     const [close] = await closed

@@ -11,7 +11,6 @@ import { describe, expect, it } from 'vitest'
 import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 
-
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
 function d1Database(schema = "create table t (id integer primary key, x text); insert into t values (1, 'a')") {

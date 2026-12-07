@@ -47,7 +47,7 @@ describe('a libSQL delete cascading two levels', () => {
       return tx
     }
     liveDatabaseOf(client, {})
-      const read = async (text: string, id: number) => {
+    const read = async (text: string, id: number) => {
       const cell = await runWithContext({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(async () => (await client.execute({ sql: text, args: [id] })).rows, 'the spec'),
       )

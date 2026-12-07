@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest'
 import type { Catalog } from './catalog.js'
 import { type Engine, LiveDatabase } from './liveDatabase.js'
 
-
 function onHost<T>(id: string, call: () => T): T {
   return runWithContext({ [Symbol.for('telefunc.channelMux')]: { hostId: id, hostLocals: new Map() } }, call)
 }

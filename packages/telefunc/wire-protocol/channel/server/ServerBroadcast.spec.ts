@@ -25,6 +25,7 @@ import { BackendError } from '../../backend/BackendError.js'
 import type { Unsubscribe } from '../channel.js'
 
 import { ClientBroadcast } from '../client/ClientBroadcast.js'
+import { Session } from '../client/Session.js'
 import { getChannelMux } from './ChannelMux.js'
 import { parseSseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader } from '../../wire/FrameReader.js'
@@ -1404,6 +1405,8 @@ describe('a page subscription whose backend is replaced', () => {
         transports: [CHANNEL_TRANSPORT.SSE],
         telefuncUrl: 'http://test.local/_telefunc',
         connectionKey: crypto.randomUUID(),
+        session: new Session(true),
+        fetchImpl: globalThis.fetch,
       },
     })
     const onClose = new Promise<unknown>((resolve) => page.onClose(resolve))

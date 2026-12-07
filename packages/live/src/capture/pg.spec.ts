@@ -9,7 +9,6 @@ import { liveDatabaseOf } from '../database.js'
 import { readLive } from '../liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-
 /** The `amount` that the live read of each of `pools`, made for one database, gets when they run at once. */
 async function amountsOf(pools: (connectionString: string) => pg.Pool[]): Promise<unknown[]> {
   const pglite = await emptyPGlite()

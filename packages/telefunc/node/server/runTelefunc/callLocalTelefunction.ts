@@ -53,8 +53,7 @@ function isServerChannelOrBroadcast(value: unknown): boolean {
 }
 
 function assertNoServerChannel(value: unknown, id: TelefuncId): void {
-  const found =
-    isServerChannelOrBroadcast(value) || (hasServerChannel() && containsServerChannel(value, new WeakSet()))
+  const found = isServerChannelOrBroadcast(value) || (hasServerChannel() && containsServerChannel(value, new WeakSet()))
   assertUsage(
     !found,
     `Telefunction ${formatTelefuncId(id)} returned a Channel from an in-process \`new Telefunc({ client })\` call. Call channels from the browser or through a full \`url\` or custom \`fetch\`.`,
