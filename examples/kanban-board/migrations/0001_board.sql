@@ -29,7 +29,7 @@ INSERT OR IGNORE INTO tasks (board_id, id, code, title, description, status, pri
   ('_template', 'tf-104', 'TF-104', 'Live cursors and drag ghosts', 'Publish pointer positions on a lossy track; peers see the card you drag.', 'in_review', 'high', 'Ada', '["room","ux"]', 4),
   ('_template', 'tf-105', 'TF-105', 'Optimistic moves that never flicker', 'Keep the local change until the live snapshot reaches the revision the write returned.', 'in_progress', 'urgent', 'Margaret', '["ux"]', 5),
   ('_template', 'tf-106', 'TF-106', 'Cap each board at 40 tasks', 'Enforce the cap inside the insert itself, so concurrent creates can''t pass it.', 'in_progress', 'medium', 'Linus', '["d1","guardrails"]', 6),
-  ('_template', 'tf-107', 'TF-107', 'Rate-limit writes per visitor', '30 writes per minute; cursor moves don''t count.', 'backlog', 'medium', '', '["guardrails"]', 7),
+  ('_template', 'tf-107', 'TF-107', 'Rate-limit writes per visitor', '30 writes a minute per visitor, counted in each Worker isolate; cursor moves don''t count.', 'backlog', 'medium', '', '["guardrails"]', 7),
   ('_template', 'tf-108', 'TF-108', 'Keyboard alternative to dragging', 'Change the status in the task dialog to move a card without a pointer.', 'backlog', 'low', 'Grace', '["a11y"]', 8),
   ('_template', 'tf-109', 'TF-109', 'Dark mode', 'A toggle in the header, remembered per browser.', 'backlog', 'low', '', '["ux"]', 9),
   ('_template', 'tf-110', 'TF-110', 'Deploy to Cloudflare Workers', 'Create the D1 database, apply this migration remotely, then wrangler deploy.', 'backlog', 'high', 'Margaret', '["deploy"]', 10);

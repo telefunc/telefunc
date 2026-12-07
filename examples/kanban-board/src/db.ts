@@ -7,6 +7,9 @@ import { liveDrizzle } from '@telefunc/live/drizzle'
 import { MAX_TASKS, type Priority, type Status, type TaskInput } from './board'
 import migration from '../migrations/0001_board.sql?raw'
 
+const SQL_COMMENT = /^--.*$/gm
+const SQL_STATEMENT_SEPARATOR = /;\s*$/m
+
 const boards = sqliteTable('boards', {
   id: text('id').primaryKey(),
   revision: integer('revision').notNull(),
@@ -49,8 +52,8 @@ async function createSchema() {
     .all()
   if (results.length === 2) return
   const statements = migration
-    .replace(/^--.*$/gm, '')
-    .split(/;\s*$/m)
+    .replace(SQL_COMMENT, '')
+    .split(SQL_STATEMENT_SEPARATOR)
     .filter((statement) => statement.trim())
   await d1.batch(statements.map((statement) => d1.prepare(statement)))
 }
@@ -147,6 +150,8 @@ function fieldValues(task: TaskInput) {
 
 /** Runs the statements as one transaction; returns the revision the first one returned. */
 async function commit(revision: D1PreparedStatement, ...writes: D1PreparedStatement[]): Promise<number | undefined> {
+  // A write can come before the first read has created the tables.
+  await ensureSchema()
   const [result] = await d1.batch<{ revision: number }>([revision, ...writes])
   return result!.results[0]?.revision
 }

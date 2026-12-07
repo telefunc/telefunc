@@ -37,7 +37,7 @@ function Board({
   onOpenBoard: (boardId: string) => void
 }) {
   const board = useBoard(boardId)
-  const { joined, failed } = useRoom(boardId)
+  const joined = useRoom(boardId)
   const [filter, setFilter] = useState<Filter>('board')
   const [editing, setEditing] = useState<Editing>()
   const [isCodeOpen, setIsCodeOpen] = useState(false)
@@ -59,13 +59,17 @@ function Board({
   const columns = filter === 'board' ? STATUSES : [filter]
   const shownCount = board.tasks.filter((task) => columns.includes(task.status)).length
 
-  /** Where the pointer is on the board, from 0 to 1 across and down its whole scrollable area. */
+  /** Where the pointer is, in the column under it or the nearest one: a peer may show other columns, or none. */
   function cursorAt(event: { clientX: number; clientY: number }, draggingId: string | null): Cursor {
-    const rect = area.current!.getBoundingClientRect()
-    const clamp = (value: number) => Math.min(1, Math.max(0, value))
+    const shown = [...area.current!.querySelectorAll<HTMLElement>(':scope > [data-status]')]
+    const column = shown.find((element) => event.clientX < element.getBoundingClientRect().right) ?? shown.at(-1)!
+    const rect = column.getBoundingClientRect()
+    const index = STATUSES.indexOf(column.dataset.status as Status)
+    const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value))
     return {
-      x: clamp((event.clientX - rect.left) / rect.width),
-      y: clamp((event.clientY - rect.top) / rect.height),
+      // Below 1, so that the right edge stays in this column's quarter.
+      x: (index + clamp((event.clientX - rect.left) / rect.width, 0.9999)) / STATUSES.length,
+      y: clamp((event.clientY - rect.top) / rect.height, 1),
       draggingId,
     }
   }
@@ -133,7 +137,7 @@ function Board({
       <Header
         boardId={boardId}
         joined={joined}
-        isLive={board.isLoaded && !!joined && !failed}
+        isLive={board.isLoaded && !!joined}
         theme={theme}
         onToggleTheme={onToggleTheme}
         onOpenBoard={onOpenBoard}
@@ -231,7 +235,7 @@ function Board({
                 </section>
               )
             })}
-            {joined && <RemoteCursors joined={joined} tasks={board.tasks} />}
+            {joined && <RemoteCursors joined={joined} tasks={board.tasks} columns={columns} />}
           </div>
         </div>
       </main>
@@ -248,7 +252,8 @@ function Board({
           status={editing.status}
           onSave={(input) => (editing.task ? board.editTask(editing.task, input) : board.createTask(input))}
           onDelete={editing.task && (() => board.deleteTask(editing.task!))}
-          onClose={() => setEditing(undefined)}
+          // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
+          onClose={() => setEditing((current) => (current === editing ? undefined : current))}
         />
       )}
       {isCodeOpen && <CodeDrawer onClose={() => setIsCodeOpen(false)} />}

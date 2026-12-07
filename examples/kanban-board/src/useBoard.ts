@@ -42,8 +42,11 @@ function useBoard(boardId: string) {
     }
   }
 
-  const change = (id: string, patch: Partial<Task>) => (shown: Task[]) =>
-    shown.map((task) => (task.id === id ? { ...task, ...patch, version: task.version + 1 } : task))
+  /** Changes the task while it is at the version the write sent: a live read with the write already has it. */
+  const change = (id: string, version: number, patch: Partial<Task>) => (shown: Task[]) =>
+    shown.map((task) =>
+      task.id === id && task.version === version ? { ...task, ...patch, version: task.version + 1 } : task,
+    )
 
   return {
     isLoaded: isSuccess,
@@ -58,18 +61,16 @@ function useBoard(boardId: string) {
       )
     },
     editTask: ({ id, version }: Task, task: TaskInput) =>
-      write(change(id, task), () => api.editTask({ boardId, id, version, task })),
+      write(change(id, version, task), () => api.editTask({ boardId, id, version, task })),
     moveTask: ({ id, version }: Task, status: Status) =>
-      write(change(id, { status }), () => api.moveTask({ boardId, id, version, status })),
+      write(change(id, version, { status }), () => api.moveTask({ boardId, id, version, status })),
     deleteTask: ({ id }: Task) =>
       write(
         (shown) => shown.filter((task) => task.id !== id),
         () => api.deleteTask({ boardId, id }),
       ),
-    resetBoard: () =>
-      write(
-        (shown) => shown,
-        () => api.resetBoard(boardId),
-      ),
+    resetBoard: async () => {
+      await api.resetBoard(boardId)
+    },
   }
 }

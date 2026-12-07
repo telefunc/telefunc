@@ -7,14 +7,14 @@
   --border-strong: #d4d4d8;
   --hover: #f4f4f5;
   --ink: #09090b;
-  --muted: #71717a;
+  --muted: #6b6b74;
   --subtle: #a1a1aa;
   --primary: #18181b;
   --primary-text: #ffffff;
   --chip: #f4f4f5;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04);
   --shadow-lifted: 0 12px 32px rgb(0 0 0 / 0.14), 0 2px 6px rgb(0 0 0 / 0.06);
-  --danger: #dc2626;
+  --danger: #b91c1c;
   --danger-soft: #fef2f2;
   --live: #10b981;
   --waiting: #f59e0b;
@@ -244,7 +244,6 @@ button {
   margin-left: -5px;
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--surface);
-  color: white;
   font-size: 9.5px;
   font-weight: 600;
   cursor: default;
@@ -369,7 +368,7 @@ button {
 }
 
 .column__count {
-  color: var(--subtle);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -625,7 +624,6 @@ button {
   left: 10px;
   padding: 2px 6px;
   border-radius: 5px;
-  color: white;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -741,7 +739,7 @@ dialog::backdrop {
 }
 
 .hint {
-  color: var(--subtle);
+  color: var(--muted);
   font-size: 11.5px;
   font-weight: 400;
 }
@@ -856,7 +854,7 @@ dialog::backdrop {
 }
 
 .token-comment {
-  color: #71717a;
+  color: #8b949e;
 }
 .token-string {
   color: #86efac;

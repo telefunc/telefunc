@@ -12,6 +12,7 @@ const FILES = [
 const TOKENS =
   /(\/\/.*|\/\*[\s\S]*?\*\/)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|\b(export|import|from|const|let|type|function|async|await|return|if|else|throw|try|catch|new|of|typeof|as)\b|\b(\d[\d_]*)\b|([A-Za-z_$][\w$]*)(?=\()/g
 const TOKEN_CLASSES = ['comment', 'string', 'keyword', 'number', 'call']
+const LEADING_INDENT = /^ */
 
 /** The app's real server and client code, side by side. */
 function CodeDrawer({ onClose }: { onClose: () => void }) {
@@ -108,7 +109,7 @@ function linesOf(code: string): { indent: number; tokens: Token[] }[] {
     })
   }
   return lines.map((line) => {
-    const indent = line[0]?.text.match(/^ */)![0].length ?? 0
+    const indent = line[0]?.text.match(LEADING_INDENT)![0].length ?? 0
     if (indent) line[0] = { ...line[0]!, text: line[0]!.text.slice(indent) }
     return { indent, tokens: line }
   })

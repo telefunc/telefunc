@@ -2,7 +2,7 @@
 // of its own in context, as the Cloudflare adapter's session scope does.
 
 import { runWithContext } from './test/context.js'
-// Installs telefunc's async context, which a host's calls run in.
+// Creates telefunc's context state, which `runWithContext()` puts its async store in.
 import 'telefunc'
 import { describe, expect, it } from 'vitest'
 import type { Catalog } from './catalog.js'

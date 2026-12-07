@@ -4,7 +4,7 @@ export type { Joined }
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import { RoomError } from '@telefunc/room/client'
-import { animalColor, type Cursor, type Task } from './board'
+import { STATUSES, animalColors, type Cursor, type Status, type Task } from './board'
 import { api } from './api'
 import { TaskCard } from './TaskCard'
 
@@ -16,9 +16,8 @@ const CURSOR_PUBLISH_INTERVAL_MS = 50
 const CURSOR_IDLE_MS = 5000
 
 /** Joins the board's room for as long as the component is mounted. */
-function useRoom(boardId: string): { joined: Joined | undefined; failed: boolean } {
+function useRoom(boardId: string): Joined | undefined {
   const [joined, setJoined] = useState<Joined>()
-  const [failed, setFailed] = useState(false)
   useEffect(() => {
     let current: Joined | undefined
     let unmounted = false
@@ -32,14 +31,13 @@ function useRoom(boardId: string): { joined: Joined | undefined; failed: boolean
         current = await api.joinBoard(boardId)
       } catch (err) {
         console.error(err)
-        if (!unmounted) setFailed(true)
         return
       }
       if (unmounted) void leave(current)
       else setJoined(current)
     }
   }, [boardId])
-  return { joined, failed }
+  return joined
 }
 
 async function leave(joined: Joined) {
@@ -54,11 +52,12 @@ function Avatars({ joined }: { joined: Joined }) {
     <div className="avatars" aria-label={`${participants.length} online`}>
       {shown.map(({ id, identity, isConnected }) => {
         const name = identity!
+        const { color, ink } = animalColors(name)
         return (
           <span
             key={id}
             className="avatar"
-            style={{ background: animalColor(name), opacity: isConnected ? 1 : 0.4 }}
+            style={{ background: color, color: ink, opacity: isConnected ? 1 : 0.4 }}
             title={id === joined.me.id ? `${name} (you)` : name}
           >
             {initials(name)}
@@ -114,28 +113,41 @@ function cursorPublisher(joined: Joined) {
 }
 
 type Remote = { cursor: Cursor; name: string; isNew: boolean }
+type Box = { left: number; top: number; width: number; height: number }
 
-/** The other participants' cursors, and the card each one drags, over the board. */
-function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
+/** The other participants' cursors, and the card each one drags, over the board's `columns`. */
+function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task[]; columns: readonly Status[] }) {
   const [remotes, setRemotes] = useState<Map<string, Remote>>(new Map())
   const overlay = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
+  const [boxes, setBoxes] = useState<Partial<Record<Status, Box>>>({})
 
+  // Where each shown column is on the board, measured again when the board resizes or shows other columns.
+  const shownColumns = columns.join()
   useLayoutEffect(() => {
-    const element = overlay.current!
-    const observer = new ResizeObserver(() => setSize({ width: element.offsetWidth, height: element.offsetHeight }))
-    observer.observe(element)
+    const board = overlay.current!.parentElement!
+    const observer = new ResizeObserver(() => {
+      const next: Partial<Record<Status, Box>> = {}
+      for (const column of board.querySelectorAll<HTMLElement>(':scope > [data-status]')) {
+        const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = column
+        next[column.dataset.status as Status] = { left, top, width, height }
+      }
+      setBoxes(next)
+    })
+    observer.observe(board)
     return () => observer.disconnect()
-  }, [])
+  }, [shownColumns])
 
   useEffect(() => {
     const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
-    const remove = (id: string) =>
+    const remove = (id: string) => {
+      clearTimeout(idleTimers.get(id))
+      idleTimers.delete(id)
       setRemotes((all) => {
         const next = new Map(all)
         next.delete(id)
         return next
       })
+    }
     const unsubscribe = joined.room.subscribe(
       (cursor, { from }) => {
         if (from.id === joined.me.id) return
@@ -163,14 +175,20 @@ function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
   return (
     <div ref={overlay} className="cursors" aria-hidden>
       {[...remotes].map(([id, { cursor, name, isNew }]) => {
-        const color = animalColor(name)
+        const index = Math.min(STATUSES.length - 1, Math.floor(cursor.x * STATUSES.length))
+        const box = boxes[STATUSES[index]!]
+        // Its column isn't shown here.
+        if (!box) return null
+        const x = box.left + (cursor.x * STATUSES.length - index) * box.width
+        const y = box.top + cursor.y * box.height
+        const { color, ink } = animalColors(name)
         const dragged = cursor.draggingId && tasks.find((task) => task.id === cursor.draggingId)
         return (
           <div
             key={id}
             className="cursor"
             style={{
-              transform: `translate3d(${cursor.x * size.width}px, ${cursor.y * size.height}px, 0)`,
+              transform: `translate3d(${x}px, ${y}px, 0)`,
               // Appears where it is, rather than gliding in from the corner.
               transition: isNew ? 'none' : undefined,
             }}
@@ -178,7 +196,7 @@ function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M1 1l5.5 14 2-6 6-2z" fill={color} stroke="white" strokeWidth="1.2" strokeLinejoin="round" />
             </svg>
-            <span className="cursor__name" style={{ background: color }}>
+            <span className="cursor__name" style={{ background: color, color: ink }}>
               {name}
             </span>
             {dragged && (

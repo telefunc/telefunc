@@ -6,7 +6,7 @@ What it shows:
 - [`@telefunc/room`](https://telefunc.com/room): who is on the board, with a name and color the server picks, and everyone's cursor on a lossy track.
 - [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`: telefunctions in a plain object, no `.telefunc.ts` files.
 - [`shield()`](https://telefunc.com/shield) with Zod schemas: every argument is validated before a telefunction runs.
-- Guardrails for a public board: at most 40 tasks per board, 30 writes per minute per visitor, and a word filter.
+- Guardrails for a public board: at most 40 tasks per board, a word filter, and a light write limit: 30 writes a minute per visitor, counted in each Worker isolate.
 
 The code is in `src/telefunctions.ts` (server) and `src/useBoard.ts` (browser). The board's "Code" button shows both.
 
