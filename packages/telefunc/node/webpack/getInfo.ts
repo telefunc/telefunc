@@ -11,10 +11,10 @@ function getInfo(loader: Loader): {
   isServerSide: boolean
   isDev: boolean
 } {
-  // Next.js also has an 'edge-server' compiler; child compilers (e.g. Workbox InjectManifest) use their own names
+  // Child compilers (e.g. Workbox InjectManifest) use their own names
   const { name } = loader._compiler
   const isClientSide = name === 'client'
-  const isServerSide = name === 'server' || name === 'edge-server'
+  const isServerSide = name === 'server'
   const root = getRoot(loader._compiler)
   assert(typeof loader.resource === 'string')
   const id = loader.resource
