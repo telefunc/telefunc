@@ -24,7 +24,7 @@ import type {
 } from './broadcastRpc.js'
 import { integerColumn } from './sqlStorage.js'
 import { LEASE_TTL_MS } from './leases.js'
-import { Links } from './linkQueue.js'
+import { Links } from './Links.js'
 import { PUBLISH_BYTES } from './linkPressure.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'

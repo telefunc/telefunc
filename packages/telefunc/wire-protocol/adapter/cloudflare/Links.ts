@@ -7,7 +7,7 @@ import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
-import { LossyPace } from './lossyPace.js'
+import { LossyPace } from './LossyPace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,

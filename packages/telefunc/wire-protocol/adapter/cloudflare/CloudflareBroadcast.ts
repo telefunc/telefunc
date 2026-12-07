@@ -8,7 +8,7 @@ import {
   type CloudflareScale,
   type LocationBucket,
 } from './routing.js'
-import { Links, type CallOptions, type Invoke, type LossyOutcome } from './linkQueue.js'
+import { Links, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'

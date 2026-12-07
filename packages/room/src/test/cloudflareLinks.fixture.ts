@@ -2,7 +2,7 @@ export { testLinks }
 
 import type { TelefuncExtensionNamespace } from 'telefunc/__internal'
 // Match the built Telefunc instance that classifies the link's retry errors.
-import { Links } from '../../../telefunc/dist/wire-protocol/adapter/cloudflare/linkQueue.js'
+import { Links } from '../../../telefunc/dist/wire-protocol/adapter/cloudflare/Links.js'
 
 function testLinks(namespace: TelefuncExtensionNamespace): Links {
   return new Links(({ name, hint }) => {

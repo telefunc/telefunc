@@ -18,7 +18,8 @@ import {
   CloudflareBroadcast,
   BROADCAST_LEASE_EXTENSION,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
-import { LinkEnd, type Links } from '../wire-protocol/adapter/cloudflare/links.js'
+import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
+import type { Links } from '../wire-protocol/adapter/cloudflare/Links.js'
 import type { BroadcastLeaseMethods } from '../wire-protocol/adapter/cloudflare/broadcastRpc.js'
 import {
   TELEFUNC_BROADCAST_BUCKET_HEADER,

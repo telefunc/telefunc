@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { binaryPayload } from '../../channel/broadcastPayload.js'
-import { Links, type Frame, type Invoke, type CallOptions } from './linkQueue.js'
+import { Links, type Frame, type Invoke, type CallOptions } from './Links.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
 import type { TelefuncExtensionStub } from './extensions.js'
 

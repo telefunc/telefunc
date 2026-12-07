@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { Links, type Frame } from './linkQueue.js'
+import { Links, type Frame } from './Links.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
 const mocks = vi.hoisted(() => {

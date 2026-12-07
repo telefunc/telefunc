@@ -17,7 +17,7 @@ export type {
 }
 
 import type { LocationBucket } from './routing.js'
-import type { LinkStub } from './linkQueue.js'
+import type { LinkStub } from './Links.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed } from './leases.js'
