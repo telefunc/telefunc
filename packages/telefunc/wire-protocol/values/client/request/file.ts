@@ -15,6 +15,7 @@ const fileReplacer: ReplacerType<FileRequestContract, ClientReplacerContext> = {
       // Files are fully consumed during request parsing — no ongoing resource to clean up.
       close: noop,
       abort: noop,
+      onEnd: (end) => end(),
     }
   },
 }

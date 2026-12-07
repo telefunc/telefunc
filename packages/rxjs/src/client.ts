@@ -103,6 +103,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
       metadata,
       close: wire.close,
       abort: wire.abort,
+      onEnd: wire.onEnd,
     }
   },
 }
@@ -121,6 +122,7 @@ const observableReplacer: ReplacerType<ObservableContract, ClientReplacerContext
       metadata,
       close: wire.close,
       abort: wire.abort,
+      onEnd: wire.onEnd,
     }
   },
 }

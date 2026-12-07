@@ -145,7 +145,7 @@ type StreamSource = {
   stream: (opts?: StreamReadOptions) => ReadableStream<Uint8Array<ArrayBuffer>>
   cancel: () => Promise<void> | void
   cancelImmediately?: () => void
-  onEnd?: (callback: () => void) => void
+  onEnd: (callback: () => void) => void
   abort: (abortError: AbortError) => void
 }
 
@@ -214,7 +214,7 @@ type ClientReplacerContext = {
     metadata: { channelId: string }
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
-    onEnd?: (callback: () => void) => void
+    onEnd: (callback: () => void) => void
   }
 }
 

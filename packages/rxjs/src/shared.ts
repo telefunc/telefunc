@@ -359,5 +359,8 @@ function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
     abort(abortError: { abortValue: unknown }) {
       channel.abort(abortError.abortValue)
     },
+    onEnd(callback: () => void) {
+      channel.onClose(callback)
+    },
   }
 }

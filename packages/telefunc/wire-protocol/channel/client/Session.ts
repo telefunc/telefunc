@@ -16,7 +16,6 @@ class Session {
   home: string | null = null
   readonly wanting = new Set<MuxChannel>()
   readonly connections = new Map<string, ClientConnection>()
-  private idleCallbacks?: Set<() => void>
   private registry?: GcRegistry
   private scheduler?: MacrotaskYield
   private calls = 0
@@ -51,21 +50,8 @@ class Session {
     this.evictIfIdle()
   }
 
-  onIdle(callback: () => void): () => void {
-    const callbacks = (this.idleCallbacks ??= new Set())
-    callbacks.add(callback)
-    return () => {
-      callbacks.delete(callback)
-    }
-  }
-
   evictIfIdle(): void {
     if (this.calls !== 0 || this.connections.size !== 0) return
-    if (this.isolated) {
-      const callbacks = this.idleCallbacks
-      this.idleCallbacks = undefined
-      if (callbacks) for (const callback of callbacks) callback()
-    }
     this.scheduler?.dispose()
     this.evict?.()
   }

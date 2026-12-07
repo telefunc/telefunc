@@ -15,6 +15,7 @@ const blobReplacer: ReplacerType<BlobRequestContract, ClientReplacerContext> = {
       // Blobs are fully consumed during request parsing — no ongoing resource to clean up.
       close: noop,
       abort: noop,
+      onEnd: (end) => end(),
     }
   },
 }

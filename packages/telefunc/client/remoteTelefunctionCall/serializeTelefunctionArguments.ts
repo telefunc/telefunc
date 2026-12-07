@@ -17,8 +17,8 @@ import type { CallAbort } from './CallAbort.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
+import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
-import { noop } from '../../utils/noop.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 
 type CallContext = {
@@ -76,11 +76,19 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         files.push(body)
         return index
       },
-      createChannel(opts) {
-        return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
+      createChannel<ClientToServer, ServerToClient>(opts?: { ack?: boolean }) {
+        const channel = new ClientChannel<ClientToServer, ServerToClient>({
+          channelId: randomUuid(),
+          ack: opts?.ack,
+          connection,
+        })
+        channel.onClose(callContext.abort.hold())
+        return channel
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        const sent = pumpClientProducerToChannel(createProducer, connection)
+        sent.onEnd(callContext.abort.hold())
+        return sent
       },
     },
     (replaced) => replacedValues.push(replaced),
@@ -94,47 +102,16 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
-  for (const { value, close, abort, onEnd } of replacedValues) {
-    if (close === noop) continue
+  const owner = { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry }
+  for (const { value, ...lifetime } of replacedValues) {
     // Track the user's actual value — when they drop all references to it, close.
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    requestCloseHandlers.push(registerRequestCleanup(value, { close, abort, onEnd }, callContext))
+    requestCloseHandlers.push(ownValue(value, lifetime, owner))
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestCloseHandlers }
-}
-
-// Outside serializeTelefunctionArguments() and never capturing `value`: the GC registry keeps these closures, so they must not retain the value it tracks.
-function registerRequestCleanup(
-  value: object,
-  { close, abort, onEnd }: Omit<Replaced, 'value'>,
-  callContext: CallContext,
-): CloseHandler {
-  const releaseSignal = callContext.abort.hold()
-  let released = false
-  let forgetAbort = noop
-  const release = () => {
-    if (released) return
-    released = true
-    forget()
-    forgetAbort()
-    forgetIdle?.()
-    releaseSignal()
-  }
-  const closeValue = () => {
-    release()
-    return close()
-  }
-  const forget = callContext.session.gcRegistry.register(value, closeValue)
-  const forgetIdle = callContext.session.isolated ? callContext.session.onIdle(release) : undefined
-  forgetAbort = callContext.abort.onAbort((error) => {
-    release()
-    abort(error)
-  })
-  onEnd?.(release)
-  return closeValue
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never

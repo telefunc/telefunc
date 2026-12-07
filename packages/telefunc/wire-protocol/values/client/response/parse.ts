@@ -14,6 +14,7 @@ import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
+import { ownValue } from '../../ownValue.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
@@ -131,6 +132,7 @@ async function reviveResponse(
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
+  const owner = { abort: callContext.abort, gcRegistry: connection.session.gcRegistry }
 
   const reviver = createStreamingReviver(
     context,
@@ -146,22 +148,9 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = connection.session.gcRegistry.register(wrapper, close)
-      const forgetAbort = callContext.abort.onAbort((error) => {
-        forget()
-        abort(error)
-      })
-      const release = () => {
-        forget()
-        forgetAbort()
-      }
-      onEnd?.(release)
-      const closeAndRelease = () => {
-        release()
-        return close()
-      }
-      allCloseHandlers.push(closeAndRelease)
-      closeHandlers.set(wrapper, closeAndRelease)
+      const closeWrapper = ownValue(wrapper, { close, abort, onEnd }, owner)
+      allCloseHandlers.push(closeWrapper)
+      closeHandlers.set(wrapper, closeWrapper)
       // This is what the user gets
       return wrapper
     },

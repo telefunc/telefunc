@@ -17,7 +17,7 @@ const asyncGeneratorReviver: ReviverType<AsyncGeneratorContract, ClientReviverCo
       onEnd?.()
       onEnd = undefined
     }
-    source.onEnd?.(end)
+    source.onEnd(end)
     const gen = (async function* () {
       try {
         while (true) {
