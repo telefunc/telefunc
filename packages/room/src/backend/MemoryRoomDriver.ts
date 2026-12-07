@@ -98,6 +98,8 @@ type Incarnation = {
   everyMemberSubs: Subscribers
   /** Its lanes' subscriptions, which end with it. */
   attempts: Set<MemoryAttempt>
+  /** The order of its presence relays, which nothing stores. */
+  relayed: OrderingInfo | undefined
 }
 
 /** A room's one lapse timer, and when it fires: at its head's lapse, or a timer's range before it. */
@@ -121,6 +123,7 @@ const COMMITS_BETWEEN_TURNS = 1024
 const NO_TARGETS = [] as const
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const SEMANTIC_LANE_KEY = encodeLaneKey(SEMANTIC_LANE)
+const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 function copyBytes(bytes: Uint8Array): Uint8Array {
   return new Uint8Array(bytes)
@@ -149,6 +152,7 @@ function newIncarnation(): Incarnation {
     everyTrackSubs: new Map(),
     everyMemberSubs: new Map(),
     attempts: new Set(),
+    relayed: undefined,
   }
 }
 
@@ -544,6 +548,17 @@ class MemoryRoomDriver implements RoomDriver {
     if (nextTurn !== null) await nextTurn
     if (delivered === null) return { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     return { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp, delivery: delivered.promise }
+  }
+
+  /** Delivered in turn with the commits, as a commit is. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void {
+    const room = this.rooms.get(roomId)
+    if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return
+    const incarnation = this.incarnation(room, inc)
+    const mark = (incarnation.relayed = nextOrdering(incarnation.relayed, Date.now()))
+    const targets = incarnation.subs.get(PRESENCE_LANE_KEY) ?? NO_TARGETS
+    const frame = copyBytes(payload)
+    void this.commits.deliverSoon(() => deliverTo(targets, frame, mark))
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {

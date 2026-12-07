@@ -20,7 +20,7 @@ import {
 import type { LaneId, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { assert } from '../utils/assert.js'
-import { laneRoute, routeScope, type RouteInstallation } from './routes.js'
+import { decodeRelays, laneRoute, routeScope, type RouteInstallation } from './routes.js'
 import type { OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
 import type { CloudflareRoomAuthorityStub } from './objects.js'
@@ -75,7 +75,8 @@ class RoomSessionSubscriptions {
     assert(bucket !== null, 'A Room subscription registers from a session that knows its bucket')
     const laneKey = encodeLaneKey(lane)
     const route = { roomId, inc, laneKey, sessionDoId: this.id, leaseId: crypto.randomUUID(), bucket }
-    const stopTaking = this.member.subscribeLocal(laneRoute(inc, laneKey), takeOnce(lane, receiver))
+    const taking = lane.kind === 'presence' ? eachRelay(receiver) : takeOnce(lane, receiver)
+    const stopTaking = this.member.subscribeLocal(laneRoute(inc, laneKey), taking)
     const scope = routeScope(inc, laneKey)
     const attempt = new CloudflareRoomAttempt({
       owner: this,
@@ -443,6 +444,16 @@ function takeOnce(lane: RoomSubscriptionSource['lane'], receiver: BackendReceive
       if (info.seq <= last) return
       last = info.seq
       receiver.deliver(payload, info)
+    },
+  }
+}
+
+/** Its receiver takes each relay of a presence frame, which the room's authority batches per tick. */
+function eachRelay(receiver: BackendReceiver): BackendReceiver {
+  return {
+    deliver(frame, info) {
+      assert(frame instanceof Uint8Array)
+      for (const relay of decodeRelays(frame)) receiver.deliver(relay, info)
     },
   }
 }

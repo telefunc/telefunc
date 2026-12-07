@@ -116,6 +116,14 @@ class CloudflareRoomDriver implements RoomDriver {
     return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
   }
 
+  /** Through the session's ordered stub as a commit goes, so a member's presence follows its join. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void {
+    const relay = (stub: CloudflareRoomAuthorityStub) => stub.relayPresence(inc, payload)
+    const session = currentRoomSessionSubscriptions(this)
+    // A lost relay is asked for again once the subscribers' lane recovers.
+    void (session ? session.callAuthority(roomId, relay) : relay(this.stub(roomId))).catch(() => {})
+  }
+
   /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB where it is retained, so the
    *  authority's SQLite row limit doesn't bound it. A stored one is kept in rows that would hold it over that limit: a
    *  DM reply's cell, and a leave's handoff row and expiring cell. Any other row over the limit is refused inside its

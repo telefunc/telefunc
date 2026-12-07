@@ -74,6 +74,11 @@ class RoomPlane {
     return this.subscriptions.subscribe({ roomId, inc, lane, registeredBy }, 'binary', listener)
   }
 
+  /** `RoomDriver.relay()`: presence, which no store or call account sees. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void {
+    this.driver.relay(roomId, inc, payload)
+  }
+
   dispose(): void {
     this.subscriptions.dispose()
   }

@@ -346,6 +346,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
+  /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is open, keeping it only as a copy: it
+   *  writes nothing, keeps no order between senders, and may lose it. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names rejects with, and returns
    *  otherwise: the store's size rule for that write, for a call that must know it before it writes anything else. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void

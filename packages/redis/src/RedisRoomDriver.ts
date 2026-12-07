@@ -317,6 +317,13 @@ class RedisRoomDriver implements RoomDriver {
     assertCommittable({ lane, payload, kit: this.kit })
   }
 
+  /** A plain PUBLISH on the presence lane's channel: no script, no key. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void {
+    const channel = channelKey(this.connection.prefix, roomId, inc, this.kit.encodeLaneKey({ kind: 'presence' }))
+    // A lost relay is asked for again once the subscribers' lane recovers.
+    void this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload)).catch(() => {})
+  }
+
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
     const { prefix } = this.connection
     const { kind } = source.lane
@@ -332,7 +339,7 @@ class RedisRoomDriver implements RoomDriver {
         lanesEndWithMembers: fanIn || kind === 'inbox' || kind === 'binary',
       },
       laneChannel: fanIn ? (laneKey) => channelKey(prefix, roomId, inc, laneKey) : null,
-      readStarts: (on) => this.readStarts(source, on),
+      readStarts: kind === 'presence' ? null : (on) => this.readStarts(source, on),
       receiver,
       reportMissed: (count) =>
         this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),
