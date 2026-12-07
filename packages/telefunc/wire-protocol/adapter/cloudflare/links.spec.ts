@@ -606,18 +606,24 @@ describe('the outgoing Cloudflare link queue', () => {
     ])
   })
 
-  it('drops a stalled lossy frame once the calls it replaced fill the queue budget', async () => {
+  it('drops at once the calls a stalled lossy frame would replace past the queue budget', async () => {
     const wire = deliveryLinks()
-    const first = wire.send('peer', 1, new Uint8Array(MiB))
-    const payload = new Uint8Array(1024)
-    const waiting = Array.from({ length: 64 * 1024 }, (_, i) => wire.send('peer', i + 2, payload, 'cursor'))
-    await vi.advanceTimersByTimeAsync(1999)
-    expect(await Promise.race([waiting[0], 'waiting'])).toBe('waiting')
-    await vi.advanceTimersByTimeAsync(1)
-    expect(await Promise.all(waiting)).toEqual(waiting.map(() => outcome.dropped))
+    // A frame is 4,352 bytes with its entry: the queue coalesces each time 3,856 of them pass 16 MiB, and the calls of
+    // 7,710 fit 32 MiB.
+    const { replaced, dropped, sent } = outcome
+    const expected = [...Array(7710).fill(replaced), ...Array(3855).fill(dropped), sent]
+    for (let round = 0; round < 2; round++) {
+      wire.hold()
+      const first = wire.send('peer', 1, new Uint8Array(MiB))
+      const waiting = expected.map((_, i) => wire.send('peer', i + 2, new Uint8Array(4096), 'cursor'))
+      expect(await Promise.race([waiting[7709], 'waiting'])).toBe('waiting')
+      expect(await Promise.race([waiting[7710], 'waiting'])).toEqual(dropped)
+      wire.release()
+      await first
+      // The first round's answer let go of its calls' frames.
+      expect(await Promise.all(waiting)).toEqual(expected)
+    }
     expect(wire.disposed).toEqual([])
-    wire.release()
-    await first
   })
 
   const { sent, replaced } = outcome
@@ -732,7 +738,7 @@ describe('the outgoing Cloudflare link queue', () => {
       wire.send('second', 3, payload, 'video'),
     ])
     wire.release()
-    expect(await waiting).toEqual([0, 0, sent, replaced, sent].map((value) => ({ status: 'fulfilled', value })))
+    expect(await waiting).toEqual([0, 0, sent, outcome.dropped, sent].map((value) => ({ status: 'fulfilled', value })))
     expect(wire.received).toContainEqual(['second', 3])
     expect(wire.disposed).toEqual([])
   })

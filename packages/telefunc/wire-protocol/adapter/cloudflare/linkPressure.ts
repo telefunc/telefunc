@@ -1,4 +1,4 @@
-export { LinkPressure, WINDOW_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
+export { LinkPressure, WINDOW_BYTES, HARD_QUEUE_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
 export type { PendingFrame, PressureLine }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -9,8 +9,6 @@ type PendingFrame = {
   payloadBytes: number
   settledCap?: number
   slot?: string
-  /** The calls of the frames this one replaced, which wait on its answer. */
-  replaced: readonly unknown[]
 }
 
 type PressureLine<Frame extends PendingFrame = PendingFrame> = {
@@ -57,13 +55,11 @@ class QueueBudget {
 
   share(entry: PendingFrame): number {
     const { payload, payloadBytes } = entry
-    return (
-      overhead(entry) + (payload === undefined ? payloadBytes : payloadBytes / (this.payloadRefs.get(payload) ?? 1))
-    )
+    return ENTRY_BYTES + (payload === undefined ? payloadBytes : payloadBytes / (this.payloadRefs.get(payload) ?? 1))
   }
 
   count(entry: PendingFrame, delta: 1 | -1): void {
-    this.overheadBytes += delta * overhead(entry)
+    this.overheadBytes += delta * ENTRY_BYTES
     const { payload, payloadBytes } = entry
     if (payload === undefined) {
       this.payloadBytes += delta * payloadBytes
@@ -143,14 +139,6 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     }
     if (isLarge) this.largeLines.add(line)
     else this.largeLines.delete(line)
-  }
-
-  /** `change` hands `entry`, which stays queued, the calls of a frame it replaced. */
-  recount(line: Line, entry: Frame, change: () => void): void {
-    const budget = this.budget(this.largeLines.has(line))
-    budget.count(entry, -1)
-    change()
-    budget.count(entry, 1)
   }
 
   clear(line: Line, reject: (entry: Frame) => void): void {
@@ -315,11 +303,6 @@ function hasLargeFrame(line: PressureLine): boolean {
 
 function isLargeFrame(bytes: number, size: number): boolean {
   return bytes > QUEUE_BYTES && bytes <= MAX_FRAME_BYTES && size === 1
-}
-
-/** Each call waiting on a frame counts as one more entry. */
-function overhead(entry: PendingFrame): number {
-  return ENTRY_BYTES * (1 + entry.replaced.length)
 }
 
 function hopGrace(cap?: number): number {

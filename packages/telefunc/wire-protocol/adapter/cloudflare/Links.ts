@@ -12,6 +12,7 @@ import {
   LinkPressure,
   ENTRY_BYTES,
   FORWARD_BYTES,
+  HARD_QUEUE_BYTES,
   PUBLISH_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
@@ -56,6 +57,8 @@ type Entry = PendingFrame & {
   answer: Deferred<unknown>
   /** The calls of the frames this one replaced: they hear its answer. */
   replaced: Deferred<unknown>[]
+  /** The bytes of the frames whose calls are in `replaced`: their callers hold them till they hear. */
+  replacedBytes: number
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
@@ -89,6 +92,8 @@ class Links {
   private readonly pressure: LinkPressure<Entry, Line>
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
   private sweepAt = 0
+  /** The bytes of the frames whose calls wait on a newer frame's answer. */
+  private replacedBytes = 0
 
   constructor(
     private readonly peer: (target: LinkTarget) => Peer,
@@ -132,6 +137,7 @@ class Links {
       opens: true,
       answer: createDeferred(),
       replaced: [],
+      replacedBytes: 0,
       send: (carrier) => {
         assert(carrier.kind === 'open')
         return carrier.end.take(frame)
@@ -166,6 +172,7 @@ class Links {
       slot: options?.slot,
       answer: createDeferred(),
       replaced: [],
+      replacedBytes: 0,
       options,
     }
     const send = (fn: Invoke<TelefuncExtensionStub, T>) => (carrier: ActiveCarrier) => {
@@ -260,7 +267,7 @@ class Links {
     }
     const { slot } = entry
     if (!this.pressure.canEnqueue(entry)) {
-      dropEntry(entry)
+      this.dropEntry(entry)
       return line
     }
     if (existing === undefined) {
@@ -274,7 +281,7 @@ class Links {
     } else {
       if (line.slots.has(slot)) {
         if (!this.pressure.canReplace(line, entry)) {
-          dropEntry(entry)
+          this.dropEntry(entry)
           this.pump(line)
           return line
         }
@@ -313,7 +320,7 @@ class Links {
       try {
         this.checkWanted(line.target.name, entry.options)
       } catch (error) {
-        rejectEntry(entry, error)
+        this.rejectEntry(entry, error)
         continue
       }
       try {
@@ -333,7 +340,7 @@ class Links {
         if (entry.slot !== undefined) line.pace.sent(entry, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
-        rejectEntry(entry, error)
+        this.rejectEntry(entry, error)
         this.fail(line, error)
       }
     }
@@ -361,10 +368,10 @@ class Links {
     try {
       const answer = await send(carrier)
       if (entry.slot !== undefined) line.pace.answered(entry, Date.now(), line.queue.size)
-      answerEntry(entry, answer)
+      this.answerEntry(entry, answer)
     } catch (error) {
       if (entry.slot !== undefined) line.pace.failed(entry)
-      rejectEntry(entry, error)
+      this.rejectEntry(entry, error)
       if (isOverloaded(error)) {
         this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
       }
@@ -389,7 +396,7 @@ class Links {
   private cancel(line: Line, key: symbol, entry: Entry, error: unknown): void {
     if (line.queue.get(key) !== entry) return
     this.shift(line, key, entry)
-    rejectEntry(entry, error)
+    this.rejectEntry(entry, error)
     this.pump(line)
   }
 
@@ -418,10 +425,7 @@ class Links {
           const superseded = line.queue.get(prior)
           if (superseded !== undefined) {
             this.shift(line, prior, superseded)
-            this.pressure.recount(line, entry, () => {
-              superseded.replaced.push(superseded.answer, ...entry.replaced)
-              entry.replaced = superseded.replaced
-            })
+            this.replace(superseded, entry)
           }
         }
         line.slots.set(slot, key)
@@ -430,9 +434,25 @@ class Links {
     line.hasDuplicates = false
   }
 
+  /** `entry` takes on the calls waiting on `superseded`, and its call too while the frames of all waiting calls fit
+   *  `HARD_QUEUE_BYTES`; past that, the call is dropped now, so its caller lets go of the frame. */
+  private replace(superseded: Entry, entry: Entry): void {
+    const { answer, bytes, replaced } = superseded
+    if (this.replacedBytes + bytes <= HARD_QUEUE_BYTES) {
+      replaced.push(answer)
+      this.replacedBytes += bytes
+      entry.replacedBytes += bytes
+    } else {
+      answer.resolve({ kind: 'dropped' })
+    }
+    replaced.push(...entry.replaced)
+    entry.replaced = replaced
+    entry.replacedBytes += superseded.replacedBytes
+  }
+
   private drop(line: Line, key: symbol, entry: Entry): void {
     this.shift(line, key, entry)
-    dropEntry(entry)
+    this.dropEntry(entry)
   }
 
   private shed(line: Line): void {
@@ -440,7 +460,7 @@ class Links {
   }
 
   private fail(line: Line, error: unknown): void {
-    this.pressure.clear(line, (entry) => rejectEntry(entry, error))
+    this.pressure.clear(line, (entry) => this.rejectEntry(entry, error))
     line.queue.clear()
     line.slots.clear()
     line.reliableQueued = 0
@@ -490,22 +510,30 @@ class Links {
       console.error(error)
     }
   }
-}
 
-/** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced hear it too. */
-function answerEntry(entry: Entry, answer: unknown): void {
-  if (entry.slot === undefined) return entry.answer.resolve(answer)
-  entry.answer.resolve({ kind: 'sent', answer })
-  for (const replaced of entry.replaced) replaced.resolve({ kind: 'replaced', answer })
-}
+  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced hear it
+   *  too. */
+  private answerEntry(entry: Entry, answer: unknown): void {
+    if (entry.slot === undefined) return entry.answer.resolve(answer)
+    entry.answer.resolve({ kind: 'sent', answer })
+    for (const replaced of this.release(entry)) replaced.resolve({ kind: 'replaced', answer })
+  }
 
-function dropEntry(entry: Entry): void {
-  const dropped = { kind: 'dropped' }
-  entry.answer.resolve(dropped)
-  for (const replaced of entry.replaced) replaced.resolve(dropped)
-}
+  private dropEntry(entry: Entry): void {
+    const dropped = { kind: 'dropped' }
+    entry.answer.resolve(dropped)
+    for (const replaced of this.release(entry)) replaced.resolve(dropped)
+  }
 
-function rejectEntry(entry: Entry, error: unknown): void {
-  entry.answer.reject(error)
-  for (const replaced of entry.replaced) replaced.reject(error)
+  private rejectEntry(entry: Entry, error: unknown): void {
+    entry.answer.reject(error)
+    for (const replaced of this.release(entry)) replaced.reject(error)
+  }
+
+  /** The calls of the frames `entry` replaced, which hear its outcome now: their frames stop counting. */
+  private release(entry: Entry): Deferred<unknown>[] {
+    this.replacedBytes -= entry.replacedBytes
+    entry.replacedBytes = 0
+    return entry.replaced
+  }
 }
