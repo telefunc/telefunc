@@ -11,17 +11,15 @@ const requireWrangler = createRequire(require.resolve('wrangler'))
 const { Miniflare, convertV4MiniflareOptions } = requireWrangler('miniflare')
 const { build } = requireWrangler('esbuild')
 
-async function withWorker(scale, run, { entry = './worker.mjs', alias, ignoreAnnotations } = {}) {
+async function withWorker(scale, run) {
   const { outputFiles } = await build({
-    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
+    entryPoints: [fileURLToPath(new URL('./worker.mjs', import.meta.url))],
     bundle: true,
     format: 'esm',
     platform: 'node',
     conditions: ['worker'],
     external: ['cloudflare:*', 'virtual:*', 'vite', 'ts-morph', 'vite-node'],
     define: { LINKS_SCALE: JSON.stringify(scale), 'globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV': 'true' },
-    alias,
-    ignoreAnnotations,
     write: false,
   })
   const runtime = new Miniflare(
@@ -30,6 +28,8 @@ async function withWorker(scale, run, { entry = './worker.mjs', alias, ignoreAnn
       compatibilityDate: '2026-03-29',
       compatibilityFlags: ['nodejs_compat'],
       durableObjects: { TelefuncDurableObject: { className: 'TelefuncDurableObject', useSQLite: true } },
+      // To stdout: these runs log the losses they provoke, and test-e2e fails a command that writes to stderr.
+      handleStructuredLogs: ({ message }) => console.log(message),
     }),
   )
   const request = async (route, params = {}) => {
@@ -77,7 +77,7 @@ async function checkDelivery(request, target, count) {
   checkSequence(seqs, count)
 }
 
-async function measure(label = 'head', buildOptions) {
+async function measure() {
   const workloads = [
     ['p4', { count: 10_000, size: 4096, hz: 0 }],
     ['p64', { count: 1000, size: 65_536, hz: 0 }],
@@ -88,48 +88,43 @@ async function measure(label = 'head', buildOptions) {
     { id: 'receiver-weur', bucket: 'weur' },
   ]
   for (const [mode, workload] of workloads) {
-    await withWorker(
-      1,
-      async (request) => {
-        if (mode === 'room') await request('room')
-        for (const receiver of receivers) await request('receiver', { mode, ...receiver })
-        const initial = await request('counters')
-        const rowsBefore = await request('rows', { mode })
-        const start = performance.now()
-        const published = await request('publish', { mode, ...workload })
-        const wall = performance.now() - start
-        for (const { id } of receivers) await checkDelivery(request, { id, mode }, workload.count)
-        const after = await request('counters')
-        const rows = (await request('rows', { mode })) - rowsBefore
-        const counts = Object.fromEntries(Object.keys(initial).map((key) => [key, after[key] - initial[key]]))
-        console.log(JSON.stringify({ label, mode, ...workload, ...published, wall, rows, ...counts }))
-        if (label === 'baseline') return
-        assert.equal(counts.unary, 0)
-        assert.equal(counts.opens, 3)
-        assert.equal(counts.forwards, 0)
-        assert.equal(rows, 1)
-        const closed = await waitFor(
-          () => request('counters'),
-          (got) => got.disposed >= after.disposed + 3,
-        )
-        const second = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
-        assert.equal(second.last, workload.count + 1)
-        const reopened = await request('counters')
-        assert.equal(reopened.opens - after.opens, 3)
-        await waitFor(
-          () => request('counters'),
-          (got) => got.disposed >= closed.disposed + 3,
-        )
-        if (mode === 'room') assert.equal(await request('control'), 1)
-        await request('abort', { id: 'authority', mode })
-        if (mode === 'room') {
-          assert.equal(await request('control', { read: '' }), 1)
-          assert.equal(await request('control'), 2)
-        }
-        const restarted = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
-        assert.equal(restarted.last, 65_537)
-      },
-      buildOptions,
-    )
+    await withWorker(1, async (request) => {
+      if (mode === 'room') await request('room')
+      for (const receiver of receivers) await request('receiver', { mode, ...receiver })
+      const initial = await request('counters')
+      const rowsBefore = await request('rows', { mode })
+      const start = performance.now()
+      const published = await request('publish', { mode, ...workload })
+      const wall = performance.now() - start
+      for (const { id } of receivers) await checkDelivery(request, { id, mode }, workload.count)
+      const after = await request('counters')
+      const rows = (await request('rows', { mode })) - rowsBefore
+      const counts = Object.fromEntries(Object.keys(initial).map((key) => [key, after[key] - initial[key]]))
+      console.log(JSON.stringify({ mode, ...workload, ...published, wall, rows, ...counts }))
+      assert.equal(counts.unary, 0)
+      assert.equal(counts.opens, 3)
+      assert.equal(counts.forwards, 0)
+      assert.equal(rows, 1)
+      const closed = await waitFor(
+        () => request('counters'),
+        (got) => got.disposed >= after.disposed + 3,
+      )
+      const second = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
+      assert.equal(second.last, workload.count + 1)
+      const reopened = await request('counters')
+      assert.equal(reopened.opens - after.opens, 3)
+      await waitFor(
+        () => request('counters'),
+        (got) => got.disposed >= closed.disposed + 3,
+      )
+      if (mode === 'room') assert.equal(await request('control'), 1)
+      await request('abort', { id: 'authority', mode })
+      if (mode === 'room') {
+        assert.equal(await request('control', { read: '' }), 1)
+        assert.equal(await request('control'), 2)
+      }
+      const restarted = await request('publish', { mode, count: 1, size: workload.size, hz: 0 })
+      assert.equal(restarted.last, 65_537)
+    })
   }
 }

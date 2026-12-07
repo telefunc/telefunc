@@ -17,7 +17,7 @@ const hub = new Telefunc({
     throw sessionComplete
   },
 })
-export const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
+const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
 const linkOpens = new Map()
 const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
