@@ -6,7 +6,7 @@ Use `createClient()` from `telefunc/client` to call the telefunctions you pass t
 
 | Mode | Configuration | `shield()` | Context | Best for |
 |---|---|---|---|---|
-| <Link href="#setup">Client → server</Link> | `createClient()` (pass `url` in React Native) | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps |
+| <Link href="#setup">Client → server</Link> | `createClient()` (pass a full `url` in React Native) | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps |
 | <Link href="#server-side-rendering">Server → server (direct)</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Server-side rendering |
 | <Link href="#call-another-server">Server → server (`fetch`)</Link> | `createClient({ url, headers, fetch })` | Validates every call, on the other server | The other server's `context` | Other servers, microservices, Cloudflare service bindings |
 
@@ -48,7 +48,7 @@ app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-> See <Link href="/Telefunc" /> for Express, Bun, Deno, and Cloudflare Workers.
+> This example uses Hono on Node.js — see <Link href="/Telefunc" /> for Express, Bun, Deno, and Cloudflare Workers.
 
 ```ts
 // TodoList.ts
@@ -135,7 +135,7 @@ app.get('/', async (c) => {
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-In the browser, the same `api` calls your server over HTTP, and your telefunctions read the same `user` with <Link href="/getContext">`getContext()`</Link>. See <Link href="/provideTelefuncContext" />.
+In the browser, the same `api` calls your server over HTTP, and your telefunctions read the `user` for that request with <Link href="/getContext">`getContext()`</Link>. See <Link href="/provideTelefuncContext" />.
 
 
 ## Call another server

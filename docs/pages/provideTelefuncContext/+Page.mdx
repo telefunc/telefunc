@@ -4,7 +4,7 @@ import { Link } from '@brillout/docpress'
 
 `provideTelefuncContext()` makes the `context` object available to the telefunctions called inside it (via <Link href="/getContext">`getContext()`</Link>).
 
-Provide it once in a middleware, before `telefunc.serve()`: telefunctions called over HTTP and during <Link href="/createClient#server-side-rendering">server-side rendering</Link> then read it.
+Provide the context once in a middleware, before `telefunc.serve()`: it lasts for the request, for both HTTP calls and <Link href="/createClient#server-side-rendering">server-side rendering</Link>.
 
 ```ts
 // server/index.ts
