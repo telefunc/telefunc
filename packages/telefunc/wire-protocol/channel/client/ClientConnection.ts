@@ -106,7 +106,7 @@ interface MuxConnection {
 
 type ClientConnectionOptions = {
   transports: ChannelTransports
-  fetchImpl: typeof globalThis.fetch
+  fetch: typeof globalThis.fetch
   session: Session
   /** Client-side cache-key extension — distinct values get distinct `ClientConnection` instances. Never sent on the wire. */
   connectionKey?: string
@@ -164,14 +164,14 @@ type ClientChannelTransport = {
 }
 
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
-  static getOrCreate(telefuncUrl: string, channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
+  static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
     const { session } = options
     assertUsage(session.token, 'Telefunc channels require crypto.getRandomValues() in this runtime.')
     const key = JSON.stringify([options.transports, options.connectionKey])
     let connection = session.connections.get(key)
     if (!connection || !connection.lifecycle.takesChannels) {
-      connection = new ClientConnection({ telefuncUrl, options, cacheKey: key })
+      connection = new ClientConnection({ options, cacheKey: key })
       session.connections.set(key, connection)
     }
     connection.lifecycle.register(channel)
@@ -187,28 +187,11 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return this.lifecycle.transport
   }
 
-  private constructor({
-    telefuncUrl,
-    options,
-    cacheKey,
-  }: { telefuncUrl: string; options: ClientConnectionOptions; cacheKey: string }) {
+  private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
-    this.lifecycle = new WireLifecycle({ owner: this, telefuncUrl, options })
+    this.lifecycle = new WireLifecycle({ owner: this, options })
     this.sendQueue = this.lifecycle.sendQueue
-  }
-
-  /** The wants of the page's broadcasts on `telefuncUrl` that the server hasn't confirmed: a call to it carries them, so
-   *  its server applies them before the telefunction runs. Undefined where there are none. */
-  static unconfirmedWants({ wanting }: Session): CallWant[] | undefined {
-    if (wanting.size === 0) return undefined
-    const wants: CallWant[] = []
-    for (const channel of wanting) {
-      const want = channel.isClosed ? null : channel._attach.unconfirmedWant
-      if (want !== null) wants.push({ channel: channel.id, ...want })
-    }
-    // A broadcast closing before its want was confirmed stays here until it sends nothing more.
-    return wants.length === 0 ? undefined : wants
   }
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */

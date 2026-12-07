@@ -1,7 +1,7 @@
 export { callDirect }
 
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
-import type { LocalTelefunctionCall } from '../../../shared/clientState.js'
+import type { Call } from '../../../shared/clientState.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setCloseHandlers } from '../../../client/close.js'
 import { assertUsage } from '../../../utils/assert.js'
@@ -17,12 +17,9 @@ import type { Telefunctions } from './telefunctions.js'
 const DONE: IteratorReturnResult<undefined> = { done: true, value: undefined }
 
 /** A `createClient()` call that `new Telefunc({ client })` runs in this process, in the caller's context. */
-function callDirect(telefunctions: Telefunctions, call: LocalTelefunctionCall): Promise<unknown> {
-  const { telefunctionName, args, headers, abort } = call
-  assertUsage(
-    !headers,
-    'Cannot send HTTP `headers` on an in-process server call. Pass a full `url` or custom `fetch` when HTTP headers are needed.',
-  )
+function callDirect(telefunctions: Telefunctions, call: Call): Promise<unknown> {
+  const { args, abort } = call
+  const { telefunctionName } = call.id
   const telefunction = Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
   assertUsage(
     typeof telefunction === 'function',

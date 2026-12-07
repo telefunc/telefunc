@@ -9,7 +9,7 @@ import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeH
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { assertTelefunctions, type Telefunctions } from './runTelefunc/telefunctions.js'
-import { readRequestUrl } from '../../utils/getUrlPathname.js'
+import { readRequestUrl } from '../../utils/readRequestUrl.js'
 import { REQUEST_KIND_HEADER, isTelefuncHttpRequest } from '../../wire-protocol/wire/requestKind.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'

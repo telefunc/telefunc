@@ -73,10 +73,9 @@ type ConnectionOptions = {
   transports: ChannelTransports
   connectionKey?: string
   headers?: Record<string, string>
-  telefuncUrl: string
   idleTimeout?: number
   session: Session
-  fetchImpl: typeof globalThis.fetch
+  fetch: typeof globalThis.fetch
 }
 
 type ClientChannelOptions = {
@@ -152,10 +151,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    this.isolated = connection.session.isolated
-    this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
+    this.isolated = connection.session.endsWhenIdle
+    this.connection = ClientConnection.getOrCreate(this, {
       transports: connection.transports,
-      fetchImpl: connection.fetchImpl,
+      fetch: connection.fetch,
       session: connection.session,
       connectionKey: connection.connectionKey,
       headers: connection.headers,

@@ -10,17 +10,15 @@ function getConnectionOptions(callContext: {
   connectionKey?: string
   channelIdleTimeout?: number
   headers?: Record<string, string> | null
-  telefuncUrl: string
   session: Session
   fetch: typeof globalThis.fetch
 }): ConnectionOptions {
   return {
     session: callContext.session,
-    fetchImpl: callContext.fetch,
+    fetch: callContext.fetch,
     transports: callContext.channel.transports,
     connectionKey: callContext.connectionKey,
     headers: callContext.headers ?? undefined,
-    telefuncUrl: callContext.telefuncUrl,
     idleTimeout: callContext.channelIdleTimeout,
   }
 }

@@ -1,7 +1,8 @@
 export { createClient }
 export type { Client, ClientOptions }
 
-import { callTelefunction, canonicalHeaders } from './remoteTelefunctionCall.js'
+import { callTelefunction } from './remoteTelefunctionCall.js'
+import { canonicalHeaders } from '../wire-protocol/channel/client/Session.js'
 import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 

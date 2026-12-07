@@ -31,11 +31,11 @@ describe('SSE reconcile watchdog', () => {
     vi.useFakeTimers()
     const { fetchImpl, getSseDownstreamOpens } = createStalledTransport()
 
-    ClientConnection.getOrCreate('http://test.local/_telefunc', fakeMuxChannel(), {
+    ClientConnection.getOrCreate(fakeMuxChannel(), {
       transports: [CHANNEL_TRANSPORT.SSE],
-      fetchImpl,
+      fetch: fetchImpl,
       connectionKey: crypto.randomUUID(),
-      session: new Session(false),
+      session: new Session({ url: 'http://test.local/_telefunc', kind: 'page' }),
     })
 
     // `start()` defers the first openStream by one reconcile window; let it connect.
@@ -111,10 +111,9 @@ function cappedTransport(
     onTransportHeadroom() {},
   }
   const transport = new SseTransport({
-    telefuncUrl: 'http://test.local/_telefunc',
-    session: new Session(false),
-    fetchImpl,
-    userHeaders: undefined,
+    session: new Session({ url: 'http://test.local/_telefunc', kind: 'page' }),
+    fetch: fetchImpl,
+    headers: undefined,
     owner,
   })
   /** The size of a POST that carries `frames` alone. */

@@ -26,7 +26,7 @@ import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { Session } from './Session.js'
 import { isBrowser } from '../../../utils/isBrowser.js'
-import { REQUEST_KIND, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
@@ -141,7 +141,6 @@ type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; ws: WebSocket; 
 const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
-  telefuncUrl: string
   session: Session
   owner: TransportOwner
 }
@@ -162,21 +161,19 @@ class WsTransport implements UpgradeTarget {
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
-  private readonly telefuncUrl: string
   private readonly session: Session
   private readonly page = isBrowser()
   private readonly owner: TransportOwner
 
-  constructor({ telefuncUrl, session, owner }: WsTransportOptions) {
+  constructor({ session, owner }: WsTransportOptions) {
     this.owner = owner
-    this.telefuncUrl = telefuncUrl
     this.session = session
     if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** Read at each connect: the session's URL names its home once the server named it. */
   private wsUrl(): string {
-    let url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
+    let url = this.session.requestUrl(REQUEST_KIND.WS)
     if (url.startsWith('/')) {
       const base = getHttpBaseUrl()
       assertUsage(base, 'A relative Telefunc WebSocket URL requires an HTTP origin. Pass a full URL to use WebSocket.')

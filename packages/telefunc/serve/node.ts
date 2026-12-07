@@ -16,7 +16,7 @@ import {
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/readRequestUrl.js'
 import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'

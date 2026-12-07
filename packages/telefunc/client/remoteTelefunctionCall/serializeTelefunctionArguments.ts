@@ -65,7 +65,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMain.extensions = callContext.extensions
   }
 
-  const wants = ClientConnection.unconfirmedWants(callContext.session)
+  const wants = callContext.session.unconfirmedWants()
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)

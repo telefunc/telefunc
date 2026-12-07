@@ -1,25 +1,28 @@
 export { registerClientProxy, registerClientCaller, getClientState, getClientRenderConfig }
-export type { ClientState, ClientRenderConfig, LocalTelefunctionCall }
+export type { ClientState, ClientRenderConfig, Call }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import type { ClientSessions } from '../wire-protocol/channel/client/Session.js'
 import type { CallAbort } from '../client/remoteTelefunctionCall/CallAbort.js'
+import type { ClientCallContext } from '../client/withContext.js'
+import type { TelefuncId } from './TelefuncId.js'
 
 type ClientRenderConfig = { url: string; canonicalHeaders: string }
-type LocalTelefunctionCall = {
-  telefunctionName: string
+type Call = {
+  id: TelefuncId
   args: unknown[]
-  headers?: Record<string, string>
   abort: CallAbort
+  /** What `withContext()` gave the call. */
+  options: ClientCallContext | null
 }
-type LocalTelefunctionInvoker = (call: LocalTelefunctionCall) => Promise<unknown>
 type ClientState = {
   url: string
   headers?: Record<string, string>
   fetch?: typeof globalThis.fetch
   sessions: ClientSessions
   renderConfig: ClientRenderConfig
-  invoke?: LocalTelefunctionInvoker
+  /** Runs a call in this process: set by `new Telefunc({ client })`. */
+  invoke?: (call: Call) => Promise<unknown>
 }
 
 const { byProxy, byCaller } = getGlobalObject('shared/clientState.ts', () => ({

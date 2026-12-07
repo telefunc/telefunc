@@ -56,12 +56,11 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   const client = new ClientChannel<string, string>({
     channelId: serverChannel.id,
     connection: {
-      telefuncUrl: `http://127.0.0.1:${address.port}/_telefunc`,
       transports: ['sse'],
-      fetchImpl: globalThis.fetch.bind(globalThis),
+      fetch: globalThis.fetch.bind(globalThis),
       idleTimeout: 0,
       connectionKey: crypto.randomUUID(),
-      session: new Session(false),
+      session: new Session({ url: `http://127.0.0.1:${address.port}/_telefunc`, kind: 'page' }),
     },
   })
   expect(await client.send('page', { ack: true })).toBe('ack:page')

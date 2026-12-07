@@ -27,7 +27,7 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
 import { isBrowser } from '../../../utils/isBrowser.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
@@ -88,21 +88,19 @@ type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; st
 const SSE_FOLD_BYTES = 1024 * 1024
 
 type SseTransportOptions = {
-  telefuncUrl: string
   session: Session
-  fetchImpl: typeof globalThis.fetch
-  userHeaders: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch
+  headers: Record<string, string> | undefined
   owner: SseTransportOwner
 }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly telefuncUrl: string
   private readonly session: Session
   private readonly page = isBrowser()
   private readonly pingTimers = new Set<ReturnType<typeof setTimeout>>()
-  private readonly fetchImpl: typeof globalThis.fetch
-  private readonly userHeaders: Record<string, string> | undefined
+  private readonly fetch: typeof globalThis.fetch
+  private readonly headers: Record<string, string> | undefined
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
@@ -158,11 +156,10 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({ telefuncUrl, session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.telefuncUrl = telefuncUrl
+  constructor({ session, fetch, headers, owner }: SseTransportOptions) {
     this.session = session
-    this.fetchImpl = fetchImpl
-    this.userHeaders = userHeaders
+    this.fetch = fetch
+    this.headers = headers
     this.owner = owner
     if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
@@ -989,13 +986,13 @@ class SseTransport implements UpgradeSource {
     extra?: { accept?: string; duplex?: 'half'; keepalive?: true },
   ): Promise<Response> {
     const headers: Record<string, string> = {
-      ...this.userHeaders,
+      ...this.headers,
       'Content-Type': 'application/octet-stream',
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
-    const { fetchImpl } = this
-    return fetchImpl(getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.SSE), {
+    const { fetch } = this
+    return fetch(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
       body,

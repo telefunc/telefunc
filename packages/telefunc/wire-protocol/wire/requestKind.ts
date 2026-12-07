@@ -1,9 +1,10 @@
 export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, namesWireVersion, getSessionToken }
+export type { RequestKind }
 export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
 import { WIRE_VERSION } from '../constants.js'
-import { setUrlParams } from './setUrlParams.js'
-import { readRequestUrl } from '../../utils/getUrlPathname.js'
+import { setUrlParams } from '../../utils/setUrlParams.js'
+import { readRequestUrl } from '../../utils/readRequestUrl.js'
 
 const REQUEST_KIND_PARAM = '_telefunc'
 const REQUEST_KIND_HEADER = 'x-telefunc-request'

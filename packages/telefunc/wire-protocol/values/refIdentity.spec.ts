@@ -460,9 +460,8 @@ async function roundTrip(
       },
       {
         transports: ['sse'],
-        telefuncUrl: 'http://localhost/_telefunc',
-        session: new Session(false),
-        fetchImpl: globalThis.fetch.bind(globalThis),
+        session: new Session({ url: 'http://localhost/_telefunc', kind: 'page' }),
+        fetch: globalThis.fetch.bind(globalThis),
       },
     )) as { ret: unknown }
     return { ret: parsed.ret, abortController: abort.controller }
