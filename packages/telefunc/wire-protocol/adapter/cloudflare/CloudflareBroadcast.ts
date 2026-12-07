@@ -14,9 +14,9 @@ import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../back
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { assert } from '../../../utils/assert.js'
-import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
+import { carriedError, restoredError, type CarriedError } from './transientRetry.js'
 import type { BroadcastDelivery, CloudflareRegions, TelefuncExtensionStub } from './extensions.js'
 import type {
   BroadcastPublishRequest,
@@ -24,8 +24,6 @@ import type {
   ForwardLoss,
   DeliveryLoss,
   PublishAnswer,
-  ErrorMarks,
-  CarriedError,
   MemberPlacement,
   TelefuncBroadcastStub,
   BroadcastLeaseMethods,
@@ -314,22 +312,4 @@ function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): 
   return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
     cause: restoredError(reason),
   })
-}
-
-function carriedError(error: unknown): CarriedError {
-  const marks: ErrorMarks = {}
-  if (typeof error === 'object' && error !== null) {
-    if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
-    if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
-    if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
-    if (hasProp(error, 'durableObjectId', 'string')) {
-      marks.durableObjectId = error.durableObjectId
-    }
-  }
-  return { error, marks }
-}
-
-/** The error `carried` holds, with the marks a return across Workers RPC took off it put back. */
-function restoredError({ error, marks }: CarriedError): unknown {
-  return error instanceof Error ? Object.assign(error, marks) : error
 }
