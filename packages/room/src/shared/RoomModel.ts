@@ -41,7 +41,7 @@ type MemberEntry = {
   meta: MemberMeta
   joinedAt: number
   identity: string | null
-  /** An off-presence participant: a member for routing/discovery, excluded from every presence read (`count`,
+  /** A hidden participant: a member for routing/discovery, excluded from every roster read (`count`,
    *  `snapshot`, `onJoin`/`onLeave`/`onEmpty`). Any number per room. */
   hidden: boolean
   left: boolean
@@ -200,7 +200,7 @@ class RoomModel {
     return this.members.values()
   }
 
-  /** Every member's entry but the hidden ones', which no presence read lists. */
+  /** Every member's entry but the hidden ones', which no roster read lists. */
   visibleEntries(): MemberEntry[] {
     return [...this.members.values()].filter((entry) => !entry.hidden)
   }
@@ -306,7 +306,7 @@ class RoomModel {
     // A known member's join echo has nothing new: its meta is the admission meta, frozen before any guard.
     if (this.members.has(member.id)) return false
     const entry = this.createEntry(member)
-    // A hidden participant is no presence event (no count, no `onJoin`), but the roster changed, so `onChange` fires.
+    // A hidden participant is no join event (no count, no `onJoin`), but the roster changed, so `onChange` fires.
     if (entry.hidden) {
       this.bumpState()
       return true
@@ -329,7 +329,7 @@ class RoomModel {
     entry.leaveCause = cause
     this.members.delete(entry.id)
     if (entry.hidden) this.hiddenMembers--
-    // A hidden participant's leave is no presence event either; its own handlers and listener release still run.
+    // A hidden participant's leave is no leave event either; its own handlers and listener release still run.
     if (!entry.hidden && !this._rosterKnown) this.seedCount = Math.max(0, this.seedCount - 1)
     this.bumpState()
     for (const state of [...this.states]) state.left(entry, cause)

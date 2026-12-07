@@ -193,7 +193,7 @@ type RoomWantParts = { members: string[]; tracks: Array<[member: string | null, 
 type ParticipantStubRequest = { __r: 'req-publish'; data: unknown; retain?: boolean } | MemberRequest
 
 /** Server→client notices on a participant stub. Its participant's own meta is a `p-meta` with its id, as on a room's
- *  channel. Once someone receives one of its tracks, the room's roster and presence events follow, which name them. */
+ *  channel. Once someone receives one of its tracks, the room's roster and its events follow, which name them. */
 type ParticipantStubNotice =
   | ({ __r: 'left' } & WireLeaveCause)
   | RoomRosterEvent

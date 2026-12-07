@@ -104,7 +104,7 @@ class RoomRemotes {
     return this.state.model.visibleEntries().map((entry) => this.of(entry))
   }
 
-  /** `join({ hidden: true })` members: routable, excluded from every presence read. */
+  /** `join({ hidden: true })` members: routable, excluded from every roster read. */
   hidden(): RemoteParticipant[] {
     return [...this.state.model.entries()].filter((entry) => entry.hidden).map((entry) => this.of(entry))
   }

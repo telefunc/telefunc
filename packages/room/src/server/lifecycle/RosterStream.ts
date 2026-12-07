@@ -16,7 +16,7 @@ type RosterPart = { index: number; ids: string[]; more: boolean }
 /** A part's body for the clients that see no hidden member, and whether the part holds a hidden member. */
 type PartBody = { body: PublishBody; hidden: boolean }
 
-/** A client the view's roster and presence events reach. */
+/** A client the view's roster and its events reach. */
 interface RosterClient {
   relayEventBody(body: PublishBody): void
   /** A roster part's members this client gets: `visible`, or with the hidden members of `part` it was handed. */

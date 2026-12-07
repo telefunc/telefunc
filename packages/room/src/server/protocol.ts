@@ -39,7 +39,7 @@ type RoomMemberRecord = {
   /** The `metaSeq` of the replace that wrote the meta's keys, 0 for the join's. */
   metaGen: number
   identity?: string
-  /** Off-presence (`join({ hidden: true })`): routable, but not in count, roster or presence events. */
+  /** Hidden (`join({ hidden: true })`): routable, but not in the count, the roster or its events. */
   hidden?: boolean
   /** The page holding the member can't be reached, and the room waits for it. */
   disconnected?: true

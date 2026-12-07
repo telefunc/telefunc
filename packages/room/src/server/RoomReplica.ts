@@ -1,5 +1,5 @@
 export { RoomReplica }
-export type { PresenceEvent }
+export type { RosterEvent }
 
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -49,7 +49,7 @@ import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
 
 /** What the control lane carries for the model: everything but another process's ask, which the report answers. */
-type PresenceEvent = Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' }>
+type RosterEvent = Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' }>
 
 const REPLICAS = Symbol.for('telefunc.room.replicas')
 
@@ -125,7 +125,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly acks = new PendingDmAcks()
   /** Every handle's attached stubs. */
   private readonly stubs = new Set<RoomStub>()
-  /** The clients the roster and the presence events reach: every attached stub, and each participant stub whose
+  /** The clients the roster and its events reach: every attached stub, and each participant stub whose
    *  participant someone receives a track of, so its page names them. */
   private readonly rosterClients = new Set<RoomStub | RoomParticipantStub>()
   /** The handle holding each member it joined. */
@@ -280,7 +280,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.lanePlan.holderGone(stub)
   }
 
-  /** The participant stub's client gets the roster as this view knows it, then each presence event, until
+  /** The participant stub's client gets the roster as this view knows it, then each roster event, until
    *  `unfollowRoster()`. */
   async followRoster(stub: RoomParticipantStub): Promise<void> {
     if (this.rosterClients.has(stub)) return
@@ -353,11 +353,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (this.publishedTracks.add(member, track)) this.incomingDemand.published(member, track)
   }
 
-  /** Applies a presence event to the model and relays what it changed to the clients: as the lane carried it when
+  /** Applies a roster event to the model and relays what it changed to the clients: as the lane carried it when
    *  `carried` is given, else as applied. A leave reaches them from `onMemberLeft`, whatever applied it, and an update
    *  as each one it let apply, in seq order. A failover's rewind of the control lane, and of the meta cells, which
    *  share its slot, makes the view forget its meta seqs. */
-  applyControl(event: PresenceEvent | AuthorityChange, carried?: () => PublishBody): void {
+  applyControl(event: RosterEvent | AuthorityChange, carried?: () => PublishBody): void {
     if (event.__r === 'rewound') {
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
@@ -398,7 +398,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   applyStamp(id: string, { fromMeta, fromMetaSeq, fromDisconnected }: SenderStamp): void {
     const hidden = this.model.memberHidden(id)
     if (hidden === null || !this.model.newerStamp(id, fromMetaSeq)) return
-    const update: Extract<PresenceEvent, { __r: 'p-meta' }> = { __r: 'p-meta', id, meta: fromMeta, seq: fromMetaSeq }
+    const update: Extract<RosterEvent, { __r: 'p-meta' }> = { __r: 'p-meta', id, meta: fromMeta, seq: fromMetaSeq }
     if (fromDisconnected) update.disconnected = true
     if (hidden) update.hidden = true
     this.applyControl(update)
@@ -576,7 +576,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     )
   }
 
-  private relayControl(event: PresenceEvent, carried: () => PublishBody): void {
+  private relayControl(event: RosterEvent, carried: () => PublishBody): void {
     if (this.rosterClients.size === 0) return
     const body = carried()
     const hiddenMember = hiddenMemberOf(event)
@@ -609,7 +609,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
     // Every leave of a known member reaches the clients here, once, whatever applied it.
     if (hidden !== null) {
-      const leave: Extract<PresenceEvent, { __r: 'leave' }> = { __r: 'leave', id, ...leaveCauseToWire(cause) }
+      const leave: Extract<RosterEvent, { __r: 'leave' }> = { __r: 'leave', id, ...leaveCauseToWire(cause) }
       if (hidden) leave.hidden = true
       this.relayControl(leave, () => unorderedEventBody(leave))
     }
@@ -638,7 +638,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 }
 
 /** The owner that wrote the event flags a hidden member; room-level events always reach clients. */
-function hiddenMemberOf(event: PresenceEvent): string | null {
+function hiddenMemberOf(event: RosterEvent): string | null {
   if (event.__r === 'join' || event.__r === 'leave' || event.__r === 'p-meta') {
     return event.hidden === true ? event.id : null
   }

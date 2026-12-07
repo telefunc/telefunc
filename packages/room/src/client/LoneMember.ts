@@ -115,7 +115,7 @@ class LoneMember implements PageLink {
   }
 }
 
-/** The room a `me` returned alone lists its watchers by: the roster and presence events its stub sends once someone
+/** The room a `me` returned alone lists its watchers by: the roster and its events its stub sends once someone
  *  receives one of its tracks; it knows nobody before. Its listeners declare nothing: the stub's channel carries no
  *  message of the room. */
 class LoneRoom implements RoomStateOwner {

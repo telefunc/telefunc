@@ -144,7 +144,7 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   selfDelivery?: boolean
   /** Trusted app identity, immutable for this membership. Server-only. */
   identity?: string
-  /** Exclude this full participant from presence. Server-only. */
+  /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
 }
 
@@ -221,7 +221,7 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
   info: MessageInfo<Sender<P>> & BinaryFrameInfo,
 ) => unknown
 
-/** A returnable multi-party room with presence, membership, and events. Its reads answer at once: a page's room is
+/** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
  *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
  *  listen to it or have joined it. */
 type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
