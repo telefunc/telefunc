@@ -3,6 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { withWorker, waitFor, checkSequence, checkReceipts, checkDelivery, measure } from './workerd.mjs'
 
 const MiB = 1024 * 1024
+// The first frame a receiver holds: larger than a link's small frames, so the large frames after it wait for its answer.
+const HELD_BYTES = 128 * 1024
 // How a link answers a lossy frame that went, and one that a newer frame of its slot replaced.
 const sent = { kind: 'sent', answer: 0 }
 const replaced = { kind: 'replaced', answer: 0 }
@@ -450,7 +452,7 @@ async function exerciseHardPressure() {
     await pressure(request, 'room-pressure-cursors', [], [15, 15, 15], 1, 5)
     await mixedPressure(request, 2, 0.25, 15.7, 15.9)
     await mixedPressure(request, 4, 0.5, 7.6, 7.9)
-    await sharedPressure(request, 'room-shared-pressure', [MiB, 15 * MiB], [16, 9 * MiB], 350)
+    await sharedPressure(request, 'room-shared-pressure', [MiB, 15 * MiB], [HELD_BYTES, 9 * MiB], 350)
   })
 }
 
@@ -510,7 +512,7 @@ async function mixedPressure(request, peers, docMiB, camMiB, slowMiB) {
   const slow = Array.from({ length: peers }, (_, i) => ({ id: mode + '-slow-' + i, mode }))
   for (const receiver of slow) {
     await request('receiver', { ...receiver, track: receiver.id, bucket: 'weur', stall: 350 })
-    frames.push([receiver.id, 16, false], [receiver.id, Math.floor(slowMiB * MiB), false])
+    frames.push([receiver.id, HELD_BYTES, false], [receiver.id, Math.floor(slowMiB * MiB), false])
   }
   const opensBefore = await request('counters', { id })
   const answers = await request('regression', { mode, frames: JSON.stringify(frames) })
@@ -534,7 +536,7 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
   const frames = []
   const receivers = []
   const room = mode.startsWith('room')
-  const add = async (name, sizes, { stall, pace, lossy, first = 16 }) => {
+  const add = async (name, sizes, { stall, pace, lossy, first = HELD_BYTES }) => {
     const id = mode + '-' + name
     const stats = { id, mode: room ? mode : id }
     await request('receiver', { ...stats, bucket: 'weur', stall: stall ?? 0, pace: pace ?? 0 })

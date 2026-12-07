@@ -20,6 +20,7 @@ import {
   ENTRY_BYTES,
   FORWARD_BYTES,
   HARD_QUEUE_BYTES,
+  LARGE_BYTES,
   PUBLISH_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
@@ -73,8 +74,9 @@ type Entry = PendingFrame & {
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
-  /** Whether its receiver answers it at intake, without waiting on later hops: it shares its turn's take. */
-  atIntake: boolean
+  /** Whether it goes in its turn's take, which its carrier paces: its receiver answers it at intake, without waiting on
+   *  later hops, and it is no larger than `LARGE_BYTES`. */
+  batched: boolean
 }
 /** Frames that go as one take, and the calls their answers settle. */
 type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[] }
@@ -96,6 +98,8 @@ type Line = PressureLine<Entry> & {
   slots: Map<string, symbol>
   inFlight: number
   windowBytes: number
+  /** The bytes in flight of the frames larger than `LARGE_BYTES`, which have a window of their own. */
+  largeBytes: number
   carrier: Carrier
   sparse: boolean
   idle?: Timer
@@ -156,13 +160,13 @@ class Links {
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
       opens: true,
-      atIntake: options?.settled === undefined,
+      batched: options?.settled === undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
       send: (carrier) => {
         assert(carrier.kind === 'open')
-        return this.take(carrier, frame, entry.atIntake)
+        return this.take(carrier, frame, entry.batched)
       },
     }
     this.enqueue(target, Symbol(), entry)
@@ -193,7 +197,7 @@ class Links {
       payloadBytes,
       opens: options?.opensLink === true,
       slot: options?.slot,
-      atIntake: options?.slot !== undefined,
+      batched: options?.slot !== undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
@@ -203,7 +207,7 @@ class Links {
       if (carrier.kind === 'unary') return fn(carrier.peer)
       return fn({
         telefuncDurableObjectCall: (extension, method, args) =>
-          this.take(carrier, { kind: 'call', extension, method, args }, entry.atIntake),
+          this.take(carrier, { kind: 'call', extension, method, args }, entry.batched),
       })
     }
     if (typeof invoke === 'function') entry.send = send(invoke)
@@ -282,6 +286,7 @@ class Links {
       hasDuplicates: false,
       inFlight: 0,
       windowBytes: 0,
+      largeBytes: 0,
       settledBytes: 0,
       carrier: { kind: 'closed' },
       lastSentAt: -Infinity,
@@ -323,18 +328,27 @@ class Links {
   private pump(line: Line): void {
     this.pressure.coalesceWhenBehind(line)
     const now = Date.now()
+    // The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
+    // their slots' later frames.
+    let passed: Set<string> | undefined
     for (const [key, entry] of line.queue) {
-      const { send } = entry
+      const { send, slot } = entry
       if (send === undefined || line.carrier.kind === 'draining') break
-      const cap = entry.settledCap
-      const inFlightBytes = cap === undefined ? line.windowBytes : line.settledBytes
-      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) break
+      if (passed !== undefined && slot === undefined) break
+      if (slot !== undefined && passed?.has(slot)) continue
+      const window = windowOf(entry)
+      if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
+        if (window !== 'largeBytes' || slot === undefined) break
+        passed ??= new Set()
+        passed.add(slot)
+        continue
+      }
       if (line.carrier.kind === 'unary' && entry.opens) {
         if (line.inFlight > 0) break
         line.carrier = { kind: 'closed' }
       }
       const { carrier } = line
-      if (entry.atIntake && carrier.kind === 'open' && carrier.pending === null && !carrier.pace.takes(now)) break
+      if (entry.batched && carrier.kind === 'open' && carrier.pending === null && !carrier.pace.takes(now)) break
       this.shift(line, key, entry)
       try {
         this.checkWanted(line.target.name, entry.options)
@@ -352,8 +366,7 @@ class Links {
           }
         }
         line.inFlight++
-        if (cap === undefined) line.windowBytes += entry.bytes
-        else line.settledBytes += entry.bytes
+        line[window] += entry.bytes
         if (line.lastSentAt !== -Infinity) line.sparse = false
         line.lastSentAt = now
         void this.dispatch(line, entry, send, line.carrier)
@@ -369,11 +382,10 @@ class Links {
     this.checkIdle(line)
   }
 
-  /** Sends `frame` through `carrier`. One that its receiver answers at intake joins this turn's take; any other goes
-   *  in a take of its own, after it. */
-  private take(carrier: OpenCarrier, frame: Frame, atIntake: boolean): Promise<unknown> {
+  /** Sends `frame` through `carrier`: a `batched` one in this turn's take, any other in a take of its own, after it. */
+  private take(carrier: OpenCarrier, frame: Frame, batched: boolean): Promise<unknown> {
     const answer = createDeferred<unknown>()
-    if (!atIntake) {
+    if (!batched) {
       this.flush(carrier)
       void answerAlone(carrier.end.take([frame]), answer)
       return answer.promise
@@ -424,8 +436,7 @@ class Links {
       }
     } finally {
       line.inFlight--
-      if (entry.settledCap === undefined) line.windowBytes -= entry.bytes
-      else line.settledBytes -= entry.bytes
+      line[windowOf(entry)] -= entry.bytes
       if (line.inFlight === 0 && line.carrier.kind === 'draining') line.carrier = { kind: 'closed' }
       this.pump(line)
     }
@@ -569,6 +580,12 @@ class Links {
     entry.replacedBytes = 0
     return entry.replaced
   }
+}
+
+/** The bytes in flight `entry` counts against: a settled frame's, a large frame's, or the window's. */
+function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
+  if (entry.settledCap !== undefined) return 'settledBytes'
+  return entry.bytes > LARGE_BYTES ? 'largeBytes' : 'windowBytes'
 }
 
 /** Sends `take` through `carrier`, which its pace sent, and settles each of its calls as the peer answered its frame, or

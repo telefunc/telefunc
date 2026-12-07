@@ -1,4 +1,4 @@
-export { LinkPressure, WINDOW_BYTES, HARD_QUEUE_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
+export { LinkPressure, WINDOW_BYTES, LARGE_BYTES, HARD_QUEUE_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
 export type { PendingFrame, PressureLine }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -30,6 +30,8 @@ type PressureActions<Frame, Line> = {
 }
 
 const WINDOW_BYTES = 1024 * 1024
+/** A frame past it goes in a take and a window of its own, so smaller frames don't wait for it. */
+const LARGE_BYTES = WINDOW_BYTES / 16
 const QUEUE_BYTES = 16 * WINDOW_BYTES
 const HARD_QUEUE_BYTES = 2 * QUEUE_BYTES
 const FORWARD_BYTES = QUEUE_BYTES + 2 * WINDOW_BYTES

@@ -29,6 +29,8 @@ const publisherLease = 'bench-lease'
 const required = { keys: [publisherCell], beside: { of: 'm:', reference: 'ml:', target: 'session:' } }
 const benchmarkKey = { p4: 'broadcast-4k', p64: 'broadcast-64k' }
 const MiB = 1024 * 1024
+// The first frame a receiver holds: larger than a link's small frames, so the large frames after it wait for its answer.
+const HELD_BYTES = 128 * 1024
 const burstSizes = {
   'relay-1-20': [MiB, 20 * MiB],
   'relay-10-10': [10 * MiB, 10 * MiB],
@@ -136,7 +138,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           uplinkPaused.resolve()
           return takeAfterDelay(800)
         }
-        if (name?.startsWith('__telefunc_room__:budget-') && bytes === 16) return takeAfterDelay(350)
+        if (name?.startsWith('__telefunc_room__:budget-') && bytes === HELD_BYTES) return takeAfterDelay(350)
       }
       if (frame.kind === 'deliver') {
         const { delivery } = frame
@@ -501,7 +503,7 @@ async function exerciseLinks(mode, peer) {
   if (mode === 'ordinary-budget') {
     const answers = []
     for (let i = 0; i < 5; i++) {
-      answers.push(send('slow-large-ordinary-' + i, 1, 16))
+      answers.push(send('slow-large-ordinary-' + i, 1, HELD_BYTES))
       answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
     }
     const slow = Promise.allSettled(answers)
@@ -524,7 +526,7 @@ async function exerciseLinks(mode, peer) {
     const store = getRoomPlane().direct
     const commit = (roomId, bytes) => store.commitLane({ roomId, inc, lane }, new Uint8Array(bytes), { required })
     const rooms = mixed ? ['budget-mixed'] : Array.from({ length: 4 }, (_, i) => 'budget-' + i)
-    const first = rooms.map((roomId) => commit(roomId, 16))
+    const first = rooms.map((roomId) => commit(roomId, HELD_BYTES))
     if (mixed) first.push(send('peer-budget-mixed', 1, MiB))
     const large = rooms.map((roomId) => commit(roomId, 20 * MiB))
     if (mixed) large.push(send('peer-budget-mixed', 2, 20 * MiB))
@@ -536,7 +538,7 @@ async function exerciseLinks(mode, peer) {
     }
   }
   if (mode === 'large-siblings' || mode === 'large-budget') {
-    const first = send(peer, 1, 16)
+    const first = send(peer, 1, HELD_BYTES)
     const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
     if (mode === 'large-budget') {
       const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
@@ -561,17 +563,17 @@ async function exerciseLinks(mode, peer) {
     const fast = 'peer-cursor'
     const answers = await Promise.all([
       send(fast, 1, MiB),
-      send(fast, 2, 10 * 1024, 'cursor'),
+      send(fast, 2, HELD_BYTES, 'cursor'),
       send(fast, 3, 200 * 1024, 'cursor'),
     ])
     await first
     return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
   }
   if (mode === 'slots') {
-    const reliable = send(peer, 2, 1024)
-    const older = send(peer, 3, 1024, 'track')
-    const sibling = send(peer, 4, 1024, 'other')
-    const newest = send(peer, 5, 1024, 'track')
+    const reliable = send(peer, 2, HELD_BYTES)
+    const older = send(peer, 3, HELD_BYTES, 'track')
+    const sibling = send(peer, 4, HELD_BYTES, 'other')
+    const newest = send(peer, 5, HELD_BYTES, 'track')
     const answers = await Promise.all([first, reliable, older, sibling, newest])
     return answers
   }
