@@ -15,7 +15,7 @@ import { starterTasks, tasks } from './schema'
 
 type Telefunctions = typeof telefunctions
 
-const db = liveDrizzle(drizzle(env.DB))
+const db = () => liveDrizzle(drizzle(env.DB))
 
 const task = z.object({
   title: z.string().trim().min(1).max(80),
@@ -28,7 +28,7 @@ const task = z.object({
 
 const telefunctions = {
   getTasks: shield(z.string().min(1).max(40), (boardId) =>
-    db.select().from(tasks).where(eq(tasks.boardId, boardId)).orderBy(tasks.createdAt, tasks.id).live(),
+    db().select().from(tasks).where(eq(tasks.boardId, boardId)).orderBy(tasks.createdAt, tasks.id).live(),
   ),
   joinBoard: shield(z.string().min(1).max(40), async (boardId) => {
     const room = await Room.getOrCreate<{}, {}, Cursor>(`kanban:${boardId}`)
@@ -40,28 +40,33 @@ const telefunctions = {
     async ({ boardId, id, task }) => {
       assertCanWrite()
       assertClean(task)
-      const codes = await db.select({ code: tasks.code }).from(tasks).where(eq(tasks.boardId, boardId))
+      const codes = await db().select({ code: tasks.code }).from(tasks).where(eq(tasks.boardId, boardId))
       if (codes.length >= MAX_TASKS) throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task first.`)
       const code = `TF-${Math.max(100, ...codes.map((row) => Number(row.code.slice(3)))) + 1}`
-      await db.insert(tasks).values({ ...task, id, boardId, code, createdAt: Date.now() })
+      await db()
+        .insert(tasks)
+        .values({ ...task, id, boardId, code, createdAt: Date.now() })
     },
   ),
   editTask: shield({ id: z.string().max(64), task }, async ({ id, task }) => {
     assertCanWrite()
     assertClean(task)
-    await db.update(tasks).set(task).where(eq(tasks.id, id))
+    await db().update(tasks).set(task).where(eq(tasks.id, id))
   }),
   moveTask: shield({ id: z.string().max(64), status: z.enum(STATUSES) }, async ({ id, status }) => {
     assertCanWrite()
-    await db.update(tasks).set({ status }).where(eq(tasks.id, id))
+    await db().update(tasks).set({ status }).where(eq(tasks.id, id))
   }),
   deleteTask: shield(z.string().max(64), async (id) => {
     assertCanWrite()
-    await db.delete(tasks).where(eq(tasks.id, id))
+    await db().delete(tasks).where(eq(tasks.id, id))
   }),
   resetBoard: shield(z.string().min(1).max(40), async (boardId) => {
     assertCanWrite()
-    await db.batch([db.delete(tasks).where(eq(tasks.boardId, boardId)), db.insert(tasks).values(starterTasks(boardId))])
+    await db().batch([
+      db().delete(tasks).where(eq(tasks.boardId, boardId)),
+      db().insert(tasks).values(starterTasks(boardId)),
+    ])
   }),
 }
 
