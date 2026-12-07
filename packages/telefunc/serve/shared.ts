@@ -1,7 +1,7 @@
 export { isTelefuncRequest, isWebSocketUpgrade, getUpgradeRefusal, toResponse }
 
 import type { HttpResponse } from '../node/server/runTelefunc.js'
-import { isBuildEntryReady } from '../node/server/runTelefunc/buildEntry.js'
+import { waitForBuildEntry } from '../node/server/runTelefunc/buildEntry.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import {
@@ -19,10 +19,10 @@ function isWebSocketUpgrade(request: Request): boolean {
   return request.headers.get('upgrade')?.toLowerCase() === 'websocket'
 }
 
-/** The status refusing a WebSocket upgrade: 500 where the build's entry failed, so its transports are unknown; 400 where
- *  they exclude WebSocket. */
+/** Waits for the build's entry, then returns the status refusing a WebSocket upgrade: 500 where the entry failed, so its
+ *  transports are unknown; 400 where they exclude WebSocket. */
 async function getUpgradeRefusal(): Promise<500 | 400 | null> {
-  if (!(await isBuildEntryReady())) return 500
+  if (!(await waitForBuildEntry())) return 500
   if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) return 400
   return null
 }

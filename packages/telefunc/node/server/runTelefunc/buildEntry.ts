@@ -1,4 +1,4 @@
-export { importBuildEntry, isBuildEntryReady }
+export { importBuildEntry, waitForBuildEntry }
 
 import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert } from '../../../utils/assert.js'
@@ -24,8 +24,9 @@ function importBuildEntry(): Promise<void> | null {
   return globalObject.buildEntry
 }
 
-/** Whether the settings the build wrote arrived: `getServerConfig().channel` is read after it. */
-async function isBuildEntryReady(): Promise<boolean> {
+/** Waits for the build's entry, importing it on first use, and returns whether it loaded: the settings it wrote, such
+ *  as `getServerConfig().channel`, are read after it. */
+async function waitForBuildEntry(): Promise<boolean> {
   try {
     await importBuildEntry()
     return true

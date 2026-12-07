@@ -7,17 +7,21 @@ import type { ClientCallContext } from '../withContext.js'
 import type { Call, ClientState } from '../../shared/clientState.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isBrowser } from '../../utils/isBrowser.js'
-import { isReactNative } from '../../utils/isReactNative.js'
 import { getCallSession, type Session } from '../../wire-protocol/channel/client/Session.js'
 import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../../wire-protocol/constants.js'
 
-type HttpRoute = Omit<ConfigResolved, 'headers' | 'fetch'> & {
+type HttpRoute = {
+  telefuncUrl: string
   headers: Record<string, string> | undefined
   fetch: typeof globalThis.fetch
   session: Session
   connectionKey: string | undefined
   channelIdleTimeout: number | undefined
+  channel: ConfigResolved['channel']
+  stream: ConfigResolved['stream']
   extensions: ClientCallContext['extensions']
+  extensionRequestTypes: ConfigResolved['extensionRequestTypes']
+  extensionResponseTypes: ConfigResolved['extensionResponseTypes']
 }
 type Route = { invoke: (call: Call) => Promise<unknown> } | HttpRoute
 
@@ -27,7 +31,7 @@ function resolveRoute(options: ClientCallContext | null, client: ClientState | u
   const telefuncUrl = options?.telefuncUrl ?? target.telefuncUrl
   const rawFetch = target.fetch ?? globalThis.fetch
   const customFetch = rawFetch !== globalThis.fetch
-  const onPage = isPage()
+  const onPage = isBrowser()
   const overrides = mergeHeaders(undefined, options?.headers)
   // The page's stubs send the live `config.headers`.
   const headers =
@@ -45,7 +49,7 @@ function resolveRoute(options: ClientCallContext | null, client: ClientState | u
 
   // A caller can update the context object after wrapping.
   if (options?.telefuncUrl !== undefined) assertTelefuncUrl(telefuncUrl)
-  assertTelefuncUrlOrigin(telefuncUrl, customFetch)
+  if (!customFetch) assertTelefuncUrlOrigin(telefuncUrl)
   const connectionKey = options?.channel?.connectionKey
   const session = getCallSession({
     url: telefuncUrl,
@@ -79,11 +83,6 @@ function getClientTarget(client: ClientState): ConfigResolved {
     stream: undefined,
     ...getClientExtensionTypes(),
   }
-}
-
-/** A browser page: neither React Native nor a server. */
-function isPage(): boolean {
-  return isBrowser() && !isReactNative()
 }
 
 /** Header names are case-insensitive: an override replaces the default of any case. */

@@ -290,12 +290,7 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
   // A `createClient()` call names no file.
   const telefuncFilePath = hasProp(parsed, 'file') ? parsed.file : undefined
-  if (
-    !isFileAddress(telefuncFilePath) ||
-    !hasProp(parsed, 'name', 'string') ||
-    !hasProp(parsed, 'args', 'array') ||
-    parsed.name.includes(':')
-  ) {
+  if (!isFileAddress(telefuncFilePath) || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
     logParseError('Telefunc request body has unexpected content', runContext)
     return { isMalformedRequest: true }
   }

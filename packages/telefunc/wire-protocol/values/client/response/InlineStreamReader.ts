@@ -55,11 +55,12 @@ class InlineStreamReader {
     } catch {
       // The errored body already rejected its read.
     } finally {
-      this.releaseReader()
+      this.finish()
     }
   }
 
-  releaseReader(): void {
+  /** Releases the reader and the caller's signal: the body was read to its end, or no value reads it anymore. */
+  finish(): void {
     if (this.finished) return
     this.finished = true
     this.buffer = EMPTY
@@ -81,7 +82,7 @@ class InlineStreamReader {
     const len = await this.readU32()
     if (len === CANCELLED) return null
     if (len === 0) {
-      this.releaseReader()
+      this.finish()
       return null
     }
     if (len === STREAMING_ERROR_FRAME_MARKER) {

@@ -5,7 +5,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
+import { createRequestReplacer, type ReplacedValue } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
 import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
@@ -36,8 +36,6 @@ type CallContext = {
   session: Session
   fetch: typeof globalThis.fetch
 }
-
-type Replaced = Parameters<Parameters<typeof createRequestReplacer>[1]>[0]
 
 type SerializeResult = {
   httpRequestBody: string | Blob
@@ -71,7 +69,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
-  const replacedValues: Replaced[] = []
+  const replacedValues: ReplacedValue[] = []
 
   const replacer = createRequestReplacer(
     {

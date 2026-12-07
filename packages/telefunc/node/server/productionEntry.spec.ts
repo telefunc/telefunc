@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
 import { setTelefuncLoaders } from './runTelefunc/viteCatalog/loadBuildEntry.js'
-import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
+import { waitForBuildEntry } from './runTelefunc/buildEntry.js'
 import { Telefunc } from '../../serve/node.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 
@@ -32,7 +32,7 @@ it('takes WebSocket upgrades of explicit telefunctions when it may not read the 
   onTestFinished(() => consoleError.mockRestore())
   useBuild('unreadable')
   expect(await upgradeStatus()).toBe(101)
-  expect(await isBuildEntryReady()).toBe(true)
+  expect(await waitForBuildEntry()).toBe(true)
   expect(consoleError).not.toHaveBeenCalled()
 })
 
@@ -45,7 +45,7 @@ it('fails every call of a `.telefunc.js` file and refuses a WebSocket upgrade wh
   expect(String(consoleError.mock.calls[0]![0])).toContain('Re-build your app')
   expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
   expect(await upgradeStatus()).toBe(500)
-  expect(await isBuildEntryReady()).toBe(false)
+  expect(await waitForBuildEntry()).toBe(false)
   expect((await call('/hello.telefunc.ts')).statusCode).toBe(500)
 })
 
@@ -55,7 +55,7 @@ it("applies the build's settings to the first call, and refuses a WebSocket upgr
   expect(new Headers(stream.headers).get('content-type')).toBe('text/event-stream')
   await stream.getBody()
   expect(await upgradeStatus()).toBe(400)
-  expect(await isBuildEntryReady()).toBe(true)
+  expect(await waitForBuildEntry()).toBe(true)
 })
 
 function useBuild(build: Build): void {

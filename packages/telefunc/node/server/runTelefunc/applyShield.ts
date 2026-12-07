@@ -15,15 +15,23 @@ type ApplyShieldContext = {
 }
 
 function applyShield(runContext: ApplyShieldContext): { isValidRequest: boolean } {
+  const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
   const refusal = getRefusal(runContext)
   if (!refusal) {
+    if (isProduction() && shieldIsMissing(telefunction)) {
+      assertWarning(
+        telefunctionArgs.length === 0,
+        `The telefunction ${telefunctionName}() (${telefuncFilePath}) accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
+        { onlyOnce: true },
+      )
+    }
     return { isValidRequest: true }
   }
 
   logShieldError(
     {
-      telefunctionName: runContext.telefunctionName,
-      telefuncFilePath: runContext.telefuncFilePath,
+      telefunctionName,
+      telefuncFilePath,
       subject: 'the arguments passed',
       ...refusal,
     },
@@ -35,7 +43,7 @@ function applyShield(runContext: ApplyShieldContext): { isValidRequest: boolean 
 
 /** Why the arguments are refused, if they are. */
 function getRefusal(runContext: ApplyShieldContext): { wrongType: string; extra?: string } | null {
-  const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
+  const { telefunction, telefunctionArgs, telefuncFilePath } = runContext
   if (!shieldIsMissing(telefunction)) {
     const applyResult = shieldApply(telefunction, telefunctionArgs)
     if (applyResult === true) return null
@@ -46,13 +54,6 @@ function getRefusal(runContext: ApplyShieldContext): { wrongType: string; extra?
     return {
       wrongType: `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`,
     }
-  }
-  if (isProduction()) {
-    assertWarning(
-      telefunctionArgs.length === 0,
-      `The telefunction ${telefunctionName}() (${telefuncFilePath}) accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
-      { onlyOnce: true },
-    )
   }
   return null
 }

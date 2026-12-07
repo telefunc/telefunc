@@ -1,7 +1,6 @@
 export { assertTelefuncUrl, assertTelefuncUrlOrigin }
 
 import { assertUsage } from '../../utils/assert.js'
-
 import { getHttpBaseUrl, ABSOLUTE_HTTP_URL_RE } from '../../utils/getHttpBaseUrl.js'
 
 function assertTelefuncUrl(url: string): void {
@@ -11,8 +10,8 @@ function assertTelefuncUrl(url: string): void {
   )
 }
 
-function assertTelefuncUrlOrigin(url: string, customFetch: boolean): void {
-  if (!url.startsWith('/') || customFetch || getHttpBaseUrl()) return
+function assertTelefuncUrlOrigin(url: string): void {
+  if (!url.startsWith('/') || getHttpBaseUrl()) return
   assertUsage(
     !url.startsWith('//'),
     'There is no HTTP origin for this protocol-relative Telefunc URL. Pass a full URL or a custom `fetch`.',

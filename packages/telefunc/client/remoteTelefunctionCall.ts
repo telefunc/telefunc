@@ -62,7 +62,9 @@ function callOverHttp(call: Call, route: HttpRoute): Promise<unknown> {
   try {
     request = serializeTelefunctionArguments(context, call.args)
   } catch (error) {
-    failCall(context)
+    // A call that failed before its request ends, and aborts the values it already sent.
+    endCall(context)
+    context.abort.abort()
     throw error
   }
   return sendRequest({ ...context, ...request })
@@ -84,10 +86,4 @@ type RunningCall = { session: Session; abort: CallAbort }
 function endCall(context: RunningCall): void {
   context.abort.release()
   context.session.finishCall()
-}
-
-/** A call that failed before its request: it ends, and aborts the values it already sent. */
-function failCall(context: RunningCall): void {
-  endCall(context)
-  context.abort.abort()
 }

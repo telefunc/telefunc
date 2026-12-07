@@ -259,7 +259,7 @@ class FrameDemuxer {
   private finishUpstreamIfAllTerminal(): Promise<void> | undefined {
     if (!this.canStopReading || this.cancelledIndices.size + this.doneIndices.size < this.totalConsumers) return
     if (this.cancelledIndices.size > 0) return this.streamReader.cancel()
-    this.streamReader.releaseReader()
+    this.streamReader.finish()
   }
 
   private endIndex(index: number): void {
@@ -281,7 +281,10 @@ class FrameDemuxer {
       this.ensureReading()
       return buffered
     }
-    if (this.doneIndices.has(index)) return null
+    if (this.doneIndices.has(index)) {
+      this.endIndex(index)
+      return null
+    }
     if (this.ended) return null
 
     const waiter = createDeferred<Uint8Array<ArrayBuffer> | null>()
@@ -294,11 +297,7 @@ class FrameDemuxer {
 
   create(index: number): StreamSource {
     this.totalConsumers++
-    const readNextChunk = async () => {
-      const chunk = await this.readNextChunkForIndex(index)
-      if (chunk === null) this.endIndex(index)
-      return chunk
-    }
+    const readNextChunk = () => this.readNextChunkForIndex(index)
     const cancel = () => this.cancelIndex(index)
     const isCancelled = () => this.cancelledIndices.has(index)
     const readOwnedChunk = async () => {
@@ -378,6 +377,7 @@ class FrameDemuxer {
       void this.finishUpstreamIfAllTerminal()
       if (waiter) {
         this.indexWaiters.delete(index)
+        this.endIndex(index)
         waiter.resolve(null)
       }
       return false

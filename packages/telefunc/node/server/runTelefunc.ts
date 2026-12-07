@@ -7,7 +7,7 @@ import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { composeContext, getScopedContext, type Context } from './context/context.js'
-import { isBuildEntryReady } from './runTelefunc/buildEntry.js'
+import { waitForBuildEntry } from './runTelefunc/buildEntry.js'
 import type { HttpRequestResolved } from './telefunc.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
@@ -293,7 +293,7 @@ async function runTelefunc_(
   const runContext = { requestContext }
 
   // The settings the build wrote, read through `getServerConfig()`, arrive with its entry.
-  await isBuildEntryReady()
+  await waitForBuildEntry()
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0

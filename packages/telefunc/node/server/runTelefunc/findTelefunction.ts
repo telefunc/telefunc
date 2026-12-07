@@ -45,7 +45,8 @@ async function findInFiles(runContext: FindContext & { telefuncFilePath: string 
   const { telefuncFilePath, telefunctionName } = runContext
   const catalog = await getFileCatalog(runContext.serverConfig)
   // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
-  if (!runContext.telefunctions) assertFileCatalog(catalog)
+  const hasExplicit = runContext.telefunctions !== undefined
+  if (!hasExplicit) assertFileCatalog(catalog)
   const fileExports = catalog && (await catalog.load(telefuncFilePath))
   const telefunction =
     fileExports && Object.hasOwn(fileExports, telefunctionName) ? fileExports[telefunctionName] : null
@@ -56,7 +57,7 @@ async function findInFiles(runContext: FindContext & { telefuncFilePath: string 
     return telefunction
   }
 
-  if (catalog && !runContext.telefunctions) {
+  if (catalog && !hasExplicit) {
     assertUsage(
       catalog.keys().length > 0,
       `No ${pc.code('.telefunc.{js|ts|...}')} file found. Did you create one? (Retrieval method: ${catalog.source}.)`,

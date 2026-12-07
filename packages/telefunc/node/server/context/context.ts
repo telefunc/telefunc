@@ -27,6 +27,9 @@ type Context = {
 /** `current` is what `getRawContext()` returns; `scoped` is what a new scope (a provider, an HTTP request) starts from. */
 type Binding = { current: Context | null; scoped: Context | null }
 type StorageConstructor = typeof AsyncLocalStorage
+type ProcessWithBuiltins = {
+  getBuiltinModule?: (id: string) => { AsyncLocalStorage?: StorageConstructor } | undefined
+}
 
 const NOT_IMPLEMENTED = /not implemented/i
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
@@ -106,14 +109,8 @@ function isAsyncMode(): boolean {
 }
 
 function getAsyncStorageCtor(): StorageConstructor | null {
-  globalObject.asyncStorageCtor ??=
-    (
-      globalThis as {
-        process?: {
-          getBuiltinModule?: (id: string) => { AsyncLocalStorage?: StorageConstructor } | undefined
-        }
-      }
-    ).process?.getBuiltinModule?.('node:async_hooks')?.AsyncLocalStorage ?? null
+  const process = (globalThis as { process?: ProcessWithBuiltins }).process
+  globalObject.asyncStorageCtor ??= process?.getBuiltinModule?.('node:async_hooks')?.AsyncLocalStorage ?? null
   return globalObject.asyncStorageCtor
 }
 

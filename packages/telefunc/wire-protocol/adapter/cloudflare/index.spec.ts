@@ -83,7 +83,7 @@ vi.mock('../../../node/server/telefunc.js', () => ({
 }))
 
 vi.mock('../../../node/server/runTelefunc/buildEntry.js', () => ({
-  isBuildEntryReady: vi.fn(async () => true),
+  waitForBuildEntry: vi.fn(async () => true),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({

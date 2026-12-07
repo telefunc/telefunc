@@ -1,4 +1,5 @@
 export { createRequestReplacer }
+export type { ReplacedValue }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'
@@ -16,14 +17,16 @@ const clientRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[] = 
   functionReplacer,
 ]
 
+type ReplacedValue = {
+  value: unknown
+  close: () => Promise<void> | void
+  abort: (abortError: AbortError) => void
+  onEnd?: (callback: () => void) => void
+}
+
 function createRequestReplacer(
   context: ClientReplacerContext,
-  onReplaced: (replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-    onEnd?: (callback: () => void) => void
-  }) => void,
+  onReplaced: (replaced: ReplacedValue) => void,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
   const allTypes = [...clientRequestTypes, ...extensionTypes]

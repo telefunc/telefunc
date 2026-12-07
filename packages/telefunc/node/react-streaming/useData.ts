@@ -8,8 +8,9 @@ import { useTelefuncContext } from './useTelefuncContext.js'
 const useData: typeof useData_ = (...args) => {
   if (!isAsyncMode()) {
     const context = useTelefuncContext()
-    if (context === null && getRawContext()) return useData_(...args)
-    return restoreContext(composeContext(getRawContext(), context), () => useData_(...args))
+    const raw = getRawContext()
+    if (context === null && raw) return useData_(...args)
+    return restoreContext(composeContext(raw, context), () => useData_(...args))
   }
   return useData_(...args)
 }
