@@ -8,7 +8,7 @@ What it shows:
 - [`shield()`](https://telefunc.com/shield) with Zod schemas: every argument is validated before a telefunction runs.
 - Guardrails for a public board: at most 40 tasks per board, 30 writes per minute per visitor, and a word filter.
 
-The code is in `src/telefunctions.ts` (server) and `src/useBoard.ts` (browser). The board's "View code" button shows both.
+The code is in `src/telefunctions.ts` (server) and `src/useBoard.ts` (browser). The board's "Code" button shows both.
 
 ## Run it locally
 

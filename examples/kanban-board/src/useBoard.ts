@@ -52,7 +52,8 @@ function useBoard(boardId: string) {
       const id = crypto.randomUUID()
       const draft = { ...task, id, code: 'TF-…', version: 1, createdAt: Date.now() }
       return write(
-        (shown) => [...shown, draft],
+        // The live read can reach the new task before `send` returns.
+        (shown) => (shown.some((task) => task.id === id) ? shown : [...shown, draft]),
         () => api.createTask({ boardId, id, task }),
       )
     },

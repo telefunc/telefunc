@@ -4,7 +4,7 @@ export type { Joined }
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import { RoomError } from '@telefunc/room/client'
-import type { Cursor, Task } from './board'
+import { animalColor, type Cursor, type Task } from './board'
 import { api } from './api'
 import { TaskCard } from './TaskCard'
 
@@ -52,16 +52,19 @@ function Avatars({ joined }: { joined: Joined }) {
   const shown = participants.slice(0, 6)
   return (
     <div className="avatars" aria-label={`${participants.length} online`}>
-      {shown.map(({ id, meta, isConnected }) => (
-        <span
-          key={id}
-          className="avatar"
-          style={{ background: meta.color, opacity: isConnected ? 1 : 0.4 }}
-          title={id === joined.me.id ? `${meta.name} (you)` : meta.name}
-        >
-          {initials(meta.name)}
-        </span>
-      ))}
+      {shown.map(({ id, identity, isConnected }) => {
+        const name = identity!
+        return (
+          <span
+            key={id}
+            className="avatar"
+            style={{ background: animalColor(name), opacity: isConnected ? 1 : 0.4 }}
+            title={id === joined.me.id ? `${name} (you)` : name}
+          >
+            {initials(name)}
+          </span>
+        )
+      })}
       {participants.length > shown.length && (
         <span className="avatar avatar--more">+{participants.length - shown.length}</span>
       )}
@@ -110,7 +113,7 @@ function cursorPublisher(joined: Joined) {
   }
 }
 
-type Remote = { cursor: Cursor; name: string; color: string; isNew: boolean }
+type Remote = { cursor: Cursor; name: string; isNew: boolean }
 
 /** The other participants' cursors, and the card each one drags, over the board. */
 function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
@@ -143,7 +146,7 @@ function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
         )
         setRemotes((all) => {
           const next = new Map(all)
-          next.set(from.id, { cursor, name: from.meta.name, color: from.meta.color, isNew: !all.has(from.id) })
+          next.set(from.id, { cursor, name: from.identity!, isNew: !all.has(from.id) })
           return next
         })
       },
@@ -159,7 +162,8 @@ function RemoteCursors({ joined, tasks }: { joined: Joined; tasks: Task[] }) {
 
   return (
     <div ref={overlay} className="cursors" aria-hidden>
-      {[...remotes].map(([id, { cursor, name, color, isNew }]) => {
+      {[...remotes].map(([id, { cursor, name, isNew }]) => {
+        const color = animalColor(name)
         const dragged = cursor.draggingId && tasks.find((task) => task.id === cursor.draggingId)
         return (
           <div

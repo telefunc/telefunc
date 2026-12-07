@@ -42,10 +42,14 @@ function TaskModal({
   })
   const [error, setError] = useState<string>()
   const [isBusy, setIsBusy] = useState(false)
-  const tags = draft.tags
-    .split(',')
-    .map((tag) => tag.trim())
-    .filter(Boolean)
+  const tags = [
+    ...new Set(
+      draft.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ]
 
   useEffect(() => {
     dialog.current!.showModal()

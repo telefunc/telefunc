@@ -211,7 +211,8 @@ function Board({
                           if (!justDragged.current) setEditing({ task, status: task.status })
                         }}
                         onKeyDown={(event) => {
-                          if (event.key === 'Enter') setEditing({ task, status: task.status })
+                          if (event.key === 'Enter' && event.target === event.currentTarget)
+                            setEditing({ task, status: task.status })
                         }}
                       >
                         <TaskCard

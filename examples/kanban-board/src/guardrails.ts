@@ -7,7 +7,7 @@ import type { TaskInput } from './board'
 const WRITES_PER_WINDOW = 30
 const WINDOW_MS = 60_000
 
-/** The times of each visitor's recent writes. Per isolate: a visitor's calls reach the same session Durable Object. */
+/** The times of each visitor's recent writes. Per isolate: a tab's calls reach its session Durable Object. */
 const recentWrites = new Map<string, number[]>()
 
 /** Counts a write by the visitor calling, and refuses it past 30 writes in a minute. */
@@ -80,10 +80,11 @@ const LEET: Record<string, string> = {
   '7': 't',
   '@': 'a',
   $: 's',
-  '!': 'i',
 }
 // spellcheck-ignore:off
-const LEET_CHARACTERS = /[013457@$!]/g
+const LEET_CHARACTERS = /[013457@$]/g
+/** A `!` inside a word, as in "sh!t": one at its edge is punctuation. */
+const LEET_I = /(?<=\p{L})!(?=\p{L})/gu
 const NOT_LETTERS = /[^\p{L}]+/u
 const REPEATED_LETTERS = /(\p{L})\1+/gu
 
@@ -94,6 +95,7 @@ function assertClean({ title, description, assignee, tags }: TaskInput): void {
       .normalize('NFKC')
       .toLowerCase()
       .replace(LEET_CHARACTERS, (character) => LEET[character]!)
+      .replace(LEET_I, 'i')
       .split(NOT_LETTERS)
     if (words.some((word) => BLOCKED_WORDS.has(word) || BLOCKED_WORDS.has(word.replace(REPEATED_LETTERS, '$1'))))
       throw Abort("Please keep the public board clean — that text isn't allowed.")

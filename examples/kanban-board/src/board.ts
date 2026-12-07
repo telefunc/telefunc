@@ -1,4 +1,5 @@
-// What the server and the browser share: the shape of a task, and the bounds both of them check.
+// What the server and the browser share: the shape of a task, the bounds both of them check, and the names of the
+// participants.
 export {
   STATUSES,
   STATUS_LABELS,
@@ -10,6 +11,8 @@ export {
   TaskId,
   TaskFields,
   Cursor,
+  ANIMALS,
+  animalColor,
 }
 export type { Status, Priority, Task, TaskInput }
 
@@ -47,7 +50,8 @@ const TaskFields = {
   assignee: z.string().trim().max(40, 'Keep the assignee under 40 characters.'),
   tags: z
     .array(z.string().trim().min(1).max(20, 'Keep each tag under 20 characters.'))
-    .max(MAX_TAGS, `Use at most ${MAX_TAGS} tags.`),
+    .max(MAX_TAGS, `Use at most ${MAX_TAGS} tags.`)
+    .transform((tags) => [...new Set(tags)]),
 }
 type TaskInput = z.infer<z.ZodObject<typeof TaskFields>>
 
@@ -58,3 +62,24 @@ const Cursor = z
   .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), draggingId: TaskId.nullable() })
   .strict()
 type Cursor = z.infer<typeof Cursor>
+
+const ANIMAL_COLORS: Record<string, string> = {
+  'Wise Zebra': '#6366f1',
+  'Happy Otter': '#0ea5e9',
+  'Jolly Tiger': '#f97316',
+  'Eager Lynx': '#10b981',
+  'Calm Jaguar': '#e11d48',
+  'Swift Giraffe': '#eab308',
+  'Proud Moth': '#a855f7',
+  'Happy Heron': '#14b8a6',
+  'Clever Fox': '#ef4444',
+  'Bright Owl': '#84cc16',
+  'Kind Panda': '#ec4899',
+  'Nimble Koala': '#3b82f6',
+}
+/** The names the server gives the participants of a board's room. */
+const ANIMALS = Object.keys(ANIMAL_COLORS)
+
+function animalColor(name: string): string {
+  return ANIMAL_COLORS[name]!
+}

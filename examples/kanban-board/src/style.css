@@ -327,8 +327,13 @@ button {
 .board {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(250px, 1fr));
   gap: 12px;
+}
+
+/* As wide as its columns when they overflow: remote cursors are placed across the board's box. */
+.board--all {
+  grid-template-columns: repeat(4, minmax(250px, 1fr));
+  min-width: calc(4 * 250px + 3 * 12px);
 }
 
 .board--single {
@@ -867,8 +872,12 @@ dialog::backdrop {
 
 @media (max-width: 900px) {
   .drawer__files {
-    grid-template-columns: 1fr;
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .code-file {
+    flex: none;
   }
   .code-file + .code-file {
     border-left: 0;
@@ -883,6 +892,7 @@ dialog::backdrop {
 @media (max-width: 768px) {
   .board--all {
     grid-template-columns: repeat(4, min(80vw, 300px));
+    min-width: calc(4 * min(80vw, 300px) + 3 * 12px);
   }
   .board-scroll {
     scroll-snap-type: x mandatory;
@@ -928,8 +938,22 @@ dialog::backdrop {
     margin: 0 -12px;
     padding: 0 12px;
   }
+  /* The five tabs on a row of their own, then the count and the button. */
+  .view-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    height: auto;
+    border-bottom: 0;
+  }
+  .tabs {
+    flex-basis: 100%;
+    justify-content: space-between;
+    gap: 12px;
+    height: 40px;
+    border-bottom: 1px solid var(--border);
+  }
   .issue-count {
-    display: none;
+    margin-right: auto;
   }
   .modal {
     width: calc(100vw - 16px);
