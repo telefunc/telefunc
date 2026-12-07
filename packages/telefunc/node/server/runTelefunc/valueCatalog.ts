@@ -9,7 +9,7 @@ import { isPlainObject } from '../../../utils/isPlainObject.js'
 import type { Catalog } from './catalog.js'
 import type { Client } from '../../../client/createClient.js'
 import { getClientState } from '../../../shared/clientState.js'
-import { callLocalTelefunction } from './callLocalTelefunction.js'
+import { callDirect } from './callDirect.js'
 
 type Telefunctions<T = Record<string, unknown>> = {
   [K in keyof T]: (...args: any[]) => PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
@@ -32,7 +32,7 @@ function configureTelefunctions<T extends Telefunctions<T>>({ telefunctions, cli
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` requires `telefunctions` to be provided.')
   const state = getClientState(client)
   assertUsage(state, '`new Telefunc({ client })`: `client` must be created with `createClient()`.')
-  state.invoke = (call) => callLocalTelefunction(telefunctions, call)
+  state.invoke = (call) => callDirect(telefunctions, call)
 }
 
 /** The telefunctions passed to `serve({ telefunctions })`, which `createClient()` calls with the file key `''`. */

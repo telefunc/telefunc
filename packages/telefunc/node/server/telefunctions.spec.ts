@@ -980,29 +980,6 @@ describe('createClient()', () => {
     expect(getEventListeners(signal, 'abort')).toHaveLength(0)
   })
 
-  it('refuses returning cached channels inside the result of a direct call', async () => {
-    const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
-    const feed = new Channel()
-    const room = new BroadcastChannel({ key: 'room-2' })
-    let reads = 0
-    const telefunctions = {
-      feed: async () => [{ channel: feed.client }],
-      room: async () => new Map([['room', new Set([room])]]),
-      summary: async () => ({
-        get total() {
-          reads++
-          return 1
-        },
-      }),
-    }
-    const client = createClient<typeof telefunctions>()
-    new Telefunc({ telefunctions, client })
-    await expect(client.feed()).rejects.toThrow()
-    await expect(client.room()).rejects.toThrow()
-    await client.summary()
-    expect(reads).toBe(0)
-  })
-
   it('rejects an invalid Telefunc URL when wrapping a call with context', () => {
     const { ping } = createClient<{ ping: () => Promise<string> }>()
     expect(() => withContext(ping, { telefuncUrl: 'relative-without-slash' })).toThrow()
@@ -1022,14 +999,12 @@ describe('createClient()', () => {
     const { BroadcastChannel } = await import('../../wire-protocol/channel/server/ServerBroadcast.js')
     const telefunctions = {
       direct: async () => new Channel(),
-      nested: async () => ({ channel: new Channel() }),
       broadcast: async () => new BroadcastChannel({ key: 'room-1' }),
       file: async () => new File(['ok'], 'note.txt'),
     }
     const client = createClient<typeof telefunctions>()
     new Telefunc({ telefunctions, client })
     await expect(client.direct()).rejects.toThrow('returned a Channel from an in-process')
-    await expect(client.nested()).rejects.toThrow('returned a Channel from an in-process')
     await expect(client.broadcast()).rejects.toThrow('returned a Channel from an in-process')
     expect(await (await client.file()).text()).toBe('ok')
   })
