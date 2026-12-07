@@ -759,6 +759,31 @@ describe('createClient()', () => {
     type Api = { orders: () => Query }
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
   })
+
+  it("types an awaited async iterable as the client's generator, without the source's own methods", async () => {
+    // Like the `Dir` of `fs/promises.opendir()`.
+    type Dir = { [Symbol.asyncIterator](): AsyncIterator<string>; close(): Promise<void> }
+    const dir: Dir = {
+      async *[Symbol.asyncIterator]() {
+        yield 'a.txt'
+      },
+      async close() {},
+    }
+    const telefunctions = { files: async () => dir, stream: async () => new ReadableStream<string>() }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const files = await client.files()
+    // @ts-expect-error The client's generator has no `close()`.
+    void files.close
+    const names: string[] = []
+    for await (const name of files) {
+      expectTypeOf(name).toEqualTypeOf<string>()
+      names.push(name)
+    }
+    expect(names).toEqual(['a.txt'])
+    expect(files).not.toHaveProperty('close')
+    expectTypeOf(client.stream).returns.toEqualTypeOf<Promise<ReadableStream<string>>>()
+  })
   it("passes relative RPC and event-stream requests to a client's fetch outside the browser", async () => {
     const telefunctions = {
       ping: async () => 'pong',

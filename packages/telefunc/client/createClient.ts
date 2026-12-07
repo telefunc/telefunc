@@ -7,16 +7,27 @@ import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js
 
 // As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
 type Promisify<T> = T extends PromiseLike<infer U>
-  ? Promise<Awaited<U>>
+  ? Promise<ClientValue<Awaited<U>>>
   : T extends AsyncIterable<any>
-    ? T & Promise<T>
+    ? ClientValue<T> & Promise<ClientValue<T>>
     : Promise<Awaited<T>>
+
+// An async generator, or a bound call's async iterable, arrives as an async generator without the source's other methods.
+type ClientValue<T> = T extends ReadableStream<any>
+  ? T
+  : T extends AsyncIterable<infer Value, infer Return>
+    ? AsyncGenerator<Value, Return, unknown>
+    : T
 
 type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
 
-// A method returning a promise keeps its generics and overloads, unless it or its promise has properties the client's lack.
+// A method returning a promise keeps its generics and overloads, unless it, its promise or its value has properties the client's lack.
 type ClientMethod<F> = F extends (...args: infer Args) => infer Return
-  ? [F, keyof F | ExtraPromiseKeys<Return>] extends [(...args: any[]) => Promise<any>, never]
+  ? [F, keyof F | ExtraPromiseKeys<Return>, Awaited<Return>] extends [
+      (...args: any[]) => Promise<any>,
+      never,
+      ClientValue<Awaited<Return>>,
+    ]
     ? F
     : (...args: Args) => Promisify<Return>
   : never
