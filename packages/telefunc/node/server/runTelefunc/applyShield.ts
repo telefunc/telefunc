@@ -1,59 +1,31 @@
 export { applyShield }
 
 import { shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
-import { stringify } from '@brillout/json-serializer/stringify'
 import { assertWarning } from '../../../utils/assert.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
-function applyShield(runContext: {
+type ApplyShieldContext = {
   telefunction: Telefunction
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionArgs: unknown[]
   serverConfig: Pick<ConfigResolved, 'log'>
-}): { isValidRequest: boolean } {
-  const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
+}
 
-  const hasShield = !shieldIsMissing(telefunction)
-  // No build generates a shield for the `telefunctions` passed to `serve()`: without shield(), they accept no argument.
-  if (!hasShield && telefuncFilePath === '' && telefunctionArgs.length > 0) {
-    logShieldError(
-      {
-        telefunctionName,
-        telefuncFilePath,
-        subject: 'the arguments passed',
-        wrongType: `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`,
-        extra: `Arguments: \`${serializeArguments(telefunctionArgs)}\`.`,
-      },
-      runContext.serverConfig.log.shieldErrors,
-    )
-    return { isValidRequest: false }
-  }
-  if (isProduction()) {
-    assertWarning(
-      hasShield || telefunctionArgs.length === 0,
-      `The telefunction ${telefunctionName}() (${telefuncFilePath}) accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
-      { onlyOnce: true },
-    )
-  }
-  if (!hasShield) {
-    return { isValidRequest: true }
-  }
-
-  const applyResult = shieldApply(telefunction, telefunctionArgs)
-  if (applyResult === true) {
+function applyShield(runContext: ApplyShieldContext): { isValidRequest: boolean } {
+  const refusal = getRefusal(runContext)
+  if (!refusal) {
     return { isValidRequest: true }
   }
 
   logShieldError(
     {
-      telefunctionName,
-      telefuncFilePath,
+      telefunctionName: runContext.telefunctionName,
+      telefuncFilePath: runContext.telefuncFilePath,
       subject: 'the arguments passed',
-      wrongType: applyResult,
-      extra: `Arguments: \`${serializeArguments(telefunctionArgs)}\`.`,
+      ...refusal,
     },
     runContext.serverConfig.log.shieldErrors,
   )
@@ -61,13 +33,35 @@ function applyShield(runContext: {
   return { isValidRequest: false }
 }
 
-// The arguments may hold values JSON can't express, such as a `BigInt` or a callback.
-function serializeArguments(args: unknown[]): string {
+/** Why the arguments are refused, if they are. */
+function getRefusal(runContext: ApplyShieldContext): { wrongType: string; extra?: string } | null {
+  const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
+  if (!shieldIsMissing(telefunction)) {
+    const applyResult = shieldApply(telefunction, telefunctionArgs)
+    if (applyResult === true) return null
+    return { wrongType: applyResult, extra: `Arguments: \`${formatShieldArgs(telefunctionArgs)}\`.` }
+  }
+  // No build generates a shield for the `telefunctions` passed to `serve()`: without shield(), they accept no argument.
+  if (telefuncFilePath === undefined && telefunctionArgs.length > 0) {
+    return {
+      wrongType: `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`,
+    }
+  }
+  if (isProduction()) {
+    assertWarning(
+      telefunctionArgs.length === 0,
+      `The telefunction ${telefunctionName}() (${telefuncFilePath}) accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
+      { onlyOnce: true },
+    )
+  }
+  return null
+}
+
+function formatShieldArgs(args: unknown[]): string {
   try {
-    return stringify(args, {
-      replacer: (_key, value) => (typeof value === 'function' ? { replacement: '[Function]' } : undefined),
-    })
+    return JSON.stringify(args, (_key, value: unknown) => (typeof value === 'bigint' ? `${value}n` : value))
   } catch {
+    // A revived argument may be circular.
     return '[unserializable arguments]'
   }
 }

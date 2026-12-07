@@ -31,7 +31,7 @@ async function makeHttpRequest(callContext: {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   headers?: Record<string, string>
   fetch: typeof globalThis.fetch
   session: Session

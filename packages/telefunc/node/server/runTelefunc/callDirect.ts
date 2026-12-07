@@ -12,7 +12,7 @@ import { createSourceGenerator } from '../../../wire-protocol/values/createSourc
 import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
-import type { Telefunctions } from './valueCatalog.js'
+import type { Telefunctions } from './telefunctions.js'
 
 const DONE: IteratorReturnResult<undefined> = { done: true, value: undefined }
 

@@ -25,13 +25,13 @@ import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 type ShieldLogConfig = { dev: boolean; prod: boolean }
 
 /** Context needed to format and gate a shield-error log at a per-call validation site. */
-type ShieldValidatorCtx = { telefunctionName: string; telefuncFilePath: string; shieldErrors: ShieldLogConfig }
+type ShieldValidatorCtx = { telefunctionName: string; telefuncFilePath?: string; shieldErrors: ShieldLogConfig }
 
 /** Structured shield-error detail — `logShieldError` owns the message formatting so every
  *  caller passes only the parts it has context for. */
 type ShieldErrorDetail = {
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   /** Describes what failed — e.g. "the arguments passed to the telefunction" or
    *  "data validated by 'next'". Rendered verbatim. */
   subject: string

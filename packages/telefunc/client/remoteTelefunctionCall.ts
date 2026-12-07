@@ -1,4 +1,4 @@
-export { remoteTelefunctionCall, canonicalHeaders }
+export { remoteTelefunctionCall, callTelefunction, canonicalHeaders }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
@@ -10,33 +10,46 @@ import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
 import type { ClientState } from '../shared/clientState.js'
+import type { TelefuncId } from '../shared/TelefuncId.js'
 import { getPendingContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 import { Session, getPageSession, type ClientSessions } from '../wire-protocol/channel/client/Session.js'
 import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../wire-protocol/constants.js'
 
+/** The call of a `.telefunc` file's stub. */
 function remoteTelefunctionCall(
   telefuncFilePath: string,
   telefunctionName: string,
   telefunctionArgs: unknown[],
-  client?: ClientState,
 ): Promise<unknown> {
-  const native = isReactNative()
-  const page = isBrowser() && !native
-  if (telefuncFilePath !== '' && !page && !native) {
-    const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
-    assertUsage(
-      !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),
-      'A browser-transformed .telefunc file cannot be called inside a Web Worker. Use createClient() from "telefunc/client" instead.',
-    )
-    assertUsage(
-      false,
-      'A browser-transformed .telefunc file was called on the server. Configure your bundler to keep the server telefunction implementation.',
-    )
-  }
+  assertStubCallable()
+  return callTelefunction({ telefunctionName, telefuncFilePath }, telefunctionArgs, undefined)
+}
 
+/** A stub runs on the page or in React Native, which the bundler gave the stub. */
+function assertStubCallable(): void {
+  if (isBrowser() || isReactNative()) return
+  const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
+  assertUsage(
+    !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),
+    'A browser-transformed .telefunc file cannot be called inside a Web Worker. Use createClient() from "telefunc/client" instead.',
+  )
+  assertUsage(
+    false,
+    'A browser-transformed .telefunc file was called on the server. Configure your bundler to keep the server telefunction implementation.',
+  )
+}
+
+/** Every call: a stub's, or the call of a `createClient()` method. */
+function callTelefunction(
+  id: TelefuncId,
+  telefunctionArgs: unknown[],
+  client: ClientState | undefined,
+): Promise<unknown> {
+  const { telefunctionName, telefuncFilePath } = id
+  const page = isBrowser() && !isReactNative()
   const pending = getPendingContext()
-  const abort = new CallAbort({ telefunctionName, telefuncFilePath }, pending?.signal)
+  const abort = new CallAbort(id, pending?.signal)
   let result: Promise<unknown>
   if (abort.signal.aborted) {
     // An aborted call reads none of its arguments.

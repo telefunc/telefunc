@@ -15,7 +15,7 @@ import type { ConfigResolved } from '../serverConfig.js'
 async function executeTelefunction(runContext: {
   telefunction: Telefunction
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionArgs: unknown[]
   context: Context
   requestContext: ReturnType<typeof createRequestContext>

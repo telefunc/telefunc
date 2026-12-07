@@ -89,7 +89,7 @@ test('a call served with `serve({ request, context })` runs nothing in AsyncLoca
     const response = await fetch(`http://127.0.0.1:${address.port}/_telefunc`, {
       method: 'POST',
       headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-      body: JSON.stringify({ file: '', name: 'whoami', args: [] }),
+      body: JSON.stringify({ name: 'whoami', args: [] }),
     })
     expect(await response.text()).toContain('"alice"')
     server.close()

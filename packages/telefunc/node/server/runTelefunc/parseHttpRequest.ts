@@ -3,7 +3,6 @@ export { parseHttpRequest }
 import type { Readable } from 'node:stream'
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
 import { getProjectError, assert } from '../../../utils/assert.js'
-import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
@@ -67,9 +66,8 @@ type ResolvedRequest =
 
 type ParseResult =
   | {
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
       /** The wants of the page's broadcasts the server hasn't confirmed to it, where there are any. */
       wants: CallWant[] | undefined
       resolveRequest: (telefunction: Telefunction) => ResolvedRequest
@@ -129,7 +127,6 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   return {
     telefuncFilePath: envelope.telefuncFilePath,
     telefunctionName: envelope.telefunctionName,
-    telefunctionKey: envelope.telefunctionKey,
     wants: parsedWants.wants,
     isSseRequest: false,
     isMalformedRequest: false,
@@ -255,9 +252,8 @@ async function readBody(
 type Envelope =
   | {
       isMalformedRequest: false
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
       raw: object
       args: unknown[]
       streamTransport: StreamTransport
@@ -292,11 +288,12 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 }
 
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
+  // A `createClient()` call names no file.
+  const telefuncFilePath = hasProp(parsed, 'file') ? parsed.file : undefined
   if (
-    !hasProp(parsed, 'file', 'string') ||
+    !isFileAddress(telefuncFilePath) ||
     !hasProp(parsed, 'name', 'string') ||
     !hasProp(parsed, 'args', 'array') ||
-    (parsed.file !== '' && !isFileKey(parsed.file)) ||
     parsed.name.includes(':')
   ) {
     logParseError('Telefunc request body has unexpected content', runContext)
@@ -305,9 +302,8 @@ function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
 
   return {
     isMalformedRequest: false,
-    telefuncFilePath: parsed.file,
+    telefuncFilePath,
     telefunctionName: parsed.name,
-    telefunctionKey: getTelefunctionKey(parsed.file, parsed.name),
     raw: parsed,
     args: parsed.args,
     streamTransport: resolveStreamTransport(parsed, runContext.serverConfig.stream.transport),
@@ -345,6 +341,10 @@ function resolveStreamTransport(parsed: object, fallback: StreamTransport): Stre
   if (!hasProp(parsed, 'stream', 'object') || !hasProp(parsed.stream, 'transport')) return fallback
   const { transport } = parsed.stream
   return isStreamTransport(transport) ? transport : fallback
+}
+
+function isFileAddress(file: unknown): file is string | undefined {
+  return file === undefined || (typeof file === 'string' && isFileKey(file))
 }
 
 function isWrongMethod(runContext: { request: Request; logMalformedRequests: boolean }) {

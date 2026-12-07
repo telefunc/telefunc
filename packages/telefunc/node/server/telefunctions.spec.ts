@@ -12,7 +12,7 @@ import { Hono } from 'hono'
 import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/registryCatalog.js'
-import type { Telefunctions } from './runTelefunc/valueCatalog.js'
+import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { createClient, type ClientOptions } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
@@ -42,19 +42,19 @@ describe('serve({ telefunctions })', () => {
   }
 
   it('refuses arguments to a telefunction without shield()', async () => {
-    expect((await call({ file: '', name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
-    expect(
-      (await call({ file: '', name: 'getTime', args: [BigInt('12345678901234567890')] }, telefunctions)).statusCode,
-    ).toBe(422)
+    expect((await call({ name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
+    expect((await call({ name: 'getTime', args: [BigInt('12345678901234567890')] }, telefunctions)).statusCode).toBe(
+      422,
+    )
   })
 
   it('validates arguments with shield()', async () => {
-    const res = await call({ file: '', name: 'repeat', args: ['ab', 2] }, telefunctions)
+    const res = await call({ name: 'repeat', args: ['ab', 2] }, telefunctions)
     expect(res.statusCode).toBe(200)
     expect(await res.getBody()).toContain('abab')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
-    expect((await call({ file: '', name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
+    expect((await call({ name: 'repeat', args: [2, BigInt(3)] }, telefunctions)).statusCode).toBe(422)
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('repeat() (`telefunctions`) has the wrong type'))
   })
 
@@ -62,7 +62,7 @@ describe('serve({ telefunctions })', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     const res = await call(
-      { file: '', name: 'fail', args: [] },
+      { name: 'fail', args: [] },
       {
         fail: async () => {
           throw Symbol('failure')
@@ -77,7 +77,7 @@ describe('serve({ telefunctions })', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     const res = await call(
-      { file: '', name: 'cleanup', args: [] },
+      { name: 'cleanup', args: [] },
       {
         cleanup: async () => {
           getContext().onClose(() => {
@@ -97,7 +97,7 @@ describe('serve({ telefunctions })', () => {
     onTestFinished(() => consoleError.mockRestore())
     const error = Object.create(null)
     const res = await call(
-      { file: '', name: 'fail', args: [] },
+      { name: 'fail', args: [] },
       {
         fail: async () => {
           throw error
@@ -116,7 +116,7 @@ describe('serve({ telefunctions })', () => {
       consoleError.mockRestore()
     })
     config.log = { shieldErrors: false }
-    const res = await call({ file: '', name: 'repeat', args: [2, 'ab'] }, telefunctions)
+    const res = await call({ name: 'repeat', args: [2, 'ab'] }, telefunctions)
     expect(res.statusCode).toBe(422)
     expect(consoleError).not.toHaveBeenCalled()
   })
@@ -129,29 +129,29 @@ describe('serve({ telefunctions })', () => {
       shieldLast: shield<Args, Args, typeof order>(order, [shield.type.string, shield.type.number]),
     }
     for (const name of ['shieldFirst', 'shieldLast']) {
-      expect(await (await call({ file: '', name, args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
-      expect((await call({ file: '', name, args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
+      expect(await (await call({ name, args: ['A', 3] }, telefunctions)).getBody()).toContain('3 A')
+      expect((await call({ name, args: [3, 'A'] }, telefunctions)).statusCode).toBe(422)
     }
   })
 
   it('answers 400 to what it was not passed', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     for (const body of [
-      { file: '', name: 'constructor', args: [] },
-      { file: '', name: 'toString', args: [] },
-      { file: '', name: 'missing', args: [] },
-      { file: '', name: 'get:Time', args: [] },
+      { name: 'constructor', args: [] },
+      { name: 'toString', args: [] },
+      { name: 'missing', args: [] },
+      { name: 'get:Time', args: [] },
       { file: 'getTime', name: 'getTime', args: [] },
       { file: '/pages/todo.telefunc.ts', name: 'getTime', args: [] },
     ]) {
       expect((await call(body, telefunctions)).statusCode).toBe(400)
     }
-    expect((await call({ file: '', name: 'getTime', args: [] })).statusCode).toBe(400)
+    expect((await call({ name: 'getTime', args: [] })).statusCode).toBe(400)
     consoleError.mockRestore()
   })
 
   it('refuses what is not an object of functions', async () => {
-    const serveWith = (telefunctions: unknown) => call({ file: '', name: 'f', args: [] }, telefunctions as any)
+    const serveWith = (telefunctions: unknown) => call({ name: 'f', args: [] }, telefunctions as any)
     await expect(serveWith([async () => {}])).rejects.toThrow('should be a plain object')
     await expect(serveWith({ f: 'f' })).rejects.toThrow('`telefunctions.f` should be a function')
     await expect(serveWith({ 'a:b': async () => {} })).rejects.toThrow("shouldn't contain `:`")
@@ -163,7 +163,7 @@ describe('serve({ telefunctions })', () => {
   })
 
   it('serves a telefunction named like an `Object.prototype` property', async () => {
-    const res = await call({ file: '', name: 'constructor', args: [] }, { constructor: async () => 'constructor' })
+    const res = await call({ name: 'constructor', args: [] }, { constructor: async () => 'constructor' })
     expect(await res.getBody()).toContain('"constructor"')
   })
 
@@ -171,14 +171,14 @@ describe('serve({ telefunctions })', () => {
     registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
     const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
     const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
-    const request = (url: string, file: string) =>
+    const request = (url: string, file?: string) =>
       new Request(url, {
         method: 'POST',
         headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
         body: JSON.stringify({ file, name: 'hello', args: [] }),
       })
-    expect(await (await a.serve({ request: request('http://localhost/api/public', '') }))!.text()).toContain('"a"')
-    expect(await (await b.serve({ request: request('http://localhost/api/admin', '') }))!.text()).toContain('"b"')
+    expect(await (await a.serve({ request: request('http://localhost/api/public') }))!.text()).toContain('"a"')
+    expect(await (await b.serve({ request: request('http://localhost/api/admin') }))!.text()).toContain('"b"')
     const registered = request('http://localhost/api/public', '/hello.telefunc.ts')
     expect(await (await a.serve({ request: registered }))!.text()).toContain('"registered"')
     registerTelefunction('not a function' as any, 'hello', '/value.telefunc.ts')
@@ -189,7 +189,7 @@ describe('serve({ telefunctions })', () => {
 
   it("leaves a request without Telefunc's header or URL parameter to the app, and refuses one with only the parameter", async () => {
     const telefunc = new Telefunc({ telefunctions })
-    const body = JSON.stringify({ file: '', name: 'getTime', args: [] })
+    const body = JSON.stringify({ name: 'getTime', args: [] })
     const post = (url: string) => telefunc.serve({ request: new Request(url, { method: 'POST', body }) })
     expect(await post('http://localhost/_telefunc')).toBe(undefined)
     expect(await post('http://localhost/_telefunc?_telefunc=ws')).toBe(undefined)
@@ -217,7 +217,7 @@ describe('serve({ req, res })', () => {
         res.once('end', () => resolve(text))
       })
       req.once('error', reject)
-      req.end(JSON.stringify({ file: '', name: 'ping', args: [] }))
+      req.end(JSON.stringify({ name: 'ping', args: [] }))
     })
     server.close()
     await once(server, 'close')

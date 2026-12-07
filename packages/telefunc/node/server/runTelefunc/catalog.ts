@@ -1,4 +1,4 @@
-export { getCatalog }
+export { getFileCatalog, assertFileCatalog }
 export type { Catalog }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -6,7 +6,6 @@ import { isVikeApp } from '../../../utils/isVikeApp.js'
 import { isWebpack } from '../../../utils/isWebpack.js'
 import { pathCatalog } from './pathCatalog.js'
 import { registryCatalog } from './registryCatalog.js'
-import { valueCatalog, type Telefunctions } from './valueCatalog.js'
 import { viteCatalog } from './viteCatalog.js'
 import pc from '@brillout/picocolors'
 
@@ -20,20 +19,17 @@ type Catalog = {
   keys(): string[]
 }
 
-async function getCatalog(runContext: {
-  telefuncFilePath: string
-  telefunctions: Telefunctions | undefined
-  serverConfig: { telefuncFiles: string[] | null; root: string | null }
+async function getFileCatalog(serverConfig: {
+  telefuncFiles: string[] | null
+  root: string | null
 }): Promise<Catalog | null> {
-  const { telefuncFilePath, telefunctions, serverConfig } = runContext
-  // `createClient()` calls the telefunctions passed to `serve()`, with the file key `''`.
-  if (telefuncFilePath === '') return telefunctions ? valueCatalog(telefunctions) : null
-  const catalog = serverConfig.telefuncFiles
-    ? pathCatalog(serverConfig.telefuncFiles, serverConfig.root)
-    : ((await viteCatalog()) ?? registryCatalog())
-  if (catalog || telefunctions) return catalog
+  if (serverConfig.telefuncFiles) return pathCatalog(serverConfig.telefuncFiles, serverConfig.root)
+  return (await viteCatalog()) ?? registryCatalog()
+}
+
+function assertFileCatalog(catalog: Catalog | null): asserts catalog is Catalog {
   assertUsage(
-    false,
+    catalog,
     isVikeApp() || !isWebpack()
       ? 'The server production entry is missing. (Re-)build your app and try again. If you still get this error, then you need to manually import the server production entry, see https://github.com/brillout/vite-plugin-server-entry#manual-import'
       : `Couldn't find method for retrieving ${pc.cyan('.telefunc.js')} files. Is your stack supported?`,

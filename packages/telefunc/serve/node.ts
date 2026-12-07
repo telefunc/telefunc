@@ -9,10 +9,10 @@ import type { Telefunc as TelefuncNamespace } from '../node/server/context/getCo
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import {
-  configureTelefunctions,
+  bindTelefunctions,
   type Telefunctions,
   type TelefunctionsOption,
-} from '../node/server/runTelefunc/valueCatalog.js'
+} from '../node/server/runTelefunc/telefunctions.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -85,7 +85,7 @@ class Telefunc<
 function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions<T>>(
   options: TelefunctionsOption<T> = {},
 ): TelefuncServe<Req, Res> {
-  configureTelefunctions(options)
+  bindTelefunctions(options)
   const { telefunctions } = options
 
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>

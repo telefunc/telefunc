@@ -10,7 +10,7 @@ import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.j
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
 import { registerAsyncStorage } from '../node/server/context/context.js'
-import { configureTelefunctions, type Telefunctions } from '../node/server/runTelefunc/valueCatalog.js'
+import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import type { Client } from '../client/createClient.js'
 import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
@@ -93,7 +93,7 @@ function telefunc<T extends Telefunctions<T>>(options: CloudflareOptions<T> = {}
   const locationFallback = options?.locationFallback ?? 'weur'
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
-  configureTelefunctions(options)
+  bindTelefunctions(options)
   const { telefunctions } = options
 
   const crosswsAdapter = crossws({

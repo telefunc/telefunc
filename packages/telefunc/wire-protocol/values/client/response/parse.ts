@@ -30,7 +30,7 @@ import { PUMP_TAG } from '../../sendChunks.js'
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   abort: CallAbort
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]

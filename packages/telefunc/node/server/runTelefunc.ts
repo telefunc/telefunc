@@ -9,8 +9,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import type { Telefunc } from './context/getContext.js'
 import { composeContext, getScopedContext, type Context } from './context/context.js'
 import { configReady } from './runTelefunc/viteCatalog.js'
-import { getCatalog } from './runTelefunc/catalog.js'
-import type { Telefunctions } from './runTelefunc/valueCatalog.js'
+import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
@@ -339,17 +338,14 @@ async function runTelefunc_(
     if (parsed.isSseRequest) {
       return parsed.sseResponse
     }
-    const { telefunctionKey, telefuncFilePath, telefunctionName } = parsed
+    const { telefuncFilePath, telefunctionName } = parsed
     objectAssign(runContext, {
-      telefunctionKey,
       telefuncFilePath,
       telefunctionName,
       resolveRequest: parsed.resolveRequest,
       wants: parsed.wants,
     })
   }
-
-  objectAssign(runContext, { catalog: await getCatalog(runContext) })
 
   {
     const telefunction = await findTelefunction(runContext)

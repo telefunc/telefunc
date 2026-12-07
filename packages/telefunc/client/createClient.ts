@@ -1,7 +1,7 @@
 export { createClient }
 export type { Client, ClientOptions }
 
-import { remoteTelefunctionCall, canonicalHeaders } from './remoteTelefunctionCall.js'
+import { callTelefunction, canonicalHeaders } from './remoteTelefunctionCall.js'
 import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 
@@ -75,7 +75,7 @@ function createClient<Api extends object = Record<string, any>>({
 
       let caller = callers.get(prop)
       if (!caller) {
-        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, state)
+        caller = (...args: unknown[]) => callTelefunction({ telefunctionName: prop }, args, state)
         Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
         Object.defineProperty(caller, 'name', { value: prop })
         registerClientCaller(caller, state.renderConfig)

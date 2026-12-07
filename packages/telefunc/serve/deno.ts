@@ -5,10 +5,10 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { serve } from '../node/server/telefunc.js'
 import { registerAsyncStorage } from '../node/server/context/context.js'
 import {
-  configureTelefunctions,
+  bindTelefunctions,
   type Telefunctions,
   type TelefunctionsOption,
-} from '../node/server/runTelefunc/valueCatalog.js'
+} from '../node/server/runTelefunc/telefunctions.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getServerConfig } from '../node/server/serverConfig.js'
 import { configReady } from '../node/server/runTelefunc/viteCatalog.js'
@@ -41,7 +41,7 @@ class Telefunc<T extends Telefunctions<T> = Telefunctions> {
 }
 
 function telefunc<T extends Telefunctions<T>>(options: TelefunctionsOption<T> = {}): TelefuncServe {
-  configureTelefunctions(options)
+  bindTelefunctions(options)
   const { telefunctions } = options
   const { hooks, ...wsOptions } = getTelefuncChannelOptions({
     terminate: terminateDenoPeer,

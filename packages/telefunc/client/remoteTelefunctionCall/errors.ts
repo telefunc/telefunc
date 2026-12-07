@@ -9,7 +9,7 @@ function makeAbortError(abortValue: unknown, messageOrContext?: string | Telefun
   return createAbortError(abortValue, getAbortMessage(messageOrContext))
 }
 
-function throwAbortError(telefunctionName: string, telefuncFilePath: string, abortValue: unknown): never {
+function throwAbortError(telefunctionName: string, telefuncFilePath: string | undefined, abortValue: unknown): never {
   const err = makeAbortError(abortValue, { telefunctionName, telefuncFilePath })
   callOnAbortListeners(err)
   throw err

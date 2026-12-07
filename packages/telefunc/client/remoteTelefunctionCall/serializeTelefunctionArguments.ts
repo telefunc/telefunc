@@ -22,7 +22,7 @@ import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 
 type CallContext = {
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
@@ -47,9 +47,13 @@ type SerializeResult = {
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
 function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
   const dataMain: Record<string, unknown> = {
-    file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
     args: telefunctionArgs,
+  }
+
+  // A `createClient()` call names no file.
+  if (callContext.telefuncFilePath !== undefined) {
+    dataMain.file = callContext.telefuncFilePath
   }
 
   if (callContext.stream?.transport) {
