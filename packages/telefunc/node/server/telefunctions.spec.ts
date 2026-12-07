@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { EventEmitter, getEventListeners, on, once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { Readable } from 'node:stream'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { config } from './serverConfig.js'
@@ -760,30 +761,24 @@ describe('createClient()', () => {
     expectTypeOf(createClient<Api>().orders).returns.toEqualTypeOf<Promise<string[]>>()
   })
 
-  it("types an awaited async iterable as the client's generator, without the source's own methods", async () => {
-    // Like the `Dir` of `fs/promises.opendir()`.
-    type Dir = { [Symbol.asyncIterator](): AsyncIterator<string>; close(): Promise<void> }
-    const dir: Dir = {
-      async *[Symbol.asyncIterator]() {
-        yield 'a.txt'
-      },
-      async close() {},
+  it('types overloaded, generic, iterable and stream results as the server declares them', () => {
+    type Page = { total: number; items: string[]; [Symbol.asyncIterator](): AsyncIterator<string> }
+    type Api = {
+      load(kind: 'count'): Promise<number>
+      load(kind: 'rows'): Promise<AsyncIterable<string>>
+      rows<T>(entries: T[]): Promise<AsyncIterable<T>>
+      page(): Promise<Page>
+      bytes(): Promise<ReturnType<typeof Readable.toWeb>>
+      pages(): AsyncGenerator<string, string, number>
     }
-    const telefunctions = { files: async () => dir, stream: async () => new ReadableStream<string>() }
-    const client = createClient<typeof telefunctions>()
-    new Telefunc({ telefunctions, client })
-    const files = await client.files()
-    // @ts-expect-error The client's generator has no `close()`.
-    void files.close
-    const names: string[] = []
-    for await (const name of files) {
-      expectTypeOf(name).toEqualTypeOf<string>()
-      names.push(name)
-    }
-    expect(names).toEqual(['a.txt'])
-    expect(files).not.toHaveProperty('close')
-    expectTypeOf(client.stream).returns.toEqualTypeOf<Promise<ReadableStream<string>>>()
+    const client = createClient<Api>()
+    expectTypeOf(client.load).toEqualTypeOf<Api['load']>()
+    expectTypeOf(client.rows).toEqualTypeOf<Api['rows']>()
+    expectTypeOf(client.page).returns.toEqualTypeOf<Promise<Page>>()
+    expectTypeOf(client.bytes).returns.resolves.toHaveProperty('getReader')
+    expectTypeOf(client.pages).returns.resolves.toEqualTypeOf<AsyncGenerator<string, string, number>>()
   })
+
   it("passes relative RPC and event-stream requests to a client's fetch outside the browser", async () => {
     const telefunctions = {
       ping: async () => 'pong',
