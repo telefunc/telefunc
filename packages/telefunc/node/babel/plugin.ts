@@ -69,23 +69,23 @@ function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
     visitor: {
       Program(path, context) {
         const filename: string = context.filename!
-
-        if (!filename.includes('.telefunc.')) return
-        if (isFileAlreadyTransformed(path, babel.types)) return
-
-        const exportNames = getExportsFromBabelAST(path, babel.types)
-
         const root: string = context.file.opts.root!
-        const code: string = transformTelefuncFileClientSideSync(
-          toPosixPath(filename),
-          toPosixPath(root),
-          exportNames,
-        ).code
 
-        const parsed = parse(code, { sourceType: 'module' })
+        if (filename.includes('.telefunc.') && !isFileAlreadyTransformed(path, babel.types)) {
+          const exportNames = getExportsFromBabelAST(path, babel.types)
 
-        path.replaceWith(parsed.program)
+          const code: string = transformTelefuncFileClientSideSync(
+            toPosixPath(filename),
+            toPosixPath(root),
+            exportNames,
+          ).code
 
+          const parsed = parse(code, { sourceType: 'module' })
+
+          path.replaceWith(parsed.program)
+        }
+
+        if (filename.includes('node_modules')) return
         extensions ??= getExtensions(toPosixPath(root))
         addExtensionImports(path, babel.types, toPosixPath(filename), extensions)
       },
