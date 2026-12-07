@@ -7,7 +7,8 @@ import type { TelefuncFiles, Telefunction } from '../types.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import type { Catalog } from './catalog.js'
 
-const g = getGlobalObject<{ telefuncFilesLoaded: null | TelefuncFiles }>('registryCatalog.ts', {
+// Other installed copies of telefunc register into this same key, so it must stay the same.
+const g = getGlobalObject<{ telefuncFilesLoaded: null | TelefuncFiles }>('loadTelefuncFilesUsingRegistration.ts', {
   telefuncFilesLoaded: null,
 })
 
