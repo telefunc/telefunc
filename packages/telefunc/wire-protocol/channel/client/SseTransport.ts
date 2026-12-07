@@ -103,6 +103,8 @@ class SseTransport implements UpgradeSource {
   readonly carriesReconcileInOpen = true
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
+  /** `connId`'s wire opened, and the page neither closed it nor moved off it: the server may hold its session. */
+  private opened = false
   link = this.newLink()
   /** How long a frame that rides waits for the next batch POST: the heartbeat's hold, which sizes a credit window's
    *  ride; on the upload, none. */
@@ -172,10 +174,10 @@ class SseTransport implements UpgradeSource {
 
   /** Tells the server the wire closes for good. */
   private postClose(): void {
+    this.opened = false
+    const body = encodeSseRequest({ connId: this.connId, close: true, hold: this.owner.sessionHold })
     // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-    void this.post(encodeSseRequest({ connId: this.connId, close: true }), undefined, { keepalive: true }).catch(
-      () => {},
-    )
+    void this.post(body, undefined, { keepalive: true }).catch(() => {})
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
@@ -349,6 +351,7 @@ class SseTransport implements UpgradeSource {
   private async openStream(): Promise<void> {
     const startedAt = performance.now()
     this.connId = randomUuid()
+    this.opened = true
     const link = (this.link = this.newLink())
     const abortController = new AbortController()
     this.openState = { tag: 'opening', controller: abortController }
@@ -1082,6 +1085,7 @@ class SseTransport implements UpgradeSource {
   }
 
   abandonActiveTransport(): void {
+    this.opened = false
     const abortController = this.transportAbort
     if (!abortController) return
     this.openState = IDLE
@@ -1148,11 +1152,10 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
-    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    if (abortController) {
-      this.postClose()
-      abortController.abort()
-    }
+    // The wire closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`, also one lost that no other took over
+    // from: the browser may cut a leaving page's stream before its `pagehide`.
+    if (this.opened) this.postClose()
+    abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
   }

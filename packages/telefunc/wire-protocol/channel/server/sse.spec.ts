@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
-import { WIRE_VERSION } from '../../constants.js'
+import { CHANNEL_TRANSPORT, WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
@@ -10,6 +10,9 @@ import { TAG } from '../../wire/tags.js'
 import { config } from '../../../node/server/serverConfig.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
 import { handleSseChannelRequest } from './sse.js'
+import { getChannelMux, type ServerTransport } from './ChannelMux.js'
+import { ServerChannel } from './ServerChannel.js'
+import { ChannelPageLeftError } from '../channelErrors.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
@@ -203,4 +206,61 @@ test('a request that opens no stream lets go of its body once answered', async (
     { statusCode: 400, ...node },
     { statusCode: 400, ...node },
   ])
+})
+
+/** Whether a message of the server's carries a RECONCILED. */
+function hasReconciled(message: Uint8Array<ArrayBuffer>): boolean {
+  return (isOneFrame(message) ? [message] : messageFrames(message)).some((frame) => frame[0] === TAG.RECONCILED)
+}
+
+/** Reads the event stream up to the server's RECONCILED. */
+async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Array>) {
+  const decoder = new SseEvents()
+  let reconciled = false
+  while (!reconciled) {
+    const { value } = await events.read()
+    assert(value)
+    decoder.push(value as Uint8Array<ArrayBuffer>, (event) => void (reconciled ||= hasReconciled(event)))
+  }
+}
+
+test('a page that leaves as its upgrade moved its session to a WebSocket, its event stream cut first, ends its channels', async () => {
+  const mux = getChannelMux()
+  let committed = 0
+  const websocket: ServerTransport<object> = {
+    getConnId: () => null,
+    sendNow: (_probe, message) => void (hasReconciled(message) && committed++),
+    type: CHANNEL_TRANSPORT.WS,
+    wholeMessages: true,
+    bufferedAmount: () => 0,
+    close() {},
+  }
+  const ends: (Error | null)[] = []
+  for (const probeClosedFirst of [true, false]) {
+    const channel = new ServerChannel()
+    mux.registerChannel(channel)
+    const connId = crypto.randomUUID()
+    const sessionId = crypto.randomUUID()
+    const open = [{ id: channel.id, ix: 0, lastSeq: 0 }]
+    const opening = encodeSseRequest({ connId, streamResponse: true }, [
+      encode.reconcile({ sessionId, attempt: 1, open: [{ ...open[0]!, initial: true }] }),
+    ])
+    const events = (await openWire(opening)).getReader()
+    await readUntilReconciled(events)
+    // The page's probe, numbered after its event stream's wire, takes the session with the barrier.
+    const probe = {}
+    mux.onWireOpen(probe, websocket)
+    await mux.onWireMessage(probe, encode.prepare({ sessionId, attempt: 2, upgradeId: connId }))
+    const barrier = encode.barrier({ sessionId, upgradeId: connId, open })
+    expect((await post(encodeSseRequest({ connId }, [barrier]))).statusCode).toBe(200)
+
+    // The browser cuts the event stream, then the probe, before the page's `pagehide`: the probe's close may reach the
+    // server after the page's close POST.
+    await events.cancel()
+    if (probeClosedFirst) mux.onWireClosed(probe, 'transient')
+    await post(encodeSseRequest({ connId, close: true, hold: { sessionId, attempt: 2 } }))
+    ends.push(channel.isClosed ? await channel.closed : null)
+  }
+  expect(committed).toBe(2)
+  expect(ends).toEqual([new ChannelPageLeftError(), new ChannelPageLeftError()])
 })

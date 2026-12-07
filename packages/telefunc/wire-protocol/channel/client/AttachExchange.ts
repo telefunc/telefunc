@@ -144,6 +144,12 @@ class AttachExchange {
     if (this.attached !== null) this.attached.committing = false
   }
 
+  /** The page's session, and the number of the newest wire or probe the connection opened for it; none before one. */
+  get sessionHold(): { sessionId: string; attempt: number } | undefined {
+    if (this.attempts === 0) return undefined
+    return { sessionId: this.attached?.sessionId ?? this.ownId, attempt: this.attempts }
+  }
+
   /** The number of a wire the connection opens now. Every wire is an attempt the reconnect delay paces, so it can't
    *  pass a u32. */
   nextAttempt(): number {

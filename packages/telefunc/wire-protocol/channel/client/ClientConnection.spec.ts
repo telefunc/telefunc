@@ -4,11 +4,13 @@ import { CHANNEL_RECONNECT_INITIAL_DELAY_MS, CHANNEL_TRANSPORT, RECONCILE_TIMEOU
 import { encodeSseRequest } from '../../wire/envelope.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
+import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
 import type { SseTransportOwner } from './WireLifecycle.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
+import { defined } from '../../defined.fixture.js'
 
 /** A `fetch` whose SSE downstream never sends or closes, so RECONCILED never arrives; counts downstream opens. */
 function createStalledTransport() {
@@ -91,6 +93,7 @@ function cappedTransport(
     onTransportTooLarge(bytes) {
       learned = Math.min(learned, Math.floor(bytes / 2))
     },
+    sessionHold: undefined,
     stageInitialReconcileBatch: () => ({
       reconcileFrame: { kind: 'reconcile', frame: encode.reconcile({ sessionId: connId, attempt: 1, open: [] }) },
       movedBufferedFrames: [],
@@ -241,5 +244,62 @@ describe('SSE batch POSTs behind a size cap', () => {
     } finally {
       transport.dispose()
     }
+  })
+})
+
+describe('SSE close POST', () => {
+  test('a connection whose channels all ended, then whose event stream the browser cut, says its page left', async () => {
+    const enc = new TextEncoder()
+    let downstream!: ReadableStreamDefaultController<Uint8Array>
+    const posted: { keepalive: boolean; metadata: Record<string, unknown> }[] = []
+    let sessionId = ''
+    let ix = -1
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      // The proxy refuses a streaming upload: the page sends in batch POSTs.
+      if (!(init?.body instanceof Blob)) return new Response(null, { status: 400 })
+      const body = new Uint8Array(await init.body.arrayBuffer())
+      const view = new DataView(body.buffer)
+      const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + view.getUint32(0))))
+      posted.push({ keepalive: init.keepalive === true, metadata })
+      if (!metadata.streamResponse) return new Response('ok')
+      const reconcile = decode(body.subarray(4 + view.getUint32(0) + 4) as Uint8Array<ArrayBuffer>)
+      assert(reconcile.tag === TAG.RECONCILE)
+      sessionId = reconcile.payload.sessionId
+      ix = defined(reconcile.payload.open[0]).ix
+      return new Response(new ReadableStream<Uint8Array>({ start: (c) => void (downstream = c) }), {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    }
+    const ended = Promise.withResolvers<void>()
+    const channel = fakeMuxChannel({ _onConnectionLost: () => ended.resolve() })
+    ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
+      transports: [CHANNEL_TRANSPORT.SSE],
+      fetchImpl,
+      connectionKey: crypto.randomUUID(),
+    })
+    await vi.waitFor(() => expect(downstream).toBeDefined())
+    // The server has none of the page's channels: its one channel ends.
+    const reconciled = encode.reconciled({
+      sessionId,
+      open: [],
+      reconnectTimeout: 60_000,
+      idleTimeout: 60_000,
+      pingInterval: 100_000,
+      maxFrameBytes: 1_000_000,
+      creditWindow: 1_000_000,
+      sseFlushThrottle: 300,
+      ssePostIdleFlushDelay: 50,
+      transports: [CHANNEL_TRANSPORT.SSE],
+    })
+    for (const frame of [encode.attachResult(ix, null), reconciled])
+      downstream.enqueue(enc.encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`))
+    await ended.promise
+
+    downstream.error(new TypeError('network error'))
+    await vi.waitFor(() => expect(posted.some(({ metadata }) => metadata.close === true)).toBe(true))
+    const opened = posted.find(({ metadata }) => metadata.streamResponse === true)
+    expect(posted.filter(({ metadata }) => metadata.close === true)).toEqual([
+      { keepalive: true, metadata: { connId: opened?.metadata.connId, close: true, hold: { sessionId, attempt: 1 } } },
+    ])
   })
 })

@@ -136,6 +136,8 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
 type SseRequestMetadata = {
   connId: string
   kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
+  /** On a `close`: the page's session, and the number of the newest wire or probe the page opened for it. */
+  hold?: { sessionId: string; attempt: number }
 }
 
 /** A page's connId is a UUID: anything far longer is no page's. */
@@ -147,6 +149,7 @@ const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const 
 /** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, else its kind set to `true`. */
 type WireSseRequestMetadata =
   | { connId: string }
+  | { connId: string; close: true; hold: SseRequestMetadata['hold'] }
   | {
       [Kind in (typeof SSE_REQUEST_FLAGS)[number]]: { connId: string } & Record<Kind, true>
     }[(typeof SSE_REQUEST_FLAGS)[number]]
@@ -186,7 +189,7 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
   assertProtocol(isObject(value), 'SSE request metadata is not an object')
-  const { connId } = value
+  const { connId, hold } = value
   assertProtocol(
     typeof connId === 'string' && connId.length > 0 && connId.length <= CONN_ID_MAX_LENGTH,
     'SSE request connId',
@@ -197,7 +200,12 @@ function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
-  return { connId, kind }
+  if (kind !== 'close' || hold === undefined) return { connId, kind }
+  assertProtocol(isObject(hold), 'SSE close hold')
+  const { sessionId, attempt } = hold
+  assertProtocol(typeof sessionId === 'string', 'SSE close sessionId')
+  assertProtocol(typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0, 'SSE close attempt')
+  return { connId, kind, hold: { sessionId, attempt } }
 }
 
 // ===== Indexed frame (streaming multiplexing) =====
