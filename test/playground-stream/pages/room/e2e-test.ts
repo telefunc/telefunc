@@ -2334,7 +2334,7 @@ function testRoomPresence(lane: LaneView) {
         await page.goto('about:blank')
       }
     })
-  test('room: in a chat, everyone sees what the others type, one who opens it later at once; it goes as they send it, clear it or lose their connection, and comes back with the connection', async () => {
+  test('room: in a chat, everyone sees what the others type, one who opens it later at once; it goes as they send it or clear it, and shows them reconnecting while they lose their connection', async () => {
     const chatId = `e2e-chat:${crypto.randomUUID()}`
     const alice = await openChat(chatId, 'Alice', 'join')
     const bob = await openChat(chatId, 'Bob', 'join')
@@ -2358,7 +2358,7 @@ function testRoomPresence(lane: LaneView) {
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
       await bob.context.setOffline(true)
       await cutWire()
-      await autoRetry(async () => expect(await alice.typing()).deep.equal([]))
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon (reconnecting…)']))
       await bob.context.setOffline(false)
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
     } finally {

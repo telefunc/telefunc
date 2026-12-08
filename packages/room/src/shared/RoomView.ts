@@ -143,8 +143,8 @@ class RoomRemotes {
     return value
   }
 
-  /** The presence of each member `snapshot()` lists that has one and is connected, cached by the model's versions as
-   *  `snapshot()` is, and the same array while its entries are the same. */
+  /** The presence of each member `snapshot()` lists that has one, cached by the model's versions as `snapshot()` is,
+   *  and the same array while its entries are the same. */
   presence(): readonly ParticipantPresence[] {
     const { model } = this.state
     const latest = this.latestPresence
@@ -153,7 +153,7 @@ class RoomRemotes {
     const entries: ParticipantPresence[] = []
     for (const entry of model.visibleEntries()) {
       const { presence } = entry
-      if (presence === null || !model.isConnected(entry) || !this.state.showsPresenceOf(entry.id)) continue
+      if (presence === null || !this.state.showsPresenceOf(entry.id)) continue
       entries.push(this.presenceOf(entry, presence))
     }
     const same = cached?.length === entries.length && entries.every((each, i) => each === cached[i])

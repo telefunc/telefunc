@@ -96,7 +96,11 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
       </ul>
       <ul id="chat-typing">
         {typing.map(({ participant, state }) =>
-          state.draft ? <li key={participant.id}>{`${participant.meta.name}: ${state.draft}`}</li> : null,
+          state.draft ? (
+            <li key={participant.id}>
+              {`${participant.meta.name}: ${state.draft}${participant.isConnected ? '' : ' (reconnecting…)'}`}
+            </li>
+          ) : null,
         )}
       </ul>
       <form

@@ -309,7 +309,8 @@ type Room<
 
   /** The presence of each participant that has one, in the order `snapshot()` lists them: once right after you add the
    *  listener, then each time it changes, each participant's at most about 30 times a second. The list is immutable,
-   *  and an entry that didn't change is the same object. */
+   *  and an entry that didn't change is the same object. A participant keeps its presence while it is disconnected
+   *  (`participant.isConnected` is `false`), until it leaves. */
   onPresence(
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
