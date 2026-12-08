@@ -24,6 +24,7 @@ import type {
 } from './broadcastRpc.js'
 import { integerColumn } from './sqlStorage.js'
 import { LEASE_TTL_MS } from './leases.js'
+import { LinkEnd } from './LinkEnd.js'
 import { Links } from './Links.js'
 import { PUBLISH_BYTES } from './linkPressure.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
@@ -38,6 +39,8 @@ import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
 import { installAsyncContext } from '../../../node/server/context/async.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
+
+vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
 
 /** What the server reported through `onBug()`. */
 const bugs: unknown[] = []
@@ -116,26 +119,27 @@ function createBasicBinding(
         return Reflect.apply(Reflect.get(methods, method), methods, args)
       }
       return {
-        telefuncLink: () => ({
-          async take(frame) {
-            switch (frame.kind) {
-              case 'publish':
-                return (
-                  overrides?.onPublish?.(id, frame.request) ?? {
-                    kind: 'published',
-                    info: { seq: 1, timestamp: Date.now() },
-                  }
-                )
-              case 'forward':
-                return overrides?.onForward?.(id, frame.request) ?? null
-              case 'deliver':
-                return overrides?.onDeliver?.(id, frame.delivery) ?? 0
-              case 'call':
-                return call(frame.extension, frame.method, frame.args)
-            }
-          },
-          [Symbol.dispose]() {},
-        }),
+        telefuncLink: () =>
+          Object.assign(
+            new LinkEnd(async (frame) => {
+              switch (frame.kind) {
+                case 'publish':
+                  return (
+                    overrides?.onPublish?.(id, frame.request) ?? {
+                      kind: 'published',
+                      info: { seq: 1, timestamp: Date.now() },
+                    }
+                  )
+                case 'forward':
+                  return overrides?.onForward?.(id, frame.request) ?? null
+                case 'deliver':
+                  return overrides?.onDeliver?.(id, frame.delivery) ?? 0
+                case 'call':
+                  return call(frame.extension, frame.method, frame.args)
+              }
+            }),
+            { [Symbol.dispose]() {} },
+          ),
         telefuncDurableObjectCall: call,
       }
     },
@@ -475,8 +479,8 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   it("a publish its bucket's coordinator couldn't hand to a member rejects with that member's error as its cause", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const authorityState = createAuthorityState()
-    // As the coordinator catches it: Workers RPC marks an error thrown across it.
-    const refused = Object.assign(new Error('The member Durable Object refused the delivery'), { remote: true })
+    // As the member throws it: its link marks it remote, as Workers RPC marks an error thrown across it.
+    const refused = new Error('The member Durable Object refused the delivery')
     // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(

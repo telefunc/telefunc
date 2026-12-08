@@ -4,6 +4,7 @@ import { Broadcast } from 'telefunc'
 import { HolderGrants, currentCloudflareMember } from 'telefunc/__internal'
 import { Room, RoomError } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
+import { carriedError } from '../../../packages/telefunc/dist/wire-protocol/adapter/cloudflare/transientRetry.js'
 
 const sessionRequests = new WeakMap()
 const sessionComplete = Symbol()
@@ -28,6 +29,8 @@ const publisherLease = 'bench-lease'
 const required = { keys: [publisherCell], beside: { of: 'm:', reference: 'ml:', target: 'session:' } }
 const benchmarkKey = { p4: 'broadcast-4k', p64: 'broadcast-64k' }
 const MiB = 1024 * 1024
+// The first frame a receiver holds: larger than a link's small frames, so the large frames after it wait for its answer.
+const HELD_BYTES = 128 * 1024
 const burstSizes = {
   'relay-1-20': [MiB, 20 * MiB],
   'relay-10-10': [10 * MiB, 10 * MiB],
@@ -83,15 +86,15 @@ class MeasuredLink extends RpcTarget {
     super()
     this.read = read
   }
-  take(frame) {
-    if (frame.kind === 'forward') counters.forwards++
-    if (frame.kind === 'deliver') counters.deliveries++
-    linked = true
-    try {
-      return this.read(frame)
-    } finally {
-      linked = false
-    }
+  /** Reads each frame of a take as `LinkEnd.take()` does, starting all in order and answering each apart. */
+  take(frames) {
+    return Promise.all(
+      frames.map((frame) => {
+        if (frame.kind === 'forward') counters.forwards++
+        if (frame.kind === 'deliver') counters.deliveries++
+        return this.read(frame)
+      }),
+    )
   }
   [Symbol.dispose]() {
     counters.disposed++
@@ -102,8 +105,13 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
     const id = this.ctx.id.name
     linkOpens.set(id, (linkOpens.get(id) ?? 0) + 1)
     counters.opens++
-    const link = super.telefuncLink()
+    const end = super.telefuncLink()
+    // A receiver starts frames in the order they came: one held here holds back those after it.
+    let started = Promise.resolve()
     return new MeasuredLink((frame) => {
+      const prior = started
+      const start = Promise.withResolvers()
+      started = start.promise
       const name = this.ctx.id.name
       if (
         frame.kind === 'forward' &&
@@ -111,11 +119,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         name?.startsWith('telefunc:broadcast:weur:')
       ) {
         heldCalls.relay++
-        return stallDelivery(name, delay(4800), () => link.take(frame))
+        return stallDelivery(name, delay(4800), () => take())
       }
       if (frame.kind === 'publish' && frame.request.key.startsWith('stalled-authority')) {
         heldCalls.authority++
-        return stallDelivery(name, Promise.all([delay(6800), releaseAuthority.promise]), () => link.take(frame))
+        return stallDelivery(name, Promise.all([delay(6800), releaseAuthority.promise]), () => take())
       }
       if (
         frame.kind === 'forward' &&
@@ -130,18 +138,18 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           uplinkPaused.resolve()
           return takeAfterDelay(800)
         }
-        if (name?.startsWith('__telefunc_room__:budget-') && bytes === 16) return takeAfterDelay(350)
+        if (name?.startsWith('__telefunc_room__:budget-') && bytes === HELD_BYTES) return takeAfterDelay(350)
       }
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
-        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => link.take(frame))
-        if (route.key === 'links-probe') return this.receiveProbe(delivery)
+        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => take())
+        if (route.key === 'links-probe') return answered(() => this.receiveProbe(delivery))
         if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
         if (this.paceMs) return takeAfterDelay(this.paceMs)
         if (this.stallMs && delivery.info.seq === 1) {
           const hold = route.key === 'direct-reliable' ? releaseDelivery.promise : delay(this.stallMs)
-          return stallDelivery(name, hold, () => link.take(frame))
+          return stallDelivery(name, hold, () => take())
         }
         if (
           slowRoom &&
@@ -153,11 +161,34 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
           return takeAfterDelay(350)
         }
       }
-      return link.take(frame)
+      return take()
 
       async function takeAfterDelay(ms) {
         await delay(ms)
-        return link.take(frame)
+        return take()
+      }
+
+      async function take() {
+        await prior
+        start.resolve()
+        linked = true
+        let answers
+        try {
+          answers = end.take([frame])
+        } finally {
+          linked = false
+        }
+        return (await answers)[0]
+      }
+
+      async function answered(receive) {
+        await prior
+        start.resolve()
+        try {
+          return { ok: true, value: await receive() }
+        } catch (error) {
+          return { ok: false, error: carriedError(error) }
+        }
       }
     })
   }
@@ -261,11 +292,16 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       const release = member.subscribeLocal(route, { deliver() {} })
       release()
       const link = super.telefuncLink()
-      const take = () =>
-        link.take({
-          kind: 'deliver',
-          delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
-        })
+      const take = async () => {
+        const [answer] = await link.take([
+          {
+            kind: 'deliver',
+            delivery: { routes: [route], payload: new Uint8Array(), info: { seq: 1, timestamp: 0 }, owed: true },
+          },
+        ])
+        if (!answer.ok) throw answer.error.error
+        return answer.value
+      }
       const withinLease = await take()
       const clock = Date.now
       try {
@@ -467,7 +503,7 @@ async function exerciseLinks(mode, peer) {
   if (mode === 'ordinary-budget') {
     const answers = []
     for (let i = 0; i < 5; i++) {
-      answers.push(send('slow-large-ordinary-' + i, 1, 16))
+      answers.push(send('slow-large-ordinary-' + i, 1, HELD_BYTES))
       answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
     }
     const slow = Promise.allSettled(answers)
@@ -490,7 +526,7 @@ async function exerciseLinks(mode, peer) {
     const store = getRoomPlane().direct
     const commit = (roomId, bytes) => store.commitLane({ roomId, inc, lane }, new Uint8Array(bytes), { required })
     const rooms = mixed ? ['budget-mixed'] : Array.from({ length: 4 }, (_, i) => 'budget-' + i)
-    const first = rooms.map((roomId) => commit(roomId, 16))
+    const first = rooms.map((roomId) => commit(roomId, HELD_BYTES))
     if (mixed) first.push(send('peer-budget-mixed', 1, MiB))
     const large = rooms.map((roomId) => commit(roomId, 20 * MiB))
     if (mixed) large.push(send('peer-budget-mixed', 2, 20 * MiB))
@@ -502,7 +538,7 @@ async function exerciseLinks(mode, peer) {
     }
   }
   if (mode === 'large-siblings' || mode === 'large-budget') {
-    const first = send(peer, 1, 16)
+    const first = send(peer, 1, HELD_BYTES)
     const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
     if (mode === 'large-budget') {
       const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
@@ -527,17 +563,17 @@ async function exerciseLinks(mode, peer) {
     const fast = 'peer-cursor'
     const answers = await Promise.all([
       send(fast, 1, MiB),
-      send(fast, 2, 10 * 1024, 'cursor'),
+      send(fast, 2, HELD_BYTES, 'cursor'),
       send(fast, 3, 200 * 1024, 'cursor'),
     ])
     await first
     return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
   }
   if (mode === 'slots') {
-    const reliable = send(peer, 2, 1024)
-    const older = send(peer, 3, 1024, 'track')
-    const sibling = send(peer, 4, 1024, 'other')
-    const newest = send(peer, 5, 1024, 'track')
+    const reliable = send(peer, 2, HELD_BYTES)
+    const older = send(peer, 3, HELD_BYTES, 'track')
+    const sibling = send(peer, 4, HELD_BYTES, 'other')
+    const newest = send(peer, 5, HELD_BYTES, 'track')
     const answers = await Promise.all([first, reliable, older, sibling, newest])
     return answers
   }

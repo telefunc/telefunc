@@ -1,18 +1,27 @@
 export { Links }
-export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome }
+export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome, TakeAnswer }
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { markHandled } from '../../../utils/markHandled.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
-import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
-import { LossyPace } from './LossyPace.js'
+import {
+  CallNotSent,
+  CallTimedOut,
+  CLOUDFLARE_RETRY_WINDOW_MS,
+  isOverloaded,
+  restoredError,
+  type CarriedError,
+} from './transientRetry.js'
+import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,
   FORWARD_BYTES,
   HARD_QUEUE_BYTES,
+  LARGE_BYTES,
   PUBLISH_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
@@ -47,8 +56,12 @@ type Answers = {
  *  answered, or it was dropped with nothing newer to send. */
 type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropped' }
 
+/** How the peer answered one frame of a take: with what it returned, or with what it threw. */
+type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: CarriedError }
+
 type LinkStub = {
-  take(frame: Frame): Promise<unknown>
+  /** Receives `frames` in order, and answers each once all are answered. */
+  take(frames: Frame[]): Promise<TakeAnswer[]>
   [Symbol.dispose](): void
 }
 
@@ -62,8 +75,21 @@ type Entry = PendingFrame & {
   send?: (carrier: ActiveCarrier) => Promise<unknown>
   options?: CallOptions
   opens: boolean
+  /** Whether it goes in its turn's take: its receiver answers it at intake, without waiting on later hops, and it is no
+   *  larger than `LARGE_BYTES`. */
+  batched: boolean
 }
-type ActiveCarrier = { kind: 'open'; end: LinkStub } | { kind: 'unary'; peer: Peer }
+/** Frames that go as one take, the calls their answers settle, and whether its carrier's pace let it go. */
+type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boolean }
+type OpenCarrier = {
+  kind: 'open'
+  end: LinkStub
+  /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
+  pending: PendingTake | null
+  /** Paces the takes of those frames: one it holds back leaves its lossy frames waiting and its reliable ones unpaced. */
+  pace: TakePace
+}
+type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: Peer }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
 type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
@@ -71,11 +97,10 @@ type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 type Line = PressureLine<Entry> & {
   target: LinkTarget
   slots: Map<string, symbol>
-  /** The reliable frames waiting: the lossy frames before them go first. */
-  reliableQueued: number
-  pace: LossyPace
   inFlight: number
   windowBytes: number
+  /** The bytes in flight of the frames larger than `LARGE_BYTES`, which have a window of their own. */
+  largeBytes: number
   carrier: Carrier
   sparse: boolean
   idle?: Timer
@@ -85,7 +110,8 @@ const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 const IDLE_HISTORY = 4096
 
-/** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. */
+/** The outgoing links of one Durable Object. Calls on one RPC session reach the peer in send order. A frame goes in a
+ *  take, one RPC call: the frames of a turn that their receiver answers at intake share one. */
 class Links {
   private readonly lines = new Map<string, Line>()
   private readonly lastSends = new Map<string, number>()
@@ -94,6 +120,8 @@ class Links {
   private sweepAt = 0
   /** The bytes of the frames whose calls wait on a newer frame's answer. */
   private replacedBytes = 0
+  /** The frames whose answer such calls wait on. */
+  private readonly replacedHolders = new Set<Entry>()
 
   constructor(
     private readonly peer: (target: LinkTarget) => Peer,
@@ -135,12 +163,13 @@ class Links {
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
       opens: true,
+      batched: options?.settled === undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
       send: (carrier) => {
         assert(carrier.kind === 'open')
-        return carrier.end.take(frame)
+        return this.take(carrier, frame, entry.batched)
       },
     }
     this.enqueue(target, Symbol(), entry)
@@ -153,6 +182,7 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: never },
   ): Promise<T>
+  /** A newer call of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
@@ -170,6 +200,7 @@ class Links {
       payloadBytes,
       opens: options?.opensLink === true,
       slot: options?.slot,
+      batched: options?.slot !== undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
@@ -179,15 +210,19 @@ class Links {
       if (carrier.kind === 'unary') return fn(carrier.peer)
       return fn({
         telefuncDurableObjectCall: (extension, method, args) =>
-          carrier.end.take({ kind: 'call', extension, method, args }),
+          this.take(carrier, { kind: 'call', extension, method, args }, entry.batched),
       })
     }
     if (typeof invoke === 'function') entry.send = send(invoke)
     const place = Symbol()
     const line = this.enqueue(target, place, entry)
     const links = this
-    if (typeof invoke !== 'function') void prepare(invoke)
     const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
+    if (line === undefined) {
+      if (typeof invoke !== 'function') markHandled(invoke)
+      return answer
+    }
+    if (typeof invoke !== 'function') void prepare(line, invoke)
     if (options?.deadline === undefined) return answer
     const result = createDeferred<T | LossyOutcome<T>>()
     const timer = setTimeout(
@@ -203,14 +238,14 @@ class Links {
     void settle()
     return result.promise
 
-    async function prepare(deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
+    async function prepare(queued: Line, deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
       try {
         entry.send = send(await deferred)
       } catch (error) {
-        links.cancel(line, place, entry, error)
+        links.cancel(queued, place, entry, error)
         return
       }
-      if (line.queue.get(place) === entry) links.pump(line)
+      if (queued.queue.get(place) === entry) links.pump(queued)
     }
 
     async function settle(): Promise<void> {
@@ -246,39 +281,36 @@ class Links {
     this.keepAlive?.(task)
   }
 
-  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line {
+  /** Queues `entry` on the line to `target`, unless the pressure refuses it: then its call ends now. */
+  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line | undefined {
     const existing = this.lines.get(target.name)
+    if (!this.pressure.canEnqueue(entry, existing, existing !== undefined && waits(existing, entry))) {
+      if (entry.slot === undefined) this.rejectEntry(entry, queueBudgetError(target.name))
+      else this.dropEntry(entry)
+      return undefined
+    }
     const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
     const line = existing ?? {
       target,
       queue: new Map(),
       slots: new Map(),
-      reliableQueued: 0,
-      pace: new LossyPace(),
       queued: 0,
       waitingSince: 0,
       hasDuplicates: false,
       inFlight: 0,
       windowBytes: 0,
+      largeBytes: 0,
       settledBytes: 0,
       carrier: { kind: 'closed' },
       lastSentAt: -Infinity,
       sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
     }
     const { slot } = entry
-    if (!this.pressure.canEnqueue(entry)) {
-      this.dropEntry(entry)
-      return line
-    }
     if (existing === undefined) {
       this.lastSends.delete(target.name)
       this.lines.set(target.name, line)
     }
-    if (slot === undefined) {
-      // Reliable frames mark an order boundary for subsequent lossy frames.
-      line.slots.clear()
-      line.reliableQueued++
-    } else {
+    if (slot !== undefined) {
       if (line.slots.has(slot)) {
         if (!this.pressure.canReplace(line, entry)) {
           this.dropEntry(entry)
@@ -305,17 +337,34 @@ class Links {
   private pump(line: Line): void {
     this.pressure.coalesceWhenBehind(line)
     const now = Date.now()
+    // The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
+    // their slots' later frames.
+    let passed: Set<string> | undefined
+    // Whether the pace held this pass's take back: the lossy frames from there on wait for the next.
+    let held = false
     for (const [key, entry] of line.queue) {
-      const { send } = entry
+      const { send, slot } = entry
       if (send === undefined || line.carrier.kind === 'draining') break
-      const cap = entry.settledCap
-      const inFlightBytes = cap === undefined ? line.windowBytes : line.settledBytes
-      if (inFlightBytes > 0 && inFlightBytes + entry.bytes > (cap ?? WINDOW_BYTES)) break
+      if (passed !== undefined && slot === undefined) break
+      if (slot !== undefined && (held || passed?.has(slot))) continue
+      const window = windowOf(entry)
+      if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
+        if (window !== 'largeBytes' || slot === undefined) break
+        passed ??= new Set()
+        passed.add(slot)
+        continue
+      }
       if (line.carrier.kind === 'unary' && entry.opens) {
         if (line.inFlight > 0) break
         line.carrier = { kind: 'closed' }
       }
-      if (entry.slot !== undefined && line.reliableQueued === 0 && !line.pace.takes(now)) break
+      const { carrier } = line
+      let paced = entry.batched
+      if (paced && carrier.kind === 'open' && carrier.pending?.paced !== true) {
+        held ||= !carrier.pace.takes(now)
+        if (held && slot !== undefined) continue
+        paced = !held
+      }
       this.shift(line, key, entry)
       try {
         this.checkWanted(line.target.name, entry.options)
@@ -327,17 +376,16 @@ class Links {
         if (line.carrier.kind === 'closed') {
           const peer = this.peer(line.target)
           if (entry.opens) {
-            line.carrier = { kind: 'open', end: peer.telefuncLink() }
+            line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null, pace: new TakePace() }
           } else {
             line.carrier = { kind: 'unary', peer }
           }
         }
         line.inFlight++
-        if (cap === undefined) line.windowBytes += entry.bytes
-        else line.settledBytes += entry.bytes
+        line[window] += entry.bytes
         if (line.lastSentAt !== -Infinity) line.sparse = false
         line.lastSentAt = now
-        if (entry.slot !== undefined) line.pace.sent(entry, now)
+        if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
         void this.dispatch(line, entry, send, line.carrier)
       } catch (error) {
         this.rejectEntry(entry, error)
@@ -349,6 +397,44 @@ class Links {
     }
     this.pressure.afterPump(line)
     this.checkIdle(line)
+  }
+
+  /** Sends `frame` through `carrier`: a `batched` one in this turn's take, any other in a take of its own, after it. */
+  private take(carrier: OpenCarrier, frame: Frame, batched: boolean): Promise<unknown> {
+    const answer = createDeferred<unknown>()
+    if (!batched) {
+      this.flush(carrier)
+      void answerAlone(carrier.end.take([frame]), answer)
+      return answer.promise
+    }
+    const pending = this.turnTake(carrier)
+    pending.frames.push(frame)
+    pending.answers.push(answer)
+    return answer.promise
+  }
+
+  /** The take through `carrier` of the frames of this turn, which goes as the turn ends. */
+  private turnTake(carrier: OpenCarrier): PendingTake {
+    if (carrier.pending === null) {
+      carrier.pending = { frames: [], answers: [], paced: false }
+      queueMicrotask(() => this.flush(carrier))
+    }
+    return carrier.pending
+  }
+
+  /** Counts this turn's take through `carrier` against its pace, which let it go. */
+  private paceTake(carrier: OpenCarrier, now: number): void {
+    const take = this.turnTake(carrier)
+    if (take.paced) return
+    take.paced = true
+    carrier.pace.sent(take, now)
+  }
+
+  private flush(carrier: OpenCarrier): void {
+    const { pending } = carrier
+    if (pending === null) return
+    carrier.pending = null
+    void sendTake(carrier, pending)
   }
 
   private checkWanted(target: string, { wanted, deadline, paused }: CallOptions = {}): void {
@@ -367,28 +453,21 @@ class Links {
   ): Promise<void> {
     try {
       const answer = await send(carrier)
-      if (entry.slot !== undefined) line.pace.answered(entry, Date.now(), line.queue.size)
       this.answerEntry(entry, answer)
     } catch (error) {
-      if (entry.slot !== undefined) line.pace.failed(entry)
       this.rejectEntry(entry, error)
       if (isOverloaded(error)) {
         this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
       }
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
-        if (carrier.kind === 'open') this.dispose(line, carrier.end)
+        if (carrier.kind === 'open') this.dispose(line, carrier)
         else line.carrier = { kind: 'draining' }
       }
     } finally {
       line.inFlight--
-      if (entry.settledCap === undefined) line.windowBytes -= entry.bytes
-      else line.settledBytes -= entry.bytes
-      if (line.inFlight === 0 && line.carrier.kind === 'draining') {
-        line.carrier = { kind: 'closed' }
-        // The next carrier's round is its own.
-        line.pace = new LossyPace()
-      }
+      line[windowOf(entry)] -= entry.bytes
+      if (line.inFlight === 0 && line.carrier.kind === 'draining') line.carrier = { kind: 'closed' }
       this.pump(line)
     }
   }
@@ -403,8 +482,7 @@ class Links {
   private shift(line: Line, key: symbol, entry: Entry): void {
     line.queue.delete(key)
     const { slot } = entry
-    if (slot === undefined) line.reliableQueued--
-    else if (line.slots.get(slot) === key) line.slots.delete(slot)
+    if (slot !== undefined && line.slots.get(slot) === key) line.slots.delete(slot)
     this.pressure.count(line, entry, -1)
     if (line.queue.size === 0) {
       line.waitingSince = 0
@@ -417,27 +495,35 @@ class Links {
     line.slots.clear()
     for (const [key, entry] of line.queue) {
       const { slot } = entry
-      if (slot === undefined) {
-        line.slots.clear()
-      } else {
-        const prior = line.slots.get(slot)
-        if (prior !== undefined) {
-          const superseded = line.queue.get(prior)
-          if (superseded !== undefined) {
-            this.shift(line, prior, superseded)
-            this.replace(superseded, entry)
-          }
+      if (slot === undefined) continue
+      const prior = line.slots.get(slot)
+      if (prior !== undefined) {
+        const superseded = line.queue.get(prior)
+        if (superseded !== undefined) {
+          this.shift(line, prior, superseded)
+          this.replace(superseded, entry)
         }
-        line.slots.set(slot, key)
       }
+      line.slots.set(slot, key)
     }
     line.hasDuplicates = false
   }
 
   /** `entry` takes on the calls waiting on `superseded`, and its call too while the frames of all waiting calls fit
-   *  `HARD_QUEUE_BYTES`; past that, the call is dropped now, so its caller lets go of the frame. */
+   *  `HARD_QUEUE_BYTES`. Past that, the calls waiting on a frame that holds more are dropped now, the most first, so
+   *  their callers let go of the frames; where none holds more, this call is. */
   private replace(superseded: Entry, entry: Entry): void {
     const { answer, bytes, replaced } = superseded
+    this.replacedHolders.delete(superseded)
+    const holds = entry.replacedBytes + superseded.replacedBytes + bytes
+    while (this.replacedBytes + bytes > HARD_QUEUE_BYTES) {
+      let victim: Entry | undefined
+      for (const holder of this.replacedHolders) {
+        if (holder !== entry && holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
+      }
+      if (victim === undefined) break
+      for (const waiter of this.release(victim)) waiter.resolve({ kind: 'dropped' })
+    }
     if (this.replacedBytes + bytes <= HARD_QUEUE_BYTES) {
       replaced.push(answer)
       this.replacedBytes += bytes
@@ -448,6 +534,7 @@ class Links {
     replaced.push(...entry.replaced)
     entry.replaced = replaced
     entry.replacedBytes += superseded.replacedBytes
+    if (entry.replacedBytes > 0) this.replacedHolders.add(entry)
   }
 
   private drop(line: Line, key: symbol, entry: Entry): void {
@@ -456,18 +543,17 @@ class Links {
   }
 
   private shed(line: Line): void {
-    this.fail(line, new Error(`Cloudflare link to '${line.target.name}' exceeded the outgoing queue budget`))
+    this.fail(line, queueBudgetError(line.target.name))
   }
 
   private fail(line: Line, error: unknown): void {
     this.pressure.clear(line, (entry) => this.rejectEntry(entry, error))
     line.queue.clear()
     line.slots.clear()
-    line.reliableQueued = 0
     line.waitingSince = 0
     line.hasDuplicates = false
     if (line.inFlight === 0) this.lines.delete(line.target.name)
-    if (line.carrier.kind === 'open') this.dispose(line, line.carrier.end)
+    if (line.carrier.kind === 'open') this.dispose(line, line.carrier)
     else line.carrier = { kind: 'draining' }
   }
 
@@ -481,7 +567,7 @@ class Links {
       if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
       this.lastSends.set(line.target.name, line.lastSentAt)
       this.lines.delete(line.target.name)
-      this.dispose(line, line.carrier.end)
+      this.dispose(line, line.carrier)
       return
     }
     // A sparse link stays open through the awaiting caller's continuation.
@@ -499,20 +585,20 @@ class Links {
     this.track(done.promise)
   }
 
-  private dispose(line: Line, end: LinkStub): void {
+  private dispose(line: Line, carrier: OpenCarrier): void {
+    this.flush(carrier)
     clearTimeout(line.idle?.timer)
     line.idle?.done.resolve()
     line.idle = undefined
     line.carrier = { kind: 'draining' }
     try {
-      end[Symbol.dispose]()
+      carrier.end[Symbol.dispose]()
     } catch (error) {
       console.error(error)
     }
   }
 
-  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced hear it
-   *  too. */
+  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the frames it replaced too. */
   private answerEntry(entry: Entry, answer: unknown): void {
     if (entry.slot === undefined) return entry.answer.resolve(answer)
     entry.answer.resolve({ kind: 'sent', answer })
@@ -532,8 +618,57 @@ class Links {
 
   /** The calls of the frames `entry` replaced, which hear its outcome now: their frames stop counting. */
   private release(entry: Entry): Deferred<unknown>[] {
+    const { replaced } = entry
     this.replacedBytes -= entry.replacedBytes
+    this.replacedHolders.delete(entry)
     entry.replacedBytes = 0
-    return entry.replaced
+    entry.replaced = []
+    return replaced
   }
+}
+
+/** Whether `entry` would wait on `line` instead of leaving in its next pump, as far as the line's queue and window
+ *  tell: a take's pace holds it a round at most. */
+function waits(line: Line, entry: Entry): boolean {
+  if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
+  const window = windowOf(entry)
+  return line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)
+}
+
+function queueBudgetError(target: string): Error {
+  return new Error(`Cloudflare link to '${target}' exceeded the outgoing queue budget`)
+}
+
+/** The bytes in flight `entry` counts against: a settled frame's, a large frame's, or the window's. */
+function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
+  if (entry.settledCap !== undefined) return 'settledBytes'
+  return entry.bytes > LARGE_BYTES ? 'largeBytes' : 'windowBytes'
+}
+
+/** Sends `take` through `carrier`, and settles each of its calls as the peer answered its frame, or all where the take
+ *  itself failed. */
+async function sendTake({ end, pace }: OpenCarrier, take: PendingTake): Promise<void> {
+  try {
+    const results = await end.take(take.frames)
+    if (take.paced) pace.answered(take, Date.now())
+    for (const [i, result] of results.entries()) settle(take.answers[i]!, result)
+  } catch (error) {
+    if (take.paced) pace.failed(take)
+    for (const answer of take.answers) answer.reject(error)
+  }
+}
+
+/** Settles `answer` as the peer answered the only frame of `taking`, or as the take failed. */
+async function answerAlone(taking: Promise<TakeAnswer[]>, answer: Deferred<unknown>): Promise<void> {
+  try {
+    const [result] = await taking
+    settle(answer, result!)
+  } catch (error) {
+    answer.reject(error)
+  }
+}
+
+function settle(answer: Deferred<unknown>, result: TakeAnswer): void {
+  if (result.ok) answer.resolve(result.value)
+  else answer.reject(restoredError(result.error))
 }

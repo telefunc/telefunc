@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { binaryPayload } from '../../channel/broadcastPayload.js'
-import { Links, type Frame, type Invoke, type CallOptions } from './Links.js'
+import { LinkEnd } from './LinkEnd.js'
+import { Links, type Frame, type Invoke, type CallOptions, type LinkStub } from './Links.js'
 import { CallNotSent, CallTimedOut } from './transientRetry.js'
+import { ENTRY_BYTES, HARD_QUEUE_BYTES, LARGE_BYTES, WINDOW_BYTES } from './linkPressure.js'
 import type { TelefuncExtensionStub } from './extensions.js'
+
+vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
+
+/** A link to a peer that receives each frame as `receive` does. */
+function linkEnd(receive: (frame: Frame) => unknown, dispose = () => {}): LinkStub {
+  return Object.assign(new LinkEnd(receive), { [Symbol.dispose]: dispose })
+}
 
 type Stub = { send: (what: string) => Promise<void> }
 
@@ -216,17 +225,15 @@ function deliveryLinks() {
   const links = new Links(({ name }) => ({
     telefuncLink() {
       opened.push(name)
-      return {
-        async take(frame) {
+      return linkEnd(
+        (frame) => {
           if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
           const { seq } = frame.delivery.info
-          received.push([name, seq])
-          return seq === 1 ? first.promise : 0
+          if (seq > 0) received.push([name, seq])
+          return seq <= 1 ? first.promise : 0
         },
-        [Symbol.dispose]() {
-          disposed.push(name)
-        },
-      }
+        () => void disposed.push(name),
+      )
     },
     async telefuncDurableObjectCall() {},
   }))
@@ -243,6 +250,19 @@ function deliveryLinks() {
       return sendDelivery(name, { routes: [], payload, info: { seq, timestamp: 0 } }, slot)
     },
     received,
+    call: (name: string, invoke: Promise<Invoke<TelefuncExtensionStub, unknown>>, options: CallOptions) =>
+      links.call({ name }, invoke, options),
+    /** Fills the window of `name`'s link for frames up to `LARGE_BYTES` with frames of seq 0, which the peer answers
+     *  with seq 1 and leaves out of `received`. */
+    holdWindow(name: string) {
+      return Array.from({ length: WINDOW_BYTES / LARGE_BYTES }, () =>
+        sendDelivery(name, {
+          routes: [],
+          payload: new Uint8Array(LARGE_BYTES - ENTRY_BYTES),
+          info: { seq: 0, timestamp: 0 },
+        }),
+      )
+    },
     hold() {
       first = Promise.withResolvers<number>()
     },
@@ -268,7 +288,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
 
   function openLinks(take: (frame: Frame) => Promise<unknown>) {
     const links = new Links(() => ({
-      telefuncLink: () => ({ take, [Symbol.dispose]() {} }),
+      telefuncLink: () => linkEnd(take),
       async telefuncDurableObjectCall() {},
     }))
     onTestFinished(() => links.close())
@@ -311,7 +331,7 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
     ['forward', 1, 68, 4000, 33],
     ['publish', 1, 70, 6000, 33],
     ['publish', 2, 55, 6000, 36],
-    ['publish', 1, 101, 0, 64],
+    ['publish', 1, 101, 0, 1],
   ] as const)(
     'sheds %s under pressure (%i peers, %i frames each) at %i ms',
     async (kind, peers, count, grace, lost) => {
@@ -443,12 +463,13 @@ describe('the outgoing Cloudflare link for settled fan-out', () => {
 describe('the outgoing Cloudflare link queue', () => {
   beforeEach(useFakeTimers)
 
-  it.each(['binary', 'text'])('waits behind a small frame with a valid large %s frame', async (kind) => {
+  it.each(['binary', 'text'])('waits behind a large frame in flight with a valid large %s frame', async (kind) => {
     const wire = deliveryLinks()
-    const first = wire.send('peer', 1, tiny)
+    const first = wire.send('peer', 1, new Uint8Array(MiB))
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(8.5 * MiB)
     const large = wire.send('peer', 2, payload)
     const queued = kind === 'text' ? [large, wire.send('peer', 3, tiny)] : [large]
+    await Promise.resolve()
     expect(wire.received).toEqual([['peer', 1]])
     wire.release()
     await expect(Promise.all([first, ...queued])).resolves.toEqual(kind === 'text' ? [0, 0, 0] : [0, 0])
@@ -487,12 +508,13 @@ describe('the outgoing Cloudflare link queue', () => {
       const wire = deliveryLinks()
       const names = Array.from({ length: 10 }, (_, i) => 'viewer-' + i)
       const received = Promise.allSettled([
-        ...names.map((name) => wire.send(name, 1, tiny)),
+        ...names.map((name) => wire.send(name, 1, new Uint8Array(MiB))),
         ...Array.from({ length: 5 }, (_, i) => {
           const payload = new Uint8Array(MiB)
           return names.map((name) => wire.send(name, i + 2, payload, slot))
         }).flat(),
       ])
+      await Promise.resolve()
       expect(wire.received).toEqual(names.map((name) => [name, 1]))
       expect(wire.disposed).toEqual([])
       wire.release()
@@ -509,15 +531,15 @@ describe('the outgoing Cloudflare link queue', () => {
     const payload = kind === 'binary' ? new Uint8Array(17 * MiB) : 'x'.repeat(17 * MiB)
     const delivery = { routes: [], payload, info: { seq: 2, timestamp: 0 } }
     const names = ['large', 'mixed', 'ordinary']
-    const first = names.map((name) => wire.send(name, 1, tiny))
+    const first = names.map((name) => wire.send(name, 1, new Uint8Array(MiB)))
     const large = wire.sendDelivery('large', delivery)
     const mixed = Promise.allSettled([wire.sendDelivery('mixed', delivery), wire.send('mixed', 3, tiny)])
     expect(wire.disposed).toEqual([])
+    // The mixed line's frame now counts toward the 32 MiB hard budget, more than its share beside this one.
     const ordinary = wire.send('ordinary', 2, new Uint8Array(15 * MiB))
-    // The mixed line's frame now counts toward the 32 MiB ordinary hard cap.
     expect(wire.disposed).toEqual(['mixed'])
     const nextLarge = Promise.allSettled([
-      wire.send('ordinary-large', 1, tiny),
+      wire.send('ordinary-large', 1, new Uint8Array(MiB)),
       wire.sendDelivery('ordinary-large', delivery),
     ])
     wire.release()
@@ -527,36 +549,41 @@ describe('the outgoing Cloudflare link queue', () => {
   })
 
   it.each([
-    [5, 15, 3, 4],
+    [5, 15, 3, 1],
     [30, 1, 0, 15],
-    [100, 1, 69, 85],
-  ])('bounds %i stalled siblings with %i MiB of ordinary frames each', async (count, size, immediate, shed) => {
-    const wire = deliveryLinks()
-    const outcomes = Promise.allSettled(
-      Array.from({ length: count }, (_, i) => [
-        wire.send('slow-' + i, 1, tiny),
-        wire.send('slow-' + i, 2, new Uint8Array(size * MiB)),
-      ]).flat(),
-    )
-    const fast = wire.send('healthy', 2, tiny)
-    expect(wire.disposed).toHaveLength(immediate)
-    await vi.advanceTimersByTimeAsync(1999)
-    expect(wire.disposed).toHaveLength(immediate + 1)
-    expect(wire.disposed).toContain('healthy')
-    await vi.advanceTimersByTimeAsync(1)
-    expect(wire.disposed).toHaveLength(shed + 1)
-    expect(vi.getTimerCount()).toBe(count - shed)
-    wire.release()
-    await expect(fast).resolves.toBe(0)
-    expect((await outcomes).filter(({ status }) => status === 'rejected')).toHaveLength(shed)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(vi.getTimerCount()).toBe(0)
-  })
+    [100, 1, 69, 16],
+  ])(
+    'bounds %i stalled siblings with %i MiB of ordinary frames each: refuses %i, then sheds %i',
+    async (count, size, refused, shed) => {
+      const wire = deliveryLinks()
+      const rejected: unknown[] = []
+      const outcomes = Promise.all(
+        Array.from({ length: count }, (_, i) => [
+          wire.send('slow-' + i, 1, new Uint8Array(MiB)),
+          wire.send('slow-' + i, 2, new Uint8Array(size * MiB)).catch((error) => void rejected.push(error)),
+        ]).flat(),
+      )
+      const fast = wire.send('healthy', 2, tiny)
+      await Promise.resolve()
+      expect(rejected).toHaveLength(refused)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(wire.disposed).toEqual(['healthy'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wire.disposed).toHaveLength(shed + 1)
+      expect(vi.getTimerCount()).toBe(count - shed)
+      wire.release()
+      await expect(fast).resolves.toBe(0)
+      await outcomes
+      expect(rejected).toHaveLength(refused + shed)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(vi.getTimerCount()).toBe(0)
+    },
+  )
 
   it.each([false, true])('clears shared pressure after drain or close (close = %s)', async (close) => {
     const wire = deliveryLinks()
-    const first = wire.send('first', 1, tiny)
-    const second = wire.send('second', 1, tiny)
+    const first = wire.send('first', 1, new Uint8Array(MiB))
+    const second = wire.send('second', 1, new Uint8Array(MiB))
     const waiting = Promise.allSettled([
       wire.send('first', 2, new Uint8Array(8 * MiB)),
       wire.send('second', 2, new Uint8Array(8 * MiB)),
@@ -572,7 +599,7 @@ describe('the outgoing Cloudflare link queue', () => {
 
     wire.hold()
     const next = Promise.allSettled([
-      wire.send('fresh', 1, tiny),
+      wire.send('fresh', 1, new Uint8Array(MiB)),
       wire.send('fresh', 2, new Uint8Array(16 * MiB - 513)),
       wire.send('fresh', 3, Uint8Array.of(1)),
     ])
@@ -584,7 +611,7 @@ describe('the outgoing Cloudflare link queue', () => {
   it('coalesces waiting lossy frames before shedding a link above 32 MiB', async () => {
     const wire = deliveryLinks()
     const payload = new Uint8Array(MiB)
-    const held = [wire.send('viewer', 1, payload), wire.send('sibling', 1, payload)]
+    const held = [wire.send('viewer', 1, payload), wire.send('sibling', 1, payload), ...wire.holdWindow('sibling')]
     const superseded = Promise.allSettled(
       Array.from({ length: 14 }, (_, i) => wire.send('viewer', i + 2, new Uint8Array(MiB), 'video')),
     )
@@ -614,36 +641,58 @@ describe('the outgoing Cloudflare link queue', () => {
     const expected = [...Array(7710).fill(replaced), ...Array(3855).fill(dropped), sent]
     for (let round = 0; round < 2; round++) {
       wire.hold()
-      const first = wire.send('peer', 1, new Uint8Array(MiB))
+      const held = wire.holdWindow('peer')
       const waiting = expected.map((_, i) => wire.send('peer', i + 2, new Uint8Array(4096), 'cursor'))
       expect(await Promise.race([waiting[7709], 'waiting'])).toBe('waiting')
       expect(await Promise.race([waiting[7710], 'waiting'])).toEqual(dropped)
       wire.release()
-      await first
+      await Promise.all(held)
       // The first round's answer let go of its calls' frames.
       expect(await Promise.all(waiting)).toEqual(expected)
     }
     expect(wire.disposed).toEqual([])
   })
 
+  it.each([
+    ['video', [...Array(8).fill(outcome.dropped), outcome.sent]],
+    ['cursor', [...Array(7).fill(outcome.replaced), outcome.dropped, outcome.sent]],
+  ])("drops the calls video frames replaced, not a cursor's, past 32 MiB (%s first)", async (first, videoOutcomes) => {
+    const wire = deliveryLinks()
+    const held = [wire.send('peer', 1, new Uint8Array(MiB)), ...wire.holdWindow('peer')]
+    // Eight replaced frames of 4 MiB with their entries hold the 32 MiB.
+    const sendVideo = () =>
+      Array.from({ length: 9 }, (_, i) => wire.send('peer', i + 2, new Uint8Array(4 * MiB - 256), 'video'))
+    const sendCursor = () => [wire.send('peer', 11, tiny, 'cursor'), wire.send('peer', 12, tiny, 'cursor')]
+    const cursorFirst = first === 'cursor' ? sendCursor() : undefined
+    const video = sendVideo()
+    const cursor = cursorFirst ?? sendCursor()
+    await vi.advanceTimersByTimeAsync(50)
+    // A frame after the cursor's 50 ms wait replaces its older frame.
+    void wire.send('peer', 13, tiny, 'other')
+    wire.release()
+    await Promise.all(held)
+    expect(await Promise.all(video)).toEqual(videoOutcomes)
+    expect(await Promise.all(cursor)).toEqual([outcome.replaced, outcome.sent])
+  })
+
   const { sent, replaced } = outcome
   it.each([
-    [49, false, [1, 2, 3, 4, 5, 6], [sent, sent, sent, sent]],
-    [50, false, [1, 3, 4, 6], [replaced, sent, replaced, sent]],
-    [50, true, [1, 3, 4, 7], [replaced, sent, replaced, replaced]],
+    [49, false, [2, 3, 4, 5, 6], [sent, sent, sent, sent]],
+    [50, false, [4, 6], [replaced, replaced, replaced, sent]],
+    [50, true, [4, 7], [replaced, replaced, replaced, replaced]],
   ] as const)(
-    'orders waiting lossy frames after %i ms (enqueue = %s)',
+    'keeps the newest waiting lossy frame in its place after %i ms (enqueue = %s)',
     async (elapsed, enqueue, expected, outcomes) => {
       const wire = deliveryLinks()
-      const first = wire.send('peer', 1, new Uint8Array(MiB))
-      const firstSegment = [wire.send('peer', 2, tiny, 'cursor'), wire.send('peer', 3, tiny, 'cursor')]
+      const held = wire.holdWindow('peer')
+      const before = [wire.send('peer', 2, tiny, 'cursor'), wire.send('peer', 3, tiny, 'cursor')]
       const reliable = wire.send('peer', 4, tiny)
-      const secondSegment = [wire.send('peer', 5, tiny, 'cursor'), wire.send('peer', 6, tiny, 'cursor')]
+      const after = [wire.send('peer', 5, tiny, 'cursor'), wire.send('peer', 6, tiny, 'cursor')]
       await vi.advanceTimersByTimeAsync(elapsed)
       const latest = enqueue ? wire.send('peer', 7, tiny, 'cursor') : undefined
       wire.release()
-      await Promise.all([first, reliable, latest])
-      expect(await Promise.all([...firstSegment, ...secondSegment])).toEqual(outcomes)
+      await Promise.all([...held, reliable, latest])
+      expect(await Promise.all([...before, ...after])).toEqual(outcomes)
       expect(wire.received.map(([, seq]) => seq)).toEqual(expected)
     },
   )
@@ -652,11 +701,10 @@ describe('the outgoing Cloudflare link queue', () => {
     const held = Promise.withResolvers<number>()
     const reset = new Error('reset')
     const links = new Links(() => ({
-      telefuncLink: () => ({
-        take: (frame) =>
+      telefuncLink: () =>
+        linkEnd((frame) =>
           frame.kind === 'deliver' && frame.delivery.info.seq === 1 ? held.promise : Promise.reject(reset),
-        [Symbol.dispose]() {},
-      }),
+        ),
       async telefuncDurableObjectCall() {},
     }))
     onTestFinished(() => links.close())
@@ -681,7 +729,7 @@ describe('the outgoing Cloudflare link queue', () => {
     [18, 17, 'older', 'newer'],
   ] as const)('sheds the excess large frame with %i MiB waiting before %i MiB', async (older, newer, shed, keep) => {
     const wire = deliveryLinks()
-    const first = [wire.send('newer', 1, tiny), wire.send('older', 1, tiny)]
+    const first = [wire.send('newer', 1, new Uint8Array(MiB)), wire.send('older', 1, new Uint8Array(MiB))]
     const waiting = {
       older: wire.send('older', 2, new Uint8Array(older * MiB)),
       newer: wire.send('newer', 2, new Uint8Array(newer * MiB)),
@@ -700,7 +748,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const wire = deliveryLinks()
     const source = new Uint8Array(32 * MiB)
     source[0] = 0xfd
-    const first = wire.send('peer', 1, tiny)
+    const first = wire.send('peer', 1, new Uint8Array(MiB))
     const large = wire.send('peer', 2, binaryPayload(source))
     wire.release()
     await expect(Promise.all([first, large])).resolves.toEqual([0, 0])
@@ -718,7 +766,7 @@ describe('the outgoing Cloudflare link queue', () => {
     const payload = new Uint8Array(32 * MiB - spare)
     const names = Array.from({ length: count }, (_, i) => 'peer-' + i)
     const deliveries = Promise.allSettled(
-      names.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, payload, slot)]),
+      names.flatMap((name) => [wire.send(name, 1, new Uint8Array(MiB)), wire.send(name, 2, payload, slot)]),
     )
     wire.release()
     const second = slot === undefined ? 0 : outcome.sent
@@ -731,8 +779,8 @@ describe('the outgoing Cloudflare link queue', () => {
     const wire = deliveryLinks()
     const payload = new Uint8Array(32 * MiB)
     const waiting = Promise.allSettled([
-      wire.send('first', 1, tiny),
-      wire.send('second', 1, tiny),
+      wire.send('first', 1, new Uint8Array(MiB)),
+      wire.send('second', 1, new Uint8Array(MiB)),
       wire.send('first', 2, payload, 'video'),
       wire.send('second', 2, payload, 'video'),
       wire.send('second', 3, payload, 'video'),
@@ -745,7 +793,7 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it.each([false, true])('gives a small frame behind a large frame 2 s of grace (stalled = %s)', async (stalled) => {
     const wire = deliveryLinks()
-    const first = wire.send('peer', 1, tiny)
+    const first = wire.send('peer', 1, new Uint8Array(MiB))
     const waiting = Promise.allSettled([wire.send('peer', 2, new Uint8Array(17 * MiB)), wire.send('peer', 3, tiny)])
     await vi.advanceTimersByTimeAsync(1999)
     expect(wire.disposed).toEqual([])
@@ -770,6 +818,7 @@ describe('the outgoing Cloudflare link queue', () => {
     )
     await vi.advanceTimersByTimeAsync(1)
     const fast = wire.send('fast', 1, held)
+    const fastWindow = wire.holdWindow('fast')
     const old = wire.send('fast', 2, new Uint8Array(10 * 1024), 'cursor')
     const latest = wire.send('fast', 3, new Uint8Array(200 * 1024), 'cursor')
     await vi.advanceTimersByTimeAsync(1998)
@@ -779,6 +828,7 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual(['slow'])
     expect(vi.getTimerCount()).toBe(1)
     wire.release()
+    await Promise.all(fastWindow)
     await expect(Promise.all([slow, fast, old, latest])).resolves.toEqual([0, 0, outcome.replaced, outcome.sent])
     for (const outcome of await backlog) {
       expect(outcome).toMatchObject({
@@ -804,41 +854,60 @@ describe('the outgoing Cloudflare link queue', () => {
     ]).flat()
     const slow = ['slow-0', 'slow-1', 'slow-2']
     const pending = Promise.allSettled(
-      slow.flatMap((name) => [wire.send(name, 1, tiny), wire.send(name, 2, new Uint8Array(size * MiB))]),
+      slow.flatMap((name) => [wire.send(name, 1, new Uint8Array(MiB)), wire.send(name, 2, new Uint8Array(size * MiB))]),
     )
-    expect(wire.disposed).toEqual(['slow-0'])
     wire.release()
     await expect(Promise.all(fast)).resolves.toEqual(Array.from({ length: cursors }, () => [0, outcome.sent]).flat())
     expect((await pending).map(({ status }) => status)).toEqual([
       'fulfilled',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
       'rejected',
-      'fulfilled',
-      'fulfilled',
-      'fulfilled',
-      'fulfilled',
     ])
+    expect(wire.disposed).toEqual([])
   })
 
-  it('sheds one stalled reliable link while a shared fan-out drains', async () => {
+  it('refuses the reliable frame past the budget while a shared fan-out drains', async () => {
     const wire = deliveryLinks()
     const shared = new Uint8Array(15 * MiB)
     const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
     const deliveries = Promise.allSettled(
       healthy.map((name) => {
-        void wire.send(name, 1, tiny)
+        void wire.send(name, 1, new Uint8Array(MiB))
         return wire.send(name, 2, shared)
       }),
     )
     const slow = Promise.allSettled(
       ['slow-0', 'slow-1'].map((name) => {
-        void wire.send(name, 1, tiny)
+        void wire.send(name, 1, new Uint8Array(MiB))
         return wire.send(name, 2, new Uint8Array(9 * MiB))
       }),
     )
-    expect(wire.disposed).toEqual(['slow-0'])
     wire.release()
     expect(await deliveries).toEqual(Array(10).fill({ status: 'fulfilled', value: 0 }))
-    expect((await slow).map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+    expect((await slow).map(({ status }) => status)).toEqual(['fulfilled', 'rejected'])
+    expect(wire.disposed).toEqual([])
+  })
+
+  it('keeps a shared fan-out whole past 32 MiB, shedding the slow live link holding the most', async () => {
+    const wire = deliveryLinks()
+    const slow = ['slow-0', 'slow-1'].map((name) => {
+      void wire.send(name, 1, new Uint8Array(MiB))
+      return Promise.allSettled(Array.from({ length: 20 }, (_, i) => wire.send(name, i + 2, new Uint8Array(MiB / 2))))
+    })
+    const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
+    for (const name of healthy) void wire.send(name, 1, new Uint8Array(MiB))
+    const shared = Array.from({ length: 32 }, () => new Uint8Array(MiB / 2))
+    const deliveries = Promise.allSettled(
+      shared.flatMap((payload, i) => healthy.map((name) => wire.send(name, i + 2, payload))),
+    )
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    expect(await deliveries).toEqual(Array(320).fill({ status: 'fulfilled', value: 0 }))
+    expect((await slow[0]!).every(({ status }) => status === 'rejected')).toBe(true)
+    expect(await slow[1]).toEqual(Array(20).fill({ status: 'fulfilled', value: 0 }))
   })
 
   it.each([
@@ -849,10 +918,13 @@ describe('the outgoing Cloudflare link queue', () => {
     const wire = deliveryLinks()
     const shared = new Uint8Array(sharedMiB * MiB)
     const healthy = Array.from({ length: 10 }, (_, i) => 'healthy-' + i)
-    const reliable = [...healthy, 'slow'].map((name) => wire.send(name, 1, tiny))
+    const reliable = [...healthy, 'slow'].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
     const deliveries = Promise.allSettled(healthy.map((name) => wire.send(name, 2, shared, slot)))
     if (reliableMiB > 0) {
-      reliable.push(wire.send('reliable', 1, tiny), wire.send('reliable', 2, new Uint8Array(reliableMiB * MiB)))
+      reliable.push(
+        wire.send('reliable', 1, new Uint8Array(MiB)),
+        wire.send('reliable', 2, new Uint8Array(reliableMiB * MiB)),
+      )
     }
     const slow = Promise.allSettled([wire.send('slow', 2, new Uint8Array(slowMiB * MiB), slot)])
     wire.release()
@@ -872,34 +944,33 @@ describe('the outgoing Cloudflare link queue', () => {
     const first = wire.send('text', 1, new Uint8Array(MiB))
     const payload = 'x'.repeat(MiB / 2)
     const text = Promise.allSettled(Array.from({ length: 64 }, (_, i) => wire.send('text', i + 2, payload)))
-    expect(wire.disposed).toEqual(['text'])
     wire.release()
     await first
-    expect((await text).map(({ status }) => status)).toEqual(Array(64).fill('rejected'))
-    expect(wire.received).toEqual([['text', 1]])
+    expect((await text).map(({ status }) => status)).toEqual([...Array(63).fill('fulfilled'), 'rejected'])
+    expect(wire.received).toHaveLength(64)
+    expect(wire.disposed).toEqual([])
   })
 
-  it('sheds stalled links sharing 30 MiB ahead of a 5 MiB reliable peer', async () => {
+  it('sheds the links sharing 30 MiB for a 5 MiB reliable frame within its share', async () => {
     const wire = deliveryLinks()
     const shared = [new Uint8Array(15 * MiB), new Uint8Array(15 * MiB)]
     const slow = Promise.allSettled(
       ['slow-0', 'slow-1'].flatMap((name) => {
-        void wire.send(name, 1, tiny)
+        void wire.send(name, 1, new Uint8Array(MiB))
         return shared.map((payload, i) => wire.send(name, i + 2, payload))
       }),
     )
-    void wire.send('healthy', 1, tiny)
-    const healthy = Promise.allSettled([wire.send('healthy', 2, new Uint8Array(5 * MiB))])
+    const healthy = [wire.send('healthy', 1, new Uint8Array(MiB)), wire.send('healthy', 2, new Uint8Array(5 * MiB))]
     expect(wire.disposed).toEqual(['slow-0', 'slow-1'])
     wire.release()
-    expect(await healthy).toEqual([{ status: 'fulfilled', value: 0 }])
+    await expect(Promise.all(healthy)).resolves.toEqual([0, 0])
     expect((await slow).map(({ status }) => status)).toEqual(Array(4).fill('rejected'))
   })
 
-  it('sheds a reliable link when the heaviest link holds only shared lossy frames', async () => {
+  it('counts only reliable frames against the budget a reliable frame must fit', async () => {
     const wire = deliveryLinks()
     const shared = new Uint8Array(12 * MiB)
-    const first = ['lossy', 'reliable-1', 'reliable-2'].map((name) => wire.send(name, 1, tiny))
+    const first = ['lossy', 'reliable-1', 'reliable-2'].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
     const lossy = [wire.send('lossy', 2, shared, 'camera'), wire.send('lossy', 3, shared, 'screen')]
     const reliable = Promise.allSettled([
       wire.send('reliable-1', 2, shared),
@@ -907,11 +978,74 @@ describe('the outgoing Cloudflare link queue', () => {
       wire.send('reliable-1', 3, new Uint8Array(10 * MiB)),
       wire.send('reliable-2', 3, new Uint8Array(11 * MiB)),
     ])
-    expect(wire.disposed).toEqual(['reliable-2'])
     wire.release()
     await Promise.all(first)
     await expect(Promise.all(lossy)).resolves.toEqual([outcome.sent, outcome.sent])
-    expect((await reliable).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'rejected'])
+    expect((await reliable).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'rejected'])
+    expect(wire.disposed).toEqual([])
+  })
+
+  it('keeps a slow live link open past 32 MiB and refuses only the frames that would wait past it', async () => {
+    const wire = deliveryLinks()
+    const first = wire.send('room', 1, new Uint8Array(MiB))
+    const quiet = [2, 3, 4].map((seq) => wire.send('room', seq, new Uint8Array(100 * 1024)))
+    const flood = Promise.allSettled(
+      Array.from({ length: 40 }, (_, i) => wire.send('room', i + 5, new Uint8Array(MiB))),
+    )
+    await vi.advanceTimersByTimeAsync(1999)
+    wire.release()
+    await expect(Promise.all([first, ...quiet])).resolves.toEqual([0, 0, 0, 0])
+    const outcomes = await flood
+    expect(outcomes.slice(0, 31)).toEqual(Array(31).fill({ status: 'fulfilled', value: 0 }))
+    expect(outcomes.slice(31)).toEqual(
+      Array(9).fill({
+        status: 'rejected',
+        reason: new Error("Cloudflare link to 'room' exceeded the outgoing queue budget"),
+      }),
+    )
+    expect(wire.received).toEqual(Array.from({ length: 35 }, (_, i) => ['room', i + 1]))
+    expect(wire.disposed).toEqual([])
+  })
+
+  it('refuses a call that would wait past 32 MiB without leaving its invoke unhandled', async () => {
+    const wire = deliveryLinks()
+    const sent = Array.from({ length: 32 }, (_, i) => wire.send('room', i + 1, new Uint8Array(MiB)))
+    const timers = vi.getTimerCount()
+    const options = { bytes: MiB, deadline: Date.now() + 1000 }
+    const refused = wire.call('room', Promise.reject(new Error('never invoked')), options)
+    expect(vi.getTimerCount()).toBe(timers)
+    await expect(refused).rejects.toThrow('queue budget')
+    wire.release()
+    await Promise.allSettled(sent)
+  })
+
+  it('lets a small reliable frame wait alone on a full window past 32 MiB, shedding the line holding the most', async () => {
+    const wire = deliveryLinks()
+    const slow = Promise.allSettled(
+      ['slow-0', 'slow-1'].flatMap((name) => [
+        wire.send(name, 1, new Uint8Array(MiB)),
+        wire.send(name, 2, new Uint8Array(HARD_QUEUE_BYTES / 2 - ENTRY_BYTES - 50)),
+      ]),
+    )
+    const held = wire.holdWindow('chat')
+    const chat = wire.send('chat', 2, tiny)
+    expect(wire.disposed).toEqual(['slow-0'])
+    wire.release()
+    await Promise.all(held)
+    await expect(chat).resolves.toBe(0)
+    expect((await slow).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'fulfilled'])
+  })
+
+  it('counts a waiting large frame against the budget once a frame would wait behind it', async () => {
+    const wire = deliveryLinks()
+    const sent = [wire.send('big', 1, new Uint8Array(MiB)), wire.send('big', 2, new Uint8Array(17 * MiB))]
+    const behind = Promise.allSettled([wire.send('big', 3, new Uint8Array(16 * MiB))])
+    wire.release()
+    await expect(Promise.all(sent)).resolves.toEqual([0, 0])
+    expect(await behind).toMatchObject([
+      { status: 'rejected', reason: { message: expect.stringContaining('queue budget') } },
+    ])
+    expect(wire.disposed).toEqual([])
   })
 
   it.each([
@@ -928,14 +1062,14 @@ describe('the outgoing Cloudflare link queue', () => {
     void healthy.catch(() => {})
     const slow = Promise.allSettled(
       Array.from({ length: peers }, (_, i) => [
-        wire.send('slow-' + i, 1, tiny),
+        wire.send('slow-' + i, 1, new Uint8Array(MiB)),
         wire.send('slow-' + i, 2, new Uint8Array(stalled * MiB)),
       ]).flat(),
     )
-    expect(wire.disposed).toEqual(['slow-0'])
     wire.release()
     await expect(healthy).resolves.toEqual([0, 0, outcome.sent])
     expect((await slow).filter(({ status }) => status === 'rejected')).toHaveLength(1)
+    expect(wire.disposed).toEqual([])
     expect(wire.received.filter(([name]) => name === 'alice')).toEqual([
       ['alice', 1],
       ['alice', 2],
@@ -952,7 +1086,9 @@ describe('the outgoing Cloudflare link queue', () => {
   ])('drops the heaviest lossy frame at hard pressure (%j lossy, %j reliable)', async (sizes, reliable, dropped) => {
     const wire = deliveryLinks()
     const names = [...sizes.map((_, i) => 'lossy-' + i), 'reliable', 'cursor']
-    const held = names.map((name) => wire.send(name, 1, name === 'cursor' ? new Uint8Array(MiB) : tiny))
+    const held = names.flatMap((name) =>
+      name === 'cursor' ? wire.holdWindow(name) : wire.send(name, 1, new Uint8Array(MiB)),
+    )
     const shared = new Uint8Array((reliable[0] ?? 0) * MiB)
     const reliableAnswers = reliable.map((size, i) =>
       wire.send('reliable', i + 2, size === reliable[0] ? shared : new Uint8Array(size * MiB)),
@@ -978,6 +1114,7 @@ describe('the outgoing Cloudflare link queue', () => {
   ] as const)('drops a stalled lossy frame before shedding %s', async (_case, target, size, slot, lossySize) => {
     const wire = deliveryLinks()
     const held = [...new Set(['first', target])].map((name) => wire.send(name, 1, new Uint8Array(MiB)))
+    held.push(...wire.holdWindow(target))
     const frames = [
       wire.send(target, 2, new Uint8Array(size), slot),
       wire.send('first', 3, new Uint8Array(lossySize), 'cam'),
@@ -1000,7 +1137,7 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it.each([17, 18])('keeps a cursor whose replacement competes with a %i MiB reliable frame', async (size) => {
     const wire = deliveryLinks()
-    const held = [wire.send('viewer', 1, new Uint8Array(MiB)), wire.send('sibling', 1, tiny)]
+    const held = [wire.send('viewer', 1, new Uint8Array(MiB)), wire.send('sibling', 1, new Uint8Array(MiB))]
     const waiting = Promise.allSettled([
       wire.send('viewer', 2, new Uint8Array(1024), 'cursor'),
       wire.send('sibling', 2, new Uint8Array(size * MiB)),
@@ -1015,14 +1152,35 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it.each([32, 33])('drops a %i MiB lossy frame behind a waiting reliable frame', async (size) => {
     const wire = deliveryLinks()
-    const first = wire.send('viewer', 1, new Uint8Array(MiB))
+    const held = wire.holdWindow('viewer')
     const reliable = Promise.allSettled([wire.send('viewer', 2, new Uint8Array(1024))])
     const lossy = wire.send('viewer', 3, new Uint8Array(size * MiB), 'cursor')
     wire.release()
     await expect(lossy).resolves.toEqual(outcome.dropped)
     expect(await reliable).toEqual([{ status: 'fulfilled', value: 0 }])
-    await first
+    await Promise.all(held)
     expect(wire.disposed).toEqual([])
+  })
+
+  it('sends small frames past large ones: a large lossy frame waiting for room holds back its slot and reliable frames', async () => {
+    const wire = deliveryLinks()
+    const answers = [wire.send('peer', 1, new Uint8Array(4 * MiB), 'video')]
+    for (let seq = 2; seq <= 51; seq++) answers.push(wire.send('peer', seq, tiny, 'cursor-' + seq))
+    answers.push(wire.send('peer', 52, tiny))
+    await Promise.resolve()
+    expect(wire.received.map(([, seq]) => seq)).toEqual(Array.from({ length: 52 }, (_, i) => i + 1))
+    answers.push(
+      wire.send('peer', 53, new Uint8Array(4 * MiB), 'video'),
+      wire.send('peer', 54, tiny, 'cursor-2'),
+      wire.send('peer', 55, tiny, 'video'),
+      wire.send('peer', 56, tiny),
+      wire.send('peer', 57, tiny, 'cursor-3'),
+    )
+    await Promise.resolve()
+    expect(wire.received.map(([, seq]) => seq).slice(52)).toEqual([54])
+    wire.release()
+    await Promise.all(answers)
+    expect(wire.received.map(([, seq]) => seq).slice(53)).toEqual([53, 55, 56, 57])
   })
 
   it('drops an oversized lossy frame before opening the carrier', async () => {
@@ -1034,7 +1192,7 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('drops a sole large lossy frame before shedding a heavier reliable sibling', async () => {
     const wire = deliveryLinks()
-    const held = [wire.send('viewer', 1, tiny), wire.send('sibling', 1, tiny)]
+    const held = [wire.send('viewer', 1, new Uint8Array(MiB)), wire.send('sibling', 1, new Uint8Array(MiB))]
     const waiting = Promise.allSettled([
       wire.send('sibling', 2, new Uint8Array(18 * MiB)),
       wire.send('viewer', 2, new Uint8Array(17 * MiB), 'cursor'),
@@ -1050,14 +1208,14 @@ describe('the outgoing Cloudflare link queue', () => {
 
   it('keeps the waiting cursor and its place when its replacement would overflow the same link', async () => {
     const wire = deliveryLinks()
-    const first = wire.send('peer', 1, new Uint8Array(MiB))
+    const held = wire.holdWindow('peer')
     const old = wire.send('peer', 2, tiny, 'cursor')
     const other = wire.send('peer', 3, tiny, 'other')
     await expect(wire.send('peer', 4, new Uint8Array(16 * MiB), 'cursor')).resolves.toEqual(outcome.dropped)
     wire.release()
-    await expect(Promise.all([first, old, other])).resolves.toEqual([0, outcome.sent, outcome.sent])
+    await Promise.all(held)
+    await expect(Promise.all([old, other])).resolves.toEqual([outcome.sent, outcome.sent])
     expect(wire.received).toEqual([
-      ['peer', 1],
       ['peer', 2],
       ['peer', 3],
     ])
@@ -1072,9 +1230,10 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   const taken: number[] = []
   let free = 0
   let answering = 0
+  let gateMs = 1
   const links = new Links(() => ({
-    telefuncLink: () => ({
-      take(frame) {
+    telefuncLink: () =>
+      linkEnd((frame) => {
         if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
         const { seq } = frame.delivery.info
         taken.push(seq)
@@ -1089,12 +1248,10 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
             answering--
             resolve(0)
           },
-          free + roundMs / 2 - Date.now(),
+          Math.ceil((free + roundMs / 2) / gateMs) * gateMs - Date.now(),
         )
         return promise
-      },
-      [Symbol.dispose]() {},
-    }),
+      }),
     async telefuncDurableObjectCall() {},
   }))
   onTestFinished(() => links.close())
@@ -1103,6 +1260,19 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
     publish: cursor.publish,
     stream: cursor.stream,
     taken,
+    lags,
+    /** Moves the peer `ms` away. */
+    set roundMs(ms: number) {
+      roundMs = ms
+    },
+    /** Serves each frame for `ms`. */
+    set serveMs(ms: number) {
+      serveMs = ms
+    },
+    /** Lets its answers go together every `ms`, as workerd's output gate does once a storage write is confirmed. */
+    set gateMs(ms: number) {
+      gateMs = ms
+    },
     get answering() {
       return answering
     },
@@ -1117,19 +1287,20 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   }
 }
 
-/** A peer whose `carrier`-th link answers a frame `answer(carrier)` ms after it went, or fails it where that is null. */
+/** A peer whose `carrier`-th link answers a frame `answer(carrier)` ms after it went, or fails it 300 ms after where
+ *  that is null. */
 function timedPeer(answer: (carrier: number) => number | null) {
   let carriers = 0
   const links = new Links(() => {
     const carrier = ++carriers
     return {
-      telefuncLink: () => ({
-        take: () => {
+      telefuncLink: () =>
+        linkEnd(async () => {
           const ms = answer(carrier)
-          return new Promise((resolve, reject) => setTimeout(ms === null ? reject : resolve, ms ?? 300, 0))
-        },
-        [Symbol.dispose]() {},
-      }),
+          await new Promise((resolve) => setTimeout(resolve, ms ?? 300))
+          if (ms === null) throw new Error('The peer failed the frame')
+          return 0
+        }),
       async telefuncDurableObjectCall() {},
     }
   })
@@ -1162,6 +1333,30 @@ function publisher(links: Links, published?: Map<number, number>) {
       return seq
     },
   }
+}
+
+/** 20 members' cursors at 30 Hz, each in a turn of its own, and a chat message at 10 Hz unless `chat` is false. */
+function crowd(peer: Peer, { chat = true, each = () => {} }: { chat?: boolean; each?: () => void } = {}) {
+  const slots = new Map<number, string>()
+  const outcomes = new Map<number, unknown>()
+  /** Publishes for `ms`. */
+  async function room(ms: number) {
+    const from = peer.seq
+    for (let tick = 0; tick < ms / 33; tick++) {
+      for (let member = 0; member < 20; member++) {
+        const answer = peer.publish(String(member))
+        const seq = peer.seq
+        slots.set(seq, String(member))
+        void answer.then((outcome) => outcomes.set(seq, outcome))
+        await vi.advanceTimersByTimeAsync(1)
+        each()
+      }
+      if (chat && tick % 3 === 0) void peer.publish()
+      await vi.advanceTimersByTimeAsync(13)
+    }
+    return { from, to: peer.seq }
+  }
+  return { room, slots, outcomes }
 }
 
 describe("the outgoing Cloudflare link's lossy frames, on a peer that serves them in its own time", () => {
@@ -1219,6 +1414,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     await vi.advanceTimersByTimeAsync(500)
     expect(peer.answering).toBe(0)
     const burst = Array.from({ length: 10 }, () => peer.publish('cursor'))
+    await Promise.resolve()
     expect(peer.taken.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => peer.seq - 9 + i))
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await Promise.all(burst)).toEqual(burst.map(() => outcome.sent))
@@ -1244,12 +1440,10 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     let ms = 10
     const peer = timedPeer(() => ms)
     void peer.publish('cursor')
-    // Reliable frames keep the link open for 11 s.
-    for (let i = 0; i < 22; i++) {
-      void peer.publish()
-      await vi.advanceTimersByTimeAsync(500)
-    }
+    await vi.advanceTimersByTimeAsync(500)
     ms = 500
+    // The cursor keeps the link open while the 10 ms round ages out of its 10 s window.
+    await peer.stream(60, 11_000)
     const answers = await peer.stream(60, 1_000)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await Promise.all(answers)).toEqual(answers.map(() => outcome.sent))
@@ -1259,6 +1453,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     const peer = servingPeer(70, 83)
     await peer.stream(60, 2_000)
     void peer.publish('cursor')
+    await Promise.resolve()
     expect(peer.taken).not.toContain(peer.seq)
     // The peer's answers and the link's idle timer.
     expect(vi.getTimerCount()).toBe(peer.answering + 1)
@@ -1266,20 +1461,190 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('waiting before a reliable frame go with it, and those after it keep waiting', async () => {
+  it('share a peer that falls behind fairly between their slots, and go whole again once it catches up', async () => {
+    const peer = servingPeer(70, 1)
+    const { room, slots, outcomes } = crowd(peer)
+    await room(3_000)
+    // Each frame now takes the peer 10 ms: it serves 100 of the 630 a second.
+    peer.serveMs = 10
+    await room(4_000)
+    const behind = await room(2_000)
+    peer.serveMs = 1
+    await room(2_000)
+    const caughtUp = await room(2_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const seqs = ({ from, to }: { from: number; to: number }) =>
+      Array.from({ length: to - from }, (_, i) => from + 1 + i)
+    const perSlot = new Map<string, number>()
+    for (const seq of seqs(behind)) {
+      const slot = slots.get(seq)
+      if (slot === undefined) expect(peer.lags.get(seq)).toBeLessThan(600)
+      else if (peer.taken.includes(seq)) perSlot.set(slot, (perSlot.get(slot) ?? 0) + 1)
+    }
+    expect(Math.max(...perSlot.values()) - Math.min(...perSlot.values())).toBeLessThanOrEqual(2)
+    const cursors = seqs(caughtUp).filter((seq) => slots.has(seq))
+    expect(cursors.map((seq) => outcomes.get(seq))).toEqual(cursors.map(() => outcome.sent))
+  })
+
+  it.each([7, 21, 35])('go whole again once a peer they share catches up %i ms into a round', async (ms) => {
+    const peer = servingPeer(70, 1)
+    const { room, slots, outcomes } = crowd(peer)
+    await room(3_000)
+    peer.serveMs = 10
+    // As long behind as the test above, to the turn, so that `ms` moves the catching up within a round.
+    await room(4_000)
+    await room(2_000)
+    setTimeout(() => {
+      peer.serveMs = 1
+    }, ms)
+    await room(2_000)
+    const { from, to } = await room(2_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const cursors = Array.from({ length: to - from }, (_, i) => from + 1 + i).filter((seq) => slots.has(seq))
+    expect(cursors.map((seq) => outcomes.get(seq))).toEqual(cursors.map(() => outcome.sent))
+  })
+
+  it('keep a peer that stays behind paced once the round they learned in time leaves its window', async () => {
+    const peer = servingPeer(70, 1)
+    let most = 0
+    const { room } = crowd(peer, { chat: false, each: () => (most = Math.max(most, peer.answering)) })
+    await room(4_000)
+    // The peer moves away and serves each frame in 10 ms: 100 of the 600 a second.
+    peer.roundMs = 500
+    peer.serveMs = 10
+    await room(4_000)
+    peer.roundMs = 70
+    await room(2_000)
+    most = 0
+    // Past the 10 s window of the round learned before the peer fell behind.
+    await room(12_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    // Never more than the peer serves in a second.
+    expect(most).toBeLessThanOrEqual(100)
+  })
+
+  it('keep a peer that falls behind paced while its answers arrive together', async () => {
+    const peer = servingPeer(70, 1)
+    const { room } = crowd(peer)
+    await room(3_000)
+    // Each frame now takes the peer 4 ms, and its answers leave together every 20 ms.
+    peer.gateMs = 20
+    peer.serveMs = 4
+    await room(2_000)
+    const behind = await room(8_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(peer.lagSince(behind.from)).toBeLessThan(300)
+  })
+
+  it('carry at most one frame of a slot per take while behind, however fast it publishes beside chat', async () => {
+    const take = vi.spyOn(LinkEnd.prototype, 'take')
+    onTestFinished(() => void take.mockRestore())
+    const peer = servingPeer(70, 1)
+    const blaster = new Set<number>()
+    async function publish(ms: number) {
+      for (let tick = 0; tick < ms; tick++) {
+        void peer.publish('blaster')
+        blaster.add(peer.seq)
+        // 19 members chatting at 10 Hz.
+        if (tick % 5 === 0) void peer.publish()
+        await vi.advanceTimersByTimeAsync(1)
+      }
+    }
+    await publish(1_000)
+    peer.roundMs = 500
+    peer.serveMs = 2
+    await publish(4_000)
+    const from = take.mock.calls.length
+    await publish(3_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const perTake = take.mock.calls
+      .slice(from)
+      .map(([frames]) => frames.filter((frame) => frame.kind === 'deliver' && blaster.has(frame.delivery.info.seq)))
+      .filter((frames) => frames.length > 0)
+    // A take a 500 ms round for 3 s, and one for the last frame: the chat leaves in takes of its own.
+    expect(perTake.length).toBeLessThanOrEqual(7)
+    expect(Math.max(...perTake.map((frames) => frames.length))).toBe(1)
+  })
+
+  it('wait for the next take while the reliable frames among them leave at once', async () => {
     const peer = servingPeer(70, 83)
     await peer.stream(60, 2_000)
-    const lossy = [peer.publish('cursor'), peer.publish('other')]
-    const seq = peer.seq + 1
-    expect(peer.taken).not.toContain(seq - 2)
-    expect(peer.taken).not.toContain(seq - 1)
-    const reliable = peer.publish()
-    void peer.publish('cursor')
-    expect(peer.taken.slice(-3)).toEqual([seq - 2, seq - 1, seq])
-    expect(peer.taken).not.toContain(seq + 1)
+    const seq = peer.seq
+    const waiting = [peer.publish('other'), peer.publish(), peer.publish('cursor')]
+    await Promise.resolve()
+    expect(peer.taken.slice(-1)).toEqual([seq + 2])
     await vi.advanceTimersByTimeAsync(5_000)
-    expect(await Promise.all([...lossy, reliable])).toEqual([outcome.sent, outcome.sent, 0])
+    expect(peer.taken.slice(-3)).toEqual([seq + 2, seq + 1, seq + 3])
+    expect(await Promise.all(waiting)).toEqual([outcome.sent, 0, outcome.sent])
   })
 })
 
 type Peer = ReturnType<typeof servingPeer>
+
+describe("the outgoing Cloudflare link's takes", () => {
+  beforeEach(useFakeTimers)
+
+  /** A peer that answers each frame as `receive` does, and the frames of each take, by seq or kind. */
+  function peer(receive: (frame: Frame) => unknown = () => 0) {
+    const take = vi.spyOn(LinkEnd.prototype, 'take')
+    onTestFinished(() => void take.mockRestore())
+    const links = new Links(() => ({ telefuncLink: () => linkEnd(receive), async telefuncDurableObjectCall() {} }))
+    onTestFinished(() => links.close())
+    const takes = () =>
+      take.mock.calls.map(([frames]) =>
+        frames.map((frame) => (frame.kind === 'deliver' ? frame.delivery.info.seq : frame.kind)),
+      )
+    return { links, takes }
+  }
+  const target = { name: 'peer' }
+  const delivery = (seq: number) => ({
+    kind: 'deliver' as const,
+    delivery: { routes: [], payload: tiny, info: { seq, timestamp: 0 } },
+  })
+
+  it('send a lone frame as its turn ends, with no timer of their own', async () => {
+    const { links, takes } = peer()
+    const answer = links.send(target, delivery(1))
+    expect(takes()).toEqual([])
+    // The link's idle close.
+    expect(vi.getTimerCount()).toBe(1)
+    await Promise.resolve()
+    expect(takes()).toEqual([[1]])
+    expect(await answer).toBe(0)
+  })
+
+  it('carry every frame of a turn that its receiver answers at intake', async () => {
+    const { links, takes } = peer()
+    const answers = [
+      links.send(target, delivery(1)),
+      links.send(target, delivery(2), { slot: 'cursor' }),
+      links.send(target, delivery(3)),
+    ]
+    await Promise.resolve()
+    expect(takes()).toEqual([[1, 2, 3]])
+    expect(await Promise.all(answers)).toEqual([0, outcome.sent, 0])
+  })
+
+  it('send a frame whose answer waits in a take of its own, after the frames before it', async () => {
+    const { links, takes } = peer((frame) => (frame.kind === 'deliver' ? 0 : null))
+    void links.send(target, delivery(1), { slot: 'cursor' })
+    void links.send(target, settledFrame('publish', tiny), { settled: 'publish' })
+    void links.send(target, delivery(2), { slot: 'other' })
+    await Promise.resolve()
+    expect(takes()).toEqual([[1], ['publish'], [2]])
+  })
+
+  it('reject only the call whose frame its receiver failed', async () => {
+    const refused = new Error('refused')
+    const { links } = peer((frame) => {
+      if (frame.kind === 'deliver' && frame.delivery.info.seq === 2) throw refused
+      return 0
+    })
+    const answers = Promise.allSettled([1, 2, 3].map((seq) => links.send(target, delivery(seq))))
+    expect(await answers).toEqual([
+      { status: 'fulfilled', value: 0 },
+      { status: 'rejected', reason: refused },
+      { status: 'fulfilled', value: 0 },
+    ])
+  })
+})
