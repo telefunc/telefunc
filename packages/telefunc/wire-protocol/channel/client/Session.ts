@@ -23,13 +23,20 @@ class Session {
   readonly connections = new Map<string, ClientConnection>()
   /** A call's own session closes its connection with its last channel. */
   readonly idleTimeout: 0 | undefined
-  readonly gcRegistry: GcRegistry
+  /** As on the server: a Worker can't clean up a request's values in another request. */
+  private readonly ownGcRegistry: GcRegistry | null
 
   constructor({ url, perCall }: { url: string; perCall: boolean }) {
     this.url = url
     this.idleTimeout = perCall ? 0 : undefined
-    // As on the server: a Worker can't clean up a request's values in another request.
-    this.gcRegistry = perCall && isCloudflareWorkers() ? new GcRegistry() : getGcRegistry()
+    this.ownGcRegistry = perCall && isCloudflareWorkers() ? new GcRegistry() : null
+  }
+
+  /** Where its values are tracked till the app lets them go. */
+  get gcRegistry(): GcRegistry {
+    // Looked up at the first value, not before: the page's registry listens for `pagehide`, which a channel's
+    // transports must hear first.
+    return this.ownGcRegistry ?? getGcRegistry()
   }
 
   /** The URL of a request of `kind` to its server. */
