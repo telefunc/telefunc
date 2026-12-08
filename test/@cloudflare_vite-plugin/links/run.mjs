@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { withWorker, waitFor, checkSequence, checkReceipts, checkDelivery, measure } from './workerd.mjs'
+import { withWorker, waitFor, waitForIdle, checkSequence, checkReceipts, checkDelivery, measure } from './workerd.mjs'
 
 const MiB = 1024 * 1024
 // The first frame a receiver holds: larger than a link's small frames, so the large frames after it wait for its answer.
@@ -455,10 +455,12 @@ async function sharedPressure(request, mode, sharedSizes, slowSizes, stall) {
     (values) => values.every((seqs) => seqs.length >= sharedSizes.length),
   )
   for (const seqs of healthySeqs) checkSequence(seqs, sharedSizes.length)
-  const deliveries = await waitFor(
+  await waitFor(
     () => Promise.all(slow.map(received)),
     (values) => values.every((seqs) => seqs.length > 0) && values.some((seqs) => seqs.length === slowSizes.length),
   )
+  await waitForIdle(request)
+  const deliveries = await Promise.all(slow.map(received))
   for (const seqs of deliveries) checkSequence(seqs, seqs.length)
   const delivered = deliveries.map((seqs) => seqs.length).sort((a, b) => a - b)
   assert(delivered[0] < slowSizes.length, JSON.stringify(deliveries))
@@ -502,10 +504,12 @@ async function mixedPressure(request, peers, docMiB, camMiB, slowMiB) {
   const received = (target) => request('receiver-stats', target)
   await checkDelivery(request, { id, mode }, 2)
   await checkDelivery(request, { id, mode: mode + '-cam' }, 1)
-  const deliveries = await waitFor(
+  await waitFor(
     () => Promise.all(slow.map(received)),
     (values) => values.reduce((sum, seqs) => sum + seqs.length, 0) >= 2 * peers - 1,
   )
+  await waitForIdle(request)
+  const deliveries = await Promise.all(slow.map(received))
   assert.deepEqual(deliveries.map((seqs) => seqs.length).sort(), [1, ...Array(peers - 1).fill(2)])
   for (const seqs of deliveries) checkSequence(seqs, seqs.length)
   const aliceOpens = (await request('counters', { id })) - opensBefore
@@ -531,10 +535,12 @@ async function pressure(request, mode, reliable, slow, dropped, cursors = 0) {
   assert.equal(answers.length, frames.length)
   assert(answers.every(Number.isInteger), JSON.stringify(answers))
   const received = ({ stats }) => request('receiver-stats', stats)
-  const deliveries = await waitFor(
+  await waitFor(
     () => Promise.all(receivers.map(received)),
     (values) => values.reduce((sum, seqs) => sum + seqs.length, 0) >= frames.length - dropped,
   )
+  await waitForIdle(request)
+  const deliveries = await Promise.all(receivers.map(received))
   let lost = 0
   for (const [i, { count, stall }] of receivers.entries()) {
     const seqs = deliveries[i]

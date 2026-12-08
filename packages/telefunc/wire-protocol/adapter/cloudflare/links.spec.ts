@@ -700,11 +700,16 @@ describe('the outgoing Cloudflare link queue', () => {
   it('rejects the frames a lossy frame replaced when it fails', async () => {
     const held = Promise.withResolvers<number>()
     const reset = new Error('reset')
+    const taken: number[] = []
     const links = new Links(() => ({
       telefuncLink: () =>
-        linkEnd((frame) =>
-          frame.kind === 'deliver' && frame.delivery.info.seq === 1 ? held.promise : Promise.reject(reset),
-        ),
+        linkEnd((frame) => {
+          if (frame.kind !== 'deliver') throw new Error('Expected a delivery')
+          const { seq } = frame.delivery.info
+          if (seq === 1) return held.promise
+          taken.push(seq)
+          return Promise.reject(reset)
+        }),
       async telefuncDurableObjectCall() {},
     }))
     onTestFinished(() => links.close())
@@ -715,12 +720,13 @@ describe('the outgoing Cloudflare link queue', () => {
       }
       return slot === undefined ? links.send({ name: 'peer' }, frame) : links.send({ name: 'peer' }, frame, { slot })
     }
-    const first = send(1, MiB)
+    const first = Array.from({ length: WINDOW_BYTES / LARGE_BYTES }, () => send(1, LARGE_BYTES - ENTRY_BYTES))
     const cursor = Promise.allSettled([send(2, 1, 'cursor'), send(3, 1, 'cursor')])
     await vi.advanceTimersByTimeAsync(50)
     held.resolve(0)
-    await first
+    await Promise.all(first)
     expect(await cursor).toEqual(Array(2).fill({ status: 'rejected', reason: reset }))
+    expect(taken).toEqual([3])
   })
 
   it.each([
@@ -1048,6 +1054,15 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
+  it('counts a payload once where a waiting large frame and the frame behind it share it', async () => {
+    const wire = deliveryLinks()
+    const payload = new Uint8Array(17 * MiB)
+    const sent = [wire.send('big', 1, new Uint8Array(MiB)), wire.send('big', 2, payload), wire.send('big', 3, payload)]
+    wire.release()
+    await expect(Promise.all(sent)).resolves.toEqual([0, 0, 0])
+    expect(wire.disposed).toEqual([])
+  })
+
   it.each([
     [2, 0.25, 15.7, 15.9],
     [4, 0.5, 7.6, 7.9],
@@ -1183,6 +1198,41 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.received.map(([, seq]) => seq).slice(53)).toEqual([53, 55, 56, 57])
   })
 
+  it('sends the frames a large lossy frame held back once pressure coalesces it away', async () => {
+    const wire = deliveryLinks()
+    const answers = [
+      wire.send('peer', 1, new Uint8Array(MiB), 'video'),
+      wire.send('peer', 2, new Uint8Array(MiB), 'video'),
+      wire.send('peer', 3, tiny),
+      wire.send('peer', 4, tiny, 'video'),
+    ]
+    await Promise.resolve()
+    expect(wire.received).toEqual([['peer', 1]])
+    // Another link's backlog, which its peer holds, takes the frames waiting past QUEUE_BYTES.
+    const backlog = Array.from({ length: 17 }, () => wire.send('other', 0, new Uint8Array(MiB)))
+    await Promise.resolve()
+    expect(wire.received).toEqual([
+      ['peer', 1],
+      ['peer', 3],
+      ['peer', 4],
+    ])
+    wire.release()
+    expect(await Promise.all(answers)).toEqual([outcome.sent, outcome.replaced, 0, outcome.sent])
+    await Promise.all(backlog)
+  })
+
+  it('lets each link waiting with a shared 17 MiB frame take a small reliable frame behind it', async () => {
+    const wire = deliveryLinks()
+    const delivery = { routes: [], payload: new Uint8Array(17 * MiB), info: { seq: 2, timestamp: 0 } }
+    const answers = ['a', 'b'].flatMap((name) => [
+      wire.send(name, 1, new Uint8Array(MiB)),
+      wire.sendDelivery(name, delivery),
+      wire.send(name, 3, tiny),
+    ])
+    wire.release()
+    expect(await Promise.all(answers)).toEqual(Array(6).fill(0))
+  })
+
   it('drops an oversized lossy frame before opening the carrier', async () => {
     const wire = deliveryLinks()
     await expect(wire.send('viewer', 2, new Uint8Array(33 * MiB), 'cursor')).resolves.toEqual(outcome.dropped)
@@ -1258,6 +1308,7 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   const cursor = publisher(links, published)
   return {
     publish: cursor.publish,
+    publishBarrier: cursor.publishBarrier,
     stream: cursor.stream,
     taken,
     lags,
@@ -1317,6 +1368,13 @@ function publisher(links: Links, published?: Map<number, number>) {
     const frame = { kind: 'deliver' as const, delivery: { routes: [], payload: tiny, info: { seq, timestamp: 0 } } }
     return slot === undefined ? links.send({ name: 'peer' }, frame) : links.send({ name: 'peer' }, frame, { slot })
   }
+  /** Publishes a reliable delivery that keeps its order with the lossy ones of `slot`. */
+  function publishBarrier(slot: string) {
+    seq++
+    published?.set(seq, Date.now())
+    const frame = { kind: 'deliver' as const, delivery: { routes: [], payload: tiny, info: { seq, timestamp: 0 } } }
+    return links.send({ name: 'peer' }, frame, { barrier: slot })
+  }
   /** Publishes cursor frames at `hz` for `ms`. */
   async function stream(hz: number, ms: number) {
     const answers = []
@@ -1328,6 +1386,7 @@ function publisher(links: Links, published?: Map<number, number>) {
   }
   return {
     publish,
+    publishBarrier,
     stream,
     get seq() {
       return seq
@@ -1576,6 +1635,26 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     await vi.advanceTimersByTimeAsync(5_000)
     expect(peer.taken.slice(-3)).toEqual([seq + 2, seq + 1, seq + 3])
     expect(await Promise.all(waiting)).toEqual([outcome.sent, 0, outcome.sent])
+  })
+
+  // A camera track's retained keyframe after a lossy delta, or a Broadcast key's reliable publish after a lossy one.
+  it('keep the reliable frames of their slot behind them, and none after those replaces them', async () => {
+    const peer = servingPeer(70, 83)
+    await peer.stream(60, 2_000)
+    const seq = peer.seq
+    const waiting = [
+      peer.publish('camera'),
+      peer.publish(),
+      peer.publishBarrier('camera'),
+      peer.publish('camera'),
+      peer.publishBarrier('other'),
+      peer.publish('cursor'),
+    ]
+    await Promise.resolve()
+    expect(peer.taken.slice(-1)).toEqual([seq + 2])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(peer.taken.filter((taken) => taken > seq)).toEqual([seq + 2, seq + 1, seq + 3, seq + 4, seq + 5, seq + 6])
+    expect(await Promise.all(waiting)).toEqual([outcome.sent, 0, 0, outcome.sent, 0, outcome.sent])
   })
 })
 
