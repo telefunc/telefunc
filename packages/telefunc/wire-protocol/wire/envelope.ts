@@ -132,24 +132,27 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
- *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would. */
-type SseRequestMetadata = {
-  connId: string
-  kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
-}
+ *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would.
+ *  - `leave`: the page left for good, so its session ends, and none of its attempts up to `attempt` takes it again;
+ *    it names no wire, so it serves a page on any transport. */
+type SseRequestMetadata =
+  | { kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'; connId: string }
+  | { kind: 'leave'; sessionId: string; attempt: number }
 
-/** A page's connId is a UUID: anything far longer is no page's. */
-const CONN_ID_MAX_LENGTH = 128
+/** A page's connId and session id are UUIDs: anything far longer is no page's. */
+const PAGE_ID_MAX_LENGTH = 128
 
-/** On the wire, a kind other than `batch` is its name set to `true`. */
+/** On the wire, a kind other than `batch` or `leave` is its name set to `true`. */
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
 
-/** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, else its kind set to `true`. */
+/** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, its kind set to `true` for the
+ *  wire's others, `{ leave }` for a `leave`. */
 type WireSseRequestMetadata =
   | { connId: string }
   | {
       [Kind in (typeof SSE_REQUEST_FLAGS)[number]]: { connId: string } & Record<Kind, true>
     }[(typeof SSE_REQUEST_FLAGS)[number]]
+  | { leave: { sessionId: string; attempt: number } }
 
 /** `[u32 length][metadata UTF-8]` — the wire header, shared by every POST kind. The
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
@@ -186,18 +189,29 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
   assertProtocol(isObject(value), 'SSE request metadata is not an object')
-  const { connId } = value
-  assertProtocol(
-    typeof connId === 'string' && connId.length > 0 && connId.length <= CONN_ID_MAX_LENGTH,
-    'SSE request connId',
-  )
-  let kind: SseRequestMetadata['kind'] = 'batch'
+  const { connId, leave } = value
+  if (leave !== undefined) {
+    assertProtocol(isObject(leave), 'SSE leave is not an object')
+    const { sessionId, attempt } = leave
+    assertProtocol(isPageId(sessionId), 'SSE leave sessionId')
+    assertProtocol(
+      typeof attempt === 'number' && Number.isInteger(attempt) && attempt >= 0 && attempt <= 0xffffffff,
+      'SSE leave attempt',
+    )
+    return { kind: 'leave', sessionId, attempt }
+  }
+  assertProtocol(isPageId(connId), 'SSE request connId')
+  let kind: 'batch' | (typeof SSE_REQUEST_FLAGS)[number] = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
     if (value[flag] !== true) continue
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
   return { connId, kind }
+}
+
+function isPageId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= PAGE_ID_MAX_LENGTH
 }
 
 // ===== Indexed frame (streaming multiplexing) =====

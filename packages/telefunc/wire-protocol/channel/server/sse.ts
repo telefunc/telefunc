@@ -74,7 +74,6 @@ class SseServerTransport {
   }
 
   async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
-    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
     // A Web `Request` sent without a body has `body === null`; a Node one, an empty stream (below).
@@ -111,11 +110,18 @@ class SseServerTransport {
   }
 
   private async dispatch(
-    { connId, kind }: SseRequestMetadata,
+    metadata: SseRequestMetadata,
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
   ): Promise<SseChannelHttpResponse> {
+    // A page leaves over this request whatever transport its wire is.
+    if (metadata.kind === 'leave') {
+      this.mux.leave(metadata.sessionId, metadata.attempt)
+      return okResponse()
+    }
+    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
+    const { connId, kind } = metadata
     try {
       switch (kind) {
         case 'streamResponse':

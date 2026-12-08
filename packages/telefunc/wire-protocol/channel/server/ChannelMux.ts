@@ -80,8 +80,8 @@ type ServerTransport<TWire> = {
     }
 )
 
-/** A transient loss or a terminal refusal carried by the transport's close signal. */
-type ServerEnd = { how: Exclude<WireClose, 'pageLeft'>; refusal: Refusal | null }
+/** A transient loss, the page's leave, or a terminal refusal carried by the transport's close signal. */
+type ServerEnd = { how: WireClose; refusal: Refusal | null }
 
 /** The scope and cause of a failure the server must handle on a wire. */
 type Fault =
@@ -411,6 +411,19 @@ class ChannelMux implements UpgradeStagesOwner {
     const session = this.sessions.get(hold.sessionId)
     if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
     this.detachSession(session, 'pageLeft')
+  }
+
+  /** The page left for good: the wire that holds its session closes, or the channels waiting for its reconnect end, each
+   *  with `ChannelPageLeftError`, and none of its attempts up to `attempt` takes the session again. An id the server
+   *  keeps nothing under stays unknown. */
+  leave(sessionId: string, attempt: number): void {
+    const session = this.sessions.get(sessionId)
+    const record = session ?? this.sessions.keptOf(sessionId)
+    if (record === undefined) return
+    record.high = Math.max(record.high, attempt)
+    if (session === undefined) return
+    if (session.holder !== null) this.closeWire(session.holder, { how: 'pageLeft', refusal: null })
+    else this.detachSession(session, 'pageLeft')
   }
 
   /** SSE data POST: resolve the stream wire by its stable connId. Undefined when the

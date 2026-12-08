@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
-import { WIRE_VERSION } from '../../constants.js'
+import { CHANNEL_TRANSPORT, WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
@@ -10,6 +10,9 @@ import { TAG } from '../../wire/tags.js'
 import { config } from '../../../node/server/serverConfig.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
 import { handleSseChannelRequest } from './sse.js'
+import { getChannelMux, type ServerTransport } from './ChannelMux.js'
+import { ServerChannel } from './ServerChannel.js'
+import { ChannelPageLeftError } from '../channelErrors.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
@@ -203,4 +206,118 @@ test('a request that opens no stream lets go of its body once answered', async (
     { statusCode: 400, ...node },
     { statusCode: 400, ...node },
   ])
+})
+
+/** A page's session, opened on an SSE wire by its attempt `attempt`, with `channel` where one is given. */
+function openSession(sessionId: string, attempt: number, channel?: ServerChannel) {
+  const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
+  return encodeSseRequest({ connId: crypto.randomUUID(), streamResponse: true }, [
+    encode.reconcile({ sessionId, attempt, open }),
+  ])
+}
+
+/** Reads the event stream up to its RECONCILED: true once it came, false where the stream ended first. */
+async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Array>): Promise<boolean> {
+  const decoder = new SseEvents()
+  let reconciled = false
+  while (!reconciled) {
+    const { done, value } = await events.read()
+    if (done) return false
+    decoder.push(value as Uint8Array<ArrayBuffer>, (event) => {
+      for (const frame of isOneFrame(event) ? [event] : messageFrames(event)) reconciled ||= frame[0] === TAG.RECONCILED
+    })
+  }
+  return true
+}
+
+function leave(sessionId: string, attempt: number) {
+  return post(encodeSseRequest({ leave: { sessionId, attempt } }))
+}
+
+test("a page's leave closes the wire that holds its session, an event stream or a WebSocket", async () => {
+  const mux = getChannelMux()
+  const closes: object[] = []
+  const websocket: ServerTransport<object> = {
+    getConnId: () => null,
+    sendNow() {},
+    type: CHANNEL_TRANSPORT.WS,
+    wholeMessages: true,
+    bufferedAmount: () => 0,
+    close: (peer) => void closes.push(peer),
+  }
+  const sse = new ServerChannel()
+  mux.registerChannel(sse)
+  const sseSession = crypto.randomUUID()
+  const events = (await openWire(openSession(sseSession, 1, sse))).getReader()
+  expect(await readUntilReconciled(events)).toBe(true)
+  expect((await leave(sseSession, 1)).statusCode).toBe(200)
+  while (!(await events.read()).done);
+  expect(await sse.closed).toEqual(new ChannelPageLeftError())
+
+  const ws = new ServerChannel()
+  mux.registerChannel(ws)
+  const wsSession = crypto.randomUUID()
+  const peer = {}
+  mux.onWireOpen(peer, websocket)
+  await mux.onWireMessage(
+    peer,
+    encode.reconcile({ sessionId: wsSession, attempt: 1, open: [{ id: ws.id, ix: 0, lastSeq: 0, initial: true }] }),
+  )
+  expect((await leave(wsSession, 1)).statusCode).toBe(200)
+  expect(closes).toEqual([peer])
+  expect(await ws.closed).toEqual(new ChannelPageLeftError())
+})
+
+test("a page's leave after its wire was lost ends the channels that wait for its reconnect", async () => {
+  const channel = new ServerChannel()
+  getChannelMux().registerChannel(channel)
+  const sessionId = crypto.randomUUID()
+  const events = (await openWire(openSession(sessionId, 1, channel))).getReader()
+  expect(await readUntilReconciled(events)).toBe(true)
+  await events.cancel()
+  expect(channel.isClosed).toBe(false)
+  await leave(sessionId, 1)
+  expect(await channel.closed).toEqual(new ChannelPageLeftError())
+})
+
+test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {
+  const reconciled: boolean[] = []
+  for (const withChannel of [true, false]) {
+    const channel = withChannel ? new ServerChannel() : undefined
+    if (channel) getChannelMux().registerChannel(channel)
+    const sessionId = crypto.randomUUID()
+    const events = (await openWire(openSession(sessionId, 1, channel))).getReader()
+    expect(await readUntilReconciled(events)).toBe(true)
+    // The page's second attempt was under way as it left: the server reads it after the leave.
+    await events.cancel()
+    await leave(sessionId, 2)
+    reconciled.push(await readUntilReconciled((await openWire(openSession(sessionId, 2))).getReader()))
+  }
+  expect(reconciled).toEqual([false, false])
+})
+
+test('a leave for a session the server has no record of keeps nothing', async () => {
+  const sessionId = crypto.randomUUID()
+  expect((await leave(sessionId, 5)).statusCode).toBe(200)
+  const events = (await openWire(openSession(sessionId, 1))).getReader()
+  expect(await readUntilReconciled(events)).toBe(true)
+  await events.cancel()
+})
+
+test('a leave that names no session and attempt of a page is refused', async () => {
+  const sessionId = crypto.randomUUID()
+  const statuses: number[] = []
+  for (const leave of [
+    'left',
+    { sessionId },
+    { sessionId, attempt: -1 },
+    { sessionId, attempt: 1.5 },
+    { sessionId, attempt: 2 ** 32 },
+    { sessionId: '', attempt: 1 },
+    { sessionId: 'x'.repeat(129), attempt: 1 },
+  ]) {
+    const metadata = new TextEncoder().encode(JSON.stringify({ leave }))
+    statuses.push((await post(new Blob([encodeU32(metadata.byteLength), metadata]))).statusCode)
+  }
+  expect(statuses).toEqual([400, 400, 400, 400, 400, 400, 400])
 })
