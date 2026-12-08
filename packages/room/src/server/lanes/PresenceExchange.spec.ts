@@ -3,7 +3,7 @@ import { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
 import type { PresenceEntry, RoomPresenceEvent } from '../../shared/protocol.js'
-import { decodeRoomText, encodeRoomRecord } from './lanes.js'
+import { decodePresenceRelay, encodePresenceRelay } from './lanes.js'
 import { PresenceExchange, type PresencePage } from './PresenceExchange.js'
 
 afterEach(() => {
@@ -21,7 +21,7 @@ function exchangeOf() {
   const exchange = new PresenceExchange({ incarnation, model, instance: 'here' })
   const relays: PresenceEntry[][] = []
   vi.spyOn(getRoomPlane(), 'relay').mockImplementation((_id, _inc, payload) => {
-    relays.push(JSON.parse(decodeRoomText(payload)).entries)
+    relays.push(decodePresenceRelay(payload).entries)
   })
   const events = new Map<PublishBody, RoomPresenceEvent>()
   const from = PublishBody.from.bind(PublishBody)
@@ -113,7 +113,7 @@ it("takes a member's presence when it leaves, and relays what the members here h
 
 it('forgets what other processes relayed once its lane may miss a relay, and sends a page all of it again', async () => {
   const { model, exchange, pageOf, tick } = exchangeOf()
-  const relayed = (entries: PresenceEntry[]) => exchange.onRelay(encodeRoomRecord({ instance: 'there', entries }))
+  const relayed = (entries: PresenceEntry[]) => exchange.onRelay(encodePresenceRelay({ instance: 'there', entries }))
   const page = pageOf()
   exchange.set('b', 'b1')
   relayed([['a', 'a1']])

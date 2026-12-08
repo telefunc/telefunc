@@ -7,11 +7,12 @@ export type {
   DemandEntry,
   WhoEntry,
   RoomDemandPage,
+  PresenceRelay,
   RoomDataEnvelope,
   RoomDmAckEnvelope,
 }
 
-import type { RoomResult, SenderStamp } from '../shared/protocol.js'
+import type { PresenceEntry, RoomResult, SenderStamp } from '../shared/protocol.js'
 import type { RoomMeta } from '../types.js'
 
 /** The head's config. `meta` is the one the room was created with, until its first meta write (see `meta.ts`). `inc`
@@ -71,6 +72,9 @@ type RoomDemandPage = {
   page: number
   wants: Array<({ on: boolean } & DemandEntry) | { kind: 'again'; again: boolean }>
 }
+
+/** Presence between instances, on the presence lane: what the members `instance` owns set. */
+type PresenceRelay = { instance: string; entries: PresenceEntry[] }
 
 /** A message on the lane; its order rides the transport frame. A member's is stamped, so a receiver behind on the roster
  *  still names the sender; the server's (`Room.publish()`) has no sender, and `from: ''`. */

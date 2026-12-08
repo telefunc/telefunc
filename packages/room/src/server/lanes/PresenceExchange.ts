@@ -8,18 +8,13 @@ import { toggle } from '../../utils/sets.js'
 import { PresenceTick } from '../../shared/PresenceTick.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
-import type { RoomIncarnation } from '../protocol.js'
+import type { PresenceRelay, RoomIncarnation } from '../protocol.js'
 import { presenceBody } from '../publishBodies.js'
 import { reportRoomError } from '../reportRoomError.js'
-import { commitLane, controlLane, decodeRoomText, encodeRoomRecord } from './lanes.js'
+import { commitLane, controlLane, decodePresenceRelay, encodePresenceRelay, encodeRoomRecord } from './lanes.js'
 assertIsNotBrowser()
 
 type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
-/** What a process relays of the members it owns. */
-type PresenceRelay = { instance: string; entries: PresenceEntry[] }
-
-/** A relay's entries, past which the tick relays the rest in another. */
-const PRESENCE_RELAY_MAX_CHARS = 64 * 1024
 
 /** A page's view of the room, as the exchange sends it presence. */
 interface PresencePage {
@@ -79,7 +74,7 @@ class PresenceExchange {
 
   /** A relay of any process, this one's included. */
   onRelay(payload: Uint8Array): void {
-    const relay: PresenceRelay = JSON.parse(decodeRoomText(payload))
+    const relay = decodePresenceRelay(payload)
     if (relay.instance === this.instance) return
     for (const [member, presence] of relay.entries) this.incoming.set(member, presence)
     this.tick.due()
@@ -139,27 +134,12 @@ class PresenceExchange {
     if (this.catchingUp.size > 0) this.tick.due()
   }
 
-  /** What the members owned here set since the last tick, in relays of at most `PRESENCE_RELAY_MAX_CHARS`. */
+  /** What the members owned here set since the last tick. */
   private relay(): void {
-    let entries: PresenceEntry[] = []
-    let chars = 0
-    for (const entry of this.outgoing) {
-      const size = entry[0].length + (entry[1]?.length ?? 0)
-      if (chars + size > PRESENCE_RELAY_MAX_CHARS && entries.length > 0) {
-        this.relayEntries(entries)
-        entries = []
-        chars = 0
-      }
-      entries.push(entry)
-      chars += size
-    }
-    if (entries.length > 0) this.relayEntries(entries)
+    if (this.outgoing.size === 0) return
+    const relay: PresenceRelay = { instance: this.instance, entries: [...this.outgoing] }
+    getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodePresenceRelay(relay))
     this.outgoing.clear()
-  }
-
-  private relayEntries(entries: PresenceEntry[]): void {
-    const relay: PresenceRelay = { instance: this.instance, entries }
-    getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodeRoomRecord(relay))
   }
 
   /** Applies what came since the last tick; returns what it changed. */
