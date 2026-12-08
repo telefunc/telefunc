@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { once } from 'node:events'
-import { createServer, request } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegistration.js'
@@ -11,9 +11,10 @@ import { projectInfo } from '../../utils/projectInfo.js'
 // The build the server finds: none it may read (Deno without `--allow-read`), one of another Telefunc version, or one
 // of this version configured with `config.channel.transports = ['sse']` and `config.stream.transport = 'sse-inline'`.
 type Build = 'unreadable' | 'stale' | 'sseOnly'
-const entry = vi.hoisted(() => ({ build: 'unreadable' as Build }))
+const entry = vi.hoisted(() => ({ build: 'unreadable' as Build, importMs: 0 }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   importServerProductionEntry: async () => {
+    await new Promise((resolve) => setTimeout(resolve, entry.importMs))
     if (entry.build === 'unreadable') throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
     const manifest =
       entry.build === 'stale'
@@ -46,6 +47,20 @@ it('fails every call and refuses a WebSocket upgrade when the build fails to loa
   expect(await upgradeStatus()).toBe(500)
 })
 
+it('keeps running when a client resets its WebSocket upgrade while the build loads', async () => {
+  const uncaught: unknown[] = []
+  const onUncaught = (err: unknown) => void uncaught.push(err)
+  process.on('uncaughtException', onUncaught)
+  onTestFinished(() => void process.off('uncaughtException', onUncaught))
+  useBuild('unreadable', { importMs: 100 })
+  const server = await listen()
+  const upgrade = requestUpgrade(server).on('error', () => {})
+  await once(server, 'upgrade')
+  upgrade.socket!.resetAndDestroy()
+  expect(await upgradeStatus()).toBe(101)
+  expect(uncaught).toEqual([])
+})
+
 it("applies the build's settings to the first call, and refuses a WebSocket upgrade its transports exclude", async () => {
   useBuild('sseOnly')
   const stream = await call(undefined, { hello: async () => new ReadableStream({ start: (c) => c.close() }) })
@@ -54,8 +69,9 @@ it("applies the build's settings to the first call, and refuses a WebSocket upgr
   expect(await upgradeStatus()).toBe(400)
 })
 
-function useBuild(build: Build): void {
+function useBuild(build: Build, { importMs = 0 } = {}): void {
   entry.build = build
+  entry.importMs = importMs
   delete (globalThis as any)._telefunc['loadTelefuncFilesUsingVite.ts']?.buildEntry
 }
 
@@ -70,6 +86,18 @@ function call(file: string | undefined, telefunctions?: Record<string, () => Pro
 }
 
 async function upgradeStatus(): Promise<number> {
+  const upgrade = requestUpgrade(await listen())
+  return new Promise((resolve, reject) => {
+    upgrade.once('response', (response) => resolve(response.resume().statusCode!))
+    upgrade.once('upgrade', (response, socket) => {
+      socket.destroy()
+      resolve(response.statusCode!)
+    })
+    upgrade.once('error', reject)
+  })
+}
+
+async function listen(): Promise<Server> {
   const telefunc = new Telefunc({ telefunctions: { hello: async () => 'passed' } })
   const server = createServer(async (req, res) => {
     if (!(await telefunc.serve({ req, res }))) res.writeHead(404).end()
@@ -78,7 +106,11 @@ async function upgradeStatus(): Promise<number> {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   onTestFinished(() => void server.close())
-  const upgrade = request({
+  return server
+}
+
+function requestUpgrade(server: Server) {
+  return request({
     host: '127.0.0.1',
     port: (server.address() as AddressInfo).port,
     path: '/_telefunc?_telefunc=ws',
@@ -88,14 +120,5 @@ async function upgradeStatus(): Promise<number> {
       'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
       'sec-websocket-version': '13',
     },
-  })
-  upgrade.end()
-  return new Promise((resolve, reject) => {
-    upgrade.once('response', (response) => resolve(response.resume().statusCode!))
-    upgrade.once('upgrade', (response, socket) => {
-      socket.destroy()
-      resolve(response.statusCode!)
-    })
-    upgrade.once('error', reject)
-  })
+  }).end()
 }

@@ -110,12 +110,17 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
+    // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
+    const onError = () => socket.destroy()
+    socket.on('error', onError)
     const refusal = await getUpgradeRefusal()
+    if (socket.destroyed) return
     if (refusal !== null) {
       socket.once('finish', socket.destroy)
       socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
       return
     }
+    socket.off('error', onError)
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
