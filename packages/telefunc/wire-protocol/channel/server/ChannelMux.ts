@@ -1,5 +1,5 @@
 export { ChannelMux, getChannelMux }
-export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wire, WireClose }
+export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wire }
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -345,12 +345,20 @@ class ChannelMux implements UpgradeStagesOwner {
     this.wires.get(wire)?.sender.rebalanceMemory()
   }
 
-  /** The wire's transport saw it close: the mux forgets it. */
-  onWireClosed(wire: Wire, reason: WireClose): void {
+  /** The wire's transport saw it close: the mux forgets it, as a loss. */
+  onWireClosed(wire: Wire): void {
     const entry = this.wires.get(wire)
     if (!entry) return
-    this.decideClose(entry, reason)
-    this.dispose(entry, reason)
+    this.decideClose(entry, 'transient')
+    this.dispose(entry, 'transient')
+  }
+
+  /** The wire's page closed it as it left for good: the mux forgets it, and its session ends. */
+  leaveWire(wire: Wire): void {
+    const entry = this.wires.get(wire)
+    if (!entry) return
+    this.decideClose(entry, 'pageLeft')
+    this.dispose(entry, 'pageLeft')
   }
 
   /** The one close the server decides on a wire, as `end` says, the only caller of `transport.close`. The mux forgets

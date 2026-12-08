@@ -1051,11 +1051,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
       void postChannelRequest(endpoint, encodeSseRequest({ leave }), { keepalive: true }).catch(() => {})
     }
-    this.dispose()
+    this.dispose(true)
   }
 
-  /** The connection ends without a word to the server, which has nothing of it to end. */
-  private dispose(): void {
+  /** The connection ends. Without `pageLeft`, it says nothing to the server, which has nothing of it to end. */
+  private dispose(pageLeft?: boolean): void {
     if (this.closed) return
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
@@ -1067,7 +1067,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose()
+    this.transport.dispose(pageLeft)
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()

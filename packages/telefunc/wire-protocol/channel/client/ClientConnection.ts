@@ -157,7 +157,8 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  dispose(): void
+  /** Ends it; with `pageLeft`, a WebSocket closes with `WS_CLOSE_PAGE_LEFT`. */
+  dispose(pageLeft?: boolean): void
 }
 
 // One per page, however many copies of Telefunc it loaded: each would otherwise open its own connections.

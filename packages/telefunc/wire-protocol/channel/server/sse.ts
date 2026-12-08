@@ -12,7 +12,7 @@ import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '.
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import type { Fault, ReconcileOutcome, ServerTransport, WireClose } from './ChannelMux.js'
+import type { Fault, ReconcileOutcome, ServerTransport } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -153,7 +153,7 @@ class SseServerTransport {
     // The page's receipts ride its batch POSTs till its streaming upload opens.
     const feedbackFloor = this.mux.batchedFeedbackFloor
     const { pingInterval } = this.mux
-    const onCancel = () => this.onWireGone(wire, 'transient')
+    const onCancel = () => this.onWireGone(wire)
     const events = new EventStream({ useNodeStream, onCancel, feedbackFloor, pingInterval })
 
     const { promise: ready, resolve: resolveReady } = createDeferred()
@@ -275,7 +275,7 @@ class SseServerTransport {
       reportDispatchBug(err)
       const fault = faultOf(err)
       if (fault !== null) this.mux.endFault(wire, fault)
-      else this.onWireGone(wire, 'transient')
+      else this.onWireGone(wire)
     } finally {
       wire.bodies.delete(reader)
       // Every path releases the gate here — the parked POSTs then see whatever state we left.
@@ -403,10 +403,10 @@ class SseServerTransport {
 
   /** The page's side of the wire went (its stream cancelled, its body cut): the mux forgets the wire, then its stream
    *  ends, also where the mux throws, as from the close of a WebSocket the page was moving to. */
-  private onWireGone(wire: SseWire, how: WireClose): void {
+  private onWireGone(wire: SseWire): void {
     if (wire.closed) return
     try {
-      this.mux.onWireClosed(wire, how)
+      this.mux.onWireClosed(wire)
     } finally {
       this.endStream(wire, null)
     }

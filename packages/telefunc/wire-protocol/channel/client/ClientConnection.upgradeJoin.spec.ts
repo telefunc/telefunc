@@ -16,7 +16,7 @@ import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
 import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { WIRE_MAX_RAW_FRAME_BYTES, WS_CLOSE_PAGE_LEFT } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
@@ -53,6 +53,7 @@ class FakeWebSocket {
   readyState = 1
   /** Frames the client sent on this socket, decoded. */
   readonly sent: DecodedFrame[] = []
+  closeCode: number | undefined
 
   constructor(_url: string) {
     FakeWebSocket.last = this
@@ -65,9 +66,10 @@ class FakeWebSocket {
       this.sent.push(frame)
     }
   }
-  close(): void {
+  close(code?: number): void {
     if (this.readyState === 3) return
     this.readyState = 3
+    this.closeCode = code
     this.onclose?.()
   }
   /** Server→client on this socket. */
@@ -355,7 +357,7 @@ describe("a page's leave", () => {
     expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
   })
 
-  test('goes once from the WebSocket its upgrade joined', async () => {
+  test('goes once from the WebSocket its upgrade joined, which closes saying so', async () => {
     const h = await upgradeToBarrier()
     const { upgradeId } = await h.barrierSent
     h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
@@ -364,5 +366,6 @@ describe("a page's leave", () => {
     pagehide()
     await settle()
     expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
+    expect(h.probe.closeCode).toBe(WS_CLOSE_PAGE_LEFT)
   })
 })
