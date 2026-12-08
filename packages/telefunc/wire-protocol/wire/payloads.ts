@@ -29,8 +29,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 
-// Created on first use, as in `envelope.ts`: `telefunc/client` imports this module on React Native 0.64.
-let textDecoder: TextDecoder | undefined
+const textDecoder = new TextDecoder()
 
 // ===== Reconcile payloads (JSON-encoded after the header) =====
 
@@ -139,7 +138,7 @@ type ReconciledPayload = {
 
 function parseJsonPayload(payload: Uint8Array): unknown {
   try {
-    return JSON.parse((textDecoder ??= new TextDecoder()).decode(payload))
+    return JSON.parse(textDecoder.decode(payload))
   } catch {
     throw new ProtocolViolationError('payload is not JSON')
   }

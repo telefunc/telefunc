@@ -24,16 +24,8 @@ import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
 import { MAX_U32, isIssuedId, isUint } from './payloads.js'
 
-// Created on first use: React Native 0.64 has neither, and `telefunc/client` imports this module there.
-let textEncoderInstance: TextEncoder | undefined
-let textDecoderInstance: TextDecoder | undefined
-const textEncoder = {
-  encode: (input?: string): Uint8Array<ArrayBuffer> =>
-    (textEncoderInstance ??= new TextEncoder()).encode(input) as Uint8Array<ArrayBuffer>,
-}
-const textDecoder = {
-  decode: (input: Uint8Array): string => (textDecoderInstance ??= new TextDecoder()).decode(input),
-}
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
 
 async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
   const decoder = new TextDecoder()
