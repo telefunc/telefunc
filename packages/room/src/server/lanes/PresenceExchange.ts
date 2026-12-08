@@ -1,5 +1,5 @@
 export { PresenceExchange }
-export type { PresenceExchangeOptions, PresencePage }
+export type { PresencePage }
 
 import type { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
