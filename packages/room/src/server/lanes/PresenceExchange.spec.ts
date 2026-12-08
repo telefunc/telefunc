@@ -268,3 +268,21 @@ it('sends a page all of what it wants once it wants another member, and nothing 
     ],
   })
 })
+
+it('sends a page all of what it wants once its wire attaches again, though nothing changed while it was away', async () => {
+  const { exchange, pageOf, tick } = exchangeOf()
+  exchange.set('a', 'a1')
+  exchange.set('b', 'b1')
+  await tick()
+  const page = pageOf(only('b'))
+  await tick()
+  page.take()
+  page.attach(false)
+  await tick()
+  page.attach(true)
+  await tick()
+  expect(page.got).toEqual([
+    { __r: 'presence', entries: [['b', 'b1']], all: true },
+    { __r: 'presence', entries: [['b', 'b1']], all: true },
+  ])
+})

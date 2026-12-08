@@ -130,9 +130,12 @@ class PresenceExchange {
     return !before
   }
 
-  /** A page's wire attached: one that fell behind while away is sent all of it. */
+  /** A page's wire attached: one that wants presence is sent all of what it wants, as the wire may have dropped a body
+   *  it held while away. */
   attached(page: PresencePage): void {
-    if (this.catchingUp.has(page)) this.tick.due()
+    if (!this.pages.has(page)) return
+    this.catchingUp.add(page)
+    this.tick.due()
   }
 
   close(): void {
