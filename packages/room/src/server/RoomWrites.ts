@@ -2,7 +2,7 @@ export { RoomWrites, runAfterHook }
 export type { RoomWritesOptions, RoomWritesOwner }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import type { CommitAccepted, LaneId } from '../backend/contract.js'
+import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
@@ -48,6 +48,7 @@ import {
   inboxOf,
   type CommitFitsBeforeWriting,
   type CommitsOf,
+  type LaneAccepted,
   type SizedCommit,
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
@@ -162,7 +163,7 @@ class RoomWrites {
         const admitted = this.replica.admitTrack(from, lane.track)
         if (admitted !== null) await admitted
         const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-        const opts = { retain: frame.retain, owner: from, required: hostedMembers(from) }
+        const opts = { retain: frame.retain, lossy: frame.lossy, owner: from, required: hostedMembers(from) }
         const committing = commitLane(store, target, framed, opts)
         sent()
         return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
@@ -205,11 +206,14 @@ class RoomWrites {
     sender: Sender,
     payload: unknown,
     track: string | null,
-    commit: CommitAccepted,
+    commit: LaneAccepted,
   ): Promise<ChannelPublishAck> {
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
     const onAfterPublish = this.owner.guards?.onAfterPublish
-    if (onAfterPublish) await runAfterHook(() => onAfterPublish(sender, payload, { ...receipt, track }))
+    // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
+    if (onAfterPublish && commit.replaced !== true) {
+      await runAfterHook(() => onAfterPublish(sender, payload, { ...receipt, track }))
+    }
     return { key: this.incarnation.id, ...receipt }
   }
 

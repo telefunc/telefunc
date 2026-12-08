@@ -3,7 +3,6 @@ export { testCloudflareBindings }
 
 import { autoRetry, expect, expectLog, getServerUrl, page, test } from '@brillout/test-e2e'
 import type { Page, WebSocket } from 'playwright-chromium'
-import { LEASE_CALL_DEADLINE_MS, LEASE_RENEW_EVERY_MS } from 'telefunc/__internal'
 import {
   sendRefusedWarning,
   sessionEndedByUnreadable,
@@ -14,7 +13,7 @@ import {
   withNetworkConditions,
   type SessionEndPage,
 } from '../../test/utils'
-import { LAPSED_PRESENCE_REFUSED_FOR_MS } from './pages/lapsed-presence/presenceRecords'
+import { LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS } from './pages/lapsed-presence/presenceRecords'
 import { fieldOf, listOf, numberAt, present, recordOf, textAt, textListOf, textOf } from '../checked'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
@@ -45,7 +44,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.logText.includes("Cloudflare Broadcast presence for 'lapsed-presence:") ||
       // testRoomStorage()'s server listener throws, as a test of what Room does then.
       log.logText.includes('Test: a listener throws') ||
-      // testRefusedDelivery()'s session refuses a delivery, which its coordinator reports.
+      // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery'),
   })
   testTodolist()
@@ -495,15 +494,6 @@ function testRefusedPresence() {
   })
 }
 
-/** The latest a `lapsed-presence:` subscriber's presence is recorded again, from when its subscription is up. Its
- *  session's refresh timer starts then and ticks every `LEASE_RENEW_EVERY_MS`. The first tick once the authority's
- *  refusals end renews, by a call waited on for `LEASE_RENEW_EVERY_MS`, finds the presence lapsed, and holds it again,
- *  by a call waited on for `LEASE_CALL_DEADLINE_MS`. */
-const LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS =
-  Math.ceil(LAPSED_PRESENCE_REFUSED_FOR_MS / LEASE_RENEW_EVERY_MS) * LEASE_RENEW_EVERY_MS +
-  LEASE_RENEW_EVERY_MS +
-  LEASE_CALL_DEADLINE_MS
-
 function testLapsedPresence() {
   test("Broadcast: a session whose presence lapsed misses what is published and is told, then either gets what follows once it's recorded again or, evicted, ended its subscription with its object, and a fresh one gets it", async () => {
     await page.goto(getServerUrl() + '/lapsed-presence')
@@ -516,7 +506,7 @@ function testLapsedPresence() {
       expect((await state()).received).deep.equal(['before'])
     })
     // The presence's first hold, which starts the refresh timer once answered, went to the authority ahead of the publish
-    // of 'before', through the same ordered stub.
+    // of 'before', through the same link.
     const recordedAgainBy = Date.now() + LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
     // A presence lasts 90 s unless refreshed (`LEASE_TTL_MS`), and the authority refuses refreshes until 100 s in.
     await page.waitForTimeout(95_000)
@@ -609,7 +599,7 @@ function testRefusedDelivery() {
     )
     const refused = await publish('refused')
     expect(refused.rejected).toContain('lost to 1/2 Durable Objects')
-    // And why: the refusing session's own error, as its coordinator caught it, marks included.
+    // And why: the refusing session's own error, as its relay caught it, marks included.
     expect(refused.cause).toBe('Error: Test: the session refused the delivery')
     expect(refused.causeRemote).toBe(true)
     await autoRetry(async () => {

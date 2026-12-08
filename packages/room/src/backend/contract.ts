@@ -24,6 +24,7 @@ export type {
   RetainedOf,
   CommitAccepted,
   CommitResult,
+  DroppedCommit,
   StaleCommit,
   StaleIncarnation,
   HeadExpectation,
@@ -152,7 +153,8 @@ type CommitKept = 'delivered' | 'stored'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the write, by the authority's
  *  clock (at once where it is negative): a read then lists it among `lapsed`, and a commit that requires it as a
- *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. */
+ *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. Writing a live lapsing cell
+ *  again with the same bytes renews it. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key past `of` and, where that cell
@@ -171,7 +173,8 @@ function cellSelection(sel: CellSelector): CellSelection {
 }
 
 /** The cells found, each with its version, and the authority time of the read; or the incarnation is no longer the
- *  head's. A write gives each cell it writes a version that cell never had in its incarnation. */
+ *  head's. A write gives each cell it writes a version that cell never had in its incarnation. A write that leaves a
+ *  live lapsing cell's bytes and lapse length as they are only moves its lapse, and may keep its version. */
 type CellsRead =
   | {
       kind: 'read'
@@ -210,7 +213,13 @@ type CellsExchangeResult =
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
 /** `owner`: with `retain`, the member the frame is from; `dropMemberLanes()` of that member drops it. */
-type CommitOptions = { retain?: boolean; owner?: string; closingLease?: string; required?: RequiredCells }
+type CommitOptions = {
+  lossy?: boolean
+  retain?: boolean
+  owner?: string
+  closingLease?: string
+  required?: RequiredCells
+}
 
 type RetainedFrame = OrderingInfo & { payload: Uint8Array }
 
@@ -241,7 +250,11 @@ type CommitAccepted = {
  *  hold (`RequiredCells`). */
 type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
-type CommitResult = CommitAccepted | StaleCommit
+// A lossy commit did not reach the authority, so it took no sequence number.
+type DroppedCommit = { kind: 'dropped' }
+/** A lossy commit that a newer one of its lane replaced before it reached the authority: it answers as the newer one. */
+type ReplacedCommit = { kind: 'replaced'; by: CommitAccepted | StaleCommit }
+type CommitResult = CommitAccepted | StaleCommit | DroppedCommit | ReplacedCommit
 
 /** What an operation's plan reads, the room's state as the operation found it, and the writes it records. */
 type OperationTx = {
@@ -352,7 +365,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names rejects with, and returns
    *  otherwise: the store's size rule for that write, for a call that must know it before it writes anything else. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void
-  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. */
+  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. Exact for control
+   *  lanes; block-reserving backends may return a higher reserved seq after a restart. */
   readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
   readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
   /** The lanes holding a retained frame; with `of`, only that member's or that track's binary lanes, at a cost of

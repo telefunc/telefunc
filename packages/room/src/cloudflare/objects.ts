@@ -3,6 +3,10 @@ export {
   REGION_DIRECTORY_METHODS,
   ROOM_JOIN_DEADLINE_MS,
   openRoomAuthority,
+  roomAuthorityStub,
+  regionDirectoryStub,
+  roomAuthorityTarget,
+  regionDirectoryTarget,
   openRegionDirectory,
 }
 export type { CloudflareRoomAuthorityStub, RegionDirectoryStub }
@@ -10,7 +14,13 @@ export type { CloudflareRoomAuthorityStub, RegionDirectoryStub }
 // Room's Durable Objects share the Telefunc namespace with sessions and Broadcast: a room's authority, and each
 // region's directory, which lists the rooms whose authority it was first written from.
 
-import { LEASE_CALL_DEADLINE_MS, extensionStub, type TelefuncExtensionNamespace } from 'telefunc/__internal'
+import {
+  LEASE_CALL_DEADLINE_MS,
+  extensionStub,
+  type TelefuncExtensionNamespace,
+  type TelefuncExtensionStub,
+  type LinkTarget,
+} from 'telefunc/__internal'
 import {
   ROOM_HORIZON_MS,
   ROOM_CLOUDFLARE_EXTENSION,
@@ -57,12 +67,16 @@ function openRoomAuthority(
   roomId: string,
   bucket: string,
 ): CloudflareRoomAuthorityStub {
-  const id = namespace.idFromName(ROOM_CLOUDFLARE_PREFIX + roomId)
-  return extensionStub<CloudflareRoomAuthorityStub>(
-    namespace.get(id, { locationHint: bucket }),
-    ROOM_CLOUDFLARE_EXTENSION,
-    ROOM_AUTHORITY_METHODS,
-  )
+  const target = roomAuthorityTarget(roomId, bucket)
+  return roomAuthorityStub(namespace.get(namespace.idFromName(target.name), { locationHint: target.hint }))
+}
+
+function roomAuthorityTarget(roomId: string, bucket: string): LinkTarget {
+  return { name: ROOM_CLOUDFLARE_PREFIX + roomId, hint: bucket }
+}
+
+function roomAuthorityStub(peer: TelefuncExtensionStub): CloudflareRoomAuthorityStub {
+  return extensionStub<CloudflareRoomAuthorityStub>(peer, ROOM_CLOUDFLARE_EXTENSION, ROOM_AUTHORITY_METHODS)
 }
 
 /** The methods a region's directory serves, all a call reaches of it. */
@@ -72,8 +86,14 @@ type RegionDirectoryStub = Pick<RegionDirectory, (typeof REGION_DIRECTORY_METHOD
 
 /** The directory of the rooms listed in `bucket`, placed there. */
 function openRegionDirectory(namespace: TelefuncExtensionNamespace, bucket: string): RegionDirectoryStub {
-  // Not under ROOM_CLOUDFLARE_PREFIX, which a room id may follow with anything.
-  const id = namespace.idFromName(`__telefunc_room_directory__:${bucket}`)
-  const stub = namespace.get(id, { locationHint: bucket })
-  return extensionStub<RegionDirectoryStub>(stub, ROOM_DIRECTORY_CLOUDFLARE_EXTENSION, REGION_DIRECTORY_METHODS)
+  const target = regionDirectoryTarget(bucket)
+  return regionDirectoryStub(namespace.get(namespace.idFromName(target.name), { locationHint: target.hint }))
+}
+
+function regionDirectoryTarget(bucket: string): LinkTarget {
+  return { name: `__telefunc_room_directory__:${bucket}`, hint: bucket }
+}
+
+function regionDirectoryStub(peer: TelefuncExtensionStub): RegionDirectoryStub {
+  return extensionStub<RegionDirectoryStub>(peer, ROOM_DIRECTORY_CLOUDFLARE_EXTENSION, REGION_DIRECTORY_METHODS)
 }

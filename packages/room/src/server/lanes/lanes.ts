@@ -29,7 +29,7 @@ export {
   publishedBytes,
   withinRoomHorizon,
 }
-export type { CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
+export type { CommitFitsBeforeWriting, CommitsOf, LaneAccepted, LaneCommit, SizedCommit }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -38,6 +38,7 @@ import { raceTimeout } from '../../utils/raceTimeout.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type {
   CommitAccepted,
+  DroppedCommit,
   CommitKept,
   CommitOptions,
   CommitTarget,
@@ -71,7 +72,7 @@ import type {
   RoomIncarnation,
   RoomMemberRecord,
 } from '../protocol.js'
-import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import { RoomError, participantGoneError, publishDroppedError, roomClosedError } from '../../shared/errors.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../constants.js'
 import { reportDeliveryLost } from '../config.js'
@@ -284,11 +285,12 @@ async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): P
   return openConfig(await store.reads.readHead(id), inc)
 }
 
-/** An accepted commit, with why its handoff was lost if it was an inbox's. */
-type LaneAccepted = CommitAccepted & { lost?: string }
+/** An accepted commit, with why its handoff was lost if it was an inbox's. A lossy commit that a newer one `replaced`
+ *  before it reached the backend has the newer one's receipt. */
+type LaneAccepted = CommitAccepted & { lost?: string; replaced?: true }
 
 /** An accepted commit; a member whose cell the commit required and that left; or the incarnation ended. */
-type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation
+type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
 
 /** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for its handoff up to the horizon: a
  *  server applies its own joins and leaves as it commits them, so a join's frame must not reach it after the member's
@@ -300,10 +302,13 @@ async function commitLane(
   payload: Uint8Array,
   opts?: CommitOptions,
 ): Promise<LaneCommit> {
-  const result = await store.commitLane(target, payload, opts)
+  const answer = await store.commitLane(target, payload, opts)
+  const result = answer.kind === 'replaced' ? answer.by : answer
   // Required cells are member records, so a missing one names the member that left.
   if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
-  if (result.kind === 'stale-incarnation' || result.delivery === undefined) return result
+  // A replaced commit is a lossy one, of a binary lane, so it has no handoff.
+  if (answer.kind === 'replaced' && result.kind === 'accepted') return { ...result, replaced: true }
+  if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
   return lost !== null && target.lane.kind === 'inbox' ? { ...result, lost } : result
 }
@@ -323,10 +328,11 @@ function commitFitsBeforeWriting(store: RoomStore, call: CommitsOf): CommitFitsB
   }
 }
 
-/** The accepted commit; a member that left or an ended incarnation throws. */
+/** The accepted commit; a refusal or a dropped publish throws its expected Room error. */
 function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
   if (commit.kind === 'gone') throw participantGoneError(commit.member)
   if (commit.kind === 'stale-incarnation') throw roomClosedError(roomId)
+  if (commit.kind === 'dropped') throw publishDroppedError()
   return commit
 }
 
