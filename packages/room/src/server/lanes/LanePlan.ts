@@ -294,7 +294,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this._observing = observing
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
-    this.syncPresenceLane(open && (this.roles.presenceListened || this.presenceExchange.wanted))
+    this.syncPresenceLane()
     const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
     if ((becomesObserved && model.rosterKnown) || (open && !model.rosterKnown && needsRoster)) {
       this.owner.laneEvent('roster-needed')
@@ -612,9 +612,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.demandExchange.forget()
   }
 
-  private syncPresenceLane(wanted: boolean): void {
+  private syncPresenceLane(): void {
     const lane = this.presenceLane
-    if (wanted) {
+    if (!this.model.closed && (this.roles.presenceListened || this.presenceExchange.wanted)) {
       lane.start()
       return
     }

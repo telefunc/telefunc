@@ -113,12 +113,13 @@ class PresenceExchange {
     if (this.pages.size > 0) this.tick.due()
   }
 
-  /** A page wants presence or no longer: one that starts is sent all of it. */
-  want(page: PresencePage, on: boolean): void {
-    if (on === this.pages.has(page)) return
+  /** A page wants presence or no longer: one that starts is sent all of it. Returns whether its want changed. */
+  want(page: PresencePage, on: boolean): boolean {
+    if (on === this.pages.has(page)) return false
     toggle(this.pages, page, on)
     toggle(this.catchingUp, page, on)
     if (on) this.tick.due()
+    return true
   }
 
   close(): void {

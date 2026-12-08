@@ -193,7 +193,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   /** A participant's presence here, which the exchange sends at its tick. */
   presenceChanged(from: string, serialized: string | null): void {
     assertUsage(this.model.memberHidden(from) !== true, 'A hidden participant has no presence: use a track instead')
-    this.replica.presence.set(from, serialized)
+    this.replica.presenceExchange.set(from, serialized)
   }
 
   /** Its own members whose messages and presence its listeners don't get back (`selfDelivery: false`). */

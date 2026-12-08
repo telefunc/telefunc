@@ -176,17 +176,17 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeRoomRequest(message)))
     const declaration = decodeRoomDeclaration(message)
-    if (declaration.__r === 'presence') this.setPresence(declaration.entries)
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries)
     else this.dmReplies.settle(declaration.ackId, declaration.reply)
     return undefined
   }
 
   /** The presence of the members its client joined: one of a member that left since, or that the presence shield
    *  refuses, is dropped. */
-  private setPresence(entries: PresenceEntry[]): void {
+  private takePresence(entries: PresenceEntry[]): void {
     for (const [id, presence] of entries) {
       if (!this.members.has(id) || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
-      this.room.replica.presence.set(id, presence)
+      this.room.replica.presenceExchange.set(id, presence)
     }
   }
 

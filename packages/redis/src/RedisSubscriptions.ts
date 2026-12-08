@@ -498,7 +498,7 @@ class RedisSubscriptions {
    *  no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
     const { readStarts } = attempt
-    if (readStarts === null) return attempt.relaysReady()
+    if (readStarts === null) return attempt.confirmRelays()
     let starts: Starts | 'ended' | null
     try {
       starts = await readStarts()
@@ -739,7 +739,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   /** A relay channel is subscribed: ready, which after a loss tells its consumers it may have missed some. */
-  relaysReady(): void {
+  confirmRelays(): void {
     if (this.awaitsConfirmation()) this.transition('ready')
   }
 

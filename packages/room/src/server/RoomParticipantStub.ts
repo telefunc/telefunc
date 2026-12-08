@@ -110,18 +110,18 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
     const declaration = decodeRoomDeclaration(message)
-    if (declaration.__r === 'presence') this.setPresence(declaration.entries)
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries)
     else this.dmReplies.settle(declaration.ackId, declaration.reply)
     return undefined
   }
 
   /** Its participant's presence, as a room stub takes its members': a hidden participant has none. */
-  private setPresence(entries: PresenceEntry[]): void {
+  private takePresence(entries: PresenceEntry[]): void {
     const { id } = this.participant
     if (this.left || this.room.model.memberHidden(id) !== false) return
     for (const [of, presence] of entries) {
       if (of !== id || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
-      this.room.replica.presence.set(id, presence)
+      this.room.replica.presenceExchange.set(id, presence)
     }
   }
 

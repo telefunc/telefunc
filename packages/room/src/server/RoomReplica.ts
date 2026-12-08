@@ -114,7 +114,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** This process's demand to the other processes, and theirs to `incomingDemand`. */
   private readonly demandExchange: DemandExchange
   /** The members' presence between this process, the others and the pages here. */
-  readonly presence: PresenceExchange
+  readonly presenceExchange: PresenceExchange
   private readonly lanePlan: LanePlan
   /** Who is at each page holding the room here. */
   private readonly pages: PageIndex
@@ -165,7 +165,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
     const { model, demandExchange } = this
     const { outgoingDemand } = demandExchange
-    const presenceExchange = (this.presence = new PresenceExchange({
+    const presenceExchange = (this.presenceExchange = new PresenceExchange({
       incarnation,
       model,
       instance: outgoingDemand.instance,
@@ -307,8 +307,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The stub's page wants presence or no longer, which the presence lane follows. */
   presenceWanted(stub: RoomStub, on: boolean): void {
-    this.presence.want(stub, on)
-    this.lanePlan.syncLanes()
+    if (this.presenceExchange.want(stub, on)) this.lanePlan.syncLanes()
   }
 
   /** A handle's `onPresence()` listeners came or went, which the presence lane follows. */
@@ -556,7 +555,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.authority.controlDelivered(info)
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
-    if (ctrl.__r === 'presence-ask') return this.presence.onAsk(ctrl)
+    if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
     this.applyControl(ctrl, () => orderedBody(serialized, info))
   }
 
@@ -635,7 +634,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   onMemberLeft(id: string, cause: LeaveCause, hidden: boolean | null): void {
     const removedFrom = cause.type === 'removed' ? this.pages.pagesHolding(id) : []
     this.acks.settleMember(id, DM_FAILURE.left) // strand no waiter on a gone sender or recipient
-    this.presence.forget(id)
+    this.presenceExchange.forget(id)
     this.pages.memberChanged(id)
     this.attributionChanged()
     for (const handle of this.receivers) handle.local.forgetMember(id)
@@ -672,7 +671,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.reconsider(handle)
     }
     this.demandExchange.close()
-    this.presence.close()
+    this.presenceExchange.close()
     void this.lanePlan.replan()
   }
 }
