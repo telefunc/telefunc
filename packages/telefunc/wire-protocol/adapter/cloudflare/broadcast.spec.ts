@@ -479,8 +479,8 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   it("a publish its bucket's coordinator couldn't hand to a member rejects with that member's error as its cause", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const authorityState = createAuthorityState()
-    // As the coordinator catches it: Workers RPC marks an error thrown across it.
-    const refused = Object.assign(new Error('The member Durable Object refused the delivery'), { remote: true })
+    // As the member throws it: its link marks it remote, as Workers RPC marks an error thrown across it.
+    const refused = new Error('The member Durable Object refused the delivery')
     // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(
