@@ -1,10 +1,16 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegistration.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
+import { getContext, provideTelefuncContext } from './context/getContext.js'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
+import { createClient } from '../../client/createClient.js'
+import { withContext } from '../../client/withContext.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
@@ -84,5 +90,127 @@ describe('serve({ telefunctions })', () => {
     consoleError.mockRestore()
     expect(refused!.status).toBe(400)
     expect(refused!.headers.get('content-type')).toBe(refusalContentType(REQUEST_KIND_REFUSAL))
+  })
+})
+
+describe('createClient()', () => {
+  const telefunctions = {
+    greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
+    async *count() {
+      yield 1
+      yield 2
+    },
+  }
+  const server = new Telefunc({ telefunctions })
+  // A custom fetch that hands each request to `server`, and records what it was given.
+  const fetchFrom = (inputs: string[], requests: Request[]) => async (input: RequestInfo | URL, init?: RequestInit) => {
+    inputs.push(String(input))
+    const request = new Request(new URL(String(input), 'http://localhost'), init)
+    requests.push(request)
+    return (await server.serve({ request }))!
+  }
+
+  it('calls a server over HTTP at a full URL', async () => {
+    const http = createServer(async (req, res) => {
+      if (!(await server.serve({ req, res }))) res.writeHead(404).end()
+    })
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => void http.close())
+    const { port } = http.address() as AddressInfo
+    const client = createClient<typeof telefunctions>({ url: `http://127.0.0.1:${port}/_telefunc` })
+    expect((client as { then?: unknown }).then).toBe(undefined)
+    expect(await client.greet('Alice')).toBe('Hello Alice')
+    for (const counting of [client.count(), await client.count()]) {
+      const counted: number[] = []
+      for await (const n of counting) counted.push(n)
+      expect(counted).toEqual([1, 2])
+    }
+  })
+
+  it('passes a relative URL to a custom fetch as is, and needs one off the page', async () => {
+    const inputs: string[] = []
+    const client = createClient<typeof telefunctions>({ fetch: fetchFrom(inputs, []) })
+    expect(await client.greet('Bob')).toBe('Hello Bob')
+    expect(inputs[0]).toMatch(/^\/_telefunc\?/)
+    await expect(async () => createClient<typeof telefunctions>().greet('Bob')).rejects.toThrow(
+      'There is no HTTP origin for the relative Telefunc URL "/_telefunc"',
+    )
+  })
+
+  it('sends each client its own headers, which a call overrides in any case', async () => {
+    const requests: Request[] = []
+    const fetch = fetchFrom([], requests)
+    const alice = createClient<typeof telefunctions>({ headers: { Authorization: 'alice' }, fetch })
+    const anonymous = createClient<typeof telefunctions>({ fetch })
+    await alice.greet('a')
+    await anonymous.greet('b')
+    await withContext(alice.greet, { headers: { AUTHORIZATION: 'admin' } })('c')
+    expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
+  })
+
+  it("keys a telefunction by its client's URL and header names, in any case, never by their values", () => {
+    const key = (client: object) => (client as { greet: { _key: string } }).greet._key
+    const a = createClient({ headers: { Authorization: 'alice' } })
+    const b = createClient({ headers: { authorization: 'bob' } })
+    expect(key(a)).toBe('telefunc:/_telefunc:authorization:greet')
+    expect(key(b)).toBe(key(a))
+    expect(key(createClient())).toBe('telefunc:/_telefunc::greet')
+    expect(key(createClient({ url: '/api' }))).toBe('telefunc:/api::greet')
+  })
+})
+
+describe('new Telefunc({ telefunctions, client })', () => {
+  it("runs the client's calls in this process, in the caller's context, and returns their values", async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetch.mockRestore())
+    const bytes = new ReadableStream()
+    let ended = false
+    const telefunctions = {
+      user: async () => getContext<{ user: string }>().user,
+      bytes: async () => bytes,
+      async *ticks() {
+        try {
+          for (let i = 0; ; i++) yield `${getContext<{ user: string }>().user}:${i}`
+        } finally {
+          ended = true
+        }
+      },
+    }
+    const client = createClient<typeof telefunctions>()
+    const other = createClient<{ user: () => Promise<string> }>()
+    new Telefunc({ telefunctions, client })
+    new Telefunc({ telefunctions: { user: async () => 'other' }, client: other })
+    expect(await provideTelefuncContext({ user: 'alice' }, () => client.user())).toBe('alice')
+    expect(await other.user()).toBe('other')
+    expect(await client.bytes()).toBe(bytes)
+    const ticks: string[] = []
+    for await (const tick of provideTelefuncContext({ user: 'bob' }, () => client.ticks())) {
+      ticks.push(tick)
+      if (ticks.length === 2) break
+    }
+    expect(ticks).toEqual(['bob:0', 'bob:1'])
+    expect(ended).toBe(true)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('aborts a call by its signal, and refuses a channel and HTTP headers', async () => {
+    const telefunctions = {
+      slow: () => new Promise<string>(() => {}),
+      chat: async () => new Channel().client,
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const controller = new AbortController()
+    const slow = withContext(client.slow, { signal: controller.signal })()
+    controller.abort()
+    await expect(slow).rejects.toMatchObject({ isAbort: true })
+    await expect(client.chat()).rejects.toThrow('returned a channel')
+    expect(() => withContext(client.slow, { headers: { authorization: 'x' } })()).toThrow('Cannot send HTTP `headers`')
+  })
+
+  it('binds only a client whose URL is a pathname', () => {
+    const telefunctions = { user: async () => 'local' }
+    const client = createClient<typeof telefunctions>({ url: 'https://api.example.com/_telefunc' })
+    expect(() => new Telefunc({ telefunctions, client })).toThrow('its `url` should be a pathname')
   })
 })
