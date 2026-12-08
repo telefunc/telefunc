@@ -324,6 +324,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   /** The other members' presence, as the server tells it, each of its own members showing what it sent. With `all`,
    *  a member it doesn't list has none. */
   private applyPresence({ entries, all }: RoomPresenceEvent): void {
+    if (!this.wantsPresence) return
     const model = this.mirror.model
     const told = new Map(entries)
     if (all) for (const id of model.memberIds()) if (!told.has(id)) told.set(id, null)
