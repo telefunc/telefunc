@@ -2303,14 +2303,17 @@ function testRoomPresence(lane: LaneView) {
   )
   testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterLeave' | 'mineAfterLeave', unknown>>(
     'presence-self',
-    "room: presence reaches every view, a participant's returned alone too, but not the view of a selfDelivery: false participant, whose `me.presence` still reads it; a leave takes it",
+    "room: presence reaches every view, the own view of a selfDelivery: false participant and a participant's returned alone too; a leave takes it",
     (r) => {
       expect(r).deep.equal({
         watcher: [
           ['Quiet', { at: 1 }],
           ['Lone', { at: 2 }],
         ],
-        own: [['Lone', { at: 2 }]],
+        own: [
+          ['Quiet', { at: 1 }],
+          ['Lone', { at: 2 }],
+        ],
         mine: { at: 1 },
         afterLeave: [['Lone', { at: 2 }]],
         mineAfterLeave: null,

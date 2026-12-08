@@ -196,11 +196,6 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.replica.presenceExchange.set(from, serialized)
   }
 
-  /** Its own members whose messages and presence its listeners don't get back (`selfDelivery: false`). */
-  suppresses(member: string): boolean {
-    return this.local.suppresses(member)
-  }
-
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)

@@ -777,7 +777,7 @@ function Room() {
           })
           me.setPresence({ at: 1 })
           lone.setPresence({ at: 2 })
-          await pollUntil(() => ({ done: watched.length === 2 && own.length === 1 }))
+          await pollUntil(() => ({ done: watched.length === 2 && own.length === 2 }))
           const before = { watcher: named(watched), own: named(own), mine: me.presence }
           await me.leave()
           await pollUntil(() => ({ done: watched.length === 1 }))

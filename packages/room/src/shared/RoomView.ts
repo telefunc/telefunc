@@ -153,8 +153,7 @@ class RoomRemotes {
     const entries: ParticipantPresence[] = []
     for (const entry of model.visibleEntries()) {
       const { presence } = entry
-      if (presence === null || !this.state.showsPresenceOf(entry.id)) continue
-      entries.push(this.presenceOf(entry, presence))
+      if (presence !== null) entries.push(this.presenceOf(entry, presence))
     }
     const same = cached?.length === entries.length && entries.every((each, i) => each === cached[i])
     const value = same ? cached : Object.freeze(entries)

@@ -169,11 +169,6 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.presenceTick.due()
   }
 
-  /** Its own members whose messages and presence its listeners don't get back (`selfDelivery: false`). */
-  suppresses(member: string): boolean {
-    return this.localParticipants.get(member)?.selfDelivery === false
-  }
-
   /** Its members' presence, applied here, then sent whole: a newer send takes the place of one still waiting. */
   private sendPresence(): void {
     if (this.end.isClosed) return
