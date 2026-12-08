@@ -129,7 +129,7 @@ board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefin
 room.onPresence(() => drawCursors(room.presence()))
 ```
 
-`room.presence()` lists `{ participant, state }` for each connected participant that has presence, in the order of `snapshot()`. In React:
+The list from `room.presence()` holds one `{ participant, state }` per connected participant with presence, in the order of `snapshot().participants`. In React:
 
 ```jsx
 // Board.jsx
@@ -146,11 +146,11 @@ function Cursors({ room }) {
 }
 ```
 
-Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to clear it. A participant who joins later sees everyone's presence at once. Your own presence is listed too, unless you joined with `selfDelivery: false`; `me.presence` reads it either way. Presence changes don't fire `room.onChange()`.
+Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence. A participant who joins later sees everyone's presence at once. Your own presence is listed too, unless you joined with `selfDelivery: false`; `me.presence` reads it either way. Presence changes don't fire `room.onChange()`. To check presence against a type, pass that type as the <Link href="#check-the-message-type">fourth type parameter</Link>.
 
-> Presence is kept in memory only, up to 4 KiB per participant. A participant's presence goes when it leaves or loses its connection, and comes back when it reconnects.
+> Presence is kept in memory only, up to 4 KiB serialized per participant: `setPresence()` and `updatePresence()` throw on a larger one. A participant's presence is removed when it leaves or disconnects, and restored when it reconnects.
 
-> When you <Link href="#run-on-multiple-servers">run on multiple servers</Link>, a server's `room.presence()` lists participants connected to other servers only while that server has an `onPresence()` listener, or a page connected to it has one.
+> On a server, read `room.presence()` in a `room.onPresence()` listener: when you <Link href="#run-on-multiple-servers">run on multiple servers</Link>, a server with no `onPresence()` listener may leave out the participants connected to other servers.
 
 ## Check the message type
 

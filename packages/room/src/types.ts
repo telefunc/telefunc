@@ -299,7 +299,7 @@ type Room<
   /** Immutable whole-room view, reference-stable until the next change. */
   snapshot(): RoomSnapshotView<M, P, Pub>
 
-  /** Someone's presence changed, at most about 30 times a second. Pairs with `presence()`. */
+  /** Someone's presence changed: each participant's at most about 30 times a second. Pairs with `presence()`. */
   onPresence(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The presence of each participant that has one and is connected, in the order `snapshot()` lists them.
    *  Immutable and reference-stable until someone's presence changes; an entry that didn't change is the same object.
