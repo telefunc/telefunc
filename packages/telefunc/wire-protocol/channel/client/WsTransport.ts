@@ -522,19 +522,9 @@ class PendingProbe implements ProbeWire {
     this.socket.sender.setPingInterval(pingInterval)
   }
 
-  /** The page left for good: its socket says so, and its close ends it. */
-  pageLeft(): void {
-    try {
-      this.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
-  }
-
   /** The transport went: what its sender holds goes out, and it ends telling its owner nothing. */
   discard(): void {
-    const { ws } = this
-    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
     this.socket.sender.flush()
-    this.pageLeft()
     this.end()
   }
 
