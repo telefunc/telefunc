@@ -248,7 +248,9 @@ type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
 // A lossy commit did not reach the authority, so it took no sequence number.
 type DroppedCommit = { kind: 'dropped' }
-type CommitResult = CommitAccepted | StaleCommit | DroppedCommit
+/** A lossy commit that a newer one of its lane replaced before it reached the authority: it answers as the newer one. */
+type ReplacedCommit = { kind: 'replaced'; by: CommitAccepted | StaleCommit }
+type CommitResult = CommitAccepted | StaleCommit | DroppedCommit | ReplacedCommit
 
 /** What an operation's plan reads, the room's state as the operation found it, and the writes it records. */
 type OperationTx = {
@@ -356,7 +358,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names rejects with, and returns
    *  otherwise: the store's size rule for that write, for a call that must know it before it writes anything else. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void
-  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. */
+  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. Exact for control
+   *  lanes; block-reserving backends may return a higher reserved seq after a restart. */
   readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
   readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
   /** The lanes holding a retained frame; with `of`, only that member's or that track's binary lanes, at a cost of

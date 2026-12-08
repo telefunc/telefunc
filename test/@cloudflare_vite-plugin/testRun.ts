@@ -44,7 +44,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.logText.includes("Cloudflare Broadcast presence for 'lapsed-presence:") ||
       // testRoomStorage()'s server listener throws, as a test of what Room does then.
       log.logText.includes('Test: a listener throws') ||
-      // testRefusedDelivery()'s session refuses a delivery, which its coordinator reports.
+      // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery'),
   })
   testTodolist()
@@ -506,7 +506,7 @@ function testLapsedPresence() {
       expect((await state()).received).deep.equal(['before'])
     })
     // The presence's first hold, which starts the refresh timer once answered, went to the authority ahead of the publish
-    // of 'before', through the same ordered stub.
+    // of 'before', through the same link.
     const recordedAgainBy = Date.now() + LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
     // A presence lasts 90 s unless refreshed (`LEASE_TTL_MS`), and the authority refuses refreshes until 100 s in.
     await page.waitForTimeout(95_000)
@@ -599,7 +599,7 @@ function testRefusedDelivery() {
     )
     const refused = await publish('refused')
     expect(refused.rejected).toContain('lost to 1/2 Durable Objects')
-    // And why: the refusing session's own error, as its coordinator caught it, marks included.
+    // And why: the refusing session's own error, as its relay caught it, marks included.
     expect(refused.cause).toBe('Error: Test: the session refused the delivery')
     expect(refused.causeRemote).toBe(true)
     await autoRetry(async () => {

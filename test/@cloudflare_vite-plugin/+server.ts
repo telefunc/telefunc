@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
-import { RpcTarget } from 'cloudflare:workers'
+import type { RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
 import { webSocketUplinkCounts } from './pages/room/webSocketUplinkCounts'
@@ -43,9 +43,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     if (isUplinkFin(message)) webSocketUplinkCounts.fins++
     return super.webSocketMessage(ws, message)
   }
-  override telefuncLink(): TestLink {
+  override telefuncLink(): SessionLink {
     const link = super.telefuncLink()
-    return new TestLink((frame) => {
+    // The session's own link class, so that a delivery refused here fails as one the session threw on.
+    const SessionLink = link.constructor as new (receive: (frame: Frame) => unknown) => SessionLink
+    return new SessionLink(async (frame) => {
       switch (frame.kind) {
         case 'forward':
           if (isTraced(frame.request)) regionTrace.forwards.push({ members: frame.request.members })
@@ -63,7 +65,9 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
           break
         }
       }
-      return link.take(frame)
+      const [answer] = await link.take([frame])
+      if (answer.ok) return answer.value
+      throw answer.error.error
     })
   }
 
@@ -126,19 +130,8 @@ type Frame =
   | { kind: 'forward'; request: DeliveryRequest & { members: string[] } }
   | { kind: 'deliver'; delivery: DeliveryRequest }
   | { kind: 'call' | 'publish' }
-
-class TestLink extends RpcTarget {
-  private readonly receive: (frame: Frame) => unknown
-
-  constructor(receive: (frame: Frame) => unknown) {
-    super()
-    this.receive = receive
-  }
-
-  take(frame: Frame): unknown {
-    return this.receive(frame)
-  }
-}
+type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: { error: unknown } }
+type SessionLink = RpcTarget & { take(frames: Frame[]): Promise<TakeAnswer[]> }
 
 type TelefuncDurableObjectWithRpcs = new (
   ctx: DurableObjectState,
@@ -146,7 +139,7 @@ type TelefuncDurableObjectWithRpcs = new (
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
   fetch(request: Request): Promise<Response>
   webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void | Promise<void>
-  telefuncLink(): TestLink
+  telefuncLink(): SessionLink
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
 

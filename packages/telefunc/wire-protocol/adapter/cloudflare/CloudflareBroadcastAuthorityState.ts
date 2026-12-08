@@ -2,7 +2,7 @@
 export { CloudflareBroadcastAuthorityState }
 
 import type { DurableStorage } from './sqlStorage.js'
-import { SequenceBlocks } from './sequenceBlocks.js'
+import { SequenceBlocks } from './SequenceBlocks.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
 import type {

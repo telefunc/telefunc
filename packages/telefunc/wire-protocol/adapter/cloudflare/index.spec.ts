@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { Links, type Frame } from './linkQueue.js'
+import { Links, type Frame } from './Links.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
 const mocks = vi.hoisted(() => {
@@ -271,7 +271,7 @@ describe('cloudflare adapter entrypoint', () => {
       fetch(request: Request): Promise<Response>
       webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void
       webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean): void
-      telefuncLink(): { take(frame: Frame): unknown }
+      telefuncLink(): { take(frames: Frame[]): unknown }
     }
 
     expect(mocks.crosswsAdapter.handleDurableInit).not.toHaveBeenCalled()
@@ -317,7 +317,7 @@ describe('cloudflare adapter entrypoint', () => {
     )
 
     const publish = { key: 'room:test', kind: 'text' as const, payload: '{"text":"hello"}' }
-    instance.telefuncLink().take({ kind: 'publish', request: publish })
+    instance.telefuncLink().take([{ kind: 'publish', request: publish }])
     expect(mocks.transportInstances[0]?.publishToSubscribers).toHaveBeenCalledWith(
       mocks.authorityInstances[0],
       expect.any(Links),
@@ -329,7 +329,7 @@ describe('cloudflare adapter entrypoint', () => {
       payload: '{"text":"hello"}',
       info: { seq: 1, timestamp: Date.now() },
     }
-    instance.telefuncLink().take({ kind: 'deliver', delivery })
+    instance.telefuncLink().take([{ kind: 'deliver', delivery }])
     expect(member.deliver).toHaveBeenCalledWith(delivery)
   })
 })

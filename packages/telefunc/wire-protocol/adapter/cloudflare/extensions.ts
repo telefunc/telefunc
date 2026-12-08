@@ -37,7 +37,7 @@ import type {
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { currentCloudflareSession } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
-import type { Links } from './linkQueue.js'
+import type { Links } from './Links.js'
 import type { DurableStorage } from './sqlStorage.js'
 
 // The types name no Cloudflare global, so that telefunc/__internal type-checks without @cloudflare/workers-types.

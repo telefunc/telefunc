@@ -8,15 +8,15 @@ import {
   type CloudflareScale,
   type LocationBucket,
 } from './routing.js'
-import { Links, type CallOptions, type Invoke } from './linkQueue.js'
+import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { assert } from '../../../utils/assert.js'
-import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
+import { carriedError, restoredError, type CarriedError } from './transientRetry.js'
 import type { BroadcastDelivery, CloudflareRegions, TelefuncExtensionStub } from './extensions.js'
 import type {
   BroadcastPublishRequest,
@@ -24,8 +24,6 @@ import type {
   ForwardLoss,
   DeliveryLoss,
   PublishAnswer,
-  ErrorMarks,
-  CarriedError,
   MemberPlacement,
   TelefuncBroadcastStub,
   BroadcastLeaseMethods,
@@ -76,13 +74,21 @@ class CloudflareBroadcast {
       kind: route.kind,
       payload: typeof payload === 'string' ? payload : ownBinaryPayload(payload),
     }
+    const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
+    const frame = { kind: 'publish', request } as const
     try {
-      const answer = await links.send(
-        { name: this.authorityName(route.key), hint: member?.bucket ?? undefined },
-        { kind: 'publish', request },
-        { settled: isLossy(payload) ? undefined : 'publish' },
-      )
-      assert(answer !== undefined)
+      if (isLossy(payload)) {
+        const outcome = await links.send(authority, frame, { slot: broadcastRouteKey(route) })
+        if (outcome.kind === 'dropped') {
+          throw new Error(
+            `Cloudflare Broadcast dropped a lossy publish of '${route.key}' that a newer one replaced or that had no room`,
+          )
+        }
+        // The authority answers a lossy publish as it takes it.
+        assert(outcome.answer.kind === 'published')
+        return outcome.answer.info
+      }
+      const answer = await links.send(authority, frame, { settled: 'publish' })
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {
@@ -97,17 +103,13 @@ class CloudflareBroadcast {
     invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    const via = (call: Invoke<BroadcastLeaseMethods, T>) => (peer: TelefuncExtensionStub) =>
-      call(extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS))
+    const view = (peer: TelefuncExtensionStub) =>
+      extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
     return links.call(
       { name: this.authorityName(key), hint: locationHint ?? undefined },
-      typeof invoke === 'function' ? via(invoke) : afterGrant(invoke),
+      viewedInvoke(view, invoke),
       options,
     )
-
-    async function afterGrant(deferred: Promise<Invoke<BroadcastLeaseMethods, T>>) {
-      return via(await deferred)
-    }
   }
 
   /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,
@@ -158,19 +160,24 @@ class CloudflareBroadcast {
       const bucket = readLocationBucket(name)
       const count = relayCount(this.scale, bucket)
       try {
-        let loss: ForwardLoss | null | undefined
+        let loss: ForwardLoss | null
         if (count === 0) {
           loss = await deliverToMembers(links, members, delivery)
           // The delivery already logged direct lossy member failures.
           if (mode === 'lossy-publish') return
         } else {
-          loss = await links.send(
-            { name: this.relayName(key, bucket, count), hint: bucket },
-            { kind: 'forward', request: { ...delivery, members, settled: mode === 'settled' ? true : undefined } },
-            { slot: delivery.slot, settled: mode === 'settled' ? 'forward' : undefined, payloadKey: delivery },
-          )
+          const relay = { name: this.relayName(key, bucket, count), hint: bucket }
+          const settled = mode === 'settled'
+          const frame = {
+            kind: 'forward',
+            request: { ...delivery, members, settled: settled ? true : undefined },
+          } as const
+          loss =
+            delivery.slot === undefined
+              ? await links.send(relay, frame, { settled: settled ? 'forward' : undefined, payloadKey: delivery })
+              : sentAnswer(await links.send(relay, frame, { slot: delivery.slot, payloadKey: delivery }))
         }
-        if (loss == null) return
+        if (loss === null) return
         lost += loss.lost
         reason ??= loss.reason
       } catch (error) {
@@ -237,11 +244,21 @@ async function deliverToMembers(
   members: string[],
   delivery: BroadcastDelivery,
 ): Promise<ForwardLoss | null> {
+  const { slot } = delivery
   const outcomes = await Promise.allSettled(
-    members.map((name) => links.send({ name, byId: true }, { kind: 'deliver', delivery }, { slot: delivery.slot })),
+    members.map(async (name) => {
+      const target = { name, byId: true } as const
+      const frame = { kind: 'deliver', delivery } as const
+      return slot === undefined ? links.send(target, frame) : sentAnswer(await links.send(target, frame, { slot }))
+    }),
   )
   const keys = delivery.routes.map((route) => route.key).join("', '")
   return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)
+}
+
+/** What a lossy frame answered when it went itself: a newer frame that replaced it answers for both. */
+function sentAnswer<T>(outcome: LossyOutcome<T>): T | null {
+  return outcome.kind === 'sent' ? outcome.answer : null
 }
 
 async function reportUnexpectedLoss(delivering: Promise<ForwardLoss | null>): Promise<void> {
@@ -263,10 +280,7 @@ async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss |
 
 /** Logs the deliveries that failed, with the first one's reason; returns how many were lost, with the routes a member
  *  DO had no receiver for, and why, or null where none was. */
-function reportLostDeliveries(
-  delivery: string,
-  outcomes: PromiseSettledResult<number | undefined>[],
-): ForwardLoss | null {
+function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<number | null>[]): ForwardLoss | null {
   let failed = 0
   let missing = 0
   let reason: unknown
@@ -294,22 +308,4 @@ function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): 
   return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
     cause: restoredError(reason),
   })
-}
-
-function carriedError(error: unknown): CarriedError {
-  const marks: ErrorMarks = {}
-  if (typeof error === 'object' && error !== null) {
-    if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
-    if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
-    if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
-    if (hasProp(error, 'durableObjectId', 'string')) {
-      marks.durableObjectId = error.durableObjectId
-    }
-  }
-  return { error, marks }
-}
-
-/** The error `carried` holds, with the marks a return across Workers RPC took off it put back. */
-function restoredError({ error, marks }: CarriedError): unknown {
-  return error instanceof Error ? Object.assign(error, marks) : error
 }

@@ -26,7 +26,7 @@ export {
   publishedBytes,
   withinRoomHorizon,
 }
-export type { CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
+export type { CommitFitsBeforeWriting, CommitsOf, LaneAccepted, LaneCommit, SizedCommit }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -269,8 +269,9 @@ async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): P
   return openConfig(await store.reads.readHead(id), inc)
 }
 
-/** An accepted commit, with why its handoff was lost if it was an inbox's. */
-type LaneAccepted = CommitAccepted & { lost?: string }
+/** An accepted commit, with why its handoff was lost if it was an inbox's. A lossy commit that a newer one `replaced`
+ *  before it reached the backend has the newer one's receipt. */
+type LaneAccepted = CommitAccepted & { lost?: string; replaced?: true }
 
 /** An accepted commit; a member whose cell the commit required and that left; or the incarnation ended. */
 type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
@@ -285,9 +286,12 @@ async function commitLane(
   payload: Uint8Array,
   opts?: CommitOptions,
 ): Promise<LaneCommit> {
-  const result = await store.commitLane(target, payload, opts)
+  const answer = await store.commitLane(target, payload, opts)
+  const result = answer.kind === 'replaced' ? answer.by : answer
   // Required cells are member records, so a missing one names the member that left.
   if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
+  // A replaced commit is a lossy one, of a binary lane, so it has no handoff.
+  if (answer.kind === 'replaced' && result.kind === 'accepted') return { ...result, replaced: true }
   if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
   return lost !== null && target.lane.kind === 'inbox' ? { ...result, lost } : result

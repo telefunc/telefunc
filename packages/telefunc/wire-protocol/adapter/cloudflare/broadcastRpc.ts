@@ -6,9 +6,7 @@ export type {
   BroadcastNamespace,
   BroadcastPublishRequest,
   BroadcastReleaseRequest,
-  CarriedError,
   DeliveryLoss,
-  ErrorMarks,
   ForwardLoss,
   MemberPlacement,
   PublishAnswer,
@@ -17,10 +15,11 @@ export type {
 }
 
 import type { LocationBucket } from './routing.js'
-import type { LinkStub } from './linkQueue.js'
+import type { LinkStub } from './Links.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
 import type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed } from './leases.js'
+import type { CarriedError } from './transientRetry.js'
 
 type BroadcastPublishRequest = {
   key: string
@@ -37,11 +36,6 @@ type ForwardLoss = { lost: number; reason: CarriedError }
 type DeliveryLoss = ForwardLoss & { total: number }
 /** A key's authority's answer to a publish: its `seq`, or what its delivery lost, which `publish()` rejects with. */
 type PublishAnswer = { kind: 'published'; info: PublishResult } | ({ kind: 'lost' } & DeliveryLoss)
-/** The properties Workers RPC marks an error it threw across with, which a copy of the error returned across it loses. */
-type ErrorMarks = { remote?: boolean; retryable?: boolean; overloaded?: boolean; durableObjectId?: string }
-/** An error, as it was caught, to be returned across Workers RPC: its marks travel beside it, and `restoredError()`
- *  puts them back on it where the loss is thrown. */
-type CarriedError = { error: unknown; marks: ErrorMarks }
 
 /** A member DO, by id, and the bucket its session was placed in, as it was stored or sent: `forward()` checks each
  *  bucket once. */
