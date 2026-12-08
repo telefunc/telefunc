@@ -8,7 +8,7 @@ import {
   type CloudflareScale,
   type LocationBucket,
 } from './routing.js'
-import { Links, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
+import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
@@ -103,17 +103,13 @@ class CloudflareBroadcast {
     invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    const via = (call: Invoke<BroadcastLeaseMethods, T>) => (peer: TelefuncExtensionStub) =>
-      call(extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS))
+    const view = (peer: TelefuncExtensionStub) =>
+      extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
     return links.call(
       { name: this.authorityName(key), hint: locationHint ?? undefined },
-      typeof invoke === 'function' ? via(invoke) : afterGrant(invoke),
+      viewedInvoke(view, invoke),
       options,
     )
-
-    async function afterGrant(deferred: Promise<Invoke<BroadcastLeaseMethods, T>>) {
-      return via(await deferred)
-    }
   }
 
   /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,

@@ -38,8 +38,9 @@ type SocketSenderOptions = {
  *  one data frame on a page; a frame larger than a turn allows goes in PIECEs, one per message, between which the
  *  wire's control and other channels' turns go. What the path has no room for waits in its channel's lane (`WireMux`)
  *  for a receipt, so that one channel's backlog holds up no other's. A publish's shared body goes whole right behind
- *  its PUBLISH_TO, alone and untouched where it is `WIRE_GATHER_BYTES` or more, or in pieces each a PIECE descriptor
- *  and then a message of the body's own bytes. */
+ *  its PUBLISH_TO, or in pieces each a PIECE descriptor and then a message of the body's own bytes. Whole, it goes
+ *  alone and untouched where the socket sends what it is handed uncopied or it is `WIRE_GATHER_BYTES` or more, else in
+ *  its PUBLISH_TO's message. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
   private readonly socket: MessageSocket
@@ -215,7 +216,14 @@ class SocketSender implements WireQueue {
   /** Hands `head` and its `body`, whole. */
   private handWhole(head: Uint8Array<ArrayBuffer>, body: Uint8Array<ArrayBuffer> | undefined): void {
     this.gather(head, true)
-    if (body !== undefined) this.gather(body, true)
+    if (body === undefined) return
+    // Every subscriber's wire sends this same body: where the socket sends it uncopied, it goes alone.
+    if (!this.copiesOnSend && isPublishBody(body[0])) {
+      this.flush()
+      this.counted(body)
+      return this.give(body, false)
+    }
+    this.gather(body, true)
   }
 
   /** Hands the piece of `n` bytes from `at` of `head`'s unit. A publish's shared body goes as its descriptor, then a

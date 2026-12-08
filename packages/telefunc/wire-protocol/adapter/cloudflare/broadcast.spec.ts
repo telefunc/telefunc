@@ -227,7 +227,7 @@ describe('cloudflare broadcast routing', () => {
     expect(resolveCloudflareLocationHint(createCloudflareRequest(), 'weur')).toBe('weur')
   })
 
-  it('maps the same room to the same bucket-coordinator offset for a bucket', () => {
+  it('maps the same room to the same bucket-relay offset for a bucket', () => {
     const shardCount = relayCount(2, 'weur')
 
     expect(getDeterministicKeyBucketIndex('room/alpha', shardCount)).toBe(
@@ -235,13 +235,13 @@ describe('cloudflare broadcast routing', () => {
     )
   })
 
-  it('assigns room keys only within the bucket-coordinator subset', () => {
+  it('assigns room keys only within the bucket-relay subset', () => {
     for (const bucket of ['weur', 'apac', 'oc'] as const) {
       expect(getDeterministicKeyBucketIndex('room/alpha', relayCount(2, bucket))).toBe(0)
     }
   })
 
-  it('partitions bucket coordinators at ceil(sessionScale / 2) per bucket', () => {
+  it('partitions bucket relays at ceil(sessionScale / 2) per bucket', () => {
     expect(relayCount(1, 'wnam')).toBe(0)
     expect(relayCount(2, 'wnam')).toBe(1)
     expect(relayCount(3, 'wnam')).toBe(2)
@@ -422,13 +422,13 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     )
   })
 
-  it('authority forwards once to each populated bucket coordinator', async () => {
+  it('authority forwards once to each populated bucket relay', async () => {
     const authorityState = createAuthorityState()
-    const coordinators: string[] = []
+    const relays: string[] = []
     const broadcast: CloudflareBroadcast = createBroadcast(
       createBasicBinding({
         onForward(id) {
-          coordinators.push(id.name)
+          relays.push(id.name)
           return Promise.resolve(null)
         },
       }),
@@ -441,20 +441,20 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       kind: 'text',
       payload: '{"text":"hello"}',
     })
-    expect(coordinators.sort()).toEqual([
+    expect(relays.sort()).toEqual([
       'telefunc:broadcast:apac:0',
       'telefunc:broadcast:eeur:0',
       'telefunc:broadcast:weur:0',
     ])
   })
 
-  it('a member that unsubscribes withdraws its presence, so the next publish forwards to no coordinator', async () => {
+  it('a member that unsubscribes withdraws its presence, so the next publish forwards to no relay', async () => {
     const authorityState = createAuthorityState()
-    const coordinators: string[] = []
+    const relays: string[] = []
     const broadcast = createBroadcast(
       createBasicBinding({
         onForward(id) {
-          coordinators.push(id.name)
+          relays.push(id.name)
           return Promise.resolve(null)
         },
         // The key's authority, as a member's presence reaches it.
@@ -469,14 +469,14 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       broadcast.publishToSubscribers(authorityState, broadcast.links(), { key: 'room:test', kind: 'text', payload })
 
     await publish('"first"')
-    expect(coordinators).toEqual(['telefunc:broadcast:weur:0'])
+    expect(relays).toEqual(['telefunc:broadcast:weur:0'])
 
     await attempt.unsubscribe()
     await publish('"second"')
-    expect(coordinators).toEqual(['telefunc:broadcast:weur:0'])
+    expect(relays).toEqual(['telefunc:broadcast:weur:0'])
   })
 
-  it("a publish its bucket's coordinator couldn't hand to a member rejects with that member's error as its cause", async () => {
+  it("a publish its bucket's relay couldn't hand to a member rejects with that member's error as its cause", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const authorityState = createAuthorityState()
     // As the member throws it: its link marks it remote, as Workers RPC marks an error thrown across it.
@@ -503,12 +503,12 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
 
   it('serializes authority dispatch without blocking later publishes on remote delivery completion', async () => {
     const authorityState = createAuthorityState()
-    const coordinatorPublishes: string[] = []
+    const relayPublishes: string[] = []
     const firstRemotePublish = Promise.withResolvers<ForwardLoss | null>()
     const broadcast = createBroadcast(
       createBasicBinding({
         onForward(id, { payload: text }) {
-          coordinatorPublishes.push(`${id.name}:${text}`)
+          relayPublishes.push(`${id.name}:${text}`)
           if (id.name.includes(':broadcast:apac:') && text === '{"text":"first"}') return firstRemotePublish.promise
           return Promise.resolve(null)
         },
@@ -531,16 +531,16 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     })
     await flushMicrotasks(8)
 
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:weur:0:{"text":"first"}')
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:apac:0:{"text":"first"}')
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:weur:0:{"text":"second"}')
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:apac:0:{"text":"second"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:weur:0:{"text":"first"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:apac:0:{"text":"first"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:weur:0:{"text":"second"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:apac:0:{"text":"second"}')
 
     firstRemotePublish.resolve(null)
     await Promise.all([firstPublish, secondPublish])
 
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:weur:0:{"text":"second"}')
-    expect(coordinatorPublishes).toContain('telefunc:broadcast:apac:0:{"text":"second"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:weur:0:{"text":"second"}')
+    expect(relayPublishes).toContain('telefunc:broadcast:apac:0:{"text":"second"}')
   })
 
   it("a key's authority keeps no lease or holder row of a member Durable Object that left, once its alarm fires 90 s after the member's release", async () => {
@@ -711,7 +711,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       sessions,
       session,
       delivering,
-      /** A sender's delivery of `routes` to the named member DOs, through the coordinators, as Room's fanout sends it. */
+      /** A sender's delivery of `routes` to the named member DOs, through the relays, as Room's fanout sends it. */
       forward: (routes: BroadcastRoute[], members: string[], owed: boolean) =>
         broadcast.regions(broadcast.links()).forward(
           'room:test',

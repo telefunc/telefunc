@@ -1,4 +1,13 @@
-export { LinkPressure, WINDOW_BYTES, LARGE_BYTES, HARD_QUEUE_BYTES, ENTRY_BYTES, FORWARD_BYTES, PUBLISH_BYTES }
+export {
+  LinkPressure,
+  WINDOW_BYTES,
+  LARGE_BYTES,
+  QUEUE_BYTES,
+  HARD_QUEUE_BYTES,
+  ENTRY_BYTES,
+  FORWARD_BYTES,
+  PUBLISH_BYTES,
+}
 export type { PendingFrame, PressureLine }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
@@ -21,6 +30,11 @@ type PressureLine<Frame extends PendingFrame = PendingFrame> = {
 }
 
 type Victim<Frame, Line> = { line: Line; key: symbol; entry: Frame }
+/** What a pressure pass frees next: a lossy frame it drops, a line it sheds, or none until `until`. */
+type Relief<Frame, Line> =
+  | { kind: 'drop'; victim: Victim<Frame, Line> }
+  | { kind: 'shed'; line: Line }
+  | { kind: 'wait'; until: number }
 type PressureActions<Frame, Line> = {
   coalesce(line: Line): void
   drop(line: Line, key: symbol, entry: Frame): void
@@ -128,9 +142,10 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     return this.reliableShare(line) + joining + entry.bytes <= HARD_QUEUE_BYTES / holders
   }
 
+  /** Whether `entry` may replace its slot's waiting frame on `line`: past `QUEUE_BYTES`, only on a coalesced line it
+   *  would hold alone, within the large budget. */
   canReplace(line: Line, entry: PendingFrame): boolean {
     if (entry.bytes <= QUEUE_BYTES) return true
-    this.actions.coalesce(line)
     const replaced = hasLargeFrame(line) ? line.queue.values().next().value : undefined
     return line.queue.size <= 1 && this.large.payloadWith(entry, replaced) <= MAX_PAYLOAD_BYTES
   }
@@ -243,47 +258,17 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
 
     let next = Infinity
     while (this.ordinary.bytes > QUEUE_BYTES) {
-      // Past the hard budget, a live link's lossy frames are victims too.
-      const hard = this.ordinary.bytes > HARD_QUEUE_BYTES
-      let heaviestReliable: Line | undefined
-      let heaviestReliableBytes = 0
-      let lossy: Victim<Frame, Line> | undefined
-      let lossyShare = 0
-      let oldest = Infinity
-      for (const line of this.lines.values()) {
-        if (line.queued === 0 || hasLargeFrame(line)) continue
-        // A send that advances the queue restarts the stall window.
-        const grace = this.settled.get(line)?.grace ?? hopGrace(line.queue.values().next().value?.settledCap)
-        const deadline = Math.max(line.waitingSince, line.lastSentAt) + grace
-        oldest = Math.min(oldest, deadline)
-        const stalled = deadline <= now
-        if (!hard && !stalled) continue
-        let lineReliable = 0
-        for (const [key, entry] of line.queue) {
-          const share = this.ordinary.share(entry)
-          if (entry.slot === undefined) {
-            lineReliable += share
-          } else if (lossy === undefined || share > lossyShare) {
-            lossy = { line, key, entry }
-            lossyShare = share
-          }
-        }
-        if (stalled && lineReliable > heaviestReliableBytes) {
-          heaviestReliable = line
-          heaviestReliableBytes = lineReliable
-        }
+      const relief = this.relief(now)
+      if (relief.kind === 'wait') {
+        next = relief.until
+        break
       }
-      if (lossy !== undefined) {
-        this.drop(lossy)
-        this.checkLargePressure()
-      } else {
-        const shed = heaviestReliable ?? this.reliableHog()
-        if (shed === undefined) {
-          next = Math.min(next, oldest)
-          break
-        }
-        this.actions.shed(shed)
+      if (relief.kind === 'shed') {
+        this.actions.shed(relief.line)
+        continue
       }
+      this.drop(relief.victim)
+      this.checkLargePressure()
     }
     for (const [line, { since, grace }] of this.settled) {
       next = Math.min(next, Math.max(since, line.lastSentAt) + grace)
@@ -292,6 +277,44 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     const dropped = [...this.dropped]
     this.dropped.clear()
     for (const line of dropped) this.actions.pump(line)
+  }
+
+  /** Past `QUEUE_BYTES`: the largest lossy frame of a stalled line, or of any line past `HARD_QUEUE_BYTES`; else the
+   *  stalled line holding the most reliable frames, or the reliable hog; else none until the first line stalls. */
+  private relief(now: number): Relief<Frame, Line> {
+    // Past the hard budget, a live link's lossy frames are victims too.
+    const hard = this.ordinary.bytes > HARD_QUEUE_BYTES
+    let heaviestReliable: Line | undefined
+    let heaviestReliableBytes = 0
+    let lossy: Victim<Frame, Line> | undefined
+    let lossyShare = 0
+    let oldest = Infinity
+    for (const line of this.lines.values()) {
+      if (line.queued === 0 || hasLargeFrame(line)) continue
+      // A send that advances the queue restarts the stall window.
+      const grace = this.settled.get(line)?.grace ?? hopGrace(line.queue.values().next().value?.settledCap)
+      const deadline = Math.max(line.waitingSince, line.lastSentAt) + grace
+      oldest = Math.min(oldest, deadline)
+      const stalled = deadline <= now
+      if (!hard && !stalled) continue
+      let lineReliable = 0
+      for (const [key, entry] of line.queue) {
+        const share = this.ordinary.share(entry)
+        if (entry.slot === undefined) {
+          lineReliable += share
+        } else if (lossy === undefined || share > lossyShare) {
+          lossy = { line, key, entry }
+          lossyShare = share
+        }
+      }
+      if (stalled && lineReliable > heaviestReliableBytes) {
+        heaviestReliable = line
+        heaviestReliableBytes = lineReliable
+      }
+    }
+    if (lossy !== undefined) return { kind: 'drop', victim: lossy }
+    const shed = heaviestReliable ?? this.reliableHog()
+    return shed === undefined ? { kind: 'wait', until: oldest } : { kind: 'shed', line: shed }
   }
 
   private checkLargePressure(): void {

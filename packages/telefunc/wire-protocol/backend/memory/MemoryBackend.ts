@@ -11,7 +11,7 @@ import {
   type BroadcastRoute,
   type PublishResult,
 } from '../driver.js'
-import type { OrderingInfo } from '../driverOrdering.js'
+import { nextOrdering, type OrderingInfo } from '../driverOrdering.js'
 import type { BroadcastKind } from '../../wire/payloads.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
@@ -139,11 +139,6 @@ class MemoryBroadcastAttempt extends DriverAttempt {
     this.transition('closed')
     this.remove()
   }
-}
-
-/** `seq` strictly increases per key; `timestamp` is this process's time, clamped so it never goes back. */
-function nextOrdering(previous: OrderingInfo | undefined, now: number): OrderingInfo {
-  return { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
 }
 
 function endlessAnswersError(): ChannelOverflowError {

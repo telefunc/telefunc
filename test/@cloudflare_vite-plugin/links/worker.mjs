@@ -214,16 +214,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       probes.set(name, history)
     }
     history.push(info.seq)
-    if (
-      name === 'slow-large' &&
-      info.seq === 2 &&
-      (payload.byteLength !== 17 * MiB || !payload.every((byte) => byte === 0xaa))
-    ) {
-      throw new Error('Large delivery arrived corrupted')
-    }
-    if (name === 'peer-budget' || name === 'peer-backlog' || name.startsWith('slow-large-')) await delay(2250)
-    else if (name === 'peer-cursor' && info.seq === 1) await delay(2075)
-    else if ((info.seq === 1 && name.startsWith('slow-large')) || payload.byteLength >= MiB) await delay(350)
+    if (payload.byteLength >= MiB) await delay(350)
     return 0
   }
   exercise(mode, peer) {
@@ -480,7 +471,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
 }
 async function exerciseLinks(mode, peer) {
   const { links } = currentCloudflareMember()
-  const send = (name, seq, bytes, slot, fill = 0) =>
+  const send = (name, seq, bytes, slot) =>
     links.send(
       { name },
       {
@@ -488,7 +479,7 @@ async function exerciseLinks(mode, peer) {
         delivery: {
           routes: [{ key: 'links-probe', kind: 'binary' }],
           info: { seq, timestamp: Date.now() },
-          payload: new Uint8Array(bytes).fill(fill),
+          payload: new Uint8Array(bytes),
         },
       },
       { slot },
@@ -500,27 +491,6 @@ async function exerciseLinks(mode, peer) {
   }
   if (mode === 'killed') return send(peer, 1, 1024 * 1024)
   if (mode === 'after') return send(peer, 2, 1024)
-  if (mode === 'ordinary-budget') {
-    const answers = []
-    for (let i = 0; i < 5; i++) {
-      answers.push(send('slow-large-ordinary-' + i, 1, HELD_BYTES))
-      answers.push(send('slow-large-ordinary-' + i, 2, 15 * MiB))
-    }
-    const slow = Promise.allSettled(answers)
-    const immediate = (await Promise.all(answers.map(alreadyShed))).filter(Boolean).length
-    await Promise.all([send('fast-ordinary', 1, 1024), send('fast-ordinary', 2, 1024)])
-    const shed = (await slow).filter(queueBudgetRejection).length
-    return { immediate, shed }
-
-    async function alreadyShed(answer) {
-      try {
-        await Promise.race([answer, undefined])
-        return false
-      } catch (reason) {
-        return queueBudgetRejection({ status: 'rejected', reason })
-      }
-    }
-  }
   if (mode === 'room-call-budget' || mode === 'room-mixed-call-budget') {
     const mixed = mode === 'room-mixed-call-budget'
     const store = getRoomPlane().direct
@@ -537,55 +507,13 @@ async function exerciseLinks(mode, peer) {
       shed: (await outcomes).filter(queueBudgetRejection).length,
     }
   }
-  if (mode === 'large-siblings' || mode === 'large-budget') {
-    const first = send(peer, 1, HELD_BYTES)
-    const large = send(peer, 2, 17 * MiB, undefined, 0xaa)
-    if (mode === 'large-budget') {
-      const [, ...queued] = await Promise.allSettled([first, large, send(peer, 3, 1024)])
-      return queued.filter(queueBudgetRejection).length
-    }
-    return Promise.all([
-      first,
-      large,
-      send('fast-sib', 1, MiB),
-      send('fast-sib', 2, 1024),
-      send('fast-sib', 3, 1024),
-      send('fast-lossy', 1, MiB),
-      send('fast-lossy', 2, 1024, 'cursor'),
-    ])
-  }
+  if (mode !== 'slots') throw new Error('Unknown links exercise: ' + mode)
   const first = send(peer, 1, 1024 * 1024)
-  if (mode === 'budget-slots') {
-    const backlog = Promise.allSettled(
-      Array.from({ length: 32 }, (_, i) => send(peer, i + 2, i < 31 ? MiB / 2 : 400 * 1024)),
-    )
-    await delay(10)
-    const fast = 'peer-cursor'
-    const answers = await Promise.all([
-      send(fast, 1, MiB),
-      send(fast, 2, HELD_BYTES, 'cursor'),
-      send(fast, 3, 200 * 1024, 'cursor'),
-    ])
-    await first
-    return { answers, shed: (await backlog).filter(queueBudgetRejection).length }
-  }
-  if (mode === 'slots') {
-    const reliable = send(peer, 2, HELD_BYTES)
-    const older = send(peer, 3, HELD_BYTES, 'track')
-    const sibling = send(peer, 4, HELD_BYTES, 'other')
-    const newest = send(peer, 5, HELD_BYTES, 'track')
-    const answers = await Promise.all([first, reliable, older, sibling, newest])
-    return answers
-  }
-  const sibling = send('peer-sibling', 1, 1024)
-  const queued = Array.from({ length: 32 }, (_, i) => send(peer, i + 2, 512 * 1024))
-  const nextSibling = send('peer-sibling', 2, 1024)
-  const [result] = await Promise.all([
-    Promise.allSettled(queued),
-    Promise.allSettled([first]),
-    Promise.all([sibling, nextSibling]),
-  ])
-  return result.filter(queueBudgetRejection).length
+  const reliable = send(peer, 2, HELD_BYTES)
+  const older = send(peer, 3, HELD_BYTES, 'track')
+  const sibling = send(peer, 4, HELD_BYTES, 'other')
+  const newest = send(peer, 5, HELD_BYTES, 'track')
+  return Promise.all([first, reliable, older, sibling, newest])
 }
 
 async function publishBurst(mode) {

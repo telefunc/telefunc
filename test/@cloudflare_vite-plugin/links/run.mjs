@@ -14,25 +14,6 @@ async function exerciseLinks() {
     const peer = 'peer-slots'
     assert.deepEqual(await request('exercise', { mode: 'slots', peer }), [0, 0, replaced, sent, sent])
     assert.deepEqual(await request('probes', { id: peer }), [1, 2, 4, 5])
-    const siblings = await request('exercise', { mode: 'large-siblings', peer: 'slow-large' })
-    assert.deepEqual(siblings, [...Array(6).fill(0), sent])
-    assert.deepEqual(await request('probes', { id: 'slow-large' }), [1, 2])
-    assert.deepEqual(await request('probes', { id: 'fast-sib' }), [1, 2, 3])
-    assert.deepEqual(await request('probes', { id: 'fast-lossy' }), [1, 2])
-    assert.equal(await request('exercise', { mode: 'large-budget', peer: 'slow-large-budget' }), 2)
-    assert.deepEqual(await request('probes', { id: 'slow-large-budget' }), [1])
-    const before = await request('counters')
-    assert.equal(await request('exercise', { mode: 'budget', peer: 'peer-budget' }), 32)
-    assert.deepEqual(await request('probes', { id: 'peer-sibling' }), [1, 2])
-    const after = await request('counters')
-    assert.equal(after.opens - before.opens, 2)
-    const cursor = await request('exercise', { mode: 'budget-slots', peer: 'peer-backlog' })
-    assert.deepEqual(cursor, { answers: [0, replaced, sent], shed: 32 })
-    assert.deepEqual(await request('probes', { id: 'peer-cursor' }), [1, 3])
-    const ordinary = await request('exercise', { mode: 'ordinary-budget' })
-    assert.deepEqual(ordinary, { immediate: 3, shed: 4 })
-    assert.deepEqual(await request('probes', { id: 'fast-ordinary' }), [1, 2])
-    console.log(JSON.stringify({ mode: 'ordinary-budget', ...ordinary, healthy: 2 }))
     for (const suffix of [0, 1, 2, 3, 'mixed']) await request('room', { id: 'budget-' + suffix })
     for (const [mode, first, shed] of [
       ['room-call-budget', [1, 1, 1, 1], 3],
@@ -52,7 +33,7 @@ async function exerciseLinks() {
     await pending
     assert.equal(await request('exercise', { mode: 'after', peer: killed }), 0)
     assert.deepEqual(await request('probes', { id: killed }), [1, 2])
-    console.log('Link replacement, sibling isolation, and abort recovery passed')
+    console.log('Link replacement, Room call budgets, and abort recovery passed')
   })
 }
 

@@ -1,6 +1,6 @@
 export { SequenceBlocks }
 
-import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import { nextOrdering, type OrderingInfo } from '../../backend/driverOrdering.js'
 import { integerColumn, type SqlStore } from './sqlStorage.js'
 
 const BLOCK_SIZE = 65_536
@@ -18,11 +18,14 @@ class SequenceBlocks {
     )
   }
 
-  next(key: string, now: number, undo?: (() => void)[], blockSize = BLOCK_SIZE): OrderingInfo {
+  next(
+    key: string,
+    now: number,
+    { undo, blockSize = BLOCK_SIZE }: { undo?: (() => void)[]; blockSize?: number } = {},
+  ): OrderingInfo {
     const block = this.blocks.get(key)
     this.remember(key, block, undo)
-    const previous = block?.mark ?? this.last(key)
-    const mark = { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
+    const mark = nextOrdering(block?.mark ?? this.last(key), now)
     if (block === undefined || mark.seq > block.end) {
       const end = mark.seq + blockSize - 1
       this.sql.exec(
