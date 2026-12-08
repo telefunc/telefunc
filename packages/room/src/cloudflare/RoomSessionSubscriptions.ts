@@ -41,7 +41,7 @@ function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
 }
 
 /** The attempts a room's next renewal renews, once its timer fires. */
-type RoomRenewal = { attempts: Set<CloudflareRoomAttempt>; since: number; timer: ReturnType<typeof setTimeout> }
+type RoomRenewal = { attempts: Set<CloudflareRoomAttempt>; timer: ReturnType<typeof setTimeout> }
 
 type RoomSessionSubscriptionsOptions = { sessionId: string; member: CloudflareMember }
 
@@ -156,15 +156,10 @@ class RoomSessionSubscriptions {
       fn(roomAuthorityStub(peer))
     const { links } = this.member
     const target = this.authorityTarget(roomId)
-    const answer = links.call(target, typeof invoke === 'function' ? through(invoke) : whenReady(invoke), {
+    return links.call(target, typeof invoke === 'function' ? through(invoke) : whenReady(invoke), {
       opensLink: true,
       ...options,
     })
-    if (options?.paused === true) return answer
-    const renewal = this.renewals.get(roomId)
-    if (renewal === undefined || Date.now() - renewal.since < LEASE_RENEW_EVERY_MS / 2) return answer
-    if (links.pausedFor(target.name) === 0) void this.renewRoutes(roomId)
-    return answer
 
     async function whenReady(deferred: Promise<Invoke<CloudflareRoomAuthorityStub, T>>) {
       return through(await deferred)
@@ -236,7 +231,6 @@ class RoomSessionSubscriptions {
     const { roomId } = attempt.route
     const renewal = getOrCreate(this.renewals, roomId, () => ({
       attempts: new Set<CloudflareRoomAttempt>(),
-      since: Date.now(),
       timer: setTimeout(() => void this.renewRoutes(roomId), LEASE_RENEW_EVERY_MS),
     }))
     renewal.attempts.add(attempt)
@@ -244,12 +238,11 @@ class RoomSessionSubscriptions {
 
   /** `attempts`' renewal, which the room's overload pause kept from being sent, goes once the pause ends, with whatever
    *  else of the room is due by then. */
-  private renewAfterPause(roomId: string, attempts: CloudflareRoomAttempt[], since: number): void {
+  private renewAfterPause(roomId: string, attempts: CloudflareRoomAttempt[]): void {
     const renewal = this.renewals.get(roomId)
     if (renewal !== undefined) clearTimeout(renewal.timer)
     const next = {
       attempts: renewal?.attempts ?? new Set<CloudflareRoomAttempt>(),
-      since: Math.min(renewal?.since ?? since, since),
       timer: setTimeout(() => void this.renewRoutes(roomId), this.pausedFor(roomId)),
     }
     for (const attempt of attempts) next.attempts.add(attempt)
@@ -281,7 +274,7 @@ class RoomSessionSubscriptions {
       const live = attempts.filter((attempt) => attempt.state() !== 'closed')
       const again = live.filter((attempt) => attempt.renewsAfterPause(error))
       for (const attempt of live) if (!again.includes(attempt)) attempt.lose(error)
-      if (again.length > 0) this.renewAfterPause(roomId, again, renewal.since)
+      if (again.length > 0) this.renewAfterPause(roomId, again)
       return
     }
     // The room counts a renewal it renewed as this session's activity, which keeps its grant there.
