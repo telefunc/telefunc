@@ -186,8 +186,8 @@ class RoomSessionSubscriptions {
     return this.member.links.pausedFor(this.authorityTarget(roomId).name)
   }
 
-  /** A registration or removal of a route at the room's authority, through its ordered stub, with this session's grant
-   *  there and its next order. */
+  /** A registration or removal of a route at the room's authority, through its link, with this session's grant there
+   *  and its next order. */
   writeRoute<T>(
     roomId: string,
     write: (authority: CloudflareRoomAuthorityStub, order: LeaseOrder) => Promise<T | 'regrant'>,

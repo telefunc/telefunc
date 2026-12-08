@@ -40,7 +40,7 @@ import {
   currentCloudflareMember,
   markHandled,
 } from 'telefunc/__internal'
-import type { AcceptedCommitWire, OperationWire } from './RoomAuthority.js'
+import type { AcceptedCommitWire, OperationCall, OperationWire } from './RoomAuthority.js'
 import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
@@ -116,6 +116,7 @@ class CloudflareRoomDriver implements RoomDriver {
     opts?: CommitOptions,
   ): Promise<CommitResult> {
     const session = currentRoomSessionSubscriptions()
+    // Through a session's link, a view would carry its whole buffer across Workers RPC and keep it while it waits.
     const wire = await rowLimited(
       session
         ? session.commitLane([roomId, inc, lane, new Uint8Array(payload), opts])
@@ -146,11 +147,9 @@ class CloudflareRoomDriver implements RoomDriver {
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
     const request = operationRequest(operation, args)
-    const payload =
-      currentRoomSessionSubscriptions() === null ? undefined : operationPayload(request as RoomOperationRequest)
-    const wire =
-      payload === undefined || request.name === 'storeDmReply' ? request : { name: request.name, args: payload }
-    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, wire), payload?.byteLength)
+    const payload = operationPayload(request as RoomOperationRequest)
+    const call = (request.name === 'storeDmReply' ? request : { name: request.name, args: payload }) as OperationCall<N>
+    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), payload.byteLength)
     return operationResult(request.name, answer)
   }
 
@@ -240,17 +239,26 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 }
 
-/** Encodes the structured payload once, for both link admission and the authority call. */
-function operationPayload(request: RoomOperationRequest): Uint8Array | undefined {
+/** The bytes a call of `request` weighs on its link: a DM reply's, which goes as it is, or the encoded arguments that
+ *  go in its place. */
+function operationPayload(request: RoomOperationRequest): Uint8Array {
   switch (request.name) {
-    case 'holdViews':
     case 'join':
     case 'leave':
     case 'setRoomMeta':
     case 'setMemberMeta':
+    case 'setMemberConnection':
+    case 'holdViews':
+    case 'removeView':
+    case 'renewLease':
+    case 'claimLease':
+    case 'renewClaim':
+    case 'removeLease':
       return encodeRoomRecord(request.args)
     case 'storeDmReply':
       return request.args.reply
+    default:
+      return request satisfies never
   }
 }
 
