@@ -111,7 +111,7 @@ class SseServerTransport {
   }
 
   private async dispatch(
-    { connId, kind }: SseRequestMetadata,
+    { connId, kind, hold }: SseRequestMetadata,
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
@@ -123,7 +123,7 @@ class SseServerTransport {
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader, request.signal)
         case 'close':
-          return this.handleClosePost(connId)
+          return this.handleClosePost(connId, hold)
         case 'batch':
           return await this.handleBatchPost(connId, reader, request.signal)
       }
@@ -207,8 +207,10 @@ class SseServerTransport {
   }
 
   /** The page left for good: its wire closes as a WebSocket's does when its page leaves. One its page lost first has
-   *  left its session's channels waiting for a reconnect, which end now. */
-  private handleClosePost(connId: string): SseChannelHttpResponse {
+   *  left its session's channels waiting for a reconnect, which end now. `pageHold`: the session of the page's newest
+   *  wire or probe, which ends also where the page lost that wire or the session moved to a WebSocket. */
+  private handleClosePost(connId: string, pageHold: SessionHold | undefined): SseChannelHttpResponse {
+    if (pageHold) this.mux.endSession(pageHold)
     const wire = this.mux.getWireByConnId<SseWire>(connId)
     if (wire) {
       this.onWireGone(wire, 'pageLeft')

@@ -409,7 +409,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Ends a departed page's session if its wire still has the newest connection attempt. */
   endSession(hold: SessionHold): void {
     const session = this.sessions.get(hold.sessionId)
-    if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
+    if (session === undefined || session.high !== hold.attempt) return
     this.detachSession(session, 'pageLeft')
   }
 

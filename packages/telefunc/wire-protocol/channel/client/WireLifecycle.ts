@@ -110,6 +110,8 @@ interface SseTransportOwner extends TransportOwner {
   onTransportTooLarge(bodyBytes: number): void
   /** What a transport's wire carries as it opens: the RECONCILE, and the frames buffered behind it. */
   stageInitialReconcileBatch(): ReconcileBatch
+  /** What the page's close POST names, so the server ends the session also where a wire or probe it lost held it. */
+  readonly sessionHold: { sessionId: string; attempt: number } | undefined
 }
 
 /** The frames that answer a RECONCILE: from an abandoned wire, they answer one the next wire's replaced. */
@@ -1068,6 +1070,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   stageInitialReconcileBatch(): ReconcileBatch {
     return this.exchange.stageInitialReconcileBatch()
+  }
+
+  get sessionHold(): { sessionId: string; attempt: number } | undefined {
+    return this.exchange.sessionHold
   }
 
   /** Takes the timeouts, credit window and frame limit the server sets. Until the first RECONCILED, a channel's

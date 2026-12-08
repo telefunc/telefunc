@@ -29,6 +29,7 @@ vi.mock('../../constants.js', async (importOriginal) => ({
   UPGRADE_ATTEMPT_TIMEOUT_MS: 60_000,
   UPGRADE_HANDOFF_JOIN_TIMEOUT_MS: 60_000,
   RECONCILE_TIMEOUT_MS: 60_000,
+  CHANNEL_RECONNECT_INITIAL_DELAY_MS: 60_000,
 }))
 vi.mock('../../wire/pingDeadline.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../wire/pingDeadline.js')>()),
@@ -102,6 +103,7 @@ function makeDownstream() {
     stream,
     open: () => controller.enqueue(enc.encode(': open\n\n')),
     push: (frame: Uint8Array) => controller.enqueue(enc.encode(`data: ${uint8ArrayToBase64url(bytes(frame))}\n\n`)),
+    cut: (err: Error) => controller.error(err),
   }
 }
 
@@ -125,6 +127,11 @@ type Harness = {
   /** Resolves with the frames the server read from the streaming upload once it read its end. */
   uploadEnded: Promise<DecodedFrame[]>
   pushOld: (frame: Uint8Array) => void
+  /** The browser cuts the old wire's event stream. */
+  cutOld: (err: Error) => void
+  /** The metadata of each POST the client sent with a body it had whole. */
+  posted: Record<string, unknown>[]
+  sessionId: string
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
@@ -150,6 +157,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
   const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
+  const posted: Record<string, unknown>[] = []
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
     if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
@@ -160,6 +168,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     if (body instanceof Blob) {
       const frames = parseLengthPrefixed(new Uint8Array(await body.arrayBuffer()))
       const metadata = JSON.parse(new TextDecoder().decode(frames[0]!))
+      posted.push(metadata)
       for (const raw of frames.slice(1)) {
         const frame = decode(bytes(raw))
         if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
@@ -235,7 +244,8 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const barrier = await Promise.race([barrierSent, settle().then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
+  const { push: pushOld, cut: cutOld } = downstream
+  return { ix, probe, barrierSent, uploadEnded, pushOld, cutOld, posted, sessionId, dispatched, connection, channel }
 }
 
 /** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
@@ -317,5 +327,25 @@ describe('SSE→WS handoff join', () => {
     await settle()
     expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
+  })
+
+  test("a page whose event stream the browser cut before its `pagehide` names its probe's attempt in its close POST", async () => {
+    const page = Object.assign(new EventTarget(), { location: { href: 'http://test.local/' } })
+    vi.stubGlobal('window', page)
+    // The reconnect waits half its delay: past the `pagehide`.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const closes = (h: Harness) => h.posted.filter((metadata) => metadata.close === true)
+    try {
+      const h = await upgradeToBarrier()
+      await h.barrierSent
+      h.cutOld(new TypeError('network error'))
+      await settle()
+      expect(closes(h), 'a page that lost its wire reconnects to its session').toEqual([])
+      page.dispatchEvent(new Event('pagehide'))
+      await settle()
+      expect(closes(h).map(({ hold }) => hold)).toEqual([{ sessionId: h.sessionId, attempt: 2 }])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
