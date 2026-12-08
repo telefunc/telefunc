@@ -430,7 +430,18 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
-  dispose(pageLeft?: boolean): void {
+  pageLeft(): void {
+    this.probed?.pageLeft()
+    const socket = this.socket
+    if (socket.tag !== 'open') return
+    // A socket sends what it was handed before its close.
+    socket.socket.sender.flush()
+    try {
+      socket.ws.close(WS_CLOSE_PAGE_LEFT)
+    } catch {}
+  }
+
+  dispose(): void {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
@@ -442,7 +453,7 @@ class WsTransport implements UpgradeTarget {
       pageSocket.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
       try {
-        ws.close(pageLeft ? WS_CLOSE_PAGE_LEFT : undefined)
+        ws.close()
       } catch {}
     }
     this.closeAbandonedTransport()
@@ -514,12 +525,20 @@ class PendingProbe implements ProbeWire {
     }
   }
 
-  close(pageLeft?: boolean): void {
-    if (this.phase !== 'adopted') this.end(pageLeft ? WS_CLOSE_PAGE_LEFT : undefined)
+  close(): void {
+    if (this.phase !== 'adopted') this.end()
   }
 
   setPingInterval(pingInterval: number): void {
     this.socket.sender.setPingInterval(pingInterval)
+  }
+
+  /** The page left for good: its socket says so, and it ends telling its owner nothing. */
+  pageLeft(): void {
+    try {
+      this.ws.close(WS_CLOSE_PAGE_LEFT)
+    } catch {}
+    this.end()
   }
 
   /** The transport went: what its sender holds goes out, and it ends telling its owner nothing. */
@@ -535,7 +554,7 @@ class PendingProbe implements ProbeWire {
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
-  private end(closeCode?: number): void {
+  private end(): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
@@ -544,7 +563,7 @@ class PendingProbe implements ProbeWire {
     this.socket.close()
     this.onEnded(this)
     try {
-      this.ws.close(closeCode)
+      this.ws.close()
     } catch {}
   }
 }

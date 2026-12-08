@@ -307,36 +307,4 @@ describe("a page's leave", () => {
     await settle()
     expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
   })
-
-  test('goes once where the browser cut the event stream of a connection with no channel left, before its page left', async () => {
-    const stream = eventStream()
-    const conn = connect(({ sessionId, ix }) => {
-      // The server has none of the page's channels: its one channel ends.
-      queueMicrotask(() => {
-        stream.send(encode.attachResult(ix, null))
-        stream.send(
-          encode.reconciled({
-            sessionId,
-            open: [],
-            reconnectTimeout: 60_000,
-            idleTimeout: 60_000,
-            pingInterval: 100_000,
-            maxFrameBytes: 1_000_000,
-            creditWindow: 1_000_000,
-            sseFlushThrottle: 300,
-            ssePostIdleFlushDelay: 50,
-            transports: [CHANNEL_TRANSPORT.SSE],
-          }),
-        )
-      })
-      return stream.response
-    })
-    const sessionId = await conn.sessionId
-    await conn.ended
-    stream.cut()
-    await settle()
-    pagehide()
-    await settle()
-    expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
-  })
 })

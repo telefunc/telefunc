@@ -124,7 +124,7 @@ type ConnectionState =
 type Recovery = { tries: number; deadline: number; lost: Error | null; timer: ReturnType<typeof setTimeout> }
 
 /** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its PING asked the
- *  server for what the closed channels sent (`leaveOnceDrained`). */
+ *  server for what the closed channels sent (`disposeOnceDrained`). */
 type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
@@ -591,9 +591,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     transport.detachHeartbeat()
     // A terminal server frame can end the session or channel even on a retired wire.
     if (end.kind === 'session-ended') {
-      const err = channelErrorFor(end.cause, this.reconnectTimeoutMs)
-      for (const { channel } of this.channels.values()) channel._onEnded(err)
-      this.dispose()
+      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
       return
     }
     if (end.kind === 'frame-refused') this.endRefusedChannel(end)
@@ -898,11 +896,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const recovery = this.recoveryFrom()
     const tries = recovery.tries
     if (lost !== null) recovery.lost = lost
-    // The server refused the connection's first open: it has nothing of it to end.
-    if (rejected && tries === 0) {
-      this.giveUp()
-      return this.dispose()
-    }
+    if (rejected && tries === 0) return this.giveUp()
     // Release closed channels whose frames the server has confirmed.
     for (const record of this.channels.values()) {
       if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
@@ -910,7 +904,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }
     this.endStalled(now, lost ?? new NetworkError('Connection dropped', true))
     if (this.channels.size === 0) {
-      this.leave()
+      this.dispose()
       return
     }
     recovery.tries = tries + 1
@@ -993,7 +987,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private onRecoveryDeadline(): void {
     assert(!this.closed && this.recovery !== null)
     this.giveUp()
-    this.leave()
   }
 
   /** End each channel with the last recovery error, or an error based on whether it ever attached. */
@@ -1005,6 +998,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       const words = this.channels.isInitial(record) ? 'Connection not established' : 'Connection dropped'
       record.channel._onConnectionLost(lost ?? new NetworkError(words, true))
     }
+    this.dispose()
   }
 
   private endRecovery(): void {
@@ -1016,21 +1010,21 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
   private startTtlIfIdle(): void {
     // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
-    if (this.idle?.confirming && this.channels.delivered) return this.leave()
+    if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
-      timer: setTimeout(() => void this.leaveOnceDrained(idle), this.idleTimeoutMs),
+      timer: setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs),
       confirming: false,
     }
     this.idle = idle
   }
 
   /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a PING. */
-  private async leaveOnceDrained(idle: IdleTimer): Promise<void> {
+  private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
-    if (this.channels.delivered) return this.leave()
+    if (this.channels.delivered) return this.dispose()
     idle.confirming = true
     this.liveness.pingNow(this.transport)
   }
@@ -1041,21 +1035,23 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  /** The connection ends for good, its page's last word: the server ends its session at once, whatever wire it holds or
-   *  lost. Its answer isn't read: the page may be gone. */
+  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. Its answer isn't
+   *  read, as the page may be gone. */
   private leave(): void {
+    if (this.closed) return
     const { leave } = this.exchange
-    if (leave !== null && !this.closed) {
+    if (leave !== null) {
       const { fetchImpl, headers } = this.connectionOptions
       const endpoint = { telefuncUrl: this.telefuncUrl, fetchImpl, userHeaders: headers }
       // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
       void postChannelRequest(endpoint, encodeSseRequest({ leave }), { keepalive: true }).catch(() => {})
     }
-    this.dispose(true)
+    this.upgrade.pageLeft()
+    this.transport.pageLeft()
+    this.dispose()
   }
 
-  /** The connection ends. Without `pageLeft`, it says nothing to the server, which has nothing of it to end. */
-  private dispose(pageLeft?: boolean): void {
+  private dispose(): void {
     if (this.closed) return
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
@@ -1063,11 +1059,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
-    this.upgrade.abandon(pageLeft)
+    this.upgrade.abandon()
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose(pageLeft)
+    this.transport.dispose()
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()
@@ -1119,7 +1115,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     for (const { channel } of this.channels.values()) {
       channel._onEnded(err)
     }
-    this.leave()
+    this.dispose()
   }
 }
 

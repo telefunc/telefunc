@@ -20,7 +20,6 @@ import {
   UPGRADE_HANDOFF_BUFFER_FRAMES,
   UPGRADE_HANDOFF_JOIN_TIMEOUT_MS,
   CHANNEL_TRANSPORT,
-  WS_CLOSE_PAGE_LEFT,
 } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
@@ -38,8 +37,8 @@ type ProbeWire = {
   /** Exchanges PREPARE/READY without the probe becoming the transport — adopting it early would put a sessionless
    *  wire in the connection's `transport`. */
   send: (frame: Uint8Array<ArrayBuffer>) => void
-  /** Closes it, saying so where its page left for good; it tells its owner nothing more. */
-  close: (pageLeft?: boolean) => void
+  /** Closes it; it tells its owner nothing more. */
+  close: () => void
 }
 
 /** What the open probe tells the upgrade until it closes or is adopted. */
@@ -94,6 +93,7 @@ type UpgradeTarget = ClientChannelTransport & {
 
 type PreparedAttempt = {
   attempt: AbortController
+  to: UpgradeTarget
   deadline: ReturnType<typeof setTimeout>
   session: ProbeSession
 }
@@ -119,7 +119,7 @@ type JoiningUpgrade = Handoff & {
 
 type UpgradeState =
   | { tag: 'idle'; allowed: boolean }
-  | { tag: 'probing'; attempt: AbortController }
+  | { tag: 'probing'; attempt: AbortController; to: UpgradeTarget }
   | (PreparedAttempt & { tag: 'preparing'; settleReady: (payload: ReadyPayload | null) => void })
   | ReadyUpgrade
   | (PreparedAttempt & Handoff & { tag: 'pre-flip'; held: ReceivedFrame[] })
@@ -237,23 +237,28 @@ class Upgrade implements ProbeOwner {
     if (u.tag !== 'idle' && u.tag !== 'joining') u.attempt.abort()
   }
 
-  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. `pageLeft`: the
-   *  page left for good, which the attempt's abort reason carries to its probe's close (`keepProbeAlive`). */
-  forget(pageLeft?: boolean): JoiningUpgrade | null {
+  /** The page left for good: the probe says so. A joining probe is the connection's transport already. */
+  pageLeft(): void {
+    const u = this.state
+    if (u.tag !== 'idle' && u.tag !== 'joining') u.to.pageLeft()
+  }
+
+  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
+  forget(): JoiningUpgrade | null {
     const u = this.state
     if (u.tag === 'idle') return null
     if (u.tag === 'joining') {
       this.endJoin(u)
       return u
     }
-    u.attempt.abort(pageLeft ? WS_CLOSE_PAGE_LEFT : undefined)
+    u.attempt.abort()
     this.endAttempt(u.attempt)
     return null
   }
 
   /** Disable future upgrades and return any undelivered frames from the old wire. */
-  abandon(pageLeft?: boolean): Omit<JoinRelease, 'new'> | null {
-    const abandoned = this.forget(pageLeft)
+  abandon(): Omit<JoinRelease, 'new'> | null {
+    const abandoned = this.forget()
     this.state = { tag: 'idle', allowed: false }
     if (abandoned === null) return null
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
@@ -324,7 +329,7 @@ class Upgrade implements ProbeOwner {
   ): Promise<AttemptEnd> {
     assert(this.state.tag === 'idle')
     const attempt = new AbortController()
-    this.state = { tag: 'probing', attempt }
+    this.state = { tag: 'probing', attempt, to }
     let adopted = false
     try {
       const ready = await this.stage(to, { sessionId, attempt: probeAttempt }, pingInterval, attempt)
@@ -349,7 +354,7 @@ class Upgrade implements ProbeOwner {
       if (attempt.signal.aborted) return { tag: 'stranded' }
       hooks.adopt(to)
       adopted = true
-      return { tag: 'flipped', completion: this.flip(to) }
+      return { tag: 'flipped', completion: this.flip() }
     } finally {
       // A target it didn't adopt goes with it: its probe closes with the attempt, and the transport is disposed.
       if (!adopted) {
@@ -382,7 +387,7 @@ class Upgrade implements ProbeOwner {
     const onAbort = () => ready.resolve(null)
     attempt.signal.addEventListener('abort', onAbort, { once: true })
     const deadline = setTimeout(() => attempt.abort(), UPGRADE_ATTEMPT_TIMEOUT_MS)
-    this.state = { tag: 'preparing', attempt, deadline, session, settleReady: ready.resolve }
+    this.state = { tag: 'preparing', attempt, to, deadline, session, settleReady: ready.resolve }
     try {
       probe.send(encode.prepare({ upgradeId, sessionId, attempt: probeAttempt }))
       const answer = await ready.promise
@@ -394,7 +399,7 @@ class Upgrade implements ProbeOwner {
     } finally {
       attempt.signal.removeEventListener('abort', onAbort)
     }
-    const prepared: ReadyUpgrade = { tag: 'ready', attempt, deadline, session }
+    const prepared: ReadyUpgrade = { tag: 'ready', attempt, to, deadline, session }
     this.state = prepared
     return prepared
   }
@@ -414,7 +419,7 @@ class Upgrade implements ProbeOwner {
       'abort',
       () => {
         heartbeat.stop()
-        probe.close(attempt.signal.reason === WS_CLOSE_PAGE_LEFT)
+        probe.close()
       },
       { once: true },
     )
@@ -422,10 +427,10 @@ class Upgrade implements ProbeOwner {
   }
 
   /** Adopt the probe and buffer its payload frames before handing off any completion frames. */
-  private flip(to: UpgradeTarget): ReceivedFrame[] {
+  private flip(): ReceivedFrame[] {
     const u = this.state
     assert(u.tag === 'pre-flip')
-    const { tag, attempt, deadline, session, held, ...handoff } = u
+    const { tag, attempt, to, deadline, session, held, ...handoff } = u
     clearTimeout(deadline)
     session.probeHeartbeat.stop()
     const buffer: JoiningUpgrade['buffer'] = { old: [], new: [] }
