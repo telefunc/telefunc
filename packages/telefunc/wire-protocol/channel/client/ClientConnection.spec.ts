@@ -279,10 +279,11 @@ describe('SSE close POST', () => {
     }
     const ended = Promise.withResolvers<void>()
     const channel = fakeMuxChannel({ _onEnded: () => ended.resolve(), _onConnectionLost: () => ended.resolve() })
-    ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
+    ClientConnection.getOrCreate(channel, {
       transports: [CHANNEL_TRANSPORT.SSE],
-      fetchImpl,
+      fetch: fetchImpl,
       connectionKey: crypto.randomUUID(),
+      session: new Session({ url: 'http://test.local/_telefunc' }),
     })
     const closes = async () => (await Promise.all(posts)).filter(({ metadata }) => metadata.close === true)
     return { ended: ended.promise, closes }

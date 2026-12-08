@@ -330,8 +330,12 @@ describe('SSE→WS handoff join', () => {
   })
 
   test("a page whose event stream the browser cut before its `pagehide` names its probe's attempt in its close POST", async () => {
-    const page = Object.assign(new EventTarget(), { location: { href: 'http://test.local/' } })
-    vi.stubGlobal('window', page)
+    // A browser page: its `window` is the global object.
+    const page = new EventTarget()
+    vi.stubGlobal('window', globalThis)
+    vi.stubGlobal('scrollY', 0)
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
     // The reconnect waits half its delay: past the `pagehide`.
     vi.spyOn(Math, 'random').mockReturnValue(0.5)
     const closes = (h: Harness) => h.posted.filter((metadata) => metadata.close === true)
