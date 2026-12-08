@@ -12,10 +12,12 @@ const inAnotherProcess = () => hostLocal(Symbol.for('telefunc.room.replicas'), (
 /** What `room`'s `onPresence()` listeners got last, by participant name. */
 const shownBy = (room: Room) => {
   let shown: unknown[] = []
+  let calls = 0
   const stop = room.onPresence((presence) => {
+    calls++
     shown = presence.map(({ participant, state }) => [(participant.meta as { name: string }).name, state])
   })
-  return { shown: () => shown, stop }
+  return { shown: () => shown, calls: () => calls, stop }
 }
 
 it("drops a member's presence it cleared while another process's presence lane was stopped", async () => {
@@ -30,14 +32,19 @@ it("drops a member's presence it cleared while another process's presence lane w
   bob.setPresence({ typing: true })
   await wait(100)
   const whileListening = listening.shown()
+  const callsBefore = listening.calls()
+  await roomA.join({ meta: { name: 'Tia' } })
+  await wait(100)
+  const callsOnTiaJoin = listening.calls() - callsBefore
   listening.stop()
   await wait(100)
   bob.setPresence(null)
   await wait(100)
   const again = shownBy(roomB)
   await wait(200)
-  expect({ whileListening, again: again.shown() }).toEqual({
+  expect({ whileListening, callsOnTiaJoin, again: again.shown() }).toEqual({
     whileListening: [['Bob', { typing: true }]],
+    callsOnTiaJoin: 0,
     again: [],
   })
 })

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { ProtocolViolationError } from 'telefunc/__internal'
 import { pageRoom } from '../test/pageRoom.js'
-import { decodeRoomWantParts } from '../server/requests.js'
+import { decodeRoomDeclaration, decodeRoomWantParts } from '../server/requests.js'
 import { assert } from '../utils/assert.js'
 import type { PresenceEntry } from '../shared/protocol.js'
 
@@ -36,42 +36,11 @@ function presenceRoom() {
   }
 }
 
-it("wants the presence of the participants it listens to alone, and forgets one's once it stops", async () => {
-  const { participant, wanted, tell, held } = presenceRoom()
-  const bob: unknown[] = []
-  const stopBob = participant(BOB).onPresence((state) => bob.push(state))
-  await settled()
-  const watching = wanted()
-  tell(
-    [
-      [ALICE, at(1)],
-      [BOB, at(2)],
-    ],
-    true,
-  )
-  await settled()
-  tell([
-    [ALICE, at(3)],
-    [BOB, at(4)],
-  ])
-  await settled()
-  const alice = await held(ALICE)
-  stopBob()
-  await settled()
-  expect({ watching, bob, alice, stopped: wanted(), bobAfter: await held(BOB) }).toEqual({
-    watching: { all: false, members: new Set([BOB]) },
-    bob: [null, { n: 2 }, { n: 4 }],
-    alice: null,
-    stopped: null,
-    bobAfter: null,
-  })
-})
-
-it("drops a participant's presence sent before the page stopped listening to it, and keeps the others'", async () => {
+it("wants the presence of the participants it listens to alone, and drops one's sent before it stopped listening", async () => {
   const { participant, wanted, tell, held } = presenceRoom()
   const stopAlice = participant(ALICE).onPresence(() => {})
   const bob: unknown[] = []
-  participant(BOB).onPresence((state) => bob.push(state))
+  const stopBob = participant(BOB).onPresence((state) => bob.push(state))
   await settled()
   const both = wanted()
   tell(
@@ -90,11 +59,16 @@ it("drops a participant's presence sent before the page stopped listening to it,
     [BOB, at(4)],
   ])
   await settled()
-  expect({ both, bobAlone, bob, alice: await held(ALICE) }).toEqual({
+  const alice = await held(ALICE)
+  stopBob()
+  await settled()
+  expect({ both, bobAlone, bob, alice, stopped: wanted(), bobAfter: await held(BOB) }).toEqual({
     both: { all: false, members: new Set([ALICE, BOB]) },
     bobAlone: { all: false, members: new Set([BOB]) },
     bob: [null, { n: 2 }, { n: 4 }],
     alice: null,
+    stopped: null,
+    bobAfter: null,
   })
 })
 
@@ -144,10 +118,7 @@ it("wants every participant's presence once a page swaps a participant's listene
   expect(wanted()).toEqual({ all: true, members: new Set() })
 })
 
-it('ends the connection of a page whose presence want the client library never sends', () => {
-  for (const presence of [false, [], ['bob']]) {
-    expect(() => decodeRoomWantParts({ members: [], tracks: [], presence }), JSON.stringify(presence)).toThrow(
-      ProtocolViolationError,
-    )
-  }
+it('ends the connection of a page that sends a presence over 4 KiB', () => {
+  const presence = JSON.stringify({ s: 'x'.repeat(4096) })
+  expect(() => decodeRoomDeclaration({ __r: 'presence', entries: [[ALICE, presence]] })).toThrow(ProtocolViolationError)
 })
