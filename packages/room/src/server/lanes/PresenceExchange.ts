@@ -4,10 +4,9 @@ export type { PresenceExchangeOptions, PresencePage }
 import type { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { toggle } from '../../utils/sets.js'
 import { PresenceTick } from '../../shared/PresenceTick.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import type { PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
+import type { MemberWants, PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
 import type { PresenceRelay, RoomIncarnation } from '../protocol.js'
 import { presenceBody } from '../publishBodies.js'
 import { reportRoomError } from '../reportRoomError.js'
@@ -34,10 +33,10 @@ type PresenceExchangeOptions = {
 }
 
 /** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
- *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed, or
- *  all of it once it caught up. A process whose presence lane stops or may miss a relay forgets what the others relayed,
- *  and asks them for all of theirs once it delivers again. Nothing is stored: a member's presence lives in the memory of
- *  the processes that follow the room. */
+ *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed of the
+ *  members it wants, or all of it once it caught up. A process whose presence lane stops or may miss a relay forgets
+ *  what the others relayed, and asks them for all of theirs once it delivers again. Nothing is stored: a member's
+ *  presence lives in the memory of the processes that follow the room. */
 class PresenceExchange {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
@@ -49,8 +48,8 @@ class PresenceExchange {
   private readonly outgoing = new Map<string, string | null>()
   /** What the next tick applies, set here or relayed. */
   private readonly incoming = new Map<string, string | null>()
-  /** The pages that want presence. */
-  private readonly pages = new Set<PresencePage>()
+  /** The pages that want presence, each with whose. */
+  private readonly pages = new Map<PresencePage, MemberWants>()
   /** The pages owed all of it: new, or behind. */
   private readonly catchingUp = new Set<PresencePage>()
 
@@ -111,17 +110,24 @@ class PresenceExchange {
     for (const { id, presence } of this.model.entries()) {
       if (presence !== null && !this.owned.has(id)) this.model.setPresence(id, null)
     }
-    for (const page of this.pages) this.catchingUp.add(page)
+    for (const page of this.pages.keys()) this.catchingUp.add(page)
     if (this.pages.size > 0) this.tick.due()
   }
 
-  /** A page wants presence or no longer: one that starts is sent all of it. Returns whether its want changed. */
-  want(page: PresencePage, on: boolean): boolean {
-    if (on === this.pages.has(page)) return false
-    toggle(this.pages, page, on)
-    toggle(this.catchingUp, page, on)
-    if (on) this.tick.due()
-    return true
+  /** Whose presence a page wants, `null` for none: one that starts wanting a member's is sent all of what it wants.
+   *  Returns whether it started or stopped wanting presence. */
+  want(page: PresencePage, wants: MemberWants | null): boolean {
+    const before = this.pages.get(page)
+    if (wants === null) {
+      this.catchingUp.delete(page)
+      return this.pages.delete(page)
+    }
+    this.pages.set(page, wants)
+    if (!before || widens(before, wants)) {
+      this.catchingUp.add(page)
+      this.tick.due()
+    }
+    return !before
   }
 
   /** A page's wire attached: one that fell behind while away is sent all of it. */
@@ -163,26 +169,37 @@ class PresenceExchange {
     return changed
   }
 
-  /** Each page gets one body at a time: what changed, or, once it took one it held while more changed, all of it. A
-   *  body never takes the place of one its page didn't take, so a page that falls behind loses nothing. */
+  /** Each page gets one body at a time of the members it wants: what changed, or, once it took one it held while more
+   *  changed, all of it. A body never takes the place of one its page didn't take, so a page that falls behind loses
+   *  nothing. The pages that want every member's share their bodies. */
   private send(changed: PresenceEntry[]): void {
     let delta: PublishBody | null = null
     let all: PublishBody | null = null
-    for (const page of this.pages) {
+    for (const [page, wants] of this.pages) {
+      const entries = wants.all ? changed : changed.filter(([id]) => wants.members.has(id))
       if (!page.takesPresence()) {
-        if (changed.length > 0) this.catchingUp.add(page)
+        if (entries.length > 0) this.catchingUp.add(page)
       } else if (this.catchingUp.delete(page)) {
-        page.relayEventBody((all ??= presenceBody({ __r: 'presence', entries: this.entries(), all: true })))
-      } else if (changed.length > 0) {
-        page.relayEventBody((delta ??= presenceBody({ __r: 'presence', entries: changed })))
+        page.relayEventBody(wants.all ? (all ??= this.allBody(wants)) : this.allBody(wants))
+      } else if (entries.length > 0) {
+        const body = () => presenceBody({ __r: 'presence', entries })
+        page.relayEventBody(wants.all ? (delta ??= body()) : body())
       }
     }
   }
 
-  /** Every member's presence that has one. */
-  private entries(): PresenceEntry[] {
+  /** The presence of every member `wants` names that has one. */
+  private allBody(wants: MemberWants): PublishBody {
     const entries: PresenceEntry[] = []
-    for (const { id, presence } of this.model.entries()) if (presence !== null) entries.push([id, presence.serialized])
-    return entries
+    for (const { id, presence } of this.model.entries()) {
+      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence.serialized])
+    }
+    return presenceBody({ __r: 'presence', entries, all: true })
   }
+}
+
+/** Whether `wants` names a member whose presence `before` didn't. */
+function widens(before: MemberWants, wants: MemberWants): boolean {
+  if (before.all) return false
+  return wants.all || [...wants.members].some((id) => !before.members.has(id))
 }

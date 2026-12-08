@@ -196,8 +196,9 @@ type RoomStubRequest =
 type RoomWantParts = {
   members: string[]
   tracks: Array<[member: string | null, track: string | null]>
-  /** While the page has an `onPresence()` listener. */
-  presence?: true
+  /** Whose presence it wants: every member's while the page has a room-level `onPresence()` listener, else the members
+   *  with one of their own. */
+  presence?: true | string[]
 }
 
 /** A member's presence, serialized, or `null` for none. */

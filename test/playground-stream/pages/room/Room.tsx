@@ -739,14 +739,24 @@ function Room() {
           watcher.onChange((snapshot) => snapshots.push(snapshot === watcher.snapshot()))
           const ann = await room.join({ meta: { name: 'Ann' } })
           const ben = await room.join({ meta: { name: 'Ben' } })
+          const cy = await room.join({ meta: { name: 'Cy' } })
           const annThere = await getParticipantWhenJoined(watcher, ann.id)
           const benThere = await getParticipantWhenJoined(watcher, ben.id)
+          const cyThere = await getParticipantWhenJoined(watcher, cy.id)
           const heard: unknown[] = []
           const late: unknown[] = []
           const benHeard: unknown[] = []
           const stops = [annThere.onPresence((state) => heard.push(state))]
+          // Cy's presence rides the same send as Ann's: a page that follows Ann alone never gets it.
+          cy.setPresence({ x: 0 })
           ann.setPresence({ x: 1 })
           await pollUntil(() => ({ done: heard.length === 2 }))
+          const unfollowed = await new Promise((resolve) => {
+            const stop = cyThere.onPresence((state) => {
+              stop()
+              resolve(state)
+            })
+          })
           stops.push(benThere.onPresence((state) => benHeard.push(state)))
           ben.setPresence({ x: 2 })
           await pollUntil(() => ({ done: benHeard.length === 2 }))
@@ -768,7 +778,7 @@ function Room() {
           benThere.onPresence((state) => benAgain.push(state))
           await pollUntil(() => ({ done: benAgain.length === 2 }))
           const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
-          setResult(JSON.stringify({ heard, late, benHeard, again, benAgain, sameSnapshot }))
+          setResult(JSON.stringify({ heard, unfollowed, late, benHeard, again, benAgain, sameSnapshot }))
         },
       )}
 

@@ -17,7 +17,13 @@ import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE, RoomError } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
-import type { MemberMetaUpdate, MemberSnapshot, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
+import type {
+  MemberMetaUpdate,
+  MemberSnapshot,
+  MemberWants,
+  RoomCtrlEnvelope,
+  SenderStamp,
+} from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
@@ -303,12 +309,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.rosterClients.delete(stub)
     void this.hosting.dropView(stub)
     this.lanePlan.holderGone(stub)
-    this.presenceWanted(stub, false)
+    this.presenceWanted(stub, null)
   }
 
-  /** The stub's page wants presence or no longer, which the presence lane follows. */
-  presenceWanted(stub: RoomStub, on: boolean): void {
-    if (this.presenceExchange.want(stub, on)) this.lanePlan.syncLanes()
+  /** Whose presence the stub's page wants, `null` for none, which the presence lane follows. */
+  presenceWanted(stub: RoomStub, wants: MemberWants | null): void {
+    if (this.presenceExchange.want(stub, wants)) this.lanePlan.syncLanes()
   }
 
   /** A handle's `onPresence()` listeners came or went, which the presence lane follows. */

@@ -27,6 +27,7 @@ import { isRecord } from '../shared/arguments.js'
 import { ROOM_PRESENCE_MAX_BYTES } from '../shared/constants.js'
 import { isRoomErrorCode } from '../shared/RoomError.js'
 import type {
+  MemberWants,
   PresenceEntry,
   RoomResult,
   MemberMutationRequest,
@@ -140,9 +141,13 @@ function presenceEntries(value: unknown): PresenceEntry[] {
 }
 
 /** A page's `RoomWantParts`, none before its first member, track or presence want: the members, the pairs as wants to
- *  turn on, and whether it wants presence. */
-function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: BinaryWantChange[]; presence: boolean } {
-  if (value === undefined) return { members: new Set(), tracks: [], presence: false }
+ *  turn on, and whose presence it wants, `null` for none. */
+function decodeRoomWantParts(value: unknown): {
+  members: Set<string>
+  tracks: BinaryWantChange[]
+  presence: MemberWants | null
+} {
+  if (value === undefined) return { members: new Set(), tracks: [], presence: null }
   const parts = record(value, 'want parts')
   if (!Array.isArray(parts.members) || !Array.isArray(parts.tracks)) malformed('want parts')
   const members = new Set<string>()
@@ -154,7 +159,15 @@ function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: Bi
     if (track !== null && !isRoomTrack(track)) malformed('want parts')
     return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK, on: true }
   })
-  return { members, tracks, presence: optionalTrue(parts.presence, 'want parts') }
+  return { members, tracks, presence: decodePresenceWants(parts.presence) }
+}
+
+/** The client library names presence members only while it wants some. */
+function decodePresenceWants(value: unknown): MemberWants | null {
+  if (value === undefined) return null
+  if (value === true) return { all: true, members: new Set() }
+  if (!Array.isArray(value) || value.length === 0) malformed('want parts')
+  return { all: false, members: new Set(value.map((id: unknown) => memberId(id, 'want parts'))) }
 }
 
 function decodeDmReplyDeclaration(decl: Record<string, unknown>): Extract<RoomDeclaration, { __r: 'dm-reply' }> {

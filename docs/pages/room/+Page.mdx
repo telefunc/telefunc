@@ -133,7 +133,7 @@ room.onPresence((presence) => drawCursors(presence))
 
 The listener receives `{ participant, state }` entries in `snapshot().participants` order, right after you add it and whenever someone's presence or connection changes. Presence changes don't fire `room.onChange()`.
 
-Follow one participant with `participant.onPresence()` so only that cursor re-renders:
+Follow one participant with `participant.onPresence()`: only that cursor re-renders, and a page without `room.onPresence()` receives only the presence of the participants it follows:
 
 ```jsx
 // Board.jsx

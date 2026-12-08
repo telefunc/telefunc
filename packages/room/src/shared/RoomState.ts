@@ -83,12 +83,12 @@ type RoomStateOptions = {
 
 /** What its listeners want crossed: the first listener of a kind came, or the last one went. `listeners`: its
  *  listeners, or those besides the package fields'; `text`: the room-wide messages (`member` null) or one member's;
- *  `track`: a track; `presence`: the participants' presence. */
+ *  `track`: a track; `presence`: the room-wide presence (`member` null) or one member's. */
 type WantChange =
   | { kind: 'listeners' }
   | { kind: 'text'; member: string | null; on: boolean }
   | { kind: 'track'; change: BinaryWantChange }
-  | { kind: 'presence'; on: boolean }
+  | { kind: 'presence'; member: string | null; on: boolean }
 
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
@@ -113,8 +113,8 @@ class RoomState {
   /** A change waits for the end of its task, so the changes of one task call `onChange` once. */
   private changeDue = false
   private readonly presenceListeners: Listeners<() => void> = new Listeners()
-  /** The room's presence listeners and each member's, all of them counted. */
-  private presenceListenerCount = 0
+  /** The members with an `onPresence()` listener. */
+  private readonly presenceWanted = new Set<string>()
   /** Whose presence listeners fire at the end of the task: a member's, or the room's for `null`. */
   private readonly presenceDue = new Set<MemberEntry | null>()
   private readonly owner: RoomStateOwner
@@ -203,9 +203,9 @@ class RoomState {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
 
-  /** Whether a listener takes the participants' presence. */
+  /** Whether a listener takes the participants' presence: a room-level `onPresence()` listener, or a member's. */
   get wantsPresence(): boolean {
-    return this.presenceListenerCount > 0
+    return this.presenceListeners.size > 0 || this.presenceWanted.size > 0
   }
 
   messageMemory(): QueueMemory | undefined {
@@ -530,18 +530,15 @@ class RoomState {
     if (crossed(this._listenerCount) || (!asField && crossed(this.ownListenerCount))) {
       this.owner.onWantChanged({ kind: 'listeners' })
     }
-    if (
-      list === this.presenceListeners ||
-      (entry !== undefined && list === this.memberListeners.get(entry)?.presence)
-    ) {
-      this.presenceListenerCount += delta
-      if (crossed(this.presenceListenerCount)) this.owner.onWantChanged({ kind: 'presence', on })
-    }
     if (crossed(list.size)) {
       if (list === this.roomDataListeners) this.owner.onWantChanged({ kind: 'text', member: null, on })
+      else if (list === this.presenceListeners) this.owner.onWantChanged({ kind: 'presence', member: null, on })
       else if (entry !== undefined && list === this.memberListeners.get(entry)?.data) {
         toggle(this.textWanted, entry.id, on)
         this.owner.onWantChanged({ kind: 'text', member: entry.id, on })
+      } else if (entry !== undefined && list === this.memberListeners.get(entry)?.presence) {
+        toggle(this.presenceWanted, entry.id, on)
+        this.owner.onWantChanged({ kind: 'presence', member: entry.id, on })
       }
     }
     if (track !== null) this.owner.onWantChanged({ kind: 'track', change: track })

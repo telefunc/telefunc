@@ -5,12 +5,14 @@ import { ClientRoom } from '../client/room.js'
 import type { ClientRoomEvent, ClientRoomHandleOptions } from '../client/ClientRoomHandle.js'
 import type { PageRequest } from '../client/stubChannel.js'
 
-/** A page's room of `members`, with a channel that answers joins and metadata writes, and takes injected events. */
+/** A page's room of `members`, with a channel that answers joins and metadata writes, takes injected events, and shows
+ *  the want parts it would declare. */
 function pageRoom(members: Record<string, number> = {}) {
   const closes: Array<(err: Error | null) => void> = []
   let onText: ((notice: ClientRoomEvent, info: ChannelPublishInfo) => void) | null = null
   let seq = 0
   let metaSeq = 0
+  let wantParts: () => unknown = () => undefined
   const end = {
     isClosed: false,
     isConnected: true,
@@ -31,7 +33,9 @@ function pageRoom(members: Record<string, number> = {}) {
     _publishUnreported: unexpectedPublish,
     _publishBinaryUnreported: unexpectedPublish,
     _setSubscribed: () => {},
-    _setWantParts: () => {},
+    _setWantParts: (parts: () => unknown) => {
+      wantParts = parts
+    },
     onOpen: () => () => {},
     onClose: (callback: (err: Error | null) => void) => {
       closes.push(callback)
@@ -62,5 +66,5 @@ function pageRoom(members: Record<string, number> = {}) {
     },
   })
   const deliver = (notice: ClientRoomEvent) => onText?.(notice, { key: 'room', seq: ++seq, timestamp: 0 })
-  return { room, endWire: () => closes.forEach((close) => close(null)), deliver }
+  return { room, endWire: () => closes.forEach((close) => close(null)), deliver, wantParts: () => wantParts() }
 }

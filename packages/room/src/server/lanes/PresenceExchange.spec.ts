@@ -2,9 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
-import type { PresenceEntry, RoomPresenceEvent } from '../../shared/protocol.js'
+import type { MemberWants, PresenceEntry, RoomPresenceEvent } from '../../shared/protocol.js'
 import { decodePresenceRelay, encodePresenceRelay } from './lanes.js'
 import { PresenceExchange, type PresencePage } from './PresenceExchange.js'
+
+const EVERY_MEMBER: MemberWants = { all: true, members: new Set() }
+const only = (...members: string[]): MemberWants => ({ all: false, members: new Set(members) })
 
 afterEach(() => {
   vi.useRealTimers()
@@ -30,9 +33,10 @@ function exchangeOf() {
     events.set(body, JSON.parse(payload as string))
     return body
   })
-  /** A page that holds each body until it takes it, and takes none while its wire is detached. */
-  const pageOf = () => {
+  /** A page that wants `wants`, holds each body until it takes it, and takes none while its wire is detached. */
+  const pageOf = (wants = EVERY_MEMBER) => {
     const got: RoomPresenceEvent[] = []
+    const bodies: PublishBody[] = []
     let holds = false
     let isAttached = true
     const page: PresencePage = {
@@ -42,15 +46,16 @@ function exchangeOf() {
       takesPresence: () => isAttached && !holds,
       relayEventBody: (body) => {
         holds = true
+        bodies.push(body)
         got.push(events.get(body)!)
       },
     }
-    exchange.want(page, true)
+    exchange.want(page, wants)
     const attach = (on: boolean) => {
       isAttached = on
       if (on) exchange.attached(page)
     }
-    return { got, take: () => (holds = false), attach }
+    return { page, got, bodies, take: () => (holds = false), attach }
   }
   return { model, exchange, relays, pageOf, tick: () => vi.advanceTimersByTimeAsync(33) }
 }
@@ -169,6 +174,97 @@ it('forgets what other processes relayed once its lane may miss a relay, and sen
     presence: [
       ['a', undefined],
       ['b', 'b1'],
+    ],
+  })
+})
+
+it("sends a page that wants one member's presence that member's alone, and nothing while another moves", async () => {
+  const { exchange, pageOf, tick } = exchangeOf()
+  exchange.set('a', 'a1')
+  exchange.set('b', 'b1')
+  await tick()
+  const page = pageOf(only('b'))
+  await tick()
+  exchange.set('a', 'a2')
+  await tick()
+  page.take()
+  await tick()
+  exchange.set('a', 'a3')
+  await tick()
+  exchange.set('b', 'b2')
+  await tick()
+  expect(page.got).toEqual([
+    { __r: 'presence', entries: [['b', 'b1']], all: true },
+    { __r: 'presence', entries: [['b', 'b2']] },
+  ])
+})
+
+it("shares one body among the pages that want every member's presence", async () => {
+  const { exchange, pageOf, tick } = exchangeOf()
+  const first = pageOf()
+  const second = pageOf()
+  const ofA = pageOf(only('a'))
+  await tick()
+  for (const page of [first, second, ofA]) page.take()
+  exchange.set('a', 'a1')
+  exchange.set('b', 'b1')
+  await tick()
+  expect({ shared: first.bodies[1] === second.bodies[1], second: second.got[1], ofA: ofA.got[1] }).toEqual({
+    shared: true,
+    second: {
+      __r: 'presence',
+      entries: [
+        ['a', 'a1'],
+        ['b', 'b1'],
+      ],
+    },
+    ofA: { __r: 'presence', entries: [['a', 'a1']] },
+  })
+})
+
+it('sends a page all of what it wants once it wants another member, and nothing again when it wants fewer', async () => {
+  const { exchange, pageOf, tick } = exchangeOf()
+  exchange.set('a', 'a1')
+  exchange.set('b', 'b1')
+  await tick()
+  const watcher = pageOf(only('b'))
+  await tick()
+  watcher.take()
+  const widened = exchange.want(watcher.page, only('a', 'b'))
+  await tick()
+  watcher.take()
+  exchange.want(watcher.page, EVERY_MEMBER)
+  await tick()
+  watcher.take()
+  exchange.want(watcher.page, only('a'))
+  await tick()
+  exchange.set('b', 'b2')
+  exchange.set('a', 'a2')
+  await tick()
+  const stopped = exchange.want(watcher.page, null)
+  expect({ widened, stopped, wanted: exchange.wanted, got: watcher.got }).toEqual({
+    widened: false,
+    stopped: true,
+    wanted: false,
+    got: [
+      { __r: 'presence', entries: [['b', 'b1']], all: true },
+      {
+        __r: 'presence',
+        entries: [
+          ['a', 'a1'],
+          ['b', 'b1'],
+        ],
+        all: true,
+      },
+      {
+        __r: 'presence',
+        entries: [
+          ['a', 'a1'],
+          ['b', 'b1'],
+        ],
+        all: true,
+      },
+      { __r: 'presence', entries: [['a', 'a2']] },
     ],
   })
 })

@@ -2,6 +2,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { hostLocal, type DriverAttempt } from 'telefunc/__internal'
 import { MemoryRoomDriver } from '../backend/MemoryRoomDriver.js'
 import { Room } from '../index.js'
+import { assert } from '../utils/assert.js'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -85,4 +86,22 @@ it("drops a member's presence it cleared while another process's presence lane w
     ],
     recovered: [['Tia', { typing: true }]],
   })
+})
+
+it("gets one participant's presence from another process for a listener on that participant alone", async () => {
+  const roomA = await Room.create(`remote-presence-member-${crypto.randomUUID()}`)
+  onTestFinished(() => Room.close(roomA.id))
+  const bob = await roomA.join({ meta: { name: 'Bob' } })
+  const tia = await roomA.join({ meta: { name: 'Tia' } })
+  inAnotherProcess()
+  const roomB = await Room.get(roomA.id)
+  const bobThere = roomB.getParticipant(bob.id)
+  assert(bobThere)
+  const heard: unknown[] = []
+  bobThere.onPresence((state) => heard.push(state))
+  await wait(100)
+  bob.setPresence({ typing: true })
+  tia.setPresence({ typing: true })
+  await wait(100)
+  expect(heard).toEqual([null, { typing: true }])
 })

@@ -66,8 +66,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  want's parts. */
   private readonly memberTexts = new Set<string>()
   private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
-  /** Whether it wants the participants' presence: the last part of its want. */
-  private wantsPresence = false
+  /** Whether it wants every participant's presence, and the members whose presence it wants: the last part of its
+   *  want. */
+  private wantsPresenceAll = false
+  private readonly presenceMembers = new Set<string>()
   /** Sends its members' presence at most once per interval, each member's newest. */
   private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
@@ -252,24 +254,31 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         return this.declareParts()
       }
       case 'presence':
-        this.wantsPresence = change.on
-        if (!change.on) this.forgetOthersPresence()
+        if (change.member === null) this.wantsPresenceAll = change.on
+        else toggle(this.presenceMembers, change.member, change.on)
+        if (!change.on) this.forgetUnwantedPresence()
         return this.declareParts()
     }
   }
 
-  /** The server stops sending the other members' presence: what the page has of it would go stale. */
-  private forgetOthersPresence(): void {
+  /** The server stops sending these members' presence: what the page has of it would go stale. */
+  private forgetUnwantedPresence(): void {
     const model = this.mirror.model
     for (const { id, presence } of model.entries()) {
-      if (presence !== null && !this.localParticipants.has(id)) model.setPresence(id, null)
+      if (presence !== null && !this.takesPresenceOf(id)) model.setPresence(id, null)
     }
+  }
+
+  /** Whether the page shows `member`'s presence as the server tells it: one it wants, and not one of its own. */
+  private takesPresenceOf(member: string): boolean {
+    return (this.wantsPresenceAll || this.presenceMembers.has(member)) && !this.localParticipants.has(member)
   }
 
   private declareParts(): void {
     this.end._setWantParts((): RoomWantParts => {
       const parts: RoomWantParts = { members: [...this.memberTexts], tracks: [...this.tracks.values()] }
-      if (this.wantsPresence) parts.presence = true
+      if (this.wantsPresenceAll) parts.presence = true
+      else if (this.presenceMembers.size > 0) parts.presence = [...this.presenceMembers]
       return parts
     })
   }
@@ -321,14 +330,13 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     }
   }
 
-  /** The other members' presence, as the server tells it, each of its own members showing what it sent. With `all`,
-   *  a member it doesn't list has none. */
+  /** The presence of the other members it wants, as the server tells it, each of its own members showing what it sent:
+   *  one it stopped wanting since the server sent it is dropped. With `all`, a member it doesn't list has none. */
   private applyPresence({ entries, all }: RoomPresenceEvent): void {
-    if (!this.wantsPresence) return
     const model = this.mirror.model
     const told = new Map(entries)
     if (all) for (const id of model.memberIds()) if (!told.has(id)) told.set(id, null)
-    for (const [id, presence] of told) if (!this.localParticipants.has(id)) model.setPresence(id, presence)
+    for (const [id, presence] of told) if (this.takesPresenceOf(id)) model.setPresence(id, presence)
   }
 
   private onBinaryFrame(framed: Uint8Array, rawInfo: ChannelPublishInfo): void {
@@ -392,10 +400,9 @@ class PendingJoins {
   }
 }
 
-/** The one want a change turns on or off: the room's text, a member's text, a track, or the presence. */
+/** The one want a change turns on or off: the room's text or presence, a member's text or presence, or a track. */
 function wantKey(change: Exclude<WantChange, { kind: 'listeners' }>): string {
-  if (change.kind === 'presence') return JSON.stringify(['presence'])
-  if (change.kind === 'text') return JSON.stringify(['text', change.member])
+  if (change.kind === 'text' || change.kind === 'presence') return JSON.stringify([change.kind, change.member])
   const { member, track } = trackWantOnWire(change.change)
   return JSON.stringify(['track', member, track])
 }
