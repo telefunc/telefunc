@@ -35,8 +35,9 @@ type PresenceExchangeOptions = {
 /** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
  *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed of the
  *  members it wants, or all of it once it caught up. A process whose presence lane stops or may miss a relay forgets
- *  what the others relayed, and asks them for all of theirs once it delivers again. Nothing is stored: a member's
- *  presence lives in the memory of the processes that follow the room. */
+ *  what the others relayed, and asks them for all of theirs once it delivers again; a relay lost while its lane stays
+ *  up shows at the member's next change. Nothing is stored: a member's presence lives in the memory of the processes
+ *  that follow the room. */
 class PresenceExchange {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel

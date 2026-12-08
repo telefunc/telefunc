@@ -320,7 +320,7 @@ class RedisRoomDriver implements RoomDriver {
   /** A plain PUBLISH on the presence lane's channel: no script, no key. */
   relay(roomId: string, inc: string, payload: Uint8Array): void {
     const channel = channelKey(this.connection.prefix, roomId, inc, this.kit.encodeLaneKey({ kind: 'presence' }))
-    // A failed PUBLISH is dropped; a subscriber whose lane drops forgets what it was relayed and asks again.
+    // A failed PUBLISH is dropped until the member's next change, or an ask from a process whose presence lane restarts.
     void this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload)).catch(() => {})
   }
 

@@ -236,7 +236,8 @@ class RoomModel {
   }
 
   /** A member's presence, serialized, or `null` for none; returns whether it changed. One for a member this model doesn't
-   *  know is dropped: a leave took it with the member, and a member that joins sets its presence after the join. */
+   *  know is dropped: a leave took it with the member, and one another process relayed before the member's join reached
+   *  this one shows at the member's next change. */
   setPresence(id: string, serialized: string | null): boolean {
     const entry = this.members.get(id)
     if (!entry || (entry.presence?.serialized ?? null) === serialized) return false
