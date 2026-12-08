@@ -1,4 +1,4 @@
-export { isPeerGone }
+export { isPeerGone, isPeerDisconnect }
 
 import { hasProp } from '../../../utils/hasProp.js'
 import { StreamTruncatedError } from '../../../wire-protocol/wire/FrameReader.js'
@@ -11,9 +11,16 @@ import { StreamAbortedError } from '../../../utils/StreamAbortedError.js'
  *  duck-typed. */
 function isPeerGone(err: unknown): boolean {
   return (
+    isPeerDisconnect(err) ||
+    (hasProp(err, 'code') && (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || err.code === 'ERR_STREAM_UNABLE_TO_PIPE'))
+  )
+}
+
+/** Telefunc's own errors for a peer that left, without Node's codes: a server's own broken stream fails with those too. */
+function isPeerDisconnect(err: unknown): boolean {
+  return (
     err instanceof StreamTruncatedError ||
     err instanceof StreamAbortedError ||
-    (err instanceof NetworkError && err.isChannel) ||
-    (hasProp(err, 'code') && (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || err.code === 'ERR_STREAM_UNABLE_TO_PIPE'))
+    (err instanceof NetworkError && err.isChannel)
   )
 }
