@@ -23,7 +23,6 @@ type HttpRequestResolved = {
    *  consumers read it directly: the request then has no Web body.
    *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
   readable?: Readable
-  context?: Telefunc.Context
   /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
