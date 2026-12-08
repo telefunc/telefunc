@@ -59,14 +59,7 @@ import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneK
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import {
-  incarnationScopes,
-  laneRoute,
-  lossyLaneSlot,
-  routeLease,
-  routeScope,
-  type RouteInstallation,
-} from './routes.js'
+import { incarnationScopes, laneRoute, laneSlot, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   clampCellLapses,
   compareExchangeCells,
@@ -287,7 +280,7 @@ class RoomAuthority {
   ): Promise<CommitWire> {
     const outcome = this.accept(inc, lane, payload, opts, Date.now())
     if (outcome.kind !== 'accepted') return outcome
-    return await this.deliver(roomId, inc, lane, payload, outcome, lossyLaneSlot(inc, lane, opts))
+    return await this.deliver(roomId, inc, lane, payload, outcome, laneSlot(inc, lane, opts).slot)
   }
 
   private accept(

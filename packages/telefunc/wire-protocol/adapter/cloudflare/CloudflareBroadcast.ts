@@ -76,9 +76,10 @@ class CloudflareBroadcast {
     }
     const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
     const frame = { kind: 'publish', request } as const
+    const slot = broadcastRouteKey(route)
     try {
       if (isLossy(payload)) {
-        const outcome = await links.send(authority, frame, { slot: broadcastRouteKey(route) })
+        const outcome = await links.send(authority, frame, { slot })
         if (outcome.kind === 'dropped') {
           throw new Error(
             `Cloudflare Broadcast dropped a lossy publish of '${route.key}' that a newer one replaced or that had no room`,
@@ -88,7 +89,7 @@ class CloudflareBroadcast {
         assert(outcome.answer.kind === 'published')
         return outcome.answer.info
       }
-      const answer = await links.send(authority, frame, { settled: 'publish' })
+      const answer = await links.send(authority, frame, { settled: 'publish', barrier: slot })
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {
@@ -172,10 +173,15 @@ class CloudflareBroadcast {
             kind: 'forward',
             request: { ...delivery, members, settled: settled ? true : undefined },
           } as const
+          const slot = deliverySlot(delivery)
           loss =
             delivery.slot === undefined
-              ? await links.send(relay, frame, { settled: settled ? 'forward' : undefined, payloadKey: delivery })
-              : sentAnswer(await links.send(relay, frame, { slot: delivery.slot, payloadKey: delivery }))
+              ? await links.send(relay, frame, {
+                  settled: settled ? 'forward' : undefined,
+                  payloadKey: delivery,
+                  barrier: slot,
+                })
+              : sentAnswer(await links.send(relay, frame, { slot, payloadKey: delivery }))
         }
         if (loss === null) return
         lost += loss.lost
@@ -244,16 +250,23 @@ async function deliverToMembers(
   members: string[],
   delivery: BroadcastDelivery,
 ): Promise<ForwardLoss | null> {
-  const { slot } = delivery
+  const slot = deliverySlot(delivery)
   const outcomes = await Promise.allSettled(
     members.map(async (name) => {
       const target = { name, byId: true } as const
       const frame = { kind: 'deliver', delivery } as const
-      return slot === undefined ? links.send(target, frame) : sentAnswer(await links.send(target, frame, { slot }))
+      if (delivery.slot === undefined) return links.send(target, frame, { barrier: slot })
+      return sentAnswer(await links.send(target, frame, { slot }))
     }),
   )
   const keys = delivery.routes.map((route) => route.key).join("', '")
   return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)
+}
+
+/** The slot of a delivery's frames on the links, by the key or lane of its first route: a lossy delivery replaces an
+ *  older one of it, and a reliable one keeps its order with them. */
+function deliverySlot({ routes }: BroadcastDelivery): string {
+  return broadcastRouteKey(routes[0]!)
 }
 
 /** What a lossy frame answered when it went itself: a newer frame that replaced it answers for both. */
