@@ -18,7 +18,6 @@ import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
-import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
@@ -132,7 +131,7 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = getGcRegistry().register(wrapper, close)
+      const forget = connection.session.gcRegistry.register(wrapper, close)
       // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
       onEnd?.(() => {
         forget()

@@ -5,13 +5,13 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { parseResponse } from '../../wire-protocol/values/client/response/parse.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire-protocol/wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
 import { ConnectionError } from '../ConnectionError.js'
-import { getSessionUrl, setSessionHome } from '../../wire-protocol/channel/client/getSessionUrl.js'
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
   STATUS_CODE_SUCCESS,
@@ -33,6 +33,7 @@ async function makeHttpRequest(callContext: {
   telefuncFilePath?: string
   headers: Record<string, string> | undefined
   fetch: typeof globalThis.fetch | undefined
+  session: Session
   abortController: AbortController
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
@@ -42,7 +43,7 @@ async function makeHttpRequest(callContext: {
 }): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
-  const requestUrl = getMarkedRequestUrl(getSessionUrl(callContext.telefuncUrl), requestKind)
+  const requestUrl = callContext.session.requestUrl(requestKind)
   const contentType = isBinaryFrame ? { 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'text/plain' }
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
   let response: Response
@@ -66,7 +67,9 @@ async function makeHttpRequest(callContext: {
     throw new ConnectionError()
   }
 
-  setSessionHome(callContext.telefuncUrl, response.headers.get(SESSION_HOME_HEADER))
+  // The server named its session's home: the session's next requests name it.
+  const home = response.headers.get(SESSION_HOME_HEADER)
+  if (home) callContext.session.home = home
   const statusCode = response.status
 
   if (statusCode === STATUS_CODE_SUCCESS) {

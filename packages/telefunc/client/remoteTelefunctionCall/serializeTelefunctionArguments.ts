@@ -9,14 +9,13 @@ import { createRequestReplacer } from '../../wire-protocol/values/client/request
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
 import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
-import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { abortOnSignal, makeAbortError } from './errors.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
-import { getGcRegistry } from '../../utils/GcRegistry.js'
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 import type { AbortError } from '../../shared/Abort.js'
 
@@ -32,7 +31,7 @@ type CallContext = {
   channelIdleTimeout?: number
   headers: Record<string, string> | undefined
   fetch: typeof globalThis.fetch | undefined
-  telefuncUrl: string
+  session: Session
 }
 
 type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
@@ -63,7 +62,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMain.extensions = callContext.extensions
   }
 
-  const wants = ClientConnection.unconfirmedWants(callContext.telefuncUrl)
+  const wants = callContext.session.unconfirmedWants()
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
@@ -102,7 +101,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    getGcRegistry().register(value, close)
+    callContext.session.gcRegistry.register(value, close)
     abortOnSignal(abortSignal, abort, callContext)
     requestCloseHandlers.push(close)
   }

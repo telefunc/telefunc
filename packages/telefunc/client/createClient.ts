@@ -6,6 +6,7 @@ import type { Endpoint } from './remoteTelefunctionCall/resolveRoute.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../wire-protocol/constants.js'
+import type { Session } from '../wire-protocol/channel/client/Session.js'
 
 /** Each telefunction of `Api` as the client calls it. */
 type Client<Api> = {
@@ -43,6 +44,8 @@ type ClientOptions = {
 type ClientState = Endpoint & {
   /** Runs a call in this process: set by `new Telefunc({ telefunctions, client })`. */
   invoke: ((call: Call) => Promise<unknown>) | null
+  /** Its page's sessions, by URL. */
+  sessions: Map<string, Session>
 }
 
 const { clients } = getGlobalObject('client/createClient.ts', () => ({ clients: new WeakMap<object, ClientState>() }))
@@ -62,6 +65,7 @@ function createClient<Api extends object = Record<string, any>>({
     channel: { transports: [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
     stream: undefined,
     invoke: null,
+    sessions: new Map(),
   }
   // `useData()`'s cache key, which the page's HTML carries: the header names tell clients apart, their values stay out.
   const keyPrefix = `telefunc:${state.telefuncUrl}:${headerList.map(([name]) => name).join(',')}:`

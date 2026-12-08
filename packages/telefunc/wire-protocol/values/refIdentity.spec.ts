@@ -11,6 +11,7 @@ import { serializeTelefunctionResult } from '../../node/server/runTelefunc/seria
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
 import { createRequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
+import { Session } from '../channel/client/Session.js'
 import { STREAM_TRANSPORT } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
 import type { AbortError } from '../../shared/Abort.js'
@@ -456,7 +457,11 @@ async function roundTrip(
         requestCloseHandlers: [],
         extensionResponseTypes: opts.clientExtensions ?? [],
       },
-      { transports: ['sse'], fetchImpl: globalThis.fetch, telefuncUrl: 'http://localhost/_telefunc' },
+      {
+        transports: ['sse'],
+        fetchImpl: globalThis.fetch,
+        session: new Session({ url: 'http://localhost/_telefunc', perCall: false }),
+      },
     )) as { ret: unknown }
     return { ret: parsed.ret, abortController }
   } finally {
