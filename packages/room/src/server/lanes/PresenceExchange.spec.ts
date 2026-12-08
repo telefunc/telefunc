@@ -145,32 +145,35 @@ it("takes a member's presence when it leaves, and relays what the members here h
   })
 })
 
-it('forgets what other processes relayed once its lane may miss a relay, and sends a page all of it again', async () => {
+it('forgets what other processes relayed once its lane may miss a relay, and sends a page their clears', async () => {
   const { model, exchange, pageOf, tick } = exchangeOf()
   const relayed = (entries: PresenceEntry[]) => exchange.onRelay(encodePresenceRelay({ instance: 'there', entries }))
-  const page = pageOf()
+  const current = pageOf()
+  const held = pageOf()
   exchange.set('b', 'b1')
   relayed([['a', 'a1']])
   await tick()
-  page.take()
+  current.take()
   relayed([['a', 'a2']])
   exchange.forgetRelayed()
   await tick()
+  held.take()
+  await tick()
+  const all = {
+    __r: 'presence',
+    entries: [
+      ['a', 'a1'],
+      ['b', 'b1'],
+    ],
+    all: true,
+  }
   expect({
-    page: page.got,
+    current: current.got,
+    held: held.got,
     presence: [...model.entries()].map(({ id, presence }) => [id, presence?.serialized]),
   }).toEqual({
-    page: [
-      {
-        __r: 'presence',
-        entries: [
-          ['a', 'a1'],
-          ['b', 'b1'],
-        ],
-        all: true,
-      },
-      { __r: 'presence', entries: [['b', 'b1']], all: true },
-    ],
+    current: [all, { __r: 'presence', entries: [['a', null]] }],
+    held: [all, { __r: 'presence', entries: [['b', 'b1']], all: true }],
     presence: [
       ['a', undefined],
       ['b', 'b1'],

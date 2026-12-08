@@ -103,15 +103,14 @@ class PresenceExchange {
     this.incoming.delete(member)
   }
 
-  /** The presence lane stopped or may miss a relay, such as a clear: what the other processes relayed lapses, and each
-   *  page that wants presence is sent all of it again. */
+  /** The presence lane stopped or may miss a relay, such as a clear: what the other processes relayed lapses at the
+   *  next tick, which sends each page that wants presence their clears. */
   forgetRelayed(): void {
     for (const member of this.incoming.keys()) if (!this.owned.has(member)) this.incoming.delete(member)
     for (const { id, presence } of this.model.entries()) {
-      if (presence !== null && !this.owned.has(id)) this.model.setPresence(id, null)
+      if (presence !== null && !this.owned.has(id)) this.incoming.set(id, null)
     }
-    for (const page of this.pages.keys()) this.catchingUp.add(page)
-    if (this.pages.size > 0) this.tick.due()
+    if (this.incoming.size > 0) this.tick.due()
   }
 
   /** Whose presence a page wants, `null` for none: one that starts wanting a member's is sent all of what it wants.
