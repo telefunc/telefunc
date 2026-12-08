@@ -1,12 +1,18 @@
 export { callDirect }
 
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
+import type { AbortError } from '../../../shared/Abort.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
-import { setCloseHandlers } from '../../../client/close.js'
+import { setAbortController } from '../../../client/abort.js'
+import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { assertUsage } from '../../../utils/assert.js'
-import { getGcRegistry } from '../../../utils/GcRegistry.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
+import { createStopRace } from '../../../utils/createStopRace.js'
+import { getGcRegistry, type GcRegistry } from '../../../utils/GcRegistry.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
+import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
+import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
@@ -14,6 +20,14 @@ import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './telefunctions.js'
+
+/** What owns the generators and streams a direct call returns. */
+type DirectCall = {
+  abort: CallAbort
+  gcRegistry: GcRegistry
+  context: Context | null
+  closeHandlers: WeakMap<object, CloseHandler>
+}
 
 /** The call of a client that `new Telefunc({ telefunctions, client })` bound: the telefunction runs in this process, in
  *  the caller's context, and the caller gets what it returns. */
@@ -35,27 +49,95 @@ async function runDirect(
   const result = telefunction(...args)
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
-  assertUsage(
-    !ServerChannel.isServerChannel(value),
-    `The telefunction ${formatTelefuncId(abort.id)} returned a channel, which a call in the server's own process can't open: call it over HTTP, with a full \`url\` or a custom \`fetch\` passed to \`createClient()\`.`,
-  )
-  if (isAsyncGenerator(value)) return readInContext(value, abort, context)
-  // An aborted call's caller never gets the stream.
-  if (value instanceof ReadableStream && abort.signal.aborted) void value.cancel().catch(() => {})
-  return value
+  const call: DirectCall = { abort, gcRegistry: getGcRegistry(), context, closeHandlers: new WeakMap() }
+  const ret = ownLiveValues(value, call, new WeakSet())
+  // As over HTTP, `close()` and `abort()` take what the call returned.
+  if (isObjectOrFunction(ret) && ret !== value) {
+    setAbortController(ret, abort.controller)
+    setCloseHandlers(ret, call.closeHandlers)
+  }
+  return ret
 }
 
-/** Reads `source` in the caller's context: an async generator, like one over HTTP, that the app's `close()`, the call's
- *  abort and the GC end. */
-function readInContext(source: AsyncGenerator<unknown>, abort: CallAbort, context: Context | null): object {
-  const inContext = <T>(fn: () => T): T => restoreContext(context, fn)
-  const generator = createSourceGenerator({
-    next: () => abort.race(inContext(() => source.next())),
-    cancel: () => void inContext(() => source.return(undefined)).catch(() => {}),
-  })
+/** `value` with each generator and stream in it, in plain objects and arrays too, read as over HTTP. A container is
+ *  copied only if something in it is. */
+function ownLiveValues(value: unknown, call: DirectCall, seen: WeakSet<object>): unknown {
+  assertUsage(
+    !ServerChannel.isServerChannel(value),
+    `The telefunction ${formatTelefuncId(call.abort.id)} returned a channel, which a call in the server's own process can't open: call it over HTTP, with a full \`url\` or a custom \`fetch\` passed to \`createClient()\`.`,
+  )
+  if (isAsyncGenerator(value)) return ownGenerator(value, call)
+  if (value instanceof ReadableStream) return ownStream(value, call)
+  if (!(isPlainObject(value) || Array.isArray(value)) || seen.has(value)) return value
+  seen.add(value)
+  let copy: Record<string, unknown> | null = null
+  for (const [key, item] of Object.entries(value)) {
+    const owned = ownLiveValues(item, call, seen)
+    if (owned === item) continue
+    copy ??= (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>
+    copy[key] = owned
+  }
+  return copy ?? value
+}
+
+function ownGenerator(source: AsyncGenerator<unknown>, call: DirectCall): object {
+  const reading = readInContext(
+    () => source.next(),
+    () => source.return(undefined),
+    call.context,
+  )
+  const generator = createSourceGenerator({ next: reading.next, cancel: reading.close })
   const wrapper = wrapProxy(generator.value)
   const { close, onEnd } = generator
-  ownValue(wrapper, { close, abort: close, onEnd }, { abort, gcRegistry: getGcRegistry() })
-  setCloseHandlers(wrapper, new WeakMap([[wrapper, close]]))
+  ownValue(wrapper, { close, abort: reading.abort, onEnd }, call)
+  call.closeHandlers.set(wrapper, close)
   return wrapper
+}
+
+function ownStream(source: ReadableStream<unknown>, call: DirectCall): object {
+  const reader = source.getReader()
+  const reading = readInContext(
+    () => reader.read(),
+    () => reader.cancel(),
+    call.context,
+  )
+  const stream = new ReadableStream(
+    {
+      async pull(controller) {
+        const { done, value } = await reading.next()
+        if (done) controller.close()
+        else controller.enqueue(value)
+      },
+      cancel: reading.close,
+    },
+    { highWaterMark: 0 },
+  )
+  // The GC registry keeps `close`, which keeps `source` alone.
+  ownValue(stream, { close: reading.close, abort: reading.abort }, call)
+  call.closeHandlers.set(stream, reading.close)
+  return stream
+}
+
+/** Reads a source in the caller's context till `close()` ends it or `abort()` fails it, either of which settles a read
+ *  in progress at once and cancels the source. */
+function readInContext(
+  read: () => Promise<IteratorResult<unknown>>,
+  cancel: () => Promise<unknown>,
+  context: Context | null,
+) {
+  const inContext = <T>(fn: () => T): T => restoreContext(context, fn)
+  const stopped = createDeferred<IteratorResult<unknown>>()
+  const raceStopped = createStopRace(stopped.promise)
+  const cancelSource = () => void inContext(cancel).catch(() => {})
+  return {
+    next: () => raceStopped(inContext(read)),
+    close() {
+      stopped.resolve({ done: true, value: undefined })
+      cancelSource()
+    },
+    abort(abortError: AbortError) {
+      stopped.reject(abortError)
+      cancelSource()
+    },
+  }
 }

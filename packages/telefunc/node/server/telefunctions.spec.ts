@@ -182,7 +182,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     new Telefunc({ telefunctions: { user: async () => 'other' }, client: other })
     expect(await provideTelefuncContext({ user: 'alice' }, () => client.user())).toBe('alice')
     expect(await other.user()).toBe('other')
-    expect(await client.bytes()).toBe(bytes)
+    expect(await client.bytes()).toBeInstanceOf(ReadableStream)
     const ticks: string[] = []
     for await (const tick of provideTelefuncContext({ user: 'bob' }, () => client.ticks())) {
       ticks.push(tick)
