@@ -150,6 +150,8 @@ Use `updatePresence()` to change selected fields (`undefined` removes a field), 
 
 > Presence is kept in memory only, up to 4 KiB per participant. A participant's presence goes when it leaves or loses its connection, and comes back when it reconnects.
 
+> When you <Link href="#run-on-multiple-servers">run on multiple servers</Link>, a server's `room.presence()` lists participants connected to other servers only while that server has an `onPresence()` listener, or a page connected to it has one.
+
 ## Check the message type
 
 Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`:
