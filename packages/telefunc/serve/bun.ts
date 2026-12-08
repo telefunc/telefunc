@@ -2,6 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
 import { serve } from '../node/server/telefunc.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
@@ -22,14 +23,20 @@ interface TelefuncServe {
   serve(input: ServeInput): Promise<Response | undefined>
 }
 
+type TelefuncOptions = {
+  /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+  telefunctions?: Telefunctions
+}
+
 interface Telefunc extends TelefuncServe {}
 class Telefunc {
-  constructor() {
-    return telefunc()
+  constructor(options?: TelefuncOptions) {
+    return telefunc(options)
   }
 }
 
-function telefunc(): TelefuncServe {
+function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   const ws = crossws(getTelefuncChannelOptions({ copiesOnSend: true }))
 
   return {
@@ -50,7 +57,7 @@ function telefunc(): TelefuncServe {
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
       const sse = request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
       if (sse) server.timeout(request, 0)
-      const httpResponse = await serve(context ? { request, context } : { request })
+      const httpResponse = await serve({ request, context, telefunctions })
       const response = toResponse(httpResponse)
       const type = response.headers.get('content-type')
       if (!sse && (type === 'application/octet-stream' || type === 'text/event-stream')) server.timeout(request, 0)

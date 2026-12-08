@@ -1,16 +1,19 @@
 export { findTelefunction }
 
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assert, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import type { Telefunction } from '../types.js'
 import { assertFileCatalog, getFileCatalog, type Catalog } from './loadTelefuncFiles.js'
+import type { Telefunctions } from './telefunctions.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
 import { assertTelefunction } from './assertTelefunction.js'
 import pc from '@brillout/picocolors'
 
 type FindContext = {
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionName: string
+  telefunctions: Telefunctions | undefined
   logMalformedRequests: boolean
   appRootDir: null | string
   serverConfig: {
@@ -21,10 +24,29 @@ type FindContext = {
 }
 
 async function findTelefunction(runContext: FindContext): Promise<null | Telefunction> {
-  const { telefuncFilePath, telefunctionName } = runContext
+  const { telefuncFilePath } = runContext
+  if (telefuncFilePath === undefined) return findInTelefunctions(runContext)
+  return findInFiles(runContext, telefuncFilePath)
+}
+
+function findInTelefunctions(runContext: FindContext): null | Telefunction {
+  const { telefunctions, telefunctionName } = runContext
+  const telefunction =
+    telefunctions && Object.hasOwn(telefunctions, telefunctionName) ? telefunctions[telefunctionName] : undefined
+  if (isCallable<Telefunction>(telefunction)) return telefunction
+  if (runContext.logMalformedRequests) {
+    const reason = telefunctions ? "`telefunctions` doesn't have it" : 'no `telefunctions` were passed to serve()'
+    console.error(`${projectErrorPrefix} Telefunction ${formatTelefuncId(runContext)} not found: ${reason}.`)
+  }
+  return null
+}
+
+async function findInFiles(runContext: FindContext, telefuncFilePath: string): Promise<null | Telefunction> {
+  const { telefunctionName } = runContext
   const catalog = await getFileCatalog(runContext.serverConfig)
-  assertFileCatalog(catalog)
-  const fileExports = await catalog.load(telefuncFilePath)
+  // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
+  if (!runContext.telefunctions) assertFileCatalog(catalog)
+  const fileExports = catalog && (await catalog.load(telefuncFilePath))
   const exportValue =
     fileExports && Object.hasOwn(fileExports, telefunctionName) ? fileExports[telefunctionName] : undefined
   if (isCallable<Telefunction>(exportValue)) {
@@ -36,19 +58,22 @@ async function findTelefunction(runContext: FindContext): Promise<null | Telefun
   if (exportValue !== undefined) assertTelefunction(exportValue, telefunctionName, telefuncFilePath)
 
   if (runContext.logMalformedRequests) {
-    console.error(`${projectErrorPrefix} ${getNotFoundErrMsg(runContext, catalog, fileExports)}`)
+    console.error(`${projectErrorPrefix} ${getNotFoundErrMsg(runContext, telefuncFilePath, catalog, fileExports)}`)
   }
   return null
 }
 
 function getNotFoundErrMsg(
   runContext: FindContext,
-  catalog: Catalog,
+  telefuncFilePath: string,
+  catalog: Catalog | null,
   fileExports: Record<string, unknown> | null,
 ): string {
-  const { telefuncFilePath, telefunctionName } = runContext
-  let errMsg = `Telefunction ${telefunctionName}() (${telefuncFilePath}) not found: `
-  if (!fileExports) {
+  const { telefunctionName } = runContext
+  let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
+  if (!catalog) {
+    errMsg += `your app doesn't have any ${pc.code('.telefunc.{js|ts|...}')} file.`
+  } else if (!fileExports) {
     errMsg += [
       `the file ${telefuncFilePath} doesn't exist.`,
       // Hint about config.root

@@ -8,6 +8,7 @@ import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
@@ -55,6 +56,8 @@ type CloudflareOptions = {
   scale?: CloudflareScale
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
+  /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+  telefunctions?: Telefunctions
 }
 
 type ServeInput = {
@@ -83,6 +86,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   const locationFallback = options?.locationFallback ?? 'weur'
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
+  const telefunctions = options?.telefunctions
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
 
   const crosswsAdapter = crossws({
     bindingName,
@@ -146,7 +151,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
+        const httpResponse = await serveDurableObject({ request, context, telefunctions }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })

@@ -4,6 +4,7 @@ import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
@@ -48,6 +49,11 @@ interface TelefuncServe<Req extends NodeRequest, Res extends ServerResponse> {
   serve(input: ServeInputRequest): Promise<Response | undefined>
 }
 
+type TelefuncOptions = {
+  /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+  telefunctions?: Telefunctions
+}
+
 const globalObject = getGlobalObject('serve/node.ts', {
   registeredServers: new WeakSet<HttpServer>(),
   sockets: new WeakMap<Request, Duplex>(),
@@ -57,29 +63,29 @@ const globalObject = getGlobalObject('serve/node.ts', {
 interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
   extends TelefuncServe<Req, Res> {}
 class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor() {
-    return telefunc<Req, Res>()
+  constructor(options?: TelefuncOptions) {
+    return telefunc<Req, Res>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>(): TelefuncServe<
-  Req,
-  Res
-> {
+function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
+  telefunctions,
+}: TelefuncOptions = {}): TelefuncServe<Req, Res> {
+  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
-      const httpResponse = await serveTelefunc(context ? { request, context } : { request })
+      const httpResponse = await serveTelefunc({ request, context, telefunctions })
       return toResponse(httpResponse)
     }
 
     const { req, res, context } = input
     const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
     if (server) installWebSocket(server)
-    return serveNode(req, res, context)
+    return serveNode(req, res, { context, telefunctions })
   }
 
   return { installWebSocket, serve }

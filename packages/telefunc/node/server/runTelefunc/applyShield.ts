@@ -1,6 +1,7 @@
 export { applyShield }
 
 import { shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assertWarning } from '../../../utils/assert.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
@@ -9,7 +10,7 @@ import type { ConfigResolved } from '../serverConfig.js'
 function applyShield(runContext: {
   telefunction: Telefunction
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionArgs: unknown[]
   serverConfig: Pick<ConfigResolved, 'log'>
 }): { isValidRequest: boolean } {
@@ -19,11 +20,20 @@ function applyShield(runContext: {
   if (isProduction()) {
     assertWarning(
       hasShield || telefunctionArgs.length === 0,
-      `The telefunction ${telefunctionName}() (${telefuncFilePath}) accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
+      `The telefunction ${formatTelefuncId(runContext)} accepts arguments yet is missing shield(), see https://telefunc.com/shield`,
       { onlyOnce: true },
     )
   }
   if (!hasShield) {
+    // No build generates a shield for the `telefunctions` passed to `serve()`: without shield(), they accept no argument.
+    if (telefuncFilePath === undefined && telefunctionArgs.length > 0) {
+      const wrongType = `${telefunctionArgs.length} arguments to a telefunction without shield(), see https://telefunc.com/shield`
+      logShieldError(
+        { telefunctionName, subject: 'the arguments passed', wrongType },
+        runContext.serverConfig.log.shieldErrors,
+      )
+      return { isValidRequest: false }
+    }
     return { isValidRequest: true }
   }
 

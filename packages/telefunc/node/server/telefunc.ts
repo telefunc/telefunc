@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readRequestUrl } from '../../utils/readRequestUrl.js'
 import { REQUEST_KIND_HEADER, isTelefuncHttpRequest } from '../../wire-protocol/wire/requestKind.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
+import { assertTelefunctions, type Telefunctions } from './runTelefunc/telefunctions.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
 
@@ -26,6 +27,7 @@ type HttpRequestResolved = {
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
   gcRegistry?: GcRegistry
+  telefunctions?: Telefunctions
 }
 
 type HttpRequest =
@@ -40,12 +42,16 @@ type HttpRequest =
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+      telefunctions?: Telefunctions
     }
   | {
       /** The request object. */
       request: Request
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+      telefunctions?: Telefunctions
     }
   | {
       /** The URL of the HTTP Request */
@@ -58,6 +64,8 @@ type HttpRequest =
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
       /** The context object, see https://telefunc.com/getContext  */
       context?: Telefunc.Context
+      /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+      telefunctions?: Telefunctions
     }
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
@@ -80,7 +88,11 @@ async function runRequest(
   httpRequest: HttpRequest,
   { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
 ): Promise<HttpResponse> {
-  const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
+  const httpRequestResolved = {
+    ...resolveHttpRequest(httpRequest, response),
+    telefunctions: httpRequest.telefunctions,
+    gcRegistry,
+  }
   try {
     const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
@@ -115,14 +127,13 @@ function assertRequestSignalFlag(): void {
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  context?: Telefunc.Context,
+  { context, telefunctions }: { context?: Telefunc.Context; telefunctions?: Telefunctions } = {},
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
   if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER])) return false
 
-  const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
-  const httpRequest = context ? { ...input, context } : input
+  const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, context, telefunctions }
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
@@ -210,14 +221,15 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     )
   }
   assertUsage(
-    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
+    httpRequest.context === undefined || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
+  if (httpRequest.telefunctions !== undefined) assertTelefunctions(httpRequest.telefunctions)
   const allowedKeys = hasRequest
-    ? ['request', 'context']
+    ? ['request', 'context', 'telefunctions']
     : hasReadable
-      ? ['url', 'method', 'readable', 'headers', 'context']
-      : ['url', 'method', 'body', 'headers', 'context']
+      ? ['url', 'method', 'readable', 'headers', 'context', 'telefunctions']
+      : ['url', 'method', 'body', 'headers', 'context', 'telefunctions']
   Object.keys(httpRequest).forEach((key) => {
     assertUsage(allowedKeys.includes(key), '`serve({ ' + key + ' })`: Unknown argument `' + key + '`.')
   })
