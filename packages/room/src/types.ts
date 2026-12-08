@@ -437,7 +437,7 @@ interface RemoteParticipant<
   /** What this member shows changed: its `meta`, whether it is connected, or a field a package adds. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** This member's presence, or `null` for none: once right after you add the listener, then each time it changes, at
-   *  most about 30 times a second. */
+   *  most about 30 times a second, until the member leaves (`onLeave()` tells when). */
   onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member left the room. `cause` as on `Room`'s `onLeave`. */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
