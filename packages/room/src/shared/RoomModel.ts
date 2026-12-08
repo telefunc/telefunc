@@ -127,8 +127,6 @@ class RoomModel {
   /** Bumped on every observable change (membership, participant meta, room config, closure). Drives
    *  `onChange`/`snapshot()` cache invalidation. */
   private stateVersion = 0
-  /** Bumped on every presence change: `presence()` reads at one pair of versions list the same entries. */
-  private presenceChanges = 0
   /** The membership events the in-flight roster read has seen so far. */
   private recording: MembershipEvent[] | null = null
   private readonly members = new Map<string, MemberEntry>()
@@ -237,17 +235,12 @@ class RoomModel {
     return this.stateVersion
   }
 
-  get presenceVersion(): number {
-    return this.presenceChanges
-  }
-
   /** A member's presence, serialized, or `null` for none; returns whether it changed. One for a member this model doesn't
    *  know is dropped: a leave took it with the member, and a member that joins sets its presence after the join. */
   setPresence(id: string, serialized: string | null): boolean {
     const entry = this.members.get(id)
     if (!entry || (entry.presence?.serialized ?? null) === serialized) return false
     entry.presence = serialized === null ? null : { serialized }
-    this.presenceChanges++
     for (const state of [...this.states]) state.presenceChanged(entry)
     return true
   }

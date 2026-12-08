@@ -78,11 +78,8 @@ class RoomRemotes {
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
   /** Each member's entry `presence()` lists, with the presence it shows. */
   private readonly presences = new WeakMap<MemberEntry, { presence: MemberPresence; value: ParticipantPresence }>()
-  private latestPresence: {
-    version: number
-    presenceVersion: number
-    value: WeakRef<readonly ParticipantPresence[]>
-  } | null = null
+  /** What `presence()` returned last, which it returns again while its entries are the same. */
+  private lastPresence: readonly ParticipantPresence[] = Object.freeze([])
 
   constructor({ state, adder }: RoomRemotesOptions) {
     this.state = state
@@ -143,23 +140,17 @@ class RoomRemotes {
     return value
   }
 
-  /** The presence of each member `snapshot()` lists that has one, cached by the model's versions as `snapshot()` is,
-   *  and the same array while its entries are the same. */
+  /** The presence of each member `snapshot()` lists that has one, the same array while its entries are the same. */
   presence(): readonly ParticipantPresence[] {
-    const { model } = this.state
-    const latest = this.latestPresence
-    const cached = latest?.value.deref()
-    if (latest?.version === model.version && latest.presenceVersion === model.presenceVersion && cached) return cached
     const entries: ParticipantPresence[] = []
-    for (const entry of model.visibleEntries()) {
+    for (const entry of this.state.model.visibleEntries()) {
       const { presence } = entry
       if (presence !== null) entries.push(this.presenceOf(entry, presence))
     }
-    const same = cached?.length === entries.length && entries.every((each, i) => each === cached[i])
-    const value = same ? cached : Object.freeze(entries)
-    untether(value)
-    this.latestPresence = { version: model.version, presenceVersion: model.presenceVersion, value: new WeakRef(value) }
-    return value
+    const last = this.lastPresence
+    if (last.length === entries.length && entries.every((each, i) => each === last[i])) return last
+    this.lastPresence = Object.freeze(entries)
+    return this.lastPresence
   }
 
   /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
