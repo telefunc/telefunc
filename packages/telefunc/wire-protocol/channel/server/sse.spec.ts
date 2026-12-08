@@ -264,3 +264,40 @@ test('a page that leaves as its upgrade moved its session to a WebSocket, its ev
   expect(committed).toBe(2)
   expect(ends).toEqual([new ChannelPageLeftError(), new ChannelPageLeftError()])
 })
+
+test('a close POST that detaches a live WebSocket holder stops its pending registration waits before a late channel registers', async () => {
+  const mux = getChannelMux()
+  const websocket: ServerTransport<object> = {
+    getConnId: () => null,
+    sendNow() {},
+    type: CHANNEL_TRANSPORT.WS,
+    wholeMessages: true,
+    bufferedAmount: () => 0,
+    close() {},
+  }
+  const channel = new ServerChannel()
+  const pending = new ServerChannel()
+  mux.registerChannel(channel)
+  const connId = crypto.randomUUID()
+  const sessionId = crypto.randomUUID()
+  const open = [
+    { id: channel.id, ix: 0, lastSeq: 0 },
+    { id: pending.id, ix: 1, lastSeq: 0 },
+  ]
+  const opening = encodeSseRequest({ connId, streamResponse: true }, [
+    encode.reconcile({ sessionId, attempt: 1, open: open.map((entry) => ({ ...entry, initial: true })) }),
+  ])
+  const events = (await openWire(opening)).getReader()
+  await readUntilReconciled(events)
+  const probe = {}
+  mux.onWireOpen(probe, websocket)
+  await mux.onWireMessage(probe, encode.prepare({ sessionId, attempt: 2, upgradeId: connId }))
+  expect(
+    (await post(encodeSseRequest({ connId }, [encode.barrier({ sessionId, upgradeId: connId, open })]))).statusCode,
+  ).toBe(200)
+  await events.cancel()
+  await post(encodeSseRequest({ connId, close: true, hold: { sessionId, attempt: 2 } }))
+  expect(await channel.closed).toEqual(new ChannelPageLeftError())
+  expect(() => mux.registerChannel(pending)).not.toThrow()
+  mux.onWireClosed(probe, 'transient')
+})
