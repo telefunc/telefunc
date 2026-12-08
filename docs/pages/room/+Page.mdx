@@ -131,9 +131,9 @@ board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefin
 room.onPresence((presence) => drawCursors(presence))
 ```
 
-The listener gets the presence right after you add it, then each time someone's presence changes. Each entry is `{ participant, state }`, for each participant with presence, in the order of `snapshot().participants`. Presence changes don't fire `room.onChange()`.
+The listener receives `{ participant, state }` entries in `snapshot().participants` order, right after you add it and whenever someone's presence or connection changes. Presence changes don't fire `room.onChange()`.
 
-To follow one participant, use `participant.onPresence()`: it gets that participant's presence, or `null`, so in React each cursor renders on its own:
+Follow one participant with `participant.onPresence()` so only that cursor re-renders:
 
 ```jsx
 // Board.jsx
@@ -156,9 +156,9 @@ function Cursor({ participant }) {
 
 Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence.
 
-A participant who joins later sees everyone's presence at once. Your own presence is listed too, and `me.presence` reads it. To check presence against a type, pass that type as the <Link href="#check-the-message-type">fourth type parameter</Link>.
+A participant who joins later, or a page that watches without joining, sees everyone's presence right away. Your own presence is listed too (skip `participant.id === me.id` to hide your own cursor), and `me.presence` reads it.
 
-> Presence is kept in memory only, up to 4 KiB serialized per participant: `setPresence()` and `updatePresence()` throw on a larger one, and the server drops a page's presence that fails the type check. A participant keeps its presence while reconnecting, with `participant.isConnected` set to `false`, and loses it when it leaves.
+> Presence is never written to storage, and still relays across <Link href="#run-on-multiple-servers">multiple servers</Link> and Cloudflare Workers, up to 4 KiB serialized per participant. `setPresence()` and `updatePresence()` are synchronous and throw on a larger value; the server ignores client presence that fails the type check. A participant keeps its presence while reconnecting, with `participant.isConnected` set to `false`, and loses it when it leaves.
 
 ## Check the message type
 
@@ -173,15 +173,16 @@ import { Room } from '@telefunc/room'
 type RoomMeta = { topic?: string }
 type MemberMeta = { name: string }
 type Message = { text: string }
+type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
-  const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message>('lobby')
+  const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
   Room.guard(room, { anyoneCanJoin: true })
   return room
 }
 ```
 
-Client publishes are checked against `Message`, just like telefunction arguments (see <Link href="/shield" />). Pass a fourth type, such as `{ cursor?: { x: number; y: number } }`, to check presence too.
+Client publishes and presence are checked against `Message` and `Presence`, just like telefunction arguments (see <Link href="/shield" />).
 
 ## Send a private message
 
@@ -504,7 +505,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
 | `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
-| `onPresence(cb)` | Call `cb(presence)` at once and on each change, with each participant's presence as `{ participant, state }`. |
+| `onPresence(cb)` | Call `cb(presence)` right after you add it and on each change, with each participant's presence as `{ participant, state }`. |
 | `getParticipants()` | The participants. |
 | `getParticipant(id)` | One participant, or `null`. |
 | `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
@@ -547,7 +548,7 @@ Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`,
 | `subscribe(cb, { track? }?)` | Receive this participant's messages sent without a track or on the selected track. |
 | `subscribeBinary(cb, { track? }?)` | Receive this participant's frames from all tracks or the selected track. |
 | `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / this participant left. |
-| `onPresence(cb)` | Call `cb(state)` at once and when this participant's presence changes; `state` is `null` for none. |
+| `onPresence(cb)` | Call `cb(state)` right after you add it and when this participant's presence changes; `state` is `null` for none. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
 
 Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected`.
