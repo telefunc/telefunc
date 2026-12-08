@@ -6,10 +6,10 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -177,7 +177,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
-      if (url.pathname !== getTelefuncUrl()) return undefined
+      if (!isTelefuncRequest(request)) return undefined
       const config = getServerConfig()
 
       const binding = getBinding(env)
@@ -188,7 +188,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         return new Response(null, { status: 400 })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
-      const requestKind = isWebSocketRequest ? null : getRequestKind(request, config.telefuncUrl)
+      const requestKind = isWebSocketRequest ? null : getRequestKind(request)
       if (requestKind === REQUEST_KIND.INVALID) {
         return new Response(REQUEST_KIND_REFUSAL.reason, {
           status: STATUS_CODE_MALFORMED_REQUEST,

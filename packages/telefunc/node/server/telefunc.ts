@@ -8,8 +8,8 @@ import { isObject } from '../../utils/isObject.js'
 import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
 import type { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { getTelefuncUrl } from './serverConfig.js'
-import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
+import { readRequestUrl } from '../../utils/readRequestUrl.js'
+import { REQUEST_KIND_HEADER, isTelefuncHttpRequest } from '../../wire-protocol/wire/requestKind.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
@@ -119,7 +119,7 @@ async function serveNode(
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
-  if (!url || getRequestPathname(url) !== getTelefuncUrl()) return false
+  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER])) return false
 
   const input = { url, method: req.method || 'GET', readable: req, headers: req.headers }
   const httpRequest = context ? { ...input, context } : input

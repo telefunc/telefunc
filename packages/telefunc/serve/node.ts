@@ -4,11 +4,12 @@ import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
+import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/readRequestUrl.js'
+import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -101,7 +102,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
   ))
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = readRequestUrl(req.url ?? '')
-    if (url?.pathname !== getTelefuncUrl()) {
+    if (!url || !isTelefuncWebSocketUrl(url.href)) {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
@@ -117,11 +118,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     void ws.handleUpgrade(req, socket, head, request)
   }
   httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(
-    httpServer,
-    onUpgrade,
-    (req) => getRequestPathname(req.url ?? '') === getTelefuncUrl(),
-  )
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
   globalObject.registeredServers.add(httpServer)
 }
 

@@ -106,11 +106,11 @@ function testSessionEnd({ title, open, ended }: SessionEndPage) {
 }
 
 /**
- * The status the server answers a WebSocket handshake to its Telefunc URL with, from a page of `origin`, or `'no answer'`
- * where it ends the connection without one.
+ * The status the server answers Telefunc's WebSocket handshake with, from a page of `origin`, or `'no answer'` where it
+ * ends the connection without one.
  */
 function upgradeStatus(origin: string): Promise<number | undefined | 'no answer'> {
-  const url = new URL('/_telefunc', getServerUrl())
+  const url = new URL('/_telefunc?_telefunc=ws', getServerUrl())
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
       headers: {
