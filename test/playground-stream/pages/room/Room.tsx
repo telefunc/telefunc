@@ -729,6 +729,36 @@ function Room() {
       })}
 
       {scenario(
+        'presence-member',
+        null,
+        "One participant's presence: its own listener, one added late, and the room's snapshot on a change",
+        async () => {
+          const [roomId, room] = await createRoom('presence-member')
+          const watcher = await onGetRoom(roomId)
+          const snapshots: boolean[] = []
+          watcher.onChange((snapshot) => snapshots.push(snapshot === watcher.snapshot()))
+          const ann = await room.join({ meta: { name: 'Ann' } })
+          const ben = await room.join({ meta: { name: 'Ben' } })
+          const annThere = await getParticipantWhenJoined(watcher, ann.id)
+          const benThere = await getParticipantWhenJoined(watcher, ben.id)
+          const heard: unknown[] = []
+          const late: unknown[] = []
+          const benHeard: unknown[] = []
+          annThere.onPresence((state) => heard.push(state))
+          ann.setPresence({ x: 1 })
+          await pollUntil(() => ({ done: heard.length === 2 }))
+          benThere.onPresence((state) => benHeard.push(state))
+          ben.setPresence({ x: 2 })
+          await pollUntil(() => ({ done: benHeard.length === 2 }))
+          annThere.onPresence((state) => late.push(state))
+          await pollUntil(() => ({ done: late.length === 1 }))
+          setResult(
+            JSON.stringify({ heard, late, benHeard, sameSnapshot: snapshots.length > 0 && snapshots.every(Boolean) }),
+          )
+        },
+      )}
+
+      {scenario(
         'presence-self',
         null,
         'Presence of selfDelivery: false, of a participant returned alone, and a leave',

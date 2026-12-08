@@ -2289,6 +2289,18 @@ function testRoomPresence(lane: LaneView) {
       expect(r.changes).toBe(0)
     },
   )
+  testRoomScenario<Record<'heard' | 'late' | 'benHeard' | 'sameSnapshot', unknown>>(
+    'presence-member',
+    "room: a participant's presence listener gets its presence at once, then only its changes, never another participant's; room.onChange() gets the room's snapshot",
+    (r) => {
+      expect(r).deep.equal({
+        heard: [null, { x: 1 }],
+        late: [{ x: 1 }],
+        benHeard: [null, { x: 2 }],
+        sameSnapshot: true,
+      })
+    },
+  )
   testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterLeave' | 'mineAfterLeave', unknown>>(
     'presence-self',
     "room: presence reaches every view, a participant's returned alone too, but not the view of a selfDelivery: false participant, whose `me.presence` still reads it; a leave takes it",

@@ -168,12 +168,7 @@ class RoomRemotes {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
     if (shown?.presence === presence && shown.value.participant === participant) return shown.value
-    let state = parsedPresence.get(presence)
-    if (state === undefined) {
-      state = freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
-      parsedPresence.set(presence, state)
-    }
-    const value: ParticipantPresence = Object.freeze({ participant, state })
+    const value: ParticipantPresence = Object.freeze({ participant, state: shownPresence(presence) })
     this.presences.set(entry, { presence, value })
     return value
   }
@@ -217,6 +212,10 @@ class RoomRemotes {
         this.holding(state.subscribeMember(entry, this.taking(cb), opts, adder)),
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
+      onPresence: (cb, opts) => {
+        const deliver = deliverChanges(() => entry.presence && shownPresence(entry.presence), cb)
+        return this.holding(state.onMemberPresence(entry, deliver, opts, adder))
+      },
       onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
       onReconnect: (cb, opts) => this.holding(state.onMember(entry, 'reconnect', cb, opts, adder)),
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
@@ -349,18 +348,36 @@ class RoomView {
     return remotes.state.onChange(() => callback(remotes.snapshot()), options, remotes.adder)
   }
 
-  /** The state fires its listeners on any change that may change the list: each listener gets a list it didn't get. */
   onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
-    let delivered: readonly ParticipantPresence[] | null = null
-    const deliver = () => {
-      const presence = remotes.presence()
-      if (presence === delivered) return
-      delivered = presence
-      return callback(presence)
-    }
-    return remotes.state.onPresence(deliver, options, remotes.adder)
+    return remotes.state.onPresence(
+      deliverChanges(() => remotes.presence(), callback),
+      options,
+      remotes.adder,
+    )
   }
+}
+
+/** A presence listener as the state calls it, on any change that may change what `read()` returns: `callback` gets
+ *  each value it didn't get yet, never `undefined`. */
+function deliverChanges<T>(read: () => T, callback: (value: T) => unknown): () => unknown {
+  let delivered: T | undefined
+  return () => {
+    const value = read()
+    if (value === delivered) return
+    delivered = value
+    return callback(value)
+  }
+}
+
+/** A presence as the views show it, the same object for each view. */
+function shownPresence(presence: MemberPresence): PresenceState {
+  let state = parsedPresence.get(presence)
+  if (state === undefined) {
+    state = freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
+    parsedPresence.set(presence, state)
+  }
+  return state
 }
 
 /** A snapshot participant's value: its own, so it shadows the remote's getter. */

@@ -248,7 +248,7 @@ class RoomModel {
     if (!entry || (entry.presence?.serialized ?? null) === serialized) return false
     entry.presence = serialized === null ? null : { serialized }
     this.presenceChanges++
-    for (const state of [...this.states]) state.presenceChanged()
+    for (const state of [...this.states]) state.presenceChanged(entry)
     return true
   }
 
