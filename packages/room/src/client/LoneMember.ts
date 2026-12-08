@@ -85,13 +85,11 @@ class LoneMember implements PageLink {
 
   /** A newer send takes the place of one still waiting. */
   private sendPresence(): void {
-    const { participant } = this
     if (this.end.isClosed) return
-    const declaration: PresenceDeclaration = {
-      __r: 'presence',
-      entries: [[participant.id, participant._presenceSerialized]],
-    }
-    this.end.send(declaration, { lossy: true })
+    const { id, _presenceSerialized } = this.participant
+    this.end.send({ __r: 'presence', entries: [[id, _presenceSerialized]] } satisfies PresenceDeclaration, {
+      lossy: true,
+    })
   }
 
   resolveSender(): Sender | null {

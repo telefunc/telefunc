@@ -259,19 +259,17 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return this._presence?.state ?? null
   }
 
-  /** A participant that left has no presence to change. */
   setPresence(presence: PresenceState | null): void {
-    const owned = presence === null ? null : ownMetaArgument(presence, 'setPresence() presence')
-    if (!this._left) this.writePresence(owned)
+    this.writePresence(presence === null ? null : ownMetaArgument(presence, 'setPresence() presence'))
   }
 
   updatePresence(presence: PresenceState): void {
-    const owned = ownMetaArgument(presence, 'updatePresence() presence')
-    if (!this._left) this.writePresence(mergeAttributes(this.presence ?? {}, owned))
+    this.writePresence(mergeAttributes(this.presence ?? {}, ownMetaArgument(presence, 'updatePresence() presence')))
   }
 
-  /** A presence equal to its own changes nothing. */
+  /** A participant that left has no presence to change, and a presence equal to its own changes nothing. */
   private writePresence(state: PresenceState | null): void {
+    if (this._left) return
     const next = state === null ? null : { state, serialized: stringify(state) }
     const serialized = next?.serialized ?? null
     if (serialized === this._presenceSerialized) return

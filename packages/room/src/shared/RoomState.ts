@@ -441,8 +441,8 @@ class RoomState {
   }
 
   /** A member's presence listeners, or the room's for `null`. */
-  private presenceListenersOf(entry: MemberEntry | null): Listeners<() => void> | null | undefined {
-    return entry === null ? this.presenceListeners : this.memberListeners.get(entry)?.presence
+  private presenceListenersOf(entry: MemberEntry | null): Listeners<() => void> | null {
+    return entry === null ? this.presenceListeners : (this.memberListeners.get(entry)?.presence ?? null)
   }
 
   /** Fires `entry`'s presence listeners at the end of the task, with the others due by then. */

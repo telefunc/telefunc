@@ -143,6 +143,9 @@ class PresenceExchange {
     this.tick.stop()
     this.pages.clear()
     this.catchingUp.clear()
+    this.owned.clear()
+    this.outgoing.clear()
+    this.incoming.clear()
   }
 
   private flush(): void {
@@ -189,7 +192,9 @@ class PresenceExchange {
       } else if (entries.length > 0) {
         const shared = entries.length === changed.length
         page.relayEventBody(
-          shared ? (delta ??= presenceBody({ __r: 'presence', entries })) : presenceBody({ __r: 'presence', entries }),
+          shared
+            ? (delta ??= presenceBody({ __r: 'presence', entries: changed }))
+            : presenceBody({ __r: 'presence', entries }),
         )
       }
     }
