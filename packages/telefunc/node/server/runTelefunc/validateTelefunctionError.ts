@@ -9,6 +9,7 @@ import { isObject } from '../../../utils/isObject.js'
 import { toError } from '../../../utils/toError.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
+import { isPeerDisconnect } from './isPeerGone.js'
 import { encodeStreamError } from '../../../wire-protocol/values/streamError.js'
 import type { ResponseAbortSource } from '../context/requestContext.js'
 
@@ -24,6 +25,7 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
 }
 
 function handleTelefunctionBug(err: unknown): void {
+  if (isPeerDisconnect(err)) return
   callBugListeners(err)
   handleError(err)
 }
