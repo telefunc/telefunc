@@ -14,7 +14,7 @@ type OrCancelled<T> = T | typeof CANCELLED
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   abortController: AbortController
 }
 

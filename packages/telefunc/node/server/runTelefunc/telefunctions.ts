@@ -12,5 +12,9 @@ function assertTelefunctions(telefunctions: unknown): asserts telefunctions is T
   assertUsage(isPlainObject(telefunctions), '`telefunctions` should be a plain object of functions.')
   for (const [name, telefunction] of Object.entries(telefunctions)) {
     assertUsage(isCallable(telefunction), `\`telefunctions.${name}\` should be a function.`)
+    assertUsage(
+      name !== 'then',
+      'The telefunction name `then` is reserved: a `createClient()` client would be awaited as a promise.',
+    )
   }
 }

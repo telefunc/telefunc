@@ -20,7 +20,7 @@ function throwAbortError(telefunctionName: string, telefuncFilePath: string | un
 function abortOnSignal(
   signal: AbortSignal,
   abort: (abortError: AbortError) => void,
-  { telefunctionName, telefuncFilePath }: { telefunctionName: string; telefuncFilePath: string },
+  { telefunctionName, telefuncFilePath }: TelefuncId,
 ): () => void {
   const onAbort = () => abort(makeAbortError(undefined, { telefunctionName, telefuncFilePath }))
   signal.addEventListener('abort', onAbort, { once: true })

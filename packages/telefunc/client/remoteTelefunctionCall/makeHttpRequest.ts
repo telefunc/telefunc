@@ -30,9 +30,9 @@ async function makeHttpRequest(callContext: {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
-  telefuncFilePath: string
-  headers: Record<string, string> | null
-  fetch: typeof globalThis.fetch | null
+  telefuncFilePath?: string
+  headers: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch | undefined
   abortController: AbortController
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
@@ -47,7 +47,7 @@ async function makeHttpRequest(callContext: {
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
   let response: Response
   try {
-    const fetch = callContext.fetch ?? window.fetch
+    const fetch = callContext.fetch ?? globalThis.fetch
     response = await fetch(requestUrl, {
       method,
       body: callContext.httpRequestBody,

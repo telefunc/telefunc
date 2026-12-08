@@ -456,7 +456,7 @@ async function roundTrip(
         requestCloseHandlers: [],
         extensionResponseTypes: opts.clientExtensions ?? [],
       },
-      { transports: ['sse'], telefuncUrl: 'http://localhost/_telefunc' },
+      { transports: ['sse'], fetchImpl: globalThis.fetch, telefuncUrl: 'http://localhost/_telefunc' },
     )) as { ret: unknown }
     return { ret: parsed.ret, abortController }
   } finally {

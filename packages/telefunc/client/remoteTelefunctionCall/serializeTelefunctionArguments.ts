@@ -1,6 +1,7 @@
 export { serializeTelefunctionArguments }
 
 import { stringify } from '@brillout/json-serializer/stringify'
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
@@ -20,7 +21,7 @@ import { randomUuid } from '../../utils/randomUuid.js'
 import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
@@ -29,7 +30,8 @@ type CallContext = {
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
-  headers?: Record<string, string> | null
+  headers: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch | undefined
   telefuncUrl: string
 }
 
@@ -43,9 +45,13 @@ type SerializeResult = {
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
 function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
   const dataMain: Record<string, unknown> = {
-    file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
     args: telefunctionArgs,
+  }
+
+  // A `createClient()` call names no file.
+  if (callContext.telefuncFilePath !== undefined) {
+    dataMain.file = callContext.telefuncFilePath
   }
 
   if (callContext.stream?.transport) {
@@ -114,7 +120,7 @@ function serialize(dataMain: Record<string, unknown>, callContext: CallContext, 
     assertUsage(
       false,
       [
-        `Cannot serialize arguments for telefunction ${callContext.telefunctionName}() (${callContext.telefuncFilePath}).`,
+        `Cannot serialize arguments for telefunction ${formatTelefuncId(callContext)}.`,
         'Make sure that the arguments passed to telefunction calls are always serializable.',
         `Serialization error: ${lowercaseFirstLetter(err.message)}`,
       ].join(' '),
