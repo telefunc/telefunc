@@ -124,7 +124,7 @@ type ConnectionState =
 type Recovery = { tries: number; deadline: number; lost: Error | null; timer: ReturnType<typeof setTimeout> }
 
 /** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its PING asked the
- *  server for what the closed channels sent (`disposeOnceDrained`). */
+ *  server for what the closed channels sent (`leaveOnceDrained`). */
 type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
@@ -1020,14 +1020,14 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
-      timer: setTimeout(() => void this.disposeOnceDrained(idle), this.idleTimeoutMs),
+      timer: setTimeout(() => void this.leaveOnceDrained(idle), this.idleTimeoutMs),
       confirming: false,
     }
     this.idle = idle
   }
 
   /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a PING. */
-  private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
+  private async leaveOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
     if (this.channels.delivered) return this.leave()
