@@ -2289,14 +2289,16 @@ function testRoomPresence(lane: LaneView) {
       expect(r.changes).toBe(0)
     },
   )
-  testRoomScenario<Record<'heard' | 'late' | 'benHeard' | 'sameSnapshot', unknown>>(
+  testRoomScenario<Record<'heard' | 'late' | 'benHeard' | 'again' | 'benAgain' | 'sameSnapshot', unknown>>(
     'presence-member',
-    "room: a participant's presence listener gets its presence at once, then only its changes, never another participant's; room.onChange() gets the room's snapshot",
+    "room: a participant's presence listener gets its presence at once, then only its changes, never another participant's, and none it missed while the page didn't listen; room.onChange() gets the room's snapshot",
     (r) => {
       expect(r).deep.equal({
         heard: [null, { x: 1 }],
         late: [{ x: 1 }],
         benHeard: [null, { x: 2 }],
+        again: [null],
+        benAgain: [null, { x: 3 }],
         sameSnapshot: true,
       })
     },

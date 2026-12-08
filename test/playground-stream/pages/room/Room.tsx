@@ -731,7 +731,7 @@ function Room() {
       {scenario(
         'presence-member',
         null,
-        "One participant's presence: its own listener, one added late, and the room's snapshot on a change",
+        "One participant's presence: its own listener, one added late, one added after the page stopped listening, and the room's snapshot on a change",
         async () => {
           const [roomId, room] = await createRoom('presence-member')
           const watcher = await onGetRoom(roomId)
@@ -744,17 +744,31 @@ function Room() {
           const heard: unknown[] = []
           const late: unknown[] = []
           const benHeard: unknown[] = []
-          annThere.onPresence((state) => heard.push(state))
+          const stops = [annThere.onPresence((state) => heard.push(state))]
           ann.setPresence({ x: 1 })
           await pollUntil(() => ({ done: heard.length === 2 }))
-          benThere.onPresence((state) => benHeard.push(state))
+          stops.push(benThere.onPresence((state) => benHeard.push(state)))
           ben.setPresence({ x: 2 })
           await pollUntil(() => ({ done: benHeard.length === 2 }))
-          annThere.onPresence((state) => late.push(state))
+          stops.push(annThere.onPresence((state) => late.push(state)))
           await pollUntil(() => ({ done: late.length === 1 }))
-          setResult(
-            JSON.stringify({ heard, late, benHeard, sameSnapshot: snapshots.length > 0 && snapshots.every(Boolean) }),
-          )
+          // While the watcher doesn't listen, both change in one send: a view that gets Ben's change got Ann's.
+          for (const stop of stops) stop()
+          const other = await onGetRoom(roomId)
+          let shown: Presence = []
+          other.onPresence((presence) => {
+            shown = presence
+          })
+          ann.setPresence(null)
+          ben.setPresence({ x: 3 })
+          await pollUntil(() => ({ done: shown.some(({ state }) => state.x === 3) }))
+          const again: unknown[] = []
+          const benAgain: unknown[] = []
+          annThere.onPresence((state) => again.push(state))
+          benThere.onPresence((state) => benAgain.push(state))
+          await pollUntil(() => ({ done: benAgain.length === 2 }))
+          const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
+          setResult(JSON.stringify({ heard, late, benHeard, again, benAgain, sameSnapshot }))
         },
       )}
 

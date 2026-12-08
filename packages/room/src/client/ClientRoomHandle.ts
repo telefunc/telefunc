@@ -253,7 +253,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       }
       case 'presence':
         this.wantsPresence = change.on
+        if (!change.on) this.forgetOthersPresence()
         return this.declareParts()
+    }
+  }
+
+  /** The server stops sending the other members' presence: what the page has of it would go stale. */
+  private forgetOthersPresence(): void {
+    const model = this.mirror.model
+    for (const { id, presence } of model.entries()) {
+      if (presence !== null && !this.localParticipants.has(id)) model.setPresence(id, null)
     }
   }
 
