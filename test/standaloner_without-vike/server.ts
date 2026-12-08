@@ -4,7 +4,7 @@ import { Telefunc } from 'telefunc/node'
 
 config.disableNamingConvention = true
 
-const telefunc = new Telefunc()
+const telefunc = new Telefunc({ telefunctions: { ping: async () => 'pong' } })
 
 const server = createServer(async (req, res) => {
   if (await telefunc.serve({ req, res })) return

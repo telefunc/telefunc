@@ -15,3 +15,12 @@ test('telefunction call, at a URL of the app', async () => {
   })
   expect(await response.text()).toBe('{"ret":"Hello world"}')
 })
+
+test('telefunction call, of one the server passes in `telefunctions`', async () => {
+  const response = await fetch(getServerUrl() + '/api/tf', {
+    method: 'POST',
+    headers: { 'x-telefunc-request': 'txt' },
+    body: JSON.stringify({ name: 'ping', args: [] }),
+  })
+  expect(await response.text()).toBe('{"ret":"pong"}')
+})
