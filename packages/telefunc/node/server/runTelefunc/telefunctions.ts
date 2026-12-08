@@ -14,7 +14,7 @@ type Telefunctions<T = Record<string, unknown>> = {
 
 /** Checks `telefunctions`, and has `client`'s calls run them in this process. */
 function bindTelefunctions({ telefunctions, client }: { telefunctions?: Telefunctions; client?: object }): void {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  assertTelefunctions(telefunctions)
   if (client === undefined) return
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` needs the `telefunctions` its calls run.')
   const state = getClientState(client)
@@ -27,7 +27,8 @@ function bindTelefunctions({ telefunctions, client }: { telefunctions?: Telefunc
   state.invoke = (call) => callDirect(telefunctions, call)
 }
 
-function assertTelefunctions(telefunctions: unknown): asserts telefunctions is Telefunctions {
+function assertTelefunctions(telefunctions: unknown): asserts telefunctions is Telefunctions | undefined {
+  if (telefunctions === undefined) return
   assertUsage(isPlainObject(telefunctions), '`telefunctions` should be a plain object of functions.')
   for (const [name, telefunction] of Object.entries(telefunctions)) {
     assertUsage(isCallable(telefunction), `\`telefunctions.${name}\` should be a function.`)

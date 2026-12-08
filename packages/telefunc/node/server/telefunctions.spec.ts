@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
-import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegistration.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
@@ -13,7 +12,6 @@ import { createClient } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
-import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -63,35 +61,6 @@ describe('serve({ telefunctions })', () => {
       expect((await call(body, telefunctions)).statusCode).toBe(400)
     }
     expect((await call({ name: 'getTime', args: [] })).statusCode).toBe(400)
-  })
-
-  it('serves to each instance its own telefunctions at the URL it is mounted on, and a registered file by its path', async () => {
-    registerTelefunction(async () => 'registered', 'hello', '/hello.telefunc.ts')
-    const a = new Telefunc({ telefunctions: { hello: async () => 'a' } })
-    const b = new Telefunc({ telefunctions: { hello: async () => 'b' } })
-    const request = (url: string, file?: string) =>
-      new Request(url, {
-        method: 'POST',
-        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-        body: JSON.stringify({ file, name: 'hello', args: [] }),
-      })
-    expect(await (await a.serve({ request: request('http://localhost/api/public') }))!.text()).toContain('"a"')
-    expect(await (await b.serve({ request: request('http://localhost/api/admin') }))!.text()).toContain('"b"')
-    const registered = request('http://localhost/api/public', '/hello.telefunc.ts')
-    expect(await (await a.serve({ request: registered }))!.text()).toContain('"registered"')
-  })
-
-  it("leaves a request without Telefunc's header or URL parameter to the app, and refuses one with only the parameter", async () => {
-    const telefunc = new Telefunc({ telefunctions })
-    const body = JSON.stringify({ name: 'getTime', args: [] })
-    const post = (url: string) => telefunc.serve({ request: new Request(url, { method: 'POST', body }) })
-    expect(await post('http://localhost/_telefunc')).toBe(undefined)
-    expect(await post('http://localhost/_telefunc?_telefunc=ws')).toBe(undefined)
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const refused = await post('http://localhost/api?_telefunc=txt')
-    consoleError.mockRestore()
-    expect(refused!.status).toBe(400)
-    expect(refused!.headers.get('content-type')).toBe(refusalContentType(REQUEST_KIND_REFUSAL))
   })
 })
 

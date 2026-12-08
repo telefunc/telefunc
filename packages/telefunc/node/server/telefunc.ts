@@ -90,6 +90,7 @@ async function runRequest(
 ): Promise<HttpResponse> {
   const httpRequestResolved = {
     ...resolveHttpRequest(httpRequest, response),
+    context: httpRequest.context,
     telefunctions: httpRequest.telefunctions,
     gcRegistry,
   }
@@ -131,7 +132,7 @@ async function serveNode(
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
-  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER])) return false
+  if (!url || !isTelefuncHttpRequest(url, req.headers[REQUEST_KIND_HEADER] !== undefined)) return false
 
   const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, context, telefunctions }
   assertHttpRequest(httpRequest, 1)
@@ -161,7 +162,6 @@ function resolveHttpRequest(
     // A `Request` handed over as it is: its signal says its client left, as the Fetch standard has it.
     return {
       request: httpRequest.request,
-      context: httpRequest.context,
       clientGone: httpRequest.request.signal,
     }
   }
@@ -179,7 +179,6 @@ function resolveHttpRequest(
     return {
       request,
       readable: httpRequest.readable,
-      context: httpRequest.context,
       clientGone,
       unwatch,
     }
@@ -192,7 +191,6 @@ function resolveHttpRequest(
   })
   return {
     request,
-    context: httpRequest.context,
     clientGone: request.signal,
   }
 }
@@ -224,7 +222,7 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     httpRequest.context === undefined || hasProp(httpRequest, 'context', 'object'),
     '`serve({ context })`: argument `context` should be an object.',
   )
-  if (httpRequest.telefunctions !== undefined) assertTelefunctions(httpRequest.telefunctions)
+  assertTelefunctions(httpRequest.telefunctions)
   const allowedKeys = hasRequest
     ? ['request', 'context', 'telefunctions']
     : hasReadable
