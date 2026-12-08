@@ -1,6 +1,5 @@
 export { loadTelefuncFilesUsingVite, waitForBuildSettings }
 
-import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -11,6 +10,7 @@ import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
 import { config } from '../serverConfig.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
+import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
 
 const globalObject = getGlobalObject<{ buildEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
@@ -77,13 +77,7 @@ async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string
 async function importBuildEntry(): Promise<void> {
   await importBundledEntry()
   if ((await loadTelefuncFilesWithImportBuild()) !== null) return
-  try {
-    await importServerProductionEntry({ tolerateDoesNotExist: true })
-  } catch (err) {
-    // Deno without `--allow-read` denies looking for the optional `dist/server`, which an app without a build doesn't need.
-    if (err instanceof Error && err.name === 'NotCapable') return
-    throw err
-  }
+  await importServerProductionEntrySafely()
 }
 
 // `true` only where Vite bundles Telefunc: neither Node nor another bundler sees this import (pluginBundledEntry.ts)
