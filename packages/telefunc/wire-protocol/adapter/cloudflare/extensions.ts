@@ -57,13 +57,14 @@ type TelefuncExtensionStub = {
 }
 
 /** A sequenced payload for the subscribers of `routes` on each member DO it reaches. `owed`: its sender awaits every
- *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. */
+ *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. `lossy`: a newer one of
+ *  its first route replaces it while both wait. */
 type BroadcastDelivery = {
   routes: BroadcastRoute[]
   payload: BroadcastPayload
   info: OrderingInfo
   owed?: true
-  slot?: string
+  lossy?: true
 }
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */

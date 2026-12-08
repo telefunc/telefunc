@@ -125,15 +125,15 @@ class CloudflareBroadcast {
     const route = { key, kind }
     const routeKey = broadcastRouteKey(route)
     const presence = authorityState.livePresence(routeKey, info.timestamp)
-    const slot = isLossy(payload) ? routeKey : undefined
+    const lossy = isLossy(payload)
     const forwarding = this.forward(
       links,
       key,
-      { routes: [route], payload, info, slot },
+      { routes: [route], payload, info, lossy: lossy ? true : undefined },
       presence,
-      slot === undefined ? 'settled' : 'lossy-publish',
+      lossy ? 'lossy-publish' : 'settled',
     )
-    if (slot !== undefined) {
+    if (lossy) {
       links.track(reportLostPublish(key, forwarding))
       return { kind: 'published', info }
     }
@@ -175,7 +175,7 @@ class CloudflareBroadcast {
           } as const
           const slot = deliverySlot(delivery)
           loss =
-            delivery.slot === undefined
+            delivery.lossy !== true
               ? await links.send(relay, frame, {
                   settled: settled ? 'forward' : undefined,
                   payloadKey: delivery,
@@ -255,7 +255,7 @@ async function deliverToMembers(
     members.map(async (name) => {
       const target = { name, byId: true } as const
       const frame = { kind: 'deliver', delivery } as const
-      if (delivery.slot === undefined) return links.send(target, frame, { barrier: slot })
+      if (delivery.lossy !== true) return links.send(target, frame, { barrier: slot })
       return sentAnswer(await links.send(target, frame, { slot }))
     }),
   )

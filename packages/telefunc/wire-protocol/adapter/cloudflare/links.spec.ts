@@ -1054,6 +1054,15 @@ describe('the outgoing Cloudflare link queue', () => {
     expect(wire.disposed).toEqual([])
   })
 
+  it('counts a payload once where a waiting large frame and the frame behind it share it', async () => {
+    const wire = deliveryLinks()
+    const payload = new Uint8Array(17 * MiB)
+    const sent = [wire.send('big', 1, new Uint8Array(MiB)), wire.send('big', 2, payload), wire.send('big', 3, payload)]
+    wire.release()
+    await expect(Promise.all(sent)).resolves.toEqual([0, 0, 0])
+    expect(wire.disposed).toEqual([])
+  })
+
   it.each([
     [2, 0.25, 15.7, 15.9],
     [4, 0.5, 7.6, 7.9],

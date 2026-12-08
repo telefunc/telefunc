@@ -156,7 +156,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       if (frame.kind === 'deliver') {
         const { delivery } = frame
         const [route] = delivery.routes
-        if (this.serveMs && delivery.slot !== undefined) return this.serveInTurn(() => take())
+        if (this.serveMs && delivery.lossy === true) return this.serveInTurn(() => take())
         if (route.key === 'links-probe') return answered(() => this.receiveProbe(delivery))
         if (route.key === 'relay-stream' && delivery.info.seq === 10) return takeAfterDelay(60)
         if (this.paceMs) return takeAfterDelay(this.paceMs)
@@ -166,7 +166,7 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         }
         if (
           slowRoom &&
-          delivery.slot !== undefined &&
+          delivery.lossy === true &&
           route.key.startsWith('__telefunc_room__:') &&
           delivery.info.seq === 1
         ) {
