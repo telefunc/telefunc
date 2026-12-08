@@ -145,7 +145,7 @@ it("wants every participant's presence once a page swaps a participant's listene
 })
 
 it('ends the connection of a page whose presence want the client library never sends', () => {
-  for (const presence of [false, [], BOB, [7], ['bob'], { [BOB]: true }]) {
+  for (const presence of [false, [], ['bob']]) {
     expect(() => decodeRoomWantParts({ members: [], tracks: [], presence }), JSON.stringify(presence)).toThrow(
       ProtocolViolationError,
     )

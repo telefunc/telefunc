@@ -88,7 +88,7 @@ it("drops a member's presence it cleared while another process's presence lane w
   })
 })
 
-it("gets one participant's presence from another process for a listener on that participant alone", async () => {
+it('follows the presence lane for a listener on one participant alone', async () => {
   const roomA = await Room.create(`remote-presence-member-${crypto.randomUUID()}`)
   onTestFinished(() => Room.close(roomA.id))
   const bob = await roomA.join({ meta: { name: 'Bob' } })
@@ -99,9 +99,7 @@ it("gets one participant's presence from another process for a listener on that 
   assert(bobThere)
   const heard: unknown[] = []
   bobThere.onPresence((state) => heard.push(state))
-  await wait(100)
   bob.setPresence({ typing: true })
   tia.setPresence({ typing: true })
-  await wait(100)
-  expect(heard).toEqual([null, { typing: true }])
+  await vi.waitFor(() => expect(heard).toEqual([null, { typing: true }]))
 })

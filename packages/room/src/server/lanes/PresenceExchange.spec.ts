@@ -101,27 +101,6 @@ it('sends a page that fell behind all of it once it took what it held, losing no
   })
 })
 
-it('arms no timer for a detached page that fell behind, and sends it all of it once it attaches', async () => {
-  const { exchange, pageOf, tick } = exchangeOf()
-  const page = pageOf()
-  await tick()
-  page.take()
-  page.attach(false)
-  exchange.set('a', 'a1')
-  await tick()
-  const timersWhileAway = vi.getTimerCount()
-  await vi.advanceTimersByTimeAsync(10_000)
-  page.attach(true)
-  await tick()
-  expect({ timersWhileAway, page: page.got }).toEqual({
-    timersWhileAway: 0,
-    page: [
-      { __r: 'presence', entries: [], all: true },
-      { __r: 'presence', entries: [['a', 'a1']], all: true },
-    ],
-  })
-})
-
 it("relays a member's presence only when it changed, takes it when it leaves, and relays what the members here have again when asked", async () => {
   const { model, exchange, relays, tick } = exchangeOf()
   exchange.set('a', 'a1')
@@ -275,7 +254,7 @@ it('sends a page all of what it wants once it wants another member, and nothing 
   })
 })
 
-it('sends a page all of what it wants once its wire attaches again, though nothing changed while it was away', async () => {
+it('arms no timer for a detached page, and sends it all of what it wants once it attaches, though nothing changed', async () => {
   const { exchange, pageOf, tick } = exchangeOf()
   exchange.set('a', 'a1')
   exchange.set('b', 'b1')
@@ -284,11 +263,23 @@ it('sends a page all of what it wants once its wire attaches again, though nothi
   await tick()
   page.take()
   page.attach(false)
+  exchange.set('b', 'b2')
+  await tick()
+  const timersWhileAway = vi.getTimerCount()
+  await vi.advanceTimersByTimeAsync(10_000)
+  page.attach(true)
+  await tick()
+  page.take()
+  page.attach(false)
   await tick()
   page.attach(true)
   await tick()
-  expect(page.got).toEqual([
-    { __r: 'presence', entries: [['b', 'b1']], all: true },
-    { __r: 'presence', entries: [['b', 'b1']], all: true },
-  ])
+  expect({ timersWhileAway, page: page.got }).toEqual({
+    timersWhileAway: 0,
+    page: [
+      { __r: 'presence', entries: [['b', 'b1']], all: true },
+      { __r: 'presence', entries: [['b', 'b2']], all: true },
+      { __r: 'presence', entries: [['b', 'b2']], all: true },
+    ],
+  })
 })
