@@ -6,25 +6,27 @@ import { RecentLeast } from '../../flowControl/RecentLeast.js'
 /** In ms, at least how much later than its round a take may be answered before the carrier counts as behind. */
 const LATE_MS = 150
 
+type Take = { readonly frames: readonly unknown[] }
 type Sent = { at: number; behind: boolean; sole: boolean }
 
 /** The takes of one carrier in flight. They go freely while the peer answers them in time. Once one is late, the
- *  carrier is behind: one goes only while fewer are in flight than the peer answers in a round, or, once a late span,
- *  one more while the last was answered in time and none is late, until the peer answers one with none held back since
- *  its last answer. */
+ *  carrier is behind: while the peer answers in time, one goes while fewer frames are in flight than the peer serves in
+ *  a round, or, once a late span, beside a lone one, until the peer answers the last with none held back since its
+ *  previous answer. */
 class TakePace {
   /** The least time the peer took to answer a take that waited on none of ours: sent while the carrier wasn't behind,
    *  or alone. */
   private readonly round = new RecentLeast()
-  private readonly flight = new Map<object, Sent>()
-  /** When the peer answered, over the last late span. */
-  private readonly answers: number[] = []
+  /** In ms, the least time between two answers of the peer per frame of the later one: at most what a frame takes it. */
+  private readonly serve = new RecentLeast()
+  private readonly flight = new Map<Take, Sent>()
   private behind = false
   /** Whether a take was held back since the peer last answered one. */
   private held = false
   /** Whether the peer answered the last take in time. */
   private onTime = true
   private probedAt = -Infinity
+  private answeredAt = -Infinity
 
   /** Whether a take may go now. */
   takes(now: number): boolean {
@@ -33,40 +35,47 @@ class TakePace {
     // A carrier behind keeps the round it learned in time; one that isn't forgets a round older than its window.
     const round = this.behind ? this.round.least : this.round.leastAt(now)
     const late = this.late(round)
-    this.behind ||= now - oldest.at > late
+    const overdue = now - oldest.at > late
+    if (overdue) {
+      this.behind = true
+      // The peer serves slower than its answers showed.
+      this.serve.clear()
+    }
     if (!this.behind) return true
-    this.forgetAnswers(now, late)
-    const allowance = Math.max(1, (this.answers.length * round) / late)
-    if (this.flight.size < allowance) return true
-    const probes = this.onTime && now - oldest.at <= late && now - this.probedAt >= late
-    if (probes && this.flight.size < Math.ceil(allowance) + 1) {
-      this.probedAt = now
-      return true
+    if (this.onTime && !overdue) {
+      let frames = 0
+      for (const take of this.flight.keys()) frames += take.frames.length
+      if (frames < round / this.serve.leastAt(now)) return true
+      // Two takes in flight show how fast the peer serves.
+      if (this.flight.size === 1 && now - this.probedAt >= late) {
+        this.probedAt = now
+        return true
+      }
     }
     this.held = true
     return false
   }
 
-  sent(take: object, now: number): void {
+  sent(take: Take, now: number): void {
     this.flight.set(take, { at: now, behind: this.behind, sole: this.flight.size === 0 })
   }
 
-  answered(take: object, now: number): void {
+  answered(take: Take, now: number): void {
     const sent = this.remove(take)
-    if (!sent.behind || sent.sole) this.round.add(now - sent.at, now)
-    this.answers.push(now)
-    const late = this.late(this.round.least)
-    this.forgetAnswers(now, late)
-    this.onTime = now - sent.at <= late
-    if (!this.held) this.behind = false
+    const rtt = now - sent.at
+    if (!sent.behind || sent.sole) this.round.add(rtt, now)
+    this.serve.add((now - this.answeredAt) / take.frames.length, now)
+    this.answeredAt = now
+    this.onTime = rtt <= this.late(this.round.least)
+    if (this.flight.size === 0 && !this.held) this.behind = false
     this.held = false
   }
 
-  failed(take: object): void {
+  failed(take: Take): void {
     this.remove(take)
   }
 
-  private remove(take: object): Sent {
+  private remove(take: Take): Sent {
     const sent = this.flight.get(take)
     assert(sent !== undefined)
     this.flight.delete(take)
@@ -76,9 +85,5 @@ class TakePace {
   /** In ms, how long a take may go unanswered before the carrier counts as behind: unmeasured, never. */
   private late(round: number): number {
     return round + Math.max(LATE_MS, round / 4)
-  }
-
-  private forgetAnswers(now: number, late: number): void {
-    while ((this.answers[0] ?? now) < now - late) this.answers.shift()
   }
 }

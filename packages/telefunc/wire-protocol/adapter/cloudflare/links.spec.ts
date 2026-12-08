@@ -1330,6 +1330,30 @@ function publisher(links: Links, published?: Map<number, number>) {
   }
 }
 
+/** 20 members' cursors at 30 Hz, each in a turn of its own, and a chat message at 10 Hz unless `chat` is false. */
+function crowd(peer: Peer, { chat = true, each = () => {} }: { chat?: boolean; each?: () => void } = {}) {
+  const slots = new Map<number, string>()
+  const outcomes = new Map<number, unknown>()
+  /** Publishes for `ms`. */
+  async function room(ms: number) {
+    const from = peer.seq
+    for (let tick = 0; tick < ms / 33; tick++) {
+      for (let member = 0; member < 20; member++) {
+        const answer = peer.publish(String(member))
+        const seq = peer.seq
+        slots.set(seq, String(member))
+        void answer.then((outcome) => outcomes.set(seq, outcome))
+        await vi.advanceTimersByTimeAsync(1)
+        each()
+      }
+      if (chat && tick % 3 === 0) void peer.publish()
+      await vi.advanceTimersByTimeAsync(13)
+    }
+    return { from, to: peer.seq }
+  }
+  return { room, slots, outcomes }
+}
+
 describe("the outgoing Cloudflare link's lossy frames, on a peer that serves them in its own time", () => {
   beforeEach(useFakeTimers)
 
@@ -1434,24 +1458,7 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
 
   it('share a peer that falls behind fairly between their slots, and go whole again once it catches up', async () => {
     const peer = servingPeer(70, 1)
-    const slots = new Map<number, string>()
-    const outcomes = new Map<number, unknown>()
-    /** 20 members' cursors at 30 Hz, each in a turn of its own, and a chat message at 10 Hz, for `ms`. */
-    async function room(ms: number) {
-      const from = peer.seq
-      for (let tick = 0; tick < ms / 33; tick++) {
-        for (let member = 0; member < 20; member++) {
-          const answer = peer.publish(String(member))
-          const seq = peer.seq
-          slots.set(seq, String(member))
-          void answer.then((outcome) => outcomes.set(seq, outcome))
-          await vi.advanceTimersByTimeAsync(1)
-        }
-        if (tick % 3 === 0) void peer.publish()
-        await vi.advanceTimersByTimeAsync(13)
-      }
-      return { from, to: peer.seq }
-    }
+    const { room, slots, outcomes } = crowd(peer)
     await room(3_000)
     // Each frame now takes the peer 10 ms: it serves 100 of the 630 a second.
     peer.serveMs = 10
@@ -1472,6 +1479,43 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     expect(Math.max(...perSlot.values()) - Math.min(...perSlot.values())).toBeLessThanOrEqual(2)
     const cursors = seqs(caughtUp).filter((seq) => slots.has(seq))
     expect(cursors.map((seq) => outcomes.get(seq))).toEqual(cursors.map(() => outcome.sent))
+  })
+
+  it.each([7, 21, 35])('go whole again once a peer they share catches up %i ms into a round', async (ms) => {
+    const peer = servingPeer(70, 1)
+    const { room, slots, outcomes } = crowd(peer)
+    await room(3_000)
+    peer.serveMs = 10
+    // As long behind as the test above, to the turn, so that `ms` moves the catching up within a round.
+    await room(4_000)
+    await room(2_000)
+    setTimeout(() => {
+      peer.serveMs = 1
+    }, ms)
+    await room(2_000)
+    const { from, to } = await room(2_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const cursors = Array.from({ length: to - from }, (_, i) => from + 1 + i).filter((seq) => slots.has(seq))
+    expect(cursors.map((seq) => outcomes.get(seq))).toEqual(cursors.map(() => outcome.sent))
+  })
+
+  it('keep a peer that stays behind paced once the round they learned in time leaves its window', async () => {
+    const peer = servingPeer(70, 1)
+    let most = 0
+    const { room } = crowd(peer, { chat: false, each: () => (most = Math.max(most, peer.answering)) })
+    await room(4_000)
+    // The peer moves away and serves each frame in 10 ms: 100 of the 600 a second.
+    peer.roundMs = 500
+    peer.serveMs = 10
+    await room(4_000)
+    peer.roundMs = 70
+    await room(2_000)
+    most = 0
+    // Past the 10 s window of the round learned before the peer fell behind.
+    await room(12_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    // Never more than the peer serves in a second.
+    expect(most).toBeLessThanOrEqual(100)
   })
 
   it('carry at most one frame of a slot per take while behind, however fast it publishes beside chat', async () => {
