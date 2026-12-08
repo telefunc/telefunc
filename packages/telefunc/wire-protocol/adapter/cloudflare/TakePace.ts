@@ -11,13 +11,13 @@ type Sent = { at: number; behind: boolean; sole: boolean }
 
 /** The takes of one carrier in flight. They go freely while the peer answers them in time. Once one is late, the
  *  carrier is behind: while the peer answers in time, one goes while fewer frames are in flight than the peer serves in
- *  a round, or, once a late span, beside a lone one, until the peer answers the last with none held back since its
- *  previous answer. */
+ *  a round, or, once a late span, beside a lone one that went earlier, until the peer answers the last with none held
+ *  back since its previous answer. */
 class TakePace {
   /** The least time the peer took to answer a take that waited on none of ours: sent while the carrier wasn't behind,
    *  or alone. */
   private readonly round = new RecentLeast()
-  /** In ms, the least time between two answers of the peer per frame of the later one: at most what a frame takes it. */
+  /** In ms, the least time between two answers of the peer in different milliseconds, per frame of the later one. */
   private readonly serve = new RecentLeast()
   private readonly flight = new Map<Take, Sent>()
   private behind = false
@@ -46,8 +46,8 @@ class TakePace {
       let frames = 0
       for (const take of this.flight.keys()) frames += take.frames.length
       if (frames < round / this.serve.leastAt(now)) return true
-      // Two takes in flight show how fast the peer serves.
-      if (this.flight.size === 1 && now - this.probedAt >= late) {
+      // Two takes in flight that went in different milliseconds show how fast the peer serves.
+      if (this.flight.size === 1 && now > oldest.at && now - this.probedAt >= late) {
         this.probedAt = now
         return true
       }
@@ -64,7 +64,8 @@ class TakePace {
     const sent = this.remove(take)
     const rtt = now - sent.at
     if (!sent.behind || sent.sole) this.round.add(rtt, now)
-    this.serve.add((now - this.answeredAt) / take.frames.length, now)
+    // Answers that come together, as workerd's output gate lets them go, don't show how fast the peer serves.
+    if (now > this.answeredAt) this.serve.add((now - this.answeredAt) / take.frames.length, now)
     this.answeredAt = now
     this.onTime = rtt <= this.late(this.round.least)
     if (this.flight.size === 0 && !this.held) this.behind = false

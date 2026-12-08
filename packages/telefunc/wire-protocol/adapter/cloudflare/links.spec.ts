@@ -1230,6 +1230,7 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
   const taken: number[] = []
   let free = 0
   let answering = 0
+  let gateMs = 1
   const links = new Links(() => ({
     telefuncLink: () =>
       linkEnd((frame) => {
@@ -1247,7 +1248,7 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
             answering--
             resolve(0)
           },
-          free + roundMs / 2 - Date.now(),
+          Math.ceil((free + roundMs / 2) / gateMs) * gateMs - Date.now(),
         )
         return promise
       }),
@@ -1267,6 +1268,10 @@ function servingPeer(roundMs: number, serveMs: number, stall?: { every: number; 
     /** Serves each frame for `ms`. */
     set serveMs(ms: number) {
       serveMs = ms
+    },
+    /** Lets its answers go together every `ms`, as workerd's output gate does once a storage write is confirmed. */
+    set gateMs(ms: number) {
+      gateMs = ms
     },
     get answering() {
       return answering
@@ -1516,6 +1521,19 @@ describe("the outgoing Cloudflare link's lossy frames, on a peer that serves the
     await vi.advanceTimersByTimeAsync(10_000)
     // Never more than the peer serves in a second.
     expect(most).toBeLessThanOrEqual(100)
+  })
+
+  it('keep a peer that falls behind paced while its answers arrive together', async () => {
+    const peer = servingPeer(70, 1)
+    const { room } = crowd(peer)
+    await room(3_000)
+    // Each frame now takes the peer 4 ms, and its answers leave together every 20 ms.
+    peer.gateMs = 20
+    peer.serveMs = 4
+    await room(2_000)
+    const behind = await room(8_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(peer.lagSince(behind.from)).toBeLessThan(300)
   })
 
   it('carry at most one frame of a slot per take while behind, however fast it publishes beside chat', async () => {
