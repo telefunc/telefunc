@@ -12,7 +12,7 @@ import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '.
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import type { Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
+import type { Fault, ReconcileOutcome, ServerTransport, WireClose } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -58,9 +58,9 @@ class SseServerTransport {
    *  wire — covers the same-instance race where the long-lived stream-request POST
    *  lands before the stream-response POST. */
   private readonly pendingWires = new Map<string, Set<(wire: SseWire | null) => void>>()
-  /** Each closed wire's session, for `connectTtl` from its close, for the page's close POST: a page never reuses a
-   *  connId, so meanwhile a POST for one is refused `retry` at once, as is a second open of it. */
-  private readonly closedWires = new Map<string, SessionHold | null>()
+  /** Each closed wire's connId, for `connectTtl` from its close: a page never reuses a connId, so meanwhile a POST for
+   *  one is refused `retry` at once, as is a second open of it. */
+  private readonly closedWires = new Set<string>()
   private readonly mux = getChannelMux()
   private readonly transport: ServerTransport<SseWire> = {
     getConnId: (wire) => wire.connId,
@@ -70,7 +70,7 @@ class SseServerTransport {
     // Events carry frames in base64 plus framing, so three quarters of what waits is at least the frames it carries.
     bufferedAmount: (wire) => Math.floor((wire.events.heldBytes * 3) / 4),
     queueOf: (wire) => wire.events,
-    close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
+    close: (wire, { refusal }) => this.endStream(wire, refusal),
   }
 
   async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
@@ -344,8 +344,8 @@ class SseServerTransport {
     return await this.waitForWire(connId, signal)
   }
 
-  private rememberClosed({ connId }: SseWire, hold: SessionHold | null): void {
-    this.closedWires.set(connId, hold)
+  private rememberClosed({ connId }: SseWire): void {
+    this.closedWires.add(connId)
     unrefTimer(setTimeout(() => this.closedWires.delete(connId), this.mux.connectTtl))
   }
 
@@ -401,19 +401,18 @@ class SseServerTransport {
     })
   }
 
-  /** The page's side of the wire went (its stream cancelled, its close POST, its body cut): the mux forgets the wire,
-   *  then its stream ends, also where the mux throws, as from the close of a WebSocket the page was moving to. */
+  /** The page's side of the wire went (its stream cancelled, its body cut): the mux forgets the wire, then its stream
+   *  ends, also where the mux throws, as from the close of a WebSocket the page was moving to. */
   private onWireGone(wire: SseWire, how: WireClose): void {
     if (wire.closed) return
-    let held: SessionHold | null = null
     try {
-      held = this.mux.onWireClosed(wire, how) ?? null
+      this.mux.onWireClosed(wire, how)
     } finally {
-      this.endStream(wire, null, held)
+      this.endStream(wire, null)
     }
   }
 
-  /** The wire's stream ends, and the server keeps the session it held for the page's close POST (`held`). `refused`:
+  /** The wire's stream ends. `refused`:
    *  the end the server decided and told the channels, which the stream sends as its last event after what it holds.
    *  The bodies the server reads for the wire are read off for one ping deadline at most, the frame each was reading
    *  let go of at once: a page that lives ends each by then, as it reads the end or takes the wire for lost. Past it, the
@@ -421,10 +420,10 @@ class SseServerTransport {
    *  was answered at its open), and of what its event stream holds that the page didn't take (`EventStream.close`): the
    *  host ends the connection in its own time. It cancels none, since cancelling a body can close the connection under
    *  the answer, and reads none on, since that never ends for a sender that writes on. */
-  private endStream(wire: SseWire, refused: Refusal | null, held: SessionHold | null): void {
+  private endStream(wire: SseWire, refused: Refusal | null): void {
     if (wire.closed) return
     wire.closed = true
-    this.rememberClosed(wire, held)
+    this.rememberClosed(wire)
     // Unblock any data POST awaiting `ready` — its dispatch sees the closed wire and bails.
     wire.resolveReady()
     const readOff = pingDeadline(this.mux.pingInterval, CHANNEL_TRANSPORT.SSE)
