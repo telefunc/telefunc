@@ -91,9 +91,12 @@ class QueueBudget {
     }
   }
 
-  /** The bytes once `entry` counts too. */
-  bytesWith(entry: PendingFrame): number {
-    return this.payloadWith(entry) + this.overheadBytes + ENTRY_BYTES
+  /** The bytes once `entry`, and `joining` where given, count too: a payload they share counts once. */
+  bytesWith(entry: PendingFrame, joining?: PendingFrame): number {
+    const bytes = this.payloadWith(entry) + this.overheadBytes + ENTRY_BYTES
+    if (joining === undefined) return bytes
+    const shared = joining.payload !== undefined && joining.payload === entry.payload
+    return bytes + ENTRY_BYTES + (shared ? 0 : this.payloadWith(joining) - this.payloadBytes)
   }
 
   payloadWith(entry: PendingFrame, replaced?: PendingFrame): number {
@@ -116,8 +119,8 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private readonly large = new QueueBudget()
   private readonly largeLines = new Set<Line>()
   private readonly settled = new Map<Line, { since: number; grace: number }>()
-  /** The lines a pressure pass dropped frames of, which it pumps once done. */
-  private readonly dropped = new Set<Line>()
+  /** The lines a pressure pass dropped or coalesced frames of, which it pumps once done. */
+  private readonly touched = new Set<Line>()
   private pressureTimer?: { deadline: number; timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 
   constructor(
@@ -135,11 +138,12 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     if (line.queue.size === 0 && (entry.bytes <= LARGE_BYTES || isLargeFrame(entry.bytes, 1))) return true
     // A line's large reliable frame joins the ordinary budget once another frame waits behind it.
     const first = line.queue.values().next().value
-    const joining = hasLargeFrame(line) && first?.slot === undefined ? line.queued : 0
-    if (this.reliable.bytesWith(entry) + joining <= HARD_QUEUE_BYTES) return true
+    const joining = hasLargeFrame(line) && first?.slot === undefined ? first : undefined
+    if (this.reliable.bytesWith(entry, joining) <= HARD_QUEUE_BYTES) return true
     let holders = 1
     for (const other of this.lines.values()) if (other !== line && this.reliableShare(other) > 0) holders++
-    return this.reliableShare(line) + joining + entry.bytes <= HARD_QUEUE_BYTES / holders
+    const joiningShare = joining === undefined ? 0 : this.reliable.share(joining)
+    return this.reliableShare(line) + joiningShare + entry.bytes <= HARD_QUEUE_BYTES / holders
   }
 
   /** Whether `entry` may replace its slot's waiting frame on `line`: past `QUEUE_BYTES`, only on a coalesced line it
@@ -246,6 +250,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       for (const line of this.lines.values()) {
         if (!line.hasDuplicates) continue
         this.actions.coalesce(line)
+        this.touched.add(line)
         this.updateSettledPressure(line)
       }
     }
@@ -274,9 +279,9 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       next = Math.min(next, Math.max(since, line.lastSentAt) + grace)
     }
     this.setPressureTimer(next)
-    const dropped = [...this.dropped]
-    this.dropped.clear()
-    for (const line of dropped) this.actions.pump(line)
+    const touched = [...this.touched]
+    this.touched.clear()
+    for (const line of touched) this.actions.pump(line)
   }
 
   /** Past `QUEUE_BYTES`: the largest lossy frame of a stalled line, or of any line past `HARD_QUEUE_BYTES`; else the
@@ -348,7 +353,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   private drop({ line, key, entry }: Victim<Frame, Line>): void {
     this.actions.drop(line, key, entry)
     this.updateSettledPressure(line)
-    this.dropped.add(line)
+    this.touched.add(line)
   }
 
   private setPressureTimer(deadline: number): void {

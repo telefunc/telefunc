@@ -1,4 +1,4 @@
-export { withWorker, waitFor, checkSequence, checkReceipts, checkDelivery, measure }
+export { withWorker, waitFor, waitForIdle, checkSequence, checkReceipts, checkDelivery, measure }
 
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
@@ -54,6 +54,16 @@ async function waitFor(get, matches, attempts = 60) {
     await sleep(25)
   }
   throw new Error('The receiver did not advance: ' + JSON.stringify(result))
+}
+
+/** Waits till no receiver reads a frame on two polls in a row: what the links still hold then was shed. */
+async function waitForIdle(request) {
+  let quiet = 0
+  await waitFor(
+    async () => (quiet = (await request('reading')) === 0 ? quiet + 1 : 0),
+    (polls) => polls === 2,
+    400,
+  )
 }
 
 function checkSequence(values, count) {

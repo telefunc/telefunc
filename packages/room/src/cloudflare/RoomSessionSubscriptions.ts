@@ -22,7 +22,7 @@ import type { DroppedCommit, LaneId, RoomSubscriptionSource } from '../backend/c
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { encodeRoomRecord } from '../server/lanes/lanes.js'
 import { assert } from '../utils/assert.js'
-import { decodeRelays, laneRoute, lossyLaneSlot, routeScope, type RouteInstallation } from './routes.js'
+import { decodeRelays, laneRoute, laneSlot, routeScope, type RouteInstallation } from './routes.js'
 import type { CommitWire, OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
 import { roomAuthorityStub, roomAuthorityTarget, type CloudflareRoomAuthorityStub } from './objects.js'
@@ -170,8 +170,8 @@ class RoomSessionSubscriptions {
       bytes: payload.byteLength,
       opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
     }
-    const slot = lossyLaneSlot(inc, lane, opts)
-    if (slot === undefined) return this.member.links.call(target, invoke, options)
+    const { slot, barrier } = laneSlot(inc, lane, opts)
+    if (slot === undefined) return this.member.links.call(target, invoke, { ...options, barrier })
     const outcome = await this.member.links.call(target, invoke, { ...options, slot })
     if (outcome.kind === 'dropped') return outcome
     return outcome.kind === 'sent' ? outcome.answer : { kind: 'replaced', by: outcome.answer }

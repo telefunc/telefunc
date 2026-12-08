@@ -1,4 +1,4 @@
-export { laneRoute, lossyLaneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
+export { laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
 export type { RouteInstallation }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
@@ -38,10 +38,14 @@ function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
   return { key: ROOM_CLOUDFLARE_PREFIX + JSON.stringify([inc, laneKey]), kind: 'binary' }
 }
 
-/** Only non-retained lossy binary commits can replace an older frame of the same incarnation and lane. */
-function lossyLaneSlot(inc: string, lane: LaneId, opts?: CommitOptions): string | undefined {
-  if (lane.kind !== 'binary' || opts?.lossy !== true || opts.retain === true) return undefined
-  return laneRoute(inc, encodeLaneKey(lane)).key
+/** A binary lane's commits keep their order on the links: only a non-retained lossy one is its lane's `slot`, which can
+ *  replace an older one; any other is its `barrier`, which passes none. */
+type LaneSlot = { slot?: string; barrier?: string }
+
+function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
+  if (lane.kind !== 'binary') return {}
+  const key = laneRoute(inc, encodeLaneKey(lane)).key
+  return opts?.lossy === true && opts.retain !== true ? { slot: key } : { barrier: key }
 }
 
 /** A presence route's frame: the relays of one tick, each led by its byte length (u32, big-endian). */

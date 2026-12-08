@@ -64,7 +64,7 @@ import {
   encodeRelays,
   incarnationScopes,
   laneRoute,
-  lossyLaneSlot,
+  laneSlot,
   routeLease,
   routeScope,
   type RouteInstallation,
@@ -295,7 +295,7 @@ class RoomAuthority {
   ): Promise<CommitWire> {
     const outcome = this.accept(inc, lane, payload, opts, Date.now())
     if (outcome.kind !== 'accepted') return outcome
-    return await this.deliver(roomId, inc, lane, payload, outcome, lossyLaneSlot(inc, lane, opts))
+    return await this.deliver(roomId, inc, lane, payload, outcome, laneSlot(inc, lane, opts).slot !== undefined)
   }
 
   private accept(
@@ -533,11 +533,11 @@ class RoomAuthority {
     lane: LaneId,
     payload: Uint8Array,
     { mark, laneKeys, routes }: AcceptedCommit,
-    slot?: string,
+    lossy: boolean,
   ): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const delivery = this.forward(inc, laneKeys, routes, payload, mark, owed, slot)
+    const delivery = this.forward(inc, laneKeys, routes, payload, mark, owed, lossy)
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
@@ -562,12 +562,13 @@ class RoomAuthority {
     payload: Uint8Array,
     info: OrderingInfo,
     owed: boolean,
-    slot?: string,
+    lossy = false,
   ): Promise<void> {
     const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
-    const delivery: BroadcastDelivery = { routes: routed, payload, info, slot }
+    const delivery: BroadcastDelivery = { routes: routed, payload, info }
     if (owed) delivery.owed = true
+    if (lossy) delivery.lossy = true
     return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, members.values())
   }
 

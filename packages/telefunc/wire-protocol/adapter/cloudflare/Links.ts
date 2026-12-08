@@ -80,6 +80,9 @@ type Entry = PendingFrame & {
   /** Whether it goes in its turn's take: its receiver answers it at intake, without waiting on later hops, and it is no
    *  larger than `LARGE_BYTES`. */
   batched: boolean
+  /** The slot a reliable frame keeps its order with: it never passes that slot's waiting frames, nor does a newer one
+   *  replace those. */
+  barrier?: string
 }
 /** Frames that go as one take, the calls their answers settle, and whether its carrier's pace let it go. */
 type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boolean }
@@ -111,6 +114,8 @@ type Line = PressureLine<Entry> & {
 type Pass = {
   /** Whether the pace held this pass's take back: the lossy frames from there on wait for the next. */
   held: boolean
+  /** The slots of the lossy frames the pace held back, whose reliable frames wait with them, as do all after those. */
+  heldSlots?: Set<string>
   /** The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
    *  their slots' later frames. */
   passed?: Set<string>
@@ -149,7 +154,7 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; slot?: never },
+    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; barrier?: string; slot?: never },
   ): Promise<Answers[F['kind']]>
   /** A newer frame of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
@@ -160,7 +165,7 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object },
+    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; barrier?: string },
   ): Promise<unknown> {
     this.sweepPauses()
     const source = frame.kind === 'deliver' ? frame.delivery : frame.request
@@ -172,6 +177,7 @@ class Links {
       payloadBytes,
       settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
       slot: options?.slot,
+      barrier: options?.barrier,
       opens: true,
       batched: options?.settled === undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
@@ -190,7 +196,7 @@ class Links {
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
-    options?: CallOptions & { slot?: never },
+    options?: CallOptions & { barrier?: string; slot?: never },
   ): Promise<T>
   /** A newer call of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   call<T>(
@@ -201,7 +207,7 @@ class Links {
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
-    options?: CallOptions & { slot?: string },
+    options?: CallOptions & { slot?: string; barrier?: string },
   ): Promise<T | LossyOutcome<T>> {
     this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
@@ -210,6 +216,7 @@ class Links {
       payloadBytes,
       opens: options?.opensLink === true,
       slot: options?.slot,
+      barrier: options?.barrier,
       batched: options?.slot !== undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
@@ -317,11 +324,12 @@ class Links {
       lastSentAt: -Infinity,
       sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
     }
-    const { slot } = entry
+    const { slot, barrier } = entry
     if (existing === undefined) {
       this.lastSends.delete(target.name)
       this.lines.set(target.name, line)
     }
+    if (barrier !== undefined) line.slots.delete(barrier)
     if (slot !== undefined) {
       if (line.slots.has(slot)) {
         // A frame past the queue budget replaces only once the line's slots are coalesced.
@@ -369,7 +377,9 @@ class Links {
     const { slot } = entry
     if (entry.send === undefined || line.carrier.kind === 'draining') return 'stop'
     if (pass.passed !== undefined && slot === undefined) return 'stop'
-    if (slot !== undefined && (pass.held || pass.passed?.has(slot))) return 'skip'
+    if (slot !== undefined && pass.passed?.has(slot)) return 'skip'
+    const held = heldBack(pass, entry)
+    if (held !== undefined) return held
     const window = windowOf(entry)
     if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
       if (window !== 'largeBytes' || slot === undefined) return 'stop'
@@ -381,9 +391,8 @@ class Links {
     const { carrier } = line
     if (entry.batched && carrier.kind === 'open' && carrier.pending?.paced !== true) {
       pass.held ||= !carrier.pace.takes(now)
-      if (pass.held && slot !== undefined) return 'skip'
     }
-    return 'send'
+    return heldBack(pass, entry) ?? 'send'
   }
 
   /** Sends `entry` through `line`'s carrier, which it opens where the line has none; `paced`, its take counts against
@@ -516,8 +525,11 @@ class Links {
     if (!line.hasDuplicates) return
     line.slots.clear()
     for (const [key, entry] of line.queue) {
-      const { slot } = entry
-      if (slot === undefined) continue
+      const { slot, barrier } = entry
+      if (slot === undefined) {
+        if (barrier !== undefined) line.slots.delete(barrier)
+        continue
+      }
       const prior = line.slots.get(slot)
       if (prior !== undefined) {
         const superseded = line.queue.get(prior)
@@ -647,6 +659,16 @@ class Links {
     entry.replaced = []
     return replaced
   }
+}
+
+/** Whether `entry` waits on `pass` for the pace: a lossy frame skips to the next take, and a reliable frame of a slot
+ *  it held stops the pass, so it passes neither that slot's frames nor other reliable ones. */
+function heldBack(pass: Pass, { slot, barrier }: Entry): 'skip' | 'stop' | undefined {
+  if (!pass.held) return undefined
+  if (slot === undefined) return barrier !== undefined && pass.heldSlots?.has(barrier) ? 'stop' : undefined
+  pass.heldSlots ??= new Set()
+  pass.heldSlots.add(slot)
+  return 'skip'
 }
 
 /** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining carrier or a
