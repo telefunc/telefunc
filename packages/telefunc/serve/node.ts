@@ -71,7 +71,7 @@ class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse
 function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
   telefunctions,
 }: TelefuncOptions = {}): TelefuncServe<Req, Res> {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  assertTelefunctions(telefunctions)
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
@@ -114,7 +114,6 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     const onError = () => socket.destroy()
     socket.on('error', onError)
     const refusal = await getUpgradeRefusal()
-    if (socket.destroyed) return
     if (refusal !== null) {
       socket.once('finish', socket.destroy)
       socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)

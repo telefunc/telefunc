@@ -36,7 +36,7 @@ class Telefunc {
 }
 
 function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  assertTelefunctions(telefunctions)
   const ws = crossws(getTelefuncChannelOptions({ copiesOnSend: true }))
 
   return {

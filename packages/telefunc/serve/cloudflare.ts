@@ -87,7 +87,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
   const telefunctions = options?.telefunctions
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  assertTelefunctions(telefunctions)
 
   const crosswsAdapter = crossws({
     bindingName,

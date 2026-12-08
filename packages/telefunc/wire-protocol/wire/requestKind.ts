@@ -31,10 +31,10 @@ function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
 
 /** Whether an HTTP request is Telefunc's, on any path: it carries the `x-telefunc-request` header or an HTTP
  *  `_telefunc` URL parameter. One with the parameter alone is claimed too, so that `getRequestKind()` refuses it. */
-function isTelefuncHttpRequest(url: string, kindHeader: string | string[] | null | undefined): boolean {
+function isTelefuncHttpRequest(url: string, hasKindHeader: boolean): boolean {
   const parsed = readRequestUrl(url)
   if (parsed === null) return false
-  if (kindHeader !== null && kindHeader !== undefined) return true
+  if (hasKindHeader) return true
   return isHttpRequestKind(parsed.searchParams.get(REQUEST_KIND_PARAM))
 }
 

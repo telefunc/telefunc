@@ -34,7 +34,7 @@ class Telefunc {
 }
 
 function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  assertTelefunctions(telefunctions)
   const { hooks, ...options } = getTelefuncChannelOptions({
     terminate: terminateDenoPeer,
     copiesOnSend: true,

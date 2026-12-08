@@ -40,7 +40,7 @@ async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
 /** Applies the settings the build wrote, such as `config.channel`, before a request reads them. Rejects where the build's
  *  entry fails to load. */
 async function waitForBuildSettings(): Promise<void> {
-  // Vite's dev server runs in this process, with the app's own settings.
+  // Vite's dev server runs in this process with the app's own settings, and an app listing its files has no Vite build.
   if (getViteDevServer() || config.telefuncFiles) return
   const res = await loadViteEntry()
   if (res?.entry.manifest) applyManifest(res.entry.manifest)

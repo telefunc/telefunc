@@ -4,7 +4,7 @@ import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assert, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import type { Telefunction } from '../types.js'
-import { assertFileCatalog, getFileCatalog, type Catalog } from './loadTelefuncFiles.js'
+import { assertFileCatalog, getFileCatalog } from './loadTelefuncFiles.js'
 import type { Telefunctions } from './telefunctions.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
 import { assertTelefunction } from './assertTelefunction.js'
@@ -58,52 +58,46 @@ async function findInFiles(runContext: FindContext, telefuncFilePath: string): P
   if (exportValue !== undefined) assertTelefunction(exportValue, telefunctionName, telefuncFilePath)
 
   if (runContext.logMalformedRequests) {
-    console.error(`${projectErrorPrefix} ${getNotFoundErrMsg(runContext, telefuncFilePath, catalog, fileExports)}`)
+    console.error(`${projectErrorPrefix} ${getNotFoundErrMsg()}`)
   }
   return null
-}
 
-function getNotFoundErrMsg(
-  runContext: FindContext,
-  telefuncFilePath: string,
-  catalog: Catalog | null,
-  fileExports: Record<string, unknown> | null,
-): string {
-  const { telefunctionName } = runContext
-  let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
-  if (!catalog) {
-    errMsg += `your app doesn't have any ${pc.code('.telefunc.{js|ts|...}')} file.`
-  } else if (!fileExports) {
-    errMsg += [
-      `the file ${telefuncFilePath} doesn't exist.`,
-      // Hint about config.root
-      runContext.serverConfig.telefuncFiles &&
-        `Did you set ${pc.cyan('config.root')} to the *client-side* root (see https://telefunc.com/root)?`,
-      'Found `.telefunc.js` files:',
-    ]
-      .filter(Boolean)
-      .join(' ')
-    errMsg += formatAvailableList(
-      telefuncFilePath,
-      catalog.keys(),
-      (filePath, exists) => `${filePath} ${exists ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
-    )
-  } else {
-    errMsg += `the file ${telefuncFilePath} doesn't export a telefunction named "${telefunctionName}". `
-    const exportNames = Object.keys(fileExports).filter((exportName) => isCallable(fileExports[exportName]))
-    if (exportNames.length === 0) {
-      errMsg += `(The file ${telefuncFilePath} doesn't export any telefunction.)`
-    } else {
-      errMsg += 'Found telefunctions:'
+  function getNotFoundErrMsg(): string {
+    let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
+    if (!catalog) {
+      errMsg += `your app doesn't have any ${pc.code('.telefunc.{js|ts|...}')} file.`
+    } else if (!fileExports) {
+      errMsg += [
+        `the file ${telefuncFilePath} doesn't exist.`,
+        // Hint about config.root
+        runContext.serverConfig.telefuncFiles &&
+          `Did you set ${pc.cyan('config.root')} to the *client-side* root (see https://telefunc.com/root)?`,
+        'Found `.telefunc.js` files:',
+      ]
+        .filter(Boolean)
+        .join(' ')
       errMsg += formatAvailableList(
-        telefunctionName,
-        exportNames,
-        (exportName, exists) =>
-          `${telefuncFilePath} ${exists ? `exports telefunction ${exportName}() ✅` : `doesn't have an export "${exportName}" ❌`}`,
+        telefuncFilePath,
+        catalog.keys(),
+        (filePath, exists) => `${filePath} ${exists ? '[✅ Exists]' : "[❌ Doesn't exist]"}`,
       )
+    } else {
+      errMsg += `the file ${telefuncFilePath} doesn't export a telefunction named "${telefunctionName}". `
+      const exportNames = Object.keys(fileExports).filter((exportName) => isCallable(fileExports[exportName]))
+      if (exportNames.length === 0) {
+        errMsg += `(The file ${telefuncFilePath} doesn't export any telefunction.)`
+      } else {
+        errMsg += 'Found telefunctions:'
+        errMsg += formatAvailableList(
+          telefunctionName,
+          exportNames,
+          (exportName, exists) =>
+            `${telefuncFilePath} ${exists ? `exports telefunction ${exportName}() ✅` : `doesn't have an export "${exportName}" ❌`}`,
+        )
+      }
     }
+    return errMsg
   }
-  return errMsg
 }
 
 /** One line per name, `missing` among `found`, sorted: `describe` says whether each exists. */

@@ -13,7 +13,7 @@ import {
 
 function isTelefuncRequest(request: Request): boolean {
   if (isWebSocketUpgrade(request)) return isTelefuncWebSocketUrl(request.url)
-  return isTelefuncHttpRequest(request.url, request.headers.get(REQUEST_KIND_HEADER))
+  return isTelefuncHttpRequest(request.url, request.headers.has(REQUEST_KIND_HEADER))
 }
 
 function isWebSocketUpgrade(request: Request): boolean {
