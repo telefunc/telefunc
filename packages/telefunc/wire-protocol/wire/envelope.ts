@@ -132,18 +132,17 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
- *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would.
  *  - `leave`: the page left for good, so its session ends, and none of its attempts up to `attempt` takes it again;
  *    it names no wire, so it serves a page on any transport. */
 type SseRequestMetadata =
-  | { kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'; connId: string }
+  | { kind: 'batch' | 'streamResponse' | 'streamRequest'; connId: string }
   | { kind: 'leave'; sessionId: string; attempt: number }
 
 /** A page's connId and session id are UUIDs: anything far longer is no page's. */
 const PAGE_ID_MAX_LENGTH = 128
 
 /** On the wire, a kind other than `batch` or `leave` is its name set to `true`. */
-const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
+const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
 /** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, its kind set to `true` for the
  *  wire's others, `{ leave }` for a `leave`. */

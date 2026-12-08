@@ -406,13 +406,6 @@ class ChannelMux implements UpgradeStagesOwner {
     if (stagedProbe !== undefined) this.stages.abandon(stagedProbe)
   }
 
-  /** Ends a departed page's session if its wire still has the newest connection attempt. */
-  endSession(hold: SessionHold): void {
-    const session = this.sessions.get(hold.sessionId)
-    if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
-    this.detachSession(session, 'pageLeft')
-  }
-
   /** The page left for good: the wire that holds its session closes, or the channels waiting for its reconnect end, each
    *  with `ChannelPageLeftError`, and none of its attempts up to `attempt` takes the session again. An id the server
    *  keeps nothing under stays unknown. */

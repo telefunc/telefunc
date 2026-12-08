@@ -1,4 +1,4 @@
-export { SseTransport }
+export { SseTransport, postChannelRequest }
 
 import { assert } from '../../../utils/assert.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
@@ -86,18 +86,18 @@ type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; st
 /** What `SseTransport.foldOutbox` adds to the next POST's body at a time. */
 const SSE_FOLD_BYTES = 1024 * 1024
 
-type SseTransportOptions = {
+/** Where and how the page posts its SSE channel requests. */
+type SseEndpoint = {
   telefuncUrl: string
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
-  owner: SseTransportOwner
 }
+
+type SseTransportOptions = SseEndpoint & { owner: SseTransportOwner }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly telefuncUrl: string
-  private readonly fetchImpl: typeof fetch
-  private readonly userHeaders: Record<string, string> | undefined
+  private readonly endpoint: SseEndpoint
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
@@ -154,28 +154,8 @@ class SseTransport implements UpgradeSource {
     | { tag: 'failed' } = { tag: 'idle' }
 
   constructor({ telefuncUrl, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.telefuncUrl = telefuncUrl
-    this.fetchImpl = fetchImpl
-    this.userHeaders = userHeaders
+    this.endpoint = { telefuncUrl, fetchImpl, userHeaders }
     this.owner = owner
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
-  }
-
-  /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
-   *  Nothing reads the answer of its POST: the page is gone, and the server's ping deadline ends a wire it never got. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) return
-    this.postClose()
-    // The unload ends its requests next, which loses no wire: a WebSocket its upgrade opened says it closes for good.
-    this.abandonActiveTransport()
-  }
-
-  /** Tells the server the wire closes for good. */
-  private postClose(): void {
-    // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-    void this.post(encodeSseRequest({ connId: this.connId, close: true }), undefined, { keepalive: true }).catch(
-      () => {},
-    )
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
@@ -356,7 +336,10 @@ class SseTransport implements UpgradeSource {
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
     const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
-    const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
+    const ssePromise = postChannelRequest(this.endpoint, openBody, {
+      signal: abortController.signal,
+      accept: 'text/event-stream',
+    })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
 
@@ -964,30 +947,6 @@ class SseTransport implements UpgradeSource {
     )
   }
 
-  /** Every request this transport makes. Its senders differ only in what they send and what
-   *  a failure means to them, so that is all they say. */
-  private post(
-    body: BodyInit,
-    signal: AbortSignal | undefined,
-    extra?: { accept?: string; duplex?: 'half'; keepalive?: true },
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      ...this.userHeaders,
-      'Content-Type': 'application/octet-stream',
-      [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
-    }
-    if (extra?.accept) headers.Accept = extra.accept
-    return this.fetchImpl(getMarkedRequestUrl(getWireUrl(this.telefuncUrl), REQUEST_KIND.SSE), {
-      method: 'POST',
-      headers,
-      body,
-      signal,
-      keepalive: extra?.keepalive,
-      // @ts-ignore duplex is not yet in TypeScript's RequestInit
-      duplex: extra?.duplex,
-    })
-  }
-
   /** The answer to a POST that went on `wire`, read; null where none came. `left` where the page left that wire
    *  meanwhile: an answer, however late, says nothing of the wire after it, so this is where it stops, before the size
    *  it would teach, the refusal it would count and the round trip it would sample. */
@@ -998,7 +957,7 @@ class SseTransport implements UpgradeSource {
 
   /** Chrome reports a POST whose response is left unread as canceled. */
   private async postAndRead(body: BodyInit, signal: AbortSignal, extra?: { duplex: 'half' }): Promise<Response> {
-    const response = await this.post(body, signal, extra)
+    const response = await postChannelRequest(this.endpoint, body, { signal, duplex: extra?.duplex })
     await response.arrayBuffer()
     return response
   }
@@ -1140,7 +1099,6 @@ class SseTransport implements UpgradeSource {
   }
 
   dispose(): void {
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
@@ -1148,11 +1106,7 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
-    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    if (abortController) {
-      this.postClose()
-      abortController.abort()
-    }
+    abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
   }
@@ -1170,6 +1124,30 @@ class SseTransport implements UpgradeSource {
     // What waited on the upload went with it, or with its barrier.
     if (state.tag === 'active') this.settleDrained()
   }
+}
+
+/** Every request the page makes to the server's channel endpoint, a wire's or its leave. Its senders differ only in what
+ *  they send and what a failure means to them, so that is all they say. */
+function postChannelRequest(
+  { telefuncUrl, fetchImpl, userHeaders }: SseEndpoint,
+  body: BodyInit,
+  init: { signal?: AbortSignal; accept?: string; duplex?: 'half'; keepalive?: true },
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    ...userHeaders,
+    'Content-Type': 'application/octet-stream',
+    [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
+  }
+  if (init.accept) headers.Accept = init.accept
+  return fetchImpl(getMarkedRequestUrl(getWireUrl(telefuncUrl), REQUEST_KIND.SSE), {
+    method: 'POST',
+    headers,
+    body,
+    signal: init.signal,
+    keepalive: init.keepalive,
+    // @ts-ignore duplex is not yet in TypeScript's RequestInit
+    duplex: init.duplex,
+  })
 }
 
 /** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it, a

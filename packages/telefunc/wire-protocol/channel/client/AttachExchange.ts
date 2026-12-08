@@ -120,6 +120,12 @@ class AttachExchange {
     return this.attached?.sessionId ?? null
   }
 
+  /** What the page's leave names: its session, and its last attempt, which none of the attempts it made may take the
+   *  session back from. Null before its first attempt, when the server has nothing of it. */
+  get leave(): { sessionId: string; attempt: number } | null {
+    return this.attempts === 0 ? null : { sessionId: this.ownId, attempt: this.attempts }
+  }
+
   /** While a RECONCILE is out, the wire takes new frames of the channels its session has: it has had a RECONCILED, and
    *  what that released went. */
   get liveWire(): boolean {

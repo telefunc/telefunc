@@ -174,11 +174,12 @@ test('a request that opens no stream lets go of its body once answered', async (
   const answers: object[] = []
   for (const viaNode of [false, true]) {
     const connId = crypto.randomUUID()
-    const opened = (await openWire(opening(connId))).getReader()
-    expect((await opened.read()).done).toBe(false)
+    const sessionId = crypto.randomUUID()
+    const opened = (await openWire(openSession(sessionId, 1, undefined, connId))).getReader()
+    expect(await readUntilReconciled(opened)).toBe(true)
     for (const body of [
-      encodeSseRequest({ connId, close: true }),
-      // A batch for the wire the close just ended.
+      encodeSseRequest({ leave: { sessionId, attempt: 1 } }),
+      // A batch for the wire the leave just ended.
       encodeSseRequest({ connId }, [encode.ping([])]),
       new Blob([encodeU32(2), '{}']),
     ]) {
@@ -209,11 +210,9 @@ test('a request that opens no stream lets go of its body once answered', async (
 })
 
 /** A page's session, opened on an SSE wire by its attempt `attempt`, with `channel` where one is given. */
-function openSession(sessionId: string, attempt: number, channel?: ServerChannel) {
+function openSession(sessionId: string, attempt: number, channel?: ServerChannel, connId = crypto.randomUUID()) {
   const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
-  return encodeSseRequest({ connId: crypto.randomUUID(), streamResponse: true }, [
-    encode.reconcile({ sessionId, attempt, open }),
-  ])
+  return encodeSseRequest({ connId, streamResponse: true }, [encode.reconcile({ sessionId, attempt, open })])
 }
 
 /** Reads the event stream up to its RECONCILED: true once it came, false where the stream ended first. */

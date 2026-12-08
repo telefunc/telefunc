@@ -128,8 +128,6 @@ class SseServerTransport {
           return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader, request.signal)
-        case 'close':
-          return this.handleClosePost(connId)
         case 'batch':
           return await this.handleBatchPost(connId, reader, request.signal)
       }
@@ -210,19 +208,6 @@ class SseServerTransport {
     } finally {
       await this.settlePendingDispatches(wire)
     }
-  }
-
-  /** The page left for good: its wire closes as a WebSocket's does when its page leaves. One its page lost first has
-   *  left its session's channels waiting for a reconnect, which end now. */
-  private handleClosePost(connId: string): SseChannelHttpResponse {
-    const wire = this.mux.getWireByConnId<SseWire>(connId)
-    if (wire) {
-      this.onWireGone(wire, 'pageLeft')
-      return okResponse()
-    }
-    const hold = this.closedWires.get(connId)
-    if (hold) this.mux.endSession(hold)
-    return okResponse()
   }
 
   /** Short-lived outbox batch POST. A RECONCILE's RECONCILED goes as it is answered, ahead of what the frames behind it

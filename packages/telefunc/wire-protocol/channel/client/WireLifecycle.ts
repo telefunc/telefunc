@@ -26,6 +26,7 @@ import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
+import { encodeSseRequest } from '../../wire/envelope.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
 import { SendQueue, type SendQueueOwner } from './SendQueue.js'
@@ -43,7 +44,7 @@ import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from '.
 import { reconnectWindowOf } from '../../wire/pingDeadline.js'
 
 import { WsTransport } from './WsTransport.js'
-import { SseTransport } from './SseTransport.js'
+import { SseTransport, postChannelRequest } from './SseTransport.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
 
@@ -224,6 +225,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](telefuncUrl, options, this)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
+  }
+
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) this.leave()
   }
 
   /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
@@ -583,7 +591,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     transport.detachHeartbeat()
     // A terminal server frame can end the session or channel even on a retired wire.
     if (end.kind === 'session-ended') {
-      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
+      const err = channelErrorFor(end.cause, this.reconnectTimeoutMs)
+      for (const { channel } of this.channels.values()) channel._onEnded(err)
+      this.dispose()
       return
     }
     if (end.kind === 'frame-refused') this.endRefusedChannel(end)
@@ -890,7 +900,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const recovery = this.recoveryFrom()
     const tries = recovery.tries
     if (lost !== null) recovery.lost = lost
-    if (rejected && tries === 0) return this.giveUp()
+    // The server refused the connection's first open: it has nothing of it to end.
+    if (rejected && tries === 0) {
+      this.giveUp()
+      return this.dispose()
+    }
     // Release closed channels whose frames the server has confirmed.
     for (const record of this.channels.values()) {
       if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
@@ -898,7 +912,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }
     this.endStalled(now, lost ?? new NetworkError('Connection dropped', true))
     if (this.channels.size === 0) {
-      this.dispose()
+      this.leave()
       return
     }
     recovery.tries = tries + 1
@@ -981,6 +995,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private onRecoveryDeadline(): void {
     assert(!this.closed && this.recovery !== null)
     this.giveUp()
+    this.leave()
   }
 
   /** End each channel with the last recovery error, or an error based on whether it ever attached. */
@@ -992,7 +1007,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       const words = this.channels.isInitial(record) ? 'Connection not established' : 'Connection dropped'
       record.channel._onConnectionLost(lost ?? new NetworkError(words, true))
     }
-    this.dispose()
   }
 
   private endRecovery(): void {
@@ -1004,7 +1018,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
   private startTtlIfIdle(): void {
     // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
-    if (this.idle?.confirming && this.channels.delivered) return this.dispose()
+    if (this.idle?.confirming && this.channels.delivered) return this.leave()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
@@ -1018,7 +1032,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
-    if (this.channels.delivered) return this.dispose()
+    if (this.channels.delivered) return this.leave()
     idle.confirming = true
     this.liveness.pingNow(this.transport)
   }
@@ -1029,8 +1043,23 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
+  /** The connection ends for good, its page's last word: the server ends its session at once, whatever wire it holds or
+   *  lost. Its answer isn't read: the page may be gone. */
+  private leave(): void {
+    const { leave } = this.exchange
+    if (leave !== null && !this.closed) {
+      const { fetchImpl, headers } = this.connectionOptions
+      const endpoint = { telefuncUrl: this.telefuncUrl, fetchImpl, userHeaders: headers }
+      // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
+      void postChannelRequest(endpoint, encodeSseRequest({ leave }), { keepalive: true }).catch(() => {})
+    }
+    this.dispose()
+  }
+
+  /** The connection ends without a word to the server, which has nothing of it to end. */
   private dispose(): void {
     if (this.closed) return
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()
@@ -1092,7 +1121,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     for (const { channel } of this.channels.values()) {
       channel._onEnded(err)
     }
-    this.dispose()
+    this.leave()
   }
 }
 

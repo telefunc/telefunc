@@ -162,8 +162,6 @@ class WsTransport implements UpgradeTarget {
   constructor({ telefuncUrl, owner }: WsTransportOptions) {
     this.owner = owner
     this.telefuncUrl = telefuncUrl
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** Read at each connect: the session's URL names its home once the server named it. */
@@ -174,17 +172,6 @@ class WsTransport implements UpgradeTarget {
     // A WebSocket URL may have no fragment.
     url.hash = ''
     return url.href
-  }
-
-  /** A page that leaves for good says so in its sockets' close code, and opens none it was opening; one kept in the
-   *  back/forward cache keeps them. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) return
-    this.letGoConnecting()
-    try {
-      if (this.socket.tag === 'open') this.socket.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
-    this.probed?.pageLeft()
   }
 
   async probe(owner: ProbeOwner): Promise<ProbeWire | null> {
@@ -444,7 +431,6 @@ class WsTransport implements UpgradeTarget {
   }
 
   dispose(): void {
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()

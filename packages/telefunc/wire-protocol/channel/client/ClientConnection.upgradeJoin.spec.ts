@@ -124,6 +124,9 @@ type Harness = {
   /** Resolves with the frames the server read from the streaming upload once it read its end. */
   uploadEnded: Promise<DecodedFrame[]>
   pushOld: (frame: Uint8Array) => void
+  /** The session the page named in its RECONCILE, and the leaves it posted. */
+  pageSessionId: string
+  leaves: unknown[]
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
@@ -149,6 +152,8 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
   const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
+  const leaves: unknown[] = []
+  let pageSessionId = ''
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
     if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
@@ -159,9 +164,13 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     if (body instanceof Blob) {
       const frames = parseLengthPrefixed(new Uint8Array(await body.arrayBuffer()))
       const metadata = JSON.parse(new TextDecoder().decode(frames[0]!))
+      if (metadata.leave) leaves.push(metadata.leave)
       for (const raw of frames.slice(1)) {
         const frame = decode(bytes(raw))
-        if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
+        if (frame.tag === TAG.RECONCILE) {
+          ix = frame.payload.open[0]?.ix ?? 0
+          pageSessionId = frame.payload.sessionId
+        }
         onUpstreamFrame(frame)
       }
       if (!metadata.streamResponse) return new Response('', { status: 200 })
@@ -233,7 +242,18 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const barrier = await Promise.race([barrierSent, settle().then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
+  return {
+    ix,
+    probe,
+    barrierSent,
+    uploadEnded,
+    pushOld: downstream.push,
+    pageSessionId,
+    leaves,
+    dispatched,
+    connection,
+    channel,
+  }
 }
 
 /** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
@@ -254,13 +274,20 @@ function captureReported(): unknown[] {
 
 const realWebSocket = globalThis.WebSocket
 
+let page: EventTarget
+const pagehide = () => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+
 beforeEach(() => {
   FakeWebSocket.last = null
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket
+  page = new EventTarget()
+  vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
+  vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
 })
 afterEach(() => {
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('SSE→WS handoff join', () => {
@@ -315,5 +342,27 @@ describe('SSE→WS handoff join', () => {
     await settle()
     expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
+  })
+})
+
+describe("a page's leave", () => {
+  test("goes once in the middle of its upgrade, naming its probe's attempt", async () => {
+    const h = await upgradeToBarrier()
+    await h.barrierSent
+    pagehide()
+    pagehide()
+    await settle()
+    expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
+  })
+
+  test('goes once from the WebSocket its upgrade joined', async () => {
+    const h = await upgradeToBarrier()
+    const { upgradeId } = await h.barrierSent
+    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
+    h.pushOld(encode.fin())
+    await settle()
+    pagehide()
+    await settle()
+    expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
   })
 })
