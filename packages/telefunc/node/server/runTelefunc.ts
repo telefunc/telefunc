@@ -8,7 +8,7 @@ import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
+import { waitForBuildSettings } from './runTelefunc/loadTelefuncFilesUsingVite.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
@@ -301,6 +301,9 @@ async function runTelefunc_(
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
+  // The settings the build wrote, which `getServerConfig()` reads, arrive with its entry.
+  await waitForBuildSettings()
+
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0
     const serverConfig = getServerConfig()
@@ -311,7 +314,6 @@ async function runTelefunc_(
       gcRegistry,
       serverConfig,
       appRootDir: serverConfig.root,
-      telefuncFilesManuallyProvidedByUser: serverConfig.telefuncFiles,
     })
   }
 
@@ -343,12 +345,6 @@ async function runTelefunc_(
       resolveRequest: parsed.resolveRequest,
       wants: parsed.wants,
     })
-  }
-
-  {
-    const { telefuncFilesLoaded, telefuncFilesAll } = await loadTelefuncFiles(runContext)
-    assert(telefuncFilesLoaded, 'No `.telefunc.js` file found')
-    objectAssign(runContext, { telefuncFilesLoaded, telefuncFilesAll })
   }
 
   {

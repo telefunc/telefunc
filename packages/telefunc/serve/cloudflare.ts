@@ -6,10 +6,10 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
+import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -26,7 +26,7 @@ import {
 import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
-import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
+import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
@@ -138,6 +138,9 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const target = readForwardedTarget(request)
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
+          // This object may run in another isolate than the Worker that forwarded the request.
+          const refusal = await getUpgradeRefusal()
+          if (refusal !== null) return new Response(null, { status: refusal })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -178,14 +181,14 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
       if (!isTelefuncRequest(request)) return undefined
-      const config = getServerConfig()
 
       const binding = getBinding(env)
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
-      if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
-        return new Response(null, { status: 400 })
+      if (isWebSocketRequest) {
+        const refusal = await getUpgradeRefusal()
+        if (refusal !== null) return new Response(null, { status: refusal })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
       const requestKind = isWebSocketRequest ? null : getRequestKind(request)

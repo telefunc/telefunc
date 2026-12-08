@@ -3,10 +3,8 @@ export { Telefunc }
 import crossws from 'crossws/adapters/deno'
 import { serve } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { getServerConfig } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
-import { isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { denoHooks, terminateDenoPeer } from '../workarounds/crosswsDeno.js'
 
 type DenoWs = ReturnType<typeof crossws>
@@ -39,9 +37,9 @@ function telefunc(): TelefuncServe {
   return {
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
-      const config = getServerConfig()
       if (isWebSocketUpgrade(request)) {
-        if (!config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) return new Response(null, { status: 400 })
+        const refusal = await getUpgradeRefusal()
+        if (refusal !== null) return new Response(null, { status: refusal })
         return ws.handleUpgrade(request, info) as Response | Promise<Response>
       }
 
