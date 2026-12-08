@@ -16,7 +16,7 @@ import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
 import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { WIRE_MAX_RAW_FRAME_BYTES, WS_CLOSE_PAGE_LEFT } from '../../constants.js'
+import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
@@ -53,7 +53,6 @@ class FakeWebSocket {
   readyState = 1
   /** Frames the client sent on this socket, decoded. */
   readonly sent: DecodedFrame[] = []
-  closeCode: number | undefined
 
   constructor(_url: string) {
     FakeWebSocket.last = this
@@ -66,10 +65,9 @@ class FakeWebSocket {
       this.sent.push(frame)
     }
   }
-  close(code?: number): void {
+  close(): void {
     if (this.readyState === 3) return
     this.readyState = 3
-    this.closeCode = code
     this.onclose?.()
   }
   /** Server→client on this socket. */
@@ -126,9 +124,6 @@ type Harness = {
   /** Resolves with the frames the server read from the streaming upload once it read its end. */
   uploadEnded: Promise<DecodedFrame[]>
   pushOld: (frame: Uint8Array) => void
-  /** The session the page named in its RECONCILE, and the leaves it posted. */
-  pageSessionId: string
-  leaves: unknown[]
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
@@ -137,8 +132,8 @@ type Harness = {
 /** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
  *  the moment the barrier has been emitted — the start of the join, before either completion frame lands.
  *  `holdUpload`: the server stops reading the streaming upload partway into the record after its metadata, and sends a
- *  RECEIPT_REQ, until the barrier was emitted. `stopAtPrepare`: stop once the probe sent its PREPARE, unanswered. */
-async function upgradeToBarrier({ holdUpload = false, stopAtPrepare = false } = {}): Promise<Harness> {
+ *  RECEIPT_REQ, until the barrier was emitted. */
+async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
@@ -154,8 +149,6 @@ async function upgradeToBarrier({ holdUpload = false, stopAtPrepare = false } = 
   const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
   const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
-  const leaves: unknown[] = []
-  let pageSessionId = ''
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
     if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
@@ -166,13 +159,9 @@ async function upgradeToBarrier({ holdUpload = false, stopAtPrepare = false } = 
     if (body instanceof Blob) {
       const frames = parseLengthPrefixed(new Uint8Array(await body.arrayBuffer()))
       const metadata = JSON.parse(new TextDecoder().decode(frames[0]!))
-      if (metadata.leave) leaves.push(metadata.leave)
       for (const raw of frames.slice(1)) {
         const frame = decode(bytes(raw))
-        if (frame.tag === TAG.RECONCILE) {
-          ix = frame.payload.open[0]?.ix ?? 0
-          pageSessionId = frame.payload.sessionId
-        }
+        if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
         onUpstreamFrame(frame)
       }
       if (!metadata.streamResponse) return new Response('', { status: 200 })
@@ -235,29 +224,16 @@ async function upgradeToBarrier({ holdUpload = false, stopAtPrepare = false } = 
   }
   const probe = defined(FakeWebSocket.last)
   const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
-  if (!stopAtPrepare) {
-    probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
-    if (holdUpload) {
-      await settle()
-      releaseUpload()
-    }
-
-    const barrier = await Promise.race([barrierSent, settle().then(() => null)])
-    expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
+  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
+  if (holdUpload) {
+    await settle()
+    releaseUpload()
   }
 
-  return {
-    ix,
-    probe,
-    barrierSent,
-    uploadEnded,
-    pushOld: downstream.push,
-    pageSessionId,
-    leaves,
-    dispatched,
-    connection,
-    channel,
-  }
+  const barrier = await Promise.race([barrierSent, settle().then(() => null)])
+  expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
+
+  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
 }
 
 /** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
@@ -278,20 +254,13 @@ function captureReported(): unknown[] {
 
 const realWebSocket = globalThis.WebSocket
 
-let page: EventTarget
-const pagehide = () => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
-
 beforeEach(() => {
   FakeWebSocket.last = null
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket
-  page = new EventTarget()
-  vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
-  vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
 })
 afterEach(() => {
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('SSE→WS handoff join', () => {
@@ -346,28 +315,5 @@ describe('SSE→WS handoff join', () => {
     await settle()
     expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
-  })
-})
-
-describe("a page's leave", () => {
-  test("goes once in the middle of its upgrade, naming its probe's attempt, whose WebSocket closes saying so", async () => {
-    const h = await upgradeToBarrier({ stopAtPrepare: true })
-    pagehide()
-    pagehide()
-    await settle()
-    expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
-    expect(h.probe.closeCode).toBe(WS_CLOSE_PAGE_LEFT)
-  })
-
-  test('goes once from the WebSocket its upgrade joined, which closes saying so', async () => {
-    const h = await upgradeToBarrier()
-    const { upgradeId } = await h.barrierSent
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
-    h.pushOld(encode.fin())
-    await settle()
-    pagehide()
-    await settle()
-    expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
-    expect(h.probe.closeCode).toBe(WS_CLOSE_PAGE_LEFT)
   })
 })

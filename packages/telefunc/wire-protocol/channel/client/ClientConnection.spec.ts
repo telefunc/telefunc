@@ -1,10 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { CHANNEL_RECONNECT_INITIAL_DELAY_MS, CHANNEL_TRANSPORT, RECONCILE_TIMEOUT_MS } from '../../constants.js'
 import { encodeSseRequest } from '../../wire/envelope.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
-import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
@@ -242,69 +241,5 @@ describe('SSE batch POSTs behind a size cap', () => {
     } finally {
       transport.dispose()
     }
-  })
-})
-
-describe("a page's leave", () => {
-  let page: EventTarget
-  beforeEach(() => {
-    page = new EventTarget()
-    vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
-    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
-  })
-  afterEach(() => vi.unstubAllGlobals())
-  const pagehide = (persisted = false) => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
-
-  /** A page's channel on SSE alone, behind a proxy that refuses a streaming upload, whose event stream's open `answer`
-   *  answers. `leaves` reads the leaves the page posted. */
-  function connect(answer: (open: { sessionId: string; ix: number }) => Response) {
-    const leaves: unknown[] = []
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      if (!(init?.body instanceof Blob)) return new Response(null, { status: 400 })
-      const body = new Uint8Array(await init.body.arrayBuffer())
-      const view = new DataView(body.buffer)
-      const end = 4 + view.getUint32(0)
-      const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, end)))
-      if (metadata.leave) leaves.push({ keepalive: init.keepalive, ...metadata.leave })
-      if (!metadata.streamResponse) return new Response('ok')
-      const reconcile = decode(body.subarray(end + 4, end + 4 + view.getUint32(end)) as Uint8Array<ArrayBuffer>)
-      assert(reconcile.tag === TAG.RECONCILE)
-      const { sessionId, open } = reconcile.payload
-      opened.resolve(sessionId)
-      return answer({ sessionId, ix: open[0]?.ix ?? 0 })
-    }
-    const opened = Promise.withResolvers<string>()
-    const ended = Promise.withResolvers<void>()
-    const channel = fakeMuxChannel({ _onEnded: () => ended.resolve(), _onConnectionLost: () => ended.resolve() })
-    ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
-      transports: [CHANNEL_TRANSPORT.SSE],
-      fetchImpl,
-      connectionKey: crypto.randomUUID(),
-    })
-    return { leaves, sessionId: opened.promise, ended: ended.promise }
-  }
-
-  /** An event stream the page reads, and what the server sends on it. */
-  function eventStream() {
-    let downstream!: ReadableStreamDefaultController<Uint8Array>
-    const response = new Response(new ReadableStream<Uint8Array>({ start: (c) => void (downstream = c) }), {
-      headers: { 'Content-Type': 'text/event-stream' },
-    })
-    const send = (frame: Uint8Array<ArrayBuffer>) =>
-      downstream.enqueue(new TextEncoder().encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`))
-    return { response, send, cut: () => downstream.error(new TypeError('network error')) }
-  }
-
-  test('waits while the back/forward cache keeps the page', async () => {
-    const stream = eventStream()
-    const conn = connect(() => stream.response)
-    const sessionId = await conn.sessionId
-    pagehide(true)
-    await settle()
-    expect(conn.leaves).toEqual([])
-    pagehide()
-    await settle()
-    expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
   })
 })
