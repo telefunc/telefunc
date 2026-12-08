@@ -5,6 +5,8 @@ export {
   parseBarrierPayload,
   isCallWant,
   isChannelId,
+  isIssuedId,
+  isUint,
   MAX_U32,
   WIRE_MAX_CTRL_FRAME_BYTES,
 }
@@ -22,11 +24,12 @@ export type {
 
 import { MAX_CHANNELS_PER_CONNECTION, UPGRADE_MAX_ID_BYTES, type ChannelTransports } from '../constants.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
-import { textDecoder } from './envelope.js'
 import { HEADER } from './header.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
+
+const textDecoder = new TextDecoder()
 
 // ===== Reconcile payloads (JSON-encoded after the header) =====
 

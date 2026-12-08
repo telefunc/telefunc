@@ -5,6 +5,7 @@ import { encodeSseRequest } from '../../wire/envelope.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
+import { frameRefusal, wireEnd } from '../../refusal.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
@@ -248,39 +249,65 @@ describe('SSE batch POSTs behind a size cap', () => {
 })
 
 describe('SSE close POST', () => {
-  test('a connection whose channels all ended, then whose event stream the browser cut, says its page left', async () => {
-    const enc = new TextEncoder()
-    let downstream!: ReadableStreamDefaultController<Uint8Array>
-    const posted: { keepalive: boolean; metadata: Record<string, unknown> }[] = []
-    let sessionId = ''
-    let ix = -1
+  const enc = new TextEncoder()
+
+  /** A POST's metadata, and the frames after it. */
+  async function readPost(body: Blob) {
+    const bytes = new Uint8Array(await body.arrayBuffer())
+    const frames = 4 + new DataView(bytes.buffer).getUint32(0)
+    const metadata: Record<string, unknown> = JSON.parse(new TextDecoder().decode(bytes.subarray(4, frames)))
+    return { metadata, frames: bytes.subarray(frames) }
+  }
+
+  /** A page's channel on SSE alone, behind a proxy that refuses a streaming upload, whose event stream's open
+   *  `answerOpen` answers. `closes` reads the close POSTs the page sent. */
+  function connect(answerOpen: (open: { connId: unknown; sessionId: string; ix: number }) => Response) {
+    const posts: Promise<{ keepalive: boolean; metadata: Record<string, unknown> }>[] = []
     const fetchImpl: typeof fetch = async (_input, init) => {
       // The proxy refuses a streaming upload: the page sends in batch POSTs.
       if (!(init?.body instanceof Blob)) return new Response(null, { status: 400 })
-      const body = new Uint8Array(await init.body.arrayBuffer())
-      const view = new DataView(body.buffer)
-      const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + view.getUint32(0))))
-      posted.push({ keepalive: init.keepalive === true, metadata })
+      const read = readPost(init.body)
+      posts.push(read.then(({ metadata }) => ({ keepalive: init.keepalive === true, metadata })))
+      const { metadata, frames } = await read
       if (!metadata.streamResponse) return new Response('ok')
-      const reconcile = decode(body.subarray(4 + view.getUint32(0) + 4) as Uint8Array<ArrayBuffer>)
+      const reconcile = decode(frames.subarray(4) as Uint8Array<ArrayBuffer>)
       assert(reconcile.tag === TAG.RECONCILE)
-      sessionId = reconcile.payload.sessionId
-      ix = defined(reconcile.payload.open[0]).ix
-      return new Response(new ReadableStream<Uint8Array>({ start: (c) => void (downstream = c) }), {
-        headers: { 'Content-Type': 'text/event-stream' },
-      })
+      const { sessionId, open } = reconcile.payload
+      return answerOpen({ connId: metadata.connId, sessionId, ix: defined(open[0]).ix })
     }
     const ended = Promise.withResolvers<void>()
-    const channel = fakeMuxChannel({ _onConnectionLost: () => ended.resolve() })
+    const channel = fakeMuxChannel({ _onEnded: () => ended.resolve(), _onConnectionLost: () => ended.resolve() })
     ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
       transports: [CHANNEL_TRANSPORT.SSE],
       fetchImpl,
       connectionKey: crypto.randomUUID(),
     })
-    await vi.waitFor(() => expect(downstream).toBeDefined())
+    const closes = async () => (await Promise.all(posts)).filter(({ metadata }) => metadata.close === true)
+    return { ended: ended.promise, closes }
+  }
+
+  /** An event stream the page reads, and what the server sends on it. */
+  function eventStream() {
+    let downstream!: ReadableStreamDefaultController<Uint8Array>
+    const response = new Response(new ReadableStream<Uint8Array>({ start: (c) => void (downstream = c) }), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+    const send = (frame: Uint8Array<ArrayBuffer>) =>
+      downstream.enqueue(enc.encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`))
+    return { response, send, cut: () => downstream.error(new TypeError('network error')) }
+  }
+
+  test('a connection whose channels all ended, then whose event stream the browser cut, says its page left', async () => {
+    const stream = eventStream()
+    let open!: { connId: unknown; sessionId: string; ix: number }
+    const page = connect((answered) => {
+      open = answered
+      return stream.response
+    })
+    await vi.waitFor(() => expect(open).toBeDefined())
     // The server has none of the page's channels: its one channel ends.
     const reconciled = encode.reconciled({
-      sessionId,
+      sessionId: open.sessionId,
       open: [],
       reconnectTimeout: 60_000,
       idleTimeout: 60_000,
@@ -291,15 +318,30 @@ describe('SSE close POST', () => {
       ssePostIdleFlushDelay: 50,
       transports: [CHANNEL_TRANSPORT.SSE],
     })
-    for (const frame of [encode.attachResult(ix, null), reconciled])
-      downstream.enqueue(enc.encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`))
-    await ended.promise
+    for (const frame of [encode.attachResult(open.ix, null), reconciled]) stream.send(frame)
+    await page.ended
 
-    downstream.error(new TypeError('network error'))
-    await vi.waitFor(() => expect(posted.some(({ metadata }) => metadata.close === true)).toBe(true))
-    const opened = posted.find(({ metadata }) => metadata.streamResponse === true)
-    expect(posted.filter(({ metadata }) => metadata.close === true)).toEqual([
-      { keepalive: true, metadata: { connId: opened?.metadata.connId, close: true, hold: { sessionId, attempt: 1 } } },
+    stream.cut()
+    await vi.waitFor(async () => expect(await page.closes()).toHaveLength(1))
+    expect(await page.closes()).toEqual([
+      {
+        keepalive: true,
+        metadata: { connId: open.connId, close: true, hold: { sessionId: open.sessionId, attempt: 1 } },
+      },
     ])
+  })
+
+  test('a connection whose session the server ended on its event stream sends no close', async () => {
+    const stream = eventStream()
+    const page = connect(() => stream.response)
+    stream.send(encode.end(wireEnd(frameRefusal('unreadable', undefined))))
+    await page.ended
+    expect(await page.closes()).toEqual([])
+  })
+
+  test('a connection whose event stream the server refused to open sends no close', async () => {
+    const page = connect(() => new Response(null, { status: 403 }))
+    await page.ended
+    expect(await page.closes()).toEqual([])
   })
 })

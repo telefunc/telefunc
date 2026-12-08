@@ -22,6 +22,7 @@ export type { SseRequestMetadata }
 import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
+import { MAX_U32, isIssuedId, isUint } from './payloads.js'
 
 const textEncoderInstance = new TextEncoder()
 const textEncoder = {
@@ -201,11 +202,8 @@ function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
     kind = flag
   }
   if (kind !== 'close' || hold === undefined) return { connId, kind }
-  assertProtocol(isObject(hold), 'SSE close hold')
-  const { sessionId, attempt } = hold
-  assertProtocol(typeof sessionId === 'string', 'SSE close sessionId')
-  assertProtocol(typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0, 'SSE close attempt')
-  return { connId, kind, hold: { sessionId, attempt } }
+  assertProtocol(isObject(hold) && isIssuedId(hold.sessionId) && isUint(hold.attempt, MAX_U32), 'SSE close hold')
+  return { connId, kind, hold: { sessionId: hold.sessionId, attempt: hold.attempt } }
 }
 
 // ===== Indexed frame (streaming multiplexing) =====

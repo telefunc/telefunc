@@ -103,7 +103,7 @@ class SseTransport implements UpgradeSource {
   readonly carriesReconcileInOpen = true
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
-  /** `connId`'s wire opened, and the page neither closed it nor moved off it: the server may hold its session. */
+  /** The server may hold a session for `connId`'s wire: the page opened it, and neither end has ended it. */
   private opened = false
   link = this.newLink()
   /** How long a frame that rides waits for the next batch POST: the heartbeat's hold, which sizes a credit window's
@@ -537,6 +537,7 @@ class SseTransport implements UpgradeSource {
     this.closeStreamRequest()
     abortController.abort()
     this.openState = IDLE
+    if (answer.kind !== 'lost') this.opened = false
     this.settleDrained()
     this.owner.onTransportClosed(this, answer)
   }
@@ -573,6 +574,7 @@ class SseTransport implements UpgradeSource {
       if (this.transportAbort === abortController) {
         this.closeStreamRequest()
         this.openState = IDLE
+        if (end?.kind === 'session-ended') this.opened = false
         this.settleDrained()
         // Abort any outstanding batch so the next wire can send its outbox.
         abortController.abort()
@@ -1152,8 +1154,7 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
-    // The wire closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`, also one lost that no other took over
-    // from: the browser may cut a leaving page's stream before its `pagehide`.
+    // The wire closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`, also one lost before the `pagehide`.
     if (this.opened) this.postClose()
     abortController?.abort()
     this.closeAbandonedTransport()

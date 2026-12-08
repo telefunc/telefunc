@@ -206,9 +206,9 @@ class SseServerTransport {
     }
   }
 
-  /** The page left for good: the session its newest wire or probe has ends (`pageHold`), also where the page lost
-   *  that wire or it is a WebSocket the session moved to, and its wire closes as a WebSocket's does when its page
-   *  leaves. One its page lost first has left its session's channels waiting for a reconnect, which end now. */
+  /** The page left for good: its wire closes as a WebSocket's does when its page leaves. One its page lost first has
+   *  left its session's channels waiting for a reconnect, which end now. `pageHold`: the session of the page's newest
+   *  wire or probe, which ends also where the page lost that wire or the session moved to a WebSocket. */
   private handleClosePost(connId: string, pageHold: SessionHold | undefined): SseChannelHttpResponse {
     if (pageHold) this.mux.endSession(pageHold)
     const wire = this.mux.getWireByConnId<SseWire>(connId)
