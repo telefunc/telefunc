@@ -1107,6 +1107,7 @@ class ChannelMux implements UpgradeStagesOwner {
   private releaseSession(entry: WireEntry): void {
     const session = entry.holds
     if (session === null) return
+    entry.state.awaited.stop()
     entry.holds = null
     session.holder = null
     this.sessions.dropIfEmpty(session)
