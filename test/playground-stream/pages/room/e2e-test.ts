@@ -2278,7 +2278,6 @@ function testRoomPublishHold() {
   )
 }
 
-/** Tests that wait out Room's fixed timeouts, run in one lane. */
 /** A participant's presence, on pages and between them: what each view shows, how often, and what it costs. */
 function testRoomPresence(lane: LaneView) {
   testRoomScenario<{ shown: unknown[]; perSecond: number; changes: number }>(
@@ -2358,6 +2357,7 @@ function testRoomPresence(lane: LaneView) {
   })
 }
 
+/** Tests that wait out Room's fixed timeouts, run in one lane. */
 function testRoomRedisSubscriberDropped() {
   testRoomScenario<{ published: number; publishedWhileDown: number; received: number; reported: number }>(
     'subscriber-dropped',
