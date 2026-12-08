@@ -257,8 +257,11 @@ class RoomState {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
 
+  /** `cb` is fired at the end of the task too, so it can deliver the presence as it is then. */
   onPresence(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
-    return this.register(this.presenceListeners, cb, { adder, options: opts })
+    const stop = this.register(this.presenceListeners, cb, { adder, options: opts })
+    this.presenceChanged()
+    return stop
   }
 
   // A member's own listeners: one added after the member left is never held, as its listeners went at its leave.
@@ -314,7 +317,7 @@ class RoomState {
   }
 
   // Each of these tells one change of the model, while this state has a listener.
-  /** What `snapshot()` shows changed, which may change who `presence()` lists. */
+  /** What `snapshot()` shows changed, which may change the presence `onPresence()` lists. */
   changed(): void {
     this.presenceChanged()
     if (this.changeDue) return

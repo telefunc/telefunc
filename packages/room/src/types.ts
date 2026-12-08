@@ -165,7 +165,7 @@ type RoomSnapshotView<M extends RoomMeta = RoomMeta, P extends ParticipantMeta =
   readonly participants: readonly RemoteParticipant<P, Pub>[]
 }
 
-/** One participant's presence, as `room.presence()` lists it. */
+/** One participant's presence, as `room.onPresence()` lists it. */
 type ParticipantPresence<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
@@ -240,7 +240,7 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
 
 /** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
  *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
- *  listen to it or have joined it. `presence()` says when the other participants' presence is current. */
+ *  listen to it or have joined it. */
 type Room<
   M extends RoomMeta = RoomMeta,
   P extends ParticipantMeta = ParticipantMeta,
@@ -294,19 +294,18 @@ type Room<
   onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
 
   /** Anything `snapshot()` shows changed: someone joined or left, a participant's `meta`, connection or a field a
-   *  package adds, the room's `meta`, or the room closed. Pairs with `snapshot()`. */
-  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
+   *  package adds, the room's `meta`, or the room closed. Gets the new `snapshot()`. */
+  onChange(callback: (snapshot: RoomSnapshotView<M, P, Pub>) => void, options?: { signal?: AbortSignal }): () => void
   /** Immutable whole-room view, reference-stable until the next change. */
   snapshot(): RoomSnapshotView<M, P, Pub>
 
-  /** Someone's presence changed: each participant's at most about 30 times a second. Pairs with `presence()`. */
-  onPresence(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The presence of each participant that has one and is connected, in the order `snapshot()` lists them.
-   *  Immutable and reference-stable until someone's presence changes; an entry that didn't change is the same object.
-   *  On a page, the other participants' presence is current only while the page has an `onPresence()` listener. On a
-   *  server, it lists participants connected to other servers only while this server has an `onPresence()` listener,
-   *  or a page connected to it has one. */
-  presence(): readonly ParticipantPresence<P, Pub, Pres>[]
+  /** The presence of each participant that has one, in the order `snapshot()` lists them: once right after you add the
+   *  listener, then each time it changes, each participant's at most about 30 times a second. The list is immutable,
+   *  and an entry that didn't change is the same object. */
+  onPresence(
+    callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
+    options?: { signal?: AbortSignal },
+  ): () => void
 } & RoomShield<Pub, Pres>
 
 /** Your returnable participant handle, returned by `join()`. */

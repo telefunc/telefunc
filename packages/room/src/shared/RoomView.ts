@@ -344,16 +344,22 @@ class RoomView {
     return this._remotes.state.onClose(callback, options, this._remotes.adder)
   }
 
-  onChange(callback: () => void, options?: ListenerOptions): () => void {
-    return this._remotes.state.onChange(callback, options, this._remotes.adder)
+  onChange(callback: (snapshot: RoomSnapshotView) => void, options?: ListenerOptions): () => void {
+    const remotes = this._remotes
+    return remotes.state.onChange(() => callback(remotes.snapshot()), options, remotes.adder)
   }
 
-  presence(): readonly ParticipantPresence[] {
-    return this._read.presence()
-  }
-
-  onPresence(callback: () => void, options?: ListenerOptions): () => void {
-    return this._remotes.state.onPresence(callback, options, this._remotes.adder)
+  /** The state fires its listeners on any change that may change the list: each listener gets a list it didn't get. */
+  onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
+    const remotes = this._remotes
+    let delivered: readonly ParticipantPresence[] | null = null
+    const deliver = () => {
+      const presence = remotes.presence()
+      if (presence === delivered) return
+      delivered = presence
+      return callback(presence)
+    }
+    return remotes.state.onPresence(deliver, options, remotes.adder)
   }
 }
 

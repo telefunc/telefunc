@@ -8,8 +8,14 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 /** The next `Room.get()` builds a replica of its own, with an instance of its own, as another process would. */
 const inAnotherProcess = () => hostLocal(Symbol.for('telefunc.room.replicas'), () => new Map()).clear()
 
-const shown = (room: Room) =>
-  room.presence().map(({ participant, state }) => [(participant.meta as { name: string }).name, state])
+/** What `room`'s `onPresence()` listeners got last, by participant name. */
+const shownBy = (room: Room) => {
+  let shown: unknown[] = []
+  const stop = room.onPresence((presence) => {
+    shown = presence.map(({ participant, state }) => [(participant.meta as { name: string }).name, state])
+  })
+  return { shown: () => shown, stop }
+}
 
 it("drops a member's presence it cleared while another process's presence lane was stopped", async () => {
   const roomA = await Room.create(`remote-presence-stop-${crypto.randomUUID()}`)
@@ -18,21 +24,19 @@ it("drops a member's presence it cleared while another process's presence lane w
   inAnotherProcess()
   const roomB = await Room.get(roomA.id)
   roomB.onChange(() => {})
-  const stopListening = roomB.onPresence(() => {})
+  const listening = shownBy(roomB)
   await wait(100)
   bob.setPresence({ typing: true })
   await wait(100)
-  const whileListening = shown(roomB)
-  stopListening()
+  const whileListening = listening.shown()
+  listening.stop()
   await wait(100)
-  const stopped = shown(roomB)
   bob.setPresence(null)
   await wait(100)
-  roomB.onPresence(() => {})
+  const again = shownBy(roomB)
   await wait(200)
-  expect({ whileListening, stopped, again: shown(roomB) }).toEqual({
+  expect({ whileListening, again: again.shown() }).toEqual({
     whileListening: [['Bob', { typing: true }]],
-    stopped: [],
     again: [],
   })
 })
@@ -63,18 +67,18 @@ it("drops a member's presence it cleared while another process's presence lane w
   const tia = await roomA.join({ meta: { name: 'Tia' } })
   inAnotherProcess()
   const roomB = await Room.get(roomA.id)
-  roomB.onPresence(() => {})
+  const { shown } = shownBy(roomB)
   await wait(100)
   bob.setPresence({ typing: true })
   tia.setPresence({ typing: true })
   await wait(100)
-  const beforeLoss = shown(roomB)
+  const beforeLoss = shown()
   transition('lost')
   bob.setPresence(null)
   await wait(100)
   transition('ready')
   await wait(200)
-  expect({ beforeLoss, recovered: shown(roomB) }).toEqual({
+  expect({ beforeLoss, recovered: shown() }).toEqual({
     beforeLoss: [
       ['Bob', { typing: true }],
       ['Tia', { typing: true }],

@@ -174,9 +174,15 @@ async function createRoom(label: string) {
   return [roomId, await onGetRoom(roomId)] as const
 }
 
+/** Each participant's name and presence, as a room's `onPresence()` listener got them. */
+function named(presence: Presence) {
+  return presence.map(({ participant, state }) => [participant.meta.name, state])
+}
+
 let selfCloseBase = ''
 
 type RoomView = Awaited<ReturnType<typeof onGetRoom>>
+type Presence = Parameters<Parameters<RoomView['onPresence']>[0]>[0]
 type ServerJoined = Awaited<ReturnType<typeof onJoinAsServerSelf>>
 
 /** The join the `away-join` card starts when its second button is clicked. */
@@ -680,7 +686,7 @@ function Room() {
         // Presence too: the shield drops what a hostile page sends past the type, and a value over 4 KiB never leaves.
         const watcher = await onGetRoom(roomId)
         const presence: unknown[] = []
-        watcher.onPresence(() => presence.push(...watcher.presence().map(({ state }) => state)))
+        watcher.onPresence((shown) => presence.push(...shown.map(({ state }) => state)))
         // @ts-expect-error The presence has no number `x`.
         me.setPresence({ x: 'left' })
         await new Promise((resolve) => setTimeout(resolve, 200))
@@ -706,17 +712,20 @@ function Room() {
         await pollUntil(() => ({ done: watcher.count === 1 }))
         let calls = 0
         let changes = 0
-        watcher.onPresence(() => calls++)
+        let latest: Presence = []
+        watcher.onPresence((presence) => {
+          calls++
+          latest = presence
+        })
         watcher.onChange(() => changes++)
         const start = performance.now()
         for (let x = 1; x <= 120; x++) {
           me.updatePresence({ x })
           await new Promise((resolve) => setTimeout(resolve, 8))
         }
-        const shown = () => watcher.presence().map(({ participant, state }) => [participant.meta.name, state])
-        await pollUntil(() => ({ done: watcher.presence()[0]?.state.x === 120 }))
+        await pollUntil(() => ({ done: latest[0]?.state.x === 120 }))
         const perSecond = Math.round(calls / ((performance.now() - start) / 1000))
-        setResult(JSON.stringify({ shown: shown(), perSecond, changes }))
+        setResult(JSON.stringify({ shown: named(latest), perSecond, changes }))
       })}
 
       {scenario(
@@ -728,17 +737,21 @@ function Room() {
           const watcher = await onGetRoom(roomId)
           const me = await room.join({ meta: { name: 'Quiet' }, selfDelivery: false })
           const lone = await onJoinAsServer(roomId, 'Lone')
-          room.onPresence(() => {})
-          watcher.onPresence(() => {})
+          let own: Presence = []
+          let watched: Presence = []
+          room.onPresence((presence) => {
+            own = presence
+          })
+          watcher.onPresence((presence) => {
+            watched = presence
+          })
           me.setPresence({ at: 1 })
           lone.setPresence({ at: 2 })
-          const shown = (view: RoomView) =>
-            view.presence().map(({ participant, state }) => [participant.meta.name, state])
-          await pollUntil(() => ({ done: watcher.presence().length === 2 && room.presence().length === 1 }))
-          const before = { watcher: shown(watcher), own: shown(room), mine: me.presence }
+          await pollUntil(() => ({ done: watched.length === 2 && own.length === 1 }))
+          const before = { watcher: named(watched), own: named(own), mine: me.presence }
           await me.leave()
-          await pollUntil(() => ({ done: watcher.presence().length === 1 }))
-          setResult(JSON.stringify({ ...before, afterLeave: shown(watcher), mineAfterLeave: me.presence }))
+          await pollUntil(() => ({ done: watched.length === 1 }))
+          setResult(JSON.stringify({ ...before, afterLeave: named(watched), mineAfterLeave: me.presence }))
         },
       )}
 
