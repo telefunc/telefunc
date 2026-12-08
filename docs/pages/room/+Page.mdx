@@ -129,7 +129,7 @@ board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefin
 room.onPresence(() => drawCursors(room.presence()))
 ```
 
-The list from `room.presence()` holds one `{ participant, state }` per connected participant with presence, in the order of `snapshot().participants`. In React:
+Each entry of `room.presence()` is `{ participant, state }`, for each connected participant with presence, in the order of `snapshot().participants`. In React:
 
 ```jsx
 // Board.jsx
@@ -146,11 +146,13 @@ function Cursors({ room }) {
 }
 ```
 
-Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence. A participant who joins later sees everyone's presence at once. Your own presence is listed too, unless you joined with `selfDelivery: false`; `me.presence` reads it either way. Presence changes don't fire `room.onChange()`. To check presence against a type, pass that type as the <Link href="#check-the-message-type">fourth type parameter</Link>.
+Use `updatePresence()` to change selected fields (`undefined` removes a field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence.
 
-> Presence is kept in memory only, up to 4 KiB serialized per participant: `setPresence()` and `updatePresence()` throw on a larger one. A participant's presence is removed when it leaves or disconnects, and restored when it reconnects.
+A participant who joins later sees everyone's presence at once. Your own presence is listed too, unless you joined with `selfDelivery: false`. `me.presence` reads it either way. To check presence against a type, pass that type as the <Link href="#check-the-message-type">fourth type parameter</Link>.
 
-> On a server, read `room.presence()` in a `room.onPresence()` listener: when you <Link href="#run-on-multiple-servers">run on multiple servers</Link>, a server with no `onPresence()` listener may leave out the participants connected to other servers.
+> Presence is kept in memory only, up to 4 KiB serialized per participant: `setPresence()` and `updatePresence()` throw on a larger one, and the server drops a page's presence that fails the type check. A participant's presence is removed when it leaves or disconnects, and restored when it reconnects.
+
+> Read `room.presence()` in a `room.onPresence()` listener: presence changes don't fire `room.onChange()`, and a page with no `onPresence()` listener doesn't receive the other participants' presence. When you <Link href="#run-on-multiple-servers">run on multiple servers</Link>, a server receives the presence of participants connected to other servers only while it, or a page connected to it, has an `onPresence()` listener.
 
 ## Check the message type
 

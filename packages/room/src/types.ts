@@ -240,7 +240,7 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
 
 /** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
  *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
- *  listen to it or have joined it; `presence()` says when it lists other servers' participants. */
+ *  listen to it or have joined it. `presence()` says when the other participants' presence is current. */
 type Room<
   M extends RoomMeta = RoomMeta,
   P extends ParticipantMeta = ParticipantMeta,
@@ -303,8 +303,9 @@ type Room<
   onPresence(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The presence of each participant that has one and is connected, in the order `snapshot()` lists them.
    *  Immutable and reference-stable until someone's presence changes; an entry that didn't change is the same object.
-   *  On a server, it lists participants connected to other servers only while this server has an `onPresence()`
-   *  listener, or a page connected to it has one. */
+   *  On a page, the other participants' presence is current only while the page has an `onPresence()` listener. On a
+   *  server, it lists participants connected to other servers only while this server has an `onPresence()` listener,
+   *  or a page connected to it has one. */
   presence(): readonly ParticipantPresence<P, Pub, Pres>[]
 } & RoomShield<Pub, Pres>
 
