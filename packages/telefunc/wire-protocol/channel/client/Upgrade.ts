@@ -351,7 +351,7 @@ class Upgrade implements ProbeOwner {
       adopted = true
       return { tag: 'flipped', completion: this.flip(to) }
     } finally {
-      // A target it didn't adopt goes with it: its probe closes with the attempt, then its page listener.
+      // A target it didn't adopt goes with it: its probe closes with the attempt, and the transport is disposed.
       if (!adopted) {
         attempt.abort()
         to.dispose()
