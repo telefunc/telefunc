@@ -8,7 +8,8 @@ import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
-import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
+import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
+import type { Client } from '../client/createClient.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
 import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
@@ -48,7 +49,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions = {
+type CloudflareOptions<T extends Telefunctions<T>> = {
   bindingName?: string
   kvBindingName?: string
   instanceName?: string
@@ -57,7 +58,9 @@ type CloudflareOptions = {
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
   /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
-  telefunctions?: Telefunctions
+  telefunctions?: T
+  /** A `createClient()` client whose calls run `telefunctions` in this process, see https://telefunc.com/createClient#server-side-rendering */
+  client?: Client<NoInfer<T>>
 }
 
 type ServeInput = {
@@ -70,14 +73,14 @@ interface TelefuncServe {
   TelefuncDurableObject: new (ctx: DurableObjectState, env: Cloudflare.Env) => DurableObject
 }
 
-interface Telefunc extends TelefuncServe {}
-class Telefunc {
-  constructor(options?: CloudflareOptions) {
+interface Telefunc<T extends Telefunctions<T> = Telefunctions> extends TelefuncServe {}
+class Telefunc<T extends Telefunctions<T> = Telefunctions> {
+  constructor(options?: CloudflareOptions<T>) {
     return telefunc(options)
   }
 }
 
-function telefunc(options?: CloudflareOptions): TelefuncServe {
+function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): TelefuncServe {
   setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
   const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
   const kvBindingName = options?.kvBindingName ?? 'TelefuncKV'
@@ -87,7 +90,7 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
   const telefunctions = options?.telefunctions
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  bindTelefunctions({ telefunctions, client: options?.client })
 
   const crosswsAdapter = crossws({
     bindingName,

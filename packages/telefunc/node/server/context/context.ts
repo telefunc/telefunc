@@ -18,7 +18,7 @@ type Context = {
 // ── Storage ────────────────────────────────────────────────────────
 
 type ContextGetter = () => Context | null
-type RestoreContext = <T>(context: Context, fn: () => T) => T
+type RestoreContext = <T>(context: Context | null, fn: () => T) => T
 type ProvideTelefuncContext = (context: Telefunc.Context) => void
 
 const globalObject = getGlobalObject<{
@@ -42,7 +42,8 @@ function getRawContext(): Context | null {
   return globalObject.getContext()
 }
 
-function restoreContext<T>(context: Context, fn: () => T): T {
+/** Runs `fn` with `context`: with `null`, with none. */
+function restoreContext<T>(context: Context | null, fn: () => T): T {
   globalObject.neverRestored = false
   return globalObject.restoreContext(context, fn)
 }

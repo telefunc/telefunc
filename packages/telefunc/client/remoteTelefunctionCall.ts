@@ -6,7 +6,7 @@ import { serializeTelefunctionArguments } from './remoteTelefunctionCall/seriali
 import { resolveRoute } from './remoteTelefunctionCall/resolveRoute.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 import { getClientExtensionTypes } from './clientConfig.js'
-import type { ClientState } from './createClient.js'
+import type { ClientState } from './clientState.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
@@ -74,7 +74,7 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     connectionKey: options?.channel?.connectionKey,
     channelIdleTimeout: options?.channel?.idleTimeout,
     extensions: options?.extensions,
-    abortController: abort.controller,
+    abort,
   }
   const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
   return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })

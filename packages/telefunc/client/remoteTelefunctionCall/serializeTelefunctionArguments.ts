@@ -11,7 +11,9 @@ import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/r
 import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { abortOnSignal, makeAbortError } from './errors.js'
+import { makeAbortError } from './errors.js'
+import type { CallAbort } from './CallAbort.js'
+import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
@@ -24,7 +26,7 @@ type CallContext = {
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
-  abortController: AbortController
+  abort: CallAbort
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
@@ -66,7 +68,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
-  const abortSignal = callContext.abortController.signal
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
@@ -101,8 +102,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    callContext.session.gcRegistry.register(value, close)
-    abortOnSignal(abortSignal, abort, callContext)
+    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
     requestCloseHandlers.push(close)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized

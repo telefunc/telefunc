@@ -4,7 +4,8 @@ import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
-import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
+import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
+import type { Client } from '../client/createClient.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
@@ -49,9 +50,11 @@ interface TelefuncServe<Req extends NodeRequest, Res extends ServerResponse> {
   serve(input: ServeInputRequest): Promise<Response | undefined>
 }
 
-type TelefuncOptions = {
+type TelefuncOptions<T extends Telefunctions<T>> = {
   /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
-  telefunctions?: Telefunctions
+  telefunctions?: T
+  /** A `createClient()` client whose calls run `telefunctions` in this process, see https://telefunc.com/createClient#server-side-rendering */
+  client?: Client<NoInfer<T>>
 }
 
 const globalObject = getGlobalObject('serve/node.ts', {
@@ -60,18 +63,26 @@ const globalObject = getGlobalObject('serve/node.ts', {
   ws: undefined as ReturnType<typeof crossws> | undefined,
 })
 
-interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
-  extends TelefuncServe<Req, Res> {}
-class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor(options?: TelefuncOptions) {
-    return telefunc<Req, Res>(options)
+interface Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> extends TelefuncServe<Req, Res> {}
+class Telefunc<
+  Req extends NodeRequest = NodeRequest,
+  Res extends ServerResponse = ServerResponse,
+  T extends Telefunctions<T> = Telefunctions,
+> {
+  constructor(options?: TelefuncOptions<T>) {
+    return telefunc<Req, Res, T>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
+function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends Telefunctions<T>>({
   telefunctions,
-}: TelefuncOptions = {}): TelefuncServe<Req, Res> {
-  if (telefunctions !== undefined) assertTelefunctions(telefunctions)
+  client,
+}: TelefuncOptions<T> = {}): TelefuncServe<Req, Res> {
+  bindTelefunctions({ telefunctions, client })
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {

@@ -1,7 +1,8 @@
 export { CallAbort }
 
 import type { TelefuncId } from '../../shared/TelefuncId.js'
-import { throwAbortError } from './errors.js'
+import type { AbortError } from '../../shared/Abort.js'
+import { makeAbortError, throwAbortError } from './errors.js'
 
 /** A call's abort: by the caller's `signal`, or by `abort(call)`. */
 class CallAbort {
@@ -17,6 +18,32 @@ class CallAbort {
 
   get signal(): AbortSignal {
     return this.controller.signal
+  }
+
+  /** Calls `listener` with the call's Abort error once the call aborts, now if it did. Returns its removal. */
+  onAbort(listener: (abortError: AbortError) => void): () => void {
+    const { id, signal } = this
+    // The listener keeps the call's id alone: a signal that outlives the call keeps nothing the call was passed.
+    const onAbort = () => listener(makeAbortError(undefined, id))
+    if (signal.aborted) {
+      onAbort()
+      return () => {}
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    return () => signal.removeEventListener('abort', onAbort)
+  }
+
+  /** `value`, or the call's Abort error if the call aborts first. */
+  async race<T>(value: T | PromiseLike<T>): Promise<T> {
+    let forgetAbort = () => {}
+    const aborted = new Promise<never>((_, reject) => {
+      forgetAbort = this.onAbort(reject)
+    })
+    try {
+      return await Promise.race([aborted, value])
+    } finally {
+      forgetAbort()
+    }
   }
 
   /** Fails the call as `makeHttpRequest()` fails one its abort cut. */
