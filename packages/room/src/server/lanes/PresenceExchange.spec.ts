@@ -30,19 +30,27 @@ function exchangeOf() {
     events.set(body, JSON.parse(payload as string))
     return body
   })
-  /** A page that holds each body until it takes it. */
+  /** A page that holds each body until it takes it, and takes none while its wire is detached. */
   const pageOf = () => {
     const got: RoomPresenceEvent[] = []
     let holds = false
+    let isAttached = true
     const page: PresencePage = {
-      takesPresence: () => !holds,
+      get isAttached() {
+        return isAttached
+      },
+      takesPresence: () => isAttached && !holds,
       relayEventBody: (body) => {
         holds = true
         got.push(events.get(body)!)
       },
     }
     exchange.want(page, true)
-    return { got, take: () => (holds = false) }
+    const attach = (on: boolean) => {
+      isAttached = on
+      if (on) exchange.attached(page)
+    }
+    return { got, take: () => (holds = false), attach }
   }
   return { model, exchange, relays, pageOf, tick: () => vi.advanceTimersByTimeAsync(33) }
 }
@@ -84,6 +92,27 @@ it('sends a page that fell behind all of it once it took what it held, losing no
         ],
       },
       { __r: 'presence', entries: [['a', 'a3']] },
+    ],
+  })
+})
+
+it('arms no timer for a detached page that fell behind, and sends it all of it once it attaches', async () => {
+  const { exchange, pageOf, tick } = exchangeOf()
+  const page = pageOf()
+  await tick()
+  page.take()
+  page.attach(false)
+  exchange.set('a', 'a1')
+  await tick()
+  const timersWhileAway = vi.getTimerCount()
+  await vi.advanceTimersByTimeAsync(10_000)
+  page.attach(true)
+  await tick()
+  expect({ timersWhileAway, page: page.got }).toEqual({
+    timersWhileAway: 0,
+    page: [
+      { __r: 'presence', entries: [], all: true },
+      { __r: 'presence', entries: [['a', 'a1']], all: true },
     ],
   })
 })

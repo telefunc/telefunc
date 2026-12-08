@@ -285,9 +285,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** The stub's client attached: the roster is read again unless the view is current, which tells every client its
-   *  drift, and the client gets the room's meta and the demand for the members it holds. */
+   *  drift, and the client gets the room's meta, the demand for the members it holds, and the presence it missed. */
   onStubAttached(stub: RoomStub): void {
     void this.authority.ensureRoster().catch(reportRoomError)
+    this.presenceExchange.attached(stub)
     stub.relayEvent({ __r: 'update', seq: this.model.metaSeq, meta: this.model.metaEntries() })
     for (const member of stub.heldMembers()) {
       stub.relayEvent({ __r: 'demand-state', member, tracks: watchStates(this.incomingDemand.watchesOf(member)) })
