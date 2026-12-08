@@ -82,10 +82,6 @@ export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** How long to wait for the probe WebSocket to open. */
 export const WS_PROBE_TIMEOUT_MS = 3_000
 
-/** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
- *  with 1001, as a browser does for a page that unloads, and the page will come back. */
-export const WS_CLOSE_PAGE_LEFT = 4000
-
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */

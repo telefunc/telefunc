@@ -4,7 +4,7 @@ import { defineHooks, type Hooks, type Message, type Peer } from 'crossws'
 import { handleError } from '../../../node/server/runTelefunc/handleError.js'
 import { enableWebSocket } from '../../../node/server/serverConfig.js'
 import { readRequestUrl } from '../../../utils/getUrlPathname.js'
-import { CHANNEL_TRANSPORT, WS_CLOSE_PAGE_LEFT, WS_CLOSE_REFUSED, WS_CLOSE_WIRE_VERSION } from '../../constants.js'
+import { CHANNEL_TRANSPORT, WS_CLOSE_REFUSED, WS_CLOSE_WIRE_VERSION } from '../../constants.js'
 import { wireEnd } from '../../refusal.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { getChannelMux } from './ChannelMux.js'
@@ -78,13 +78,9 @@ function getTelefuncChannelOptions({
       (peer) => mux.endFault(peer, { scope: 'loss' }),
       handleError,
     ),
-    // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
-    close: guardCrosswsHook(
-      (peer, details: Parameters<Hooks['close']>[1]) =>
-        mux.onWireClosed(peer, details.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
-      null,
-      handleError,
-    ),
+    // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here. A page that
+    // leaves says so in its leave request, so a close is a loss.
+    close: guardCrosswsHook((peer) => mux.onWireClosed(peer, 'transient'), null, handleError),
     error: guardCrosswsHook((peer) => mux.onWireClosed(peer, 'transient'), null, handleError),
     drain: guardCrosswsHook((peer) => mux.onWireDrain(peer), null, handleError),
   })

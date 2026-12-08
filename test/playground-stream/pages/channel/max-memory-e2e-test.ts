@@ -14,7 +14,6 @@ import {
   MAX_CHANNELS_PER_CONNECTION,
   WIRE_RECV_BACKLOG_BASE_FRAMES,
   WIRE_VERSION,
-  WS_CLOSE_PAGE_LEFT,
 } from '../../../../packages/telefunc/wire-protocol/constants'
 import { encodeSseRequest } from '../../../../packages/telefunc/wire-protocol/wire/envelope'
 import {
@@ -87,13 +86,17 @@ async function openUnreadEventStream() {
   }
 }
 
-/** The WebSockets `openWebSocket()` opened that the test hasn't closed yet. */
+/** The WebSockets `openWebSocket()` opened that the test hasn't closed yet, and the sessions `openChannelPair()` opened. */
 const webSockets = new Set<WebSocket>()
+const sessions = new Set<string>()
 
-/** Each test that opens a WebSocket closes them all as it ends, however it ends. */
-function closeWebSockets() {
-  for (const ws of webSockets) ws.close(WS_CLOSE_PAGE_LEFT)
+/** Each test that opens a WebSocket closes them all as it ends, however it ends, and its pages leave. */
+async function closeWebSockets() {
+  for (const ws of webSockets) ws.close()
   webSockets.clear()
+  const leaves = [...sessions].map((sessionId) => postSse(encodeSseRequest({ leave: { sessionId, attempt: 2 } })))
+  sessions.clear()
+  await Promise.all(leaves)
 }
 
 /** A WebSocket of a page of the test's own, through `origin`: the texts it receives, the upgrades it is READY for, and
@@ -144,6 +147,7 @@ async function openChannelPair(origin?: string) {
   expect(call.ok).toBe(true)
   const { ids } = JSON.parse(await call.text()).ret as { ids: [string, string] }
   const sessionId = crypto.randomUUID()
+  sessions.add(sessionId)
   const first = await openWebSocket(origin)
   const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0, initial: true as const }))
   first.send([encode.reconcile({ sessionId, attempt: 1, open })])
@@ -443,7 +447,7 @@ function testMaxMemory(lane: LaneView) {
         await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
         expect((await serverState())[`channelPair_${other}`]).toBe(undefined)
       } finally {
-        closeWebSockets()
+        await closeWebSockets()
       }
     })
 
@@ -460,7 +464,7 @@ function testMaxMemory(lane: LaneView) {
           ])
         })
       } finally {
-        closeWebSockets()
+        await closeWebSockets()
       }
     })
 
@@ -494,7 +498,7 @@ function testMaxMemory(lane: LaneView) {
         const state = await serverState()
         expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
       } finally {
-        closeWebSockets()
+        await closeWebSockets()
         await proxy.close()
       }
     })
@@ -517,7 +521,7 @@ function testMaxMemory(lane: LaneView) {
         const state = await serverState()
         expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
       } finally {
-        closeWebSockets()
+        await closeWebSockets()
       }
     })
   }

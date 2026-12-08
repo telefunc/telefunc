@@ -5,7 +5,6 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_TRANSPORT,
-  WS_CLOSE_PAGE_LEFT,
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
   WS_PROBE_TIMEOUT_MS,
@@ -442,7 +441,7 @@ class WsTransport implements UpgradeTarget {
       pageSocket.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
       try {
-        ws.close(WS_CLOSE_PAGE_LEFT)
+        ws.close()
       } catch {}
     }
     this.closeAbandonedTransport()
