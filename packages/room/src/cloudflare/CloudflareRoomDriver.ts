@@ -120,7 +120,7 @@ class CloudflareRoomDriver implements RoomDriver {
   relay(roomId: string, inc: string, payload: Uint8Array): void {
     const relay = (stub: CloudflareRoomAuthorityStub) => stub.relayPresence(inc, payload)
     const session = currentRoomSessionSubscriptions(this)
-    // A lost relay is asked for again once the subscribers' lane recovers.
+    // A failed relay is dropped until the member's next change, or an ask from a process whose presence lane restarts.
     void (session ? session.callAuthority(roomId, relay) : relay(this.stub(roomId))).catch(() => {})
   }
 

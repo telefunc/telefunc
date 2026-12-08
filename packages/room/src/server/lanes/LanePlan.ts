@@ -294,8 +294,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this._observing = observing
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
-    if (open && (this.roles.presenceListened || this.presenceExchange.wanted)) this.presenceLane.start()
-    else this.presenceLane.stop()
+    this.syncPresenceLane(open && (this.roles.presenceListened || this.presenceExchange.wanted))
     const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
     if ((becomesObserved && model.rosterKnown) || (open && !model.rosterKnown && needsRoster)) {
       this.owner.laneEvent('roster-needed')
@@ -613,6 +612,17 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.demandExchange.forget()
   }
 
+  private syncPresenceLane(wanted: boolean): void {
+    const lane = this.presenceLane
+    if (wanted) {
+      lane.start()
+      return
+    }
+    if (!lane.wanted) return
+    lane.stop()
+    this.presenceExchange.forgetRelayed()
+  }
+
   /** `LaneSubscriptionOwner`: a lane of this incarnation. */
   get roomId(): string {
     return this.incarnation.id
@@ -663,7 +673,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       return
     }
     if (address.kind === 'presence') {
-      if (!pending && lane.wanted) this.presenceExchange.ask()
+      // A lane that goes pending may miss a relay; forgotten now, not once ready, as one may come while it is lost.
+      if (pending) this.presenceExchange.forgetRelayed()
+      else if (lane.wanted) this.presenceExchange.ask()
       return
     }
     if (address.kind === 'control') {

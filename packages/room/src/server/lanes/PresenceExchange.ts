@@ -38,8 +38,9 @@ type PresenceExchangeOptions = {
 
 /** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
  *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed, or
- *  all of it once it caught up. A process whose presence lane delivers, from now on or again, asks the others for all of
- *  theirs. Nothing is stored: a member's presence lives in the memory of the processes that follow the room. */
+ *  all of it once it caught up. A process whose presence lane stops or may miss a relay forgets what the others relayed,
+ *  and asks them for all of theirs once it delivers again. Nothing is stored: a member's presence lives in the memory of
+ *  the processes that follow the room. */
 class PresenceExchange {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
@@ -104,6 +105,17 @@ class PresenceExchange {
     this.owned.delete(member)
     this.outgoing.delete(member)
     this.incoming.delete(member)
+  }
+
+  /** The presence lane stopped or may miss a relay, such as a clear: what the other processes relayed lapses, and each
+   *  page that wants presence is sent all of it again. */
+  forgetRelayed(): void {
+    for (const member of this.incoming.keys()) if (!this.owned.has(member)) this.incoming.delete(member)
+    for (const { id, presence } of this.model.entries()) {
+      if (presence !== null && !this.owned.has(id)) this.model.setPresence(id, null)
+    }
+    for (const page of this.pages) this.catchingUp.add(page)
+    if (this.pages.size > 0) this.tick.due()
   }
 
   /** A page wants presence or no longer: one that starts is sent all of it. */

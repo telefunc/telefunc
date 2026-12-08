@@ -3,7 +3,7 @@ import { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
 import type { PresenceEntry, RoomPresenceEvent } from '../../shared/protocol.js'
-import { decodeRoomText } from './lanes.js'
+import { decodeRoomText, encodeRoomRecord } from './lanes.js'
 import { PresenceExchange, type PresencePage } from './PresenceExchange.js'
 
 afterEach(() => {
@@ -108,5 +108,38 @@ it("takes a member's presence when it leaves, and relays what the members here h
       [['a', 'a1']],
     ],
     presence: [['a', 'a1']],
+  })
+})
+
+it('forgets what other processes relayed once its lane may miss a relay, and sends a page all of it again', async () => {
+  const { model, exchange, pageOf, tick } = exchangeOf()
+  const relayed = (entries: PresenceEntry[]) => exchange.onRelay(encodeRoomRecord({ instance: 'there', entries }))
+  const page = pageOf()
+  exchange.set('b', 'b1')
+  relayed([['a', 'a1']])
+  await tick()
+  page.take()
+  relayed([['a', 'a2']])
+  exchange.forgetRelayed()
+  await tick()
+  expect({
+    page: page.got,
+    presence: [...model.entries()].map(({ id, presence }) => [id, presence?.serialized]),
+  }).toEqual({
+    page: [
+      {
+        __r: 'presence',
+        entries: [
+          ['a', 'a1'],
+          ['b', 'b1'],
+        ],
+        all: true,
+      },
+      { __r: 'presence', entries: [['b', 'b1']], all: true },
+    ],
+    presence: [
+      ['a', undefined],
+      ['b', 'b1'],
+    ],
   })
 })
