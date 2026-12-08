@@ -514,8 +514,8 @@ class PendingProbe implements ProbeWire {
     }
   }
 
-  close(): void {
-    if (this.phase !== 'adopted') this.end()
+  close(pageLeft?: boolean): void {
+    if (this.phase !== 'adopted') this.end(pageLeft ? WS_CLOSE_PAGE_LEFT : undefined)
   }
 
   setPingInterval(pingInterval: number): void {
@@ -535,7 +535,7 @@ class PendingProbe implements ProbeWire {
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
-  private end(): void {
+  private end(closeCode?: number): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
@@ -544,7 +544,7 @@ class PendingProbe implements ProbeWire {
     this.socket.close()
     this.onEnded(this)
     try {
-      this.ws.close()
+      this.ws.close(closeCode)
     } catch {}
   }
 }

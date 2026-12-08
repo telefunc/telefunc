@@ -1063,7 +1063,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
-    this.upgrade.abandon()
+    this.upgrade.abandon(pageLeft)
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()

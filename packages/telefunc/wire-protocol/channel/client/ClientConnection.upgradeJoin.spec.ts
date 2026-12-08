@@ -137,8 +137,8 @@ type Harness = {
 /** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
  *  the moment the barrier has been emitted — the start of the join, before either completion frame lands.
  *  `holdUpload`: the server stops reading the streaming upload partway into the record after its metadata, and sends a
- *  RECEIPT_REQ, until the barrier was emitted. */
-async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
+ *  RECEIPT_REQ, until the barrier was emitted. `stopAtPrepare`: stop once the probe sent its PREPARE, unanswered. */
+async function upgradeToBarrier({ holdUpload = false, stopAtPrepare = false } = {}): Promise<Harness> {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
@@ -235,14 +235,16 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   }
   const probe = defined(FakeWebSocket.last)
   const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
-  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
-  if (holdUpload) {
-    await settle()
-    releaseUpload()
-  }
+  if (!stopAtPrepare) {
+    probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
+    if (holdUpload) {
+      await settle()
+      releaseUpload()
+    }
 
-  const barrier = await Promise.race([barrierSent, settle().then(() => null)])
-  expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
+    const barrier = await Promise.race([barrierSent, settle().then(() => null)])
+    expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
+  }
 
   return {
     ix,
@@ -348,13 +350,13 @@ describe('SSE→WS handoff join', () => {
 })
 
 describe("a page's leave", () => {
-  test("goes once in the middle of its upgrade, naming its probe's attempt", async () => {
-    const h = await upgradeToBarrier()
-    await h.barrierSent
+  test("goes once in the middle of its upgrade, naming its probe's attempt, whose WebSocket closes saying so", async () => {
+    const h = await upgradeToBarrier({ stopAtPrepare: true })
     pagehide()
     pagehide()
     await settle()
     expect(h.leaves).toEqual([{ sessionId: h.pageSessionId, attempt: 2 }])
+    expect(h.probe.closeCode).toBe(WS_CLOSE_PAGE_LEFT)
   })
 
   test('goes once from the WebSocket its upgrade joined, which closes saying so', async () => {

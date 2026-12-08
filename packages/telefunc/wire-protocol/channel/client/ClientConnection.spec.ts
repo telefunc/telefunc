@@ -253,7 +253,7 @@ describe("a page's leave", () => {
     vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
   })
   afterEach(() => vi.unstubAllGlobals())
-  const pagehide = () => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+  const pagehide = (persisted = false) => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
   /** A page's channel on SSE alone, behind a proxy that refuses a streaming upload, whose event stream's open `answer`
@@ -295,6 +295,18 @@ describe("a page's leave", () => {
       downstream.enqueue(new TextEncoder().encode(`data: ${uint8ArrayToBase64url(frame)}\n\n`))
     return { response, send, cut: () => downstream.error(new TypeError('network error')) }
   }
+
+  test('waits while the back/forward cache keeps the page', async () => {
+    const stream = eventStream()
+    const conn = connect(() => stream.response)
+    const sessionId = await conn.sessionId
+    pagehide(true)
+    await settle()
+    expect(conn.leaves).toEqual([])
+    pagehide()
+    await settle()
+    expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
+  })
 
   test('goes once where the browser cut the event stream of a connection with no channel left, before its page left', async () => {
     const stream = eventStream()

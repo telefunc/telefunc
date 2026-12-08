@@ -20,6 +20,7 @@ import {
   UPGRADE_HANDOFF_BUFFER_FRAMES,
   UPGRADE_HANDOFF_JOIN_TIMEOUT_MS,
   CHANNEL_TRANSPORT,
+  WS_CLOSE_PAGE_LEFT,
 } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
@@ -37,8 +38,8 @@ type ProbeWire = {
   /** Exchanges PREPARE/READY without the probe becoming the transport — adopting it early would put a sessionless
    *  wire in the connection's `transport`. */
   send: (frame: Uint8Array<ArrayBuffer>) => void
-  /** Closes it; it tells its owner nothing more. */
-  close: () => void
+  /** Closes it, saying so where its page left for good; it tells its owner nothing more. */
+  close: (pageLeft?: boolean) => void
 }
 
 /** What the open probe tells the upgrade until it closes or is adopted. */
@@ -236,22 +237,23 @@ class Upgrade implements ProbeOwner {
     if (u.tag !== 'idle' && u.tag !== 'joining') u.attempt.abort()
   }
 
-  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
-  forget(): JoiningUpgrade | null {
+  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. `pageLeft`: the
+   *  page left for good, which the attempt's abort reason carries to its probe's close (`keepProbeAlive`). */
+  forget(pageLeft?: boolean): JoiningUpgrade | null {
     const u = this.state
     if (u.tag === 'idle') return null
     if (u.tag === 'joining') {
       this.endJoin(u)
       return u
     }
-    u.attempt.abort()
+    u.attempt.abort(pageLeft ? WS_CLOSE_PAGE_LEFT : undefined)
     this.endAttempt(u.attempt)
     return null
   }
 
   /** Disable future upgrades and return any undelivered frames from the old wire. */
-  abandon(): Omit<JoinRelease, 'new'> | null {
-    const abandoned = this.forget()
+  abandon(pageLeft?: boolean): Omit<JoinRelease, 'new'> | null {
+    const abandoned = this.forget(pageLeft)
     this.state = { tag: 'idle', allowed: false }
     if (abandoned === null) return null
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
@@ -412,7 +414,7 @@ class Upgrade implements ProbeOwner {
       'abort',
       () => {
         heartbeat.stop()
-        probe.close()
+        probe.close(attempt.signal.reason === WS_CLOSE_PAGE_LEFT)
       },
       { once: true },
     )
