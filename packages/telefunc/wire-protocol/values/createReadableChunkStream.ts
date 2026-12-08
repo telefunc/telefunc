@@ -45,8 +45,8 @@ function createReadableChunkStream(opts: {
           opts.readOptions?.onChunk?.(chunk.byteLength)
           controller.enqueue(chunk)
         } catch (err) {
+          void opts.cancel()
           controller.error(err)
-          await opts.cancel()
         }
       },
       cancel: opts.cancel,
