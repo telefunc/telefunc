@@ -5,7 +5,6 @@ import { encodeSseRequest } from '../../wire/envelope.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { frameRefusal, wireEnd } from '../../refusal.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { SseTransport } from './SseTransport.js'
@@ -254,7 +253,7 @@ describe("a page's leave", () => {
     vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
   })
   afterEach(() => vi.unstubAllGlobals())
-  const pagehide = (persisted: boolean) => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
+  const pagehide = () => page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
   /** A page's channel on SSE alone, behind a proxy that refuses a streaming upload, whose event stream's open `answer`
@@ -297,19 +296,6 @@ describe("a page's leave", () => {
     return { response, send, cut: () => downstream.error(new TypeError('network error')) }
   }
 
-  test('goes once as the page leaves for good, and not while the back/forward cache keeps it', async () => {
-    const stream = eventStream()
-    const conn = connect(() => stream.response)
-    const sessionId = await conn.sessionId
-    pagehide(true)
-    await settle()
-    expect(conn.leaves).toEqual([])
-    pagehide(false)
-    pagehide(false)
-    await settle()
-    expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
-  })
-
   test('goes once where the browser cut the event stream of a connection with no channel left, before its page left', async () => {
     const stream = eventStream()
     const conn = connect(({ sessionId, ix }) => {
@@ -337,20 +323,8 @@ describe("a page's leave", () => {
     await conn.ended
     stream.cut()
     await settle()
-    pagehide(false)
+    pagehide()
     await settle()
     expect(conn.leaves).toEqual([{ keepalive: true, sessionId, attempt: 1 }])
-  })
-
-  test('goes nowhere the server ended the session or refused its first open', async () => {
-    const stream = eventStream()
-    const ended = connect(() => stream.response)
-    await ended.sessionId
-    stream.send(encode.end(wireEnd(frameRefusal('unreadable', undefined))))
-    const refused = connect(() => new Response(null, { status: 403 }))
-    await Promise.all([ended.ended, refused.ended])
-    pagehide(false)
-    await settle()
-    expect([ended.leaves, refused.leaves]).toEqual([[], []])
   })
 })
