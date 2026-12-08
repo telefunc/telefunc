@@ -173,7 +173,8 @@ class PresenceExchange {
 
   /** Each page gets one body at a time of the members it wants: what changed, or, once it took one it held while more
    *  changed, all of it. A body never takes the place of one its page didn't take, so a page that falls behind loses
-   *  nothing. The pages that want every member's share their bodies. */
+   *  nothing. The pages that want every member that changed share one body of the changes, and those that want every
+   *  member's share one of all of it. */
   private send(changed: PresenceEntry[]): void {
     let delta: PublishBody | null = null
     let all: PublishBody | null = null
@@ -184,8 +185,10 @@ class PresenceExchange {
       } else if (this.catchingUp.delete(page)) {
         page.relayEventBody(wants.all ? (all ??= this.allBody(wants)) : this.allBody(wants))
       } else if (entries.length > 0) {
-        const body = () => presenceBody({ __r: 'presence', entries })
-        page.relayEventBody(wants.all ? (delta ??= body()) : body())
+        const shared = entries.length === changed.length
+        page.relayEventBody(
+          shared ? (delta ??= presenceBody({ __r: 'presence', entries })) : presenceBody({ __r: 'presence', entries }),
+        )
       }
     }
   }

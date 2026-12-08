@@ -202,19 +202,21 @@ it("sends a page that wants one member's presence that member's alone, and nothi
   ])
 })
 
-it("shares one body among the pages that want every member's presence", async () => {
+it('shares one body among the pages that want every member that changed', async () => {
   const { exchange, pageOf, tick } = exchangeOf()
   const first = pageOf()
   const second = pageOf()
+  const ofBoth = pageOf(only('a', 'b'))
   const ofA = pageOf(only('a'))
   await tick()
-  for (const page of [first, second, ofA]) page.take()
+  for (const page of [first, second, ofBoth, ofA]) page.take()
   exchange.set('a', 'a1')
   exchange.set('b', 'b1')
   await tick()
-  expect({ shared: first.bodies[1] === second.bodies[1], second: second.got[1], ofA: ofA.got[1] }).toEqual({
-    shared: true,
-    second: {
+  const shared = [second, ofBoth].map((page) => page.bodies[1] === first.bodies[1])
+  expect({ shared, first: first.got[1], ofA: ofA.got[1] }).toEqual({
+    shared: [true, true],
+    first: {
       __r: 'presence',
       entries: [
         ['a', 'a1'],
