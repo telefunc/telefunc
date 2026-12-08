@@ -25,7 +25,7 @@ import type {
   SenderStamp,
   WholeMemberUpdate,
 } from './protocol.js'
-import type { LeaveCause, ParticipantMeta, PresenceState, RoomMeta, Sender } from '../types.js'
+import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
 /** A membership event as this model got it, whether it applied it or not. */
@@ -61,8 +61,8 @@ type MemberEntry = {
   presence: MemberPresence | null
 }
 
-/** A member's presence: as it is sent, and read once a view shows it. */
-type MemberPresence = { readonly serialized: string; state?: PresenceState }
+/** A member's presence, as it is sent. */
+type MemberPresence = { readonly serialized: string }
 
 /** A message's sender: the member's entry, or the snapshot of a sender this model doesn't have. */
 type ResolvedSender = { kind: 'member'; entry: MemberEntry } | { kind: 'snapshot'; sender: Sender }

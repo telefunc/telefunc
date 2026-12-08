@@ -47,6 +47,8 @@ type RemoteBacking = { state: RoomState; entry: MemberEntry }
 function createGlobalObject() {
   return {
     remoteBackings: new WeakMap<object, RemoteBacking>(),
+    /** Each presence as the views show it, read once by whichever view shows it first. */
+    parsedPresence: new WeakMap<MemberPresence, PresenceState>(),
   }
 }
 declare module '../utils/getGlobalObject.js' {
@@ -54,7 +56,7 @@ declare module '../utils/getGlobalObject.js' {
     'shared/RoomView.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { remoteBackings } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
+const { remoteBackings, parsedPresence } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
 
 /** The state and entry behind a minted `RemoteParticipant` (`null` for anything else). */
 function remoteBacking(value: unknown): RemoteBacking | null {
@@ -166,8 +168,11 @@ class RoomRemotes {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
     if (shown?.presence === presence && shown.value.participant === participant) return shown.value
-    // Read once per value, by whichever view shows it first.
-    const state = (presence.state ??= freezeMeta(metaOf(parse(presence.serialized), 'A presence')))
+    let state = parsedPresence.get(presence)
+    if (state === undefined) {
+      state = freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
+      parsedPresence.set(presence, state)
+    }
     const value: ParticipantPresence = Object.freeze({ participant, state })
     this.presences.set(entry, { presence, value })
     return value

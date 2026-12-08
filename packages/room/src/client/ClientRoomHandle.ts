@@ -169,14 +169,18 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.presenceTick.due()
   }
 
-  /** Its members' presence, applied here as their own messages are, then sent whole: a newer send takes the place of
-   *  one still waiting. */
+  /** Its own members whose messages and presence its listeners don't get back (`selfDelivery: false`). */
+  suppresses(member: string): boolean {
+    return this.localParticipants.get(member)?.selfDelivery === false
+  }
+
+  /** Its members' presence, applied here, then sent whole: a newer send takes the place of one still waiting. */
   private sendPresence(): void {
     if (this.end.isClosed) return
     const entries: PresenceEntry[] = []
     for (const local of this.localParticipants.values()) {
       const presence = local._presenceSerialized
-      if (local.selfDelivery) this.mirror.model.setPresence(local.id, presence)
+      this.mirror.model.setPresence(local.id, presence)
       entries.push([local.id, presence])
     }
     if (entries.length > 0) this.end.send({ __r: 'presence', entries } satisfies PresenceDeclaration, { lossy: true })

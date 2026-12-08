@@ -98,8 +98,8 @@ interface RoomStateOwner {
   /** A user callback threw: the side reports it. */
   reportCallbackError(error: unknown): void
   /** Whether `member` is one of its own whose own messages it doesn't get back (`selfDelivery: false`), and whose
-   *  presence it doesn't show; a page's room never applies such a member's presence. */
-  suppresses?(member: string): boolean
+   *  presence it doesn't show. */
+  suppresses(member: string): boolean
 }
 
 /** One side's listeners on a room model, the app's and the package fields', and the wants they amount to. Each
@@ -210,7 +210,7 @@ class RoomState {
 
   /** Whether its views show `member`'s presence. */
   showsPresenceOf(member: string): boolean {
-    return this.owner.suppresses?.(member) !== true
+    return !this.owner.suppresses(member)
   }
 
   messageMemory(): QueueMemory | undefined {

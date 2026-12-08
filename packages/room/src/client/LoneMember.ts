@@ -160,4 +160,8 @@ class LoneRoom implements RoomStateOwner {
   reportCallbackError(error: unknown): void {
     reportClientCallbackError(error)
   }
+
+  suppresses(): boolean {
+    return false
+  }
 }
