@@ -23,6 +23,8 @@ let loads: Promise<unknown>[]
 let posts: string[]
 let respond: () => Response
 let pageWires: SseTransport[]
+type PageHideListener = (event: { persisted: boolean }) => void
+let pageHideListeners: Set<PageHideListener>
 
 beforeEach(() => {
   Reflect.deleteProperty(globalThis, '_telefunc')
@@ -36,6 +38,17 @@ beforeEach(() => {
     channels: createDeferred(),
     broadcasts: createDeferred(),
   }
+  // A page's `window` is its global object: a `pagehide` listener may be added on either.
+  const listeners = new Set<PageHideListener>()
+  pageHideListeners = listeners
+  const addEventListener = (type: string, listener: PageHideListener) => {
+    if (type === 'pagehide') listeners.add(listener)
+  }
+  const removeEventListener = (type: string, listener: PageHideListener) => {
+    if (type === 'pagehide') listeners.delete(listener)
+  }
+  vi.stubGlobal('addEventListener', addEventListener)
+  vi.stubGlobal('removeEventListener', removeEventListener)
   // The client runs in a browser only.
   vi.stubGlobal('window', {
     scrollY: 0,
@@ -44,8 +57,8 @@ beforeEach(() => {
     get fetch() {
       return globalThis.fetch
     },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener,
+    removeEventListener,
   })
   const wires: SseTransport[] = []
   pageWires = wires
@@ -57,7 +70,7 @@ beforeEach(() => {
         wires.push(this)
       }
     }
-    return { SseTransport: PageSseTransport }
+    return { ...original, SseTransport: PageSseTransport }
   })
   for (const feature of FEATURES) {
     vi.doMock(`./${feature}.js`, (importOriginal: () => Promise<unknown>) => {
@@ -377,9 +390,8 @@ test.each(['headers', 'httpHeaders'] as const)(
     await call([{ callback() {} }])
     await vi.waitFor(() => expect(opened).toBe(true))
     headers['x-workspace'] = 'after'
-    const [wire] = pageWires
-    assert(wire)
-    wire.dispose()
+    // The page leaves for good.
+    for (const listener of pageHideListeners) listener({ persisted: false })
     expect(new Set(sent.filter((request) => request.startsWith('wire:')))).toEqual(new Set(['wire:before']))
     expect(sent.at(-1)).toBe('close:after')
   },
