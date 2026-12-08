@@ -592,7 +592,7 @@ function compareExchangeCells(
   let version: number | undefined
   for (const mutation of exchange.mutations) {
     if (extendLapse(sql, changes, inc, mutation, now)) continue
-    version ??= sequences.next(versionKey, now, undo).seq
+    version ??= sequences.next(versionKey, now, { undo }).seq
     writeCell(sql, changes, inc, mutation, version, now)
   }
   if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
@@ -602,7 +602,7 @@ function compareExchangeCells(
     const counted = countCell(current && new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
     if (counted.written) {
-      version ??= sequences.next(versionKey, now, undo).seq
+      version ??= sequences.next(versionKey, now, { undo }).seq
       writeCell(sql, changes, inc, { key: count.key, bytes: encodeCellCounter(counted.counter) }, version, now)
     }
     counters.set(count.key, counted.counter)

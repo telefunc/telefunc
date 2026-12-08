@@ -1,4 +1,4 @@
-export { Links }
+export { Links, answerFrames, viewedInvoke }
 export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome, TakeAnswer }
 
 import { assert } from '../../../utils/assert.js'
@@ -11,6 +11,7 @@ import {
   CallNotSent,
   CallTimedOut,
   CLOUDFLARE_RETRY_WINDOW_MS,
+  carriedError,
   isOverloaded,
   restoredError,
   type CarriedError,
@@ -23,6 +24,7 @@ import {
   HARD_QUEUE_BYTES,
   LARGE_BYTES,
   PUBLISH_BYTES,
+  QUEUE_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
   type PressureLine,
@@ -104,6 +106,14 @@ type Line = PressureLine<Entry> & {
   carrier: Carrier
   sparse: boolean
   idle?: Timer
+}
+/** One pump's pass over a line's queue. */
+type Pass = {
+  /** Whether the pace held this pass's take back: the lossy frames from there on wait for the next. */
+  held: boolean
+  /** The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
+   *  their slots' later frames. */
+  passed?: Set<string>
 }
 // Each upstream hop gives the next hop room to report a loss.
 const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
@@ -206,57 +216,59 @@ class Links {
       replacedBytes: 0,
       options,
     }
-    const send = (fn: Invoke<TelefuncExtensionStub, T>) => (carrier: ActiveCarrier) => {
-      if (carrier.kind === 'unary') return fn(carrier.peer)
-      return fn({
-        telefuncDurableObjectCall: (extension, method, args) =>
-          this.take(carrier, { kind: 'call', extension, method, args }, entry.batched),
-      })
-    }
-    if (typeof invoke === 'function') entry.send = send(invoke)
+    if (typeof invoke === 'function') entry.send = this.invokeOn(entry, invoke)
     const place = Symbol()
     const line = this.enqueue(target, place, entry)
-    const links = this
     const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
     if (line === undefined) {
       if (typeof invoke !== 'function') markHandled(invoke)
       return answer
     }
-    if (typeof invoke !== 'function') void prepare(line, invoke)
+    if (typeof invoke !== 'function') void this.prepareInvoke(line, place, entry, invoke)
     if (options?.deadline === undefined) return answer
-    const result = createDeferred<T | LossyOutcome<T>>()
+    return this.withDeadline(line, place, entry, answer, options.deadline)
+  }
+
+  /** How `entry`'s call makes `invoke` through a carrier: on the peer where it is unary, else as a frame of a take. */
+  private invokeOn<T>(entry: Entry, invoke: Invoke<TelefuncExtensionStub, T>) {
+    return (carrier: ActiveCarrier): Promise<T> => {
+      if (carrier.kind === 'unary') return invoke(carrier.peer)
+      return invoke({
+        telefuncDurableObjectCall: (extension, method, args) =>
+          this.take(carrier, { kind: 'call', extension, method, args }, entry.batched),
+      })
+    }
+  }
+
+  /** `entry` may go once its deferred invoke is ready; where that fails, its call fails with it. */
+  private async prepareInvoke<T>(
+    line: Line,
+    place: symbol,
+    entry: Entry,
+    deferred: Promise<Invoke<TelefuncExtensionStub, T>>,
+  ): Promise<void> {
+    try {
+      entry.send = this.invokeOn(entry, await deferred)
+    } catch (error) {
+      this.cancel(line, place, entry, error)
+      return
+    }
+    if (line.queue.get(place) === entry) this.pump(line)
+  }
+
+  /** `answer`, unless `deadline` passes first: then the call fails, not sent where `entry` still waits. */
+  private withDeadline<T>(line: Line, place: symbol, entry: Entry, answer: Promise<T>, deadline: number): Promise<T> {
+    const late = createDeferred<never>()
     const timer = setTimeout(
       () => {
-        if (line.queue.get(place) === entry) {
-          links.cancel(line, place, entry, new CallNotSent(target.name, 'past its deadline'))
-        } else {
-          result.reject(new CallTimedOut(target.name))
-        }
+        const { name } = line.target
+        if (line.queue.get(place) === entry) this.cancel(line, place, entry, new CallNotSent(name, 'past its deadline'))
+        else late.reject(new CallTimedOut(name))
       },
-      Math.max(0, options.deadline - Date.now()),
+      Math.max(0, deadline - Date.now()),
     )
-    void settle()
-    return result.promise
-
-    async function prepare(queued: Line, deferred: Promise<Invoke<TelefuncExtensionStub, T>>): Promise<void> {
-      try {
-        entry.send = send(await deferred)
-      } catch (error) {
-        links.cancel(queued, place, entry, error)
-        return
-      }
-      if (queued.queue.get(place) === entry) links.pump(queued)
-    }
-
-    async function settle(): Promise<void> {
-      try {
-        result.resolve(await answer)
-      } catch (error) {
-        result.reject(error)
-      } finally {
-        clearTimeout(timer)
-      }
-    }
+    void clearOnceSettled(answer, timer)
+    return Promise.race([answer, late.promise])
   }
 
   pausedFor(target: string): number {
@@ -312,6 +324,8 @@ class Links {
     }
     if (slot !== undefined) {
       if (line.slots.has(slot)) {
+        // A frame past the queue budget replaces only once the line's slots are coalesced.
+        if (entry.bytes > QUEUE_BYTES) this.coalesceSlots(line)
         if (!this.pressure.canReplace(line, entry)) {
           this.dropEntry(entry)
           this.pump(line)
@@ -337,66 +351,74 @@ class Links {
   private pump(line: Line): void {
     this.pressure.coalesceWhenBehind(line)
     const now = Date.now()
-    // The slots of the large lossy frames this pass left waiting for room: a reliable frame after them waits too, as do
-    // their slots' later frames.
-    let passed: Set<string> | undefined
-    // Whether the pace held this pass's take back: the lossy frames from there on wait for the next.
-    let held = false
+    const pass: Pass = { held: false }
     for (const [key, entry] of line.queue) {
-      const { send, slot } = entry
-      if (send === undefined || line.carrier.kind === 'draining') break
-      if (passed !== undefined && slot === undefined) break
-      if (slot !== undefined && (held || passed?.has(slot))) continue
-      const window = windowOf(entry)
-      if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
-        if (window !== 'largeBytes' || slot === undefined) break
-        passed ??= new Set()
-        passed.add(slot)
-        continue
-      }
-      if (line.carrier.kind === 'unary' && entry.opens) {
-        if (line.inFlight > 0) break
-        line.carrier = { kind: 'closed' }
-      }
-      const { carrier } = line
-      let paced = entry.batched
-      if (paced && carrier.kind === 'open' && carrier.pending?.paced !== true) {
-        held ||= !carrier.pace.takes(now)
-        if (held && slot !== undefined) continue
-        paced = !held
-      }
-      this.shift(line, key, entry)
-      try {
-        this.checkWanted(line.target.name, entry.options)
-      } catch (error) {
-        this.rejectEntry(entry, error)
-        continue
-      }
-      try {
-        if (line.carrier.kind === 'closed') {
-          const peer = this.peer(line.target)
-          if (entry.opens) {
-            line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null, pace: new TakePace() }
-          } else {
-            line.carrier = { kind: 'unary', peer }
-          }
-        }
-        line.inFlight++
-        line[window] += entry.bytes
-        if (line.lastSentAt !== -Infinity) line.sparse = false
-        line.lastSentAt = now
-        if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
-        void this.dispatch(line, entry, send, line.carrier)
-      } catch (error) {
-        this.rejectEntry(entry, error)
-        this.fail(line, error)
-      }
+      const verdict = this.verdict(line, entry, pass, now)
+      if (verdict === 'stop') break
+      if (verdict === 'send') this.sendEntry(line, key, entry, entry.batched && !pass.held, now)
     }
     if (line.queue.size === 0 && line.inFlight === 0 && line.carrier.kind !== 'open') {
       this.lines.delete(line.target.name)
     }
     this.pressure.afterPump(line)
     this.checkIdle(line)
+  }
+
+  /** Whether `entry`, reached on `pass`, goes now, waits while later frames may go, or waits with all after it. */
+  private verdict(line: Line, entry: Entry, pass: Pass, now: number): 'send' | 'skip' | 'stop' {
+    const { slot } = entry
+    if (entry.send === undefined || line.carrier.kind === 'draining') return 'stop'
+    if (pass.passed !== undefined && slot === undefined) return 'stop'
+    if (slot !== undefined && (pass.held || pass.passed?.has(slot))) return 'skip'
+    const window = windowOf(entry)
+    if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
+      if (window !== 'largeBytes' || slot === undefined) return 'stop'
+      pass.passed ??= new Set()
+      pass.passed.add(slot)
+      return 'skip'
+    }
+    if (line.carrier.kind === 'unary' && entry.opens && line.inFlight > 0) return 'stop'
+    const { carrier } = line
+    if (entry.batched && carrier.kind === 'open' && carrier.pending?.paced !== true) {
+      pass.held ||= !carrier.pace.takes(now)
+      if (pass.held && slot !== undefined) return 'skip'
+    }
+    return 'send'
+  }
+
+  /** Sends `entry` through `line`'s carrier, which it opens where the line has none; `paced`, its take counts against
+   *  the carrier's pace. */
+  private sendEntry(line: Line, key: symbol, entry: Entry, paced: boolean, now: number): void {
+    const { send } = entry
+    assert(send !== undefined)
+    assert(line.carrier.kind !== 'draining')
+    if (line.carrier.kind === 'unary' && entry.opens) line.carrier = { kind: 'closed' }
+    this.shift(line, key, entry)
+    try {
+      this.checkWanted(line.target.name, entry.options)
+    } catch (error) {
+      this.rejectEntry(entry, error)
+      return
+    }
+    try {
+      if (line.carrier.kind === 'closed') {
+        const peer = this.peer(line.target)
+        if (entry.opens) {
+          line.carrier = { kind: 'open', end: peer.telefuncLink(), pending: null, pace: new TakePace() }
+        } else {
+          line.carrier = { kind: 'unary', peer }
+        }
+      }
+      line.inFlight++
+      line[windowOf(entry)] += entry.bytes
+      if (line.lastSentAt !== -Infinity) line.sparse = false
+      line.lastSentAt = now
+      if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
+      void this.dispatch(line, entry, send, line.carrier)
+    } catch (error) {
+      this.rejectEntry(entry, error)
+      this.fail(line, error)
+    }
   }
 
   /** Sends `frame` through `carrier`: a `batched` one in this turn's take, any other in a take of its own, after it. */
@@ -627,8 +649,8 @@ class Links {
   }
 }
 
-/** Whether `entry` would wait on `line` instead of leaving in its next pump, as far as the line's queue and window
- *  tell: a take's pace holds it a round at most. */
+/** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining carrier or a
+ *  full window. The pace holds only lossy frames. */
 function waits(line: Line, entry: Entry): boolean {
   if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
   const window = windowOf(entry)
@@ -671,4 +693,34 @@ async function answerAlone(taking: Promise<TakeAnswer[]>, answer: Deferred<unkno
 function settle(answer: Deferred<unknown>, result: TakeAnswer): void {
   if (result.ok) answer.resolve(result.value)
   else answer.reject(restoredError(result.error))
+}
+
+async function clearOnceSettled(answer: Promise<unknown>, timer: ReturnType<typeof setTimeout>): Promise<void> {
+  await Promise.allSettled([answer])
+  clearTimeout(timer)
+}
+
+/** `invoke` made on `view(peer)`, once a deferred one is ready: its call keeps the place it was made in. */
+function viewedInvoke<View, T>(
+  view: (peer: TelefuncExtensionStub) => View,
+  invoke: Invoke<View, T> | Promise<Invoke<View, T>>,
+): Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>> {
+  const viewed = (ready: Invoke<View, T>) => (peer: TelefuncExtensionStub) => ready(view(peer))
+  return typeof invoke === 'function' ? viewed(invoke) : whenReady()
+
+  async function whenReady() {
+    return viewed(await invoke)
+  }
+}
+
+/** Starts receiving each of `frames` before the next, and answers each, a failure with its marks. */
+async function answerFrames(receive: (frame: Frame) => unknown, frames: Frame[]): Promise<TakeAnswer[]> {
+  const outcomes = await Promise.allSettled(frames.map(async (frame) => receive(frame)))
+  return outcomes.map((outcome): TakeAnswer => {
+    if (outcome.status === 'fulfilled') return { ok: true, value: outcome.value }
+    const carried = carriedError(outcome.reason)
+    // Workers RPC marks an error the receiver throws across it as remote, and one returned across it not.
+    carried.marks.remote = true
+    return { ok: false, error: carried }
+  })
 }

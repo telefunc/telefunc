@@ -12,6 +12,7 @@ import {
   LEASE_RENEW_EVERY_MS,
   TransientRetry,
   renewsAfterPause,
+  viewedInvoke,
   type CallOptions,
   type Invoke,
   type LeaseOrder,
@@ -152,18 +153,10 @@ class RoomSessionSubscriptions {
     invoke: Invoke<CloudflareRoomAuthorityStub, T> | Promise<Invoke<CloudflareRoomAuthorityStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    const through = (fn: Invoke<CloudflareRoomAuthorityStub, T>) => (peer: TelefuncExtensionStub) =>
-      fn(roomAuthorityStub(peer))
-    const { links } = this.member
-    const target = this.authorityTarget(roomId)
-    return links.call(target, typeof invoke === 'function' ? through(invoke) : whenReady(invoke), {
+    return this.member.links.call(this.authorityTarget(roomId), viewedInvoke(roomAuthorityStub, invoke), {
       opensLink: true,
       ...options,
     })
-
-    async function whenReady(deferred: Promise<Invoke<CloudflareRoomAuthorityStub, T>>) {
-      return through(await deferred)
-    }
   }
 
   async commitLane(

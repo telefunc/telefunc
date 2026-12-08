@@ -325,13 +325,13 @@ class RoomAuthority {
       options?.retain === true
         ? this.transaction(
             (sql, { undo }) => {
-              const mark = this.sequences.next(orderKey, now, undo, blockSize)
+              const mark = this.sequences.next(orderKey, now, { undo, blockSize })
               installRetained(sql, inc, lane, payload, mark, options.owner)
               return mark
             },
             () => true,
           )
-        : this.sequences.next(orderKey, now, undefined, blockSize)
+        : this.sequences.next(orderKey, now, { blockSize })
     return { kind: 'accepted', mark, laneKeys, routes }
   }
 
@@ -799,7 +799,7 @@ function storeControlHandoff(
   payload: Uint8Array,
   now: number,
 ): Handoff {
-  const mark = sequences.next(sequenceKey(inc, CONTROL_LANE_KEY), now, undo, 1)
+  const mark = sequences.next(sequenceKey(inc, CONTROL_LANE_KEY), now, { undo, blockSize: 1 })
   const handoff = { inc, laneKey: CONTROL_LANE_KEY, ...mark, payload }
   storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
   return handoff
