@@ -812,7 +812,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         const frame = sending.mock.calls[0]?.[1]
         expect(payload).toEqual(Uint8Array.of(mark, first, 2))
         expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
-        expect(sending.mock.calls[0]?.[2]).toEqual(lossy ? { slot: 'binary:room%3Abinary' } : { settled: 'publish' })
+        const slot = 'binary:room%3Abinary'
+        expect(sending.mock.calls[0]?.[2]).toEqual(lossy ? { slot } : { settled: 'publish', barrier: slot })
       },
     )
 
