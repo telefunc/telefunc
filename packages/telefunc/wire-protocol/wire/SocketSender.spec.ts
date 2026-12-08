@@ -3,11 +3,11 @@ import { SocketSender } from './SocketSender.js'
 import { encode } from './frame.js'
 import { TAG } from './tags.js'
 
-it("sends a small publish body in its PUBLISH_TO's message, and one of WIRE_GATHER_BYTES alone and uncopied", async () => {
+function sender(copiesOnSend: boolean) {
   const messages: Uint8Array[] = []
   const copied: number[] = []
   const sender = new SocketSender({
-    socket: { send: (message) => void messages.push(message) },
+    socket: { send: (message) => void messages.push(message), copiesOnSend },
     owner: { onRoom() {}, copied: (bytes) => void copied.push(bytes) },
     pingInterval: 5_000,
     gathersData: true,
@@ -18,6 +18,11 @@ it("sends a small publish body in its PUBLISH_TO's message, and one of WIRE_GATH
     sender.send(body)
     return body
   }
+  return { messages, copied, publish }
+}
+
+it("on a socket that copies what it is handed, sends a small publish body in its PUBLISH_TO's message, and one of WIRE_GATHER_BYTES alone", async () => {
+  const { messages, copied, publish } = sender(true)
   publish(1, 100)
   publish(2, 100)
   await Promise.resolve()
@@ -27,5 +32,17 @@ it("sends a small publish body in its PUBLISH_TO's message, and one of WIRE_GATH
   await Promise.resolve()
   expect(messages[1]![0]).toBe(TAG.PUBLISH_TO)
   expect(messages[2]).toBe(large)
-  expect(copied).toHaveLength(1)
+})
+
+it('on a socket that sends what it is handed uncopied, sends every publish body alone and uncopied', async () => {
+  const { messages, copied, publish } = sender(false)
+  const first = publish(1, 100)
+  const second = publish(2, 100)
+  await Promise.resolve()
+  expect(messages).toHaveLength(4)
+  expect(messages[0]![0]).toBe(TAG.PUBLISH_TO)
+  expect(messages[1]).toBe(first)
+  expect(messages[2]![0]).toBe(TAG.PUBLISH_TO)
+  expect(messages[3]).toBe(second)
+  expect(copied).toEqual([])
 })
