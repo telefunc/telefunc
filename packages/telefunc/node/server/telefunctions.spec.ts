@@ -7,6 +7,9 @@ import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { REQUEST_KIND_REFUSAL, refusalContentType } from '../../wire-protocol/refusal.js'
 
+// After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
+vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
+
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
     url: '/_telefunc',
