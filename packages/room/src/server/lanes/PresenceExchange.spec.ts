@@ -122,10 +122,11 @@ it('arms no timer for a detached page that fell behind, and sends it all of it o
   })
 })
 
-it("takes a member's presence when it leaves, and relays what the members here have again when asked", async () => {
+it("relays a member's presence only when it changed, takes it when it leaves, and relays what the members here have again when asked", async () => {
   const { model, exchange, relays, tick } = exchangeOf()
   exchange.set('a', 'a1')
   exchange.set('b', 'b1')
+  exchange.set('c', null)
   await tick()
   model.applyLeave('b', { type: 'left' })
   exchange.forget('b')

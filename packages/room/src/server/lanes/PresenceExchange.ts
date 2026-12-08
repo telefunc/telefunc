@@ -66,6 +66,7 @@ class PresenceExchange {
 
   /** A member this process owns set its presence. */
   set(member: string, presence: string | null): void {
+    if ((this.owned.get(member) ?? null) === presence) return
     if (presence === null) this.owned.delete(member)
     else this.owned.set(member, presence)
     this.outgoing.set(member, presence)
