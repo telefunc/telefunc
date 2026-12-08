@@ -19,6 +19,8 @@ const hub = new Telefunc({
   },
 })
 const counters = { opens: 0, unary: 0, disposed: 0, forwards: 0, deliveries: 0 }
+// The frames receivers are reading: none, once no link has a frame in flight or waiting on one.
+let reading = 0
 const linkOpens = new Map()
 const lane = { kind: 'binary', member: 'publisher', track: 'video' }
 const roomId = 'video'
@@ -61,7 +63,12 @@ const releaseDelivery = Promise.withResolvers()
 let directReceiptSettled = false
 const releaseAuthority = Promise.withResolvers()
 const uplinkPaused = Promise.withResolvers()
+const uplinkBurst = Promise.withResolvers()
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function failAfter(ms, message) {
+  await delay(ms)
+  throw new Error(message)
+}
 const samples = new Map()
 const probes = new Map()
 const heldCalls = { relay: 0, authority: 0 }
@@ -89,10 +96,15 @@ class MeasuredLink extends RpcTarget {
   /** Reads each frame of a take as `LinkEnd.take()` does, starting all in order and answering each apart. */
   take(frames) {
     return Promise.all(
-      frames.map((frame) => {
+      frames.map(async (frame) => {
         if (frame.kind === 'forward') counters.forwards++
         if (frame.kind === 'deliver') counters.deliveries++
-        return this.read(frame)
+        reading++
+        try {
+          return await this.read(frame)
+        } finally {
+          reading--
+        }
       }),
     )
   }
@@ -136,7 +148,8 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
         const bytes = frame.args[3].byteLength
         if (name === '__telefunc_room__:room-uplink' && bytes >= MiB) {
           uplinkPaused.resolve()
-          return takeAfterDelay(800)
+          // Held till the burst behind it waits at the sender; a run where it never does fails.
+          return takeAfter(Promise.race([uplinkBurst.promise, failAfter(10_000, 'The room-uplink burst never queued')]))
         }
         if (name?.startsWith('__telefunc_room__:budget-') && bytes === HELD_BYTES) return takeAfterDelay(350)
       }
@@ -164,7 +177,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       return take()
 
       async function takeAfterDelay(ms) {
-        await delay(ms)
+        return takeAfter(delay(ms))
+      }
+
+      async function takeAfter(hold) {
+        await hold
         return take()
       }
 
@@ -417,7 +434,11 @@ export class TelefuncDurableObject extends hub.TelefuncDurableObject {
       if (mode === 'room-uplink') {
         const room = await Room.create(mode)
         const hooks = []
-        Room.guard(room, { onAfterPublish: (_from, payload, info) => hooks.push({ ...info, value: payload[0] }) })
+        Room.guard(room, {
+          // The last frame's commit goes out in the turn its guard ran; the burst coalesces once it waited 50 ms.
+          onBeforePublish: (_from, payload) => void (payload[0] === 36 && setTimeout(uplinkBurst.resolve, 100)),
+          onAfterPublish: (_from, payload, info) => hooks.push({ ...info, value: payload[0] }),
+        })
         const participant = await room.join()
         const send = async (value, bytes) => {
           const payload = new Uint8Array(bytes)
@@ -640,6 +661,8 @@ export default {
         return Response.json(slowStarted)
       case '/counters':
         return Response.json(url.searchParams.has('id') ? (linkOpens.get(id) ?? 0) : counters)
+      case '/reading':
+        return Response.json(reading)
       case '/receiver-stats':
         return Response.json(samples.get(id + ':' + mode) ?? [])
       case '/rows':
