@@ -406,7 +406,7 @@ class SseServerTransport {
   private onWireGone(wire: SseWire): void {
     if (wire.closed) return
     try {
-      this.mux.onWireClosed(wire)
+      this.mux.onWireClosed(wire, 'transient')
     } finally {
       this.endStream(wire, null)
     }
