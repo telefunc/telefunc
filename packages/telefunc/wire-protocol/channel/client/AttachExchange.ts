@@ -94,8 +94,8 @@ class AttachExchange {
   /** The session the last RECONCILED named, the wire it came on, and whether what it released is still on its way to
    *  the transport (`batchHanded`). */
   private attached: { sessionId: string; wire: number; committing: boolean } | null = null
-  /** The id the page names its session by until a RECONCILED gives it the server's: the page makes it, so that the
-   *  server keeps the session's end under it even when its first RECONCILED never reaches the page. */
+  /** The id the page names its session by, which the server keeps: the page makes it, so that the server keeps the
+   *  session's end under it even when its first RECONCILED never reaches the page. */
   private readonly ownId = randomUuid()
   /** The wires the connection opened, probes included: each one's first RECONCILE or PREPARE carries its number, which
    *  orders the page's attempts at the server. */
@@ -478,7 +478,7 @@ class AttachExchange {
     const records = changes ? this.channels.changed() : this.channels.values()
     const open = this.declareOpenEntries(records, inFlight, false)
     const released = this.channels.takeReleased()
-    const reconcile: ReconcilePayload = { sessionId: this.attached?.sessionId ?? this.ownId, open }
+    const reconcile: ReconcilePayload = { sessionId: this.ownId, open }
     // What changed goes on the wire that holds the session; a wire's first RECONCILE numbers it.
     if (changes) reconcile.released = released
     else reconcile.attempt = this.nextAttempt()
