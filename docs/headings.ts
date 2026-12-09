@@ -99,6 +99,11 @@ const headings = [
     url: '/react-router',
   },
   {
+    level: 2,
+    title: 'NestJS',
+    url: '/nestjs',
+  },
+  {
     level: 4,
     title: 'Bundler integration',
   },
@@ -308,6 +313,15 @@ const headings = [
     level: 2,
     title: '`serve()`',
     url: '/serve',
+  },
+  {
+    level: 4,
+    title: 'Client',
+  },
+  {
+    level: 2,
+    title: '`createClient()`',
+    url: '/createClient',
   },
   {
     level: 4,
