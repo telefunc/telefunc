@@ -1,8 +1,8 @@
-export { resolveRoute }
+export { resolveEndpoint }
 export type { Endpoint }
 
 import { resolveClientConfig } from '../clientConfig.js'
-import type { ClientState } from '../clientState.js'
+import type { ClientState } from '../createClient.js'
 import type { ClientCallContext } from '../withContext.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import { assertTelefuncUrlOrigin } from './assertTelefuncUrl.js'
@@ -19,18 +19,21 @@ type Endpoint = {
 
 /** The endpoint of a call over HTTP: its client's, or, for a `.telefunc` file's stub, the client config's, read at each
  *  call; with what `withContext()` gave the call. And the session the call is part of. */
-function resolveRoute(client: ClientState | null, options: ClientCallContext | null): Endpoint & { session: Session } {
-  const endpoint = client ?? resolveClientConfig()
-  const route: Endpoint = {
-    telefuncUrl: options?.telefuncUrl ?? endpoint.telefuncUrl,
+function resolveEndpoint(
+  client: ClientState | null,
+  options: ClientCallContext | null,
+): Endpoint & { session: Session } {
+  const defaults = client ?? resolveClientConfig()
+  const endpoint: Endpoint = {
+    telefuncUrl: options?.telefuncUrl ?? defaults.telefuncUrl,
     // Without per-call headers, the stubs send the client config's `headers` object, which the app may change later.
-    headers: options?.headers ? mergeHeaders(endpoint.headers, options.headers) : endpoint.headers,
-    fetch: endpoint.fetch,
-    channel: { transports: options?.channel?.transports ?? endpoint.channel.transports },
-    stream: options?.stream?.transport ? options.stream : endpoint.stream,
+    headers: options?.headers ? mergeHeaders(defaults.headers, options.headers) : defaults.headers,
+    fetch: defaults.fetch,
+    channel: { transports: options?.channel?.transports ?? defaults.channel.transports },
+    stream: options?.stream?.transport ? options.stream : defaults.stream,
   }
-  assertTelefuncUrlOrigin(route)
-  return { ...route, session: getSession(route.telefuncUrl, client) }
+  assertTelefuncUrlOrigin(endpoint)
+  return { ...endpoint, session: getSession(endpoint.telefuncUrl, client) }
 }
 
 /** Header names are case-insensitive: an override replaces the default of any case. */

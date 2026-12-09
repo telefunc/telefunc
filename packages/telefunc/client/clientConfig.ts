@@ -5,7 +5,7 @@ export { getStreamTransport }
 import { assertUsage, assertWarning } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
-import type { Endpoint } from './remoteTelefunctionCall/resolveRoute.js'
+import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import {
   DEFAULT_CLIENT_CHANNEL_TRANSPORTS,
   DEFAULT_STREAM_TRANSPORT,

@@ -1,8 +1,7 @@
-export { assertTelefuncUrl, assertTelefuncUrlOrigin, getHttpBaseUrl }
+export { assertTelefuncUrl, assertTelefuncUrlOrigin }
 
 import { assertUsage } from '../../utils/assert.js'
-
-const ABSOLUTE_HTTP_URL_RE = /^https?:\/\//i
+import { ABSOLUTE_HTTP_URL_RE, getHttpBaseUrl } from '../../utils/getHttpBaseUrl.js'
 
 function assertTelefuncUrl(url: string): void {
   assertUsage(
@@ -17,10 +16,4 @@ function assertTelefuncUrlOrigin({ telefuncUrl, fetch }: { telefuncUrl: string; 
     !telefuncUrl.startsWith('/') || fetch !== undefined || getHttpBaseUrl() !== undefined,
     `There is no HTTP origin for the relative Telefunc URL ${JSON.stringify(telefuncUrl)}: pass a full URL or a custom \`fetch\` to \`createClient()\`, or bind the client with \`new Telefunc({ telefunctions, client })\`, see https://telefunc.com/createClient`,
   )
-}
-
-/** The URL a relative URL resolves against: the page's. */
-function getHttpBaseUrl(): string | undefined {
-  const base = globalThis.document?.baseURI ?? globalThis.location?.href
-  return base !== undefined && ABSOLUTE_HTTP_URL_RE.test(base) ? base : undefined
 }

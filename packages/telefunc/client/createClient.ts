@@ -1,10 +1,12 @@
-export { createClient }
-export type { Client, ClientOptions }
+export { createClient, getClientState }
+export type { Client, ClientOptions, ClientState }
 
-import { callTelefunction } from './remoteTelefunctionCall.js'
-import { setClientState, type ClientState } from './clientState.js'
+import { callTelefunction, type Call } from './remoteTelefunctionCall.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
+import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
+import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../wire-protocol/constants.js'
+import type { Session } from '../wire-protocol/channel/client/Session.js'
 
 /** Each telefunction of `Api` as the client calls it. */
 type Client<Api> = {
@@ -38,6 +40,16 @@ type ClientOptions = {
    */
   fetch?: typeof globalThis.fetch
 }
+
+/** A `createClient()` client's endpoint, and what its calls run with. */
+type ClientState = Endpoint & {
+  /** Runs a call in this process: set by `new Telefunc({ telefunctions, client })`. */
+  invoke: ((call: Call) => Promise<unknown>) | null
+  /** Its page's sessions, by URL. */
+  sessions: Map<string, Session>
+}
+
+const { clients } = getGlobalObject('client/createClient.ts', () => ({ clients: new WeakMap<object, ClientState>() }))
 
 function createClient<Api extends object = Record<string, any>>({
   url,
@@ -73,6 +85,10 @@ function createClient<Api extends object = Record<string, any>>({
       return caller
     },
   })
-  setClientState(client, state)
+  clients.set(client, state)
   return client
+}
+
+function getClientState(client: object): ClientState | undefined {
+  return clients.get(client)
 }

@@ -3,10 +3,10 @@ export type { Call }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
-import { resolveRoute } from './remoteTelefunctionCall/resolveRoute.js'
+import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 import { getClientExtensionTypes } from './clientConfig.js'
-import type { ClientState } from './clientState.js'
+import type { ClientState } from './createClient.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
@@ -51,8 +51,13 @@ function assertStubCallable(): void {
 function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState | null): Promise<unknown> {
   const options = getPendingContext()
   const abort = new CallAbort(id, options?.signal)
-  // Aborted before it's made, the call reads none of its arguments.
-  const result = abort.signal.aborted ? abort.rejectCall() : startCall({ id, args, abort, options }, client)
+  let result: Promise<unknown>
+  if (abort.signal.aborted) {
+    // Aborted before it's made, the call reads none of its arguments.
+    result = abort.rejectCall()
+  } else {
+    result = startCall({ id, args, abort, options }, client)
+  }
   setAbortController(result, abort.controller)
   addAsyncGeneratorInterface(result, abort.controller)
   return result
@@ -69,7 +74,7 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
   }
   const callContext = {
     ...id,
-    ...resolveRoute(client, options),
+    ...resolveEndpoint(client, options),
     ...getClientExtensionTypes(),
     connectionKey: options?.channel?.connectionKey,
     channelIdleTimeout: options?.channel?.idleTimeout,

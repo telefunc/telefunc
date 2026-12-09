@@ -4,7 +4,7 @@ export type { Telefunctions }
 import { assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
-import { getClientState } from '../../../client/clientState.js'
+import { getClientState } from '../../../client/createClient.js'
 import { callDirect } from './callDirect.js'
 
 /** The telefunctions passed to `serve()`, by name: a call that names no `.telefunc.js` file runs one of them. */

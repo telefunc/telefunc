@@ -25,7 +25,7 @@ import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { Session } from './Session.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
-import { getHttpBaseUrl } from '../../../client/remoteTelefunctionCall/assertTelefuncUrl.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
