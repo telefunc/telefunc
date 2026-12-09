@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
-import { Readable } from 'node:stream'
+import { pipeline, Readable } from 'node:stream'
 import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
 
@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
   const response = await telefunc.serve({ request })
   if (response !== undefined) {
     res.writeHead(response.status, Object.fromEntries(response.headers))
-    if (response.body !== null) Readable.fromWeb(response.body).pipe(res)
+    if (response.body !== null) pipeline(response.body, res, () => {})
     else res.end()
     return
   }
