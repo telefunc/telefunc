@@ -4,7 +4,7 @@ import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
-import type { Telefunctions } from '../runTelefunc/valueCatalog.js'
+import type { Telefunctions } from '../runTelefunc/telefunctions.js'
 import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
 
 const addTodo = shield({ title: trimmed, priority }, async (todo) => todo)
