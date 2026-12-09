@@ -1,75 +1,56 @@
 export { getRawContext }
+export { getParentContext }
 export { restoreContext }
-export { provideContext }
-export { installAsyncMode }
-export { isAsyncMode }
+export { enterContext }
 export type { Context }
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { assert } from '../../../utils/assert.js'
-import { restoreContext_sync, getContext_sync } from './sync.js'
-import type { Telefunc } from './TelefuncNamespace.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
+import { isObject } from '../../../utils/isObject.js'
+import { isDenoAsyncHooksDisabled, getContext_sync, restoreContext_sync } from '../../../workarounds/denoSyncContext.js'
 
 /** Unified context object. Symbol-keyed — each concern owns its own key. */
 type Context = {
   [key: symbol]: unknown
 }
 
+const ENTERED_CONTEXT: unique symbol = Symbol.for('telefunc.enteredContext')
+
 // ── Storage ────────────────────────────────────────────────────────
 
-type ContextGetter = () => Context | null
-type RestoreContext = <T>(context: Context | null, fn: () => T) => T
-type ProvideTelefuncContext = (context: Telefunc.Context) => void
-
-const globalObject = getGlobalObject<{
-  getContext: ContextGetter
-  restoreContext: RestoreContext
-  provideTelefuncContext: ProvideTelefuncContext | null
-  neverRestored: boolean
-  isAsyncMode: boolean
-}>('context.ts', {
-  getContext: getContext_sync,
-  restoreContext: restoreContext_sync,
-  provideTelefuncContext: null,
-  neverRestored: true,
-  isAsyncMode: false,
-})
+const globalObject = getGlobalObject('context/context.ts', { asyncStore: new AsyncLocalStorage<Context | null>() })
 
 // ── Public accessors ───────────────────────────────────────────────
 
 /** Get the unified context object. Extensions use this to read/write their own symbol keys. */
 function getRawContext(): Context | null {
-  return globalObject.getContext()
+  return isDenoAsyncHooksDisabled() ? getContext_sync() : (globalObject.asyncStore.getStore() ?? null)
+}
+
+/** What a new scope builds on: the current context, unless `enterContext()` set it, which can leak on Node 22. */
+function getParentContext(): Context | null {
+  const context = getRawContext()
+  return !context || context[ENTERED_CONTEXT] ? null : context
 }
 
 /** Runs `fn` with `context`: with `null`, with none. */
 function restoreContext<T>(context: Context | null, fn: () => T): T {
-  globalObject.neverRestored = false
-  return globalObject.restoreContext(context, fn)
+  assert(context === null || isObject(context))
+  if (isDenoAsyncHooksDisabled()) return restoreContext_sync(context, fn)
+  return globalObject.asyncStore.run(context, fn)
 }
 
-function provideContext(context: Telefunc.Context): void {
-  assert(globalObject.provideTelefuncContext)
-  globalObject.provideTelefuncContext(context)
-}
-
-// ── Async mode ─────────────────────────────────────────────────────
-
-function installAsyncMode({
-  getContext_async,
-  provideTelefuncContext_async,
-  restoreContext_async,
-}: {
-  getContext_async: ContextGetter
-  provideTelefuncContext_async: ProvideTelefuncContext
-  restoreContext_async: RestoreContext
-}): void {
-  globalObject.getContext = getContext_async
-  globalObject.provideTelefuncContext = provideTelefuncContext_async
-  globalObject.restoreContext = restoreContext_async
-  globalObject.isAsyncMode = true
-}
-
-function isAsyncMode(): boolean {
-  return globalObject.isAsyncMode
+/** The rest of the current call runs with `context`. */
+function enterContext(context: Context): void {
+  assertUsage(
+    !isDenoAsyncHooksDisabled(),
+    "[provideTelefuncContext(context, fn)] Argument `fn` missing: Telefunc doesn't use AsyncLocalStorage on Deno (https://github.com/denoland/deno/issues/37184), see https://telefunc.com/migration/provideTelefuncContext",
+  )
+  const { asyncStore } = globalObject
+  assertUsage(
+    typeof asyncStore.enterWith === 'function',
+    '[provideTelefuncContext()] This runtime does not support AsyncLocalStorage.enterWith(). Pass context directly to serve() instead.',
+  )
+  asyncStore.enterWith({ ...context, [ENTERED_CONTEXT]: true })
 }

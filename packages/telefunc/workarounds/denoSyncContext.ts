@@ -1,12 +1,20 @@
+// TODO: remove once Deno ships https://github.com/denoland/deno/pull/37204 (https://github.com/denoland/deno/issues/37184).
+// On Deno, the context of a dynamic `import()` leaks into later requests, so Telefunc doesn't use AsyncLocalStorage there.
+export { isDenoAsyncHooksDisabled }
 export { getContext_sync }
 export { restoreContext_sync }
 
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import type { Context } from './context.js'
+import type { Context } from '../node/server/context/context.js'
+import { getGlobalObject } from '../utils/getGlobalObject.js'
+import { hasProp } from '../utils/hasProp.js'
 
-const syncState = getGlobalObject<{ context: Context | null }>('context/sync.ts', {
+const syncState = getGlobalObject<{ context: Context | null }>('workarounds/denoSyncContext.ts', {
   context: null,
 })
+
+function isDenoAsyncHooksDisabled(): boolean {
+  return hasProp(globalThis, 'Deno', 'object')
+}
 
 function getContext_sync(): Context | null {
   return syncState.context
