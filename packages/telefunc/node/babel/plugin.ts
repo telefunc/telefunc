@@ -99,17 +99,41 @@ function addExtensionImports(
   id: string,
   extensions: Extensions,
 ) {
-  const imported = path.node.body.map((node) =>
-    types.isImportDeclaration(node) || types.isExportAllDeclaration(node) || types.isExportNamedDeclaration(node)
-      ? node.source?.value
-      : undefined,
-  )
+  // Ignore TypeScript type-only imports/re-exports because Babel plugins run before @babel/preset-typescript erases them
+  const imported = path.node.body.map((node) => getRuntimeImportSource(node, types))
   const missing = getMissingExtensionImports(id, imported, extensions, false)
   if (missing.length === 0) return
   path.unshiftContainer(
     'body',
     missing.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
   )
+}
+
+function getRuntimeImportSource(node: BabelTypes.Statement, types: typeof BabelTypes): string | undefined {
+  if (types.isImportDeclaration(node)) {
+    if (node.importKind === 'type') return undefined
+    if (
+      node.specifiers.length > 0 &&
+      node.specifiers.every((s) => types.isImportSpecifier(s) && s.importKind === 'type')
+    ) {
+      return undefined
+    }
+    return node.source.value
+  }
+  if (types.isExportAllDeclaration(node)) {
+    return node.exportKind === 'type' ? undefined : node.source.value
+  }
+  if (types.isExportNamedDeclaration(node)) {
+    if (!node.source || node.exportKind === 'type') return undefined
+    if (
+      node.specifiers.length > 0 &&
+      node.specifiers.every((s) => types.isExportSpecifier(s) && s.exportKind === 'type')
+    ) {
+      return undefined
+    }
+    return node.source.value
+  }
+  return undefined
 }
 
 function isFileAlreadyTransformed(path: NodePath<BabelTypes.Program>, types: typeof BabelTypes): boolean {
