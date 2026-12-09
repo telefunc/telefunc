@@ -21,7 +21,7 @@ function applyShield(runContext: {
   if (!hasShield && telefuncFilePath === undefined && telefunctionArgs.length > 0) {
     const wrongType = `${telefunctionArgs.length} argument(s) to a telefunction without shield(), see https://telefunc.com/shield`
     logShieldError(
-      { telefunctionName, subject: 'the arguments passed', wrongType },
+      { telefunctionName, subject: 'the arguments passed', wrongType, args: telefunctionArgs },
       runContext.serverConfig.log.shieldErrors,
     )
     return { isValidRequest: false }
