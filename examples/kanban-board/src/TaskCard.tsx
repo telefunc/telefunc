@@ -17,7 +17,30 @@ function TaskCard({
   return (
     <>
       <div className="card__top">
-        <span className="card__code">{task.code}</span>
+        {task.url && !compact ? (
+          <a
+            className="card__code card__code--link"
+            href={task.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`Open ${task.code} on GitHub`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {task.code}
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden>
+              <path
+                d="M4 2.5h5.5V8M9.5 2.5L2.5 9.5"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </a>
+        ) : (
+          <span className="card__code">{task.code}</span>
+        )}
         <span className={`priority priority--${task.priority}`}>{PRIORITY_LABELS[task.priority]}</span>
       </div>
       {onEdit && onDelete && (

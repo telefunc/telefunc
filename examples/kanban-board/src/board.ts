@@ -25,12 +25,14 @@ type TaskInput = {
   priority: Priority
   assignee: string
   tags: string[]
+  url: string
 }
 
-type Task = TaskInput & { id: string; boardId: string; code: string; createdAt: number }
+type Task = TaskInput & { id: string; boardId: string; code: string; position: number; createdAt: number }
 
 /** Where a participant's pointer is, and the task it drags. Each quarter of `x` is a column, in `STATUSES` order; the
- *  rest of `x`, and `y`, go from 0 to 1 across and down that column. */
+ *  rest of `x` goes from 0 to 1 across that column, and `y` is CSS pixels from the column's top so crossing between
+ *  columns of different heights never jumps vertically. */
 type Cursor = { x: number; y: number; draggingId: string | null }
 
 const WHITE = '#ffffff'

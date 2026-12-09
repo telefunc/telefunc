@@ -1,6 +1,7 @@
 import './style.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Board } from './Board'
 
@@ -27,20 +28,28 @@ function App() {
     } catch {}
   }, [theme])
 
+  function toggleTheme() {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    const apply = () => {
+      document.documentElement.classList.add('theme-switching')
+      document.documentElement.dataset.theme = next
+      flushSync(() => setTheme(next))
+      requestAnimationFrame(() => document.documentElement.classList.remove('theme-switching'))
+    }
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => void }
+    if (doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      doc.startViewTransition(apply)
+    } else {
+      apply()
+    }
+  }
+
   function openBoard(next: string) {
     history.pushState(null, '', next === 'public' ? location.pathname : `?board=${next}`)
     setBoardId(next)
   }
 
-  return (
-    <Board
-      key={boardId}
-      boardId={boardId}
-      theme={theme}
-      onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-      onOpenBoard={openBoard}
-    />
-  )
+  return <Board key={boardId} boardId={boardId} theme={theme} onToggleTheme={toggleTheme} onOpenBoard={openBoard} />
 }
 
 function boardIdOfUrl() {

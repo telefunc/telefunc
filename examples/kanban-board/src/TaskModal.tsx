@@ -36,6 +36,7 @@ function TaskModal({
     priority: task?.priority ?? 'medium',
     assignee: task?.assignee ?? '',
     tags: task?.tags.join(', ') ?? '',
+    url: task?.url ?? '',
   })
   const [error, setError] = useState<string>()
   const [isBusy, setIsBusy] = useState(false)
@@ -73,8 +74,10 @@ function TaskModal({
       priority: draft.priority as Priority,
       assignee: draft.assignee.trim(),
       tags,
+      url: draft.url.trim(),
     }
     if (!input.title) return setError('Give the task a title.')
+    if (input.url && !/^https?:\/\//i.test(input.url)) return setError('Link must start with https:// or http://.')
     if (tags.length > MAX_TAGS) return setError(`Use at most ${MAX_TAGS} tags.`)
     if (tags.some((tag) => tag.length > 20)) return setError('Keep each tag under 20 characters.')
     void run(() => onSave(input))
@@ -98,7 +101,23 @@ function TaskModal({
     >
       <form onSubmit={submit}>
         <header className="modal__header">
-          <h2 id="modal-title">{task ? `Edit ${task.code}` : 'New task'}</h2>
+          <div className="modal__title-row">
+            <h2 id="modal-title">{task ? `Edit ${task.code}` : 'New task'}</h2>
+            {task?.url && (
+              <a className="modal__link" href={task.url} target="_blank" rel="noopener noreferrer">
+                GitHub
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden>
+                  <path
+                    d="M4 2.5h5.5V8M9.5 2.5L2.5 9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </a>
+            )}
+          </div>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" />
@@ -138,6 +157,15 @@ function TaskModal({
         <label>
           Assignee
           <input {...field('assignee')} maxLength={40} placeholder="Unassigned" />
+        </label>
+        <label>
+          GitHub link
+          <input
+            {...field('url')}
+            type="url"
+            maxLength={200}
+            placeholder="https://github.com/telefunc/telefunc/pull/..."
+          />
         </label>
         <label>
           Tags

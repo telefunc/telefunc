@@ -24,11 +24,21 @@ const task = z.object({
   priority: z.enum(PRIORITIES),
   assignee: z.string().trim().max(40),
   tags: z.array(z.string().trim().min(1).max(20)).max(MAX_TAGS),
+  url: z
+    .string()
+    .trim()
+    .max(200)
+    .refine((value) => !value || /^https?:\/\//i.test(value), 'Use an http(s) URL.'),
 })
 
 const telefunctions = {
   getTasks: shield(z.string().min(1).max(40), (boardId) =>
-    db().select().from(tasks).where(eq(tasks.boardId, boardId)).orderBy(tasks.createdAt, tasks.id).live(),
+    db()
+      .select()
+      .from(tasks)
+      .where(eq(tasks.boardId, boardId))
+      .orderBy(tasks.position, tasks.createdAt, tasks.id)
+      .live(),
   ),
   joinBoard: shield(z.string().min(1).max(40), async (boardId) => {
     const room = await Room.getOrCreate<{}, {}, Cursor>(`kanban:${boardId}`)
@@ -42,10 +52,14 @@ const telefunctions = {
       assertClean(task)
       const codes = await db().select({ code: tasks.code }).from(tasks).where(eq(tasks.boardId, boardId))
       if (codes.length >= MAX_TASKS) throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task first.`)
-      const code = `TF-${Math.max(100, ...codes.map((row) => Number(row.code.slice(3)))) + 1}`
+      const tfNumbers = codes
+        .map((row) => (row.code.startsWith('TF-') ? Number(row.code.slice(3)) : Number.NaN))
+        .filter(Number.isFinite)
+      const code = `TF-${Math.max(100, ...tfNumbers) + 1}`
+      const now = Date.now()
       await db()
         .insert(tasks)
-        .values({ ...task, id, boardId, code, createdAt: Date.now() })
+        .values({ ...task, id, boardId, code, position: now, createdAt: now })
     },
   ),
   editTask: shield({ id: z.string().max(64), task }, async ({ id, task }) => {
@@ -53,20 +67,27 @@ const telefunctions = {
     assertClean(task)
     await db().update(tasks).set(task).where(eq(tasks.id, id))
   }),
-  moveTask: shield({ id: z.string().max(64), status: z.enum(STATUSES) }, async ({ id, status }) => {
-    assertCanWrite()
-    await db().update(tasks).set({ status }).where(eq(tasks.id, id))
-  }),
+  moveTask: shield(
+    { id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
+    async ({ id, status, position }) => {
+      assertCanWrite()
+      await db().update(tasks).set({ status, position }).where(eq(tasks.id, id))
+    },
+  ),
   deleteTask: shield(z.string().max(64), async (id) => {
     assertCanWrite()
     await db().delete(tasks).where(eq(tasks.id, id))
   }),
   resetBoard: shield(z.string().min(1).max(40), async (boardId) => {
     assertCanWrite()
-    await db().batch([
-      db().delete(tasks).where(eq(tasks.boardId, boardId)),
-      db().insert(tasks).values(starterTasks(boardId)),
-    ])
+    const database = db()
+    const rows = starterTasks(boardId)
+    const inserts = []
+    // Cloudflare D1 caps one SQL statement at 100 bound parameters (5 rows × 12 columns = 60).
+    for (let i = 0; i < rows.length; i += 5) {
+      inserts.push(database.insert(tasks).values(rows.slice(i, i + 5)))
+    }
+    await database.batch([database.delete(tasks).where(eq(tasks.boardId, boardId)), ...inserts])
   }),
 }
 
