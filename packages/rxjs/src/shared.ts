@@ -40,17 +40,17 @@ function markSwallowed(err: unknown) {
 function errorSubject(subject: Subject<unknown>, err: unknown) {
   markSwallowed(err)
   if (!(subject instanceof Subject)) {
-    const onUnhandled = rxjsConfig.onUnhandledError ?? (() => {})
-    guardForeignObservers(
-      subject,
-      (e) => {
-        if (isObject(e)) markSwallowed(e)
-        onUnhandled(e)
-      },
-      new Set(),
-    )
+    guardForeignObservers(subject, makeForeignUnhandledHandler(), new Set())
   }
   subject.error(err)
+}
+
+function makeForeignUnhandledHandler() {
+  const onUnhandled = rxjsConfig.onUnhandledError ?? (() => {})
+  return (e: unknown) => {
+    if (isObject(e)) markSwallowed(e)
+    onUnhandled(e)
+  }
 }
 
 function guardForeignObservers(subject: unknown, onUnhandled: (err: unknown) => void, seen: Set<unknown>) {
@@ -59,15 +59,20 @@ function guardForeignObservers(subject: unknown, onUnhandled: (err: unknown) => 
   const observers = (subject as { observers?: unknown }).observers
   if (!Array.isArray(observers)) return
   for (const obs of observers) {
-    let dest: any = obs
-    while (dest?.destination) dest = dest.destination
-    const po = dest?.partialObserver
-    if (!isObject(po)) continue
-    if (Array.isArray((po as { observers?: unknown }).observers)) {
-      guardForeignObservers(po, onUnhandled, seen)
-    } else if (!(po as { error?: unknown }).error) {
-      ;(po as { error?: (err: unknown) => void }).error = onUnhandled
-    }
+    guardForeignObserver(obs, onUnhandled, seen)
+  }
+}
+
+function guardForeignObserver(obs: unknown, onUnhandled: (err: unknown) => void, seen: Set<unknown>) {
+  let dest: any = obs
+  while (dest?.destination) dest = dest.destination
+  const po = dest?.partialObserver
+  if (!isObject(po)) return
+  if (Array.isArray((po as { observers?: unknown }).observers)) {
+    guardForeignObservers(po, onUnhandled, seen)
+  } else if (!(po as { error?: unknown }).error) {
+    // Clone partialObserver so a caller-owned observer object passed to subscribe() is never mutated.
+    dest.partialObserver = { ...po, error: onUnhandled }
   }
 }
 
@@ -185,6 +190,9 @@ function wireSubject(
 
   const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
   ;(subject as any)._subscribe = function (subscriber: any) {
+    if (subject.hasError && !(subject instanceof Subject)) {
+      guardForeignObserver(subscriber, makeForeignUnhandledHandler(), new Set())
+    }
     const subscription = origInternalSubscribe(subscriber)
     if (subscription.closed) return subscription
 
