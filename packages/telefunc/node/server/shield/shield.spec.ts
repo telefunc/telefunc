@@ -98,6 +98,15 @@ describe('shield', () => {
       const telefunction = shield([{ toString: t.optional(t.string) }], (_a) => {})
       expect(shieldApply(telefunction, [{}])).toBe(true)
     }
+    {
+      const telefunction = shield([{ a: t.string }], (_a) => {})
+      expect(shieldApply(telefunction, [{ a: 'x', constructor: null }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of a key] is `null` but should be `undefined`.',
+      )
+      expect(shieldApply(telefunction, [{ a: 'x', constructor: 'y' }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `undefined`.',
+      )
+    }
   })
 
   it('shield - literal mismatch in development', () => {

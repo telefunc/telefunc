@@ -254,22 +254,20 @@ function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): 
 }
 
 function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: string): true | string {
-  if (!isPlainObject(arg)) {
+  if (typeof arg !== 'object' || arg === null || Object.getPrototypeOf(arg) !== Object.prototype) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
+  const record = arg as Record<string, unknown>
   for (const key of Object.keys(obj)) {
-    const res = verifyRecursive(
-      obj[key],
-      Object.hasOwn(arg, key) ? arg[key] : undefined,
-      `${breadcrumbs} > [object: value of key \`${key}\`]`,
-    )
+    const val = Object.hasOwn(record, key) ? record[key] : undefined
+    const res = verifyRecursive(obj[key], val, `${breadcrumbs} > [object: value of key \`${key}\`]`)
     if (res !== true) {
       return res
     }
   }
-  for (const key of Object.keys(arg)) {
+  for (const key of Object.keys(record)) {
     if (Object.hasOwn(obj, key)) continue
-    const res = verifyRecursive(undefined, arg[key], `${breadcrumbs} > ${keyBreadcrumb(key, isProduction())}`)
+    const res = verifyRecursive(undefined, record[key], `${breadcrumbs} > ${keyBreadcrumb(key, isProduction())}`)
     if (res !== true) return res
   }
   return true
