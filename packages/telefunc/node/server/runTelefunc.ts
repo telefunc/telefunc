@@ -8,7 +8,8 @@ import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { waitForBuildSettings } from './runTelefunc/loadTelefuncFilesUsingVite.js'
+import { applyViteBuildConfig } from './runTelefunc/loadTelefuncFilesUsingVite.js'
+import { getViteDevServer } from './globalContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
@@ -19,7 +20,7 @@ import { applyShield } from './runTelefunc/applyShield.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { resolveReturnShields } from './shield.js'
-import { getServerConfig } from './serverConfig.js'
+import { config, getServerConfig } from './serverConfig.js'
 import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
 import { getStreamNodeModule, loadStreamNodeModuleOnce } from '../../utils/loadStreamNodeModule.js'
@@ -304,8 +305,10 @@ async function runTelefunc_(
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
-  // The settings the build wrote, which `getServerConfig()` reads, arrive with its entry.
-  await waitForBuildSettings()
+  // In runnable Vite dev, settings live in this process; with `config.telefuncFiles`, there is no Vite build.
+  if (!getViteDevServer() && !config.telefuncFiles) {
+    await applyViteBuildConfig()
+  }
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0

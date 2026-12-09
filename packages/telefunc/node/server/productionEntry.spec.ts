@@ -56,7 +56,7 @@ it('keeps running when a client resets its WebSocket upgrade while the build loa
 function useBuild(build: Build, { importMs = 0 } = {}): void {
   entry.build = build
   entry.importMs = importMs
-  delete (globalThis as any)._telefunc['loadTelefuncFilesUsingVite.ts']?.buildEntry
+  delete (globalThis as any)._telefunc['loadTelefuncFilesUsingVite.ts']?.productionEntry
 }
 
 function call(file: string | undefined, telefunctions?: Record<string, () => Promise<unknown>>) {

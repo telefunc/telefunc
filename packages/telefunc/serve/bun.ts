@@ -6,7 +6,7 @@ import { assertTelefunctions, type Telefunctions } from '../node/server/runTelef
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { resolveUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -49,7 +49,7 @@ function telefunc({ telefunctions }: TelefuncOptions = {}): TelefuncServe {
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        const refusal = await getUpgradeRefusal()
+        const refusal = await resolveUpgradeRefusal()
         if (refusal !== null) return new Response(null, { status: refusal })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }

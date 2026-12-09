@@ -1,7 +1,7 @@
 export { getFileCatalog, assertFileCatalog }
 export type { Catalog }
 
-import { assertUsage } from '../../../utils/assert.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
 import { isVikeApp } from '../../../utils/isVikeApp.js'
 import { isWebpack } from '../../../utils/isWebpack.js'
 import { loadTelefuncFilesUsingVite } from './loadTelefuncFilesUsingVite.js'
@@ -31,16 +31,20 @@ async function getFileCatalog(serverConfig: {
   // - Nuxt 2
   // - Vite in production where @brillout/vite-plugin-server-entry doesn't find the build's entry (with Vike and a fully
   //   custom server, or SvelteKit), see https://github.com/brillout/vite-plugin-server-entry#manual-import
-  return (await loadTelefuncFilesUsingVite()) ?? loadTelefuncFilesUsingRegistration()
+  return (await loadTelefuncFilesUsingVite(false)) ?? loadTelefuncFilesUsingRegistration()
 }
 
-function assertFileCatalog(catalog: Catalog | null): asserts catalog is Catalog {
-  assertUsage(
-    catalog,
-    isVikeApp() || !isWebpack()
-      ? 'The server production entry is missing. (Re-)build your app and try again. If you still get this error, then you need to manually import the server production entry, see https://github.com/brillout/vite-plugin-server-entry#manual-import'
-      : `Couldn't find method for retrieving ${pc.cyan('.telefunc.js')} files. Is your stack supported?`,
-  )
+/** Throws the setup usage error when no `.telefunc.js` catalog was found or it contains no files. */
+async function assertFileCatalog(catalog: Catalog | null): Promise<void> {
+  if (!catalog) {
+    if (isVikeApp() || !isWebpack()) {
+      // Show `@brillout/vite-plugin-server-entry`'s manual-import usage error with the build's path.
+      const res = await loadTelefuncFilesUsingVite(true)
+      assert(res === null)
+      assert(false)
+    }
+    assertUsage(false, `Couldn't find method for retrieving ${pc.cyan('.telefunc.js')} files. Is your stack supported?`)
+  }
   assertUsage(
     catalog.keys().length > 0,
     `No ${pc.code('.telefunc.{js|ts|...}')} file found. Did you create one? (Retrieval method: ${catalog.source}.)`,

@@ -1,10 +1,12 @@
-export { loadTelefuncFilesUsingVite, waitForBuildSettings }
+export { loadTelefuncFilesUsingVite, applyViteBuildConfig }
 
+import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { applyManifest, loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
@@ -12,22 +14,22 @@ import { config } from '../serverConfig.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
 
-const globalObject = getGlobalObject<{ buildEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
+const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
 // Vite's import.meta.glob() returns promises
 type GlobFiles = Record<string, () => Promise<unknown>>
-/** Vite's virtual entry: the `.telefunc.js` files it found and, in a dev server outside Vite's process, Vite's settings. */
 type ViteEntry = { telefuncFilesGlob: GlobFiles; manifest?: Record<string, unknown> }
 
 /** The `.telefunc.js` files Vite found. In development, each request reads them again: added, edited and removed files
  *  take effect at once. */
-async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
-  const res = await loadViteEntry()
+async function loadTelefuncFilesUsingVite(failOnFailure = false): Promise<Catalog | null> {
+  const res = await loadViteEntry(failOnFailure)
   if (!res) return null
   const { telefuncFilesGlob } = res.entry
   return {
     source: res.viteProvider,
     async load(fileKey) {
+      assert(isTelefuncFilePath(fileKey))
       if (!Object.hasOwn(telefuncFilesGlob, fileKey)) return null
       const fileExports = await telefuncFilesGlob[fileKey]!()
       assert(isObject(fileExports))
@@ -37,47 +39,83 @@ async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
   }
 }
 
-/** Applies the settings the build wrote, such as `config.channel`, before a request reads them. Rejects where the build's
- *  entry fails to load. */
-async function waitForBuildSettings(): Promise<void> {
-  // Vite's dev server runs in this process with the app's own settings, and an app listing its files has no Vite build.
-  if (getViteDevServer() || config.telefuncFiles) return
-  const res = await loadViteEntry()
-  if (res?.entry.manifest) applyManifest(res.entry.manifest)
+/** Loads Vite's build (or non-runnable dev) entry and applies its manifest to `serverConfig`. */
+async function applyViteBuildConfig(): Promise<void> {
+  assert(!getViteDevServer())
+  assert(!config.telefuncFiles)
+  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
+    const moduleExports = await importNonRunnableDevEntry()
+    assert(isObject(moduleExports), { moduleExports })
+    assert(hasProp(moduleExports, 'manifest', 'object'), { moduleExports })
+    applyManifest(moduleExports.manifest)
+    return
+  }
+  await importProductionEntryOnce()
 }
 
-async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
+async function loadViteEntry(failOnFailure: boolean): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
-    // We don't directly use import() because:
-    // - Avoid Cloudflare Workers (without @cloudflare/vite-plugin) to try to bundle `import('virtual:id')`.
-    // - Using import() seems to lead to a Vite HMR bug:
-    //   ```js
-    //   assert(false)
-    //   // This line breaks the HMR of regular (runnable) apps, even though (as per the assert() above) it's never run. It seems to be a Vite bug: handleHotUpdate() receives an empty `modules` list.
-    //   import('virtual:vike:global-entry:server')
-    //   ```
-    const moduleExports = await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
-    return { entry: assertViteEntry(moduleExports), viteProvider: 'Vite with `import()`' }
+    const viteProvider = 'Vite with `import()`'
+    const moduleExports = await importNonRunnableDevEntry()
+    return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
   }
   const viteDevServer = getViteDevServer()
   if (viteDevServer) {
+    const viteProvider = 'Vite with `ssrLoadModule()`'
     const moduleExports = await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
-    return { entry: assertViteEntry(moduleExports), viteProvider: 'Vite with `ssrLoadModule()`' }
+    return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
   }
-  globalObject.buildEntry ??= importBuildEntry()
-  await globalObject.buildEntry
+  if (failOnFailure) {
+    await importProductionEntry(true)
+  } else {
+    await importProductionEntryOnce()
+  }
   const moduleExports = await loadTelefuncFilesWithImportBuild()
-  if (moduleExports === null) return null
+  if (moduleExports === null) {
+    assert(!failOnFailure)
+    return null
+  }
   assertProd()
-  return { entry: assertViteEntry(moduleExports), viteProvider: 'Vite with `@brillout/vite-plugin-server-entry`' }
+  const viteProvider = 'Vite with `@brillout/vite-plugin-server-entry`'
+  return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
 }
 
-/** Imports the build's server entry, once per process: it brings the `.telefunc.js` files and the settings the build
- *  wrote. */
-async function importBuildEntry(): Promise<void> {
+async function importNonRunnableDevEntry(): Promise<unknown> {
+  // We don't directly use import() because:
+  // - Avoid Cloudflare Workers (without @cloudflare/vite-plugin) to try to bundle `import('virtual:id')`.
+  // - Using import() seems to lead to a Vite HMR bug:
+  //   ```js
+  //   assert(false)
+  //   // This line breaks the HMR of regular (runnable) apps, even though (as per the assert() above) it's never run. It seems to be a Vite bug: handleHotUpdate() receives an empty `modules` list.
+  //   import('virtual:vike:global-entry:server')
+  //   ```
+  return __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
+}
+
+/** Imports the build's server entry once per process: it registers `.telefunc.js` files and applies its manifest. */
+async function importProductionEntryOnce(): Promise<void> {
+  globalObject.productionEntry ??= importProductionEntry(false)
+  await globalObject.productionEntry
+}
+
+async function importProductionEntry(failOnFailure: boolean): Promise<void> {
   await importBundledEntry()
-  if ((await loadTelefuncFilesWithImportBuild()) !== null) return
-  await importServerProductionEntrySafely()
+  const existing = await loadTelefuncFilesWithImportBuild()
+  if (existing !== null) {
+    assert(existing)
+    return
+  }
+  const tolerateDoesNotExist = !failOnFailure
+  const success = tolerateDoesNotExist
+    ? await importServerProductionEntrySafely()
+    : await importServerProductionEntry({ tolerateDoesNotExist: false })
+  const moduleExports = await loadTelefuncFilesWithImportBuild()
+  if (success === false) {
+    assert(tolerateDoesNotExist)
+    assert(!moduleExports)
+    return
+  }
+  assert(moduleExports)
 }
 
 // `true` only where Vite bundles Telefunc: neither Node nor another bundler sees this import (pluginBundledEntry.ts)
@@ -85,8 +123,12 @@ async function importBundledEntry() {
   if (globalThis.__TELEFUNC__IS_BUNDLED) await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:bundled-entry')
 }
 
-function assertViteEntry(moduleExports: unknown): ViteEntry {
-  assert(hasProp(moduleExports, 'telefuncFilesGlob', 'object'), { moduleExports })
+function assertViteEntry(moduleExports: unknown, viteProvider: string): ViteEntry {
+  assert(isObject(moduleExports), { moduleExports, viteProvider })
+  assert(hasProp(moduleExports, 'telefuncFilesGlob', 'object'), { moduleExports, viteProvider })
+  for (const telefuncFilePath of Object.keys(moduleExports.telefuncFilesGlob)) {
+    assert(isTelefuncFilePath(telefuncFilePath))
+  }
   return moduleExports as ViteEntry
 }
 

@@ -12,7 +12,7 @@ import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { getUpgradeRefusal, isTelefuncRequest, toResponse } from './shared.js'
+import { resolveUpgradeRefusal, isTelefuncRequest, toResponse } from './shared.js'
 import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
@@ -112,7 +112,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
     const onError = () => socket.destroy()
     socket.on('error', onError)
-    const refusal = await getUpgradeRefusal()
+    const refusal = await resolveUpgradeRefusal()
     if (refusal !== null) {
       socket.once('finish', socket.destroy)
       socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
