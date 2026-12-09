@@ -4,12 +4,6 @@ import { Link } from '@brillout/docpress'
 
 Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
 
-| Mode | Configuration | `shield()` | Context | Best for |
-|---|---|---|---|---|
-| <Link href="#setup">Client → server</Link> | `createClient()` (pass a full `url` in React Native) | Validates every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps |
-| <Link href="#server-side-rendering">Server → server (direct)</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Not run (in-process) | <Link href="/provideTelefuncContext">The provided `context`</Link> | Server-side rendering |
-| <Link href="#call-another-server">Server → server (`fetch`)</Link> | `createClient({ url, headers, fetch })` | Validates every call, on the other server | The other server's `context` | Other servers, microservices, Cloudflare service bindings |
-
 
 ## Setup
 
@@ -139,7 +133,7 @@ In the browser, the same `api` calls your server over HTTP. Either way, your tel
 
 > A call reads the context when it starts: call `api` inside the function you pass to <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-> A direct call runs your telefunction without <Link href="/shield">`shield()`</Link>. The client you pass to `new Telefunc()` needs a pathname as its `url`, such as the default `/_telefunc`; to call another server, see <Link href="#call-another-server" />.
+> A direct call runs your telefunction without <Link href="/shield">`shield()`</Link>, and passes your values as they are, without a copy.
 
 
 ## Call another server
@@ -191,9 +185,9 @@ export default {
 ```
 
 
-## Multiple clients
+## Several servers
 
-Each client has its own URL, headers, and `fetch`, so an app can call several sets of telefunctions:
+Each client has its own URL, headers, and `fetch`, so an app can call several sets of telefunctions. Serve each set at a URL of its own, as Telefunc answers at <Link href="/telefuncUrl">any URL</Link>:
 
 ```ts
 // api.ts
@@ -228,5 +222,4 @@ app.all('/admin/_telefunc', async (c) => (await adminTelefunc.serve({ request: c
 ## See also
 
 - <Link href="/Telefunc" />
-- <Link href="/withContext" />
-- <Link href="/nestjs" />
+- <Link href="/provideTelefuncContext" />
