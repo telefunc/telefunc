@@ -49,7 +49,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
-type CloudflareOptions<T extends Telefunctions<T>> = {
+type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   bindingName?: string
   kvBindingName?: string
   instanceName?: string

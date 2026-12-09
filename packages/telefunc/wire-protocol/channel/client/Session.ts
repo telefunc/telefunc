@@ -39,9 +39,9 @@ class Session {
 
   /** The URL of a request of `kind` to its server. */
   requestUrl(kind: RequestKind): string {
-    let params = `${REQUEST_KIND_PARAM}=${kind}&session=${this.token}`
-    if (this.home !== null) params += `&home=${encodeURIComponent(this.home)}`
-    if (kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS) params += `&wire=${WIRE_VERSION}`
+    const params: Record<string, string> = { [REQUEST_KIND_PARAM]: kind, session: this.token }
+    if (this.home !== null) params.home = this.home
+    if (kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS) params.wire = String(WIRE_VERSION)
     return withParams(this.url, params)
   }
 
@@ -70,10 +70,14 @@ function getSession(url: string, client: { sessions: Map<string, Session> } | nu
   return session
 }
 
-/** `url` with `params` in its query, ahead of a fragment, which a request never sends. */
-function withParams(url: string, params: string): string {
+/** `url` with `params` set in its query, ahead of a fragment, which a request never sends. */
+function withParams(url: string, params: Record<string, string>): string {
   const hashAt = url.indexOf('#')
   const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt)
   const hash = hashAt === -1 ? '' : url.slice(hashAt)
-  return `${beforeHash}${beforeHash.includes('?') ? '&' : '?'}${params}${hash}`
+  const queryAt = beforeHash.indexOf('?')
+  const path = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt)
+  const query = new URLSearchParams(queryAt === -1 ? '' : beforeHash.slice(queryAt + 1))
+  for (const [name, value] of Object.entries(params)) query.set(name, value)
+  return `${path}?${query}${hash}`
 }

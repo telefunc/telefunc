@@ -51,7 +51,7 @@ async function runDirect(
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context, closeHandlers: new WeakMap() }
-  const ret = ownLiveValues(value, call, new WeakSet())
+  const ret = ownLiveValues(value, call, new WeakMap())
   // As over HTTP, `close()` and `abort()` take what the call returned.
   if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
     setAbortController(ret, abort.controller)
@@ -61,25 +61,33 @@ async function runDirect(
 }
 
 /** `value` with each generator, stream and promise in it, in plain objects and arrays too, read as over HTTP. A container
- *  is copied only if something in it is. */
-function ownLiveValues(value: unknown, call: DirectCall, seen: WeakSet<object>): unknown {
+ *  is copied only if something in it is, and a value met twice is owned once. */
+function ownLiveValues(value: unknown, call: DirectCall, owned: WeakMap<object, unknown>): unknown {
   assertUsage(
     !ServerChannel.isServerChannel(value),
     `The telefunction ${formatTelefuncId(call.abort.id)} returned a channel, which a call in the server's own process can't open: call it over HTTP, with a full \`url\` or a custom \`fetch\` passed to \`createClient()\`.`,
   )
-  if (isAsyncGenerator(value)) return ownGenerator(value, call)
-  if (value instanceof ReadableStream) return ownStream(value, call)
-  if (isPromise(value)) return ownPromise(value, call)
-  if (!(isPlainObject(value) || Array.isArray(value)) || seen.has(value)) return value
-  seen.add(value)
+  if (!isObjectOrFunction(value)) return value
+  if (owned.has(value)) return owned.get(value)
+  if (isAsyncGenerator(value)) return remember(value, ownGenerator(value, call), owned)
+  if (value instanceof ReadableStream) return remember(value, ownStream(value, call), owned)
+  if (isPromise(value)) return remember(value, ownPromise(value, call), owned)
+  if (!(isPlainObject(value) || Array.isArray(value))) return value
+  // A container in a cycle reaches itself before its copy exists.
+  owned.set(value, value)
   let copy: Record<string, unknown> | null = null
   for (const [key, item] of Object.entries(value)) {
-    const owned = ownLiveValues(item, call, seen)
-    if (owned === item) continue
-    copy ??= (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>
-    copy[key] = owned
+    const ownedItem = ownLiveValues(item, call, owned)
+    if (ownedItem === item) continue
+    copy ??= remember(value, (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>, owned)
+    copy[key] = ownedItem
   }
   return copy ?? value
+}
+
+function remember<T>(value: object, ownedValue: T, owned: WeakMap<object, unknown>): T {
+  owned.set(value, ownedValue)
+  return ownedValue
 }
 
 function ownGenerator(source: AsyncGenerator<unknown>, call: DirectCall): object {

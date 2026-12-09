@@ -9,6 +9,8 @@ import { createClient } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
+import { Session } from '../../wire-protocol/channel/client/Session.js'
+import type { CloudflareOptions } from '../../serve/cloudflare.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -96,9 +98,17 @@ describe('createClient()', () => {
     expect(key(createClient())).toBe('telefunc:/_telefunc::greet')
     expect(key(createClient({ url: '/api' }))).toBe('telefunc:/api::greet')
   })
+
+  it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
+    const session = new Session({ url: '/_telefunc?_telefunc=txt&foo=1#top', perCall: true })
+    expect(session.requestUrl('bin')).toBe(`/_telefunc?_telefunc=bin&foo=1&session=${session.token}#top`)
+  })
 })
 
 describe('new Telefunc({ telefunctions, client })', () => {
+  // Cloudflare's options need no type argument.
+  const _cloudflareOptions: CloudflareOptions = {}
+
   it("runs the client's calls in this process, in the caller's context, and returns their values", async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     onTestFinished(() => fetch.mockRestore())
@@ -226,5 +236,35 @@ describe('new Telefunc({ telefunctions, client })', () => {
     await expect(aborted.report).rejects.toThrow('Aborted telefunction call dashboard()')
     // Its `report` is never read: the rejection mustn't be unhandled.
     abort(await client.dashboard())
+  })
+
+  it('returns a value it returned twice as one, and a plain object with any keys', async () => {
+    const numbers = () =>
+      new ReadableStream<number>({
+        start(controller) {
+          controller.enqueue(1)
+          controller.close()
+        },
+      })
+    const telefunctions = {
+      sameStream: async () => {
+        const stream = numbers()
+        return { a: stream, b: stream }
+      },
+      sameBox: async () => {
+        const box = { numbers: numbers() }
+        return [box, box]
+      },
+      constructorKey: async () => ({ constructor: null, ok: true }),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const sameStream = await client.sameStream()
+    expect(sameStream.b).toBe(sameStream.a)
+    expect(await sameStream.a.getReader().read()).toEqual({ done: false, value: 1 })
+    const [box, sameBox] = await client.sameBox()
+    expect(sameBox).toBe(box)
+    expect(await box!.numbers.getReader().read()).toEqual({ done: false, value: 1 })
+    expect(await client.constructorKey()).toMatchObject({ constructor: null, ok: true })
   })
 })
