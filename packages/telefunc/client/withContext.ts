@@ -19,9 +19,9 @@ type StreamCallContext = {
 type ChannelCallContext = {
   /** Channel transports — overrides `config.channel.transports` for this call. */
   transports?: ChannelTransports
-  /** Browser page calls with the same key share a connection within one client or across generated `.telefunc` files. */
+  /** Cache key — calls sharing it share a `ClientConnection`; distinct keys are isolated. */
   connectionKey?: string
-  /** Milliseconds for a browser page to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
+  /** Milliseconds to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
    * https://telefunc.com/withContext
    * @default 60000
    */
@@ -53,8 +53,7 @@ type ClientCallContext = {
  *  ```
  */
 function withContext<F extends (...args: any[]) => any>(telefunc: F, context: ClientCallContext): F {
-  const { telefuncUrl } = context
-  if (telefuncUrl !== undefined) assertTelefuncUrl(telefuncUrl)
+  if (context.telefuncUrl !== undefined) assertTelefuncUrl(context.telefuncUrl)
   const idleTimeout = context.channel?.idleTimeout
   if (idleTimeout !== undefined) {
     assertDuration(idleTimeout, "withContext()'s channel.idleTimeout", TIMER_DELAY_MAX_MS, 'the longest a timer waits')

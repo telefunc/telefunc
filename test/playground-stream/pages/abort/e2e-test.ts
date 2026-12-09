@@ -1,8 +1,6 @@
 export { testAbort }
 
-import { connect } from 'node:net'
-import { once } from 'node:events'
-import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
+import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
 import { resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
@@ -147,30 +145,10 @@ function testAbort(lane: LaneView) {
 
   // ── Upload abort ────────────────────────────────────────────────────
 
-  if (lane.runtime === 'node' && lane.adapter === 'req-res' && !lane.inDocker)
-    test('abort: a text call whose client leaves in the middle of its body prints nothing on the server', async () => {
-      await resetServerState()
-      const { hostname, port } = new URL(getServerUrl())
-      const socket = connect(Number(port), hostname)
-      try {
-        await once(socket, 'connect')
-        socket.write(
-          'POST /_telefunc HTTP/1.1\r\nHost: localhost\r\nx-telefunc-request: txt\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\n{"file":',
-        )
-        await sleep(500)
-      } finally {
-        socket.destroy()
-      }
-      await autoRetry(async () => {
-        const state = await serverState()
-        expect(state['bug:The client disconnected before the end of the request body']).toBe('reported')
-      })
-    })
-
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
   // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
   if (lane.runtime === 'node')
-    test('abort: single file upload — client cancel, server disconnect error', async () => {
+    test('abort: single file upload — client cancel, server disconnect error, no bug reported', async () => {
       await navigate(`${getServerUrl()}/abort`)
       await resetServerState()
 
@@ -194,7 +172,22 @@ function testAbort(lane: LaneView) {
         const state = await serverState()
         expect(state.uploadAbortSingle).toBe('cleaned-up')
       })
+      const bugs = Object.keys(await serverState()).filter((key) => key.startsWith('bug:'))
+      expect(bugs).deep.equal([])
     })
+
+  test('abort: a server stream that closes early is reported as a bug', async () => {
+    await navigate(`${getServerUrl()}/abort`)
+    await resetServerState()
+
+    await page.click('#test-save-to-storage')
+    await autoRetry(async () => {
+      expect((await getResult('#abort-result')).error).toContain('Internal Server Error')
+    })
+    await autoRetry(async () => {
+      expect((await serverState())['bug:Premature close']).toBe('reported')
+    })
+  })
 
   // Three 50MB files — file1 consumed fully, the client aborts during the
   // post-file1 sleep, file2+file3 error on disconnect

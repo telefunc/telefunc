@@ -20,7 +20,6 @@ type StreamSourceOptions = {
   throwError?: (payload: Uint8Array<ArrayBuffer>) => never
   /** Where the parts of an unfinished chunk count: on a server, the ledger; a page counts nothing. */
   memory?: QueueMemory
-  isolated?: boolean
 }
 
 /** The client's pump sends no detail of its source's error. */
@@ -46,22 +45,14 @@ class ChannelStreamSource implements StreamSource {
   private end: { tag: 'open' } | { tag: 'ended' } | { tag: 'closed'; error: Error | null } = { tag: 'open' }
   /** The reader cancelled, whether or not the stream ended. */
   private cancelled = false
-  private cancellation?: Promise<void>
   private readonly channel: ChannelBase
   private readonly throwError: StreamSourceOptions['throwError']
   private readonly memory: StreamSourceOptions['memory']
-  readonly cancelImmediately?: () => void
 
-  constructor(channel: ChannelBase, { throwError, memory, isolated }: StreamSourceOptions = {}) {
+  constructor(channel: ChannelBase, { throwError, memory }: StreamSourceOptions = {}) {
     this.channel = channel
     this.throwError = throwError
     this.memory = memory
-    if (isolated) {
-      this.cancelImmediately = () => {
-        this.discard()
-        channel.abort()
-      }
-    }
 
     channel.listenBinary((frame) => {
       // A cancelled reader takes nothing more: what arrives is let go of as it comes.
@@ -100,28 +91,11 @@ class ChannelStreamSource implements StreamSource {
     })
 
   /** Lets go of what the queue holds, so the channel's memory and credit return now rather than at its close. */
-  readonly cancel = (): Promise<void> => {
-    if (this.cancellation) return this.cancellation
-    this.discard()
-    return (this.cancellation = this.closeChannel())
-  }
-
-  private discard(): void {
+  readonly cancel = (): void => {
     this.cancelled = true
     for (let entry = this.queue.shift(); entry !== undefined; entry = this.queue.shift()) entry.onConsumed()
+    this.channel.close()
     this.wakeReader()
-  }
-
-  private async closeChannel(): Promise<void> {
-    try {
-      await this.channel.close()
-    } catch {
-      // The reader has already cancelled.
-    }
-  }
-
-  readonly onEnd = (callback: () => void): void => {
-    this.channel.onClose(callback)
   }
 
   readonly abort = (e: AbortError): void => this.channel.abort(e.abortValue, e.message)

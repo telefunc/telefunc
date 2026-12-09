@@ -151,8 +151,7 @@ class DownloadCore {
   }
 
   cancel(): void {
-    const cancel = this.source.cancelImmediately ?? this.source.cancel
-    void cancel()
+    this.source.cancel()
   }
 
   /** Returns the underlying source's instrumented stream — fires progress + errors on

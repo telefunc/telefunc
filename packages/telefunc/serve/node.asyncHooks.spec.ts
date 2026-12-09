@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { AsyncLocalStorage, executionAsyncId } from 'node:async_hooks'
+import { executionAsyncId } from 'node:async_hooks'
 import { once } from 'node:events'
 import { createServer, get, IncomingMessage, Server, type ServerOptions } from 'node:http'
 import { Socket } from 'node:net'
@@ -11,10 +11,12 @@ import { getChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
 import { ServerChannel } from '../wire-protocol/channel/server/ServerChannel.js'
 import { ClientChannel } from '../wire-protocol/channel/client/ClientChannel.js'
 import { Session } from '../wire-protocol/channel/client/Session.js'
-import { getContext } from '../node/server/context/getContext.js'
 
 // Its own file, so its own process: on Node 22 the first `AsyncLocalStorage.run()` of a process turns on an async hook
 // for the whole process, after which every promise of it gets an async id.
+
+// After an e2e build, `node_modules` points to that app's server entry, whose settings would apply here.
+vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
 test("an app on `serve({ req, res })` that doesn't call `installWebSocket()` turns on no async hook: its promises get no async id", async () => {
   const telefunc = new Telefunc()
@@ -56,12 +58,11 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   const client = new ClientChannel<string, string>({
     channelId: serverChannel.id,
     connection: {
-      telefuncUrl: `http://127.0.0.1:${address.port}/_telefunc`,
+      session: new Session({ url: `http://127.0.0.1:${address.port}/_telefunc`, perCall: false }),
       transports: ['sse'],
-      fetchImpl: globalThis.fetch.bind(globalThis),
+      fetchImpl: globalThis.fetch,
       idleTimeout: 0,
       connectionKey: crypto.randomUUID(),
-      session: new Session(false),
     },
   })
   expect(await client.send('page', { ack: true })).toBe('ack:page')
@@ -69,36 +70,6 @@ test('an app on `serve({ request })` that calls `installWebSocket()` turns on no
   server.close()
   server.closeAllConnections()
   await once(server, 'close')
-  expect(await Promise.all([1, 2].map(() => Promise.resolve().then(() => executionAsyncId())))).toEqual([0, 0])
-})
-
-test('a call served with `serve({ request, context })` runs nothing in AsyncLocalStorage: its promises get no async id', async () => {
-  const run = vi.spyOn(AsyncLocalStorage.prototype, 'run')
-  const enterWith = vi.spyOn(AsyncLocalStorage.prototype, 'enterWith')
-  try {
-    const telefunc = new Telefunc({ telefunctions: { whoami: async () => getContext<{ user: string }>().user } })
-    const app = new Hono()
-    app.all(
-      '/_telefunc',
-      async (c) => (await telefunc.serve({ request: c.req.raw, context: { user: 'alice' } })) ?? c.notFound(),
-    )
-    const server = honoServe({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
-    await once(server, 'listening')
-    const address = server.address()
-    if (address === null || typeof address === 'string') throw new Error('no port')
-    const response = await fetch(`http://127.0.0.1:${address.port}/_telefunc`, {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-      body: JSON.stringify({ file: '', name: 'whoami', args: [] }),
-    })
-    expect(await response.text()).toContain('"alice"')
-    server.close()
-    await once(server, 'close')
-    expect([run.mock.calls.length, enterWith.mock.calls.length]).toEqual([0, 0])
-  } finally {
-    run.mockRestore()
-    enterWith.mockRestore()
-  }
   expect(await Promise.all([1, 2].map(() => Promise.resolve().then(() => executionAsyncId())))).toEqual([0, 0])
 })
 

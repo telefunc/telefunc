@@ -7,7 +7,7 @@ import type { Plugin } from 'vite'
 import { projectInfo } from '../../../utils/projectInfo.js'
 import { VIRTUAL_FILE_ENTRY_ID } from './pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { getManifestConfig } from '../../server/serverConfig.js'
-import { assertManifest, type Manifest } from '../../server/runTelefunc/viteCatalog/assertManifest.js'
+import { assertManifest, type Manifest } from '../../server/runTelefunc/loadTelefuncFilesUsingVite/assertManifest.js'
 
 function pluginBuildEntry(): Plugin[] {
   return [

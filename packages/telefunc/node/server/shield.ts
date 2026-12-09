@@ -44,13 +44,13 @@ import {
 type ShieldLogConfig = { dev: boolean; prod: boolean }
 
 /** Context needed to format and gate a shield-error log at a per-call validation site. */
-type ShieldValidatorCtx = { telefunctionName: string; telefuncFilePath: string; shieldErrors: ShieldLogConfig }
+type ShieldValidatorCtx = { telefunctionName: string; telefuncFilePath?: string; shieldErrors: ShieldLogConfig }
 
 /** Structured shield-error detail — `logShieldError` owns the message formatting so every
  *  caller passes only the parts it has context for. */
 type ShieldErrorDetail = {
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   /** Describes what failed — e.g. "the arguments passed to the telefunction" or
    *  "data validated by 'next'". Rendered verbatim. */
   subject: string
@@ -448,7 +448,11 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
   for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const res = verifyRecursive(obj[key], arg[key], `${breadcrumbs} > [object: value of key \`${key}\`]`)
+    const res = verifyRecursive(
+      Object.hasOwn(obj, key) ? obj[key] : undefined,
+      Object.hasOwn(arg, key) ? arg[key] : undefined,
+      `${breadcrumbs} > [object: value of key \`${key}\`]`,
+    )
     if (res !== true) {
       return res
     }

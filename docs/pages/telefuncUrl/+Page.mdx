@@ -1,7 +1,7 @@
 import { Link } from '@brillout/docpress'
 import { ConfigWhereClient } from '../../components'
 
-**Environment**: client.<br/>
+**Environment**: client.
 
 By default, the Telefunc client sends its requests to the URL pathname `/_telefunc`.
 
@@ -20,14 +20,14 @@ import { config } from 'telefunc/client'
 config.telefuncUrl = '/api/_telefunc'
 ```
 
-<ConfigWhereClient />
+> The server answers Telefunc's requests at any URL. If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>.
 
-> If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>. The server needs no other setting: `telefunc.serve()` answers Telefunc's requests at any URL.
+<ConfigWhereClient />
 
 
 ## Different domain
 
-Set the full backend URL on the client and enable CORS on the backend. Register any CORS middleware before Telefunc.
+If you deploy your frontend and backend at different domain names, then do the following.
 
 ```ts
 // Environment: client
@@ -37,8 +37,8 @@ import { config } from 'telefunc/client'
 // The value can be:
 // - a URL pathname (such as '/_telefunc')
 // - a URL with origin (such as 'https://example.org/api/_telefunc')
-// - a URL with an IP address (such as 'http://192.158.1.38/_telefunc')
+// - an IP address (such as '192.158.1.38')
 config.telefuncUrl = 'https://example.org/api/_telefunc'
 ```
 
-For cross-origin WebSocket channels, also add the frontend origin to <Link href="/transport#websocket">`config.channel.allowedOrigins`</Link> on the server.
+For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server — see <Link href="/transport#websocket" />.

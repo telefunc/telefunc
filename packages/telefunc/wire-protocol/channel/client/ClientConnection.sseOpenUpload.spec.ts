@@ -120,11 +120,10 @@ function openChannel() {
   const channel = new ClientChannel({
     channelId: crypto.randomUUID(),
     connection: {
-      telefuncUrl: `${url}/_telefunc`,
+      session: new Session({ url: `${url}/_telefunc`, perCall: false }),
+      fetchImpl: globalThis.fetch,
       transports: ['sse'],
       connectionKey: crypto.randomUUID(),
-      session: new Session(true),
-      fetchImpl: globalThis.fetch,
     },
   })
   channels.push(channel)

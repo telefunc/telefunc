@@ -87,6 +87,7 @@ type UpgradeSource = ClientChannelTransport & {
 /** The wire an upgrade moves TO: it has to be openable without becoming the transport, and
  *  adoptable once the barrier commits. */
 type UpgradeTarget = ClientChannelTransport & {
+  /** Opens a probe, or none once `signal` aborts: one still opening closes. */
   probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null>
   adoptProbe(): void
 }

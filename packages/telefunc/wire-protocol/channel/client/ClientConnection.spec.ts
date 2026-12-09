@@ -6,8 +6,8 @@ import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
-import { SseTransport } from './SseTransport.js'
 import { Session } from './Session.js'
+import { SseTransport } from './SseTransport.js'
 import type { SseTransportOwner } from './WireLifecycle.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 
@@ -31,11 +31,11 @@ describe('SSE reconcile watchdog', () => {
     vi.useFakeTimers()
     const { fetchImpl, getSseDownstreamOpens } = createStalledTransport()
 
-    ClientConnection.getOrCreate('http://test.local/_telefunc', fakeMuxChannel(), {
+    ClientConnection.getOrCreate(fakeMuxChannel(), {
       transports: [CHANNEL_TRANSPORT.SSE],
       fetchImpl,
+      session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
       connectionKey: crypto.randomUUID(),
-      session: new Session(false),
     })
 
     // `start()` defers the first openStream by one reconcile window; let it connect.
@@ -111,8 +111,7 @@ function cappedTransport(
     onTransportHeadroom() {},
   }
   const transport = new SseTransport({
-    telefuncUrl: 'http://test.local/_telefunc',
-    session: new Session(false),
+    session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
     fetchImpl,
     userHeaders: undefined,
     owner,

@@ -31,8 +31,6 @@ export function createApi(orders: OrdersService) {
 export type Api = ReturnType<typeof createApi>
 ```
 
-> A telefunction without <Link href="/shield">`shield()`</Link> accepts no argument: a call with arguments fails with a `ShieldValidationError`.
-
 ## 3. Middleware
 
 ```ts ts-only
@@ -84,6 +82,8 @@ const order = await api.createOrder('product-xyz', 3)
 
 > Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
 
+> To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
+
 ## Different domain
 
 If your NestJS backend runs on another domain than your frontend, pass its URL to <Link href="/createClient">`createClient()`</Link>:
@@ -111,4 +111,3 @@ app.use(/* ... */)
 - <Link href="/createClient" />
 - <Link href="/Telefunc" />
 - <Link href="/shield" />
-- <Link href="/getContext" />

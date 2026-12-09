@@ -211,11 +211,11 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     })
   }) as unknown as typeof fetch
 
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
+  const connection = ClientConnection.getOrCreate(channel, {
     transports: ['sse', 'ws'],
     fetchImpl,
+    session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
     connectionKey: crypto.randomUUID(),
-    session: new Session(false),
   })
 
   await settle()

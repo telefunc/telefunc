@@ -40,8 +40,8 @@ import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
 import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import type { Session } from './Session.js'
 import { ClientConnection } from './ClientConnection.js'
+import type { Session } from './Session.js'
 import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES, type ChannelTransports } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import { SelfTime } from '../../flowControl/SelfTime.js'
@@ -72,10 +72,9 @@ type ConnectionOptions = {
   transports: ChannelTransports
   connectionKey?: string
   headers?: Record<string, string>
-  telefuncUrl: string
-  idleTimeout?: number
+  fetchImpl: typeof fetch
   session: Session
-  fetchImpl: typeof globalThis.fetch
+  idleTimeout?: number
 }
 
 type ClientChannelOptions = {
@@ -98,7 +97,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   readonly ack: boolean
   readonly _maxFrameBytes: number
   protected connection: MuxConnection
-  private readonly isolated: boolean
   private readonly listeners = new Listeners<ChannelListener<ServerToClient>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
   protected readonly lifecycle = new ChannelLifecycle({
@@ -134,16 +132,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       demand: (axes) => this.connection.demand(this, axes),
       rideMs: () => this.connection.rideMs(),
     }
-    this.sendCredit = new SendCredit({
-      owner,
-      selfTime: this.selfTime,
-      yieldBytes: FC_PAGE_YIELD_BYTES,
-      yieldScheduler: connection.session.yieldScheduler,
-    })
+    this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    this.isolated = connection.session.isolated
-    this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
+    this.connection = ClientConnection.getOrCreate(this, {
       transports: connection.transports,
       fetchImpl: connection.fetchImpl,
       session: connection.session,
@@ -296,16 +288,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
-    const timeout = normalizeCloseTimeout(opts?.timeout)
-    if (!this.isolated) return this.lifecycle.close(timeout)
-    return this.closeIsolated(timeout)
-  }
-
-  private async closeIsolated(timeout: number): Promise<ChannelCloseResult> {
-    const deadline = Date.now() + timeout
-    const result = await this.lifecycle.close(timeout)
-    await this.connection.waitForDisposal(deadline)
-    return result
+    return this.lifecycle.close(normalizeCloseTimeout(opts?.timeout))
   }
 
   /** @internal */
@@ -347,15 +330,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Ends the channel with `reason`, sent to the server, unless serializing it, which runs the app's getters and
    *  `toJSON`, ended it already. */
   private abortWith(reason: AbortReason, message?: string): void {
-    try {
-      this.lifecycle.endWith(createAbortError(reason.value, message), () => {
-        // Drop the lossy sends that wait, and the newest that went if it is still queued.
-        this.disposeLossy()
-        this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
-      })
-    } finally {
-      if (this.isolated) this.connection.disposeIfIsolatedAndIdle()
-    }
+    this.lifecycle.endWith(createAbortError(reason.value, message), () => {
+      // Drop the lossy sends that wait, and the newest that went if it is still queued.
+      this.disposeLossy()
+      this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
+    })
   }
 
   // ── Called by transport connection ──

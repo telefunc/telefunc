@@ -83,10 +83,10 @@
       "default": "./dist/node/babel/plugin.js"
     },
     "./__internal/loadBuildEntry": {
-      "worker": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.js",
+      "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
-      "types": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.d.ts",
-      "default": "./dist/node/server/runTelefunc/viteCatalog/loadBuildEntry.js"
+      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
+      "default": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js"
     },
     "./node": {
       "types": "./dist/serve/node.d.ts",

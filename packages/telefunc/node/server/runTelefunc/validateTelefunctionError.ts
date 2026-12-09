@@ -9,6 +9,7 @@ import { isObject } from '../../../utils/isObject.js'
 import { toError } from '../../../utils/toError.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
+import { isPeerDisconnect } from './isPeerGone.js'
 import { encodeStreamError } from '../../../wire-protocol/values/streamError.js'
 import type { ResponseAbortSource } from '../context/requestContext.js'
 
@@ -17,16 +18,14 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
     err !== Abort,
     `Missing parentheses \`()\` in \`throw Abort\` (it should be \`throw Abort()\`) at telefunction ${formatTelefuncId(telefuncId)}.`,
   )
-  if (!isObject(err)) {
-    const value = String(err)
-    assertUsage(
-      false,
-      `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${value}\`. Make sure the telefunction does \`throw new Error(${JSON.stringify(value)})\` instead.`,
-    )
-  }
+  assertUsage(
+    isObject(err),
+    `The telefunction ${formatTelefuncId(telefuncId)} threw a non-object error: \`${err}\`. Make sure the telefunction does \`throw new Error(${err})\` instead.`,
+  )
 }
 
 function handleTelefunctionBug(err: unknown): void {
+  if (isPeerDisconnect(err)) return
   callBugListeners(err)
   handleError(err)
 }

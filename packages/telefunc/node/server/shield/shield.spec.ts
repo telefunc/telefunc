@@ -135,7 +135,7 @@ describe('shield', () => {
         url: '/_telefunc',
         method: 'POST',
         headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-        body: JSON.stringify({ file: '', name: 'upper', args: [value] }),
+        body: JSON.stringify({ name: 'upper', args: [value] }),
         telefunctions: { upper },
       })
     }

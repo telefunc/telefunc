@@ -6,6 +6,7 @@ import { throwAbortError } from '../../../../client/remoteTelefunctionCall/error
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
 import { assert } from '../../../../utils/assert.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 
 const EMPTY = new Uint8Array(0)
 /** What a read returns once the reader was cancelled. */
@@ -14,15 +15,13 @@ type OrCancelled<T> = T | typeof CANCELLED
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
-  abortController: AbortController
+  telefuncFilePath?: string
+  abort: CallAbort
 }
 
 /** Reads length-prefixed inline response frames on demand, decoding SSE events where the response uses SSE. */
 class InlineStreamReader {
   private cancelled = false
-  private cancellation?: Promise<void>
-  private finished = false
   private buffer: Uint8Array<ArrayBuffer> = EMPTY
   private readonly sse: SseEvents | null
 
@@ -30,42 +29,16 @@ class InlineStreamReader {
     private readonly reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
     private readonly callContext: CallContext,
     isSse: boolean,
-    private readonly release?: () => void,
   ) {
     this.sse = isSse ? new SseEvents() : null
-    const signal = callContext.abortController.signal
-    if (signal.aborted) this.onAbort()
-    else signal.addEventListener('abort', this.onAbort, { once: true })
+    // Cancel the reader on fetch abort so Chromium doesn't reject an unobserved body read.
+    callContext.abort.signal.addEventListener('abort', () => reader.cancel().catch(() => {}), { once: true })
   }
 
-  private readonly onAbort = () => {
-    void this.cancel()
-  }
-
-  cancel(): Promise<void> {
-    if (this.cancellation) return this.cancellation
-    if (this.finished) return Promise.resolve()
+  cancel(): void {
     this.cancelled = true
-    return (this.cancellation = this.cancelReader())
-  }
-
-  private async cancelReader(): Promise<void> {
-    try {
-      await this.reader.cancel()
-    } catch {
-      // The errored body already rejected its read.
-    } finally {
-      this.releaseReader()
-    }
-  }
-
-  releaseReader(): void {
-    if (this.finished) return
-    this.finished = true
-    this.buffer = EMPTY
-    this.callContext.abortController.signal.removeEventListener('abort', this.onAbort)
-    this.reader.releaseLock()
-    this.release?.()
+    // An errored body rejects its cancel; that error already reached the reads.
+    this.reader.cancel().catch(() => {})
   }
 
   /** The response's metadata, which comes first, before anything may cancel the reader. */
@@ -79,11 +52,7 @@ class InlineStreamReader {
    *  Returns { tag, index, payload } or null on terminator. Throws on error frames. */
   async readNextFrame(): Promise<{ tag: number; index: number; payload: Uint8Array<ArrayBuffer> } | null> {
     const len = await this.readU32()
-    if (len === CANCELLED) return null
-    if (len === 0) {
-      this.releaseReader()
-      return null
-    }
+    if (len === CANCELLED || len === 0) return null
     if (len === STREAMING_ERROR_FRAME_MARKER) {
       // Error frame: [ERROR_MARKER][u32 payload_len][payload_bytes]
       const errorBytes = await this.readSized()
@@ -142,7 +111,7 @@ class InlineStreamReader {
     } catch (err) {
       readError = err
     }
-    if (this.callContext.abortController.signal.aborted) {
+    if (this.callContext.abort.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
     if (this.cancelled) return CANCELLED

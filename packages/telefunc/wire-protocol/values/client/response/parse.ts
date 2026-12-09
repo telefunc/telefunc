@@ -13,7 +13,9 @@ import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } fr
 import { setAbortController } from '../../../../client/abort.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { abortOnSignal, throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
+import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
@@ -30,10 +32,9 @@ import { PUMP_TAG } from '../../sendChunks.js'
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
-  abortController: AbortController
+  telefuncFilePath?: string
+  abort: CallAbort
   requestCloseHandlers: CloseHandler[]
-  retain?: () => () => void
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
 }
@@ -61,19 +62,9 @@ async function parseResponse(
   if (isStreaming) {
     assert(response.body)
     const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-    const streamReader = new InlineStreamReader(
-      reader,
-      callContext,
-      contentType.includes('text/event-stream'),
-      callContext.retain?.(),
-    )
-    try {
-      const metaText = textDecoder.decode(await streamReader.readMetadata())
-      return await reviveResponse(metaText, callContext, connection, streamReader)
-    } catch (error) {
-      await streamReader.cancel()
-      throw error
-    }
+    const streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
+    const metaText = textDecoder.decode(await streamReader.readMetadata())
+    return reviveResponse(metaText, callContext, connection, streamReader)
   }
 
   // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
@@ -93,13 +84,6 @@ async function reviveResponse(
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
-  const createdChannels: ClientChannel<any, any>[] = []
-  function track<Channel extends ClientChannel<any, any>>(channel: Channel): Channel {
-    const release = callContext.retain?.()
-    if (release) channel.onClose(release)
-    createdChannels.push(channel)
-    return channel
-  }
   const context: ClientReviverContext = {
     shareLifecycle(child, owner) {
       const close = closeHandlers.get(owner)
@@ -107,33 +91,26 @@ async function reviveResponse(
       closeHandlers.set(child, close)
     },
     createChannel(opts) {
-      return track(
-        new ClientChannel({
-          channelId: opts.channelId,
-          ack: opts.ack,
-          maxFrameBytes: opts.maxFrameBytes,
-          connection,
-        }),
-      )
+      return new ClientChannel({
+        channelId: opts.channelId,
+        ack: opts.ack,
+        maxFrameBytes: opts.maxFrameBytes,
+        connection,
+      })
     },
     createBroadcastChannel(opts) {
-      return track(
-        new ClientBroadcast({
-          channelId: opts.channelId,
-          key: opts.key,
-          maxFrameBytes: opts.maxFrameBytes,
-          connection,
-        }),
-      )
+      return new ClientBroadcast({
+        channelId: opts.channelId,
+        key: opts.key,
+        maxFrameBytes: opts.maxFrameBytes,
+        connection,
+      })
     },
     receiveStream(metadata) {
       if (hasProp(metadata, 'channelId')) {
         assert(hasProp(metadata, 'channelId', 'string'))
-        const channel = track(new ClientChannel({ channelId: metadata.channelId, connection }))
-        return new ChannelStreamSource(channel, {
-          throwError: (payload) => throwStreamError(payload, callContext),
-          isolated: connection.session.isolated,
-        })
+        const channel = new ClientChannel({ channelId: metadata.channelId, connection })
+        return new ChannelStreamSource(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
       }
       assert(hasProp(metadata, '__index', 'number'))
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
@@ -149,7 +126,7 @@ async function reviveResponse(
     if (!body.includes(lazy.stem)) continue
     extensionResponseTypes.push(...(await lazy.load()))
     // Aborted during the load, before any revived value listens for it.
-    if (callContext.abortController.signal.aborted) {
+    if (callContext.abort.signal.aborted) {
       throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
     }
   }
@@ -159,37 +136,25 @@ async function reviveResponse(
       const { value, abort, close, onEnd } = revived
       // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
       if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
+      allCloseHandlers.push(close)
 
       if (value instanceof PendingValue) {
-        const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
-        allCloseHandlers.push(close)
-        void value.promise.then(forgetAbort, forgetAbort)
+        const forgetAbort = callContext.abort.onAbort(abort)
+        // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
+        //  `parse()` throws before the pending values are awaited.)
+        value.promise.then(forgetAbort, forgetAbort)
         pendingValues.push(value)
         return value
       }
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = connection.session.gcRegistry.register(wrapper, close)
-      const forgetAbort = abortOnSignal(
-        callContext.abortController.signal,
-        (error) => {
-          forget()
-          abort(error)
-        },
-        callContext,
+      ownValue(
+        wrapper,
+        { close, abort, onEnd },
+        { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
       )
-      const release = () => {
-        forget()
-        forgetAbort()
-      }
-      onEnd?.(release)
-      const closeAndRelease = () => {
-        release()
-        return close()
-      }
-      allCloseHandlers.push(closeAndRelease)
-      closeHandlers.set(wrapper, closeAndRelease)
+      closeHandlers.set(wrapper, close)
       // This is what the user gets
       return wrapper
     },
@@ -202,20 +167,16 @@ async function reviveResponse(
     if (pendingValues.length > 0) {
       parsed = await resolvePendingValues(parsed, pendingValues, (value) => closeHandlers.has(value))
     }
-    if (demuxer) demuxer.valuesHandedOut()
-    else if (bodyStreamReader) await bodyStreamReader.cancel()
+    demuxer?.valuesHandedOut()
   } catch (err) {
-    await Promise.allSettled(allCloseHandlers.map(async (close) => close()))
-    await Promise.allSettled(
-      createdChannels.filter((channel) => !channel.isClosed).map(async (channel) => channel.close()),
-    )
+    for (const close of allCloseHandlers) close()
     throw err
   }
   if (!isObject(parsed)) return parsed
 
   const { ret } = parsed
   if (isObjectOrFunction(ret)) {
-    setAbortController(ret, callContext.abortController)
+    setAbortController(ret, callContext.abort.controller)
     setCloseHandlers(ret, closeHandlers)
     addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
   }
@@ -243,7 +204,7 @@ const STALL_WARNING_MS = 5_000
  *
  *  Cancellation follows .tee() semantics: cancelling one consumer marks its index
  *  as cancelled and drops future frames for it. Other consumers continue normally.
- *  The upstream reader is released when every consumer is terminal, and cancelled if any cancelled. */
+ *  The upstream reader is cancelled once every consumer is terminal and at least one cancelled. */
 class FrameDemuxer {
   private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024 // 1 MB
   private streamReader: InlineStreamReader
@@ -260,7 +221,6 @@ class FrameDemuxer {
   private cancelledIndices = new Set<number>()
   private doneIndices = new Set<number>()
   private totalConsumers = 0
-  private endCallbacks = new Map<number, () => void>()
   /** Until the page has what the call returned, it can't read a stream to make way for a file the call waits for. */
   private canStopReading = false
   /** The stall warning's timer, while reading stopped with a consumer waiting; `'warned'` once it warned. */
@@ -273,39 +233,36 @@ class FrameDemuxer {
 
   valuesHandedOut(): void {
     this.canStopReading = true
-    void this.finishUpstreamIfAllTerminal()
   }
 
   /** Cancel the given index. Follows .tee() semantics:
    *  drops its buffered/future frames, resolves any pending waiter with null. */
-  async cancelIndex(index: number): Promise<void> {
+  cancelIndex(index: number): void {
+    if (this.cancelledIndices.has(index)) return
+    // Drop buffered frames for this index. A finished one isn't counted as cancelled too: counted twice, it would cancel
+    // the body under a stream still being read.
     this.pending.delete(index)
     this.parts.delete(index)
-    this.endIndex(index)
-    if (!this.doneIndices.has(index)) this.cancelledIndices.add(index)
-
+    if (this.doneIndices.has(index)) return
+    this.cancelledIndices.add(index)
+    // Resolve any pending waiter with null (stream ended for this consumer)
     const waiter = this.indexWaiters.get(index)
     if (waiter) {
       this.indexWaiters.delete(index)
       waiter.resolve(null)
+      // With no one left waiting, no warning is due.
       if (this.indexWaiters.size === 0) this.clearStallTimer()
     }
-    const finished = this.finishUpstreamIfAllTerminal()
+    this.cancelUpstreamIfAllTerminal()
+    // Reading may have stopped on this index's buffer, with another consumer waiting behind it.
     this.resumeIfUnblocked(index)
-    void this.ensureReading()
-    await finished
+    this.ensureReading()
   }
 
-  private finishUpstreamIfAllTerminal(): Promise<void> | undefined {
-    if (!this.canStopReading || this.cancelledIndices.size + this.doneIndices.size < this.totalConsumers) return
-    if (this.cancelledIndices.size > 0) return this.streamReader.cancel()
-    this.streamReader.releaseReader()
-  }
-
-  private endIndex(index: number): void {
-    const callback = this.endCallbacks.get(index)
-    this.endCallbacks.delete(index)
-    callback?.()
+  private cancelUpstreamIfAllTerminal(): void {
+    if (this.cancelledIndices.size > 0 && this.cancelledIndices.size + this.doneIndices.size >= this.totalConsumers) {
+      this.streamReader.cancel()
+    }
   }
 
   async readNextChunkForIndex(index: number): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -334,11 +291,7 @@ class FrameDemuxer {
 
   create(index: number): StreamSource {
     this.totalConsumers++
-    const readNextChunk = async () => {
-      const chunk = await this.readNextChunkForIndex(index)
-      if (chunk === null) this.endIndex(index)
-      return chunk
-    }
+    const readNextChunk = () => this.readNextChunkForIndex(index)
     const cancel = () => this.cancelIndex(index)
     const isCancelled = () => this.cancelledIndices.has(index)
     const readOwnedChunk = async () => {
@@ -358,10 +311,6 @@ class FrameDemuxer {
           highWaterMark: 0,
         }),
       cancel,
-      onEnd: (callback) => {
-        if (this.ended || this.streamError || this.cancelledIndices.has(index)) callback()
-        else this.endCallbacks.set(index, callback)
-      },
       // Inline streams abort via HTTP body reader cancellation, which reading that has stopped doesn't see.
       abort: (abortError) => this.failWaiters(abortError),
     }
@@ -395,7 +344,6 @@ class FrameDemuxer {
     this.parts.clear()
     for (const [, w] of this.indexWaiters) w.resolve(null)
     this.indexWaiters.clear()
-    for (const index of this.endCallbacks.keys()) this.endIndex(index)
   }
 
   /** Hands a frame to its index's waiter or buffer; returns whether reading stops till that index's consumer drains. */
@@ -415,7 +363,7 @@ class FrameDemuxer {
     const waiter = this.indexWaiters.get(index)
     if (tag === PUMP_TAG.END) {
       this.doneIndices.add(index)
-      void this.finishUpstreamIfAllTerminal()
+      this.cancelUpstreamIfAllTerminal()
       if (waiter) {
         this.indexWaiters.delete(index)
         waiter.resolve(null)
@@ -473,9 +421,6 @@ class FrameDemuxer {
     this.clearStallTimer()
     this.streamError ??= { reason: err }
     this.parts.clear()
-    this.pending.clear()
-    for (const index of this.endCallbacks.keys()) this.endIndex(index)
-    void this.streamReader.cancel()
     for (const [, w] of this.indexWaiters) w.reject(err)
     this.indexWaiters.clear()
   }

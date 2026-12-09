@@ -2,34 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-`provideTelefuncContext()` makes the `context` object available to the telefunctions called inside it (via <Link href="/getContext">`getContext()`</Link>).
-
-Provide it once in a middleware, before `telefunc.serve()`: telefunctions called over HTTP and during <Link href="/createClient#server-side-rendering">server-side rendering</Link> then read it.
-
-```ts
-// server/index.ts
-// Environment: server
-
-import { Hono } from 'hono'
-import { provideTelefuncContext } from 'telefunc'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions'
-import { getUser } from './auth'
-
-const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-
-app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw)
-  return provideTelefuncContext({ user }, next)
-})
-
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
-```
-
-> A `context` passed to <Link href="/serve">`serve({ context })`</Link> merges with the provided one and overrides its keys.
-
-In a test or a script, provide it around the call:
+`provideTelefuncContext()` makes the `context` object available to telefunctions (via <Link href="/getContext">`getContext()`</Link>) — **it's useful when a telefunction runs outside <Link href="/Telefunc">Telefunc's server middleware</Link> and you therefore cannot pass the context to `serve({ context })`**, such as Server-Side Rendering (SSR) or tests.
 
 ```ts
 // Environment: server
@@ -44,9 +17,10 @@ const { todoItems } = await provideTelefuncContext(context, () => {
 })
 ```
 
+> With <Link href="/Telefunc">`new Telefunc()`</Link> or <Link href="/serve">`serve()`</Link>, the context is automatically provided to telefunctions — see <Link href="/getContext#provide" />. Reach for `provideTelefuncContext()` only when a telefunction runs outside both.
+
 
 ## See also
 
 - <Link href="/getContext" />
 - <Link href="/Telefunc" />
-- <Link href="/createClient" />

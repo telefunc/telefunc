@@ -25,7 +25,7 @@ it('lets a validator and the telefunction read getContext() after an await', asy
     url: '/_telefunc',
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-    body: stringify({ file: '', name: 'greet', args: ['Alice'] }),
+    body: stringify({ name: 'greet', args: ['Alice'] }),
     telefunctions: { greet },
     context: { greeting: 'welcome' },
   })

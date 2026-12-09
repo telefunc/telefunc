@@ -1403,10 +1403,9 @@ describe('a page subscription whose backend is replaced', () => {
       key: 'k',
       connection: {
         transports: [CHANNEL_TRANSPORT.SSE],
-        telefuncUrl: 'http://test.local/_telefunc',
-        connectionKey: crypto.randomUUID(),
-        session: new Session(true),
         fetchImpl: globalThis.fetch,
+        session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
+        connectionKey: crypto.randomUUID(),
       },
     })
     const onClose = new Promise<unknown>((resolve) => page.onClose(resolve))

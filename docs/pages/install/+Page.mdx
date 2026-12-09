@@ -39,7 +39,7 @@ const telefunc = new Telefunc({ telefunctions })
 // Environment: client
 
 import { createClient } from 'telefunc/client'
-import type { Telefunctions } from '../server/telefunctions'
+import type { Telefunctions } from './server/telefunctions'
 
 const server = createClient<Telefunctions>()
 
@@ -49,8 +49,6 @@ async function onClick(form) {
   await server.onNewTodo(text)
 }
 ```
-
-> Over HTTP, a telefunction without <Link href="/shield">`shield()`</Link> accepts no argument. The low-level <Link href="/serve">`serve()`</Link> takes `telefunctions` too.
 
 For the client's options, server-side rendering, calls from other servers, and multiple clients, see <Link href="/createClient" />.
 

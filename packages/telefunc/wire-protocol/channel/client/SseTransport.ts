@@ -27,9 +27,8 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
-import { isBrowser } from '../../../utils/isBrowser.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -88,20 +87,16 @@ type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; st
 const SSE_FOLD_BYTES = 1024 * 1024
 
 type SseTransportOptions = {
-  telefuncUrl: string
   session: Session
-  fetchImpl: typeof globalThis.fetch
+  fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
   owner: SseTransportOwner
 }
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly telefuncUrl: string
   private readonly session: Session
-  private readonly page = isBrowser()
-  private readonly pingTimers = new Set<ReturnType<typeof setTimeout>>()
-  private readonly fetchImpl: typeof globalThis.fetch
+  private readonly fetchImpl: typeof fetch
   private readonly userHeaders: Record<string, string> | undefined
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
@@ -158,34 +153,30 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({ telefuncUrl, session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.telefuncUrl = telefuncUrl
+  constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
     this.session = session
     this.fetchImpl = fetchImpl
     this.userHeaders = userHeaders
     this.owner = owner
-    if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
    *  Nothing reads the answer of its POST: the page is gone, and the server's ping deadline ends a wire it never got. */
   private readonly onPageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) return
-    void this.postClose()
+    this.postClose()
     // The unload ends its requests next, which loses no wire: a WebSocket its upgrade opened says it closes for good.
     this.abandonActiveTransport()
   }
 
   /** Tells the server the wire closes for good. */
-  private async postClose(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) return
-    const body = encodeSseRequest({ connId: this.connId, close: true })
-    try {
-      if (signal) await this.postAndRead(body, signal)
-      else await this.post(body, undefined, { keepalive: true })
-    } catch {
-      // The server's deadline ends a wire it did not hear close.
-    }
+  private postClose(): void {
+    // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
+    void this.post(encodeSseRequest({ connId: this.connId, close: true }), undefined, { keepalive: true }).catch(
+      () => {},
+    )
   }
 
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
@@ -266,8 +257,6 @@ class SseTransport implements UpgradeSource {
   private resetOpenState(): void {
     if (this.openState.tag === 'deferred') clearTimeout(this.openState.timer)
     this.openState = IDLE
-    for (const timer of this.pingTimers) clearTimeout(timer)
-    this.pingTimers.clear()
   }
 
   cancelAttempt(): void {
@@ -939,10 +928,7 @@ class SseTransport implements UpgradeSource {
    *  it carried. */
   private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<Response> {
     const post = new AbortController()
-    const abort = () => {
-      clearTimeout(deadline)
-      post.abort()
-    }
+    const abort = () => post.abort()
     const deadline = setTimeout(abort, SSE_POST_FLOOR_MS + (body.size * 1000) / SSE_POST_MIN_BYTES_PER_S)
     wireSignal.addEventListener('abort', abort, { once: true })
     try {
@@ -967,9 +953,8 @@ class SseTransport implements UpgradeSource {
 
   /** A PING still held at its deadline goes alone: the next POST would bring it past the server's ping deadline. */
   private unholdPing(entry: OutboxEntry): void {
-    const timer = setTimeout(
+    setTimeout(
       () => {
-        this.pingTimers.delete(timer)
         const at = this.outbox.indexOf(entry)
         if (!this.flushing || at === -1) return
         this.outbox.splice(at, 1)
@@ -978,7 +963,6 @@ class SseTransport implements UpgradeSource {
       },
       Math.max(0, entry.deadline - performance.now()),
     )
-    this.pingTimers.add(timer)
   }
 
   /** Every request this transport makes. Its senders differ only in what they send and what
@@ -994,8 +978,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
-    const { fetchImpl } = this
-    return fetchImpl(getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.SSE), {
+    return this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
       body,
@@ -1157,8 +1140,8 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(closeSignal?: AbortSignal): void | Promise<void> {
-    if (this.page) globalThis.removeEventListener?.('pagehide', this.onPageHide)
+  dispose(): void {
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
@@ -1167,11 +1150,12 @@ class SseTransport implements UpgradeSource {
     this.folded = null
     this.closeStreamRequest()
     // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    const closing = abortController ? this.postClose(closeSignal) : undefined
-    abortController?.abort()
+    if (abortController) {
+      this.postClose()
+      abortController.abort()
+    }
     this.closeAbandonedTransport()
     this.settleDrained()
-    return closing
   }
 
   // ── Persistent client→server stream-request POST (half-duplex streaming body) ──

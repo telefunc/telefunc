@@ -33,7 +33,6 @@ const functionReviver: ReviverType<FunctionContract, ClientReviverContext> = {
       async close() {
         await channel.close()
       },
-      onEnd: (callback) => channel.onClose(callback),
       abort(abortError) {
         channel.abort(abortError.abortValue, abortError.message)
       },

@@ -21,6 +21,7 @@ function onTelefunctionRemoteCallError(listener: (err: Error) => void) {
 
 const { listeners } = getGlobalObject('client/onAbort.ts', () => ({ listeners: [] as Listener[] }))
 
+/** On a server, which calls for every user, it does nothing. */
 function onAbort(listener: Listener) {
   if (isBrowser() || isReactNative()) listeners.push(listener)
 }

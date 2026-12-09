@@ -53,7 +53,7 @@ const mocks = vi.hoisted(() => {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
     setAdapterLimits: vi.fn(),
-    getServerConfig: vi.fn(() => ({ channel: { transports: ['WS'] } })),
+    getServerConfig: vi.fn(() => ({ channel: { transports: ['ws'] } })),
     jsonResponse,
     telefuncMock: vi.fn(async () => jsonResponse()),
     transportInstances: new Array<MockCloudflareBroadcast>(),
@@ -85,6 +85,7 @@ vi.mock('../../channel/server/ws.js', () => ({
 }))
 
 vi.mock('../../../node/server/serverConfig.js', () => ({
+  config: {},
   getServerConfig: mocks.getServerConfig,
   onBroadcastTransportChange: () => {},
   setAdapterLimits: mocks.setAdapterLimits,
@@ -94,8 +95,9 @@ vi.mock('../../../node/server/telefunc.js', () => ({
   serveDurableObject: mocks.telefuncMock,
 }))
 
-vi.mock('../../../node/server/runTelefunc/viteCatalog.js', () => ({
-  configReady: vi.fn(async () => {}),
+vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
+  applyViteBuildConfig: vi.fn(async () => {}),
+  preloadBundledEntry: vi.fn(async () => {}),
 }))
 
 vi.mock('./CloudflareBroadcastAuthorityState.js', () => ({
@@ -142,7 +144,7 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableClose.mockReset()
   mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
-  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['WS'] } })
+  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['ws'] } })
   mocks.telefuncMock.mockClear()
   mocks.telefuncMock.mockResolvedValue(mocks.jsonResponse())
   mocks.transportInstances.length = 0
@@ -183,7 +185,7 @@ describe('cloudflare adapter entrypoint', () => {
       new Request('https://telefunc.test/_telefunc', { method: 'POST' }),
       new Request('https://telefunc.test/_telefunc?_telefunc=txt', { headers: { upgrade: 'websocket' } }),
     ]) {
-      await expect(tf.serve({ request, env: {} as Cloudflare.Env })).resolves.toBeUndefined()
+      await expect(tf.serve({ request, env: {} })).resolves.toBeUndefined()
     }
   })
 
@@ -193,7 +195,7 @@ describe('cloudflare adapter entrypoint', () => {
     await expect(
       tf.serve({
         request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
-        env: {} as Cloudflare.Env,
+        env: {},
       }),
     ).rejects.toThrow('Missing Cloudflare Durable Object binding')
   })
@@ -275,7 +277,7 @@ describe('cloudflare adapter entrypoint', () => {
       }),
     )
     expect(mocks.telefuncMock).toHaveBeenCalledWith(
-      { request: expect.any(Request), context: { userId: 'user-1' }, telefunctions: undefined },
+      { request: expect.any(Request), context: { userId: 'user-1' } },
       expect.any(GcRegistry),
     )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')

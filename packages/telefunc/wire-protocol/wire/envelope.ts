@@ -23,15 +23,11 @@ import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { assertProtocol } from './protocolViolation.js'
 
-let textEncoderInstance: TextEncoder | undefined
-let textDecoderInstance: TextDecoder | undefined
+const textEncoderInstance = new TextEncoder()
 const textEncoder = {
-  encode: (input?: string): Uint8Array<ArrayBuffer> =>
-    (textEncoderInstance ??= new TextEncoder()).encode(input) as Uint8Array<ArrayBuffer>,
+  encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
-const textDecoder = {
-  decode: (...args: Parameters<TextDecoder['decode']>) => (textDecoderInstance ??= new TextDecoder()).decode(...args),
-}
+const textDecoder = new TextDecoder()
 
 async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
   const decoder = new TextDecoder()

@@ -1,29 +1,22 @@
 export { createClient }
 export type { Client, ClientOptions }
 
-import { remoteTelefunctionCall, canonicalHeaders } from './remoteTelefunctionCall.js'
-import { registerClientProxy, registerClientCaller, type ClientState } from '../shared/clientState.js'
+import { callTelefunction } from './remoteTelefunctionCall.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
+import { clientStates, type ClientState } from './clientState.js'
+import { DEFAULT_CLIENT_CHANNEL_TRANSPORTS } from '../wire-protocol/constants.js'
 
-// As on the server, a thenable is awaited first; an async generator's call is iterated with `for await`, or awaited.
-type Promisify<T> = T extends PromiseLike<infer U>
-  ? Promise<Awaited<U>>
-  : T extends AsyncIterable<any>
-    ? T & Promise<T>
-    : Promise<Awaited<T>>
-
-type ExtraPromiseKeys<R> = R extends Promise<any> ? Exclude<keyof R, keyof Promise<any>> : never
-
-// A method returning a promise keeps its generics and overloads, unless it or its promise has properties the client's lack.
-type ClientMethod<F> = F extends (...args: infer Args) => infer Return
-  ? [F, keyof F | ExtraPromiseKeys<Return>] extends [(...args: any[]) => Promise<any>, never]
-    ? F
-    : (...args: Args) => Promisify<Return>
-  : never
-
+/** Each telefunction of `Api` as the client calls it. */
 type Client<Api> = {
-  [K in keyof Api as K extends 'then' | symbol ? never : K]: ClientMethod<Api[K]>
+  [K in keyof Api as K extends 'then' | symbol ? never : K]: Api[K] extends (...args: infer Args) => infer Return
+    ? (...args: Args) => ClientReturn<Return>
+    : never
 }
+
+/** A call of an async generator is iterated with `for await`, or awaited; any other call is awaited. */
+type ClientReturn<Return> = Return extends AsyncGenerator<any, any, any>
+  ? Return & Promise<Return>
+  : Promise<Awaited<Return>>
 
 type ClientOptions = {
   /**
@@ -52,39 +45,34 @@ function createClient<Api extends object = Record<string, any>>({
   fetch,
 }: ClientOptions = {}): Client<Api> {
   if (url !== undefined) assertTelefuncUrl(url)
-  const endpoint = url ?? '/_telefunc'
-  const headersCopy = headers && { ...headers }
-  const normalizedHeaders = headersCopy && Object.keys(headersCopy).length > 0 ? headersCopy : undefined
+  // Header names are case-insensitive: `Headers` lowercases them.
+  const headerList = Array.from(new Headers(headers))
   const state: ClientState = {
-    url: endpoint,
-    headers: normalizedHeaders,
+    telefuncUrl: url ?? '/_telefunc',
+    headers: headerList.length > 0 ? Object.fromEntries(headerList) : undefined,
     fetch,
-    sessions: new WeakMap(),
-    renderConfig: { url: endpoint, canonicalHeaders: canonicalHeaders(normalizedHeaders) },
+    channel: { transports: [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
+    stream: undefined,
+    invoke: null,
+    sessions: new Map(),
   }
+  // `useData()`'s cache key, which the page's HTML carries: the header names tell clients apart, their values stay out.
+  const keyPrefix = `telefunc:${state.telefuncUrl}:${headerList.map(([name]) => name).join(',')}:`
   const callers = new Map<string, Function>()
-
   const client = new Proxy({} as Client<Api>, {
     get(_target, prop) {
-      if (prop === 'then') {
-        return undefined
-      }
-      if (typeof prop !== 'string') {
-        return undefined
-      }
-
+      // Not a thenable: `await client` returns the client.
+      if (typeof prop !== 'string' || prop === 'then') return undefined
       let caller = callers.get(prop)
       if (!caller) {
-        caller = (...args: unknown[]) => remoteTelefunctionCall('', prop, args, state)
-        Object.defineProperty(caller, '_key', { value: `telefunc:client:${prop}`, enumerable: true })
+        caller = (...args: unknown[]) => callTelefunction({ telefunctionName: prop }, args, state)
+        Object.defineProperty(caller, '_key', { value: keyPrefix + prop })
         Object.defineProperty(caller, 'name', { value: prop })
-        registerClientCaller(caller, state.renderConfig)
         callers.set(prop, caller)
       }
-
       return caller
     },
   })
-  registerClientProxy(client, state)
+  clientStates.set(client, state)
   return client
 }

@@ -74,12 +74,7 @@ type ReplacerType<C extends TypeContract = TypeContract, Context = unknown> = {
   replace(
     value: C['value'],
     context: Context,
-  ): {
-    metadata: C['metadata']
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-    onEnd?: (callback: () => void) => void
-  }
+  ): { metadata: C['metadata']; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 }
 
 /** Streaming replacer: replacer + producer factory for chunk-based streaming. */
@@ -144,9 +139,7 @@ type StreamSource = {
    *  errors the stream on truncation. Source-side cancellation defaults to an error,
    *  but callers can opt into graceful close with `cancelBehavior: 'close'`. */
   stream: (opts?: StreamReadOptions) => ReadableStream<Uint8Array<ArrayBuffer>>
-  cancel: () => Promise<void> | void
-  cancelImmediately?: () => void
-  onEnd?: (callback: () => void) => void
+  cancel: () => void
   abort: (abortError: AbortError) => void
 }
 
@@ -224,7 +217,6 @@ type ClientReplacerContext = {
     metadata: { channelId: string }
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
-    onEnd?: (callback: () => void) => void
   }
 }
 

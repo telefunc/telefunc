@@ -9,18 +9,16 @@ function getConnectionOptions(callContext: {
   channel: { transports: ChannelTransports }
   connectionKey?: string
   channelIdleTimeout?: number
-  headers?: Record<string, string> | null
-  telefuncUrl: string
+  headers: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch | undefined
   session: Session
-  fetch: typeof globalThis.fetch
 }): ConnectionOptions {
   return {
-    session: callContext.session,
-    fetchImpl: callContext.fetch,
     transports: callContext.channel.transports,
     connectionKey: callContext.connectionKey,
-    headers: callContext.headers ?? undefined,
-    telefuncUrl: callContext.telefuncUrl,
-    idleTimeout: callContext.channelIdleTimeout,
+    headers: callContext.headers,
+    fetchImpl: (callContext.fetch ?? globalThis.fetch).bind(globalThis),
+    session: callContext.session,
+    idleTimeout: callContext.channelIdleTimeout ?? callContext.session.idleTimeout,
   }
 }

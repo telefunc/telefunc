@@ -1,7 +1,7 @@
 export { decorateTelefunction }
 
 import { assertTelefunction } from './assertTelefunction.js'
-import { registerTelefunction } from './registryCatalog.js'
+import { registerTelefunction } from './loadTelefuncFilesUsingRegistration.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import type { Telefunction } from '../types.js'
 

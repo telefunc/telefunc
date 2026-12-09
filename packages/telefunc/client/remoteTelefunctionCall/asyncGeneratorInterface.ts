@@ -18,15 +18,14 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   })()
 
   // Register close handler synchronously so close(promise) works immediately,
-  // even before the HTTP response arrives. The handler waits for the real
-  // generator and its return(), which triggers cancelIndex on the demuxer.
+  // even before the HTTP response arrives. The handler delegates to the real
+  // generator once resolved, triggering cancelIndex on the demuxer.
   // resolvedGen.catch: suppresses unhandledRejection on the monitoring branch only —
   // the rejection still propagates through every awaited path (.next, .return, .throw).
   resolvedGen.catch(() => {})
-  const closeHandlers = new WeakMap<object, () => Promise<void>>()
-  closeHandlers.set(promise as object, async () => {
-    const gen = await resolvedGen.catch(() => undefined)
-    await gen?.return(undefined)
+  const closeHandlers = new WeakMap<object, () => void>()
+  closeHandlers.set(promise as object, () => {
+    void resolvedGen.then((g) => g.return(undefined))
   })
   setCloseHandlers(promise, closeHandlers)
 

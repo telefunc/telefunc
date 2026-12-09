@@ -314,7 +314,7 @@ function getServerConfig(): ConfigResolved {
     log: {
       shieldErrors: (() => {
         const shieldErrors = configState.log?.shieldErrors ?? {}
-        if (typeof shieldErrors === 'boolean') return { dev: shieldErrors, prod: shieldErrors }
+        if (typeof shieldErrors === 'boolean') return { dev: true, prod: true }
         return {
           dev: shieldErrors.dev ?? true,
           prod: shieldErrors.prod ?? true,
@@ -461,6 +461,11 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(typeof val === 'string', 'config.root should be a string')
     assertUsage(pathIsAbsolute(val), 'config.root should be an absolute path')
     configState.root = val
+  } else if (prop === 'telefuncUrl') {
+    assertUsage(
+      false,
+      "config.telefuncUrl is a client setting: set it on the client only (`import { config } from 'telefunc/client'`), as the server answers Telefunc's requests at any URL, see https://telefunc.com/telefuncUrl",
+    )
   } else if (prop === 'telefuncFiles') {
     const wrongType = 'config.telefuncFiles should be a list of paths'
     assertUsage(Array.isArray(val), wrongType)

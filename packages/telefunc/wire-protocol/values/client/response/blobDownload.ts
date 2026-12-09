@@ -9,6 +9,6 @@ const blobDownloadReviver: ReviverType<BlobDownloadResponseContract, ClientReviv
   revive: (metadata, context) => {
     const source = context.receiveStream(metadata)
     const value = new BlobDownload(metadata, source)
-    return { value, close: source.cancel, abort: source.abort, onEnd: source.onEnd }
+    return { value, close: source.cancel, abort: source.abort }
   },
 }

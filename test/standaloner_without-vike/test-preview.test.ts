@@ -15,5 +15,15 @@ test('telefunction call, at a URL of the app', async () => {
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }),
   })
   expect(await response.text()).toBe('{"ret":"Hello world"}')
+  expect(await (await fetch(getServerUrl() + '/status')).text()).toBe('app response')
   expect((await fetch(getServerUrl() + '/api/tf/other', { method: 'POST', body: '{}' })).status).toBe(404)
+})
+
+test('telefunction call, of one the server passes in `telefunctions`', async () => {
+  const response = await fetch(getServerUrl() + '/api/tf', {
+    method: 'POST',
+    headers: { 'x-telefunc-request': 'txt' },
+    body: JSON.stringify({ name: 'ping', args: [] }),
+  })
+  expect(await response.text()).toBe('{"ret":"pong"}')
 })

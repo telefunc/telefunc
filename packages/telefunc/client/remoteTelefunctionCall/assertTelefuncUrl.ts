@@ -1,19 +1,19 @@
 export { assertTelefuncUrl, assertTelefuncUrlOrigin }
 
 import { assertUsage } from '../../utils/assert.js'
-
-import { getHttpBaseUrl, ABSOLUTE_HTTP_URL_RE } from '../../utils/getHttpBaseUrl.js'
+import { ABSOLUTE_HTTP_URL_RE, getHttpBaseUrl } from '../../utils/getHttpBaseUrl.js'
 
 function assertTelefuncUrl(url: string): void {
   assertUsage(
     typeof url === 'string' && (url.startsWith('/') || ABSOLUTE_HTTP_URL_RE.test(url)),
-    `The Telefunc URL "${url}" must start with "/" or include "http://" or "https://". See https://telefunc.com/telefuncUrl.`,
+    `The Telefunc URL ${JSON.stringify(url)} should start with "/", "http://" or "https://", see https://telefunc.com/telefuncUrl`,
   )
 }
 
-function assertTelefuncUrlOrigin(url: string, customFetch: boolean): void {
+/** A relative URL needs the page's origin, unless a custom `fetch` takes it. */
+function assertTelefuncUrlOrigin({ telefuncUrl, fetch }: { telefuncUrl: string; fetch: unknown }): void {
   assertUsage(
-    !url.startsWith('/') || customFetch || getHttpBaseUrl(),
-    'There is no HTTP origin for this relative Telefunc URL. Pass a full URL or a custom `fetch`, or bind the client with `new Telefunc({ telefunctions, client })`.',
+    !telefuncUrl.startsWith('/') || fetch !== undefined || getHttpBaseUrl() !== undefined,
+    `There is no HTTP origin for the relative Telefunc URL ${JSON.stringify(telefuncUrl)}: pass a full URL or a custom \`fetch\` to \`createClient()\`, or bind the client with \`new Telefunc({ telefunctions, client })\`, see https://telefunc.com/createClient`,
   )
 }

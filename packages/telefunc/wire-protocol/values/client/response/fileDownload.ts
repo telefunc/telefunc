@@ -9,6 +9,6 @@ const fileDownloadReviver: ReviverType<FileDownloadResponseContract, ClientReviv
   revive: (metadata, context) => {
     const source = context.receiveStream(metadata)
     const value = new FileDownload(metadata, source)
-    return { value, close: source.cancel, abort: source.abort, onEnd: source.onEnd }
+    return { value, close: source.cancel, abort: source.abort }
   },
 }

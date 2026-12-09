@@ -1,10 +1,9 @@
 export { getHttpBaseUrl, ABSOLUTE_HTTP_URL_RE }
 
-const ABSOLUTE_HTTP_URL_RE = /^https?:\/\/[^/\s?#]+/i
+const ABSOLUTE_HTTP_URL_RE = /^https?:\/\//i
 
+/** The URL a relative URL resolves against: the page's. */
 function getHttpBaseUrl(): string | undefined {
-  const baseURI = globalThis.document?.baseURI
-  if (baseURI && ABSOLUTE_HTTP_URL_RE.test(baseURI)) return baseURI
-  const href = globalThis.location?.href
-  if (href && ABSOLUTE_HTTP_URL_RE.test(href)) return href
+  const base = globalThis.document?.baseURI ?? globalThis.location?.href
+  return base !== undefined && ABSOLUTE_HTTP_URL_RE.test(base) ? base : undefined
 }

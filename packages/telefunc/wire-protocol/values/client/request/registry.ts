@@ -22,7 +22,6 @@ function createRequestReplacer(
     value: unknown
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
-    onEnd?: (callback: () => void) => void
   }) => void,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
@@ -30,8 +29,8 @@ function createRequestReplacer(
   const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
     for (const type of allTypes) {
       if (type.detect(value)) {
-        const { metadata, close, abort, onEnd } = type.replace(value, context)
-        onReplaced({ value, close, abort, onEnd })
+        const { metadata, close, abort } = type.replace(value, context)
+        onReplaced({ value, close, abort })
         return {
           replacement: type.prefix + serializer(metadata),
           resolved: true,

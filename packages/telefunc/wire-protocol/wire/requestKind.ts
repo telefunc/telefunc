@@ -1,10 +1,9 @@
-export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, namesWireVersion, getSessionToken }
-export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
+export { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM, getRequestKind, namesWireVersion, getSessionToken }
 export type { RequestKind }
+export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
 import { WIRE_VERSION } from '../constants.js'
-import { setUrlParams } from './setUrlParams.js'
-import { readRequestUrl } from '../../utils/getUrlPathname.js'
+import { readRequestUrl } from '../../utils/readRequestUrl.js'
 
 const REQUEST_KIND_PARAM = '_telefunc'
 const REQUEST_KIND_HEADER = 'x-telefunc-request'
@@ -20,19 +19,17 @@ const REQUEST_KIND = {
 type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'invalid'>
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
 
-function getMarkedRequestUrl(telefuncUrl: string, requestKind: RequestKind): string {
-  return setUrlParams(telefuncUrl, { [REQUEST_KIND_PARAM]: requestKind })
-}
-
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
   return kind === REQUEST_KIND.TEXT || kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.BINARY
 }
 
 /** Whether an HTTP request is Telefunc's, on any path: it carries the `x-telefunc-request` header or an HTTP
  *  `_telefunc` URL parameter. One with the parameter alone is claimed too, so that `getRequestKind()` refuses it. */
-function isTelefuncHttpRequest(url: string, kindHeader: string | string[] | null | undefined): boolean {
-  if (kindHeader !== null && kindHeader !== undefined) return true
-  return isHttpRequestKind(readRequestUrl(url)?.searchParams.get(REQUEST_KIND_PARAM) ?? null)
+function isTelefuncHttpRequest(url: string, hasKindHeader: boolean): boolean {
+  const parsed = readRequestUrl(url)
+  if (parsed === null) return false
+  if (hasKindHeader) return true
+  return isHttpRequestKind(parsed.searchParams.get(REQUEST_KIND_PARAM))
 }
 
 /** Whether a WebSocket handshake is Telefunc's, on any path. */
@@ -52,12 +49,12 @@ function getRequestKind(request: Pick<Request, 'url' | 'headers'>): HttpRequestK
   return headerKind
 }
 
-/** Whether a channel request names this server's `WIRE_VERSION`, as its client does. */
+/** Whether a channel request names this server's `WIRE_VERSION`, as the client's `Session` does. */
 function namesWireVersion(request: Pick<Request, 'url'>): boolean {
   return readRequestUrl(request.url)?.searchParams.get('wire') === String(WIRE_VERSION)
 }
 
-/** The session token the client names on its calls and its wire. */
+/** The session token the client's `Session` names on its calls and its wire. */
 function getSessionToken(request: Pick<Request, 'url'>): string | undefined {
   return readRequestUrl(request.url)?.searchParams.get('session') ?? undefined
 }

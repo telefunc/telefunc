@@ -18,7 +18,7 @@ import type { StreamReadOptions } from './types.js'
  */
 function createReadableChunkStream(opts: {
   readNextChunk: () => Promise<Uint8Array<ArrayBuffer> | null>
-  cancel: () => Promise<void> | void
+  cancel: () => void
   isCancelled: () => boolean
   readOptions?: StreamReadOptions
   highWaterMark?: number
@@ -45,8 +45,8 @@ function createReadableChunkStream(opts: {
           opts.readOptions?.onChunk?.(chunk.byteLength)
           controller.enqueue(chunk)
         } catch (err) {
+          opts.cancel()
           controller.error(err)
-          await opts.cancel()
         }
       },
       cancel: opts.cancel,

@@ -33,7 +33,7 @@ function pluginVirtualFileEntry(): Plugin[] {
         handler(id) {
           if (id !== resolvedId) return undefined
           if (this.environment.mode !== 'dev' || isRunnableDevEnvironment(this.environment)) return moduleContent
-          // A dev server outside Vite's process (e.g. Cloudflare's workerd) gets Vite's `config` from here.
+          // A dev server outside Vite's process (e.g. Cloudflare's workerd) gets Vite's settings from here.
           return `${moduleContent}\nexport const manifest = ${JSON.stringify(getTelefuncManifest())};`
         },
       },

@@ -1,7 +1,6 @@
 export { WsTransport }
 
-import { assert, assertUsage } from '../../../utils/assert.js'
-import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
+import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import {
   CHANNEL_PING_INTERVAL_MIN_MS,
@@ -25,12 +24,10 @@ import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { Session } from './Session.js'
-import { isBrowser } from '../../../utils/isBrowser.js'
-import { REQUEST_KIND, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
-
-const HTTP_SCHEME_RE = /^http/i
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
 /** The frames a message completes, each with its bytes. */
@@ -141,7 +138,6 @@ type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; ws: WebSocket; 
 const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
-  telefuncUrl: string
   session: Session
   owner: TransportOwner
 }
@@ -162,27 +158,24 @@ class WsTransport implements UpgradeTarget {
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
-  private readonly telefuncUrl: string
   private readonly session: Session
-  private readonly page = isBrowser()
   private readonly owner: TransportOwner
 
-  constructor({ telefuncUrl, session, owner }: WsTransportOptions) {
+  constructor({ session, owner }: WsTransportOptions) {
     this.owner = owner
-    this.telefuncUrl = telefuncUrl
     this.session = session
-    if (this.page) globalThis.addEventListener?.('pagehide', this.onPageHide)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
-  /** Read at each connect: the session's URL names its home once the server named it. */
+  /** Read at each connect: the session's URL names its home once the server named it. A relative URL with no page to
+   *  resolve it against throws: the socket isn't opened. */
   private wsUrl(): string {
-    let url = getMarkedRequestUrl(this.session.getSessionUrl(this.telefuncUrl, true), REQUEST_KIND.WS)
-    if (url.startsWith('/')) {
-      const base = getHttpBaseUrl()
-      assertUsage(base, 'A relative Telefunc WebSocket URL requires an HTTP origin. Pass a full URL to use WebSocket.')
-      url = new URL(url, base).href
-    }
-    return url.split('#', 1)[0]!.replace(HTTP_SCHEME_RE, 'ws')
+    const url = new URL(this.session.requestUrl(REQUEST_KIND.WS), getHttpBaseUrl())
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    // A WebSocket URL may have no fragment.
+    url.hash = ''
+    return url.href
   }
 
   /** A page that leaves for good says so in its sockets' close code, and opens none it was opening; one kept in the
@@ -209,6 +202,7 @@ class WsTransport implements UpgradeTarget {
       if (this.probed === ended) this.probed = null
     })
     this.probed = probe
+    // Else a socket whose attempt ended stays open till the server answers, keeping a server process alive.
     const onAbort = () => probe.close()
     signal.addEventListener('abort', onAbort, { once: true })
     try {
@@ -460,7 +454,7 @@ class WsTransport implements UpgradeTarget {
   }
 
   dispose(): void {
-    if (this.page) globalThis.removeEventListener?.('pagehide', this.onPageHide)
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
