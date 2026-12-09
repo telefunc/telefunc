@@ -2,8 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
-import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
-import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
+import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
@@ -33,12 +32,12 @@ type NodeRequest = IncomingMessage & { originalUrl?: string }
 type ServeInputNode<Req extends NodeRequest, Res extends ServerResponse> = {
   req: Req
   res: Res
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 type ServeInputRequest = {
   request: Request
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 type ServeInput<Req extends NodeRequest, Res extends ServerResponse> = ServeInputNode<Req, Res> | ServeInputRequest

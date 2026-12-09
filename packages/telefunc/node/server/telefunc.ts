@@ -1,4 +1,5 @@
 export { serve, serveDurableObject, serveNode, telefunc }
+export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc } from './context/getContext.js'
@@ -11,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getTelefuncUrl } from './serverConfig.js'
 import { getRequestPathname, readRequestUrl } from '../../utils/getUrlPathname.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
+import { getRequestKind, REQUEST_KIND } from '../../wire-protocol/wire/requestKind.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
 
@@ -21,12 +23,13 @@ type HttpRequestResolved = {
    *  consumers read it directly: the request then has no Web body.
    *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
   readable?: Readable
-  context?: Telefunc.Context
   /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
   /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
   gcRegistry?: GcRegistry
 }
+
+type ServeContext = Telefunc.Context | (() => Telefunc.Context | Promise<Telefunc.Context>)
 
 type HttpRequest =
   | {
@@ -38,14 +41,14 @@ type HttpRequest =
       body: string
       /** The HTTP request headers */
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      /** The context object, or a function that returns it, see https://telefunc.com/getContext  */
+      context?: ServeContext
     }
   | {
       /** The request object. */
       request: Request
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      /** The context object, or a function that returns it, see https://telefunc.com/getContext  */
+      context?: ServeContext
     }
   | {
       /** The URL of the HTTP Request */
@@ -56,8 +59,8 @@ type HttpRequest =
       readable: Readable
       /** The HTTP request headers */
       headers: Record<string, string | string[] | undefined> | [string, string][] | Headers
-      /** The context object, see https://telefunc.com/getContext  */
-      context?: Telefunc.Context
+      /** The context object, or a function that returns it, see https://telefunc.com/getContext  */
+      context?: ServeContext
     }
 
 /** Get HTTP Response for a telefunction remote call HTTP Request.
@@ -82,7 +85,8 @@ async function runRequest(
 ): Promise<HttpResponse> {
   const httpRequestResolved = { ...resolveHttpRequest(httpRequest, response), gcRegistry }
   try {
-    const httpResponse = await holdUploadResponse(httpRequestResolved, runTelefunc, createHttpResponse)
+    const context = await resolveContext(httpRequest.context, httpRequestResolved.request)
+    const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
     const { readable } = httpRequestResolved
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
@@ -93,6 +97,22 @@ async function runRequest(
     // Past this, `httpResponse.pipe(res)` ends a streaming response's body once the client is gone.
     httpRequestResolved.unwatch?.()
   }
+}
+
+/** Calls a `context` function only for a telefunction call, never for another route, a `GET` or an SSE wire. */
+async function resolveContext(
+  context: ServeContext | undefined,
+  request: Request,
+): Promise<Telefunc.Context | undefined> {
+  if (typeof context !== 'function') return context
+  const requestKind = request.method === 'POST' ? getRequestKind(request, getTelefuncUrl()) : REQUEST_KIND.INVALID
+  if (requestKind !== REQUEST_KIND.TEXT && requestKind !== REQUEST_KIND.BINARY) return undefined
+  const value = await context()
+  assertUsage(
+    value == null || isObject(value),
+    '`serve({ context })`: `context()` should return an object, see https://telefunc.com/getContext',
+  )
+  return value
 }
 
 function isHttp1Request(readable: Readable & { httpVersionMajor?: number }): boolean {
@@ -115,7 +135,7 @@ function assertRequestSignalFlag(): void {
 async function serveNode(
   req: IncomingMessage & { originalUrl?: string },
   res: ServerResponse,
-  context?: Telefunc.Context,
+  context?: ServeContext,
 ): Promise<boolean> {
   if (res.headersSent) return false
   const url = req.originalUrl || req.url
@@ -150,7 +170,6 @@ function resolveHttpRequest(
     // A `Request` handed over as it is: its signal says its client left, as the Fetch standard has it.
     return {
       request: httpRequest.request,
-      context: httpRequest.context,
       clientGone: httpRequest.request.signal,
     }
   }
@@ -168,7 +187,6 @@ function resolveHttpRequest(
     return {
       request,
       readable: httpRequest.readable,
-      context: httpRequest.context,
       clientGone,
       unwatch,
     }
@@ -181,7 +199,6 @@ function resolveHttpRequest(
   })
   return {
     request,
-    context: httpRequest.context,
     clientGone: request.signal,
   }
 }
@@ -210,8 +227,10 @@ function assertHttpRequest(httpRequest: unknown, numberOfArguments: number) {
     )
   }
   assertUsage(
-    !hasProp(httpRequest, 'context') || hasProp(httpRequest, 'context', 'object'),
-    '`serve({ context })`: argument `context` should be an object.',
+    !hasProp(httpRequest, 'context') ||
+      hasProp(httpRequest, 'context', 'object') ||
+      hasProp(httpRequest, 'context', 'function'),
+    '`serve({ context })`: argument `context` should be an object or a function.',
   )
   const allowedKeys = hasRequest
     ? ['request', 'context']
