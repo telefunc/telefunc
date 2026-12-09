@@ -22,6 +22,13 @@ describe('addExtensionImports()', () => {
     )
   })
 
+  it('adds the server side to server modules only', async () => {
+    expect(await add("import { Telefunc } from 'telefunc/node'", true)).toBe(
+      "import '@telefunc/a/server';import { Telefunc } from 'telefunc/node'",
+    )
+    expect(await add("import { useGenerator } from 'telefunc/react'")).toBe(undefined)
+  })
+
   it("leaves the extensions' own modules alone", async () => {
     expect(await add("import { config } from 'telefunc/client'", true, '/repo/packages/b/dist/shared.js')).toBe(
       undefined,
