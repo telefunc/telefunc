@@ -231,6 +231,43 @@ describe('new Telefunc({ telefunctions, client })', () => {
     await expect(aborted.next()).rejects.toThrow('Aborted telefunction call waits()')
   })
 
+  it("settles a returned promise, or rejects it on close(), abort() and the call's signal", async () => {
+    const telefunctions = {
+      dashboard: async () => ({ summary: Promise.resolve('sum'), report: new Promise<string>(() => {}) }),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const controller = new AbortController()
+    const signalled = await withContext(client.dashboard, { signal: controller.signal })()
+    expect(await signalled.summary).toBe('sum')
+    controller.abort()
+    await expect(signalled.report).rejects.toThrow('Aborted telefunction call dashboard()')
+    const closed = await client.dashboard()
+    await close(closed)
+    await expect(closed.report).rejects.toThrow('Stream ended before promise resolved')
+    const aborted = await client.dashboard()
+    abort(aborted)
+    await expect(aborted.report).rejects.toThrow('Aborted telefunction call dashboard()')
+  })
+
+  it('takes close() and abort() on any result, and returns a frozen one as is', async () => {
+    const telefunctions = {
+      plain: async () => ({ count: 1 }),
+      unsubscribe: async () => () => 'unsubscribed',
+      frozen: async () => Object.freeze({ ok: true }),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const plain = await client.plain()
+    await close(plain)
+    abort(plain)
+    const unsubscribe = await client.unsubscribe()
+    await close(unsubscribe)
+    abort(unsubscribe)
+    expect(unsubscribe()).toBe('unsubscribed')
+    expect(await client.frozen()).toEqual({ ok: true })
+  })
+
   it('binds only a client whose URL is a pathname', () => {
     const telefunctions = { user: async () => 'local' }
     const client = createClient<typeof telefunctions>({ url: 'https://api.example.com/_telefunc' })

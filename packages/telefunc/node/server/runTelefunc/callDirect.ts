@@ -13,6 +13,7 @@ import { getGcRegistry, type GcRegistry } from '../../../utils/GcRegistry.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
+import { isPromise } from '../../../utils/isPromise.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
@@ -21,7 +22,7 @@ import { getRawContext, restoreContext, type Context } from '../context/context.
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './telefunctions.js'
 
-/** What owns the generators and streams a direct call returns. */
+/** What owns the generators, streams and promises a direct call returns. */
 type DirectCall = {
   abort: CallAbort
   gcRegistry: GcRegistry
@@ -52,15 +53,15 @@ async function runDirect(
   const call: DirectCall = { abort, gcRegistry: getGcRegistry(), context, closeHandlers: new WeakMap() }
   const ret = ownLiveValues(value, call, new WeakSet())
   // As over HTTP, `close()` and `abort()` take what the call returned.
-  if (isObjectOrFunction(ret) && ret !== value) {
+  if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
     setAbortController(ret, abort.controller)
     setCloseHandlers(ret, call.closeHandlers)
   }
   return ret
 }
 
-/** `value` with each generator and stream in it, in plain objects and arrays too, read as over HTTP. A container is
- *  copied only if something in it is. */
+/** `value` with each generator, stream and promise in it, in plain objects and arrays too, read as over HTTP. A container
+ *  is copied only if something in it is. */
 function ownLiveValues(value: unknown, call: DirectCall, seen: WeakSet<object>): unknown {
   assertUsage(
     !ServerChannel.isServerChannel(value),
@@ -68,6 +69,7 @@ function ownLiveValues(value: unknown, call: DirectCall, seen: WeakSet<object>):
   )
   if (isAsyncGenerator(value)) return ownGenerator(value, call)
   if (value instanceof ReadableStream) return ownStream(value, call)
+  if (isPromise(value)) return ownPromise(value, call)
   if (!(isPlainObject(value) || Array.isArray(value)) || seen.has(value)) return value
   seen.add(value)
   let copy: Record<string, unknown> | null = null
@@ -116,6 +118,17 @@ function ownStream(source: ReadableStream<unknown>, call: DirectCall): object {
   ownValue(stream, { close: reading.close, abort: reading.abort }, call)
   call.closeHandlers.set(stream, reading.close)
   return stream
+}
+
+/** Settles as `source` does, or fails once `close()` ends it or the call aborts. */
+function ownPromise(source: Promise<unknown>, call: DirectCall): Promise<unknown> {
+  const { promise, resolve, reject } = createDeferred<unknown>()
+  source.then(resolve, reject)
+  const forgetAbort = call.abort.onAbort(reject)
+  // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
+  promise.then(forgetAbort, forgetAbort)
+  call.closeHandlers.set(promise, () => reject(new Error('Stream ended before promise resolved')))
+  return promise
 }
 
 /** Reads a source in the caller's context till `close()` ends it or `abort()` fails it, either of which settles a read
