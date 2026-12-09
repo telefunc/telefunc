@@ -5,11 +5,13 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
+  closestCenter,
   closestCorners,
   defaultDropAnimationSideEffects,
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -23,7 +25,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { STATUSES, STATUS_LABELS, type Cursor, type Status, type Task } from './board'
 import { useBoard } from './useBoard'
 import { Avatars, RemoteCursors, cursorPublisher, useRoom, type Joined } from './Presence'
@@ -87,9 +89,42 @@ function Board({
   )
 
   const displayedTasks = dragOrder ?? board.tasks
+  const displayedTasksRef = useRef(displayedTasks)
+  displayedTasksRef.current = displayedTasks
   const activeTask = activeId ? displayedTasks.find((t) => t.id === activeId) : undefined
   const columns = filter === 'board' ? STATUSES : [filter]
   const shownCount = displayedTasks.filter((task) => columns.includes(task.status)).length
+
+  const registerCard = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) cardEls.current.set(id, el)
+    else cardEls.current.delete(id)
+  }, [])
+
+  // Pick the column strictly by horizontal band (invariant to cards moving vertically), then the closest card inside it.
+  // Using raw closestCorners across all columns oscillates when moving a card changes column heights (React error #185).
+  const detectCollision = useCallback<CollisionDetection>((args) => {
+    const columnContainers = args.droppableContainers.filter((c) => isStatus(String(c.id)))
+    if (columnContainers.length === 0) return closestCorners(args)
+
+    const x = args.pointerCoordinates?.x ?? args.collisionRect.left + args.collisionRect.width / 2
+    let bestColumn = columnContainers[0]!
+    let bestDistance = Infinity
+    for (const column of columnContainers) {
+      const rect = args.droppableRects.get(column.id)
+      if (!rect) continue
+      const distance = Math.max(0, rect.left - x, x - rect.right)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        bestColumn = column
+      }
+    }
+    const targetStatus = bestColumn.id as Status
+    const taskIds = new Set(displayedTasksRef.current.filter((t) => t.status === targetStatus).map((t) => t.id))
+    const cardsInColumn = args.droppableContainers.filter((c) => taskIds.has(String(c.id)))
+    if (cardsInColumn.length === 0) return [{ id: targetStatus }]
+    const cardHits = closestCenter({ ...args, droppableContainers: cardsInColumn })
+    return cardHits.length > 0 ? cardHits : [{ id: targetStatus }]
+  }, [])
 
   // Smooth FLIP animation for remote live updates from other tabs (dnd-kit animates local drags).
   useLayoutEffect(() => {
@@ -282,7 +317,7 @@ function Board({
         >
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCorners}
+            collisionDetection={detectCollision}
             onDragStart={onDragStart}
             onDragOver={onDragOver}
             onDragEnd={onDragEnd}
@@ -299,10 +334,7 @@ function Board({
                   onNewTask={() => setEditing({ task: undefined, status })}
                   onEdit={(task) => setEditing({ task, status: task.status })}
                   onDelete={(task) => board.deleteTask(task).catch(report)}
-                  registerCard={(id, el) => {
-                    if (el) cardEls.current.set(id, el)
-                    else cardEls.current.delete(id)
-                  }}
+                  registerCard={registerCard}
                 />
               ))}
               {joined && <RemoteCursors joined={joined} tasks={board.tasks} columns={columns} />}
@@ -420,16 +452,20 @@ function SortableCard({
   registerCard: (id: string, el: HTMLElement | null) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id })
+  const combinedRef = useCallback(
+    (el: HTMLElement | null) => {
+      setNodeRef(el)
+      registerCard(task.id, el)
+    },
+    [setNodeRef, registerCard, task.id],
+  )
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
   }
   return (
     <article
-      ref={(el) => {
-        setNodeRef(el)
-        registerCard(task.id, el)
-      }}
+      ref={combinedRef}
       style={style}
       className={`card${isDragging ? ' card--slot' : ''}`}
       aria-label={`${task.code}: ${task.title}`}
@@ -566,7 +602,7 @@ function Header({
 }
 
 function LiveStatus({ joined, isLive }: { joined: Joined | undefined; isLive: boolean }) {
-  const subscribe = (onChange: () => void) => joined?.me.onChange(onChange) ?? (() => {})
+  const subscribe = useCallback((onChange: () => void) => joined?.me.onChange(onChange) ?? (() => {}), [joined])
   const isConnected = useSyncExternalStore(subscribe, () => joined?.me.isConnected ?? false)
   const hadConnection = useRef(false)
   if (isLive && isConnected) hadConnection.current = true
