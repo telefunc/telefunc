@@ -9,8 +9,9 @@ import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { createStopRace } from '../../../utils/createStopRace.js'
-import { getGcRegistry, type GcRegistry } from '../../../utils/GcRegistry.js'
+import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
+import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { isPromise } from '../../../utils/isPromise.js'
@@ -50,7 +51,9 @@ async function runDirect(
   const result = telefunction(...args)
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
-  const call: DirectCall = { abort, gcRegistry: getGcRegistry(), context, closeHandlers: new WeakMap() }
+  // As over HTTP: a Worker can't clean up a request's values in another request.
+  const gcRegistry = isCloudflareWorkers() ? new GcRegistry() : getGcRegistry()
+  const call: DirectCall = { abort, gcRegistry, context, closeHandlers: new WeakMap() }
   const ret = ownLiveValues(value, call, new WeakSet())
   // As over HTTP, `close()` and `abort()` take what the call returned.
   if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
@@ -103,20 +106,44 @@ function ownStream(source: ReadableStream<unknown>, call: DirectCall): object {
     () => reader.cancel(),
     call.context,
   )
+  let ended = false
+  let onEndCallback: (() => void) | undefined
+  const end = () => {
+    if (ended) return
+    ended = true
+    onEndCallback?.()
+  }
+  const onEnd = (callback: () => void) => {
+    if (ended) callback()
+    else onEndCallback = callback
+  }
+  const close = () => {
+    reading.close()
+    end()
+  }
+  const abort = (abortError: AbortError) => {
+    reading.abort(abortError)
+    end()
+  }
   const stream = new ReadableStream(
     {
       async pull(controller) {
-        const { done, value } = await reading.next()
-        if (done) controller.close()
-        else controller.enqueue(value)
+        try {
+          const { done, value } = await reading.next()
+          if (!done) return controller.enqueue(value)
+          controller.close()
+        } catch (error) {
+          controller.error(error)
+        }
+        end()
       },
-      cancel: reading.close,
+      cancel: close,
     },
     { highWaterMark: 0 },
   )
   // The GC registry keeps `close`, which keeps `source` alone.
-  ownValue(stream, { close: reading.close, abort: reading.abort }, call)
-  call.closeHandlers.set(stream, reading.close)
+  ownValue(stream, { close, abort, onEnd }, call)
+  call.closeHandlers.set(stream, close)
   return stream
 }
 

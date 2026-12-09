@@ -12,6 +12,7 @@ import { createClient } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
+import { getGcRegistry } from '../../utils/GcRegistry.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -266,6 +267,32 @@ describe('new Telefunc({ telefunctions, client })', () => {
     abort(unsubscribe)
     expect(unsubscribe()).toBe('unsubscribed')
     expect(await client.frozen()).toEqual({ ok: true })
+  })
+
+  it('forgets a returned stream in the GC registry once it ends', async () => {
+    const { entries } = getGcRegistry() as unknown as { entries: Set<{ ref: WeakRef<object> }> }
+    const isTracked = (value: object) => [...entries].some((entry) => entry.ref.deref() === value)
+    const telefunctions = {
+      one: async () =>
+        new ReadableStream<number>({
+          start(controller) {
+            controller.enqueue(1)
+            controller.close()
+          },
+        }),
+      endless: async () => new ReadableStream<number>({ pull: (controller) => controller.enqueue(1) }),
+    }
+    const client = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client })
+    const one = await client.one()
+    const reader = one.getReader()
+    expect(isTracked(one)).toBe(true)
+    await reader.read()
+    expect(await reader.read()).toEqual({ done: true, value: undefined })
+    expect(isTracked(one)).toBe(false)
+    const endless = await client.endless()
+    abort(endless)
+    expect(isTracked(endless)).toBe(false)
   })
 
   it('binds only a client whose URL is a pathname', () => {
