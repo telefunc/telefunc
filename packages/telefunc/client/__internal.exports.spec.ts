@@ -36,10 +36,11 @@ test.each([['browser'], workerConditions].map((conditions) => ({ conditions })))
   },
 )
 
-test.each(['channels', 'broadcasts'])('the %s entry registers its capability only in the browser', async (feature) => {
+test.each(['channels', 'broadcasts'])('the %s entry registers its capability on every runtime', async (feature) => {
   const entry = `telefunc/__internal/${feature}`
-  expect(await importUnder(entry, ['browser'])).toEqual({ exports: [], loaded: [feature] })
-  expect(await importUnder(entry, workerConditions)).toEqual({ exports: [], loaded: [] })
+  for (const conditions of [[], ['browser'], workerConditions]) {
+    expect(await importUnder(entry, conditions)).toEqual({ exports: [], loaded: [feature] })
+  }
 })
 
 test("TypeScript under the browser condition resolves the server half's types, the marker extensions' types import", async () => {
