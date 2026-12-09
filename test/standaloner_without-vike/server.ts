@@ -4,10 +4,12 @@ import { Telefunc } from 'telefunc/node'
 
 config.disableNamingConvention = true
 
-const telefunc = new Telefunc()
+const telefunc = new Telefunc({ telefunctions: { ping: async () => 'pong' } })
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   if (await telefunc.serve({ req, res })) return
   res.statusCode = 404
   res.end('Not found')
-}).listen(3000, () => console.log('Server running at http://localhost:3000'))
+})
+telefunc.installWebSocket(server)
+server.listen(3000, () => console.log('Server running at http://localhost:3000'))

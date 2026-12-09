@@ -3,17 +3,17 @@ export { Telefunc }
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
-import { getServerConfig, getTelefuncUrl } from '../node/server/serverConfig.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { getRequestPathname, readRequestUrl } from '../utils/getUrlPathname.js'
+import { readRequestUrl } from '../utils/readRequestUrl.js'
+import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { isTelefuncRequest, toResponse } from './shared.js'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { prepareWebSocketUpgrade, isTelefuncRequest, toResponse } from './shared.js'
+import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
@@ -48,6 +48,11 @@ interface TelefuncServe<Req extends NodeRequest, Res extends ServerResponse> {
   serve(input: ServeInputRequest): Promise<Response | undefined>
 }
 
+type TelefuncOptions = {
+  /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+  telefunctions?: Telefunctions
+}
+
 const globalObject = getGlobalObject('serve/node.ts', {
   registeredServers: new WeakSet<HttpServer>(),
   sockets: new WeakMap<Request, Duplex>(),
@@ -57,29 +62,29 @@ const globalObject = getGlobalObject('serve/node.ts', {
 interface Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>
   extends TelefuncServe<Req, Res> {}
 class Telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse> {
-  constructor() {
-    return telefunc<Req, Res>()
+  constructor(options?: TelefuncOptions) {
+    return telefunc<Req, Res>(options)
   }
 }
 
-function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>(): TelefuncServe<
-  Req,
-  Res
-> {
+function telefunc<Req extends NodeRequest = NodeRequest, Res extends ServerResponse = ServerResponse>({
+  telefunctions,
+}: TelefuncOptions = {}): TelefuncServe<Req, Res> {
+  assertTelefunctions(telefunctions)
   async function serve(input: ServeInputNode<Req, Res>): Promise<boolean>
   async function serve(input: ServeInputRequest): Promise<Response | undefined>
   async function serve(input: ServeInput<Req, Res>): Promise<boolean | Response | undefined> {
     if (!('req' in input)) {
       if (!isTelefuncRequest(input.request)) return undefined
       const { request, context } = input
-      const httpResponse = await serveTelefunc(context ? { request, context } : { request })
+      const httpResponse = await serveTelefunc({ request, context, telefunctions })
       return toResponse(httpResponse)
     }
 
     const { req, res, context } = input
     const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
     if (server) installWebSocket(server)
-    return serveNode(req, res, context)
+    return serveNode(req, res, { context, telefunctions })
   }
 
   return { installWebSocket, serve }
@@ -98,17 +103,22 @@ function installWebSocket(server: HttpServerOrWrapper): void {
       send: sendInTaskWrite,
     }),
   ))
-  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = readRequestUrl(req.url ?? '')
-    if (url?.pathname !== getTelefuncUrl()) {
+    if (!url || !isTelefuncWebSocketUrl(url.href)) {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
-    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
+    // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
+    const onError = () => socket.destroy()
+    socket.on('error', onError)
+    const refusal = await prepareWebSocketUpgrade()
+    if (refusal !== null) {
       socket.once('finish', socket.destroy)
-      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
       return
     }
+    socket.off('error', onError)
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
@@ -116,11 +126,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     void ws.handleUpgrade(req, socket, head, request)
   }
   httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(
-    httpServer,
-    onUpgrade,
-    (req) => getRequestPathname(req.url ?? '') === getTelefuncUrl(),
-  )
+  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
   globalObject.registeredServers.add(httpServer)
 }
 
