@@ -1,4 +1,4 @@
-export { GcRegistry, getGcRegistry }
+export { GcRegistry, getGcRegistry, getRequestGcRegistry }
 
 import { getGlobalObject } from './getGlobalObject.js'
 import { isCloudflareWorkers } from './isCloudflareWorkers.js'
@@ -99,4 +99,9 @@ function getGcRegistry(): GcRegistry {
     })
     return { gcRegistry }
   }).gcRegistry
+}
+
+function getRequestGcRegistry(): GcRegistry {
+  // A Worker can't clean up a request's values in another request.
+  return isCloudflareWorkers() ? new GcRegistry() : getGcRegistry()
 }

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
+import { Session } from './Session.js'
 import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
@@ -210,9 +211,10 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
     })
   }) as unknown as typeof fetch
 
-  const connection = ClientConnection.getOrCreate('http://test.local/_telefunc', channel, {
+  const connection = ClientConnection.getOrCreate(channel, {
     transports: ['sse', 'ws'],
     fetchImpl,
+    session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
     connectionKey: crypto.randomUUID(),
   })
 

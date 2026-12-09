@@ -252,7 +252,11 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
   for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const res = verifyRecursive(obj[key], arg[key], `${breadcrumbs} > [object: value of key \`${key}\`]`)
+    const res = verifyRecursive(
+      Object.hasOwn(obj, key) ? obj[key] : undefined,
+      Object.hasOwn(arg, key) ? arg[key] : undefined,
+      `${breadcrumbs} > [object: value of key \`${key}\`]`,
+    )
     if (res !== true) {
       return res
     }

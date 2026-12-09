@@ -27,8 +27,8 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
-import { getWireUrl } from './getSessionUrl.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
+import type { Session } from './Session.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -87,7 +87,7 @@ type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; st
 const SSE_FOLD_BYTES = 1024 * 1024
 
 type SseTransportOptions = {
-  telefuncUrl: string
+  session: Session
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
   owner: SseTransportOwner
@@ -95,7 +95,7 @@ type SseTransportOptions = {
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly telefuncUrl: string
+  private readonly session: Session
   private readonly fetchImpl: typeof fetch
   private readonly userHeaders: Record<string, string> | undefined
   private readonly owner: SseTransportOwner
@@ -153,12 +153,13 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({ telefuncUrl, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.telefuncUrl = telefuncUrl
+  constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
+    this.session = session
     this.fetchImpl = fetchImpl
     this.userHeaders = userHeaders
     this.owner = owner
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
@@ -977,7 +978,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
-    return this.fetchImpl(getMarkedRequestUrl(getWireUrl(this.telefuncUrl), REQUEST_KIND.SSE), {
+    return this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
       body,
@@ -1140,7 +1141,7 @@ class SseTransport implements UpgradeSource {
   }
 
   dispose(): void {
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()

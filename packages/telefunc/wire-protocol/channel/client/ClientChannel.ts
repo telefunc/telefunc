@@ -23,7 +23,6 @@ import {
 } from '../channel.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
-import { resolveClientConfig } from '../../../client/clientConfig.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {
   ACK_STATUS,
@@ -43,6 +42,7 @@ import { makeAbortError, makeBugError } from '../../../client/remoteTelefunction
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ChannelOverflowError } from '../channelErrors.js'
 import { ClientConnection } from './ClientConnection.js'
+import type { Session } from './Session.js'
 import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES, type ChannelTransports } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import { SelfTime } from '../../flowControl/SelfTime.js'
@@ -73,7 +73,8 @@ type ConnectionOptions = {
   transports: ChannelTransports
   connectionKey?: string
   headers?: Record<string, string>
-  telefuncUrl: string
+  fetchImpl: typeof fetch
+  session: Session
   idleTimeout?: number
 }
 
@@ -144,10 +145,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    const config = resolveClientConfig()
-    this.connection = ClientConnection.getOrCreate(connection.telefuncUrl, this, {
+    this.connection = ClientConnection.getOrCreate(this, {
       transports: connection.transports,
-      fetchImpl: (config.fetch ?? globalThis.fetch).bind(globalThis),
+      fetchImpl: connection.fetchImpl,
+      session: connection.session,
       connectionKey: connection.connectionKey,
       headers: connection.headers,
       idleTimeout: connection.idleTimeout,
