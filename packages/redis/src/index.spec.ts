@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Redis } from 'ioredis'
+import { Redis } from 'ioredis'
 import { DefaultBroadcastAdapter } from 'telefunc'
 import { RedisTransport } from './index.js'
 
@@ -37,8 +37,8 @@ class FakeIoredis {
     return 0
   }
 
-  on(_event: 'messageBuffer', listener: (channel: Uint8Array, message: Uint8Array) => void): this {
-    this.listeners.push(listener)
+  on(event: string, listener: (channel: Uint8Array, message: Uint8Array) => void): this {
+    if (event === 'messageBuffer') this.listeners.push(listener)
     return this
   }
 
@@ -124,5 +124,21 @@ describe('Redis adapter — live delivery', () => {
       { payload: 'msg-1', seq: 1, timestamp: 1_700_000_002_000 },
       { payload: 'msg-2', seq: 2, timestamp: 1_700_000_002_000 },
     ])
+  })
+})
+
+describe('Redis adapter — subscriber connection', () => {
+  it("reports its errors to the client's own 'error' listeners", async () => {
+    const redis = new Redis({ host: '127.0.0.1', port: 1, lazyConnect: true, retryStrategy: () => null })
+    const errors: unknown[] = []
+    redis.on('error', (err) => errors.push(err))
+    const transport = new RedisTransport({ redis })
+
+    const { unsubscribe, opened } = transport.listen('room:errors', () => {})
+    await expect(opened).rejects.toThrow()
+    unsubscribe()
+    redis.disconnect()
+
+    expect(errors).toMatchObject([{ code: 'ECONNREFUSED' }])
   })
 })

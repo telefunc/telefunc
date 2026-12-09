@@ -1,10 +1,9 @@
 export { transformTelefuncFileClientSideSync }
 
-import { posix } from 'node:path'
-import { assert, assertUsage } from '../../../utils/assert.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import { assertPosixPath } from '../../../utils/path.js'
 import { rollupSourceMapRemove } from '../../../utils/rollupSourceMap.js'
+import { toFileKey } from '../../../utils/toFileKey.js'
 
 function transformTelefuncFileClientSideSync(
   id: string,
@@ -14,15 +13,7 @@ function transformTelefuncFileClientSideSync(
 ) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
-
-  let telefuncFilePath = posix.relative(appRootDir, id)
-  assertPosixPath(telefuncFilePath)
-  assertUsage(
-    !telefuncFilePath.startsWith('../'),
-    `The telefunc file ${telefuncFilePath} needs to live inside ${appRootDir} (the client-side root directory, i.e. the root directory of Vite/Vike/Next.js/Nuxt/...)`,
-  )
-  assert(!telefuncFilePath.startsWith('/') && !telefuncFilePath.startsWith('.'))
-  telefuncFilePath = `/${telefuncFilePath}`
+  const telefuncFilePath = toFileKey(id, appRootDir)
 
   const code = getCode(exportNames, telefuncFilePath, extensionImports)
   return rollupSourceMapRemove(code)

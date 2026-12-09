@@ -1,6 +1,7 @@
 export { executeTelefunction }
 
-import { isAbort } from '../Abort.js'
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
+import { Abort } from '../Abort.js'
 import { restoreContext } from '../context/context.js'
 import type { Context } from '../context/context.js'
 import { createRequestContext } from '../context/requestContext.js'
@@ -14,7 +15,7 @@ import type { ConfigResolved } from '../serverConfig.js'
 async function executeTelefunction(runContext: {
   telefunction: Telefunction
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionArgs: unknown[]
   context: Context
   requestContext: ReturnType<typeof createRequestContext>
@@ -34,7 +35,7 @@ async function executeTelefunction(runContext: {
   let telefunctionAborted = false
   const onTopLevelError = (err: unknown) => {
     validateTelefunctionError(err, runContext)
-    if (isAbort(err)) {
+    if (err instanceof Abort) {
       telefunctionAborted = true
       telefunctionReturn = err.abortValue
       runContext.requestContext.responseAbort.abort(err.abortValue)
@@ -54,7 +55,7 @@ async function executeTelefunction(runContext: {
   if (!telefunctionHasErrored && !telefunctionAborted) {
     assertUsage(
       isPromise(resultSync) || isAsyncGenerator(resultSync),
-      `The telefunction ${runContext.telefunctionName}() (${runContext.telefuncFilePath}) did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
+      `The telefunction ${formatTelefuncId(runContext)} did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
     )
     if (isPromise(resultSync)) {
       try {

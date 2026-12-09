@@ -99,9 +99,9 @@ Bun.serve({
       request,
       server,
       // Provide context, accessed via getContext()
-      context: {
+      context: async () => ({
         user: await getUser(request)
-      }
+      })
     })
     if (response) return response
 
@@ -125,9 +125,9 @@ Deno.serve({ port: 3000 }, async (request, info) => {
     request,
     info,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await getUser(request)
-    }
+    })
   })
   if (response) return response
 
@@ -171,10 +171,13 @@ export default {
 
 Add to your `wrangler.jsonc`:
 
+{/* spellcheck-ignore:on */}
+
 ```jsonc
 {
-  "compatibility_date": "2025-08-15", // or later
-  "compatibility_flags": ["enable_request_signal"], // a Worker's request.signal aborts when its client disconnects
+  "compatibility_date": "2026-11-17",
+  // Required for server-side Broadcast.subscribe()
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
@@ -189,10 +192,14 @@ Add to your `wrangler.jsonc`:
 }
 ```
 
+{/* spellcheck-ignore:off */}
+
 > See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
 
 
 :::
+
+> Telefunc calls the `context` function only for Telefunc requests, never for other routes. On Node.js, Bun and Deno you can also pass a plain `context` object.
 
 > See also:
 > - <Link href="/getContext"/>
@@ -203,7 +210,7 @@ Add to your `wrangler.jsonc`:
 | Method | Runtime | Description |
 |---|---|---|
 | `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime — see <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server. Idempotent (calling it multiple times is safe). (The Node.js adapter auto-detects your HTTP server from the request socket.)|
+| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
 

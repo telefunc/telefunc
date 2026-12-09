@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     readonly attachKV = vi.fn()
     readonly attachIsolateInfo = vi.fn()
     readonly attachRequest = vi.fn()
+    readonly runInObject = vi.fn(<T>(_doName: string, run: () => T): T => run())
     readonly publishToSubscribers = vi.fn()
     readonly deliverToLocal = vi.fn()
 
@@ -35,8 +36,8 @@ const mocks = vi.hoisted(() => {
   return {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
-    setAdapterMaxFrameBytes: vi.fn(),
-    getServerConfig: vi.fn(() => ({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })),
+    setAdapterLimits: vi.fn(),
+    getServerConfig: vi.fn(() => ({ channel: { transports: ['ws'] } })),
     telefuncMock: vi.fn(async () => ({
       statusCode: 200,
       headers: [['content-type', 'application/json']] as HeadersInit,
@@ -69,16 +70,21 @@ vi.mock('crossws/adapters/cloudflare', () => ({
 }))
 
 vi.mock('../../channel/server/ws.js', () => ({
-  getTelefuncChannelHooks: vi.fn(() => ({})),
+  getTelefuncChannelOptions: vi.fn(() => ({ hooks: {} })),
 }))
 
 vi.mock('../../../node/server/serverConfig.js', () => ({
+  config: {},
   getServerConfig: mocks.getServerConfig,
-  setAdapterMaxFrameBytes: mocks.setAdapterMaxFrameBytes,
+  setAdapterLimits: mocks.setAdapterLimits,
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
-  serve: mocks.telefuncMock,
+  serveDurableObject: mocks.telefuncMock,
+}))
+
+vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
+  applyViteBuildConfig: vi.fn(async () => {}),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({
@@ -91,6 +97,7 @@ vi.mock('./broadcast.js', () => ({
 }))
 
 import { Telefunc } from '../../../serve/cloudflare.js'
+import { GcRegistry } from '../../../utils/GcRegistry.js'
 
 function createMockKV(): KVNamespace {
   const store = new Map<string, { value: string; expirationTtl?: number }>()
@@ -133,9 +140,9 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableUpgrade.mockReset()
   mocks.crosswsAdapter.handleDurableMessage.mockReset()
   mocks.crosswsAdapter.handleDurableClose.mockReset()
-  mocks.setAdapterMaxFrameBytes.mockClear()
+  mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
-  mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })
+  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['ws'] } })
   mocks.telefuncMock.mockClear()
   mocks.telefuncMock.mockResolvedValue({
     statusCode: 200,
@@ -172,15 +179,16 @@ describe('cloudflare adapter entrypoint', () => {
     expect(forwardedRequest.headers.get('x-telefunc-broadcast-bucket')).toBe('oc')
   })
 
-  it('returns undefined for non-telefunc traffic', async () => {
+  it('returns undefined for non-telefunc traffic, on any path', async () => {
     const tf = new Telefunc()
 
-    await expect(
-      tf.serve({
-        request: new Request('https://telefunc.test/other'),
-        env: {} as Cloudflare.Env,
-      }),
-    ).resolves.toBeUndefined()
+    for (const request of [
+      new Request('https://telefunc.test/other'),
+      new Request('https://telefunc.test/_telefunc', { method: 'POST' }),
+      new Request('https://telefunc.test/_telefunc?_telefunc=txt', { headers: { upgrade: 'websocket' } }),
+    ]) {
+      await expect(tf.serve({ request, env: {} as Cloudflare.Env })).resolves.toBeUndefined()
+    }
   })
 
   it('asserts when binding is missing for telefunc traffic', async () => {
@@ -188,7 +196,7 @@ describe('cloudflare adapter entrypoint', () => {
 
     await expect(
       tf.serve({
-        request: new Request('https://telefunc.test/_telefunc'),
+        request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
         env: {} as Cloudflare.Env,
       }),
     ).rejects.toThrow('Missing Cloudflare Durable Object binding')
@@ -196,9 +204,9 @@ describe('cloudflare adapter entrypoint', () => {
 
   it('returns 400 for websocket upgrades when websocket transport is disabled', async () => {
     const { binding } = createBinding()
-    mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: [] } })
+    mocks.getServerConfig.mockReturnValue({ channel: { transports: [] } })
     const tf = new Telefunc()
-    const request = new Request('https://telefunc.test/_telefunc', { headers: { upgrade: 'websocket' } })
+    const request = new Request('https://telefunc.test/_telefunc?_telefunc=ws', { headers: { upgrade: 'websocket' } })
 
     const response = await tf.serve({
       request,
@@ -214,19 +222,11 @@ describe('cloudflare adapter entrypoint', () => {
     const tf = new Telefunc({ jurisdiction: 'eu' as DurableObjectJurisdiction })
 
     await tf.serve({
-      request: new Request('https://telefunc.test/_telefunc'),
+      request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
       env: { TelefuncDurableObject: binding, TelefuncKV: kv } as unknown as Cloudflare.Env,
     })
 
     expect(jurisdiction).toHaveBeenCalledWith('eu')
-  })
-
-  it('passes base transport options to the broadcast transport', () => {
-    new Telefunc()
-
-    expect(mocks.transportInstances[0]?.options).toEqual(
-      expect.objectContaining({ baseInstanceName: 'telefunc', scale: undefined }),
-    )
   })
 
   it('wires the durable object runtime and delegates fetch, websocket, and broadcast methods', async () => {
@@ -261,9 +261,12 @@ describe('cloudflare adapter entrypoint', () => {
         headers: { 'x-telefunc-shard': 'telefunc-shard-weur-1', 'x-telefunc-broadcast-bucket': 'weur' },
       }),
     )
-    expect(mocks.telefuncMock).toHaveBeenCalled()
+    expect(mocks.telefuncMock).toHaveBeenCalledWith(
+      { request: expect.any(Request), context: { userId: 'user-1' } },
+      expect.any(GcRegistry),
+    )
     expect(response.headers.get('x-telefunc-home')).toBe('weur')
-    expect(mocks.transportInstances[0]?.attachIsolateInfo).toHaveBeenCalledWith('telefunc-shard-weur-1', 'weur')
+    expect(mocks.transportInstances[0]?.attachIsolateInfo).toHaveBeenCalledWith('weur')
 
     instance.webSocketMessage({} as WebSocket, 'payload')
     expect(mocks.crosswsAdapter.handleDurableMessage).toHaveBeenCalledWith(instance, expect.anything(), 'payload')

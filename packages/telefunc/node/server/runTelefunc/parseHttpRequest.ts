@@ -2,50 +2,55 @@ export { parseHttpRequest }
 
 import type { Readable } from 'node:stream'
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
-import { assertUsage, getProjectError, assert } from '../../../utils/assert.js'
-import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
-import { getUrlPathname } from '../../../utils/getUrlPathname.js'
+import { getProjectError, assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import { isPosixPath } from '../../../utils/path.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
-import { BodyReader } from '../../../wire-protocol/wire/BodyReader.js'
+import { decodeTextChunks, textDecoder } from '../../../wire-protocol/wire/envelope.js'
+import { UploadBodyReader } from '../../../wire-protocol/values/server/request/UploadBodyReader.js'
+import { OversizeFrameError, StreamTruncatedError } from '../../../wire-protocol/wire/FrameReader.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire-protocol/wire/requestKind.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
-import { getChannelMux } from '../../../wire-protocol/channel/server/ChannelMux.js'
-import { ChannelStreamSource } from '../../../wire-protocol/values/ChannelStreamSource.js'
-import { GcRegistry } from '../../../utils/GcRegistry.js'
+import { carryChannel } from './carryChannel.js'
+import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
+import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
-import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
-import { handleStreamFlowRequest } from '../../../wire-protocol/values/server/response/StreamFlow.js'
+import {
+  MAX_CHANNELS_PER_CONNECTION,
+  isStreamTransport,
+  type StreamTransport,
+} from '../../../wire-protocol/constants.js'
+import { isCallWant, isChannelId, type CallWant } from '../../../wire-protocol/wire/payloads.js'
+import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { handleSseChannelRequest, type SseChannelHttpResponse } from '../../../wire-protocol/channel/server/sse.js'
+import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
 import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from '../shield.js'
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
 
-// Holder-side GC tracking of revived request stubs (callback channels, streams). One shared
-// instance: it's a passive FinalizationRegistry, and its scan timer runs only while stubs are
-// tracked (see GcRegistry) — so it keeps nothing alive and doesn't block hibernation when idle.
-// It must NOT be created per-request: a per-request closure hung on the (rooted) request context
-// pins that request's `envelope.args` via the V8 scope chain, so the stub is never collected.
-const globalObject = getGlobalObject('node/server/runTelefunc/parseHttpRequest.ts', {
-  gcRegistry: new GcRegistry(),
-})
+/** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
+ *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
+ *  more either; a JSC one (Safari, Bun), whose strings hold 2,147,483,647, can, but no real call carries that much
+ *  metadata: its files go in the body's binary frames. */
+const CALL_METADATA_MAX_BYTES = 536_870_888 * 3
 
 type RunContext = {
   request: Request
   /** Node `IncomingMessage` (or any `Readable`) when the entry adapter has one. Body
-   *  consumers (SSE upstream, binary RPC) prefer it over `request.body` to skip Node's
-   *  webstreams `dequeueValue` overhead. Other runtimes only ever pass `request`. */
+   *  consumers read it, as `request` has no body then. Other runtimes only ever pass `request`. */
   readable?: Readable
+  clientGone: AbortSignal
+  /** What cleans up the values the call is passed, where the host has its own: a Durable Object's. */
+  gcRegistry?: GcRegistry
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
-    telefuncUrl: string
     stream: { transport: StreamTransport }
     log: { shieldErrors: ShieldLogConfig }
   }
@@ -62,65 +67,69 @@ type ResolvedRequest =
 
 type ParseResult =
   | {
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
+      /** The wants of the page's broadcasts the server hasn't confirmed to it, where there are any. */
+      wants: CallWant[] | undefined
       resolveRequest: (telefunction: Telefunction) => ResolvedRequest
-      wireResponse?: undefined
+      isSseRequest: false
       isMalformedRequest: false
     }
-  | { isMalformedRequest: false; wireResponse: SseChannelHttpResponse }
-  | { isMalformedRequest: true }
+  | { isMalformedRequest: false; isSseRequest: true; sseResponse: SseChannelHttpResponse }
+  /** `refusal`: Telefunc's own, which the answer marks. */
+  | { isMalformedRequest: true; refusal?: Refusal }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
-  assertUrl(runContext)
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
 
-  const { request, readable, requestContext, serverConfig } = runContext
-  const requestKind = getRequestKind(request, serverConfig.telefuncUrl)
+  const { request, readable, requestContext } = runContext
+  const requestKind = getRequestKind(request)
 
   if (requestKind === REQUEST_KIND.INVALID) {
     logParseError(
       `The \`${REQUEST_KIND_HEADER}\` header of the HTTP request is missing, invalid, or contradicts the \`_telefunc\` URL parameter.`,
       runContext,
     )
-    return { isMalformedRequest: true }
+    return { isMalformedRequest: true, refusal: REQUEST_KIND_REFUSAL }
   }
   if (requestKind === REQUEST_KIND.SSE) {
     const sseResponse = await handleSseChannelRequest(request, readable)
-    return { isMalformedRequest: false, wireResponse: sseResponse }
-  }
-  if (requestKind === REQUEST_KIND.FLOW) {
-    const { text } = await readBody(request, readable, REQUEST_KIND.TEXT)
-    return { isMalformedRequest: false, wireResponse: handleStreamFlowRequest(text) }
+    return { isMalformedRequest: false, isSseRequest: true, sseResponse }
   }
 
   // Body + base reviver context (file handling differs between binary and text; channels are the same).
-  const mux = getChannelMux()
+  // A call carries no more channels than its page's connection holds.
+  let channels = 0
   const createChannel = <ClientToServer, ServerToClient>(opts: { id: string; ack?: boolean }) => {
+    assertProtocol(isChannelId(opts.id) && opts.id !== '', 'channel id')
+    assertProtocol(++channels <= MAX_CHANNELS_PER_CONNECTION, 'call over the channel cap')
     const channel = new ServerChannel<ClientToServer, ServerToClient>(opts)
-    mux.registerChannel(channel)
-    channel._setResponseAbort(requestContext.responseAbort.abort)
-    channel.onClose(requestContext.trackPending())
+    carryChannel(channel, requestContext)
     return channel
   }
-  const { text, registerFile, consumeFile } = await readBody(request, readable, requestKind)
+  const body = await readBody(request, readable, requestKind, runContext)
+  if (body.isMalformedRequest) return body
+  const { text, registerFile } = body
   const baseContext: Omit<ServerReviverContext, 'validators'> = {
     registerFile,
-    consumeFile,
     createChannel,
-    receiveStream: ({ channelId }) => ChannelStreamSource.create(createChannel({ id: channelId })),
+    receiveStream: ({ channelId }) => createChannel({ id: channelId })._receiveStream(),
   }
 
   // Routing must be known before the target telefunc module can load. Parse JSON structure only;
   // leave serializer-encoded values untouched until that module has registered its wire types.
   const envelope = parseEnvelope(text, runContext)
   if (envelope.isMalformedRequest) return envelope
+  const parsedWants = parseWants(envelope.raw, runContext)
+  if (parsedWants.isMalformedRequest) return parsedWants
+  // A Worker request's timers end with it, and its I/O belongs to it: without a Durable Object's, it needs its own.
+  const gcRegistry = runContext.gcRegistry ?? (isCloudflareWorkers() ? new GcRegistry() : getGcRegistry())
 
   return {
     telefuncFilePath: envelope.telefuncFilePath,
     telefunctionName: envelope.telefunctionName,
-    telefunctionKey: envelope.telefunctionKey,
+    wants: parsedWants.wants,
+    isSseRequest: false,
     isMalformedRequest: false,
     resolveRequest(telefunction) {
       const { requestTypes } = getServerExtensionTypes()
@@ -135,25 +144,36 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
         telefuncFilePath: resolvedEnvelope.telefuncFilePath,
         shieldErrors: runContext.serverConfig.log.shieldErrors,
       }
-      resolveDeferredRevivals(
-        resolvedEnvelope.args,
-        deferreds,
-        (segments) => ({
-          ...baseContext,
-          validators: buildShieldValidators(shields[toPathKey(segments)] ?? {}, shieldCtx),
-        }),
-        ({ value, close, abort }) => {
-          assert(isObjectOrFunction(value))
-          // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
-          // underlying channel/stream closes and the client releases the original.
-          const wrapper = wrapProxy(value)
-          // Forgotten once the call's channels have closed, so the scan doesn't wait for a collection to stop.
-          requestContext.onClose(globalObject.gcRegistry.register(wrapper, close))
-          requestContext.onTopLevelError(close)
-          requestContext.responseAbort.onAbort(abort)
-          return wrapper
-        },
-      )
+      try {
+        resolveDeferredRevivals(
+          resolvedEnvelope.args,
+          deferreds,
+          (segments) => ({
+            ...baseContext,
+            validators: buildShieldValidators(shields[toPathKey(segments)] ?? {}, shieldCtx),
+          }),
+          ({ value, close, abort }) => {
+            assert(isObjectOrFunction(value))
+            // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
+            // underlying channel/stream closes and the client releases the original.
+            const wrapper = wrapProxy(value)
+            // Holder-side GC tracking of revived request stubs (callback channels, streams). Its scan timer runs
+            // only while stubs are tracked (see GcRegistry), so it doesn't block hibernation when idle. No closure
+            // made here may be hung on the (rooted) request context: it would pin `envelope.args` via the V8 scope
+            // chain, so the stub would never be collected.
+            const forget = gcRegistry.register(wrapper, close)
+            requestContext.onClose(forget)
+            requestContext.onCallFailed(close)
+            requestContext.responseAbort.onAbort(abort)
+            return wrapper
+          },
+        )
+      } catch (err) {
+        // The call's failure closes the values revived before this one.
+        if (!(err instanceof ProtocolViolationError)) throw err
+        logParseException(err, runContext)
+        return { isMalformedRequest: true }
+      }
       return {
         isMalformedRequest: false,
         telefunctionArgs: resolvedEnvelope.args,
@@ -165,44 +185,76 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
 }
 
 /** Reads the HTTP body and returns the metadata text plus the file handlers appropriate for the
- *  request kind. Binary requests frame files after the JSON envelope; text requests carry no files. */
+ *  request kind. Binary requests frame files after the JSON envelope; text requests carry no files. A binary request
+ *  whose metadata declares more than the server reads (`CALL_METADATA_MAX_BYTES`) is malformed, refused before any of its metadata is read,
+ *  and so is one whose body ends before its envelope is complete. When the request closes, the rest of the binary
+ *  body is drained so the connection can be reused. */
 async function readBody(
   request: Request,
   readable: Readable | undefined,
   requestKind: typeof REQUEST_KIND.BINARY | typeof REQUEST_KIND.TEXT,
-): Promise<{
-  text: string
-  registerFile: ServerReviverContext['registerFile']
-  consumeFile: ServerReviverContext['consumeFile']
-}> {
+  runContext: RunContext,
+): Promise<
+  | {
+      isMalformedRequest: false
+      text: string
+      registerFile: ServerReviverContext['registerFile']
+    }
+  | { isMalformedRequest: true }
+> {
   if (requestKind === REQUEST_KIND.BINARY) {
     const source = readable ?? request.body
-    assert(source)
-    const reader = new BodyReader(source)
-    return {
-      text: await reader.readMetadata(Number.POSITIVE_INFINITY),
-      registerFile: (i, s) => reader.registerFile(i, s),
-      consumeFile: (i, s) => reader.consumeFile(i, s),
+    // No Telefunc client sends a binary request without a body.
+    if (!source) {
+      logParseError('The binary request ends before its envelope is complete.', runContext)
+      return { isMalformedRequest: true }
     }
+    const reader = new UploadBodyReader(source, runContext.clientGone)
+    runContext.requestContext.onClose(() => reader.discardRest())
+    try {
+      const envelope = await reader.readFrame(CALL_METADATA_MAX_BYTES)
+      if (envelope !== null) {
+        return {
+          isMalformedRequest: false,
+          text: textDecoder.decode(envelope),
+          registerFile: (i, s) => reader.registerFile(i, s),
+        }
+      }
+    } catch (err) {
+      if (err instanceof OversizeFrameError) {
+        logParseError(
+          `The binary request declares more metadata than the server reads (over ${CALL_METADATA_MAX_BYTES} bytes).`,
+          runContext,
+        )
+        reader.letGo()
+        return { isMalformedRequest: true }
+      }
+      if (!(err instanceof StreamTruncatedError)) throw err
+    }
+    // The envelope stopped short, before it started or mid-way: the reader says who stopped it.
+    const truncated = reader.truncation()
+    if (truncated.by !== 'body') throw truncated
+    logParseError('The binary request ends before its envelope is complete.', runContext)
+    return { isMalformedRequest: true }
   }
+  // Use the Node body where the adapter has one.
+  let text: string
+  if (readable) text = await decodeTextChunks(readable)
+  else text = await request.text()
   return {
-    text: await request.text(),
-    registerFile: () => {},
-    consumeFile: () =>
-      new ReadableStream<Uint8Array<ArrayBuffer>>({
-        start(controller) {
-          controller.error(new Error('No binary frame'))
-        },
-      }),
+    isMalformedRequest: false,
+    text,
+    registerFile: (index) => {
+      throw new ProtocolViolationError(`a text call names file ${index}`)
+    },
   }
 }
 
 type Envelope =
   | {
       isMalformedRequest: false
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
       raw: object
       args: unknown[]
       streamTransport: StreamTransport
@@ -237,16 +289,21 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 }
 
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
-  if (!hasProp(parsed, 'file', 'string') || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
+  // A call of a telefunction passed in `telefunctions` names no file.
+  const file = hasProp(parsed, 'file') ? parsed.file : undefined
+  if (
+    !(file === undefined || (typeof file === 'string' && isPosixPath(file) && isTelefuncFilePath(file))) ||
+    !hasProp(parsed, 'name', 'string') ||
+    !hasProp(parsed, 'args', 'array')
+  ) {
     logParseError('Telefunc request body has unexpected content', runContext)
     return { isMalformedRequest: true }
   }
 
   return {
     isMalformedRequest: false,
-    telefuncFilePath: parsed.file,
+    telefuncFilePath: file,
     telefunctionName: parsed.name,
-    telefunctionKey: getTelefunctionKey(parsed.file, parsed.name),
     raw: parsed,
     args: parsed.args,
     streamTransport: resolveStreamTransport(parsed, runContext.serverConfig.stream.transport),
@@ -255,6 +312,20 @@ function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
         ? (parsed.extensions as Record<string, Record<string, unknown>>)
         : {},
   }
+}
+
+/** The call's `wants` describe the page's broadcasts on all its connections. */
+function parseWants(
+  raw: object,
+  runContext: RunContext,
+): { isMalformedRequest: false; wants: CallWant[] | undefined } | { isMalformedRequest: true } {
+  if (!hasProp(raw, 'wants')) return { isMalformedRequest: false, wants: undefined }
+  const { wants } = raw
+  if (!Array.isArray(wants) || !wants.every(isCallWant)) {
+    logParseError('Telefunc request body has unexpected `wants`', runContext)
+    return { isMalformedRequest: true }
+  }
+  return { isMalformedRequest: false, wants }
 }
 
 function logParseException(err: unknown, runContext: RunContext) {
@@ -266,16 +337,10 @@ function logParseException(err: unknown, runContext: RunContext) {
   )
 }
 
-const VALID_STREAM_TRANSPORTS: StreamTransport[] = [
-  STREAM_TRANSPORT.BINARY_INLINE,
-  STREAM_TRANSPORT.SSE_INLINE,
-  STREAM_TRANSPORT.CHANNEL,
-]
-
 function resolveStreamTransport(parsed: object, fallback: StreamTransport): StreamTransport {
-  if (!hasProp(parsed, 'stream', 'object') || !hasProp(parsed.stream, 'transport', 'string')) return fallback
-  const transport = parsed.stream.transport as StreamTransport
-  return VALID_STREAM_TRANSPORTS.includes(transport) ? transport : fallback
+  if (!hasProp(parsed, 'stream', 'object') || !hasProp(parsed.stream, 'transport')) return fallback
+  const { transport } = parsed.stream
+  return isStreamTransport(transport) ? transport : fallback
 }
 
 function isWrongMethod(runContext: { request: Request; logMalformedRequests: boolean }) {
@@ -284,14 +349,6 @@ function isWrongMethod(runContext: { request: Request; logMalformedRequests: boo
   assert(typeof method === 'string')
   logParseError(`The HTTP request method should be \`POST\` (or \`post\`) but \`method === '${method}'\`.`, runContext)
   return true
-}
-
-function assertUrl(runContext: { request: Request; serverConfig: { telefuncUrl: string } }) {
-  const urlPathname = getUrlPathname(runContext.request.url)
-  assertUsage(
-    urlPathname === runContext.serverConfig.telefuncUrl,
-    `serve({ url }): The pathname of \`url\` is \`${urlPathname}\` but it's expected to be \`${runContext.serverConfig.telefuncUrl}\`. Either make sure that \`url\` is the HTTP request URL, or set \`config.telefuncUrl\` to \`${urlPathname}\`.`,
-  )
 }
 
 function logParseError(errMsg: string, runContext: { logMalformedRequests: boolean }) {

@@ -1,6 +1,7 @@
 export { remoteTelefunctionCall }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
+import { throwAbortError } from './remoteTelefunctionCall/errors.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveClientConfig } from './clientConfig.js'
 import { assertUsage } from '../utils/assert.js'
@@ -24,7 +25,6 @@ function remoteTelefunctionCall(
   objectAssign(callContext, {
     telefuncFilePath,
     telefunctionName,
-    telefunctionArgs,
   })
 
   const clientConfig = resolveClientConfig()
@@ -71,15 +71,25 @@ function remoteTelefunctionCall(
   const abortController = createAbortController(callClientContext?.signal)
   objectAssign(callContext, { abortController })
 
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext)
-  objectAssign(callContext, { httpRequestBody, requestCloseHandlers })
-
-  const telefunctionReturnPromise = makeHttpRequest(callContext)
+  let telefunctionReturnPromise: Promise<unknown>
+  if (abortController.signal.aborted) {
+    // Aborted before it's made, the call reads none of its arguments.
+    telefunctionReturnPromise = rejectAborted(telefunctionName, telefuncFilePath)
+  } else {
+    const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, telefunctionArgs)
+    objectAssign(callContext, { httpRequestBody, requestCloseHandlers })
+    telefunctionReturnPromise = makeHttpRequest(callContext)
+  }
 
   setAbortController(telefunctionReturnPromise, abortController)
   addAsyncGeneratorInterface(telefunctionReturnPromise, abortController)
 
   return telefunctionReturnPromise
+}
+
+/** Fails as `makeHttpRequest()` fails a call whose request its abort cut. */
+async function rejectAborted(telefunctionName: string, telefuncFilePath: string): Promise<never> {
+  throwAbortError(telefunctionName, telefuncFilePath, undefined)
 }
 
 /** Create an AbortController optionally wired to an external signal. */

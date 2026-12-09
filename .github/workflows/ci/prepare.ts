@@ -28,12 +28,12 @@ type Job = {
   jobTests: { testFilePath: string; localConfig: LocalConfig | null }[] | null
   jobSetups: Setup[]
   jobCmd: string
-  splitFiles: boolean
+  groups: Record<string, string[]> | null
 }
 type Setup = { os: string; node_version: string }
 type LocalConfig = { ci: { job: string; inspect: true } }
 type GlobalConfig = {
-  ci?: { jobs: { name: string; setups: Setup[]; command?: string; splitFiles?: boolean }[] }
+  ci?: { jobs: { name: string; setups: Setup[]; command?: string; groups?: Record<string, string[]> }[] }
   tolerateError?: TolerateError
 }
 
@@ -52,6 +52,7 @@ async function prepare(): Promise<Job[]> {
   const jobs: Job[] = await getJobs(testFiles)
 
   assertTestFilesCoverage(testFiles, jobs)
+  jobs.forEach(assertGroups)
 
   return jobs
 }
@@ -80,7 +81,7 @@ async function getJobs(testFiles: string[]): Promise<Job[]> {
         jobSetups: jobSpec.setups,
         jobCmd: jobSpec.command ?? 'pnpm exec test-e2e',
         jobTests: jobSpec.command ? null : [],
-        splitFiles: jobSpec.splitFiles ?? false,
+        groups: jobSpec.groups ?? null,
       })
     })
   }
@@ -146,26 +147,22 @@ async function getMatrix(): Promise<MatrixEntry[]> {
   }
 
   const matrix: MatrixEntry[] = []
-  jobs.forEach(({ jobName, jobTests, jobSetups, jobCmd, splitFiles }) => {
+  jobs.forEach(({ jobName, jobTests, jobSetups, jobCmd, groups }) => {
+    const testFiles = (jobTests ?? []).map((jobTest) => jobTest.testFilePath)
+    // One CI job per group, its files run one after another in the order the group lists them
+    const runs: { name: string; files: string[] }[] = groups
+      ? Object.entries(groups)
+          .map(([group, fileNames]) => ({
+            name: `${jobName} (${group})`,
+            files: fileNames.flatMap((fileName) => testFiles.filter((file) => path.posix.basename(file) === fileName)),
+          }))
+          // `--inspect` runs only some of the job's files
+          .filter(({ files }) => files.length > 0)
+      : [{ name: jobName, files: testFiles }]
     jobSetups.forEach((setup) => {
-      if (splitFiles && jobTests && jobTests.length > 0) {
-        // Fan out: one matrix entry per test file, so they run in parallel CI runners.
-        jobTests.forEach((jobTest) => {
-          matrix.push({
-            jobCmd,
-            jobName: `${jobName} (${path.posix.basename(jobTest.testFilePath)})` + getSetupName(setup),
-            TEST_FILES: jobTest.testFilePath,
-            ...setup,
-          })
-        })
-      } else {
-        matrix.push({
-          jobCmd,
-          jobName: jobName + getSetupName(setup),
-          TEST_FILES: (jobTests ?? []).map((jobTest) => jobTest.testFilePath).join(' '),
-          ...setup,
-        })
-      }
+      runs.forEach(({ name, files }) => {
+        matrix.push({ jobCmd, jobName: name + getSetupName(setup), TEST_FILES: files.join(' '), ...setup })
+      })
     })
   })
 
@@ -183,6 +180,20 @@ function assertTestFilesCoverage(testFiles: string[], jobs: Job[]): void {
       jobsFound.length <= 1,
       `Test ${testFile} is multiple categories: ${jobsFound.map((j) => '`' + j.jobName + '`').join(' ')}.`,
     )
+  })
+}
+
+// Each test file of the job is in exactly one of its groups, and each file a group lists is one of the job's test files.
+function assertGroups({ jobName, jobTests, groups }: Job): void {
+  if (!groups) return
+  const fileNames = (jobTests ?? []).map((jobTest) => path.posix.basename(jobTest.testFilePath))
+  const grouped = Object.values(groups).flat()
+  grouped.forEach((fileName) => {
+    assert(fileNames.includes(fileName), `\`${jobName}\`'s groups list ${fileName}, which isn't one of its test files.`)
+  })
+  fileNames.forEach((fileName) => {
+    const count = grouped.filter((f) => f === fileName).length
+    assert(count === 1, `${fileName} is in ${count} of \`${jobName}\`'s groups, instead of one.`)
   })
 }
 
