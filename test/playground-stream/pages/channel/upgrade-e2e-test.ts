@@ -66,6 +66,32 @@ function testUpgrade(lane: LaneView) {
     })
   testOtherWireVersionAndOrigins(lane)
   if (transports.includes('ws') && lane.canCutWire) testWebSocketUnanswered()
+  // The page's own channels stay on SSE here, so a WebSocket to `/_telefunc` is the client's.
+  if (isSseOnly && lane.runtime !== 'cloudflare')
+    test("a createClient() client's channel at the relative URL /_telefunc moves to a WebSocket", async () => {
+      const framesSent: number[] = []
+      const onWebSocket = (ws: WebSocket) => {
+        if (!ws.url().includes('/_telefunc')) return
+        const socket = framesSent.push(0) - 1
+        ws.on('framesent', () => framesSent[socket]!++)
+      }
+      page.on('websocket', onWebSocket)
+      try {
+        await navigate(`${getServerUrl()}/channel`)
+        const opened = await page.evaluate(() => window.openCounted!(undefined, { name: 'client', client: true }))
+        expect(Object.keys(opened)).deep.equal(['id'])
+        // Each of these sends is a frame of its own on the WebSocket once the upgrade committed.
+        const SENDS = 10
+        await autoRetry(async () => {
+          const before = [...framesSent]
+          for (let i = 0; i < SENDS; i++)
+            expect(await page.evaluate(() => window.sendCounted!('hi', 'client'))).toBe('ack:hi')
+          expect(framesSent.some((sent, socket) => sent - (before[socket] ?? 0) >= SENDS)).toBe(true)
+        })
+      } finally {
+        page.off('websocket', onWebSocket)
+      }
+    })
   // ws-only (['ws']): no SSE to start from, so data-on-WS is normal and asserting it would be vacuous
   // — the existing channel suite already covers pure-WS delivery. Run only the upgrade path + control.
   if (!expectsUpgrade && !isSseOnly) return

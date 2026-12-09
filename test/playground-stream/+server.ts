@@ -41,11 +41,15 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => process.exit(0))
 }
 
+// Loaded once `config.shield` is set: in development, a `.telefunc` file's shields are generated as Vite loads it.
+const { onChannelCounted } = await import('./pages/channel/Channel.telefunc')
+// What the `/channel` page's `createClient()` client calls.
+const telefunctions = { onChannelCounted }
 // `pnpm preview:bun` and `pnpm preview:deno` serve the same build through Telefunc's Bun and Deno adapters.
-const tfBun = 'Bun' in globalThis ? new TelefuncBun() : undefined
-const tfDeno = 'Deno' in globalThis ? new TelefuncDeno() : undefined
+const tfBun = 'Bun' in globalThis ? new TelefuncBun({ telefunctions }) : undefined
+const tfDeno = 'Deno' in globalThis ? new TelefuncDeno({ telefunctions }) : undefined
 // On Bun and Deno, fetch() answers /_telefunc before the app's route.
-const tf = tfBun || tfDeno ? undefined : new Telefunc()
+const tf = tfBun || tfDeno ? undefined : new Telefunc({ telefunctions })
 const app = new Hono()
 
 // Bench toggle: when `TELEFUNC_NATIVE=1` the `/_telefunc` route feeds the raw

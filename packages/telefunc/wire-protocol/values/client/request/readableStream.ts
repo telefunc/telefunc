@@ -7,7 +7,9 @@ import { assertUsage } from '../../../../utils/assert.js'
 
 const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_STREAM,
-  detect: (value) => value instanceof ReadableStream,
+  // React Native has no `ReadableStream`.
+  detect: (value): value is ReadableStream<Uint8Array<ArrayBuffer>> =>
+    typeof ReadableStream !== 'undefined' && value instanceof ReadableStream,
   replace: (value, context) => {
     // Before its channel opens: a stream that can't be read opens none.
     assertUsage(!value.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')

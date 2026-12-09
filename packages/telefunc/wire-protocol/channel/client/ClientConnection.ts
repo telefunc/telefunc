@@ -9,13 +9,13 @@ export type {
 }
 
 import type { ReceivedFrame } from './pairPublishes.js'
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import type { Session } from './Session.js'
 import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, ChannelFrame, GrantRow, SequencedEncoder } from '../../wire/frame.js'
-import type { CallWant, ReconciledPayload, Want } from '../../wire/payloads.js'
+import type { ReconciledPayload, Want } from '../../wire/payloads.js'
 import type { Heartbeat } from './Heartbeat.js'
 import type { AbortReasonLimit } from '../channel.js'
 import { WIRE_ERROR_CODE } from '../../wire/tags.js'
@@ -105,6 +105,7 @@ interface MuxConnection {
 type ClientConnectionOptions = {
   transports: ChannelTransports
   fetchImpl: typeof fetch
+  session: Session
   /** Client-side cache-key extension — distinct values get distinct `ClientConnection` instances. Never sent on the wire. */
   connectionKey?: string
   /** User headers (config.headers + per-call `withContext({ headers })`) merged into every transport fetch. The first
@@ -160,30 +161,24 @@ type ClientChannelTransport = {
   dispose(): void
 }
 
-// One per page, however many copies of Telefunc it loaded: each would otherwise open its own connections.
-const globalObject = getGlobalObject<{
-  connections: Map<string, ClientConnection>
-  /** The page's channels with a want the server hasn't confirmed, by the `telefuncUrl` of the calls that carry it. */
-  wanting: Map<string, Set<MuxChannel>>
-}>('channel/client/ClientConnection.ts', { connections: new Map(), wanting: new Map() })
-
-/** What a page's channels send through, one connection per server and set of transports: it encodes each channel's
- *  frames and hands them to its send queue; the wire lifecycle carries them. */
+/** What a session's channels send through, one connection per set of transports: it encodes each channel's frames and
+ *  hands them to its send queue; the wire lifecycle carries them. */
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
-  static getOrCreate(telefuncUrl: string, channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
+  static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
-    const key = `${options.transports.join(',')}:${telefuncUrl}|${options.connectionKey ?? ''}`
-    let connection = globalObject.connections.get(key)
+    const key = `${options.transports.join(',')}|${options.connectionKey ?? ''}`
+    const { connections } = options.session
+    let connection = connections.get(key)
     if (!connection || !connection.lifecycle.takesChannels) {
-      connection = new ClientConnection({ telefuncUrl, options, cacheKey: key })
-      globalObject.connections.set(key, connection)
+      connection = new ClientConnection({ options, cacheKey: key })
+      connections.set(key, connection)
     }
     connection.lifecycle.register(channel)
     return connection
   }
 
   private readonly cacheKey: string
-  private readonly telefuncUrl: string
+  private readonly session: Session
   private readonly lifecycle: WireLifecycle
   private readonly sendQueue: SendQueue
   /** The transport its wire runs on now: the lifecycle replaces it on an upgrade, or a fallback to SSE. */
@@ -191,34 +186,17 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return this.lifecycle.transport
   }
 
-  private constructor({
-    telefuncUrl,
-    options,
-    cacheKey,
-  }: { telefuncUrl: string; options: ClientConnectionOptions; cacheKey: string }) {
+  private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
-    this.telefuncUrl = telefuncUrl
-    this.lifecycle = new WireLifecycle({ owner: this, telefuncUrl, options })
+    this.session = options.session
+    this.lifecycle = new WireLifecycle({ owner: this, options })
     this.sendQueue = this.lifecycle.sendQueue
-  }
-
-  /** The wants of the page's broadcasts on `telefuncUrl` that the server hasn't confirmed: a call to it carries them, so
-   *  its server applies them before the telefunction runs. Undefined where there are none. */
-  static unconfirmedWants(telefuncUrl: string): CallWant[] | undefined {
-    const wanting = globalObject.wanting.get(telefuncUrl)
-    if (wanting === undefined) return undefined
-    const wants: CallWant[] = []
-    for (const channel of wanting) {
-      const want = channel.isClosed ? null : channel._attach.unconfirmedWant
-      if (want !== null) wants.push({ channel: channel.id, ...want })
-    }
-    // A broadcast closing before its want was confirmed stays here until it sends nothing more.
-    return wants.length === 0 ? undefined : wants
   }
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */
   onDisposed(): void {
-    if (globalObject.connections.get(this.cacheKey) === this) globalObject.connections.delete(this.cacheKey)
+    const { connections } = this.session
+    if (connections.get(this.cacheKey) === this) connections.delete(this.cacheKey)
   }
 
   /** How long the page waits for a server that went away: until the pong deadline, then `reconnectTimeout` more. */
@@ -334,13 +312,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   sendWant(channel: MuxChannel, want: Want): void {
     this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))
-    let wanting = globalObject.wanting.get(this.telefuncUrl)
-    if (wanting === undefined) globalObject.wanting.set(this.telefuncUrl, (wanting = new Set()))
-    wanting.add(channel)
+    this.session.wanting.add(channel)
   }
 
   wantSettled(channel: MuxChannel): void {
-    const wanting = globalObject.wanting.get(this.telefuncUrl)
-    if (wanting?.delete(channel) && wanting.size === 0) globalObject.wanting.delete(this.telefuncUrl)
+    this.session.wanting.delete(channel)
   }
 }

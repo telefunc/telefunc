@@ -3,6 +3,7 @@ export type { ClientCallContext, StreamTransport }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertDuration } from '../utils/assertDuration.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import { TIMER_DELAY_MAX_MS } from '../wire-protocol/constants.js'
 import type { StreamTransport, ChannelTransports } from '../wire-protocol/constants.js'
 
@@ -52,6 +53,7 @@ type ClientCallContext = {
  *  ```
  */
 function withContext<F extends (...args: any[]) => any>(telefunc: F, context: ClientCallContext): F {
+  if (context.telefuncUrl !== undefined) assertTelefuncUrl(context.telefuncUrl)
   const idleTimeout = context.channel?.idleTimeout
   if (idleTimeout !== undefined) {
     assertDuration(idleTimeout, "withContext()'s channel.idleTimeout", TIMER_DELAY_MAX_MS, 'the longest a timer waits')
