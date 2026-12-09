@@ -9,9 +9,8 @@ import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { createStopRace } from '../../../utils/createStopRace.js'
-import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
+import { type GcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
-import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { isPromise } from '../../../utils/isPromise.js'
@@ -51,9 +50,7 @@ async function runDirect(
   const result = telefunction(...args)
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
-  // As over HTTP: a Worker can't clean up a request's values in another request.
-  const gcRegistry = isCloudflareWorkers() ? new GcRegistry() : getGcRegistry()
-  const call: DirectCall = { abort, gcRegistry, context, closeHandlers: new WeakMap() }
+  const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context, closeHandlers: new WeakMap() }
   const ret = ownLiveValues(value, call, new WeakSet())
   // As over HTTP, `close()` and `abort()` take what the call returned.
   if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
@@ -86,65 +83,54 @@ function ownLiveValues(value: unknown, call: DirectCall, seen: WeakSet<object>):
 }
 
 function ownGenerator(source: AsyncGenerator<unknown>, call: DirectCall): object {
-  const reading = readInContext(
+  return ownReads(
     () => source.next(),
     () => source.return(undefined),
-    call.context,
+    call,
+    (generator) => wrapProxy(generator),
   )
-  const generator = createSourceGenerator({ next: reading.next, cancel: reading.close })
-  const wrapper = wrapProxy(generator.value)
-  const { close, onEnd } = generator
-  ownValue(wrapper, { close, abort: reading.abort, onEnd }, call)
-  call.closeHandlers.set(wrapper, close)
-  return wrapper
 }
 
 function ownStream(source: ReadableStream<unknown>, call: DirectCall): object {
   const reader = source.getReader()
-  const reading = readInContext(
+  return ownReads(
     () => reader.read(),
     () => reader.cancel(),
-    call.context,
+    call,
+    (generator) =>
+      new ReadableStream(
+        {
+          async pull(controller) {
+            try {
+              const { done, value } = await generator.next()
+              if (done) controller.close()
+              else controller.enqueue(value)
+            } catch (error) {
+              controller.error(error)
+            }
+          },
+          cancel: () => void generator.return(undefined),
+        },
+        { highWaterMark: 0 },
+      ),
   )
-  let ended = false
-  let onEndCallback: (() => void) | undefined
-  const end = () => {
-    if (ended) return
-    ended = true
-    onEndCallback?.()
-  }
-  const onEnd = (callback: () => void) => {
-    if (ended) callback()
-    else onEndCallback = callback
-  }
-  const close = () => {
-    reading.close()
-    end()
-  }
-  const abort = (abortError: AbortError) => {
-    reading.abort(abortError)
-    end()
-  }
-  const stream = new ReadableStream(
-    {
-      async pull(controller) {
-        try {
-          const { done, value } = await reading.next()
-          if (!done) return controller.enqueue(value)
-          controller.close()
-        } catch (error) {
-          controller.error(error)
-        }
-        end()
-      },
-      cancel: close,
-    },
-    { highWaterMark: 0 },
-  )
-  // The GC registry keeps `close`, which keeps `source` alone.
-  ownValue(stream, { close, abort, onEnd }, call)
-  call.closeHandlers.set(stream, close)
-  return stream
+}
+
+/** The value, made by `toValue()` from a generator over `read()`, that the caller reads in its context till `close()`
+ *  or the call's abort. */
+function ownReads(
+  read: () => Promise<IteratorResult<unknown>>,
+  cancel: () => Promise<unknown>,
+  call: DirectCall,
+  toValue: (generator: AsyncGenerator<unknown>) => object,
+): object {
+  const reading = readInContext(read, cancel, call.context)
+  const { value: generator, close, onEnd } = createSourceGenerator({ next: reading.next, cancel: reading.close })
+  const value = toValue(generator)
+  // The GC registry keeps `close`, which keeps the generator, not `value`.
+  ownValue(value, { close, abort: reading.abort, onEnd }, call)
+  call.closeHandlers.set(value, close)
+  return value
 }
 
 /** Settles as `source` does, or fails once `close()` ends it or the call aborts. */

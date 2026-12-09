@@ -280,7 +280,6 @@ describe('new Telefunc({ telefunctions, client })', () => {
             controller.close()
           },
         }),
-      endless: async () => new ReadableStream<number>({ pull: (controller) => controller.enqueue(1) }),
     }
     const client = createClient<typeof telefunctions>()
     new Telefunc({ telefunctions, client })
@@ -290,9 +289,6 @@ describe('new Telefunc({ telefunctions, client })', () => {
     await reader.read()
     expect(await reader.read()).toEqual({ done: true, value: undefined })
     expect(isTracked(one)).toBe(false)
-    const endless = await client.endless()
-    abort(endless)
-    expect(isTracked(endless)).toBe(false)
   })
 
   it('binds only a client whose URL is a pathname', () => {

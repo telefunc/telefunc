@@ -1,9 +1,8 @@
 export { Session, getSession }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
+import { type GcRegistry, getGcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
 import { isBrowser } from '../../../utils/isBrowser.js'
-import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { isReactNative } from '../../../utils/isReactNative.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { WIRE_VERSION } from '../../constants.js'
@@ -23,20 +22,19 @@ class Session {
   readonly connections = new Map<string, ClientConnection>()
   /** A call's own session closes its connection with its last channel. */
   readonly idleTimeout: 0 | undefined
-  /** As on the server: a Worker can't clean up a request's values in another request. */
-  private readonly ownGcRegistry: GcRegistry | null
+  private readonly perCall: boolean
+  private registry: GcRegistry | undefined
 
   constructor({ url, perCall }: { url: string; perCall: boolean }) {
     this.url = url
+    this.perCall = perCall
     this.idleTimeout = perCall ? 0 : undefined
-    this.ownGcRegistry = perCall && isCloudflareWorkers() ? new GcRegistry() : null
   }
 
   /** Where its values are tracked till the app lets them go. */
   get gcRegistry(): GcRegistry {
-    // Looked up at the first value, not before: the page's registry listens for `pagehide`, which a channel's
-    // transports must hear first.
-    return this.ownGcRegistry ?? getGcRegistry()
+    // Looked up at the first value: a channel's transports must hear `pagehide` before the page's registry does.
+    return (this.registry ??= this.perCall ? getRequestGcRegistry() : getGcRegistry())
   }
 
   /** The URL of a request of `kind` to its server. */
