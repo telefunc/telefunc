@@ -8,6 +8,7 @@ import { useData } from '../../react-streaming/useData.js'
 import { TelefuncSSR } from '../../react-streaming/useTelefuncContext.js'
 import type { ServeContext } from '../telefunc.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
+import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -247,4 +248,48 @@ it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` call
   expect(html).toContain('<p>alice (admin)</p>')
   expect(await render(createElement(Page))).toContain('<p></p>')
   expect(await provideTelefuncContext({ user: 'alice' }, () => render(createElement(Page)))).toContain('<p>alice</p>')
+})
+
+it('runs the Broadcast callbacks a telefunction registers in its context, not in that of the request that publishes', async () => {
+  const heard: Record<string, string> = {}
+  const hear = (name: string) => () => {
+    try {
+      heard[name] = getContext<AppContext>().user
+    } catch {
+      heard[name] = 'none'
+    }
+  }
+  Broadcast.subscribe('news', hear('outside'))
+  let channel: BroadcastChannel | undefined
+  const telefunctions = {
+    async subscribe() {
+      Broadcast.subscribe('news', hear('subscribe'))
+      Broadcast.subscribeBinary('news', hear('subscribeBinary'))
+      channel = new BroadcastChannel({ key: 'news' })
+      channel.subscribe(hear('channel'))
+      channel.onClose(hear('onClose'))
+    },
+    async publish() {
+      await tick()
+      await Broadcast.publish('news', 'hello')
+      await Broadcast.publishBinary('news', new Uint8Array([1]))
+      await channel?.close()
+    },
+  }
+  const telefunc = new Telefunc({ telefunctions })
+  const app = new Hono()
+  app.all(
+    '/_telefunc',
+    async (c) =>
+      (await telefunc.serve({ request: c.req.raw, context: { user: c.req.header('x-user') } })) ?? c.notFound(),
+  )
+  const http = (user: string) =>
+    createClient<typeof telefunctions>({
+      url: 'http://localhost/_telefunc',
+      headers: { 'x-user': user },
+      fetch: async (input, init) => app.fetch(new Request(input, init)),
+    })
+  await http('bob').subscribe()
+  await http('alice').publish()
+  expect(heard).toEqual({ outside: 'none', subscribe: 'bob', subscribeBinary: 'bob', channel: 'bob', onClose: 'bob' })
 })
