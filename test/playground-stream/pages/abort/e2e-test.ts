@@ -152,7 +152,7 @@ function testAbort(lane: LaneView) {
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
   // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
   if (lane.runtime === 'node')
-    test('abort: single file upload — client cancel, server disconnect error', async () => {
+    test('abort: single file upload — client cancel, server disconnect error, no bug reported', async () => {
       await navigate(`${getServerUrl()}/abort`)
       await resetServerState()
 
@@ -176,7 +176,22 @@ function testAbort(lane: LaneView) {
         const state = await serverState()
         expect(state.uploadAbortSingle).toBe('cleaned-up')
       })
+      const bugs = Object.keys(await serverState()).filter((key) => key.startsWith('bug:'))
+      expect(bugs).deep.equal([])
     })
+
+  test('abort: a server stream that closes early is reported as a bug', async () => {
+    await navigate(`${getServerUrl()}/abort`)
+    await resetServerState()
+
+    await page.click('#test-save-to-storage')
+    await autoRetry(async () => {
+      expect((await getResult('#abort-result')).error).toContain('Internal Server Error')
+    })
+    await autoRetry(async () => {
+      expect((await serverState())['bug:Premature close']).toBe('reported')
+    })
+  })
 
   // Three 50MB files — file1 consumed fully, the client aborts during the
   // post-file1 sleep, file2+file3 error on disconnect

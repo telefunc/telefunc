@@ -2,6 +2,7 @@ export { pathJoin }
 export { pathIsRelative }
 export { pathIsAbsolute }
 export { toPosixPath }
+export { isPosixPath }
 export { assertPosixPath }
 
 // Utilities for handling file paths.
@@ -39,6 +40,10 @@ function toPosixPath(path: string): string {
   const pathPosix = path.split('\\').join('/')
   assertPosixPath(pathPosix)
   return pathPosix
+}
+
+function isPosixPath(path: string): boolean {
+  return path !== '' && !path.includes('\\')
 }
 
 function assertPosixPath(path: string): void {

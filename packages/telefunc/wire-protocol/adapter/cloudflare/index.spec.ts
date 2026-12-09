@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => {
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
     setAdapterLimits: vi.fn(),
-    getServerConfig: vi.fn(() => ({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })),
+    getServerConfig: vi.fn(() => ({ channel: { transports: ['ws'] } })),
     telefuncMock: vi.fn(async () => ({
       statusCode: 200,
       headers: [['content-type', 'application/json']] as HeadersInit,
@@ -74,13 +74,17 @@ vi.mock('../../channel/server/ws.js', () => ({
 }))
 
 vi.mock('../../../node/server/serverConfig.js', () => ({
+  config: {},
   getServerConfig: mocks.getServerConfig,
-  getTelefuncUrl: () => '/_telefunc',
   setAdapterLimits: mocks.setAdapterLimits,
 }))
 
 vi.mock('../../../node/server/telefunc.js', () => ({
   serveDurableObject: mocks.telefuncMock,
+}))
+
+vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
+  applyViteBuildConfig: vi.fn(async () => {}),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({
@@ -138,7 +142,7 @@ beforeEach(() => {
   mocks.crosswsAdapter.handleDurableClose.mockReset()
   mocks.setAdapterLimits.mockClear()
   mocks.getServerConfig.mockReset()
-  mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: ['WS'] } })
+  mocks.getServerConfig.mockReturnValue({ channel: { transports: ['ws'] } })
   mocks.telefuncMock.mockClear()
   mocks.telefuncMock.mockResolvedValue({
     statusCode: 200,
@@ -175,15 +179,16 @@ describe('cloudflare adapter entrypoint', () => {
     expect(forwardedRequest.headers.get('x-telefunc-broadcast-bucket')).toBe('oc')
   })
 
-  it('returns undefined for non-telefunc traffic', async () => {
+  it('returns undefined for non-telefunc traffic, on any path', async () => {
     const tf = new Telefunc()
 
-    await expect(
-      tf.serve({
-        request: new Request('https://telefunc.test/other'),
-        env: {} as Cloudflare.Env,
-      }),
-    ).resolves.toBeUndefined()
+    for (const request of [
+      new Request('https://telefunc.test/other'),
+      new Request('https://telefunc.test/_telefunc', { method: 'POST' }),
+      new Request('https://telefunc.test/_telefunc?_telefunc=txt', { headers: { upgrade: 'websocket' } }),
+    ]) {
+      await expect(tf.serve({ request, env: {} as Cloudflare.Env })).resolves.toBeUndefined()
+    }
   })
 
   it('asserts when binding is missing for telefunc traffic', async () => {
@@ -191,7 +196,7 @@ describe('cloudflare adapter entrypoint', () => {
 
     await expect(
       tf.serve({
-        request: new Request('https://telefunc.test/_telefunc'),
+        request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
         env: {} as Cloudflare.Env,
       }),
     ).rejects.toThrow('Missing Cloudflare Durable Object binding')
@@ -199,9 +204,9 @@ describe('cloudflare adapter entrypoint', () => {
 
   it('returns 400 for websocket upgrades when websocket transport is disabled', async () => {
     const { binding } = createBinding()
-    mocks.getServerConfig.mockReturnValue({ telefuncUrl: '/_telefunc', channel: { transports: [] } })
+    mocks.getServerConfig.mockReturnValue({ channel: { transports: [] } })
     const tf = new Telefunc()
-    const request = new Request('https://telefunc.test/_telefunc', { headers: { upgrade: 'websocket' } })
+    const request = new Request('https://telefunc.test/_telefunc?_telefunc=ws', { headers: { upgrade: 'websocket' } })
 
     const response = await tf.serve({
       request,
@@ -217,7 +222,7 @@ describe('cloudflare adapter entrypoint', () => {
     const tf = new Telefunc({ jurisdiction: 'eu' as DurableObjectJurisdiction })
 
     await tf.serve({
-      request: new Request('https://telefunc.test/_telefunc'),
+      request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
       env: { TelefuncDurableObject: binding, TelefuncKV: kv } as unknown as Cloudflare.Env,
     })
 
