@@ -24,6 +24,7 @@ import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { getWireUrl } from './getSessionUrl.js'
+import { REQUEST_KIND, getMarkedRequestUrl } from '../../wire/requestKind.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
@@ -168,8 +169,7 @@ class WsTransport implements UpgradeTarget {
 
   /** Read at each connect: the session's URL names its home once the server named it. */
   private wsUrl(): string {
-    const base = typeof window === 'undefined' ? undefined : window.location.href
-    const url = new URL(getWireUrl(this.telefuncUrl), base)
+    const url = new URL(getMarkedRequestUrl(getWireUrl(this.telefuncUrl), REQUEST_KIND.WS))
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     // A WebSocket URL may have no fragment.
     url.hash = ''

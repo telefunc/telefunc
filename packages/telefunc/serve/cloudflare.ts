@@ -6,10 +6,11 @@ export type { CloudflareOptions }
 import { DurableObject } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { getServerConfig, getTelefuncUrl, setAdapterLimits } from '../node/server/serverConfig.js'
+import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
+import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { isWebSocketUpgrade, toResponse } from './shared.js'
+import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { installBroadcastAdapter } from '../wire-protocol/broadcast/broadcastAdapter.js'
 import {
   CloudflareBroadcastAuthorityState,
@@ -26,7 +27,7 @@ import {
 import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
-import { CHANNEL_TRANSPORT, SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
+import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
@@ -55,6 +56,8 @@ type CloudflareOptions = {
   scale?: CloudflareScale
   locationFallback?: DurableObjectLocationHint
   jurisdiction?: DurableObjectJurisdiction
+  /** Telefunctions to serve besides the `.telefunc.js` files: a call that names no file runs one of them. */
+  telefunctions?: Telefunctions
 }
 
 type ServeInput = {
@@ -83,6 +86,8 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
   const locationFallback = options?.locationFallback ?? 'weur'
   assertLocationFallbackIsScaled(scale, locationFallback)
   const jurisdiction = options?.jurisdiction
+  const telefunctions = options?.telefunctions
+  assertTelefunctions(telefunctions)
 
   const crosswsAdapter = crossws({
     bindingName,
@@ -138,12 +143,15 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
         const target = readForwardedTarget(request)
         if (target) broadcast.attachIsolateInfo(target.locationBucket)
         if (isWebSocketUpgrade(request)) {
+          // This object may run in another isolate than the Worker that forwarded the request.
+          const refusal = await prepareWebSocketUpgrade()
+          if (refusal !== null) return new Response(null, { status: refusal })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
         }
         const context = getContext ? await getContext(request, this.env) : undefined
-        const httpResponse = await serveDurableObject(context ? { request, context } : { request }, this.gcRegistry)
+        const httpResponse = await serveDurableObject({ request, context, telefunctions }, this.gcRegistry)
         // The page names it from then on, so it reaches this Durable Object from any region.
         return toResponse(httpResponse, target ? [[SESSION_HOME_HEADER, target.locationBucket]] : undefined)
       })
@@ -177,18 +185,18 @@ function telefunc(options?: CloudflareOptions): TelefuncServe {
     async serve({ request, env }: ServeInput): Promise<Response | undefined> {
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
-      if (url.pathname !== getTelefuncUrl()) return undefined
-      const config = getServerConfig()
+      if (!isTelefuncRequest(request)) return undefined
 
       const binding = getBinding(env)
       assertUsage(binding, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
-      if (isWebSocketRequest && !config.channel.transports.includes(CHANNEL_TRANSPORT.WS)) {
-        return new Response(null, { status: 400 })
+      if (isWebSocketRequest) {
+        const refusal = await prepareWebSocketUpgrade()
+        if (refusal !== null) return new Response(null, { status: refusal })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
-      const requestKind = isWebSocketRequest ? null : getRequestKind(request, config.telefuncUrl)
+      const requestKind = isWebSocketRequest ? null : getRequestKind(request)
       if (requestKind === REQUEST_KIND.INVALID) {
         return new Response(REQUEST_KIND_REFUSAL.reason, {
           status: STATUS_CODE_MALFORMED_REQUEST,

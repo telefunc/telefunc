@@ -23,7 +23,7 @@ import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
-import type { TelefuncId } from '../../../shared/TelefuncId.js'
+import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
 function serializeTelefunctionResult(
   runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
@@ -46,7 +46,7 @@ function serializeTelefunctionResult(
     assertUsage(
       false,
       [
-        `Cannot serialize value returned by telefunction ${runContext.telefunctionName}() (${runContext.telefuncFilePath}).`,
+        `Cannot serialize value returned by telefunction ${formatTelefuncId(runContext)}.`,
         'Make sure that telefunctions always return a serializable value.',
         `Serialization error: ${lowercaseFirstLetter(err.message)}`,
       ].join(' '),
@@ -122,7 +122,7 @@ class ResponseValues {
       assertUsage(
         false,
         [
-          `The value returned by telefunction ${run.telefunctionName}() (${run.telefuncFilePath}) holds a channel that an earlier telefunction call returned.`,
+          `The value returned by telefunction ${formatTelefuncId(run)} holds a channel that an earlier telefunction call returned.`,
           'A channel connects the server to one client: return a `new Channel()` from each call, and for many clients a `new BroadcastChannel({ key })` from each call, with the same `key`.',
         ].join(' '),
       )

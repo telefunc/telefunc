@@ -99,7 +99,7 @@ function closeWebSockets() {
 /** A WebSocket of a page of the test's own, through `origin`: the texts it receives, the upgrades it is READY for, and
  *  the indexes each RECONCILED attaches. */
 async function openWebSocket(origin = getServerUrl()) {
-  const url = new URL(`/_telefunc?wire=${WIRE_VERSION}`, origin)
+  const url = new URL(`/_telefunc?_telefunc=ws&wire=${WIRE_VERSION}`, origin)
   url.protocol = 'ws:'
   const ws = new globalThis.WebSocket(url)
   webSockets.add(ws)

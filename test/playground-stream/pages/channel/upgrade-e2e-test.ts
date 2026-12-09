@@ -49,7 +49,7 @@ function testUpgrade(lane: LaneView) {
       // On Node only: on Bun and Deno this app's static files middleware (srvx's) parses the request's URL before
       // Telefunc's `fetch()` sees it, and answers 500 itself.
       if (lane.runtime === 'node')
-        expect(await rawRequestStatus(['GET /_telefunc HTTP/1.1', 'Host: a b', ...handshake])).toBe(400)
+        expect(await rawRequestStatus(['GET /_telefunc?_telefunc=ws HTTP/1.1', 'Host: a b', ...handshake])).toBe(400)
       const { host } = new URL(getServerUrl())
       // On every runtime: a WebSocket handshake to a path that only begins like Telefunc's is the app's own request,
       // answered as the app answers a path that isn't Telefunc's.
@@ -263,7 +263,7 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
   const { transports } = lane
   if (transports.includes('ws'))
     test('a page on another wire version is told to reload: its WebSocket opens, then closes with the code a page reloads on', async () => {
-      const url = new URL(`/_telefunc?wire=${OLD_WIRE_VERSION}`, getServerUrl())
+      const url = new URL(`/_telefunc?_telefunc=ws&wire=${OLD_WIRE_VERSION}`, getServerUrl())
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new globalThis.WebSocket(url)
       const closed = await new Promise<{ code: number; reason: string }>((resolve, reject) => {
