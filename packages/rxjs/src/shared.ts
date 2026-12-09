@@ -21,8 +21,8 @@ export type {
 
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
-import type { Subject, Subscriber } from 'rxjs'
-import { Observable, isObservable, type Subscription } from 'rxjs'
+import type { Subscriber } from 'rxjs'
+import { Observable, Subject, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -191,7 +191,10 @@ function wireSubject(
         case MSG.ERROR: {
           const err = new Error('Internal error — see logs')
           markSwallowed(err)
-          subject.error(err)
+          // Only propagate into a same-copy Subject: server.ts's onUnhandledError only guards this rxjs copy.
+          if (subject instanceof Subject) {
+            subject.error(err)
+          }
           void channel.close()
           break
         }

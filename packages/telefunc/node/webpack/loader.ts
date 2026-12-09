@@ -6,8 +6,8 @@ import { addExtensionImports, getExtensions, type Extensions } from '../shared/e
 import type { Loader, SourceMap } from './types.js'
 import { getInfo } from './getInfo.js'
 
-// Computed once, lazily on first use, then reused.
-let extensions: Extensions | undefined
+// Computed once per root, lazily on first use, then reused.
+const extensionsByRoot = new Map<string, Extensions>()
 
 export default async function (this: Loader, input: string, inputMap?: SourceMap): Promise<void> {
   this.async()
@@ -15,7 +15,11 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
   const posixId = toPosixPath(id)
   const isTelefuncFile = posixId.includes('.telefunc.')
   const posixRoot = toPosixPath(root)
-  extensions ??= getExtensions(posixRoot)
+  let extensions = extensionsByRoot.get(posixRoot)
+  if (!extensions) {
+    extensions = getExtensions(posixRoot)
+    extensionsByRoot.set(posixRoot, extensions)
+  }
 
   let res: { code: string; map?: SourceMap } = { code: input, map: inputMap }
   if (isTelefuncFile) {
