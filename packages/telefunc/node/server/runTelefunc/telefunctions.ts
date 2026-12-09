@@ -4,7 +4,7 @@ export type { Telefunctions }
 import { assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
-import { getClientState } from '../../../client/createClient.js'
+import { clientStates } from '../../../client/clientState.js'
 import { callDirect } from './callDirect.js'
 
 /** The telefunctions passed to `serve()`, by name: a call that names no `.telefunc.js` file runs one of them. */
@@ -17,7 +17,7 @@ function bindTelefunctions({ telefunctions, client }: { telefunctions?: Telefunc
   assertTelefunctions(telefunctions)
   if (client === undefined) return
   assertUsage(telefunctions !== undefined, '`new Telefunc({ client })` needs the `telefunctions` its calls run.')
-  const state = getClientState(client)
+  const state = clientStates.get(client)
   assertUsage(state, '`new Telefunc({ client })`: `client` should be created by `createClient()`.')
   const url = state.telefuncUrl
   assertUsage(

@@ -6,7 +6,7 @@ import { serializeTelefunctionArguments } from './remoteTelefunctionCall/seriali
 import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 import { getClientExtensionTypes } from './clientConfig.js'
-import type { ClientState } from './createClient.js'
+import type { ClientState } from './clientState.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'

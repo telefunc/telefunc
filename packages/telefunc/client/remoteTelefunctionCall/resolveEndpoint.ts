@@ -2,7 +2,7 @@ export { resolveEndpoint }
 export type { Endpoint }
 
 import { resolveClientConfig } from '../clientConfig.js'
-import type { ClientState } from '../createClient.js'
+import type { ClientState } from '../clientState.js'
 import type { ClientCallContext } from '../withContext.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import { assertTelefuncUrlOrigin } from './assertTelefuncUrl.js'

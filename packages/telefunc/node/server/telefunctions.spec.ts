@@ -68,6 +68,7 @@ describe('createClient()', () => {
   it('passes a relative URL to a custom fetch as is, and needs one off the page', async () => {
     const inputs: string[] = []
     const client = createClient<typeof telefunctions>({ fetch: fetchFrom(inputs, []) })
+    expect(await Promise.resolve(client)).toBe(client)
     expect(await client.greet('Bob')).toBe('Hello Bob')
     expect(inputs[0]).toMatch(/^\/_telefunc\?/)
     await expect(async () => createClient<typeof telefunctions>().greet('Bob')).rejects.toThrow(
