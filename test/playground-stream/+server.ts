@@ -103,8 +103,8 @@ app.all('/_telefunc', async (c) => {
     const { req, res } = (c.req.raw as RuntimeRequest).runtime!.node!
     if (USE_NATIVE) {
       if (req.headers['content-type'] === 'text/plain') req.setEncoding('utf8')
-      await tf!.serve({ req, res })
-      return new Response(null)
+      if (await tf!.serve({ req, res })) return new Response(null)
+      return c.text('Not found', 404)
     }
     const httpResponse = await serve({ url: req.url!, method: req.method!, readable: req, headers: req.headers })
     res.statusCode = httpResponse.statusCode
@@ -140,8 +140,9 @@ async function fetch(request: RuntimeRequest): Promise<Response | undefined> {
   const { runtime } = request
   if (tfBun && runtime?.bun) {
     const response = await tfBun.serve({ request, server: runtime.bun.server, context: testUserContext(request) })
-    // Telefunc's own WebSocket handshake is answered by Bun, once upgraded; one for another path is the app's.
-    const upgraded = request.headers.get('upgrade') === 'websocket' && new URL(request.url).pathname === '/_telefunc'
+    // Telefunc's own WebSocket handshake (`?_telefunc=ws`) is answered by Bun, once upgraded; any other is the app's.
+    const upgraded =
+      request.headers.get('upgrade') === 'websocket' && new URL(request.url).searchParams.get('_telefunc') === 'ws'
     if (response || upgraded) return response
   }
   if (tfDeno && runtime?.deno) {

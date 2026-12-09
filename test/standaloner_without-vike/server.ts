@@ -8,10 +8,9 @@ config.disableNamingConvention = true
 if (process.env.TELEFUNC_MANUAL_FILES === '1') {
   config.root = resolve('../..', 'manual')
   config.telefuncFiles = [resolve(config.root, 'hello.telefunc.ts')]
-  config.telefuncUrl = '/api/_telefunc'
 }
 
-const telefunc = new Telefunc()
+const telefunc = new Telefunc({ telefunctions: { ping: async () => 'pong' } })
 
 const server = createServer(async (req, res) => {
   const request = new Request(new URL(req.url ?? '/', 'http://localhost:3000'), {

@@ -1,5 +1,6 @@
 export { executeTelefunction }
 
+import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
 import { restoreContext } from '../context/context.js'
 import type { Context } from '../context/context.js'
@@ -14,7 +15,7 @@ import type { ConfigResolved } from '../serverConfig.js'
 async function executeTelefunction(runContext: {
   telefunction: Telefunction
   telefunctionName: string
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionArgs: unknown[]
   context: Context
   requestContext: ReturnType<typeof createRequestContext>
@@ -54,7 +55,7 @@ async function executeTelefunction(runContext: {
   if (!telefunctionHasErrored && !telefunctionAborted) {
     assertUsage(
       isPromise(resultSync) || isAsyncGenerator(resultSync),
-      `The telefunction ${runContext.telefunctionName}() (${runContext.telefuncFilePath}) did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
+      `The telefunction ${formatTelefuncId(runContext)} did not return a promise or async generator. A telefunction should always be defined as \`async function\` or \`async function*\`.`,
     )
     if (isPromise(resultSync)) {
       try {

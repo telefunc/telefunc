@@ -99,9 +99,9 @@ Bun.serve({
       request,
       server,
       // Provide context, accessed via getContext()
-      context: {
+      context: async () => ({
         user: await getUser(request)
-      }
+      })
     })
     if (response) return response
 
@@ -125,9 +125,9 @@ Deno.serve({ port: 3000 }, async (request, info) => {
     request,
     info,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await getUser(request)
-    }
+    })
   })
   if (response) return response
 
@@ -175,6 +175,8 @@ In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add t
 
 
 :::
+
+> Telefunc calls the `context` function only for Telefunc requests, never for other routes. On Node.js, Bun and Deno you can also pass a plain `context` object.
 
 > See also:
 > - <Link href="/getContext"/>

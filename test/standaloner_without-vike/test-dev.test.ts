@@ -4,7 +4,7 @@ run('pnpm run dev', { serverIsReadyMessage: (log) => log.includes('Local:') && l
 
 const call = { file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }
 
-test('`vite dev` serves telefunction calls at a custom `config.telefuncUrl`', async () => {
+test('`vite dev` serves telefunction calls at a URL of the app', async () => {
   for (const path of ['/api/_telefunc', '/api/_telefunc?client=1']) {
     const response = await fetch(getServerUrl() + path, {
       method: 'POST',
@@ -15,11 +15,7 @@ test('`vite dev` serves telefunction calls at a custom `config.telefuncUrl`', as
   }
 })
 
-test('`vite dev` leaves `/_telefunc` to the app once `config.telefuncUrl` names another URL', async () => {
-  const response = await fetch(getServerUrl() + '/_telefunc', {
-    method: 'POST',
-    headers: { 'x-telefunc-request': 'txt' },
-    body: JSON.stringify(call),
-  })
+test("`vite dev` leaves a request without Telefunc's header to the app", async () => {
+  const response = await fetch(getServerUrl() + '/_telefunc', { method: 'POST', body: JSON.stringify(call) })
   expect(response.status).toBe(404)
 })
