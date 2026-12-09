@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { ClientChannel } from './ClientChannel.js'
+import { Session } from './Session.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { decodeU32 } from '../../wire/envelope.js'
@@ -118,7 +119,12 @@ afterEach(async () => {
 function openChannel() {
   const channel = new ClientChannel({
     channelId: crypto.randomUUID(),
-    connection: { telefuncUrl: `${url}/_telefunc`, transports: ['sse'], connectionKey: crypto.randomUUID() },
+    connection: {
+      session: new Session({ url: `${url}/_telefunc`, perCall: false }),
+      fetchImpl: globalThis.fetch,
+      transports: ['sse'],
+      connectionKey: crypto.randomUUID(),
+    },
   })
   channels.push(channel)
   return channel

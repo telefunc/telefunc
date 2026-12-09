@@ -149,7 +149,6 @@ interface WireLifecycleOwner {
 
 type WireLifecycleOptions = {
   owner: WireLifecycleOwner
-  telefuncUrl: string
   options: ClientConnectionOptions
 }
 
@@ -157,7 +156,6 @@ type WireLifecycleOptions = {
  *  upgrade, the liveness and the attach exchange, and the frames the wire delivers to the channels. */
 class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
   private readonly owner: WireLifecycleOwner
-  private readonly telefuncUrl: string
   private readonly connectionOptions: ClientConnectionOptions
   transport: ClientChannelTransport
 
@@ -216,14 +214,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private creditWindow: number | null = null
   /** The largest frame the server accepts, from the last RECONCILED. */
   private maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
-  constructor({ owner, telefuncUrl, options }: WireLifecycleOptions) {
+  constructor({ owner, options }: WireLifecycleOptions) {
     this.owner = owner
-    this.telefuncUrl = telefuncUrl
     this.connectionOptions = options
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
-    this.transport = TRANSPORT_REGISTRY[options.transports[0]!](telefuncUrl, options, this)
+    this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
   }
 
   /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
@@ -656,7 +653,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }
     this.transport.abandonActiveTransport()
     this.transport.dispose()
-    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.telefuncUrl, this.connectionOptions, this)
+    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.connectionOptions, this)
     this.handleTransportLoss(err, false)
   }
 
@@ -665,7 +662,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (!this.connectionOptions.transports.includes(CHANNEL_TRANSPORT.SSE)) return
     if (this.unopenedInARow !== null) this.unopenedInARow = 0
     this.transport.dispose()
-    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.telefuncUrl, this.connectionOptions, this)
+    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
   }
 
   /** Counts the refusal against the channels whose sequenced frames are among `frames`, through the highest seq
@@ -774,7 +771,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
-    const to = new WsTransport({ telefuncUrl: this.telefuncUrl, owner: this })
+    const to = new WsTransport({ session: this.connectionOptions.session, owner: this })
     let end: AttemptEnd
     try {
       end = await this.upgrade.run(
@@ -854,7 +851,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.transport.detachHeartbeat()
     this.transport.abandonActiveTransport()
     this.transport.dispose()
-    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.telefuncUrl, this.connectionOptions, this)
+    this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
     if (abandoned === null) return
     // Deliver the old wire's buffered frames after disconnecting so any replies wait for the new wire.
@@ -1121,11 +1118,11 @@ function attemptAllowance(answeredMs: number): number {
 
 const TRANSPORT_REGISTRY: Record<
   ChannelTransport,
-  (telefuncUrl: string, options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
+  (options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
 > = {
-  [CHANNEL_TRANSPORT.WS]: (telefuncUrl, _options, owner) => new WsTransport({ telefuncUrl, owner }),
-  [CHANNEL_TRANSPORT.SSE]: (telefuncUrl, options, owner) =>
-    new SseTransport({ telefuncUrl, fetchImpl: options.fetchImpl, userHeaders: options.headers, owner }),
+  [CHANNEL_TRANSPORT.WS]: ({ session }, owner) => new WsTransport({ session, owner }),
+  [CHANNEL_TRANSPORT.SSE]: ({ session, fetchImpl, headers }, owner) =>
+    new SseTransport({ session, fetchImpl, userHeaders: headers, owner }),
 }
 
 /** The page reports `err` as uncaught, on its own, and goes on. */

@@ -6,6 +6,7 @@ import { assertPosixPath } from '../../../utils/path.js'
 import { generateShield } from './generateShield/generateShield.js'
 import { getServerConfig } from '../../server/serverConfig.js'
 import { getMagicString } from '../../shared/getMagicString.js'
+import { toFileKey } from '../../../utils/toFileKey.js'
 
 async function transformTelefuncFileServerSide(
   src: string,
@@ -23,7 +24,7 @@ async function transformTelefuncFileServerSide(
   const srcWithImports = [...extensionImports, src].join('\n')
 
   const exportList = await getExportList(srcWithImports, id)
-  const codeDecoration = decorateTelefunctions(exportList, id.replace(appRootDir, ''), appRootDir)
+  const codeDecoration = decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)
 
   let codeShield: string | undefined
   const config = getServerConfig()

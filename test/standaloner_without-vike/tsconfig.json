@@ -4,7 +4,7 @@
     "module": "ES2022",
     "moduleResolution": "Bundler",
     "target": "ES2022",
-    "lib": ["ESNext"],
+    "lib": ["DOM", "ESNext"],
     "types": ["node"],
     "skipLibCheck": true,
     "noEmit": true
