@@ -4,8 +4,8 @@ import { telefunc } from 'telefunc/vite'
 import standaloner from 'standaloner/vite'
 
 config.disableNamingConvention = true
-// `test-dev.test.ts` serves Telefunc at a URL of the app's own, as an app with no server code of its own sets it.
-if (process.env.TELEFUNC_URL) config.telefuncUrl = process.env.TELEFUNC_URL
+// `test-preview.test.ts` checks that the server applies the build's settings before its first request.
+config.channel = { transports: ['sse'] }
 
 export default defineConfig({
   plugins: [telefunc(), standaloner()],

@@ -10,7 +10,7 @@ import { REQUEST_CONTEXT } from './requestContext.js'
 import type { Context } from './context.js'
 import type { Telefunc } from './TelefuncNamespace.js'
 
-const globalObject = getGlobalObject<{ asyncStore?: AsyncLocalStorage<Context> }>('getContext/async.ts', {})
+const globalObject = getGlobalObject<{ asyncStore?: AsyncLocalStorage<Context | null> }>('getContext/async.ts', {})
 
 /** Takes `AsyncLocalStorage` from its caller, so that a runtime that may lack `node:async_hooks` loads it itself. */
 function installAsyncContext(AsyncLocalStorageClass: typeof AsyncLocalStorage): void {
@@ -37,9 +37,10 @@ function provideTelefuncContext_async(context: Telefunc.Context): void {
   globalObject.asyncStore.enterWith({ [PROVIDED_CONTEXT]: context })
 }
 
-function restoreContext_async<T>(rawContext: Context, fn: () => T): T {
-  assert(isObject(rawContext))
+function restoreContext_async<T>(rawContext: Context | null, fn: () => T): T {
+  assert(rawContext === null || isObject(rawContext))
   assert(globalObject.asyncStore)
+  if (rawContext === null) return globalObject.asyncStore.run(null, fn)
   // A nested scope, such as a request in Cloudflare's session scope, overrides only the keys it sets. The context it
   // restores is its own: one the outer scope provided or withheld never reaches it.
   const {
@@ -54,7 +55,7 @@ function withoutContext_async<Args extends unknown[], R>(fn: (...args: Args) => 
   assert(globalObject.asyncStore)
   const store = globalObject.asyncStore.getStore()
   // Outside any store there is no context to withhold, and inside a withheld one it is withheld already.
-  if (store === undefined || store[WITHHELD_CONTEXT]) return fn(...args)
+  if (!store || store[WITHHELD_CONTEXT]) return fn(...args)
   // An adapter's scope stays: on Cloudflare, the session a publish or subscribe from `fn` goes through.
   const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = store
   return globalObject.asyncStore.run({ ...adapterScope, [WITHHELD_CONTEXT]: true }, fn, ...args)

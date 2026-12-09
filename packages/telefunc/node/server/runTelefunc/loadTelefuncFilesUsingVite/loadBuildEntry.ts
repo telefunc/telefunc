@@ -1,5 +1,6 @@
 export { loadTelefuncFilesWithImportBuild }
 export { setTelefuncLoaders }
+export { applyManifest }
 
 import { applyManifestConfig } from '../../serverConfig.js'
 import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
@@ -19,12 +20,11 @@ function setTelefuncLoaders({
   loadTelefuncFiles: LoadTelefuncFiles
   loadManifest: LoadManifest
 }) {
+  applyManifest(loadManifest())
   globalObject.loadTelefuncFiles = loadTelefuncFiles
-  setServerConfig(loadManifest)
 }
 
-function setServerConfig(loadManifest: LoadManifest) {
-  const manifest = loadManifest()
+function applyManifest(manifest: Record<string, unknown>) {
   assertManifest(manifest)
   applyManifestConfig(manifest.config)
 }
