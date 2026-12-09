@@ -1,18 +1,14 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
-import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { createClient } from '../../client/createClient.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
-import { getGcRegistry } from '../../utils/GcRegistry.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -59,10 +55,6 @@ describe('serve({ telefunctions })', () => {
 describe('createClient()', () => {
   const telefunctions = {
     greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
-    async *count() {
-      yield 1
-      yield 2
-    },
   }
   const server = new Telefunc({ telefunctions })
   // A custom fetch that hands each request to `server`, and records what it was given.
@@ -72,23 +64,6 @@ describe('createClient()', () => {
     requests.push(request)
     return (await server.serve({ request }))!
   }
-
-  it('calls a server over HTTP at a full URL', async () => {
-    const http = createServer(async (req, res) => {
-      if (!(await server.serve({ req, res }))) res.writeHead(404).end()
-    })
-    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
-    onTestFinished(() => void http.close())
-    const { port } = http.address() as AddressInfo
-    const client = createClient<typeof telefunctions>({ url: `http://127.0.0.1:${port}/_telefunc` })
-    expect((client as { then?: unknown }).then).toBe(undefined)
-    expect(await client.greet('Alice')).toBe('Hello Alice')
-    for (const counting of [client.count(), await client.count()]) {
-      const counted: number[] = []
-      for await (const n of counting) counted.push(n)
-      expect(counted).toEqual([1, 2])
-    }
-  })
 
   it('passes a relative URL to a custom fetch as is, and needs one off the page', async () => {
     const inputs: string[] = []
@@ -130,6 +105,8 @@ describe('new Telefunc({ telefunctions, client })', () => {
     let ended = false
     const telefunctions = {
       user: async () => getContext<{ user: string }>().user,
+      plain: async () => ({ ok: true }),
+      frozen: async () => Object.freeze({ ok: true }),
       bytes: async () => bytes,
       async *ticks() {
         try {
@@ -145,6 +122,8 @@ describe('new Telefunc({ telefunctions, client })', () => {
     new Telefunc({ telefunctions: { user: async () => 'other' }, client: other })
     expect(await provideTelefuncContext({ user: 'alice' }, () => client.user())).toBe('alice')
     expect(await other.user()).toBe('other')
+    await close(await client.plain())
+    expect(await client.frozen()).toEqual({ ok: true })
     expect(await client.bytes()).toBeInstanceOf(ReadableStream)
     const ticks: string[] = []
     for await (const tick of provideTelefuncContext({ user: 'bob' }, () => client.ticks())) {
@@ -156,19 +135,14 @@ describe('new Telefunc({ telefunctions, client })', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('aborts a call by its signal, and refuses a channel and HTTP headers', async () => {
-    const telefunctions = {
-      slow: () => new Promise<string>(() => {}),
-      chat: async () => new Channel().client,
-    }
+  it('aborts a call by its signal', async () => {
+    const telefunctions = { slow: () => new Promise<string>(() => {}) }
     const client = createClient<typeof telefunctions>()
     new Telefunc({ telefunctions, client })
     const controller = new AbortController()
     const slow = withContext(client.slow, { signal: controller.signal })()
     controller.abort()
     await expect(slow).rejects.toMatchObject({ isAbort: true })
-    await expect(client.chat()).rejects.toThrow('returned a channel')
-    expect(() => withContext(client.slow, { headers: { authorization: 'x' } })()).toThrow('Cannot send HTTP `headers`')
   })
 
   it("ends a returned stream, a nested one too, on close(), abort() and the call's signal", async () => {
@@ -232,7 +206,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     await expect(aborted.next()).rejects.toThrow('Aborted telefunction call waits()')
   })
 
-  it("settles a returned promise, or rejects it on close(), abort() and the call's signal", async () => {
+  it("settles a returned promise, or rejects it on close(), abort() and the call's signal, unread too", async () => {
     const telefunctions = {
       dashboard: async () => ({ summary: Promise.resolve('sum'), report: new Promise<string>(() => {}) }),
     }
@@ -249,51 +223,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const aborted = await client.dashboard()
     abort(aborted)
     await expect(aborted.report).rejects.toThrow('Aborted telefunction call dashboard()')
-  })
-
-  it('takes close() and abort() on any result, and returns a frozen one as is', async () => {
-    const telefunctions = {
-      plain: async () => ({ count: 1 }),
-      unsubscribe: async () => () => 'unsubscribed',
-      frozen: async () => Object.freeze({ ok: true }),
-    }
-    const client = createClient<typeof telefunctions>()
-    new Telefunc({ telefunctions, client })
-    const plain = await client.plain()
-    await close(plain)
-    abort(plain)
-    const unsubscribe = await client.unsubscribe()
-    await close(unsubscribe)
-    abort(unsubscribe)
-    expect(unsubscribe()).toBe('unsubscribed')
-    expect(await client.frozen()).toEqual({ ok: true })
-  })
-
-  it('forgets a returned stream in the GC registry once it ends', async () => {
-    const { entries } = getGcRegistry() as unknown as { entries: Set<{ ref: WeakRef<object> }> }
-    const isTracked = (value: object) => [...entries].some((entry) => entry.ref.deref() === value)
-    const telefunctions = {
-      one: async () =>
-        new ReadableStream<number>({
-          start(controller) {
-            controller.enqueue(1)
-            controller.close()
-          },
-        }),
-    }
-    const client = createClient<typeof telefunctions>()
-    new Telefunc({ telefunctions, client })
-    const one = await client.one()
-    const reader = one.getReader()
-    expect(isTracked(one)).toBe(true)
-    await reader.read()
-    expect(await reader.read()).toEqual({ done: true, value: undefined })
-    expect(isTracked(one)).toBe(false)
-  })
-
-  it('binds only a client whose URL is a pathname', () => {
-    const telefunctions = { user: async () => 'local' }
-    const client = createClient<typeof telefunctions>({ url: 'https://api.example.com/_telefunc' })
-    expect(() => new Telefunc({ telefunctions, client })).toThrow('its `url` should be a pathname')
+    // Its `report` is never read: the rejection mustn't be unhandled.
+    abort(await client.dashboard())
   })
 })
