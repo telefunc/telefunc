@@ -92,7 +92,8 @@ async function importNonRunnableDevEntry(): Promise<unknown> {
   return __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
 }
 
-/** Imports the build's server entry once per process: it registers `.telefunc.js` files and applies its manifest. */
+/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files and applies
+ *  its manifest. */
 async function importProductionEntryOnce(): Promise<void> {
   globalObject.productionEntry ??= importProductionEntry(false)
   await globalObject.productionEntry
@@ -115,7 +116,8 @@ async function importProductionEntry(failOnFailure: boolean): Promise<void> {
     assert(!moduleExports)
     return
   }
-  assert(moduleExports)
+  // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`.
+  if (failOnFailure) assert(moduleExports)
 }
 
 // `true` only where Vite bundles Telefunc: neither Node nor another bundler sees this import (pluginBundledEntry.ts)

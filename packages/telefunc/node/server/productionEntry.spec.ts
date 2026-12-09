@@ -7,24 +7,28 @@ import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegist
 import { setTelefuncLoaders } from './runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import { Telefunc } from '../../serve/node.js'
 
-// The build the server finds: none it may read (Deno without `--allow-read`), or one of another Telefunc version.
-type Build = 'unreadable' | 'stale'
+// The build the server finds: none it may read (Deno without `--allow-read`), another framework's entry, or a stale Telefunc build.
+type Build = 'unreadable' | 'foreign' | 'stale'
 const entry = vi.hoisted(() => ({ build: 'unreadable' as Build, importMs: 0 }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   importServerProductionEntry: async () => {
     await new Promise((resolve) => setTimeout(resolve, entry.importMs))
     if (entry.build === 'unreadable') throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
+    if (entry.build === 'foreign') return true
     const manifest = { version: '0.0.0', config: {} }
     setTelefuncLoaders({ loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }), loadManifest: () => manifest })
+    return true
   },
 }))
 
-it('takes WebSocket upgrades and calls of explicit telefunctions when it may not read the build', async () => {
+it('takes WebSocket upgrades and calls of explicit telefunctions when it may not read the build or another framework owns it', async () => {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   onTestFinished(() => consoleError.mockRestore())
-  useBuild('unreadable')
-  expect(await upgradeStatus()).toBe(101)
-  expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
+  for (const build of ['unreadable', 'foreign'] as const) {
+    useBuild(build)
+    expect(await upgradeStatus()).toBe(101)
+    expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
+  }
   expect(consoleError).not.toHaveBeenCalled()
 })
 
