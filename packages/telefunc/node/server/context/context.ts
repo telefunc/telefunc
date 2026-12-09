@@ -38,6 +38,7 @@ function getParentContext(): Context | null {
 function restoreContext<T>(context: Context | null, fn: () => T): T {
   assert(context === null || isObject(context))
   if (isDenoAsyncHooksDisabled()) return restoreContext_sync(context, fn)
+  if ((globalObject.asyncStore.getStore() ?? null) === context) return fn()
   return globalObject.asyncStore.run(context, fn)
 }
 

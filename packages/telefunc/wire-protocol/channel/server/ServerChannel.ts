@@ -38,7 +38,7 @@ import type { ShieldValidator, ShieldValidators } from '../../../node/server/shi
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
-import { getRawContext, restoreContext } from '../../../node/server/context/context.js'
+import { restoreContext } from '../../../node/server/context/context.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { END_CAUSE, type RefusalCause } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
@@ -606,8 +606,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void {
     // Whatever ends the channel runs the callback, which may be another user's request.
-    const context = getRawContext()
-    return this.lifecycle.onClose((err) => restoreContext(context, () => callback(err)), options)
+    return this.lifecycle.onClose((err) => restoreContext(null, () => callback(err)), options)
   }
 
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void {

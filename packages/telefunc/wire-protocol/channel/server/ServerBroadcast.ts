@@ -49,7 +49,7 @@ import type { IndexedPeer } from './IndexedPeer.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
 import { Abort } from '../../../node/server/Abort.js'
-import { getRawContext, restoreContext } from '../../../node/server/context/context.js'
+import { restoreContext } from '../../../node/server/context/context.js'
 import type { EndingFrame } from '../ChannelLifecycle.js'
 assertIsNotBrowser()
 
@@ -176,22 +176,20 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
   }
 
   /** Registers the listener before starting the backend, which can deliver synchronously. */
-  private addSubscriber<D>(
-    listeners: Listeners<(data: D, info: ChannelPublishInfo) => unknown>,
+  private addSubscriber<L>(
+    listeners: Listeners<L>,
     kind: 'text' | 'binary',
-    callback: (data: D, info: ChannelPublishInfo) => unknown,
+    callback: L,
     options: { signal?: AbortSignal },
   ): Unsubscribe {
     const { signal } = options
     if (signal?.aborted) return unsubscribeOf(() => {})
     if (this._phase === 'ended') return neverOpened(this.endError())
-    const context = getRawContext()
     const { state, waiting } = kind === 'binary' ? this.binarySubscription : this.textSubscription
     const outcome = new Outcome()
     if (state.status === 'active') outcome.settle(true)
     else waiting.add(outcome)
-    // A publish runs the callback in the publisher's context, which may be another user's.
-    const remove = listeners.add((data, info) => restoreContext(context, () => callback(data, info)), {
+    const remove = listeners.add(callback, {
       signal,
       onRemove: () => {
         // Once close callbacks have run, removal reports the channel's end.
@@ -711,12 +709,20 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   private publishBroadcast(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertPublishFitsPage(serialized)
-    return receiptOf(this.key, this.broadcastAdapter().publish(this.key, serialized))
+    // Clear any request context once so broadcast subscribers never see the publisher's.
+    return receiptOf(
+      this.key,
+      restoreContext(null, () => this.broadcastAdapter().publish(this.key, serialized)),
+    )
   }
 
   private publishBinaryBroadcast(data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertPublishFitsPage(data)
-    return receiptOf(this.key, this.broadcastAdapter().publishBinary(this.key, data))
+    // Clear any request context once so broadcast subscribers never see the publisher's.
+    return receiptOf(
+      this.key,
+      restoreContext(null, () => this.broadcastAdapter().publishBinary(this.key, data)),
+    )
   }
 
   /** The shield checks text publishes only, as it does text messages. */
@@ -838,7 +844,11 @@ const Broadcast = {
     const adapter = getBroadcastAdapter()
     const serialized = stringifyValue(data, 'publish')
     assertPublishFitsPage(serialized)
-    return receiptOf(key, adapter.publish(key, serialized))
+    // Clear any request context once so broadcast subscribers never see the publisher's.
+    return receiptOf(
+      key,
+      restoreContext(null, () => adapter.publish(key, serialized)),
+    )
   },
   /** Receives publishes to the key. `opened` resolves when the backend registers the subscription or it is removed.
    * https://telefunc.com/channel#broadcast
@@ -847,32 +857,31 @@ const Broadcast = {
     const adapter = getBroadcastAdapter()
     const signal = options?.signal
     if (signal?.aborted) return unsubscribeOf(() => {})
-    // A publish runs the callback in the publisher's context, which may be another user's.
-    const context = getRawContext()
     const listening = adapter.subscribe(key, (serialized, info) => {
       if (signal?.aborted) return
       const data = decodePublish<U>(serialized)
-      restoreContext(context, () => callStaticListener(callback, data, makePublishInfo(key, info.seq, info.timestamp)))
+      callStaticListener(callback, data, makePublishInfo(key, info.seq, info.timestamp))
     })
     return removedOnAbort(listening, signal)
   },
   publishBinary(key: string, data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     const adapter = getBroadcastAdapter()
     assertPublishFitsPage(data)
-    return receiptOf(key, adapter.publishBinary(key, data))
+    // Clear any request context once so broadcast subscribers never see the publisher's.
+    return receiptOf(
+      key,
+      restoreContext(null, () => adapter.publishBinary(key, data)),
+    )
   },
   /** As `subscribe()`, for binary publishes. */
   subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
     const adapter = getBroadcastAdapter()
     const signal = options?.signal
     if (signal?.aborted) return unsubscribeOf(() => {})
-    const context = getRawContext()
     const listening = adapter.subscribeBinary(key, (data, info) => {
       if (signal?.aborted) return
       // Give the listener its own bytes so it can mutate or transfer them.
-      restoreContext(context, () =>
-        callStaticListener(callback, new Uint8Array(data), makePublishInfo(key, info.seq, info.timestamp)),
-      )
+      callStaticListener(callback, new Uint8Array(data), makePublishInfo(key, info.seq, info.timestamp))
     })
     return removedOnAbort(listening, signal)
   },

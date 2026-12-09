@@ -250,14 +250,18 @@ it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` call
   expect(await provideTelefuncContext({ user: 'alice' }, () => render(createElement(Page)))).toContain('<p>alice</p>')
 })
 
-it('runs the Broadcast callbacks a telefunction registers in its context, not in that of the request that publishes', async () => {
-  const heard: Record<string, string> = {}
-  const hear = (name: string) => () => {
+it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {
+  const userOrNone = () => {
     try {
-      heard[name] = getContext<AppContext>().user
+      return getContext<AppContext>().user
     } catch {
-      heard[name] = 'none'
+      return 'none'
     }
+  }
+  const heard: Record<string, string[]> = {}
+  const hear = (name: string) => () => {
+    heard[name] ??= []
+    heard[name].push(userOrNone())
   }
   Broadcast.subscribe('news', hear('outside'))
   let channel: BroadcastChannel | undefined
@@ -267,13 +271,36 @@ it('runs the Broadcast callbacks a telefunction registers in its context, not in
       Broadcast.subscribeBinary('news', hear('subscribeBinary'))
       channel = new BroadcastChannel({ key: 'news' })
       channel.subscribe(hear('channel'))
+      channel.subscribeBinary(hear('channelBinary'))
       channel.onClose(hear('onClose'))
     },
     async publish() {
+      const mine = new BroadcastChannel({ key: 'news' })
+      // Before the first `await`
+      Broadcast.publish('news', 'hello')
+      Broadcast.publishBinary('news', new Uint8Array([1]))
+      void mine.publish('hello')
+      void mine.publishBinary(new Uint8Array([1]))
+      const beforeAwait = userOrNone()
       await tick()
       await Broadcast.publish('news', 'hello')
+      const afterPublish = userOrNone()
       await Broadcast.publishBinary('news', new Uint8Array([1]))
+      const afterPublishBinary = userOrNone()
+      await mine.publish('hello')
+      const afterChannelPublish = userOrNone()
+      await mine.publishBinary(new Uint8Array([1]))
+      const afterChannelPublishBinary = userOrNone()
       await channel?.close()
+      const afterClose = userOrNone()
+      return {
+        beforeAwait,
+        afterPublish,
+        afterPublishBinary,
+        afterChannelPublish,
+        afterChannelPublishBinary,
+        afterClose,
+      }
     },
   }
   const telefunc = new Telefunc({ telefunctions })
@@ -290,6 +317,23 @@ it('runs the Broadcast callbacks a telefunction registers in its context, not in
       fetch: async (input, init) => app.fetch(new Request(input, init)),
     })
   await http('bob').subscribe()
-  await http('alice').publish()
-  expect(heard).toEqual({ outside: 'none', subscribe: 'bob', subscribeBinary: 'bob', channel: 'bob', onClose: 'bob' })
+  expect(await http('alice').publish()).toMatchObject({
+    beforeAwait: 'alice',
+    afterPublish: 'alice',
+    afterPublishBinary: 'alice',
+    afterChannelPublish: 'alice',
+    afterChannelPublishBinary: 'alice',
+    afterClose: 'alice',
+  })
+  const fourTimes = ['none', 'none', 'none', 'none']
+  await vi.waitFor(() =>
+    expect(heard).toEqual({
+      outside: fourTimes,
+      subscribe: fourTimes,
+      subscribeBinary: fourTimes,
+      channel: fourTimes,
+      channelBinary: fourTimes,
+      onClose: ['none'],
+    }),
+  )
 })
