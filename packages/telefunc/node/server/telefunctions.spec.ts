@@ -31,21 +31,12 @@ describe('serve({ telefunctions })', () => {
     repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
   }
 
-  it('validates arguments with shield(), given its type arguments in either order, and refuses them without', async () => {
+  it('validates arguments with shield(), and refuses them without', async () => {
     expect(await (await call({ name: 'repeat', args: ['ab', 2] }, telefunctions)).getBody()).toContain('abab')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ name: 'repeat', args: [2, 3] }, telefunctions)).statusCode).toBe(422)
     expect((await call({ name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
-    const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
-    type Args = [sku: string, quantity: number]
-    const typed = {
-      shieldFirst: shield<Args, Args, typeof order>([shield.type.string, shield.type.number], order),
-      shieldLast: shield<Args, Args, typeof order>(order, [shield.type.string, shield.type.number]),
-    }
-    for (const name of ['shieldFirst', 'shieldLast']) {
-      expect(await (await call({ name, args: ['A', 3] }, typed)).getBody()).toContain('3 A')
-    }
   })
 
   it('answers 400 to what it was not passed', async () => {

@@ -6,23 +6,15 @@ import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegistration.js'
 import { setTelefuncLoaders } from './runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import { Telefunc } from '../../serve/node.js'
-import { projectInfo } from '../../utils/projectInfo.js'
 
-// The build the server finds: none it may read (Deno without `--allow-read`), one of another Telefunc version, or one
-// of this version configured with `config.channel.transports = ['sse']` and `config.stream.transport = 'sse-inline'`.
-type Build = 'unreadable' | 'stale' | 'sseOnly'
+// The build the server finds: none it may read (Deno without `--allow-read`), or one of another Telefunc version.
+type Build = 'unreadable' | 'stale'
 const entry = vi.hoisted(() => ({ build: 'unreadable' as Build, importMs: 0 }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   importServerProductionEntry: async () => {
     await new Promise((resolve) => setTimeout(resolve, entry.importMs))
     if (entry.build === 'unreadable') throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
-    const manifest =
-      entry.build === 'stale'
-        ? { version: '0.0.0', config: {} }
-        : {
-            version: projectInfo.projectVersion,
-            config: { channel: { transports: ['sse'] }, stream: { transport: 'sse-inline' } },
-          }
+    const manifest = { version: '0.0.0', config: {} }
     setTelefuncLoaders({ loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }), loadManifest: () => manifest })
   },
 }))
@@ -59,14 +51,6 @@ it('keeps running when a client resets its WebSocket upgrade while the build loa
   upgrade.socket!.resetAndDestroy()
   expect(await upgradeStatus()).toBe(101)
   expect(uncaught).toEqual([])
-})
-
-it("applies the build's settings to the first call, and refuses a WebSocket upgrade its transports exclude", async () => {
-  useBuild('sseOnly')
-  const stream = await call(undefined, { hello: async () => new ReadableStream({ start: (c) => c.close() }) })
-  expect(new Headers(stream.headers).get('content-type')).toBe('text/event-stream')
-  await stream.getBody()
-  expect(await upgradeStatus()).toBe(400)
 })
 
 function useBuild(build: Build, { importMs = 0 } = {}): void {

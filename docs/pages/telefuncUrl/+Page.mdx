@@ -1,7 +1,7 @@
 import { Link } from '@brillout/docpress'
 import { ConfigWhereClient } from '../../components'
 
-**Environment**: client.<br/>
+**Environment**: client.
 
 By default, the Telefunc client sends its requests to the URL pathname `/_telefunc`.
 
@@ -20,9 +20,9 @@ import { config } from 'telefunc/client'
 config.telefuncUrl = '/api/_telefunc'
 ```
 
-<ConfigWhereClient />
+> The server answers Telefunc's requests at any URL. If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>.
 
-> The server answers Telefunc's requests at any URL: if your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>.
+<ConfigWhereClient />
 
 
 ## Different domain
