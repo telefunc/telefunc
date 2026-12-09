@@ -7,13 +7,13 @@ import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegist
 import { setTelefuncLoaders } from './runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import { Telefunc } from '../../serve/node.js'
 
-// The build the server finds: none it may read (Deno without `--allow-read`), another framework's entry, or a stale Telefunc build.
-type Build = 'unreadable' | 'foreign' | 'stale'
-const entry = vi.hoisted(() => ({ build: 'unreadable' as Build, importMs: 0 }))
+// The build the server finds: none, another framework's entry, or a stale Telefunc build.
+type Build = 'none' | 'foreign' | 'stale'
+const entry = vi.hoisted(() => ({ build: 'none' as Build, importMs: 0 }))
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   importServerProductionEntry: async () => {
     await new Promise((resolve) => setTimeout(resolve, entry.importMs))
-    if (entry.build === 'unreadable') throw Object.assign(new Error('Requires read access'), { name: 'NotCapable' })
+    if (entry.build === 'none') return false
     if (entry.build === 'foreign') return true
     const manifest = { version: '0.0.0', config: {} }
     setTelefuncLoaders({ loadTelefuncFiles: async () => ({ telefuncFilesGlob: {} }), loadManifest: () => manifest })
@@ -21,10 +21,10 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   },
 }))
 
-it('takes WebSocket upgrades and calls of explicit telefunctions when it may not read the build or another framework owns it', async () => {
+it('takes WebSocket upgrades and calls of explicit telefunctions when there is no build or another framework owns it', async () => {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   onTestFinished(() => consoleError.mockRestore())
-  for (const build of ['unreadable', 'foreign'] as const) {
+  for (const build of ['none', 'foreign'] as const) {
     useBuild(build)
     expect(await upgradeStatus()).toBe(101)
     expect((await call(undefined, { hello: async () => 'passed' })).statusCode).toBe(200)
@@ -48,7 +48,7 @@ it('keeps running when a client resets its WebSocket upgrade while the build loa
   const onUncaught = (err: unknown) => void uncaught.push(err)
   process.on('uncaughtException', onUncaught)
   onTestFinished(() => void process.off('uncaughtException', onUncaught))
-  useBuild('unreadable', { importMs: 100 })
+  useBuild('none', { importMs: 100 })
   const server = await listen()
   const upgrade = requestUpgrade(server).on('error', () => {})
   await once(server, 'upgrade')

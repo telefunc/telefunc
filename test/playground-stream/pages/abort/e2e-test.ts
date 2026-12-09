@@ -146,7 +146,7 @@ function testAbort(lane: LaneView) {
   // ── Upload abort ────────────────────────────────────────────────────
 
   // 1MB file with sleep(100) between reads — the client aborts while the server reads it
-  // Node only: Bun and Deno hand the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
+  // Node only: Bun hands the server the whole 1 MB the browser sent before it aborted, and only then report the disconnect.
   if (lane.runtime === 'node')
     test('abort: single file upload — client cancel, server disconnect error, no bug reported', async () => {
       await navigate(`${getServerUrl()}/abort`)

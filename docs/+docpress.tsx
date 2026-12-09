@@ -5,7 +5,6 @@ import logo from './icons/telefunc.svg'
 import iconNode from './icons/runtime/node.svg'
 import iconExpress from './icons/runtime/express.svg'
 import iconBun from './icons/runtime/bun.svg'
-import iconDeno from './icons/runtime/deno.svg'
 import iconCloudflare from './icons/runtime/cloudflare.svg'
 import { categories, headings, headingsDetached } from './headings'
 import { PROJECT_VERSION } from './utils/PROJECT_VERSION.js'
@@ -42,7 +41,6 @@ const config: Config = {
         { name: 'Node', icon: iconNode },
         { name: 'Express', icon: iconExpress },
         { name: 'Bun', icon: iconBun },
-        { name: 'Deno', icon: iconDeno },
         { name: 'Cloudflare', icon: iconCloudflare },
       ],
       default: 'Node',

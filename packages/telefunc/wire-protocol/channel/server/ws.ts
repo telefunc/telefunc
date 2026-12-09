@@ -20,13 +20,11 @@ const NOT_IN_HOST = /[/\\?#@]/
 function getTelefuncChannelOptions({
   upgrade,
   send = (peer, frame) => peer.send(frame),
-  terminate = (peer) => peer.terminate(),
   bufferedAmount = (peer) => peer.bufferedAmount,
   copiesOnSend,
 }: {
   upgrade?: Hooks['upgrade']
   send?: (peer: Peer, frame: Uint8Array<ArrayBuffer>) => void
-  terminate?: (peer: Peer) => void
   bufferedAmount?: (peer: Peer) => number | undefined
   copiesOnSend?: boolean
 } = {}) {
@@ -41,12 +39,12 @@ function getTelefuncChannelOptions({
     wholeMessages: true,
     copiesOnSend,
     bufferedAmount,
-    // A loss is terminated: the mux detaches the wire as it decides the loss, while a Durable Object's or Deno's
+    // A loss is terminated: the mux detaches the wire as it decides the loss, while a Durable Object's
     // terminate() only starts a close handshake, which a vanished client never answers.
     // An end the server decided closes with its refusal as the reason, after what the socket already holds and ahead of
     // what the wire's sender holds back, which goes with the wire.
     close: (peer, { refusal }) => {
-      if (refusal === null) terminate(peer)
+      if (refusal === null) peer.terminate()
       else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
     },
   }
@@ -70,7 +68,7 @@ function getTelefuncChannelOptions({
         if (!namesWireVersion(request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
         mux.onWireOpen(peer, transport, request)
       },
-      terminate,
+      (peer) => peer.terminate(),
       handleError,
     ),
     message: guardCrosswsHook(

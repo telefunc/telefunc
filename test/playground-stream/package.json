@@ -5,7 +5,6 @@
     "build": "vike build",
     "preview": "vike build && node --expose-gc dist/nested/server/index.mjs",
     "preview:bun": "vike build && bun dist/nested/server/index.mjs",
-    "preview:deno": "vike build && deno run -A --config deno.json --v8-flags=--expose-gc dist/nested/server/index.mjs",
     "preview:cloudflare": "unset VSCODE_INSPECTOR_OPTIONS && export CLOUDFLARE=1 && vike build && vike preview",
     "preview:prof": "vike build && mkdir -p profiles && node --cpu-prof --cpu-prof-dir=./profiles dist/nested/server/index.mjs",
     "preview:cluster": "vike build && docker compose down --remove-orphans && exec docker compose up 2>&1",

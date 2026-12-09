@@ -16,7 +16,6 @@ import {
   REQUEST_KIND_HEADER,
   isTelefuncHttpRequest,
 } from '../../wire-protocol/wire/requestKind.js'
-import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import { assertTelefunctions, type Telefunctions } from './runTelefunc/telefunctions.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
@@ -26,7 +25,7 @@ type HttpRequestResolved = {
   /** Node `Readable` source for the request body, when the entry adapter has one
    *  (currently: `serve/node.ts` passes its `IncomingMessage`). Downstream body
    *  consumers read it directly: the request then has no Web body.
-   *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / Deno / edge). */
+   *  `undefined` on Web-runtime adapters (`{ request }` input from Bun / edge). */
   readable?: Readable
   /** Signals a disconnect even if a read of the request body stays pending. */
   clientGone: AbortSignal
@@ -102,7 +101,7 @@ async function runRequest(
   }
   try {
     const context = await resolveContext(httpRequest.context, httpRequestResolved.request)
-    const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
+    const httpResponse = createHttpResponse(await runTelefunc({ ...httpRequestResolved, context }))
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
     const { readable } = httpRequestResolved
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {

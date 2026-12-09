@@ -85,7 +85,7 @@ function getCiJobs() {
           '.test-preview.channel-slow-ping.ws.test.ts',
           '.test-preview.channel-max-memory.ws.test.ts',
         ],
-        'Bun and Deno': ['.test-preview.channel.bun.test.ts', '.test-preview.channel.deno.test.ts'],
+        Bun: ['.test-preview.channel.bun.test.ts'],
         'Cloudflare, SSE': [
           '.test-preview.binary-inline.sse.cloudflare.test.ts',
           '.test-preview.channel.sse.cloudflare.test.ts',

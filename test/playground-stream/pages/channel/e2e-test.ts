@@ -1502,7 +1502,7 @@ function testChannel(lane: LaneView) {
     })
   }
 
-  // Bun hands the server `request.body === null` for it, Node and Deno an empty stream.
+  // Bun hands the server `request.body === null` for it, Node an empty stream.
   test('channel: an SSE request without a body is answered 400, and reports no bug', async () => {
     await navigate(`${getServerUrl()}/channel`)
     const faultsBefore = await serverFaults()

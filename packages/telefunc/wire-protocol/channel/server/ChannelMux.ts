@@ -62,7 +62,7 @@ type ServerTransport<TWire> = {
   sendNow(wire: TWire, frame: Uint8Array<ArrayBuffer>): void
   /** The transport determines the wire's ping deadline. */
   type: ChannelTransport
-  /** True if the runtime keeps a copy of each message it's handed, as Bun, Deno and workerd do: Node keeps the bytes. */
+  /** True if the runtime keeps a copy of each message it's handed, as Bun and workerd do: Node keeps the bytes. */
   copiesOnSend?: boolean
   /** Bytes of sent frames still in the wire, never undercounted; `undefined` if the runtime can't tell. */
   bufferedAmount(wire: TWire): number | undefined

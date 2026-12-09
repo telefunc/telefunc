@@ -1,5 +1,6 @@
 export { loadTelefuncFilesUsingVite, applyViteBuildConfig }
 
+import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -11,7 +12,6 @@ import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
 import { config } from '../serverConfig.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
-import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
@@ -99,7 +99,7 @@ async function importProductionEntry(): Promise<void> {
     return
   }
   // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`: it registers nothing.
-  const success = await importServerProductionEntrySafely()
+  const success = await importServerProductionEntry({ tolerateDoesNotExist: true })
   if (success === false) assert(!(await loadTelefuncFilesWithImportBuild()))
 }
 

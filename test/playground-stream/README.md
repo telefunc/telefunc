@@ -4,7 +4,7 @@ Browser e2e tests for Telefunc streams and channels.
 
 ## Structure
 
-- **Lanes (`.test-*.test.ts`):** Each file calls `runLane()` (`lane.ts`) to start one server setup (`dev`, `preview`, or `docker`; `node`, `bun`, or `deno`; stream mode and channel transport) and register test suites.
+- **Lanes (`.test-*.test.ts`):** Each file calls `runLane()` (`lane.ts`) to start one server setup (`dev`, `preview`, or `docker`; `node` or `bun`; stream mode and channel transport) and register test suites.
 - **Groups (`test-e2e.config.mjs`):** Lanes that share a CI job and run sequentially in one `test-e2e` process.
 - **Test control (`control.ts`, `testControl.ts`, `faulty-link.ts`, `docker.ts`):** Server probes (`serverState()`, `serverMemory()`), server actions (`onServerAction()` / `runServerAction()`), and fault injection (wire cuts, held/refused SSE POSTs, TCP pacing/blackholes, Docker proxy restarts).
 

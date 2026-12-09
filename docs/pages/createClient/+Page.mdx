@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
+Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Cloudflare Workers, and React Native.
 
 | Mode | Setup | `shield()` | Context | When to use |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-> This example uses Hono on Node.js — see <Link href="/Telefunc" /> for Express, Bun, Deno, and Cloudflare Workers.
+> This example uses Hono on Node.js — see <Link href="/Telefunc" /> for Express, Bun, and Cloudflare Workers.
 
 ```ts
 // TodoList.ts

@@ -52,13 +52,10 @@ jobs:
         with:
           node-version: ${{ matrix.node_version }}
           cache: "pnpm"
-      # The playground's Bun and Deno lanes serve it on Bun and Deno.
+      # The playground's Bun lane serves it on Bun.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.9.8
 
       - run: pnpm install
       - run: pnpm exec playwright install chromium

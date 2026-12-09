@@ -28,7 +28,7 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 
 ## Key invariants
 
-- **Zero-copy broadcast fan-out:** Shared `PublishBody` buffers are passed to each socket without copying (Descriptor + payload messages on WS). Runtimes whose `send()` copies (Deno, Bun) or lacks `bufferedAmount` (workerd) account copies against `maxMemory`.
+- **Zero-copy broadcast fan-out:** Shared `PublishBody` buffers are passed to each socket without copying (Descriptor + payload messages on WS). Runtimes whose `send()` copies (Bun) or lacks `bufferedAmount` (workerd) account copies against `maxMemory`.
 - **Single-message client WS pieces:** Client-to-server WebSocket pieces go as one message per piece (Cloudflare bills per incoming WS message).
 - **Cold start & measured floor:** Before a delivery rate is measured, `room()` starts at 64 KiB and grows by acknowledged bytes. Blocking sends trigger an urgent `RECEIPT_REQ` only when lossy or when receipts have a non-zero batch cadence (`feedbackFloor > 0`), avoiding premature slow-start exit on WebSockets. Once measured, `room()` keeps at least `rate × max(4 × (baseRtt + ackGap), 2 × WIRE_TURN_MS)` bytes in flight.
 - **Batch POST cadence:** Regular frames batch at `max(now + 50 ms, lastPostStart + 300 ms)`. Control and `urgent-flow-control` frames flush immediately; unsolicited grants ride on the next POST. `413` / `Retry-After` shrinks POST batches without splitting individual frames.

@@ -46,7 +46,7 @@ function testUpgrade(lane: LaneView) {
         'Sec-WebSocket-Version: 13',
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
       ]
-      // On Node only: on Bun and Deno this app's static files middleware (srvx's) parses the request's URL before
+      // On Node only: on Bun this app's static files middleware (srvx's) parses the request's URL before
       // Telefunc's `fetch()` sees it, and answers 500 itself.
       if (lane.runtime === 'node')
         expect(await rawRequestStatus(['GET /_telefunc?_telefunc=ws HTTP/1.1', 'Host: a b', ...handshake])).toBe(400)

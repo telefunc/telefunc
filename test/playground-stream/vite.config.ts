@@ -18,7 +18,7 @@ export default {
       port: 24679,
     },
   },
-  // On every interface, as the Node, Bun and Deno servers listen: a test loads the page from an address other than
+  // On every interface, as the Node and Bun servers listen: a test loads the page from an address other than
   // localhost.
   preview: onCloudflare ? { host: true } : undefined,
   plugins: [
@@ -45,7 +45,7 @@ export default {
   },
 } satisfies UserConfig
 
-/** Vike's server entry is +server.ts, which serves Node, Bun and Deno: on Cloudflare, server.cloudflare.ts serves instead. */
+/** Vike's server entry is +server.ts, which serves Node and Bun: on Cloudflare, server.cloudflare.ts serves instead. */
 function cloudflareServerEntry(): Plugin {
   return {
     name: 'playground-stream:cloudflare-server-entry',

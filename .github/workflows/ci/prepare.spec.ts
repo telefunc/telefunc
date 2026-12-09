@@ -133,9 +133,8 @@ describe('prepare()', () => {
         },
         {
           "groups": {
-            "Bun and Deno": [
+            "Bun": [
               ".test-preview.channel.bun.test.ts",
-              ".test-preview.channel.deno.test.ts",
             ],
             "Cloudflare, SSE": [
               ".test-preview.binary-inline.sse.cloudflare.test.ts",
@@ -363,14 +362,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-preview.channel.bun.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.channel.deno.test.ts",
             },
             {
               "localConfig": {

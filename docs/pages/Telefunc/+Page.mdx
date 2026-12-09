@@ -113,33 +113,6 @@ Bun.serve({
 ```
 :::
 
-:::Choice{#Deno}
-```ts
-// server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/deno'
-
-const telefunc = new Telefunc()
-
-Deno.serve({ port: 3000 }, async (request, info) => {
-  const response = await telefunc.serve({
-    request,
-    info,
-    // Provide context, accessed via getContext()
-    context: async () => ({
-      user: await getUser(request)
-    })
-  })
-  if (response) return response
-
-  return new Response('Not found', { status: 404 })
-})
-```
-
-> On Deno, add `"unstable": ["no-legacy-abort"]` to your `deno.json`, otherwise Deno logs a warning — see [Deno's docs](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
-:::
-
 :::Choice{#Cloudflare}
 ```ts
 // worker.ts
@@ -201,7 +174,7 @@ Add to your `wrangler.jsonc`:
 
 :::
 
-> Telefunc calls the `context` function only for Telefunc requests, never for other routes. On Node.js, Bun and Deno you can also pass a plain `context` object.
+> Telefunc calls the `context` function only for Telefunc requests, never for other routes. On Node.js and Bun you can also pass a plain `context` object.
 
 > See also:
 > - <Link href="/getContext"/>
@@ -226,7 +199,6 @@ Add to your `wrangler.jsonc`:
 | Node.js (`{ request }`) | `Response \| undefined` | `undefined` if not a Telefunc request |
 | Node.js (`{ req, res }`) | `boolean` | `false` if not a Telefunc request |
 | Bun | `Response \| undefined` | `undefined` if not a Telefunc request |
-| Deno | `Response \| undefined` | `undefined` if not a Telefunc request |
 | Cloudflare | `Response \| undefined` | `undefined` if not a Telefunc request |
 
 > `telefunc.serve()` returns a falsy value (`undefined` or `false`) for non-Telefunc requests, so that you can chain it with other handlers.

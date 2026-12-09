@@ -7,7 +7,6 @@ import { installRedis } from '@telefunc/redis'
 import { config, onBug, serve } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
 import { Telefunc as TelefuncBun } from 'telefunc/bun'
-import { Telefunc as TelefuncDeno } from 'telefunc/deno'
 import { cleanupState } from './cleanup-state'
 import { redis } from './redis'
 import { PING_INTERVAL_MS } from './laneEnv'
@@ -45,11 +44,10 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
 const { onChannelCounted } = await import('./pages/channel/Channel.telefunc')
 // What the `/channel` page's `createClient()` client calls.
 const telefunctions = { onChannelCounted }
-// `pnpm preview:bun` and `pnpm preview:deno` serve the same build through Telefunc's Bun and Deno adapters.
+// `pnpm preview:bun` serves the same build through Telefunc's Bun adapter.
 const tfBun = 'Bun' in globalThis ? new TelefuncBun({ telefunctions }) : undefined
-const tfDeno = 'Deno' in globalThis ? new TelefuncDeno({ telefunctions }) : undefined
-// On Bun and Deno, fetch() answers /_telefunc before the app's route.
-const tf = tfBun || tfDeno ? undefined : new Telefunc({ telefunctions })
+// On Bun, fetch() answers /_telefunc before the app's route.
+const tf = tfBun ? undefined : new Telefunc({ telefunctions })
 const app = new Hono()
 
 // Bench toggle: when `TELEFUNC_NATIVE=1` the `/_telefunc` route feeds the raw
@@ -114,7 +112,6 @@ type RuntimeRequest = Request & {
   runtime?: {
     node?: { req: IncomingMessage; res: ServerResponse }
     bun?: { server: Parameters<TelefuncBun['serve']>[0]['server'] }
-    deno?: { info: Parameters<TelefuncDeno['serve']>[0]['info'] }
   }
 }
 
@@ -126,10 +123,6 @@ async function fetch(request: RuntimeRequest): Promise<Response | undefined> {
     const upgraded =
       request.headers.get('upgrade') === 'websocket' && new URL(request.url).searchParams.get('_telefunc') === 'ws'
     if (response || upgraded) return response
-  }
-  if (tfDeno && runtime?.deno) {
-    const response = await tfDeno.serve({ request, info: runtime.deno.info, context: testUserContext(request) })
-    if (response) return response
   }
   return app.fetch(request)
 }

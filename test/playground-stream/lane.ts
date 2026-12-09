@@ -31,7 +31,7 @@ import { testUploadRefusal } from './pages/channel/upload-refusal-e2e-test'
 type Lane = {
   server: 'dev' | 'preview' | 'docker'
   /** Preview only. Default: `'node'`. */
-  runtime?: 'node' | 'bun' | 'deno' | 'cloudflare'
+  runtime?: 'node' | 'bun' | 'cloudflare'
   /** How `/_telefunc` is served on Node preview: `'web'` (`serve({ request })`), `'req-res'` (`serve({ req, res })`) or
    *  `'readable'` (`serve({ readable })`). Default: `'web'`. */
   adapter?: 'web' | 'req-res' | 'readable'
@@ -49,10 +49,10 @@ type LaneView = Readonly<
   Lane & {
     isDev: boolean
     inDocker: boolean
-    runtime: 'node' | 'bun' | 'deno' | 'cloudflare'
+    runtime: 'node' | 'bun' | 'cloudflare'
     transports: ChannelTransport[]
     /** The test can make the server drop the page's connections (`cutWire()`, `dropNextWebSocket()`, held SSE POSTs):
-     *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve, Deno.serve and Cloudflare Workers hand a
+     *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve and Cloudflare Workers hand a
      *  request no socket, and Docker's servers are behind Caddy. */
     canCutWire: boolean
     /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set, except on Cloudflare,

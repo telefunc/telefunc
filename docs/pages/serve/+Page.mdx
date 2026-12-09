@@ -22,7 +22,7 @@ You can pass the web-standard [`Request`](https://developer.mozilla.org/en-US/do
 
 import { serve } from 'telefunc'
 
-// A fetch-style handler (Hono, Cloudflare Workers, Deno, Bun, ...)
+// A fetch-style handler (Hono, Cloudflare Workers, Bun, ...)
 async function handler(request: Request): Promise<Response> {
   const httpResponse = await serve({ request })
 
@@ -94,7 +94,7 @@ const httpResponse = await serve({
 |---|---|---|
 | `statusCode` | `200 \| 400 \| 403 \| 409 \| 422 \| 500` | HTTP status code |
 | `headers` | `[string, string][]` | Response headers |
-| `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, Deno, etc.) |
+| `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, etc.) |
 | `pipe(writable)` | `Promise<void>` | Pipe to Node.js writable (Express, Fastify) |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
 | `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`) — see <Link href="/error-handling" /> |

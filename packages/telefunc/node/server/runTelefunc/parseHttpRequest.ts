@@ -34,7 +34,7 @@ import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
 
 /** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
- *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
+ *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node) can't encode
  *  more either; a JSC one (Safari, Bun), whose strings hold 2,147,483,647, can, but no real call carries that much
  *  metadata: its files go in the body's binary frames. */
 const CALL_METADATA_MAX_BYTES = 536_870_888 * 3

@@ -139,7 +139,7 @@ function testFunction(lane: LaneView) {
     })
   }
 
-  // Node only: Bun.serve and Deno.serve hand this upgrade to the app's fetch handler (Node emits an 'upgrade' event): Deno's Vike logs a [Bug] rendering `//`, Bun gets no Response.
+  // Node only: Bun.serve hands this upgrade to the app's fetch handler (Node emits an 'upgrade' event), which gets no Response.
   // Not in Docker: its HTTPS edge, not Node's upgrade handler, would get the plain-http request.
   if (lane.runtime === 'node' && !inDocker)
     test("function: the server keeps answering after a WebSocket upgrade whose path isn't a URL", async () => {
@@ -182,8 +182,7 @@ function testFunction(lane: LaneView) {
     .flat()
     .find((address) => address?.family === 'IPv4' && !address.internal)?.address
   // Preview only: Vite's dev server listens on localhost; Docker serves HTTPS.
-  // Not on Deno: Deno's node:zlib fails to gzip the page's assets (TypeError: invalid output range), which Chrome asks for on a plain-http page away from localhost (on localhost it asks for br).
-  if (!isDev && !inDocker && lanAddress && lane.runtime !== 'deno') {
+  if (!isDev && !inDocker && lanAddress) {
     test('function: a page served over plain http from an address other than localhost opens a channel and passes a callback', async () => {
       const url = new URL(getServerUrl())
       url.hostname = lanAddress

@@ -369,13 +369,8 @@ const DEFAULT_PROCESS_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
 /** A quarter of what the process may use: channels hold bytes outside the JS heap, which the rest of the process needs too. */
 function defaultMaxMemory(): number {
   const process = globalThis.process
-  try {
-    const total = process?.getBuiltinModule?.('node:os')?.totalmem() ?? DEFAULT_PROCESS_MEMORY_BYTES
-    return Math.floor(Math.min(process?.constrainedMemory?.() || total, total) / 4)
-  } catch {
-    // Deno may deny access to system memory information.
-    return DEFAULT_PROCESS_MEMORY_BYTES / 4
-  }
+  const total = process?.getBuiltinModule?.('node:os')?.totalmem() ?? DEFAULT_PROCESS_MEMORY_BYTES
+  return Math.floor(Math.min(process?.constrainedMemory?.() || total, total) / 4)
 }
 
 /** The settings a channel runs by, which can't change from here on. */
