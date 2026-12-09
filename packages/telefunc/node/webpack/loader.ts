@@ -15,11 +15,8 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
   const posixId = toPosixPath(id)
   const isTelefuncFile = posixId.includes('.telefunc.')
   const posixRoot = toPosixPath(root)
-  let extensions = extensionsByRoot.get(posixRoot)
-  if (!extensions) {
-    extensions = getExtensions(posixRoot)
-    extensionsByRoot.set(posixRoot, extensions)
-  }
+  const extensions = extensionsByRoot.get(posixRoot) ?? getExtensions(posixRoot)
+  extensionsByRoot.set(posixRoot, extensions)
 
   let res: { code: string; map?: SourceMap } = { code: input, map: inputMap }
   if (isTelefuncFile) {

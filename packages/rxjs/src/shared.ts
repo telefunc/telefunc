@@ -8,7 +8,6 @@ export {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
-  errorSubject,
   isRxSubject,
 }
 export type {
@@ -22,8 +21,8 @@ export type {
 
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
-import type { Subscriber } from 'rxjs'
-import { Observable, Subject, isObservable, config as rxjsConfig, type Subscription } from 'rxjs'
+import type { Subject, Subscriber } from 'rxjs'
+import { Observable, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -34,46 +33,6 @@ const swallowedErrors = new WeakSet<object>()
 function markSwallowed(err: unknown) {
   assert(isObject(err))
   swallowedErrors.add(err)
-}
-
-/** Propagates a Telefunc-originated error into `subject` without letting a second bundled copy of `rxjs` throw on a timer. */
-function errorSubject(subject: Subject<unknown>, err: unknown) {
-  markSwallowed(err)
-  if (!(subject instanceof Subject)) {
-    guardForeignObservers(subject, makeForeignUnhandledHandler(), new Set())
-  }
-  subject.error(err)
-}
-
-function makeForeignUnhandledHandler() {
-  const onUnhandled = rxjsConfig.onUnhandledError ?? (() => {})
-  return (e: unknown) => {
-    if (isObject(e)) markSwallowed(e)
-    onUnhandled(e)
-  }
-}
-
-function guardForeignObservers(subject: unknown, onUnhandled: (err: unknown) => void, seen: Set<unknown>) {
-  if (!isObject(subject) || seen.has(subject)) return
-  seen.add(subject)
-  const observers = (subject as { observers?: unknown }).observers
-  if (!Array.isArray(observers)) return
-  for (const obs of observers) {
-    guardForeignObserver(obs, onUnhandled, seen)
-  }
-}
-
-function guardForeignObserver(obs: unknown, onUnhandled: (err: unknown) => void, seen: Set<unknown>) {
-  let dest: any = obs
-  while (dest?.destination) dest = dest.destination
-  const po = dest?.partialObserver
-  if (!isObject(po)) return
-  if (Array.isArray((po as { observers?: unknown }).observers)) {
-    guardForeignObservers(po, onUnhandled, seen)
-  } else if (!(po as { error?: unknown }).error) {
-    // Clone partialObserver so a caller-owned observer object passed to subscribe() is never mutated.
-    dest.partialObserver = { ...po, error: onUnhandled }
-  }
 }
 
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
@@ -190,9 +149,6 @@ function wireSubject(
 
   const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
   ;(subject as any)._subscribe = function (subscriber: any) {
-    if (subject.hasError && !(subject instanceof Subject)) {
-      guardForeignObserver(subscriber, makeForeignUnhandledHandler(), new Set())
-    }
     const subscription = origInternalSubscribe(subscriber)
     if (subscription.closed) return subscription
 
@@ -233,7 +189,9 @@ function wireSubject(
           subject.next(msg.v)
           break
         case MSG.ERROR: {
-          errorSubject(subject, new Error('Internal error — see logs'))
+          const err = new Error('Internal error — see logs')
+          markSwallowed(err)
+          subject.error(err)
           void channel.close()
           break
         }

@@ -15,7 +15,6 @@ import {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
-  errorSubject,
   isRxSubject,
   type ObservableContract,
   type SubjectContract,
@@ -95,7 +94,10 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
     // Source side on client: the Subject is owned by this call. If the server
     // aborts, terminate the Subject so local subscribers see the error.
     channel.onClose((err) => {
-      if (err) errorSubject(subject, err)
+      if (err) {
+        markSwallowed(err)
+        subject.error(err)
+      }
     })
 
     return {
