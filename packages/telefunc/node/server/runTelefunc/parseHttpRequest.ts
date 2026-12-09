@@ -16,8 +16,7 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire
 import type { RequestContext } from '../context/requestContext.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { carryChannel } from './carryChannel.js'
-import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
-import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
+import { type GcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
@@ -124,7 +123,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   const parsedWants = parseWants(envelope.raw, runContext)
   if (parsedWants.isMalformedRequest) return parsedWants
   // A Worker request's timers end with it, and its I/O belongs to it: without a Durable Object's, it needs its own.
-  const gcRegistry = runContext.gcRegistry ?? (isCloudflareWorkers() ? new GcRegistry() : getGcRegistry())
+  const gcRegistry = runContext.gcRegistry ?? getRequestGcRegistry()
 
   return {
     telefuncFilePath: envelope.telefuncFilePath,

@@ -203,7 +203,7 @@ function onDemandCode(pageId: string) {
 
 const sharedWireModules = new Set([
   'channel/channelErrors.js',
-  'channel/client/getSessionUrl.js',
+  'channel/client/Session.js',
   'values/client/loadFeatures.js',
   'values/client/request/blob.js',
   'values/client/request/file.js',
@@ -215,6 +215,7 @@ const sharedWireModules = new Set([
   'values/client/response/registry.js',
   'values/client/response/replaceParsedValues.js',
   'values/createStreamProducer.js',
+  'values/ownValue.js',
   'wire/envelope.js',
   'wire/protocolViolation.js',
   'wire/requestKind.js',

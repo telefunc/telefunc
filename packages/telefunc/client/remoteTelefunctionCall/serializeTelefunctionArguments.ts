@@ -1,6 +1,7 @@
 export { serializeTelefunctionArguments }
 
 import { stringify } from '@brillout/json-serializer/stringify'
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
@@ -10,26 +11,28 @@ import { loadFeatures, loadedFeatures, loadedFeature } from '../../wire-protocol
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { abortOnSignal, makeAbortError, throwIfAborted } from './errors.js'
+import { makeAbortError, throwIfAborted } from './errors.js'
+import type { CallAbort } from './CallAbort.js'
+import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
-import { getGcRegistry } from '../../utils/GcRegistry.js'
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 
 type CallContext = {
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
-  abortController: AbortController
+  abort: CallAbort
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
-  headers?: Record<string, string> | null
-  telefuncUrl: string
+  headers: Record<string, string> | undefined
   fetch: typeof globalThis.fetch
+  session: Session
 }
 
 /** The call's request, serialized at its invocation. `prepareChannels`: what it awaits before its POST where it claimed
@@ -46,9 +49,13 @@ type Claimed = { value: unknown; claim: Claim }
  *  out of `callContext`, which what the call returns may keep long after the call. */
 function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): CallRequest {
   const dataMain: Record<string, unknown> = {
-    file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
     args: telefunctionArgs,
+  }
+
+  // A `createClient()` call names no file.
+  if (callContext.telefuncFilePath !== undefined) {
+    dataMain.file = callContext.telefuncFilePath
   }
 
   if (callContext.stream?.transport) {
@@ -60,7 +67,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMain.extensions = callContext.extensions
   }
 
-  const wants = loadedFeatures().broadcasts?.unconfirmedWants(callContext.telefuncUrl)
+  const wants = callContext.session.unconfirmedWants()
   if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
@@ -134,7 +141,7 @@ function channelsPreparation(
       return headers
     } catch (err) {
       // The call won't be sent: its abort ends what it opened, and it lets go of what it claimed.
-      callContext.abortController.abort()
+      callContext.abort.controller.abort()
       for (const { claim } of claimed) claim.release(err)
       throw err
     }
@@ -144,12 +151,11 @@ function channelsPreparation(
 /** Ties a value whose resources are live to its call: the call's abort aborts them, its end closes them, and so does
  *  the app dropping the value. */
 function attach(request: CallRequest, callContext: CallContext, { value, close, abort }: Replaced): void {
-  abortOnSignal(callContext.abortController.signal, abort, callContext)
   request.requestCloseHandlers.push(close)
 
   // The app's original value is the GC anchor.
   assert(isObjectOrFunction(value))
-  getGcRegistry().register(value, close)
+  ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
@@ -162,7 +168,7 @@ function serialize(dataMain: Record<string, unknown>, callContext: CallContext, 
     assertUsage(
       false,
       [
-        `Cannot serialize arguments for telefunction ${callContext.telefunctionName}() (${callContext.telefuncFilePath}).`,
+        `Cannot serialize arguments for telefunction ${formatTelefuncId(callContext)}.`,
         'Make sure that the arguments passed to telefunction calls are always serializable.',
         `Serialization error: ${lowercaseFirstLetter(err.message)}`,
       ].join(' '),

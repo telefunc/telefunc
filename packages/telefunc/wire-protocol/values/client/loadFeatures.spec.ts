@@ -50,9 +50,11 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', addEventListener)
   vi.stubGlobal('removeEventListener', removeEventListener)
   // The client runs in a browser only.
+  const location = { href: 'http://localhost/' }
+  vi.stubGlobal('location', location)
   vi.stubGlobal('window', {
     scrollY: 0,
-    location: { href: 'http://localhost/' },
+    location,
     // The page's global object.
     get fetch() {
       return globalThis.fetch

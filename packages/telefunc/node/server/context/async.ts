@@ -9,7 +9,7 @@ import { PROVIDED_CONTEXT } from './getContext.js'
 import type { Context } from './context.js'
 import type { Telefunc } from './TelefuncNamespace.js'
 
-const globalObject = getGlobalObject<{ asyncStore?: AsyncLocalStorage<Context> }>('getContext/async.ts', {})
+const globalObject = getGlobalObject<{ asyncStore?: AsyncLocalStorage<Context | null> }>('getContext/async.ts', {})
 
 installAsyncMode({
   getContext_async,
@@ -31,8 +31,8 @@ function provideTelefuncContext_async(context: Telefunc.Context): void {
   globalObject.asyncStore.enterWith({ [PROVIDED_CONTEXT]: context })
 }
 
-function restoreContext_async<T>(rawContext: Context, fn: () => T): T {
-  assert(isObject(rawContext))
+function restoreContext_async<T>(rawContext: Context | null, fn: () => T): T {
+  assert(rawContext === null || isObject(rawContext))
   globalObject.asyncStore = globalObject.asyncStore ?? new AsyncLocalStorage()
   return globalObject.asyncStore.run(rawContext, fn)
 }

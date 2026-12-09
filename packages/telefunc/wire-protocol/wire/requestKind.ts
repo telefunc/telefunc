@@ -1,4 +1,5 @@
-export { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl, getRequestKind, namesWireVersion, getSessionToken }
+export { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM, getRequestKind, namesWireVersion, getSessionToken }
+export type { RequestKind }
 export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
 import { WIRE_VERSION } from '../constants.js'
@@ -17,13 +18,6 @@ const REQUEST_KIND = {
 
 type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'invalid'>
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
-
-function getMarkedRequestUrl(telefuncUrl: string, requestKind: RequestKind): string {
-  const base = typeof window === 'undefined' ? undefined : window.location.href
-  const url = new URL(telefuncUrl, base)
-  url.searchParams.set(REQUEST_KIND_PARAM, requestKind)
-  return url.href
-}
 
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
   return kind === REQUEST_KIND.TEXT || kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.BINARY
@@ -55,12 +49,12 @@ function getRequestKind(request: Pick<Request, 'url' | 'headers'>): HttpRequestK
   return headerKind
 }
 
-/** Whether a channel request names this server's `WIRE_VERSION`, as the page's `getWireUrl` does. */
+/** Whether a channel request names this server's `WIRE_VERSION`, as the client's `Session` does. */
 function namesWireVersion(request: Pick<Request, 'url'>): boolean {
   return readRequestUrl(request.url)?.searchParams.get('wire') === String(WIRE_VERSION)
 }
 
-/** The session token the page's `getSessionUrl` names on its calls and its wire. */
+/** The session token the client's `Session` names on its calls and its wire. */
 function getSessionToken(request: Pick<Request, 'url'>): string | undefined {
   return readRequestUrl(request.url)?.searchParams.get('session') ?? undefined
 }

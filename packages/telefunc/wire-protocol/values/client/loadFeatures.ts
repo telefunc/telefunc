@@ -5,6 +5,8 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { abortable } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ConnectionError } from '../../../client/ConnectionError.js'
+import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
+import type { TelefuncId } from '../../../shared/TelefuncId.js'
 
 /** The client code a call needs only for the values it carries, each loaded by the first call that carries one, unless
  *  an extension registered its capability with the page. */
@@ -60,7 +62,7 @@ function loadedWithExtensions(features: {
   Object.assign(globalObject.loaded, features)
 }
 
-type WaitingCall = { abortController: AbortController; telefunctionName: string; telefuncFilePath: string }
+type WaitingCall = TelefuncId & { abort: CallAbort }
 
 async function importFeature(feature: Feature): Promise<void> {
   const { loaded } = globalObject

@@ -5,6 +5,7 @@ import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
 import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 
 const EMPTY = new Uint8Array(0)
 /** What a read returns once the reader was let go. */
@@ -13,8 +14,8 @@ type OrCancelled<T> = T | typeof CANCELLED
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
-  abortController: AbortController
+  telefuncFilePath?: string
+  abort: CallAbort
 }
 
 /** Reads length-prefixed inline response frames on demand, decoding SSE events where the response uses SSE. */
@@ -30,7 +31,7 @@ class InlineStreamReader {
   ) {
     this.sse = isSse ? new SseEvents() : null
     // Cancel the reader on fetch abort so Chromium doesn't reject an unobserved body read.
-    callContext.abortController.signal.addEventListener('abort', this.onAbort, { once: true })
+    callContext.abort.signal.addEventListener('abort', this.onAbort, { once: true })
   }
 
   private readonly onAbort = () => this.cancel()
@@ -46,7 +47,7 @@ class InlineStreamReader {
     if (this.released) return
     this.released = true
     this.buffer = EMPTY
-    this.callContext.abortController.signal.removeEventListener('abort', this.onAbort)
+    this.callContext.abort.signal.removeEventListener('abort', this.onAbort)
     this.reader.releaseLock()
   }
 
@@ -125,7 +126,7 @@ class InlineStreamReader {
       failed = true
       readError = err
     }
-    if (this.callContext.abortController.signal.aborted) {
+    if (this.callContext.abort.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
     if (this.released) return CANCELLED
