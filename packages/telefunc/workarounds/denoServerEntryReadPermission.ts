@@ -1,7 +1,7 @@
 // Workaround: on Deno without `--allow-read`, `importServerProductionEntry({ tolerateDoesNotExist: true })` throws
 // `NotCapable` as it looks for the optional `dist/server`, where it would answer that there is no build. An app without a
 // build doesn't need to read it.
-// TODO: remove once https://github.com/brillout/vite-plugin-server-entry/issues/46 is released.
+// Upstream declined to fix ("Deno is dead"): https://github.com/brillout/vite-plugin-server-entry/issues/46#issuecomment-7544883556
 export { importServerProductionEntrySafely }
 
 import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'

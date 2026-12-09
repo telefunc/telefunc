@@ -74,6 +74,7 @@ vi.mock('../../channel/server/ws.js', () => ({
 }))
 
 vi.mock('../../../node/server/serverConfig.js', () => ({
+  config: {},
   getServerConfig: mocks.getServerConfig,
   setAdapterLimits: mocks.setAdapterLimits,
 }))
@@ -83,7 +84,7 @@ vi.mock('../../../node/server/telefunc.js', () => ({
 }))
 
 vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
-  waitForBuildSettings: vi.fn(async () => {}),
+  applyViteBuildConfig: vi.fn(async () => {}),
 }))
 
 vi.mock('../../broadcast/broadcastAdapter.js', () => ({

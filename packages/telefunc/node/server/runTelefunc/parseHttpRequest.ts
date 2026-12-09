@@ -4,6 +4,8 @@ import type { Readable } from 'node:stream'
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
 import { getProjectError, assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import { isPosixPath } from '../../../utils/path.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
 import { decodeTextChunks, textDecoder } from '../../../wire-protocol/wire/envelope.js'
@@ -289,7 +291,7 @@ function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
   // A call of a telefunction passed in `telefunctions` names no file.
   const file = hasProp(parsed, 'file') ? parsed.file : undefined
   if (
-    !(file === undefined || typeof file === 'string') ||
+    !(file === undefined || (typeof file === 'string' && isPosixPath(file) && isTelefuncFilePath(file))) ||
     !hasProp(parsed, 'name', 'string') ||
     !hasProp(parsed, 'args', 'array')
   ) {

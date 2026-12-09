@@ -2,8 +2,7 @@ export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
 import { TLSSocket } from 'node:tls'
-import { serve as serveTelefunc, serveNode } from '../node/server/telefunc.js'
-import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
+import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
@@ -14,7 +13,7 @@ import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { getUpgradeRefusal, isTelefuncRequest, toResponse } from './shared.js'
+import { prepareWebSocketUpgrade, isTelefuncRequest, toResponse } from './shared.js'
 import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import type { Duplex } from 'node:stream'
@@ -34,12 +33,12 @@ type NodeRequest = IncomingMessage & { originalUrl?: string }
 type ServeInputNode<Req extends NodeRequest, Res extends ServerResponse> = {
   req: Req
   res: Res
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 type ServeInputRequest = {
   request: Request
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 type ServeInput<Req extends NodeRequest, Res extends ServerResponse> = ServeInputNode<Req, Res> | ServeInputRequest
@@ -124,7 +123,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
     const onError = () => socket.destroy()
     socket.on('error', onError)
-    const refusal = await getUpgradeRefusal()
+    const refusal = await prepareWebSocketUpgrade()
     if (refusal !== null) {
       socket.once('finish', socket.destroy)
       socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)

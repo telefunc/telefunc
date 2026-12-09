@@ -1,9 +1,10 @@
-export { isTelefuncRequest, isWebSocketUpgrade, getUpgradeRefusal, toResponse }
+export { isTelefuncRequest, isWebSocketUpgrade, prepareWebSocketUpgrade, toResponse }
 
 import type { HttpResponse } from '../node/server/runTelefunc.js'
+import { getViteDevServer } from '../node/server/globalContext.js'
 import { handleError } from '../node/server/runTelefunc/handleError.js'
-import { waitForBuildSettings } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
-import { getServerConfig } from '../node/server/serverConfig.js'
+import { applyViteBuildConfig } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
+import { config, getServerConfig } from '../node/server/serverConfig.js'
 import { CHANNEL_TRANSPORT } from '../wire-protocol/constants.js'
 import {
   REQUEST_KIND_HEADER,
@@ -20,14 +21,16 @@ function isWebSocketUpgrade(request: Request): boolean {
   return request.headers.get('upgrade')?.toLowerCase() === 'websocket'
 }
 
-/** The status refusing a WebSocket upgrade, once the build's settings are applied: 500 where they failed to load, 400
- *  where they exclude WebSocket. */
-async function getUpgradeRefusal(): Promise<500 | 400 | null> {
-  try {
-    await waitForBuildSettings()
-  } catch (err) {
-    handleError(err)
-    return 500
+/** Applies Vite's build config when present and returns a refusal HTTP status (500 on load failure, 400 when WebSocket
+ *  is disabled), or `null` when the upgrade may proceed. */
+async function prepareWebSocketUpgrade(): Promise<500 | 400 | null> {
+  if (!getViteDevServer() && !config.telefuncFiles) {
+    try {
+      await applyViteBuildConfig()
+    } catch (err) {
+      handleError(err)
+      return 500
+    }
   }
   if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.WS)) return 400
   return null

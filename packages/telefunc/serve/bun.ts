@@ -1,14 +1,13 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
-import { serve } from '../node/server/telefunc.js'
+import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
-import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { getUpgradeRefusal, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -16,7 +15,7 @@ type BunServer = Parameters<BunWs['handleUpgrade']>[1]
 type ServeInput = {
   request: Request
   server: BunServer
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 interface TelefuncServe {
@@ -53,7 +52,7 @@ function telefunc<T extends Telefunctions<T>>({ telefunctions, client }: Telefun
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        const refusal = await getUpgradeRefusal()
+        const refusal = await prepareWebSocketUpgrade()
         if (refusal !== null) return new Response(null, { status: refusal })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
