@@ -16,6 +16,7 @@
   "type": "module",
   "sideEffects": [
     "./dist/index.js",
+    "./dist/browser.js",
     "./dist/client.js",
     "./dist/tanstack-query.js",
     "./dist/liveQuery.js",
