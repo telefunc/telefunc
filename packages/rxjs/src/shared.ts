@@ -8,6 +8,7 @@ export {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
+  errorSubject,
   isRxSubject,
 }
 export type {
@@ -22,7 +23,7 @@ export type {
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import type { Subscriber } from 'rxjs'
-import { Observable, Subject, isObservable, type Subscription } from 'rxjs'
+import { Observable, Subject, isObservable, config as rxjsConfig, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -33,6 +34,41 @@ const swallowedErrors = new WeakSet<object>()
 function markSwallowed(err: unknown) {
   assert(isObject(err))
   swallowedErrors.add(err)
+}
+
+/** Propagates a Telefunc-originated error into `subject` without letting a second bundled copy of `rxjs` throw on a timer. */
+function errorSubject(subject: Subject<unknown>, err: unknown) {
+  markSwallowed(err)
+  if (!(subject instanceof Subject)) {
+    const onUnhandled = rxjsConfig.onUnhandledError ?? (() => {})
+    guardForeignObservers(
+      subject,
+      (e) => {
+        if (isObject(e)) markSwallowed(e)
+        onUnhandled(e)
+      },
+      new Set(),
+    )
+  }
+  subject.error(err)
+}
+
+function guardForeignObservers(subject: unknown, onUnhandled: (err: unknown) => void, seen: Set<unknown>) {
+  if (!isObject(subject) || seen.has(subject)) return
+  seen.add(subject)
+  const observers = (subject as { observers?: unknown }).observers
+  if (!Array.isArray(observers)) return
+  for (const obs of observers) {
+    let dest: any = obs
+    while (dest?.destination) dest = dest.destination
+    const po = dest?.partialObserver
+    if (!isObject(po)) continue
+    if (Array.isArray((po as { observers?: unknown }).observers)) {
+      guardForeignObservers(po, onUnhandled, seen)
+    } else if (!(po as { error?: unknown }).error) {
+      ;(po as { error?: (err: unknown) => void }).error = onUnhandled
+    }
+  }
 }
 
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
@@ -189,12 +225,7 @@ function wireSubject(
           subject.next(msg.v)
           break
         case MSG.ERROR: {
-          const err = new Error('Internal error — see logs')
-          markSwallowed(err)
-          // Only propagate into a same-copy Subject: server.ts's onUnhandledError only guards this rxjs copy.
-          if (subject instanceof Subject) {
-            subject.error(err)
-          }
+          errorSubject(subject, new Error('Internal error — see logs'))
           void channel.close()
           break
         }
