@@ -1,9 +1,8 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/bun'
-import { serve } from '../node/server/telefunc.js'
+import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { assertTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
-import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
@@ -15,7 +14,7 @@ type BunServer = Parameters<BunWs['handleUpgrade']>[1]
 type ServeInput = {
   request: Request
   server: BunServer
-  context?: TelefuncNamespace.Context
+  context?: ServeContext
 }
 
 interface TelefuncServe {
