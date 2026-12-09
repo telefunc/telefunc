@@ -2,10 +2,10 @@ export { parseHttpRequest }
 
 import type { Readable } from 'node:stream'
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
-import { assertUsage, getProjectError, assert } from '../../../utils/assert.js'
-import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
-import { getRequestPathname } from '../../../utils/getUrlPathname.js'
+import { getProjectError, assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import { isPosixPath } from '../../../utils/path.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
 import { decodeTextChunks, textDecoder } from '../../../wire-protocol/wire/envelope.js'
@@ -15,8 +15,7 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire
 import type { RequestContext } from '../context/requestContext.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { carryChannel } from './carryChannel.js'
-import { GcRegistry, getGcRegistry } from '../../../utils/GcRegistry.js'
-import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
+import { type GcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
@@ -51,7 +50,6 @@ type RunContext = {
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
-    telefuncUrl: string
     stream: { transport: StreamTransport }
     log: { shieldErrors: ShieldLogConfig }
   }
@@ -68,9 +66,8 @@ type ResolvedRequest =
 
 type ParseResult =
   | {
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
       /** The wants of the page's broadcasts the server hasn't confirmed to it, where there are any. */
       wants: CallWant[] | undefined
       resolveRequest: (telefunction: Telefunction) => ResolvedRequest
@@ -82,11 +79,10 @@ type ParseResult =
   | { isMalformedRequest: true; refusal?: Refusal }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
-  assertUrl(runContext)
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
 
-  const { request, readable, requestContext, serverConfig } = runContext
-  const requestKind = getRequestKind(request, serverConfig.telefuncUrl)
+  const { request, readable, requestContext } = runContext
+  const requestKind = getRequestKind(request)
 
   if (requestKind === REQUEST_KIND.INVALID) {
     logParseError(
@@ -126,12 +122,11 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   const parsedWants = parseWants(envelope.raw, runContext)
   if (parsedWants.isMalformedRequest) return parsedWants
   // A Worker request's timers end with it, and its I/O belongs to it: without a Durable Object's, it needs its own.
-  const gcRegistry = runContext.gcRegistry ?? (isCloudflareWorkers() ? new GcRegistry() : getGcRegistry())
+  const gcRegistry = runContext.gcRegistry ?? getRequestGcRegistry()
 
   return {
     telefuncFilePath: envelope.telefuncFilePath,
     telefunctionName: envelope.telefunctionName,
-    telefunctionKey: envelope.telefunctionKey,
     wants: parsedWants.wants,
     isSseRequest: false,
     isMalformedRequest: false,
@@ -257,9 +252,8 @@ async function readBody(
 type Envelope =
   | {
       isMalformedRequest: false
-      telefuncFilePath: string
+      telefuncFilePath?: string
       telefunctionName: string
-      telefunctionKey: string
       raw: object
       args: unknown[]
       streamTransport: StreamTransport
@@ -294,16 +288,21 @@ function transformEnvelope(raw: object, reviver: Reviver, runContext: RunContext
 }
 
 function envelopeFrom(parsed: unknown, runContext: RunContext): Envelope {
-  if (!hasProp(parsed, 'file', 'string') || !hasProp(parsed, 'name', 'string') || !hasProp(parsed, 'args', 'array')) {
+  // A call of a telefunction passed in `telefunctions` names no file.
+  const file = hasProp(parsed, 'file') ? parsed.file : undefined
+  if (
+    !(file === undefined || (typeof file === 'string' && isPosixPath(file) && isTelefuncFilePath(file))) ||
+    !hasProp(parsed, 'name', 'string') ||
+    !hasProp(parsed, 'args', 'array')
+  ) {
     logParseError('Telefunc request body has unexpected content', runContext)
     return { isMalformedRequest: true }
   }
 
   return {
     isMalformedRequest: false,
-    telefuncFilePath: parsed.file,
+    telefuncFilePath: file,
     telefunctionName: parsed.name,
-    telefunctionKey: getTelefunctionKey(parsed.file, parsed.name),
     raw: parsed,
     args: parsed.args,
     streamTransport: resolveStreamTransport(parsed, runContext.serverConfig.stream.transport),
@@ -349,14 +348,6 @@ function isWrongMethod(runContext: { request: Request; logMalformedRequests: boo
   assert(typeof method === 'string')
   logParseError(`The HTTP request method should be \`POST\` (or \`post\`) but \`method === '${method}'\`.`, runContext)
   return true
-}
-
-function assertUrl(runContext: { request: Request; serverConfig: { telefuncUrl: string } }) {
-  const urlPathname = getRequestPathname(runContext.request.url)
-  assertUsage(
-    urlPathname === runContext.serverConfig.telefuncUrl,
-    `serve({ url }): The pathname of \`url\` is \`${urlPathname}\` but it's expected to be \`${runContext.serverConfig.telefuncUrl}\`. Either make sure that \`url\` is the HTTP request URL, or set \`config.telefuncUrl\` to \`${urlPathname}\`.`,
-  )
 }
 
 function logParseError(errMsg: string, runContext: { logMalformedRequests: boolean }) {

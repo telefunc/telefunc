@@ -19,7 +19,7 @@ import { LossySends, LossyFromPage, initialLossySendsState, type LossySendsState
 import { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPastMemoryState } from './SendsPastMemory'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, withContext } from 'telefunc/client'
+import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, createClient, withContext } from 'telefunc/client'
 import {
   onChannelInit,
   onChannelAbortTest,
@@ -100,10 +100,11 @@ declare global {
       beforeOpen: boolean,
     ) => Promise<{ id: string; isAbort: boolean; abortValue: unknown }>
     /** Opens a channel the server counts the messages of (`onChannelCounted`), over `transports` when given, as `name`,
-     *  on the connection of `connectionKey`, else on one of its own: its id once it opened, or the message it ended with. */
+     *  on the connection of `connectionKey`, else on one of its own, through `client` when set: its id once it opened, or
+     *  the message it ended with. */
     openCounted?: (
       transports?: ('sse' | 'ws')[],
-      slot?: { name?: string; connectionKey?: string },
+      slot?: { name?: string; connectionKey?: string; client?: boolean },
     ) => Promise<{ id: string } | { ended: string }>
     /** Sends `msg` on the channel `openCounted()` opened as `name`: its answer, or the message the send failed with. */
     sendCounted?: (msg: string, name?: string) => Promise<string>
@@ -113,6 +114,9 @@ declare global {
     burstReceived?: number
   }
 }
+
+/** The page's own client of the server's `telefunctions` (`+server.ts`), at the relative URL `/_telefunc`. */
+const api = createClient<{ onChannelCounted: typeof onChannelCounted }>()
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -553,9 +557,13 @@ function ChannelDemo() {
       string,
       { channel: { send(msg: string, options: { ack: true }): Promise<string> }; end: Promise<string> }
     >()
-    window.openCounted = async (transports, { name = '', connectionKey = crypto.randomUUID() } = {}) => {
+    window.openCounted = async (
+      transports,
+      { name = '', connectionKey = crypto.randomUUID(), client = false } = {},
+    ) => {
       const context = { connectionKey, ...(transports ? { transports } : {}) }
-      const { id, channel } = await openChannel(withContext(onChannelCounted, { channel: context }))
+      const open = client ? api.onChannelCounted : onChannelCounted
+      const { id, channel } = await openChannel(withContext(open, { channel: context }))
       const end = new Promise<string>((resolve) =>
         channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err))),
       )

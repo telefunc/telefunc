@@ -27,8 +27,8 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
-import { getWireUrl } from './getSessionUrl.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
+import type { Session } from './Session.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -88,7 +88,7 @@ const SSE_FOLD_BYTES = 1024 * 1024
 
 /** Where and how the page posts its SSE channel requests. */
 type SseEndpoint = {
-  telefuncUrl: string
+  session: Session
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
 }
@@ -153,8 +153,8 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({ telefuncUrl, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.endpoint = { telefuncUrl, fetchImpl, userHeaders }
+  constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
+    this.endpoint = { session, fetchImpl, userHeaders }
     this.owner = owner
   }
 
@@ -1132,7 +1132,7 @@ class SseTransport implements UpgradeSource {
 /** Every request the page makes to the server's channel endpoint, a wire's or its leave. Its senders differ only in what
  *  they send and what a failure means to them, so that is all they say. */
 function postChannelRequest(
-  { telefuncUrl, fetchImpl, userHeaders }: SseEndpoint,
+  { session, fetchImpl, userHeaders }: SseEndpoint,
   body: BodyInit,
   init: { signal?: AbortSignal; accept?: string; duplex?: 'half'; keepalive?: true },
 ): Promise<Response> {
@@ -1142,7 +1142,7 @@ function postChannelRequest(
     [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
   }
   if (init.accept) headers.Accept = init.accept
-  return fetchImpl(getMarkedRequestUrl(getWireUrl(telefuncUrl), REQUEST_KIND.SSE), {
+  return fetchImpl(session.requestUrl(REQUEST_KIND.SSE), {
     method: 'POST',
     headers,
     body,
