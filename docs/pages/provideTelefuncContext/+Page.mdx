@@ -53,7 +53,7 @@ app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })
 
 {/* spellcheck-ignore:off */}
 
-> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184). Pass `context` to `telefunc.serve({ request, context })` for HTTP calls, wrap direct server-side rendering calls in `provideTelefuncContext(context, () => api.getTodos())`, and call `getContext()` before any `await`.
+> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184). Pass `context` to `telefunc.serve({ request, context })` for HTTP calls, wrap direct server-side rendering calls in `provideTelefuncContext(context, () => onLoadTodoItems())`, and call `getContext()` before any `await`.
 
 
 ## See also
