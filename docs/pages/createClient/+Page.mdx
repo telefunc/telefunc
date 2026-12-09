@@ -4,6 +4,12 @@ import { Link } from '@brillout/docpress'
 
 Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
 
+| Mode | Setup | `shield()` | Context | When to use |
+|---|---|---|---|---|
+| <Link href="#setup">Setup</Link> | `createClient()` | Runs on every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps (pass a full `url` in React Native) |
+| <Link href="#server-side-rendering">Server-side rendering</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Skipped (in-process) | <Link href="/provideTelefuncContext">The provided `context`</Link> | Calling your own server's telefunctions during SSR |
+| <Link href="#call-another-server">Call another server</Link> | `createClient({ url, headers, fetch })` | Runs on the other server | The other server's `context` | Calling another server, microservice, or Cloudflare service binding |
+
 
 ## Setup
 
