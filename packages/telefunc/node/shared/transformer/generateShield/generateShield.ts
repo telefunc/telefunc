@@ -52,7 +52,16 @@ const projects: Record<string, Project> = {}
 // was generated from, gating staleness so two files with identical
 // source but different import neighborhoods stay separate (different
 // id) and HMR edits regenerate (same id, different code).
-const shieldCache: Map<string, { code: string; shield: string }> = new Map()
+const shieldCache: Map<string, { code: string } & ShieldResult> = new Map()
+
+// `records` are pushed to `generatedShields` only when the shield is served.
+// A batch result that goes unused (stale `code`) must not report its failures.
+type ShieldResult = { shield: string; records: GeneratedShield[] }
+
+function serveShield(result: ShieldResult): string {
+  generatedShields.push(...result.records)
+  return result.shield
+}
 
 // One in-flight batch per tsconfig. Concurrent transform() calls collapse onto it.
 const batchPromises: Map<string, Promise<void>> = new Map()
@@ -64,13 +73,13 @@ async function generateShield(
   exportList: ExportList,
 ): Promise<string> {
   const cached = shieldCache.get(telefuncFilePath)
-  if (cached?.code === telefuncFileCode) return cached.shield
+  if (cached?.code === telefuncFileCode) return serveShield(cached)
 
   const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
   if (tsConfigFilePath) {
     await getOrStartBatch(tsConfigFilePath)
     const fresh = shieldCache.get(telefuncFilePath)
-    if (fresh?.code === telefuncFileCode) return fresh.shield
+    if (fresh?.code === telefuncFileCode) return serveShield(fresh)
     if (process.env.TELEFUNC_SHIELD_DEBUG) {
       // Common cause: an upstream plugin transformed the file before
       // telefunc, so the batch's on-disk read doesn't match this code.
@@ -82,9 +91,9 @@ async function generateShield(
 
   // Per-file fallback: no tsconfig, batch skipped this file (parse
   // error in its export list), or content changed after the batch ran.
-  const shieldCode = generateShieldPerFile(telefuncFileCode, telefuncFilePath, appRootDir, exportList)
-  shieldCache.set(telefuncFilePath, { code: telefuncFileCode, shield: shieldCode })
-  return shieldCode
+  const result = generateShieldPerFile(telefuncFileCode, telefuncFilePath, appRootDir, exportList)
+  shieldCache.set(telefuncFilePath, { code: telefuncFileCode, ...result })
+  return serveShield(result)
 }
 
 function getOrStartBatch(tsConfigFilePath: string): Promise<void> {
@@ -101,14 +110,14 @@ function generateShieldPerFile(
   telefuncFilePath: string,
   appRootDir: string,
   exportList: ExportList,
-): string {
+): ShieldResult {
   const project = ensureProjectHasFile(telefuncFilePath, telefuncFileCode, appRootDir)
   const shields = generateShieldsForFiles(project, [
     { filePath: telefuncFilePath, code: telefuncFileCode, exportList },
   ])
-  const shield = shields.get(telefuncFilePath)
-  assert(shield !== undefined)
-  return shield
+  const result = shields.get(telefuncFilePath)
+  assert(result !== undefined)
+  return result
 }
 
 function ensureProject(tsConfigFilePath: string | null): Project {
@@ -210,7 +219,7 @@ type ShieldFileInput = { filePath: string; code: string; exportList: ExportList 
 function generateShieldsForFiles(
   project: Project & { tsConfigFilePath: null | string },
   files: ShieldFileInput[],
-): Map<string, string> {
+): Map<string, ShieldResult> {
   // Use a unique aggregate filename per call so concurrent invocations on
   // the same project (e.g. parallel per-file fallbacks) don't collide.
   const aggFilePath = path.join(getFilesystemRoot(), `__telefunc_shieldGen_${genRandomId()}.ts`)
@@ -318,9 +327,10 @@ function generateShieldsForFiles(
     return { code: entries ? `\n${applyFn}(${fnRef}, { ${entries} });` : '', failed: false }
   }
 
-  const result = new Map<string, string>()
+  const result = new Map<string, ShieldResult>()
 
   for (const { filePath } of files) {
+    const records: GeneratedShield[] = []
     let shieldCode = [
       'import { shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
       'const __telefunc_t = __telefunc_shield.type;',
@@ -337,12 +347,12 @@ function generateShieldsForFiles(
       if (ret) shieldCode += ret.code
       if (args) shieldCode += args.code
 
-      generatedShields.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
-      if (ret) generatedShields.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
-      if (args) generatedShields.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
+      records.push({ ...common, kind: ShieldKind.Main, failed: d.mainShield === undefined })
+      if (ret) records.push({ ...common, kind: ShieldKind.Return, failed: ret.failed })
+      if (args) records.push({ ...common, kind: ShieldKind.Args, failed: args.failed })
     }
     shieldCode += '\n'
-    result.set(filePath, shieldCode)
+    result.set(filePath, { shield: shieldCode, records })
   }
 
   aggSource.delete()
@@ -486,8 +496,8 @@ async function runBatchForTsConfig(tsConfigFilePath: string): Promise<void> {
 
   const shields = generateShieldsForFiles(project as Project & { tsConfigFilePath: null | string }, inputs)
   for (const { filePath, code } of inputs) {
-    const shield = shields.get(filePath)
-    if (shield !== undefined) shieldCache.set(filePath, { code, shield })
+    const result = shields.get(filePath)
+    if (result !== undefined) shieldCache.set(filePath, { code, ...result })
   }
 
   if (debug) {
@@ -509,9 +519,9 @@ async function testGenerateShield(telefuncFileCode: string): Promise<string> {
   const shields = generateShieldsForFiles(project, [
     { filePath: telefuncFilePath, code: telefuncFileCode, exportList },
   ])
-  const shield = shields.get(telefuncFilePath)
-  assert(shield !== undefined)
-  return shield
+  const result = shields.get(telefuncFilePath)
+  assert(result !== undefined)
+  return result.shield
 }
 
 // Exercises the multi-file primitive directly. Each input is loaded
@@ -530,7 +540,7 @@ async function testGenerateShieldsForFiles(
   }
   assert(project)
   const shields = generateShieldsForFiles(project, inputs)
-  return new Map(inputs.map(({ filePath }, i) => [files[i]!.fileName, shields.get(filePath)!]))
+  return new Map(inputs.map(({ filePath }, i) => [files[i]!.fileName, shields.get(filePath)!.shield]))
 }
 
 function getImportPath(importer: string, importedFile: string) {

@@ -1,6 +1,6 @@
-import { testGenerateShield, testGenerateShieldsForFiles } from './generateShield.js'
+import { logResult, testGenerateShield, testGenerateShieldsForFiles } from './generateShield.js'
 import { Project } from 'ts-morph'
-import { expect, describe, it } from 'vitest'
+import { expect, describe, it, vi } from 'vitest'
 
 // Hook ts-morph's Program.compilerObject getter once for the whole
 // file. When `seenPrograms` is non-null, every getter access records
@@ -610,5 +610,16 @@ export type Y = string`
       const __telefunc_t = __telefunc_shield.type;
       "
     `)
+  })
+})
+
+// Runs last: `logResult()` may only log once per process.
+describe('result recording', () => {
+  it('generateShieldsForFiles returns results without recording them', async () => {
+    await testGenerateShieldsForFiles([{ fileName: 'unserved.telefunc.ts', code: `export function unserved() {}` }])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    logResult('/', '', null)
+    expect(log).not.toHaveBeenCalled()
+    log.mockRestore()
   })
 })
