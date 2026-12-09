@@ -23,8 +23,8 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
     assert(isClientSide || isServerSide)
     const transformed = isClientSide
       ? await transformTelefuncFileClientSide(input, posixId, posixRoot)
-      : await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev, extensions.server)
-    if (!transformed) return
+      : await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev)
+    assert(transformed)
     res = transformed
   }
   // The extension imports go on the first line of code, so the source map's lines stay valid

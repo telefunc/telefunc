@@ -28,13 +28,32 @@ type Extensions = {
 // The hashbang, comments and directives (e.g. 'use client') that must stay at the top of the module
 const PROLOGUE_RE = /^(?:#!.*)?(?:\s|\/\/.*|\/\*[\s\S]*?\*\/|(['"])use [^'"\n]*\1;?)*/
 
-/** Return the `@telefunc/*` extensions declared in the project's package.json. */
+/**
+ * Return the `@telefunc/*` extensions declared in the project's package.json.
+ *
+ * Works in monorepos because it uses Node's module resolution (createRequire)
+ * rather than scanning node_modules directories.
+ */
 function getExtensions(root: string): Extensions {
   const extensions: Extensions = { client: [], server: [], packageDirs: [] }
-  for (const { telefunc, packageDir } of iterateExtensions(root)) {
+  const pkgJsonPath = join(root, 'package.json')
+  const pkgJson = readJson<PackageJson>(pkgJsonPath)
+  if (!pkgJson) return extensions
+
+  const require = createRequire(pkgJsonPath)
+
+  for (const name of Object.keys({ ...pkgJson.dependencies, ...pkgJson.devDependencies })) {
+    if (!name.startsWith('@telefunc/')) continue
+
+    const extPkgJsonPath = tryResolve(require, `${name}/package.json`)
+    if (!extPkgJsonPath) continue
+
+    const telefunc = readJson<PackageJson>(extPkgJsonPath)?.telefunc
+    if (!telefunc) continue
+
     if (telefunc.client !== undefined) extensions.client.push(telefunc.client)
     if (telefunc.server !== undefined) extensions.server.push(telefunc.server)
-    extensions.packageDirs.push(packageDir)
+    extensions.packageDirs.push(toPosixPath(dirname(extPkgJsonPath)))
   }
   return extensions
 }
@@ -59,7 +78,7 @@ async function addExtensionImports(code: string, id: string, extensions: Extensi
 
 /**
  * A module importing `telefunc/client` gets the extensions' client side, also on the server (`createClient()` runs during SSR).
- * A module importing Telefunc's server runtime (`telefunc`, `telefunc/node`, ...) gets their server side.
+ * In a server compile, a module importing Telefunc's server runtime (`telefunc`, `telefunc/node`, ...) gets their server side.
  */
 function getMissingExtensionImports(
   id: string,
@@ -78,35 +97,6 @@ function getMissingExtensionImports(
 function isServerRuntime(specifier: string | undefined): boolean {
   if (specifier === undefined || specifier === 'telefunc/client') return false
   return specifier === 'telefunc' || specifier.startsWith('telefunc/')
-}
-
-/**
- * Yield each `@telefunc/*` extension package declared in the project's package.json
- * along with its `"telefunc"` manifest field.
- *
- * Works in monorepos because it uses Node's module resolution (createRequire)
- * rather than scanning node_modules directories.
- */
-function* iterateExtensions(
-  root: string,
-): Generator<{ telefunc: NonNullable<PackageJson['telefunc']>; packageDir: string }> {
-  const pkgJsonPath = join(root, 'package.json')
-  const pkgJson = readJson<PackageJson>(pkgJsonPath)
-  if (!pkgJson) return
-
-  const require = createRequire(pkgJsonPath)
-
-  for (const name of Object.keys({ ...pkgJson.dependencies, ...pkgJson.devDependencies })) {
-    if (!name.startsWith('@telefunc/')) continue
-
-    const extPkgJsonPath = tryResolve(require, `${name}/package.json`)
-    if (!extPkgJsonPath) continue
-
-    const telefunc = readJson<PackageJson>(extPkgJsonPath)?.telefunc
-    if (!telefunc) continue
-
-    yield { telefunc, packageDir: toPosixPath(dirname(extPkgJsonPath)) }
-  }
 }
 
 function tryResolve(require: ReturnType<typeof createRequire>, request: string): string | null {
