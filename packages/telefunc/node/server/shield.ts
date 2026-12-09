@@ -16,7 +16,6 @@ import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
-import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
@@ -258,16 +257,20 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
-  for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const isShieldKey = Object.hasOwn(obj, key)
+  for (const key of Object.keys(obj)) {
     const res = verifyRecursive(
-      isShieldKey ? obj[key] : undefined,
+      obj[key],
       Object.hasOwn(arg, key) ? arg[key] : undefined,
-      `${breadcrumbs} > ${keyBreadcrumb(key, !isShieldKey)}`,
+      `${breadcrumbs} > [object: value of key \`${key}\`]`,
     )
     if (res !== true) {
       return res
     }
+  }
+  for (const key of Object.keys(arg)) {
+    if (Object.hasOwn(obj, key)) continue
+    const res = verifyRecursive(undefined, arg[key], `${breadcrumbs} > ${keyBreadcrumb(key, isProduction())}`)
+    if (res !== true) return res
   }
   return true
 }
@@ -338,13 +341,13 @@ const type = (() => {
       if (typeof input !== 'object' || input === null || Object.getPrototypeOf(input) !== Object.prototype) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
       }
-      const errorMessages = Object.entries(input)
-        .map(([key, val]) => verifyRecursive(objectType, val, `${breadcrumbs} > ${keyBreadcrumb(key, true)}`))
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
+      const prod = isProduction()
+      for (const key of Object.keys(input)) {
+        const val = (input as Record<string, unknown>)[key]
+        const res = verifyRecursive(objectType, val, `${breadcrumbs} > ${keyBreadcrumb(key, prod)}`)
+        if (res !== true) return res
       }
-      return errorMessages[0]!
+      return true
     }
     markVerifier(verifier)
     verifier.toString = () => {
@@ -475,9 +478,9 @@ function registerShieldType(name: string, verify: (input: unknown) => boolean) {
   typeBag[name] = verifier
 }
 
-// Keys and values sent by the client can hold secrets such as passwords, so production messages leave them out
-function keyBreadcrumb(key: string, isInputKey: boolean): string {
-  return isInputKey && isProduction() ? '[object: value of a key]' : `[object: value of key \`${key}\`]`
+// Keys sent by the client can hold secrets such as passwords, so production messages leave them out
+function keyBreadcrumb(key: string, prod: boolean): string {
+  return prod ? '[object: value of a key]' : `[object: value of key \`${key}\`]`
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {
