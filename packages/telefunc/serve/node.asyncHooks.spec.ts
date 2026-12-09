@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { executionAsyncId } from 'node:async_hooks'
 import { once } from 'node:events'
 import { createServer, get, IncomingMessage, Server, type ServerOptions } from 'node:http'
@@ -13,6 +13,9 @@ import { ClientChannel } from '../wire-protocol/channel/client/ClientChannel.js'
 
 // Its own file, so its own process: on Node 22 the first `AsyncLocalStorage.run()` of a process turns on an async hook
 // for the whole process, after which every promise of it gets an async id.
+
+// After an e2e build, `node_modules` points to that app's server entry, whose settings would apply here.
+vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
 test("an app on `serve({ req, res })` that doesn't call `installWebSocket()` turns on no async hook: its promises get no async id", async () => {
   const telefunc = new Telefunc()
@@ -79,7 +82,7 @@ test.skipIf(!hasProp(new Server(), 'shouldUpgradeCallback', 'function'))(
     for (const server of [normal, refuses]) {
       telefunc.installWebSocket(server)
       if (!hasProp(server, 'shouldUpgradeCallback', 'function')) throw new Error('Upgrade callback missing')
-      request.url = '/_telefunc'
+      request.url = '/_telefunc?_telefunc=ws'
       expect(server.shouldUpgradeCallback(request)).toBe(server === normal)
       request.url = '/other'
       expect(server.shouldUpgradeCallback(request)).toBe(false)
