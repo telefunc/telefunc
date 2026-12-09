@@ -23,7 +23,9 @@ import type { OutboundFrame } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { getWireUrl, pinnedUploadUrl } from './getSessionUrl.js'
+import { pinnedUploadUrl, type Session } from './Session.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { UploadChain, pageLeftUploadReason, type UploadChainEnd } from './UploadChain.js'
 import type { WireRequests } from './postWire.js'
@@ -145,7 +147,7 @@ type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; ws: WebSocket; 
 const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
-  telefuncUrl: string
+  session: Session
   uploadRequests?: Omit<WireRequests, 'url'> | null
   owner: TransportOwner
 }
@@ -166,23 +168,23 @@ class WsTransport implements UpgradeTarget {
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
-  private readonly telefuncUrl: string
+  private readonly session: Session
   private readonly uploadRequests: Omit<WireRequests, 'url'> | null
   private uploadsRefused = false
   private readonly owner: TransportOwner
 
-  constructor({ telefuncUrl, uploadRequests = null, owner }: WsTransportOptions) {
+  constructor({ session, uploadRequests = null, owner }: WsTransportOptions) {
     this.owner = owner
-    this.telefuncUrl = telefuncUrl
+    this.session = session
     this.uploadRequests = uploadRequests
     // React Native has a `window` without `addEventListener`.
     globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
-  /** Read at each connect: the session's URL names its home once the server named it. */
+  /** Read at each connect: the session's URL names its home once the server named it. A relative URL with no page to
+   *  resolve it against throws: the socket isn't opened. */
   private wsUrl(): string {
-    const base = typeof window === 'undefined' ? undefined : window.location.href
-    const url = new URL(getWireUrl(this.telefuncUrl), base)
+    const url = new URL(this.session.requestUrl(REQUEST_KIND.WS), getHttpBaseUrl())
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     // A WebSocket URL may have no fragment.
     url.hash = ''
@@ -212,7 +214,8 @@ class WsTransport implements UpgradeTarget {
     this.abandonedPageLeft()
   }
 
-  async probe(owner: ProbeOwner): Promise<ProbeWire | null> {
+  async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
+    if (signal.aborted) return null
     let ws: WebSocket
     let url: string
     try {
@@ -226,7 +229,14 @@ class WsTransport implements UpgradeTarget {
       if (this.probed === ended) this.probed = null
     })
     this.probed = probe
-    if ((await probe.opened()) === false) return null
+    // Else a socket whose attempt ended stays open till the server answers, keeping a server process alive.
+    const onAbort = () => probe.close()
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      if ((await probe.opened()) === false) return null
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
     // Use the latest ping interval in case it changed while the probe opened.
     probe.setPingInterval(this.pingInterval)
     return probe

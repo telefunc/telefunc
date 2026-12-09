@@ -4,7 +4,7 @@ import { decode, encode, type ChannelFrame } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { END_CAUSE } from '../endCause.js'
 import { ClientBroadcast } from './ClientBroadcast.js'
-import { ClientConnection } from './ClientConnection.js'
+import { Session } from './Session.js'
 
 describe('a broadcast whose wire is stalled', () => {
   /** An SSE downstream that never sends a byte: the RECONCILED that would open sends never comes. */
@@ -86,8 +86,8 @@ describe('a broadcast whose wire is stalled', () => {
   // Room's page declares a want's parts at each change: 4,096 track subscriptions in one loop would build and send 4,096
   // wants, each with every track subscribed so far.
   it('parts changed 4,096 times in one task are one want, read once, which a call made after them carries', () => {
-    const telefuncUrl = `http://test.local/${crypto.randomUUID()}/_telefunc`
-    const page = new ClientBroadcast(channelOptions(telefuncUrl))
+    const session = new Session({ url: 'http://test.local/_telefunc', perCall: false })
+    const page = new ClientBroadcast(channelOptions(session))
     const tracks: string[] = []
     let reads = 0
     for (let i = 0; i < 4_096; i++) {
@@ -97,7 +97,7 @@ describe('a broadcast whose wire is stalled', () => {
         return { tracks: [...tracks] }
       })
     }
-    expect(ClientConnection.unconfirmedWants(telefuncUrl)).toEqual([
+    expect(session.unconfirmedWants()).toEqual([
       { channel: page.id, version: 1, text: false, binary: false, parts: { tracks } },
     ])
     expect(reads).toBe(1)
@@ -106,20 +106,21 @@ describe('a broadcast whose wire is stalled', () => {
 
   // A publish made right after a change of the parts reaches the server after the want that declares it.
   it('parts changed in a task are declared before a publish made after them in that task', () => {
-    const page = new ClientBroadcast(channelOptions(`http://test.local/${crypto.randomUUID()}/_telefunc`))
+    const page = new ClientBroadcast(channelOptions())
     page._setWantParts(() => ({ tracks: ['x'] }))
     page.publish('after').catch(() => {})
     expect(page._attach.unconfirmedWant).toEqual({ version: 1, text: false, binary: false, parts: { tracks: ['x'] } })
     page.abort()
   })
 
-  function channelOptions(telefuncUrl = 'http://test.local/_telefunc') {
+  function channelOptions(session = new Session({ url: 'http://test.local/_telefunc', perCall: false })) {
     return {
       channelId: crypto.randomUUID(),
       key: 'k',
       connection: {
         transports: [CHANNEL_TRANSPORT.SSE],
-        telefuncUrl,
+        fetchImpl: globalThis.fetch,
+        session,
         connectionKey: crypto.randomUUID(),
       },
     }

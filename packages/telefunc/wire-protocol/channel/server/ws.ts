@@ -4,7 +4,7 @@ export type { CloudflareUplinkHooks }
 import { defineHooks, type Hooks, type Message, type Peer } from 'crossws'
 import { handleError } from '../../../node/server/runTelefunc/handleError.js'
 import { enableWebSocket } from '../../../node/server/serverConfig.js'
-import { readRequestUrl } from '../../../utils/getUrlPathname.js'
+import { readRequestUrl } from '../../../utils/readRequestUrl.js'
 import { CHANNEL_TRANSPORT, WS_CLOSE_PAGE_LEFT, WS_CLOSE_REFUSED, WS_CLOSE_WIRE_VERSION } from '../../constants.js'
 import { wireEnd } from '../../refusal.js'
 import { namesWireVersion } from '../../wire/requestKind.js'

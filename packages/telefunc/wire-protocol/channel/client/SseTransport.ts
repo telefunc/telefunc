@@ -27,7 +27,8 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
-import { getWireUrl } from './getSessionUrl.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
+import type { Session } from './Session.js'
 import { answerOf, postAndRead, postWire, type WireRequests } from './postWire.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
@@ -87,7 +88,7 @@ type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; st
 const SSE_FOLD_BYTES = 1024 * 1024
 
 type SseTransportOptions = {
-  telefuncUrl: string
+  session: Session
   fetchImpl: typeof fetch
   userHeaders: Record<string, string> | undefined
   owner: SseTransportOwner
@@ -151,10 +152,11 @@ class SseTransport implements UpgradeSource {
     | { tag: 'active'; upload: StreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
-  constructor({ telefuncUrl, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.requests = { url: () => getWireUrl(telefuncUrl), fetchImpl, userHeaders }
+  constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
+    this.requests = { url: () => session.requestUrl(REQUEST_KIND.SSE), fetchImpl, userHeaders }
     this.owner = owner
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
@@ -1104,7 +1106,7 @@ class SseTransport implements UpgradeSource {
   }
 
   dispose(mode: 'leave' | 'switch' = 'leave'): void {
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()

@@ -9,6 +9,7 @@ import { ServerChannel } from './server/ServerChannel.js'
 import * as server from './server/UploadChain.js'
 import * as client from './client/UploadChain.js'
 import { WsTransport } from './client/WsTransport.js'
+import { Session } from './client/Session.js'
 import type { TransportOwner } from './client/WireLifecycle.js'
 import { ChannelPageLeftError } from './channelErrors.js'
 import { FrameReader } from '../wire/FrameReader.js'
@@ -72,7 +73,7 @@ function transportWithUploadProbe(fetchImpl: typeof fetch, onTransportFrame = vi
     { get: (target, key) => Reflect.get(target, key) ?? (() => {}) },
   ) as TransportOwner
   const transport = new WsTransport({
-    telefuncUrl: 'http://localhost/_telefunc',
+    session: new Session({ url: 'http://localhost/_telefunc', perCall: false }),
     uploadRequests: { fetchImpl, userHeaders: undefined },
     owner,
   })

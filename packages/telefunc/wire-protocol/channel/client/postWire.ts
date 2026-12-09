@@ -2,9 +2,10 @@ export { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, t
 
 import { createPushReadableStream } from '../../../utils/pushReadableStream.js'
 import { encodeSseRequestMetadata, type WireSseRequestMetadata } from '../../wire/envelope.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import { readAnswer } from './readAnswer.js'
 
+/** `url` returns an SSE request's URL, as `Session.requestUrl()` and `pinnedUploadUrl()` make it. */
 type WireRequests = { url: () => string; fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
 type PostOptions = { accept?: string; duplex?: 'half'; keepalive?: true }
 type StreamUpload = ReturnType<typeof openStreamUpload>['upload']
@@ -16,7 +17,7 @@ function postWire(requests: WireRequests, body: BodyInit, signal?: AbortSignal, 
     [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
   }
   if (extra?.accept) headers.Accept = extra.accept
-  return requests.fetchImpl(getMarkedRequestUrl(requests.url(), REQUEST_KIND.SSE), {
+  return requests.fetchImpl(requests.url(), {
     method: 'POST',
     headers,
     body,

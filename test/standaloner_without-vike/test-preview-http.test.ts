@@ -3,7 +3,7 @@ import { runPreview } from './previewTest'
 
 runPreview('pnpm run preview')
 
-test('the first HTTP request uses the telefunction URL from the build', async () => {
+test("the server's first request, a telefunction call, runs a telefunction of the build", async () => {
   const response = await fetch(getServerUrl() + '/api/_telefunc', {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },

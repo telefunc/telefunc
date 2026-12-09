@@ -13,13 +13,14 @@ import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } fr
 import { setAbortController } from '../../../../client/abort.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { abortOnSignal, throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
+import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { wrapProxy } from '../../../../utils/wrapProxy.js'
-import { getGcRegistry } from '../../../../utils/GcRegistry.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
@@ -31,8 +32,8 @@ import { PUMP_TAG } from '../../sendChunks.js'
 
 type CallContext = {
   telefunctionName: string
-  telefuncFilePath: string
-  abortController: AbortController
+  telefuncFilePath?: string
+  abort: CallAbort
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
@@ -125,7 +126,7 @@ async function reviveResponse(
     if (!body.includes(lazy.stem)) continue
     extensionResponseTypes.push(...(await lazy.load()))
     // Aborted during the load, before any revived value listens for it.
-    if (callContext.abortController.signal.aborted) {
+    if (callContext.abort.signal.aborted) {
       throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
     }
   }
@@ -136,9 +137,9 @@ async function reviveResponse(
       // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
       if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
       allCloseHandlers.push(close)
-      const forgetAbort = abortOnSignal(callContext.abortController.signal, abort, callContext)
 
       if (value instanceof PendingValue) {
+        const forgetAbort = callContext.abort.onAbort(abort)
         // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
         //  `parse()` throws before the pending values are awaited.)
         value.promise.then(forgetAbort, forgetAbort)
@@ -148,12 +149,11 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      const forget = getGcRegistry().register(wrapper, close)
-      // Forgotten at its value's end, as the value may keep what its wrapper returned, which keeps the wrapper.
-      onEnd?.(() => {
-        forget()
-        forgetAbort()
-      })
+      ownValue(
+        wrapper,
+        { close, abort, onEnd },
+        { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
+      )
       closeHandlers.set(wrapper, close)
       // This is what the user gets
       return wrapper
@@ -176,7 +176,7 @@ async function reviveResponse(
 
   const { ret } = parsed
   if (isObjectOrFunction(ret)) {
-    setAbortController(ret, callContext.abortController)
+    setAbortController(ret, callContext.abort.controller)
     setCloseHandlers(ret, closeHandlers)
     addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
   }

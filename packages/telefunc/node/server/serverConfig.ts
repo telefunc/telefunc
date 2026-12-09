@@ -1,6 +1,5 @@
 export { configUser as config }
 export { getServerConfig }
-export { getTelefuncUrl }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
@@ -141,14 +140,6 @@ type ChannelConfigResolved = {
 
 /** Telefunc Server Configuration */
 type ConfigUser = {
-  /**
-   * The Telefunc HTTP endpoint URL, e.g. `/api/_telefunc`.
-   *
-   * @default /_telefunc
-   *
-   * https://telefunc.com/telefuncUrl
-   */
-  telefuncUrl?: string
   /** See https://telefunc.com/event-based#naming-convention */
   disableNamingConvention?: boolean
   /** Your `.telefunc.js` files */
@@ -193,7 +184,6 @@ type ConfigUser = {
 }
 
 type ConfigResolved = {
-  telefuncUrl: string
   root: string | null
   disableEtag: boolean
   telefuncFiles: string[] | null
@@ -313,11 +303,6 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
-/** `config.telefuncUrl` as `getServerConfig()` resolves it, without the rest: a server reads it per request. */
-function getTelefuncUrl(): string {
-  return configState.telefuncUrl || '/_telefunc'
-}
-
 function getServerConfig(): ConfigResolved {
   return {
     disableEtag: configState.disableEtag ?? false,
@@ -336,7 +321,6 @@ function getServerConfig(): ConfigResolved {
         }
       })(),
     },
-    telefuncUrl: getTelefuncUrl(),
     telefuncFiles: (() => {
       if (configState.telefuncFiles) {
         return configState.telefuncFiles.map(toPosixPath)
@@ -478,12 +462,10 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(pathIsAbsolute(val), 'config.root should be an absolute path')
     configState.root = val
   } else if (prop === 'telefuncUrl') {
-    assertUsage(typeof val === 'string', 'config.telefuncUrl should be a string')
     assertUsage(
-      val.startsWith('/'),
-      `config.telefuncUrl (server-side) is '${val}' but it should start with '/' (it should be a URL pathname such as '/_telefunc'), see https://telefunc.com/telefuncUrl`,
+      false,
+      "config.telefuncUrl is a client setting: set it on the client only (`import { config } from 'telefunc/client'`), as the server answers Telefunc's requests at any URL, see https://telefunc.com/telefuncUrl",
     )
-    configState.telefuncUrl = val
   } else if (prop === 'telefuncFiles') {
     const wrongType = 'config.telefuncFiles should be a list of paths'
     assertUsage(Array.isArray(val), wrongType)
