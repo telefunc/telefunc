@@ -1,6 +1,5 @@
 export { loadTelefuncFilesUsingVite, applyViteBuildConfig }
 
-import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -18,12 +17,12 @@ const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadT
 
 // Vite's import.meta.glob() returns promises
 type GlobFiles = Record<string, () => Promise<unknown>>
-type ViteEntry = { telefuncFilesGlob: GlobFiles; manifest?: Record<string, unknown> }
+type ViteEntry = { telefuncFilesGlob: GlobFiles }
 
 /** The `.telefunc.js` files Vite found. In development, each request reads them again: added, edited and removed files
  *  take effect at once. */
-async function loadTelefuncFilesUsingVite(failOnFailure = false): Promise<Catalog | null> {
-  const res = await loadViteEntry(failOnFailure)
+async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
+  const res = await loadViteEntry()
   if (!res) return null
   const { telefuncFilesGlob } = res.entry
   return {
@@ -53,7 +52,7 @@ async function applyViteBuildConfig(): Promise<void> {
   await importProductionEntryOnce()
 }
 
-async function loadViteEntry(failOnFailure: boolean): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
+async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
     const viteProvider = 'Vite with `import()`'
     const moduleExports = await importNonRunnableDevEntry()
@@ -65,16 +64,9 @@ async function loadViteEntry(failOnFailure: boolean): Promise<{ entry: ViteEntry
     const moduleExports = await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
     return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
   }
-  if (failOnFailure) {
-    await importProductionEntry(true)
-  } else {
-    await importProductionEntryOnce()
-  }
+  await importProductionEntryOnce()
   const moduleExports = await loadTelefuncFilesWithImportBuild()
-  if (moduleExports === null) {
-    assert(!failOnFailure)
-    return null
-  }
+  if (moduleExports === null) return null
   assertProd()
   const viteProvider = 'Vite with `@brillout/vite-plugin-server-entry`'
   return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
@@ -95,29 +87,20 @@ async function importNonRunnableDevEntry(): Promise<unknown> {
 /** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files and applies
  *  its manifest. */
 async function importProductionEntryOnce(): Promise<void> {
-  globalObject.productionEntry ??= importProductionEntry(false)
+  globalObject.productionEntry ??= importProductionEntry()
   await globalObject.productionEntry
 }
 
-async function importProductionEntry(failOnFailure: boolean): Promise<void> {
+async function importProductionEntry(): Promise<void> {
   await importBundledEntry()
   const existing = await loadTelefuncFilesWithImportBuild()
   if (existing !== null) {
     assert(existing)
     return
   }
-  const tolerateDoesNotExist = !failOnFailure
-  const success = tolerateDoesNotExist
-    ? await importServerProductionEntrySafely()
-    : await importServerProductionEntry({ tolerateDoesNotExist: false })
-  const moduleExports = await loadTelefuncFilesWithImportBuild()
-  if (success === false) {
-    assert(tolerateDoesNotExist)
-    assert(!moduleExports)
-    return
-  }
-  // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`.
-  if (failOnFailure) assert(moduleExports)
+  // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`: it registers nothing.
+  const success = await importServerProductionEntrySafely()
+  if (success === false) assert(!(await loadTelefuncFilesWithImportBuild()))
 }
 
 // `true` only where Vite bundles Telefunc: neither Node nor another bundler sees this import (pluginBundledEntry.ts)

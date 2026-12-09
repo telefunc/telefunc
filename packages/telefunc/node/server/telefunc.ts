@@ -97,7 +97,6 @@ async function runRequest(
 ): Promise<HttpResponse> {
   const httpRequestResolved = {
     ...resolveHttpRequest(httpRequest, response),
-    context: httpRequest.context,
     telefunctions: httpRequest.telefunctions,
     gcRegistry,
   }
