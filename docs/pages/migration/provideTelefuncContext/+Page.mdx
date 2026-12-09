@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-When using `provideTelefuncContext()`, you must now call your telefunction inside the `provideTelefuncContext()` callback:
+Pass a callback to `provideTelefuncContext()`: the context then applies only to the code the callback runs, `serve()` included, and doesn't leak into other requests:
 
 ```ts
 // Environment: server

@@ -34,10 +34,7 @@ import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
-// A subscription finds its Durable Object through AsyncLocalStorage, which a compatibility flag enables. A Worker without
-// it still serves telefunctions and channels; a Broadcast subscribed on the server asks for the flag (broadcast.ts). The
-// specifier is a variable so that the bundler leaves the import to the runtime, and doesn't warn a Worker without the
-// flag about it.
+// A subscription finds its Durable Object through AsyncLocalStorage; the variable specifier leaves the import to the runtime.
 const asyncHooksModule = 'node:async_hooks'
 const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
   () => null,
