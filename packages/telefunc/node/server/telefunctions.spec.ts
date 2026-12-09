@@ -28,14 +28,20 @@ describe('serve({ telefunctions })', () => {
   const telefunctions = {
     getTime: async () => 12345,
     repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
+    count: shield([{ a: shield.type.number }], async ({ a }: { a: number }) => a),
+    named: shield([{ constructor: shield.type.string }], async (named: { constructor: string }) => named.constructor),
   }
 
   it('validates arguments with shield(), and refuses them without', async () => {
     expect(await (await call({ name: 'repeat', args: ['ab', 2] }, telefunctions)).getBody()).toContain('abab')
+    expect(await (await call({ name: 'named', args: [{ constructor: 'x' }] }, telefunctions)).getBody()).toContain(
+      '"x"',
+    )
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ name: 'repeat', args: [2, 3] }, telefunctions)).statusCode).toBe(422)
     expect((await call({ name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
+    expect((await call({ name: 'count', args: [{ a: 1, constructor: 'x' }] }, telefunctions)).statusCode).toBe(422)
   })
 
   it('answers 400 to what it was not passed', async () => {
@@ -100,8 +106,8 @@ describe('createClient()', () => {
   })
 
   it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
-    const session = new Session({ url: '/_telefunc?_telefunc=txt&foo=1#top', perCall: true })
-    expect(session.requestUrl('bin')).toBe(`/_telefunc?_telefunc=bin&foo=1&session=${session.token}#top`)
+    const session = new Session({ url: '/_telefunc?_telefunc=txt&token=a=b&foo=1#top', perCall: true })
+    expect(session.requestUrl('bin')).toBe(`/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}#top`)
   })
 })
 

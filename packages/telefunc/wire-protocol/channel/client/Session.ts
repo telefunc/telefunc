@@ -77,7 +77,11 @@ function withParams(url: string, params: Record<string, string>): string {
   const hash = hashAt === -1 ? '' : url.slice(hashAt)
   const queryAt = beforeHash.indexOf('?')
   const path = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt)
-  const query = new URLSearchParams(queryAt === -1 ? '' : beforeHash.slice(queryAt + 1))
-  for (const [name, value] of Object.entries(params)) query.set(name, value)
-  return `${path}?${query}${hash}`
+  // The app's parameters stay as written: React Native's `URLSearchParams` cuts a value at its second `=`.
+  const query = (queryAt === -1 ? '' : beforeHash.slice(queryAt + 1)).split('&').filter((part) => {
+    const equalsAt = part.indexOf('=')
+    return part !== '' && !Object.hasOwn(params, equalsAt === -1 ? part : part.slice(0, equalsAt))
+  })
+  for (const [name, value] of Object.entries(params)) query.push(`${name}=${encodeURIComponent(value)}`)
+  return `${path}?${query.join('&')}${hash}`
 }
