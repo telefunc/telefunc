@@ -69,6 +69,7 @@ describe('shield', () => {
         '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `number`.',
       )
       expect(shieldApply(telefunction, [{ constructor: 1 }])).toBe(true)
+      expect(shieldApply(telefunction, [Object.assign(Object.create(null), { k: 1 })])).toBe(true)
     }
     {
       const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
@@ -106,6 +107,7 @@ describe('shield', () => {
       expect(shieldApply(telefunction, [{ a: 'x', constructor: 'y' }])).toBe(
         '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `undefined`.',
       )
+      expect(shieldApply(telefunction, [Object.assign(Object.create(null), { a: 'x' })])).toBe(true)
     }
   })
 

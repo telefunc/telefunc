@@ -14,6 +14,6 @@ function isPlainObject(value: unknown): value is PlainObject {
     /* Doesn't work in Cloudlfare Pages workers
     value.constructor === Object
     */
-    value.constructor.name === 'Object'
+    Object.getPrototypeOf(value).constructor?.name === 'Object'
   )
 }
