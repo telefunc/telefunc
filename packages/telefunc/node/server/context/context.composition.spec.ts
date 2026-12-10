@@ -9,6 +9,12 @@ import { TelefuncSSR } from '../../react-streaming/useTelefuncContext.js'
 import type { ServeContext } from '../telefunc.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
 import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
+import {
+  DefaultBroadcastAdapter,
+  getBroadcastAdapter,
+  _resetBroadcastAdapterForTesting,
+  type BroadcastTransport,
+} from '../../../wire-protocol/broadcast/broadcastAdapter.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -21,6 +27,14 @@ async function whoami() {
   await tick()
   const { user, role } = getContext<AppContext>()
   return role ? `${user} (${role})` : user
+}
+
+function userOrNone() {
+  try {
+    return getContext<AppContext>().user
+  } catch {
+    return 'none'
+  }
 }
 
 // An app whose middleware provides the user once, before `serve()` and before its pages call the bound `api`.
@@ -251,13 +265,6 @@ it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` call
 })
 
 it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {
-  const userOrNone = () => {
-    try {
-      return getContext<AppContext>().user
-    } catch {
-      return 'none'
-    }
-  }
   const heard: Record<string, string[]> = {}
   const hear = (name: string) => () => {
     heard[name] ??= []
@@ -336,4 +343,71 @@ it('runs Broadcast callbacks and channel close callbacks without the context of 
       onClose: ['none'],
     }),
   )
+})
+
+it("runs Broadcast callbacks without the context of the request that opened the broadcast transport's connection", async () => {
+  // A broker connection whose messages arrive, as a socket's do, in the context of the code that opened it.
+  const createBroker = () => {
+    const listeners = new Map<string, (payload: never, info: { seq: number; timestamp: number }) => void>()
+    const inbox: (() => void)[] = []
+    const connectedAs: string[] = []
+    let wake: (() => void) | undefined
+    let seq = 0
+    const connect = async () => {
+      for (;;) {
+        for (const deliver of inbox.splice(0)) {
+          connectedAs.push(userOrNone())
+          deliver()
+        }
+        await new Promise<void>((resolve) => (wake = resolve))
+      }
+    }
+    const send = (key: string, payload: unknown) => {
+      const info = { seq: ++seq, timestamp: Date.now() }
+      inbox.push(() => listeners.get(key)?.(payload as never, info))
+      wake?.()
+      return info
+    }
+    const listen = (key: string, onMessage: (payload: never, info: { seq: number; timestamp: number }) => void) => {
+      // As ioredis' `lazyConnect`: the first subscriber connects.
+      if (!wake) void connect()
+      listeners.set(key, onMessage)
+      return () => listeners.delete(key)
+    }
+    const transport: BroadcastTransport = {
+      send,
+      sendBinary: (key, payload) => send(`binary:${key}`, payload),
+      listen,
+      listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
+    }
+    return { transport, connect, connectedAs }
+  }
+  const previous = getBroadcastAdapter()
+  try {
+    for (const connectedBy of ['bob', 'dave']) {
+      const broker = createBroker()
+      _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(broker.transport))
+      // As an app whose module creating the Redis client first loads in Dave's request, under a middleware.
+      if (connectedBy === 'dave') provideTelefuncContext({ user: 'dave' }, () => void broker.connect())
+      const heard: Record<string, string[]> = {}
+      const hear = (name: string) => () => {
+        heard[name] ??= []
+        heard[name].push(userOrNone())
+      }
+      provideTelefuncContext({ user: 'bob' }, () => {
+        Broadcast.subscribe('news', hear('subscribe'))
+        Broadcast.subscribeBinary('news', hear('subscribeBinary'))
+      })
+      const publisher = await provideTelefuncContext({ user: 'alice' }, async () => {
+        await Broadcast.publish('news', 'hello')
+        await Broadcast.publishBinary('news', new Uint8Array([1]))
+        return userOrNone()
+      })
+      expect(publisher).toBe('alice')
+      await vi.waitFor(() => expect(heard).toEqual({ subscribe: ['none'], subscribeBinary: ['none'] }))
+      expect(broker.connectedAs).toEqual(connectedBy === 'dave' ? ['dave', 'dave'] : ['none', 'none'])
+    }
+  } finally {
+    _resetBroadcastAdapterForTesting(previous)
+  }
 })

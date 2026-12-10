@@ -49,7 +49,6 @@ import type { IndexedPeer } from './IndexedPeer.js'
 import type { AttachState, Want } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
 import { Abort } from '../../../node/server/Abort.js'
-import { restoreContext } from '../../../node/server/context/context.js'
 import type { EndingFrame } from '../ChannelLifecycle.js'
 assertIsNotBrowser()
 
@@ -709,20 +708,12 @@ class ServerBroadcast<T = unknown> extends ServerChannel {
 
   private publishBroadcast(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertPublishFitsPage(serialized)
-    // Clear any request context once so broadcast subscribers never see the publisher's.
-    return receiptOf(
-      this.key,
-      restoreContext(null, () => this.broadcastAdapter().publish(this.key, serialized)),
-    )
+    return receiptOf(this.key, this.broadcastAdapter().publish(this.key, serialized))
   }
 
   private publishBinaryBroadcast(data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     assertPublishFitsPage(data)
-    // Clear any request context once so broadcast subscribers never see the publisher's.
-    return receiptOf(
-      this.key,
-      restoreContext(null, () => this.broadcastAdapter().publishBinary(this.key, data)),
-    )
+    return receiptOf(this.key, this.broadcastAdapter().publishBinary(this.key, data))
   }
 
   /** The shield checks text publishes only, as it does text messages. */
@@ -844,11 +835,7 @@ const Broadcast = {
     const adapter = getBroadcastAdapter()
     const serialized = stringifyValue(data, 'publish')
     assertPublishFitsPage(serialized)
-    // Clear any request context once so broadcast subscribers never see the publisher's.
-    return receiptOf(
-      key,
-      restoreContext(null, () => adapter.publish(key, serialized)),
-    )
+    return receiptOf(key, adapter.publish(key, serialized))
   },
   /** Receives publishes to the key. `opened` resolves when the backend registers the subscription or it is removed.
    * https://telefunc.com/channel#broadcast
@@ -867,11 +854,7 @@ const Broadcast = {
   publishBinary(key: string, data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
     const adapter = getBroadcastAdapter()
     assertPublishFitsPage(data)
-    // Clear any request context once so broadcast subscribers never see the publisher's.
-    return receiptOf(
-      key,
-      restoreContext(null, () => adapter.publishBinary(key, data)),
-    )
+    return receiptOf(key, adapter.publishBinary(key, data))
   },
   /** As `subscribe()`, for binary publishes. */
   subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
