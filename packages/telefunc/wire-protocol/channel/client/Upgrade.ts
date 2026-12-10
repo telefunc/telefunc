@@ -112,8 +112,10 @@ type Handoff = {
 type JoiningUpgrade = Handoff & {
   tag: 'joining'
   upgradeId: string
-  buffer: { old: ReceivedFrame[]; new: ReceivedFrame[] }
+  /** The new wire's frames, held until the old wire's last one went. */
+  held: ReceivedFrame[]
   joinTimer: ReturnType<typeof setTimeout>
+  /** When the old wire last delivered a frame. */
   oldDeliveredAt: number
 }
 
@@ -135,14 +137,14 @@ function isUpgradeCompletionFrame(frame: ReceivedFrame): boolean {
   return frame.tag === TAG.FIN || frame.tag === TAG.RECONCILED
 }
 
-/** What a frame a wire delivers is to the connection: `'dispatch'` it outside a flipped handoff; inside one, `'held'`
- *  for the join, `'complete'` to apply as one of the join's completion frames, or `'fallback'` once the handoff's buffer
- *  went past its budget. */
+/** What a frame a wire delivers is to the connection: `'dispatch'` it outside a flipped handoff, or from the old wire
+ *  inside one; else `'held'` for the join, `'complete'` to apply as one of the join's completion frames, or
+ *  `'fallback'` once the handoff's buffer went past its budget. */
 type HandoffFrame = 'dispatch' | 'held' | 'complete' | 'fallback'
 
-/** What a join releases, in the order the server wrote it: the old wire's frames, then the new wire's. The channels its
- *  RECONCILED left out close unacknowledged between them. */
-type JoinRelease = { old: ReceivedFrame[]; deferredOmitted: number[]; new: ReceivedFrame[] }
+/** What a join releases once the old wire's frames all went: the channels its RECONCILED left out, which close
+ *  unacknowledged, then the new wire's frames, in the order the server wrote them. */
+type JoinRelease = { deferredOmitted: number[]; held: ReceivedFrame[] }
 
 /** The connection an upgrade moves from its SSE wire to a WebSocket. */
 interface UpgradeOwner {
@@ -204,13 +206,12 @@ class Upgrade implements ProbeOwner {
     const u = this.state
     if (u.tag !== 'joining') return 'dispatch'
     if (isUpgradeCompletionFrame(frame)) return 'complete'
+    // The old wire's frames were all written before the new wire's: they go as they come.
     if (source === u.from) {
       u.oldDeliveredAt = performance.now()
-      u.buffer.old.push(frame)
-    } else {
-      u.buffer.new.push(frame)
+      return 'dispatch'
     }
-    // Keep the frame that exceeds the budget in case fallback needs to deliver it.
+    u.held.push(frame)
     return this.countBufferedFrame(u, byteLength) ? 'held' : 'fallback'
   }
 
@@ -250,12 +251,11 @@ class Upgrade implements ProbeOwner {
     return null
   }
 
-  /** Disable future upgrades and return any undelivered frames from the old wire. */
-  abandon(): Omit<JoinRelease, 'new'> | null {
+  /** Disable future upgrades, and return the channels the join it ended left to close. */
+  abandon(): number[] {
     const abandoned = this.forget()
     this.state = { tag: 'idle', allowed: false }
-    if (abandoned === null) return null
-    return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
+    return abandoned?.deferredOmitted ?? []
   }
 
   /** Counts a frame into the handoff's buffer; false once the buffer is past its budget. */
@@ -297,7 +297,7 @@ class Upgrade implements ProbeOwner {
     const u = this.state
     if (u.tag !== 'joining' || !u.finReceived || !u.committed) return null
     this.endJoin(u)
-    return { old: u.buffer.old, deferredOmitted: u.deferredOmitted, new: u.buffer.new }
+    return { deferredOmitted: u.deferredOmitted, held: u.held }
   }
 
   private endAttempt(attempt: AbortController): void {
@@ -420,24 +420,24 @@ class Upgrade implements ProbeOwner {
     return heartbeat
   }
 
-  /** Adopt the probe and buffer its payload frames before handing off any completion frames. */
+  /** Adopt the probe and hold its payload frames before handing off any completion frames. */
   private flip(to: UpgradeTarget): ReceivedFrame[] {
     const u = this.state
     assert(u.tag === 'pre-flip')
-    const { tag, attempt, deadline, session, held, ...handoff } = u
+    const { tag, attempt, deadline, session, held: probeFrames, ...handoff } = u
     clearTimeout(deadline)
     session.probeHeartbeat.stop()
-    const buffer: JoiningUpgrade['buffer'] = { old: [], new: [] }
+    const held: ReceivedFrame[] = []
     const completion: ReceivedFrame[] = []
-    for (const frame of held) {
+    for (const frame of probeFrames) {
       if (isUpgradeCompletionFrame(frame)) completion.push(frame)
-      else buffer.new.push(frame)
+      else held.push(frame)
     }
     this.state = {
       ...handoff,
       tag: 'joining',
       upgradeId: session.upgradeId,
-      buffer,
+      held,
       oldDeliveredAt: performance.now(),
       joinTimer: setTimeout(() => this.onJoinTimeout(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS),
     }

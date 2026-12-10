@@ -831,12 +831,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }
   }
 
-  /** Deliver the old wire's frames, close omitted channels, then deliver the new wire's frames and finish the handoff. */
+  /** The old wire's frames all went: close omitted channels, then deliver the new wire's frames and finish the handoff. */
   private releaseJoin(release: JoinRelease | null): void {
     if (release === null) return
-    for (const frame of release.old) this.dispatchFrame(frame)
     this.exchange.closeUnacknowledged(release.deferredOmitted)
-    for (const frame of release.new) this.dispatchFrame(frame)
+    for (const frame of release.held) this.dispatchFrame(frame)
     this.startTtlIfIdle()
     this.onReconcileDue()
   }
@@ -847,16 +846,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   private fallbackToSse(): void {
     if (this.closed) return
-    const abandoned = this.upgrade.abandon()
+    const deferredOmitted = this.upgrade.abandon()
     this.transport.detachHeartbeat()
     this.transport.abandonActiveTransport()
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
-    if (abandoned === null) return
-    // Deliver the old wire's buffered frames after disconnecting so any replies wait for the new wire.
-    for (const frame of abandoned.old) this.dispatchFrame(frame)
-    this.exchange.closeUnacknowledged(abandoned.deferredOmitted)
+    this.exchange.closeUnacknowledged(deferredOmitted)
   }
 
   private drainBufferedFramesToWire(): void {

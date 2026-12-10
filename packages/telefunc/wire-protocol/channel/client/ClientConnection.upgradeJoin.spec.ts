@@ -1,7 +1,7 @@
 // The SSE→WS handoff's join: the client flips to the new wire, then waits for BOTH completion frames — FIN on
-// the old wire, RECONCILED on the new one — before it resumes dispatching. They cross two
-// sockets, so they can arrive in either order, and anything that lands mid-join must be held and
-// replayed in the right order afterwards.
+// the old wire, RECONCILED on the new one — before it dispatches the new wire's frames. They cross two
+// sockets, so they can arrive in either order. The old wire's frames were all written before the new wire's, so they
+// reach their channels as they arrive.
 //
 // The browser e2e proves an upgrade happens and delivers exactly-once; it cannot pin these
 // orderings. This spec drives the REAL ClientConnection against a scripted SSE server and a fake
@@ -254,6 +254,8 @@ function captureReported(): unknown[] {
   return reported
 }
 
+const texts = (frames: DecodedFrame[]) => frames.map((frame) => (frame as { text: string }).text)
+
 const realWebSocket = globalThis.WebSocket
 
 beforeEach(() => {
@@ -266,23 +268,25 @@ afterEach(() => {
 })
 
 describe('SSE→WS handoff join', () => {
-  test('RECONCILED then FIN: held frames replay old wire first, in order', async () => {
+  test("RECONCILED then FIN: the old wire's frames go as they come, the new wire's once FIN came", async () => {
     const h = await upgradeToBarrier()
     const { upgradeId } = await h.barrierSent
 
-    // Both wires keep talking across the join; nothing may reach the channel yet.
-    h.pushOld(encode.text(h.ix, '"old-1"', 1))
+    // The new wire's frame comes first: it waits, while the old wire's goes at once.
     h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
+    h.pushOld(encode.text(h.ix, '"old-1"', 1))
     await settle()
-    expect(h.dispatched).toEqual([])
+    expect(texts(h.dispatched)).toEqual(['"old-1"'])
 
     h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
     await settle()
-    expect(h.dispatched, 'RECONCILED alone must not end the join — FIN is still outstanding').toEqual([])
+    expect(texts(h.dispatched), 'RECONCILED alone must not end the join — FIN is still outstanding').toEqual([
+      '"old-1"',
+    ])
 
     h.pushOld(encode.fin())
     await settle()
-    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"old-1"', '"new-1"'])
+    expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])
   })
 
   test('FIN then RECONCILED: the reordered completion frames still complete the join', async () => {
@@ -292,12 +296,14 @@ describe('SSE→WS handoff join', () => {
     h.pushOld(encode.text(h.ix, '"old-1"', 1))
     h.pushOld(encode.fin())
     await settle()
-    expect(h.dispatched, 'FIN alone must not end the join — RECONCILED is still outstanding').toEqual([])
+    expect(texts(h.dispatched), 'FIN alone must not end the join — RECONCILED is still outstanding').toEqual([
+      '"old-1"',
+    ])
 
     h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
     h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
     await settle()
-    expect(h.dispatched.map((f) => (f as { text: string }).text)).toEqual(['"old-1"', '"new-1"'])
+    expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])
   })
 
   test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {
