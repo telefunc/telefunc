@@ -211,6 +211,7 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
       // This server joins again under the same lease id, which writes its cell anew.
       const member = await Room.join(id)
       const [listed] = (await Room.getParticipants(id)).filter((each) => each.id === member.id)
+      await Room.close(id)
       admin.disconnect()
 
       expect(listed?.isConnected).toBe(true)
@@ -258,6 +259,7 @@ describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s 
         visible: await admin.hexists(values, `m:${visible.id}`),
         hidden: await admin.hexists(values, `m:${hidden}`),
       }
+      await Room.close(id)
       admin.disconnect()
 
       expect({ removed, kept }).toEqual({ removed: 'removed', kept: { visible: 0, hidden: 0 } })
@@ -323,6 +325,7 @@ describe.runIf(runs)('a healthy Room.send() by id', () => {
       await Room.send(id, { id: member.id }, 'counted')
       const stats = await admin.info('commandstats')
       const calls = (command: string) => Number(new RegExp(`^cmdstat_${command}:calls=(\\d+)`, 'm').exec(stats)?.[1])
+      await Room.close(id)
       admin.disconnect()
 
       // 5 scripts. Their reads take 4 values by HGET (the lease the scan finds, the member, and beside it its
