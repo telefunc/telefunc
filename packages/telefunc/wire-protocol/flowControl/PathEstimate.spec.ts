@@ -5,7 +5,7 @@ import { Ingress, PathEstimate } from './PathEstimate.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
+import { LOSSY_CONFIRM_SLACK_MS, WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
@@ -290,6 +290,17 @@ describe('the lossy pace', () => {
       path.handed(1000)
     }
     expect(path.lossyWaitMs(now)).toBeCloseTo(1000 / path.rate, 0)
+  })
+
+  // Waiting all but 10 ms of a round trip and the slack, a value arrives past them where the path takes 20 ms to carry it.
+  test('values fall behind where their wait and their time on the path pass a round trip and the slack', () => {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    send(64 * 1024)
+    deliver()
+    const now = performance.now()
+    const since = now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS - 10)
+    expect(path.fallsBehind(20 * path.rate, since, now)).toBe(true)
+    expect(path.fallsBehind(1, since, now)).toBe(false)
   })
 })
 

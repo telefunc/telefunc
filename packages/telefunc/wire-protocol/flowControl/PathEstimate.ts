@@ -487,8 +487,8 @@ class PathEstimate {
   /** Whether a lossy value of `bytes` goes now: on a path neither contested nor on a prior, alone or where there is
    *  room; else alone, or within two round trips' worth of room once its pace let the last go, so newer values wait here,
    *  where they can take its place, rather than behind it on the path. One that goes holds the pace for its time at the
-   *  round's gain on the capacity (`GAIN_CYCLE`); while less than a round trip's worth is in flight, the pace yields but
-   *  to drain a queue, so the path is kept full. */
+   *  round's gain on the rate (`GAIN_CYCLE`), less while a queue stands; while less than a round trip's worth is in
+   *  flight, the pace yields but to drain a queue, so the path is kept full. */
   takesLossy(bytes: number, now: number): boolean {
     const { flight } = this
     if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior))
@@ -499,7 +499,7 @@ class PathEstimate {
       this.nextRound()
     }
     const gain = this.onPrior ? LOSSY_GAIN : (GAIN_CYCLE[this.cycle] as number)
-    const rate = this.capacity * (gain < 1 && this.queued === 0 ? 1 : gain)
+    const rate = this.rate * (gain < 1 && this.queued === 0 ? 1 : gain)
     // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
     const ahead = now < this.lossyAt - CLOCK_MS
     const paced = ahead && (gain < 1 || flight >= this.capacity * this.baseRtt)
@@ -530,13 +530,11 @@ class PathEstimate {
   }
 
   /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path, so a newer one takes
-   *  their place: the oldest waited past a round trip, its feedback's gap and the slack, or the path carries them in no
-   *  less than the slack (plus the feedback's gap while no queue stands, so batched receipts don't look like a stall). */
+   *  their place: the path carries the last of them no sooner than a round trip, its feedback's gap and the slack after
+   *  the oldest began to wait. */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
-    const { round, feedbackGap } = this
-    if (now - oldestAt > round + feedbackGap + LOSSY_CONFIRM_SLACK_MS) return true
-    const budget = this.queued > 0 ? LOSSY_CONFIRM_SLACK_MS : feedbackGap + LOSSY_CONFIRM_SLACK_MS
-    return this.measured && bytes / this.capacity >= budget
+    const carried = this.measured ? bytes / this.capacity : 0
+    return now - oldestAt + carried > this.round + this.feedbackGap + LOSSY_CONFIRM_SLACK_MS
   }
 }
 

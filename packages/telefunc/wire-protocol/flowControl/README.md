@@ -29,7 +29,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 
 - A **queue** is a forward leg past its least by more than `max(QUEUE_SLACK_MS, baseRtt / 4)`, where arrivals spread out past their sends. A **quiet round** is a timed receipt with no queue, a cadence after the last.
 - **`calm` lossy values are ungated:** a value goes when the path is empty or `room() > 0`. Its marks ride, at most once per round trip or per `LOSSY_CONFIRM_SLACK_MS / 2`, whichever is longer.
-- **`measuring` (once measured), `contested`, and a capacity on its prior pace lossy values.** A value that finds no room waits in its `LossyStream`, where a newer one may replace it.
+- **`measuring` (once measured), `contested`, and a capacity on its prior pace lossy values.** A value that finds no room waits in its `LossyStream`, where a newer one replaces those waiting once the path would carry the last of them no sooner than `baseRtt + feedbackGap + LOSSY_CONFIRM_SLACK_MS` after the oldest began to wait. Each value counts its frame's bytes.
 
 ## Capacity: delivery rate and gain cycle
 
@@ -38,7 +38,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
   - The capacity is the fastest of the last `BUSY_ROUNDS` (10).
   - A busy run that begins on an empty path is timed from its own start.
 - **Idle prior:** after an idle past `LOSSY_RTT_WINDOW_MS`, the capacity is kept as a prior. Lossy values go at 1.25× its pace until a receipt confirms or replaces it.
-- **ProbeBW gain cycle (`GAIN_CYCLE = [1.25, 0.75, 1, 1, 1, 1, 1, 1]`):** one round per cadence. A path that turns contested enters at 0.75×, which drains only while a queue stands (else 1×).
+- **ProbeBW gain cycle (`GAIN_CYCLE = [1.25, 0.75, 1, 1, 1, 1, 1, 1]`):** one round per cadence, on the rate: the capacity, less a quarter while a queue stands. A path that turns contested enters at 0.75×, which drains only while a queue stands (else 1×).
   - The 1.25× probe round repeats while no queue stands and it held a value back or raised the capacity, so a faster path is climbed round by round.
   - **Pipe-fill guard:** at a gain of 1× or more, the pace yields while less than `capacity × baseRtt` is in flight. A value that goes ahead of the pace leaves no debt: the pace runs on from it.
   - **Flight cap:** `capacity × (2 × baseRtt + cadence + feedbackGap)`.

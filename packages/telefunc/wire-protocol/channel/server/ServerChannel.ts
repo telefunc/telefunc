@@ -122,9 +122,9 @@ const UNHELD_MESSAGE_TEXT =
 
 /** A `sendAck` awaiting the peer's ACK_RES. */
 type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
-/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `held` is what it holds
- *  while it waits. */
-type LossySend = { data: EntryData; held: number }
+/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `bytes` is its frame's,
+ *  which its path carries, and `held` what it holds while it waits. */
+type LossySend = { data: EntryData; bytes: number; held: number }
 /** A lossy send, and what it holds. */
 type LossyBehind = { tag: typeof TAG.TEXT | typeof TAG.BINARY; data: EntryData; bytes: number; held: number }
 /** Whether a reliable send is admitted now. At most one reliable send waits for memory: while it waits, later reliable
@@ -431,7 +431,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private makeLossy({ tag, data, bytes, held }: LossyBehind): void | Promise<void> {
     if (!this.peer) return this.offlineBuffer.pushLossy(tag, data, bytes)
     if (typeof data !== 'string') assertNotDetached(data)
-    this.lossyDelivery().send({ data, held })
+    this.lossyDelivery().send({ data, bytes: HEADER + bytes, held })
   }
 
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
@@ -451,7 +451,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
     const sends = this.lossyDelivery()
     if (!sends.replaces()) return 0
-    return sends.waitingBytes + this.peer.replaceableHeld()
+    let held = this.peer.replaceableHeld()
+    for (const send of sends.waiting()) held += send.held
+    return held
   }
 
   private lossyDelivery(): LossyStream<LossySend> {
@@ -486,7 +488,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       letGo: ({ held }) => this._letGoOffline(held),
       dropReplaceable: () => this.dropReplaceable(),
       outOfCredit: () => this.sendCredit.isOutOfCredit(),
-      bytes: ({ held }) => held,
+      bytes: ({ bytes }) => bytes,
     }
   }
 
