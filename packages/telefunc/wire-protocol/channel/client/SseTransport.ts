@@ -460,11 +460,12 @@ class SseTransport implements UpgradeSource {
     const { link } = this
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
-    // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
-    // the middle of a send.
-    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () =>
-      queueMicrotask(() => this.onUploadRead(upload)),
-    )
+    // As the request reads what it was handed, what it read left, and what waits for it goes; out of the stream's own
+    // call, as it may be in the middle of a send.
+    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () => {
+      this.heartbeat?.noteSent()
+      queueMicrotask(() => this.onUploadRead(upload))
+    })
     // Metadata header first — the server classifies the POST by it; `streamRequest: true`
     // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
     const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
@@ -477,7 +478,7 @@ class SseTransport implements UpgradeSource {
       ended: answerOf(fetch),
       sender: new StreamSender({
         path: link.path,
-        ...recordWriter(body, () => this.heartbeat?.noteSent()),
+        ...recordWriter(body),
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
@@ -1006,8 +1007,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
-    this.heartbeat?.noteSent()
-    return this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
+    const request = this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
       body,
@@ -1015,6 +1015,11 @@ class SseTransport implements UpgradeSource {
       keepalive: extra?.keepalive,
       // @ts-ignore duplex is not yet in TypeScript's RequestInit
       duplex: extra?.duplex,
+    })
+    // The POST left once its answer came: one stuck behind the browser's connection cap, or one that failed, sent nothing.
+    return request.then((response) => {
+      this.heartbeat?.noteSent()
+      return response
     })
   }
 
@@ -1214,10 +1219,7 @@ class SseTransport implements UpgradeSource {
 
 /** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it, a
  *  pass's in one chunk of its own: the request's reader may keep or transfer it, while the replay keeps the frames. */
-function recordWriter(
-  body: PushReadableStream<Uint8Array<ArrayBuffer>>,
-  onSent: () => void,
-): {
+function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
   flush: () => boolean
 } {
@@ -1231,7 +1233,6 @@ function recordWriter(
     return bytes < WIRE_GATHER_BYTES
   }
   const flush = () => {
-    onSent()
     const asks = body.push(concatAll(parts))
     parts.length = 0
     bytes = 0

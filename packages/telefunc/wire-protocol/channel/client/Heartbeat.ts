@@ -21,8 +21,11 @@ class Heartbeat {
   private timer: ReturnType<typeof setTimeout> | null = null
   /** When the wire last delivered a frame, or the heartbeat started. */
   private lastReceivedAt = 0
-  /** When this side last sent a message on the wire, or the heartbeat started. */
+  /** When a message this side sent left on the wire, or the heartbeat started: the transport says (`noteSent`). */
   private lastSentAt = 0
+  /** When the heartbeat last had a PING sent, which the transport may hold before it leaves: the next waits an interval
+   *  from then. */
+  private pingedAt = 0
   /** When the peer last said it took more of what was sent on the wire, or the heartbeat started. */
   private lastConfirmedAt = 0
 
@@ -40,6 +43,7 @@ class Heartbeat {
     const now = performance.now()
     this.lastReceivedAt = now
     this.lastSentAt = now
+    this.pingedAt = now
     this.lastConfirmedAt = now
     this.arm(now + this.intervalMs)
   }
@@ -80,13 +84,15 @@ class Heartbeat {
       return this.onDead()
     }
     this.tick()
-    if (now - this.lastSentAt >= this.intervalMs) {
-      this.lastSentAt = now
+    if (now - Math.max(this.lastSentAt, this.pingedAt) >= this.intervalMs) {
+      this.pingedAt = now
       this.send()
     }
     // The PING's send may have stopped the heartbeat.
     if (this.timer === null) return
-    this.arm(Math.min(this.lastReceivedAt + this.pongTimeoutMs, this.lastSentAt + this.intervalMs))
+    this.arm(
+      Math.min(this.lastReceivedAt + this.pongTimeoutMs, Math.max(this.lastSentAt, this.pingedAt) + this.intervalMs),
+    )
   }
 
   stop(): void {
