@@ -38,6 +38,8 @@ class EventStream implements BufferedWireQueue {
   private eventsBytes = 0
   /** Runs once the stream took all that waited for it. */
   private onTaken: (() => void) | null = null
+  /** When the stream last asked for more. */
+  takenAt = performance.now()
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
@@ -46,10 +48,12 @@ class EventStream implements BufferedWireQueue {
     this.path = new PathEstimate(feedbackFloor)
     // Node yields to the other sockets before encoding queued events. A Web stream may ask from inside `enqueue`.
     const schedule = useNodeStream ? setImmediate : queueMicrotask
-    const onTake = () =>
+    const onTake = () => {
+      this.takenAt = performance.now()
       schedule(() => {
         if (this.pushEvents()) this.sender.asks()
       })
+    }
     const onGone = () => {
       this.letGo()
       onCancel()
@@ -110,6 +114,10 @@ class EventStream implements BufferedWireQueue {
 
   waitsForRoom(): void {
     this.sender.waitsForRoom()
+  }
+
+  seal(last: Uint8Array<ArrayBuffer>): void {
+    this.sender.seal(last)
   }
 
   /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room. */

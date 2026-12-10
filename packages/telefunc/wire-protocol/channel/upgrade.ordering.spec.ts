@@ -31,6 +31,8 @@ function createHarness() {
         path: new PathEstimate(),
         receipt() {},
         waitsForRoom() {},
+        seal: (last) => sent.push(decode(last)),
+        takenAt: 0,
       }),
       close: () => {
         terminated = true

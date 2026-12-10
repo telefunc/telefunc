@@ -182,8 +182,11 @@ class SseTransport implements UpgradeSource {
   async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
     if (this.streamRequest.tag === 'active') {
       assert(this.flushing === false && this.outbox.length === 0)
-      this.streamRequest.upload.sender.finish(buildFrame().frame)
-      this.closeStreamRequest()
+      const { upload } = this.streamRequest
+      this.streamRequest = { tag: 'idle' }
+      // The body ends once the barrier went behind all the upload holds.
+      upload.sender.seal(buildFrame().frame, () => upload.body.close())
+      this.settleDrained()
       return 'emitted'
     }
     // The page leaves this wire: an upload not yet carrying anything goes with it.

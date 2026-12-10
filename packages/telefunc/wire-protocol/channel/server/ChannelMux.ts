@@ -340,7 +340,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
     for (const { channel } of outcome.attached) channel._confirmWant()
     // Sends are sync, so the FIN can't pass anything on the new wire.
-    if (outcome.retiredWire !== null) this.wires.get(outcome.retiredWire)?.sender.send(encode.fin())
+    if (outcome.retiredWire !== null) this.wires.get(outcome.retiredWire)?.sender.seal(encode.fin())
   }
 
   /** The wire's socket sent what it held: what the ledger holds for the wire and the socket no longer holds goes. */
@@ -833,6 +833,8 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** Verifies that the barrier belongs to the session and staged WebSocket before applying it. */
   private handleBarrier(entry: WireEntry, ctrl: BarrierPayload): Promise<ReconcileOutcome> | null {
+    // A page moves off SSE alone, whose stream ends with the FIN behind what it holds.
+    assertProtocol(!entry.sender.wholeMessages, 'BARRIER on a WebSocket')
     const probe = this.stages.probeFor(ctrl.sessionId)
     const stage = probe === undefined ? undefined : this.stages.get(probe)
     const session = entry.holds
@@ -1173,9 +1175,9 @@ class ChannelMux implements UpgradeStagesOwner {
     const { wire, state } = entry
     state.pingTimer.arm(dueAt, () => {
       // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes: a frame
-      // larger than what crosses in that time on the slowest link comes in PIECEs.
+      // larger than what crosses in that time on the slowest link comes in PIECEs. A page reads a wire it moved off.
       const deadline = this.pingDeadlineOf(entry)
-      const deadAt = state.lastReceivedAt + deadline
+      const deadAt = Math.max(state.lastReceivedAt, entry.sender.takenAt) + deadline
       const now = performance.now()
       if (now < deadAt) return this.armPingDeadline(entry, deadAt)
       // Timers run before the sockets are read: after server code that held the event loop past the deadline, the

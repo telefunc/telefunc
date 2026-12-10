@@ -3,7 +3,7 @@ export type { MessageSocket, SocketSenderOwner }
 
 import { WIRE_GATHER_BYTES, WIRE_MARK_GAP_MS } from '../constants.js'
 import { PathEstimate, countsFrontier, type Sizes } from '../flowControl/PathEstimate.js'
-import { FIN_LANE, WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
+import { WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
 import { encode, lengthBytes, writeMessageFrame, type Receipt } from './frame.js'
 import { pieceRoute } from './fragments.js'
 import { readTag, readU16, readU32, SEQ_OFFSET } from './header.js'
@@ -113,7 +113,7 @@ class SocketSender implements WireQueue {
   send(frame: Uint8Array<ArrayBuffer>): void {
     if (this.closed) return
     const tag = readTag(frame)
-    if (!isSequencedTag(tag) && tag !== TAG.FIN) return this.sendControl(frame)
+    if (!isSequencedTag(tag)) return this.sendControl(frame)
     this.mux.push(frame)
     // A publish's head goes only with its body, which follows it at once.
     if (tag !== TAG.PUBLISH_TO) this.release()
@@ -146,7 +146,7 @@ class SocketSender implements WireQueue {
     this.mux.turns((lane, units) => {
       let copyLimited = false
       const turn = this.serve(lane, sizes, () => void (copyLimited = true))
-      if (turn !== 'went' && blocked !== 'copies' && units.length > 0 && lane !== FIN_LANE) {
+      if (turn !== 'went' && blocked !== 'copies' && units.length > 0) {
         blocked = copyLimited ? 'copies' : 'path'
       }
       return turn
