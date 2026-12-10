@@ -262,6 +262,12 @@ it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` call
   expect(html).toContain('<p>alice (admin)</p>')
   expect(await render(createElement(Page))).toContain('<p></p>')
   expect(await provideTelefuncContext({ user: 'alice' }, () => render(createElement(Page)))).toContain('<p>alice</p>')
+  const legacy = async () => {
+    await tick()
+    provideTelefuncContext({ user: 'dave' })
+    return render(createElement(Page))
+  }
+  expect(await legacy()).toContain('<p>dave</p>')
 })
 
 it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {
