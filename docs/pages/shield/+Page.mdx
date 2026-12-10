@@ -30,7 +30,7 @@ The telefunction receives the values your schemas return, so a schema can also c
 
 > With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
 
-> When you pass the schemas or built-in types before the telefunction, the returned function validates calls from both client and server code before the handler runs. Server calls reject with a `ShieldValidationError` that says which argument is wrong. Client calls receive a generic error, and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
+> The telefunction that `shield()` returns validates calls from both client and server code. A server call rejects with a `ShieldValidationError` that says which argument is wrong; a client call receives a generic error, and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
