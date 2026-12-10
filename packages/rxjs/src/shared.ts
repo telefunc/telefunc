@@ -8,6 +8,7 @@ export {
   wireProxyObservable,
   swallowedErrors,
   markSwallowed,
+  isRxSubject,
 }
 export type {
   ObservableMetadata,
@@ -21,7 +22,7 @@ export type {
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import type { Subject, Subscriber } from 'rxjs'
-import { Observable, type Subscription } from 'rxjs'
+import { Observable, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -36,6 +37,11 @@ function markSwallowed(err: unknown) {
 
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
 const SERIALIZER_PREFIX_SUBJECT = '!TelefuncSubject:'
+
+// Not `instanceof Subject`: bundlers like Next.js can load two copies of `rxjs` in one process (rxjs's own `isObservable()` is duck-typed too)
+function isRxSubject(value: unknown): value is Subject<unknown> {
+  return isObservable(value) && typeof (value as Subject<unknown>).next === 'function'
+}
 
 type ObservableMetadata = {
   channelId: string
