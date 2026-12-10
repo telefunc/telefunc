@@ -1,6 +1,6 @@
 // What the server and the browser share: the shape of a task, its bounds, and the names of the participants.
 export { STATUSES, STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, MAX_TASKS, MAX_TAGS, ANIMALS, animalColors }
-export type { Status, Priority, Task, TaskInput, Cursor }
+export type { Status, Priority, Task, TaskInput, Cursor, BoardPresence }
 
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
@@ -30,10 +30,13 @@ type TaskInput = {
 
 type Task = TaskInput & { id: string; boardId: string; code: string; position: number; createdAt: number }
 
-/** Where a participant's pointer is, and the task it drags. Each quarter of `x` is a column, in `STATUSES` order; the
- *  rest of `x` goes from 0 to 1 across that column, and `y` is CSS pixels from the column's top so crossing between
- *  columns of different heights never jumps vertically. */
-type Cursor = { x: number; y: number; draggingId: string | null }
+/** Where a participant's pointer is on the board. Each quarter of `x` is a column, in `STATUSES` order; the rest of `x`
+ *  goes from 0 to 1 across that column, and `y` is CSS pixels from the column's top so crossing between columns of
+ *  different heights never jumps vertically. */
+type Cursor = { x: number; y: number }
+
+/** Ephemeral room presence shared per participant: live cursor and any task card currently being dragged. */
+type BoardPresence = { cursor?: Cursor; draggingId?: string }
 
 const WHITE = '#ffffff'
 const BLACK = '#09090b'

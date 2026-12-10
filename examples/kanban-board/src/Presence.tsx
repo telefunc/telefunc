@@ -1,21 +1,17 @@
-export { useRoom, Avatars, RemoteCursors, cursorPublisher }
+export { useRoom, Avatars, RemoteCursors }
 export type { Joined }
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
-import { RoomError } from '@telefunc/room/client'
+import '@telefunc/room/client'
 import { STATUSES, animalColors, type Cursor, type Status, type Task } from './board'
 import { api } from './useBoard'
 import { TaskCard } from './TaskCard'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
 
-// user decision 2026-12-07: throttle cursor capture (25 fps) and animate remote cursors smoothly via rAF lerp
-const CURSOR_PUBLISH_INTERVAL_MS = 40
 /** Exponential smoothing time constant (ms) for remote cursor rAF interpolation. */
 const CURSOR_SMOOTHING_MS = 35
-/** A cursor that hasn't moved for this long is hidden. */
-const CURSOR_IDLE_MS = 5000
 
 /** Joins the board's room for as long as the component is mounted. */
 function useRoom(boardId: string): Joined | undefined {
@@ -80,45 +76,7 @@ function initials(name: string) {
     .join('')
 }
 
-/** Publishes this tab's cursor at up to 25 fps, letting Telefunc's `lossy: true` transport pace and coalesce under backpressure. */
-function cursorPublisher(joined: Joined) {
-  let latest: Cursor | undefined
-  let lastSent = 0
-  let stopped = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const send = (lossy: boolean) => {
-    clearTimeout(timer)
-    timer = undefined
-    if (stopped || !latest) return
-    const payload = latest
-    latest = undefined
-    lastSent = performance.now()
-    void joined.me.publish(payload, { track: 'cursor', lossy }).catch((err) => {
-      // A newer position replaced it, or the room is gone: nothing to do.
-      if (!(err instanceof RoomError)) console.error(err)
-    })
-  }
-  return {
-    move(cursor: Cursor) {
-      latest = cursor
-      if (stopped) return
-      const wait = lastSent + CURSOR_PUBLISH_INTERVAL_MS - performance.now()
-      if (wait <= 0) send(true)
-      else timer ??= setTimeout(() => send(true), wait)
-    },
-    /** Sends `cursor` now, not lossy: the start and the end of a drag. */
-    flush(cursor: Cursor) {
-      latest = cursor
-      send(false)
-    },
-    stop() {
-      stopped = true
-      clearTimeout(timer)
-    },
-  }
-}
-
-type RemoteMeta = { name: string; draggingId: string | null }
+type RemoteMeta = { name: string; draggingId: string | undefined; isConnected: boolean }
 type Box = { left: number; top: number; width: number }
 type Motion = { cursor: Cursor; x: number; y: number; initialized: boolean }
 
@@ -193,60 +151,62 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
   }, [])
 
   useEffect(() => {
-    const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
-    const remove = (id: string) => {
-      clearTimeout(idleTimers.get(id))
-      idleTimers.delete(id)
-      motionsRef.current.delete(id)
-      setRemotes((all) => {
-        if (!all.has(id)) return all
-        const next = new Map(all)
-        next.delete(id)
-        return next
-      })
-    }
-    const unsubscribe = joined.room.subscribe(
-      (cursor, { from }) => {
-        if (from.id === joined.me.id) return
-        clearTimeout(idleTimers.get(from.id))
-        idleTimers.set(
-          from.id,
-          setTimeout(() => remove(from.id), CURSOR_IDLE_MS),
-        )
-        const existing = motionsRef.current.get(from.id)
+    const unsubscribe = joined.room.onPresence((entries) => {
+      const active = new Map<string, RemoteMeta>()
+      for (const { participant, state } of entries) {
+        if (participant.id === joined.me.id || !state.cursor) continue
+        const existing = motionsRef.current.get(participant.id)
         if (existing) {
-          existing.cursor = cursor
+          existing.cursor = state.cursor
         } else {
-          const initial = project(cursor, boxesRef.current)
-          motionsRef.current.set(from.id, {
-            cursor,
+          const initial = project(state.cursor, boxesRef.current)
+          motionsRef.current.set(participant.id, {
+            cursor: state.cursor,
             x: initial?.x ?? 0,
             y: initial?.y ?? 0,
             initialized: initial !== null,
           })
         }
-        // Only trigger a React render when the peer appears or starts/stops dragging a card.
-        setRemotes((all) => {
-          const prev = all.get(from.id)
-          if (prev && prev.name === from.identity && prev.draggingId === cursor.draggingId) return all
-          const next = new Map(all)
-          next.set(from.id, { name: from.identity!, draggingId: cursor.draggingId })
-          return next
+        active.set(participant.id, {
+          name: participant.identity!,
+          draggingId: state.draggingId,
+          isConnected: participant.isConnected,
         })
-      },
-      { track: 'cursor' },
-    )
-    const stopLeave = joined.room.onLeave((member) => remove(member.id))
+      }
+      for (const id of motionsRef.current.keys()) {
+        if (!active.has(id)) motionsRef.current.delete(id)
+      }
+      // Only trigger a React render when peers appear/leave, reconnect, or start/stop dragging a card.
+      setRemotes((prev) => {
+        if (prev.size === active.size) {
+          let same = true
+          for (const [id, nextMeta] of active) {
+            const prevMeta = prev.get(id)
+            if (
+              !prevMeta ||
+              prevMeta.name !== nextMeta.name ||
+              prevMeta.draggingId !== nextMeta.draggingId ||
+              prevMeta.isConnected !== nextMeta.isConnected
+            ) {
+              same = false
+              break
+            }
+          }
+          if (same) return prev
+        }
+        return active
+      })
+    })
     return () => {
       unsubscribe()
-      stopLeave()
-      for (const timer of idleTimers.values()) clearTimeout(timer)
+      motionsRef.current.clear()
+      setRemotes(new Map())
     }
   }, [joined])
 
   return (
     <div ref={overlay} className="cursors" aria-hidden>
-      {[...remotes].map(([id, { name, draggingId }]) => {
+      {[...remotes].map(([id, { name, draggingId, isConnected }]) => {
         const { color, ink } = animalColors(name)
         const dragged = draggingId && tasks.find((task) => task.id === draggingId)
         const motion = motionsRef.current.get(id)
@@ -257,7 +217,7 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
               if (el) elsRef.current.set(id, el)
               else elsRef.current.delete(id)
             }}
-            className="cursor"
+            className={isConnected ? 'cursor' : 'cursor cursor--offline'}
             style={{
               visibility: motion?.initialized ? 'visible' : 'hidden',
               transform: motion?.initialized ? `translate3d(${motion.x}px, ${motion.y}px, 0)` : undefined,

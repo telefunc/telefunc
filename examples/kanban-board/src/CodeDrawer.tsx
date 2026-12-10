@@ -25,9 +25,9 @@ const telefunctions = {
     db().select().from(tasks).where(eq(tasks.boardId, boardId)).live(),
   ),
 
-  // Realtime room on Durable Objects: presence + lossy cursor & drag track.
+  // Realtime room on Durable Objects: roster + RAM-only participant presence.
   joinBoard: shield(z.string(), async (boardId) => {
-    const room = await Room.getOrCreate<{}, {}, Cursor>(\`kanban:\${boardId}\`)
+    const room = await Room.getOrCreate<{}, {}, never, BoardPresence>(\`kanban:\${boardId}\`)
     const me = await room.join({ identity: randomAnimal() })
     return { room, me }
   }),
@@ -55,6 +55,8 @@ const worker = {
 const CLIENT_CODE = `import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { live } from '@telefunc/live/tanstack-query'
+import '@telefunc/room/client'
+import type { ParticipantPresence } from '@telefunc/room/client'
 import { createClient } from 'telefunc/client'
 import type { Telefunctions } from './worker'
 
@@ -78,19 +80,14 @@ function Board({ boardId }: { boardId: string }) {
   // Live online avatars — updates as people join and leave.
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
 
-  // Live cursors + dragged-card previews over a lossy track.
-  const [cursors, setCursors] = useState(new Map<string, Cursor>())
-  useEffect(
-    () =>
-      room.subscribe(
-        (cursor, { from }) => setCursors((m) => new Map(m).set(from.id, cursor)),
-        { track: 'cursor' },
-      ),
-    [room],
-  )
+  // Live cursors + dragged-card previews via ephemeral room presence (~30/s coalescing, instant for late joiners).
+  const [presence, setPresence] = useState<readonly ParticipantPresence<{}, never, BoardPresence>[]>([])
+  useEffect(() => room.onPresence(setPresence), [room])
 
-  const onPointerMove = (cursor: Cursor) =>
-    me.publish(cursor, { track: 'cursor', lossy: true })
+  const onPointerMove = (cursor: Cursor) => me.updatePresence({ cursor })
+  const onPointerLeave = () => me.setPresence(null)
+  const onDragStart = (draggingId: string) => me.updatePresence({ draggingId })
+  const onDragEnd = () => me.updatePresence({ draggingId: undefined })
 
   const moveTask = (id: string, status: Status) => api.moveTask({ id, status })
   const createTask = (id: string, task: TaskInput) => api.createTask({ boardId, id, task })

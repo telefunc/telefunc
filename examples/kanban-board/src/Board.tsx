@@ -25,10 +25,10 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { STATUSES, STATUS_LABELS, type Cursor, type Status, type Task } from './board'
 import { useBoard } from './useBoard'
-import { Avatars, RemoteCursors, cursorPublisher, useRoom, type Joined } from './Presence'
+import { Avatars, RemoteCursors, useRoom, type Joined } from './Presence'
 import { TaskCard } from './TaskCard'
 import { TaskModal, errorMessage } from './TaskModal'
 import { CodeDrawer } from './CodeDrawer'
@@ -80,8 +80,6 @@ function Board({
   const cardRects = useRef(new Map<string, { left: number; top: number }>())
   const wasDragging = useRef(false)
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
-  const publisher = useMemo(() => joined && cursorPublisher(joined), [joined])
-  useEffect(() => () => publisher?.stop(), [publisher])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -164,7 +162,7 @@ function Board({
   }, [notice])
 
   /** Where the pointer is, in the column under it or the nearest one: a peer may show other columns, or none. */
-  function cursorAt(event: { clientX: number; clientY: number }, draggingId: string | null): Cursor | null {
+  function cursorAt(event: { clientX: number; clientY: number }): Cursor | null {
     const boardEl = area.current
     if (!boardEl) return null
     const shown = [...boardEl.querySelectorAll<HTMLElement>(':scope > [data-status]')]
@@ -181,7 +179,6 @@ function Board({
       // Below 1, so that the right edge stays in this column's quarter.
       x: (index + clamp((event.clientX - rect.left) / rect.width, 0.9999)) / STATUSES.length,
       y: Math.max(0, Math.round(event.clientY - rect.top)),
-      draggingId,
     }
   }
 
@@ -193,8 +190,8 @@ function Board({
     const id = String(active.id)
     setActiveId(id)
     setDragOrder([...board.tasks])
-    const cursor = cursorAt(lastPointer.current, id)
-    if (cursor) publisher?.flush(cursor)
+    const cursor = cursorAt(lastPointer.current)
+    joined?.me.updatePresence(cursor ? { cursor, draggingId: id } : { draggingId: id })
   }
 
   function onDragOver({ active, over }: DragOverEvent) {
@@ -235,8 +232,7 @@ function Board({
     const finalList = dragOrder
     setActiveId(null)
     setDragOrder(null)
-    const cursor = cursorAt(lastPointer.current, null)
-    if (cursor) publisher?.flush(cursor)
+    joined?.me.updatePresence({ draggingId: undefined })
 
     if (!original || !finalList) return
     const moved = finalList.find((t) => t.id === id)
@@ -261,8 +257,7 @@ function Board({
   function onDragCancel() {
     setActiveId(null)
     setDragOrder(null)
-    const cursor = cursorAt(lastPointer.current, null)
-    if (cursor) publisher?.flush(cursor)
+    joined?.me.updatePresence({ draggingId: undefined })
   }
 
   return (
@@ -311,8 +306,11 @@ function Board({
           className="board-scroll"
           onPointerMove={(event) => {
             lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
-            const cursor = cursorAt(event, activeId)
-            if (cursor) publisher?.move(cursor)
+            const cursor = cursorAt(event)
+            if (cursor) joined?.me.updatePresence({ cursor })
+          }}
+          onPointerLeave={() => {
+            if (!activeId) joined?.me.setPresence(null)
           }}
         >
           <DndContext

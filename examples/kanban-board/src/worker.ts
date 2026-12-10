@@ -9,7 +9,7 @@ import { Room } from '@telefunc/room'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
-import { ANIMALS, MAX_TAGS, MAX_TASKS, PRIORITIES, STATUSES, type Cursor } from './board'
+import { ANIMALS, MAX_TAGS, MAX_TASKS, PRIORITIES, STATUSES, type BoardPresence } from './board'
 import { assertCanWrite, assertClean } from './guardrails'
 import { starterTasks, tasks } from './schema'
 
@@ -41,7 +41,7 @@ const telefunctions = {
       .live(),
   ),
   joinBoard: shield(z.string().min(1).max(40), async (boardId) => {
-    const room = await Room.getOrCreate<{}, {}, Cursor>(`kanban:${boardId}`)
+    const room = await Room.getOrCreate<{}, {}, never, BoardPresence>(`kanban:${boardId}`)
     const me = await room.join({ identity: ANIMALS[Math.floor(Math.random() * ANIMALS.length)]! })
     return { room, me }
   }),
