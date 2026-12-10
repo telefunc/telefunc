@@ -13,6 +13,7 @@ import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
 import { Demands } from '../../flowControl/Demands.js'
+import { TaskEnd } from '../../flowControl/TaskEnd.js'
 import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
 import type { PathEstimate } from '../../flowControl/PathEstimate.js'
 import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
@@ -52,6 +53,16 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** What waits for the path to take more: lossy values (`LossyStream`). */
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
+  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed, then the message. */
+  private readonly taskEnd = new TaskEnd([
+    () => this.demands.endTask(),
+    () => this.ingress.endTask(),
+    () => {
+      const { mode } = this
+      if (mode.kind === 'socket') mode.sender.endTask()
+      else mode.queue.endTask()
+    },
+  ])
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
@@ -82,7 +93,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
         send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval }) }
+      const sender = new SocketSender({ socket, owner: this, pingInterval, touchTaskEnd: this.touchTaskEnd })
+      this.mode = { kind: 'socket', sender }
     } else {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
@@ -92,8 +104,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
         this.lastSentAt = performance.now()
         return this.ingress.riderIfChanged()
       })
+      queue.endsTasksOn(this.touchTaskEnd)
     }
-    this.demands = new Demands(this.path, (frame) => this.send(frame))
+    this.demands = new Demands({ path: this.path, send: (frame) => this.send(frame), touchTaskEnd: this.touchTaskEnd })
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
@@ -161,6 +174,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   sendReceipt(frame: Uint8Array<ArrayBuffer>): void {
     this.send(frame)
   }
+
+  /** `IngressOwner`: what the wire's parts owe goes as this task ends. */
+  readonly touchTaskEnd = (): void => this.taskEnd.touch()
 
   /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
   rider(): Uint8Array<ArrayBuffer> | null {

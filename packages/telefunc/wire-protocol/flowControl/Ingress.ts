@@ -13,6 +13,8 @@ const SPREAD_SLACK_MS = 30
 interface IngressOwner {
   /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`riderIfChanged`). */
   sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void
+  /** Has the ingress's `endTask` run as this task ends: the wire's `TaskEnd`. */
+  touchTaskEnd(): void
 }
 
 const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-control': 1, 'urgent-flow-control': 2 }
@@ -39,8 +41,6 @@ class Ingress {
   private readonly released = new Set<number>()
   /** The most urgent receipt owed, null for none. */
   private owed: Urgency | null = null
-  /** A receipt owed past riding goes as this task ends. */
-  private sending = false
 
   constructor(owner: IngressOwner) {
     this.owner = owner
@@ -98,13 +98,11 @@ class Ingress {
   private owe(urgency: Urgency): void {
     if (this.owed !== null && URGENCY_RANK[urgency] <= URGENCY_RANK[this.owed]) return
     this.owed = urgency
-    if (urgency === 'acknowledgement' || this.sending) return
-    this.sending = true
-    queueMicrotask(this.sendOwed)
+    if (urgency !== 'acknowledgement') this.owner.touchTaskEnd()
   }
 
-  private readonly sendOwed = (): void => {
-    this.sending = false
+  /** As the task ends, a receipt owed past riding goes. */
+  endTask(): void {
     const urgency = this.owed
     // A message formed meanwhile took what was owed as its rider.
     if (urgency === null || urgency === 'acknowledgement') return

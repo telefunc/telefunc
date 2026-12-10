@@ -28,6 +28,8 @@ function createHarness() {
         copiedBytes: 0,
         whenTaken() {},
         ridesWith() {},
+        endsTasksOn() {},
+        endTask() {},
         whenLetGo: (onLetGo) => onLetGo(),
         path: new PathEstimate(),
         receipt() {},

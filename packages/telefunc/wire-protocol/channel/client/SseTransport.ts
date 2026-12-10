@@ -43,6 +43,7 @@ import { SseEvents } from '../../wire/SseEvents.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
+import { reportUncaught } from '../../../utils/reportUncaught.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
@@ -127,6 +128,12 @@ class SseTransport implements UpgradeSource {
   private readonly flushScheduler = new DeadlineScheduler(() => {
     void this.flushOutbox()
   })
+  /** A frame's deadline passed or a whole POST is held: the outbox goes at the `TaskEnd` run after the one that raised
+   *  it (`endTask`), so that a receipt the stream's reads still queued in this task owe shares its POST rather than
+   *  taking one of its own. */
+  private postDue: 'no' | 'raised' | 'due' = 'no'
+  /** The timers that send a PING held past its deadline alone (`unholdPing`). */
+  private readonly pingHolds = new Set<ReturnType<typeof setTimeout>>()
   /** Bytes pushed to the outbox since `foldOutbox` last folded: when to fold, not what. */
   private unfolded = 0
   /** The next POST's body, as far as `foldOutbox` built it. */
@@ -309,20 +316,40 @@ class SseTransport implements UpgradeSource {
     if (this.flushScheduler.pending && this.hasWire()) this.flushScheduler.schedule(deadline)
     else this.scheduleFlush()
     // A whole POST is held: it goes without waiting out the throttle, which would cap an upload at a POST per throttle.
-    // It goes as the task ends, a microtask after the demands its frames raised (`Demands`), which go with them.
-    if (deadline <= now || this.headroom() <= 0) queueMicrotask(() => queueMicrotask(this.flushNow))
+    // It goes as the task ends, with the demands its frames raised.
+    if (deadline <= now || this.headroom() <= 0) {
+      if (this.postDue === 'no') this.postDue = 'raised'
+      this.link.touchTaskEnd()
+    }
   }
-
-  private readonly flushNow = (): void => void this.flushOutbox()
 
   /** The link of a new wire: its RECEIPTs and RECEIPT_REQs go as its other frames do. */
   private newLink(): WireLink {
     // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
     // a batch POST's turn, a throttle apart, till its upload carries it.
-    const link: WireLink = new WireLink(new PathEstimate(this.flushThrottleMs), (frame, kind) => {
-      if (this.link === link) this.sendFrame({ kind, frame })
+    const link: WireLink = new WireLink({
+      path: new PathEstimate(this.flushThrottleMs),
+      send: (frame, kind) => {
+        if (this.link === link) this.sendFrame({ kind, frame })
+      },
+      endTask: () => {
+        if (this.link === link) this.endTask()
+      },
     })
     return link
+  }
+
+  /** As the task ends, behind the demands and the receipt it raised: what the upload was handed, or a POST due. */
+  private endTask(): void {
+    const { streamRequest } = this
+    if (streamRequest.tag !== 'idle' && streamRequest.tag !== 'failed') streamRequest.upload.sender.endTask()
+    if (this.postDue === 'raised') {
+      this.postDue = 'due'
+      return this.link.touchTaskEnd()
+    }
+    if (this.postDue === 'no') return
+    this.postDue = 'no'
+    void this.flushOutbox()
   }
 
   /** While a POST is out, folds the outbox into the next body a MiB at a time: the flush after copies only the rest. */
@@ -456,6 +483,7 @@ class SseTransport implements UpgradeSource {
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
         rider: () => link.ingress.riderIfChanged(),
         asking,
+        touchTaskEnd: link.touchTaskEnd,
         // The request read all that waited: what waits for the drain went.
         onTaken: () => {
           if (this.streamRequest.tag === 'active') this.settleDrained()
@@ -560,11 +588,7 @@ class SseTransport implements UpgradeSource {
       }
     } catch (err) {
       // A failed read ends the wire as its end does; a malformed frame of the server's is also reported as uncaught.
-      if (err instanceof ProtocolViolationError) {
-        queueMicrotask(() => {
-          throw err
-        })
-      }
+      if (err instanceof ProtocolViolationError) reportUncaught(err)
     } finally {
       reader.cancel()
       // Only the active reader can clear the transport's state.
@@ -955,8 +979,9 @@ class SseTransport implements UpgradeSource {
 
   /** A PING still held at its deadline goes alone: the next POST would bring it past the server's ping deadline. */
   private unholdPing(entry: OutboxEntry): void {
-    setTimeout(
+    const timer = setTimeout(
       () => {
+        this.pingHolds.delete(timer)
         const at = this.outbox.indexOf(entry)
         if (!this.flushing || at === -1) return
         this.outbox.splice(at, 1)
@@ -965,6 +990,7 @@ class SseTransport implements UpgradeSource {
       },
       Math.max(0, entry.deadline - performance.now()),
     )
+    this.pingHolds.add(timer)
   }
 
   /** Every request this transport makes. Its senders differ only in what they send and what
@@ -1155,6 +1181,8 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
+    for (const timer of this.pingHolds) clearTimeout(timer)
+    this.pingHolds.clear()
     this.takeOutbox()
     this.dropHeld()
     this.folded = null

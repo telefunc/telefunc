@@ -34,6 +34,8 @@ type SocketSenderOptions = {
   socket: MessageSocket
   owner: SocketSenderOwner
   pingInterval: number
+  /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
+  touchTaskEnd: () => void
 }
 
 /** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message; a frame larger
@@ -55,16 +57,19 @@ class SocketSender implements WireQueue {
   private gatheredAtOnce = false
   /** What returns the frames that ride in the next message handed to the socket (see `carry`). */
   private readonly carried: (() => Uint8Array<ArrayBuffer> | null)[] = []
-  private endQueued = false
+  private readonly touchTaskEnd: () => void
+  /** This task gathered frames, which go as it ends. */
+  private gatheredInTask = false
   /** Looks again while data waits for copy room another wire frees. */
   private timer: ReturnType<typeof setTimeout> | null = null
   /** The wire's ping interval, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
   private pingInterval: number
   private closed = false
 
-  constructor({ socket, owner, pingInterval }: SocketSenderOptions) {
+  constructor({ socket, owner, pingInterval, touchTaskEnd }: SocketSenderOptions) {
     this.socket = socket
     this.owner = owner
+    this.touchTaskEnd = touchTaskEnd
     this.copiesOnSend = socket.copiesOnSend === true
     this.pingInterval = pingInterval
   }
@@ -258,15 +263,15 @@ class SocketSender implements WireQueue {
     this.gatheredBytes += frame.byteLength
     if (!data) this.gatheredAtOnce = true
     this.counted(frame)
-    if (this.endQueued) return
-    this.endQueued = true
-    queueMicrotask(this.endTask)
+    this.gatheredInTask = true
+    this.touchTaskEnd()
   }
 
   /** As the task ends, what it gathered goes, with a mark where enough went unmarked: control frames as well as data,
    *  so that a large one, a RECONCILE, is confirmed as it arrives. */
-  private readonly endTask = (): void => {
-    this.endQueued = false
+  endTask(): void {
+    if (!this.gatheredInTask) return
+    this.gatheredInTask = false
     const mark = this.path.takeDueMark(performance.now(), null)
     if (mark !== null) this.gather(mark, false)
     this.flush()

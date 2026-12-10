@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Ingress } from './Ingress.js'
 import { PathEstimate } from './PathEstimate.js'
+import { TaskEnd } from './TaskEnd.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
@@ -10,6 +11,13 @@ import { LOSSY_CONFIRM_SLACK_MS, WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES 
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
+
+/** An ingress on a wire of its own, whose receipts owed past riding go to `sendReceipt` as the task ends. */
+function ingressOf(sendReceipt: () => void): Ingress {
+  const taskEnd = new TaskEnd([() => ingress.endTask()])
+  const ingress = new Ingress({ sendReceipt, touchTaskEnd: taskEnd.touch })
+  return ingress
+}
 
 /** The RECEIPT_REQ `frame` decoded, which must be one. */
 function reqOf(frame: Uint8Array<ArrayBuffer> | null) {
@@ -152,7 +160,7 @@ describe('marks', () => {
 describe("a mark's receipt", () => {
   test('goes as this task ends, urgent where its sender waits on it', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.marked({ mark: 1, demand: { roundUs: 0, rows: [] }, sentMs: null })
     expect(sendReceipt).not.toHaveBeenCalled()
     await Promise.resolve()
@@ -165,7 +173,7 @@ describe("a mark's receipt", () => {
 
   test('carries the grants its demand calls for, all in one receipt', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.marked({ mark: 7, demand: { roundUs: 0, rows: [] }, sentMs: null })
     for (const ix of [1, 2, 3])
       ingress.grant(ix, () => ({ ix, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'urgent-flow-control')
@@ -181,7 +189,7 @@ describe("a mark's receipt", () => {
 
   test('names a channel this side let go once, riding, its grant gone with it', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.grant(4, () => ({ ix: 4, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
     ingress.release(4)
     await Promise.resolve()
@@ -193,7 +201,7 @@ describe("a mark's receipt", () => {
 
   test('a grant that rides goes as urgent as the receipt it rides with', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.grant(1, () => ({ ix: 1, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
     ingress.marked({ mark: 7, demand: null, sentMs: null })
     ingress.grant(2, () => ({ ix: 2, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
@@ -208,7 +216,7 @@ describe('riding marks', () => {
    *  each receipt it sends at once. */
   async function alarms(late: number[]) {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     const sent: (string | null)[] = []
     for (const [n, ms] of late.entries()) {
       ingress.arrived(150 * n + ms)
@@ -238,7 +246,7 @@ describe('riding marks', () => {
 
   test('take marks sent apart past an idle as a new start', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.arrived(0)
     ingress.marked({ mark: 1, demand: null, sentMs: 0 })
     ingress.arrived(60_000)

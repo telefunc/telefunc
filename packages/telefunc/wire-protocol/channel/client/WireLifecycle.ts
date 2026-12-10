@@ -5,6 +5,7 @@ import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { assert, assertUsage } from '../../../utils/assert.js'
+import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
@@ -1135,13 +1136,6 @@ const TRANSPORT_REGISTRY: Record<
   [CHANNEL_TRANSPORT.WS]: ({ session }, owner) => new WsTransport({ session, owner }),
   [CHANNEL_TRANSPORT.SSE]: ({ session, fetchImpl, headers }, owner) =>
     new SseTransport({ session, fetchImpl, userHeaders: headers, owner }),
-}
-
-/** The page reports `err` as uncaught, on its own, and goes on. */
-function reportUncaught(err: unknown): void {
-  queueMicrotask(() => {
-    throw err
-  })
 }
 
 /** Convert a wire error code into the channel close error. */

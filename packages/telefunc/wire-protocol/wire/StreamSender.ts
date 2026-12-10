@@ -27,6 +27,8 @@ type StreamSenderOptions = {
   asking: boolean
   /** Runs each time the stream took all that waited and asks for more. */
   onTaken?: () => void
+  /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
+  touchTaskEnd: () => void
 }
 
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
@@ -44,10 +46,10 @@ class StreamSender {
   private readonly pingInterval: () => number
   private readonly rider: () => Uint8Array<ArrayBuffer> | null
   private readonly onTaken: (() => void) | undefined
+  private readonly touchTaskEnd: () => void
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
-  private endQueued = false
 
   constructor({
     path,
@@ -59,6 +61,7 @@ class StreamSender {
     rider,
     asking,
     onTaken,
+    touchTaskEnd,
   }: StreamSenderOptions) {
     this.path = path
     this.write = write
@@ -68,6 +71,7 @@ class StreamSender {
     this.rider = rider
     this.asking = asking
     this.onTaken = onTaken
+    this.touchTaskEnd = touchTaskEnd
     this.waiting = new WireMux({
       frameOf: (frame: Uint8Array<ArrayBuffer>) => frame,
       sizeOf: unitBytes,
@@ -81,9 +85,7 @@ class StreamSender {
     const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) {
       this.hand(frame)
-      if (this.endQueued) return
-      this.endQueued = true
-      return queueMicrotask(this.endTask)
+      return this.touchTaskEnd()
     }
     this.waiting.push(frame, lane)
     if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
@@ -164,8 +166,8 @@ class StreamSender {
     this.asking = this.flush()
   }
 
-  private readonly endTask = (): void => {
-    this.endQueued = false
+  /** As the task ends, the wire's own frames it handed go to the stream. */
+  endTask(): void {
     this.endPass()
   }
 

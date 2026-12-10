@@ -27,7 +27,7 @@ function createPeer(frames: Uint8Array[]) {
       carry() {},
       rideMs: () => 0,
       bufferedAmount: () => 0,
-      ingress: new Ingress({ sendReceipt() {} }),
+      ingress: new Ingress({ sendReceipt() {}, touchTaskEnd() {} }),
       lossyTakes: () => true,
       lossyFallsBehind: () => false,
       wakeOnRoom() {},

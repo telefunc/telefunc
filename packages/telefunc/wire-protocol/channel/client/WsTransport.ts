@@ -26,6 +26,7 @@ import type { Heartbeat } from './Heartbeat.js'
 import type { Session } from './Session.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
+import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
@@ -59,8 +60,13 @@ class PageSocket {
       onSent()
     }
     const owner = { onRoom, rider: () => this.link.ingress.riderIfChanged() }
-    this.sender = new SocketSender({ socket: { send }, owner, pingInterval })
-    this.link = new WireLink(this.sender.path, (frame) => this.sender.send(frame))
+    const touchTaskEnd = () => this.link.touchTaskEnd()
+    this.sender = new SocketSender({ socket: { send }, owner, pingInterval, touchTaskEnd })
+    this.link = new WireLink({
+      path: this.sender.path,
+      send: (frame) => this.sender.send(frame),
+      endTask: () => this.sender.endTask(),
+    })
   }
 
   /** The tag of the RECONCILED or other frame of the wire's own not yet whole. */
@@ -96,11 +102,7 @@ class PageSocket {
       }
     } catch (err) {
       // A malformed frame of the server's closes the wire, and is also reported as uncaught.
-      if (err instanceof ProtocolViolationError) {
-        queueMicrotask(() => {
-          throw err
-        })
-      }
+      if (err instanceof ProtocolViolationError) reportUncaught(err)
       return false
     }
     for (const { frame, bytes } of read) take(frame, bytes)

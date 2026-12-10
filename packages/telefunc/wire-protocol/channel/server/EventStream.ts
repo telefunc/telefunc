@@ -41,6 +41,8 @@ class EventStream implements BufferedWireQueue {
   private onTaken: (() => void) | null = null
   /** The RECEIPT the wire owes, which rides each chunk (`ridesWith`). */
   private rider: () => Uint8Array<ArrayBuffer> | null = () => null
+  /** Has `endTask` run as the task ends (`endsTasksOn`). */
+  private touchTaskEnd: (() => void) | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
@@ -77,6 +79,11 @@ class EventStream implements BufferedWireQueue {
         assert(this.onTaken !== null)
         this.onTaken()
       },
+      touchTaskEnd: () => {
+        // As `onTaken`, before anything is sent on the stream.
+        assert(this.touchTaskEnd !== null)
+        this.touchTaskEnd()
+      },
     })
   }
 
@@ -99,6 +106,14 @@ class EventStream implements BufferedWireQueue {
 
   ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void {
     this.rider = rider
+  }
+
+  endsTasksOn(touchTaskEnd: () => void): void {
+    this.touchTaskEnd = touchTaskEnd
+  }
+
+  endTask(): void {
+    this.sender.endTask()
   }
 
   /** Aborts the stream, dropping what the page hasn't read, which also ends the response body it backs. */

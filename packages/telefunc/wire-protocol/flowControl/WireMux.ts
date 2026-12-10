@@ -40,6 +40,10 @@ interface BufferedWireQueue extends WireQueue {
   whenTaken(onTaken: () => void): void
   /** Each message it forms carries what `rider` returns then: the RECEIPT this side owes. */
   ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void
+  /** `touchTaskEnd` has its `endTask` run as the task ends: the wire's `TaskEnd`. */
+  endsTasksOn(touchTaskEnd: () => void): void
+  /** What this task handed goes as it ends. */
+  endTask(): void
   whenLetGo(onLetGo: () => void): void
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
