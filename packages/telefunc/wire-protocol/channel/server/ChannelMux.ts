@@ -31,7 +31,7 @@ import { frameRefusal, type Refusal } from '../../refusal.js'
 import { ChannelPageLeftError } from '../channelErrors.js'
 import { END_CAUSE, type FrameRefusalCause, type SessionCause } from '../endCause.js'
 import type { ChannelFrame, PingEntry, PongEntry } from '../../wire/frame.js'
-import { WIRE_MAX_CTRL_FRAME_BYTES, isChannelId } from '../../wire/payloads.js'
+import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES, isChannelId } from '../../wire/payloads.js'
 import type {
   BarrierPayload,
   CallWant,
@@ -498,7 +498,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const now = performance.now()
     state.lastReceivedAt = now
     this.answerArrival(entry, now)
-    const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
+    const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
     assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
@@ -528,11 +528,17 @@ class ChannelMux implements UpgradeStagesOwner {
     if (now - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
   }
 
-  /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
-   *  channel's window ends, else the session. */
+  /** Checks the frame's size and the receive backlog before anything reads the frame. Each tag has its own cap, so a
+   *  frame padded past its tag's is refused unread. Past the backlog, the one channel past a channel's window ends, else
+   *  the session. */
   private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
     const tag = readTag(rawFrame)
-    const cap = isWireCtrlTag(tag) && tag !== TAG.PIECE ? WIRE_MAX_CTRL_FRAME_BYTES : this.maxFrameBytes
+    const cap =
+      tag === TAG.PREPARE
+        ? PREPARE_MAX_FRAME_BYTES
+        : isWireCtrlTag(tag) && tag !== TAG.PIECE
+          ? WIRE_MAX_CTRL_FRAME_BYTES
+          : this.maxFrameBytes
     const byteLength = rawFrame.byteLength
     if (byteLength > cap) {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
@@ -633,7 +639,7 @@ class ChannelMux implements UpgradeStagesOwner {
     rawFrame: Uint8Array<ArrayBuffer>,
     arrival: Arrival,
   ): null | ReconcileOutcome | Promise<ReconcileOutcome | null> {
-    const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
+    const frame = decodeClientFrame(rawFrame)
     if (frame.tag === TAG.PING) {
       this.handlePing(entry, frame.ended)
       return null
@@ -649,7 +655,7 @@ class ChannelMux implements UpgradeStagesOwner {
       return null
     }
     assertProtocol(this.stages.get(entry.wire) === undefined, 'frame on a staged probe')
-    if (frame.tag === TAG.PREPARE) return this.handlePrepare(entry, frame.payload, rawFrame.byteLength)
+    if (frame.tag === TAG.PREPARE) return this.handlePrepare(entry, frame.payload)
     if (frame.tag === TAG.BARRIER) return this.handleBarrier(entry, frame.payload)
     if (frame.tag === TAG.RECONCILE) return this.handleReconcile(entry, frame.payload)
     const session = entry.holds
@@ -733,7 +739,7 @@ class ChannelMux implements UpgradeStagesOwner {
    *  before its turn. */
   private refuseReconciled(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, cause: SessionCause): void {
     if (readTag(rawFrame) !== TAG.RECONCILE) return
-    const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
+    const frame = decodeClientFrame(rawFrame)
     assert(frame.tag === TAG.RECONCILE)
     this.refuseNamed(frame.payload.open, entry, cause)
   }
@@ -816,18 +822,19 @@ class ChannelMux implements UpgradeStagesOwner {
     this.stages.claim(ctrl.sessionId)
   }
 
-  private handlePrepare(entry: WireEntry, payload: PreparePayload, rawByteLength: number): null {
+  private handlePrepare(entry: WireEntry, payload: PreparePayload): null {
     const { wire } = entry
     assertProtocol(entry.holds === null, 'PREPARE on a wire that holds a session')
     const session = this.sessions.get(payload.sessionId)
     assertProtocol(session, 'PREPARE for an unknown session')
     // An older attempt's than the session's wire or its stage: the probe goes as a loss, and nothing else is touched.
-    if (payload.attempt <= session.high || !this.stages.stage(wire, payload, rawByteLength)) {
+    const earlyBytes = payload.attempt <= session.high ? null : this.stages.stage(wire, payload)
+    if (earlyBytes === null) {
       this.endFault(wire, { scope: 'loss' })
       return null
     }
     // From the READY on, the page holds back what it would send on its old wire, its confirmations included.
-    entry.sender.send(encode.ready({ upgradeId: payload.upgradeId }))
+    entry.sender.send(encode.ready({ upgradeId: payload.upgradeId, earlyBytes }))
     return null
   }
 

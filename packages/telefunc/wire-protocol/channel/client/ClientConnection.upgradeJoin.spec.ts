@@ -17,7 +17,7 @@ import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
 import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
@@ -226,7 +226,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   }
   const probe = defined(FakeWebSocket.last)
   const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
-  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId }))
+  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId, earlyBytes: UPGRADE_EARLY_BYTES }))
   if (holdUpload) {
     await settle()
     releaseUpload()

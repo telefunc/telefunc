@@ -6,6 +6,7 @@ export {
   isCallWant,
   isChannelId,
   MAX_U32,
+  PREPARE_MAX_FRAME_BYTES,
   WIRE_MAX_CTRL_FRAME_BYTES,
 }
 export type {
@@ -20,7 +21,7 @@ export type {
   ReconciledPayload,
 }
 
-import { MAX_CHANNELS_PER_CONNECTION, UPGRADE_MAX_ID_BYTES, type ChannelTransports } from '../constants.js'
+import { MAX_CHANNELS_PER_CONNECTION, MAX_CHANNEL_ID_BYTES, type ChannelTransports } from '../constants.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder } from './envelope.js'
 import { HEADER } from './header.js'
@@ -69,8 +70,8 @@ const WIDEST_ENTRY: Required<ReconcileOpenEntry> = {
   want: { version: MAX_U32, text: false, binary: false },
 }
 
-/** An entry at its widest with its id at `UPGRADE_MAX_ID_BYTES`, and the separator after it. */
-const WIDEST_ENTRY_BYTES = JSON.stringify(WIDEST_ENTRY).length + UPGRADE_MAX_ID_BYTES + 1
+/** An entry at its widest with its id at `MAX_CHANNEL_ID_BYTES`, and the separator after it. */
+const WIDEST_ENTRY_BYTES = JSON.stringify(WIDEST_ENTRY).length + MAX_CHANNEL_ID_BYTES + 1
 const WIDEST_ISSUED_ID = 'x'.repeat(ISSUED_ID_BYTES)
 /** What a RECONCILE or a barrier carries besides its entries: its ids at their widest, and every index released. */
 const WIDEST_HEAD_BYTES = Math.max(
@@ -83,6 +84,10 @@ const WIDEST_HEAD_BYTES = Math.max(
  *  never picked: the widest RECONCILE or barrier lists every channel a connection may hold, each entry at its widest.
  *  A cap that refuses a legal frame is worse than no cap. */
 const WIRE_MAX_CTRL_FRAME_BYTES = HEADER + MAX_CHANNELS_PER_CONNECTION * WIDEST_ENTRY_BYTES + WIDEST_HEAD_BYTES
+
+/** Largest PREPARE the server reads, checked on its raw bytes: room for the widest one the checks admit, its ids at
+ *  their longest, and no more, so a probe's PREPARE can't stand for more than it says. */
+const PREPARE_MAX_FRAME_BYTES = 256
 
 /** On a new wire it names every channel the page holds; on the wire of the session it names, with `released`, it names
  *  only the channels no RECONCILE named there yet, and `released` the ones the page let go since its last. */
@@ -113,6 +118,8 @@ type PreparePayload = {
 
 type ReadyPayload = {
   upgradeId: string
+  /** What the probe may send before its upgrade commits. */
+  earlyBytes: number
 }
 
 /** Per-channel acknowledgment: the server confirms each `ix` it attached and tells the
@@ -155,9 +162,9 @@ function jsonBytes(value: string): number {
   return utf8ByteLength(JSON.stringify(value)) - 2
 }
 
-/** A channel id of at most `UPGRADE_MAX_ID_BYTES` bytes. */
+/** A channel id of at most `MAX_CHANNEL_ID_BYTES` bytes. */
 function isChannelId(value: unknown): value is string {
-  return typeof value === 'string' && jsonBytes(value) <= UPGRADE_MAX_ID_BYTES
+  return typeof value === 'string' && jsonBytes(value) <= MAX_CHANNEL_ID_BYTES
 }
 
 /** An id Telefunc issues, a session's or an upgrade's, at most the length the cap counts it at. */

@@ -45,7 +45,7 @@ import { NetworkError } from '../../../shared/NetworkError.js'
 import { channelMessages } from '../channelMessages.js'
 import { forListener, listenerAnswer } from '../listenerAnswer.js'
 import { isPromise } from '../../../utils/isPromise.js'
-import { TIMER_DELAY_MAX_MS, UPGRADE_MAX_ID_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { MAX_CHANNEL_ID_BYTES, TIMER_DELAY_MAX_MS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { normalizeCloseTimeout } from '../normalizeCloseTimeout.js'
 import { ChannelLifecycle, type ChannelLifecycleOwner, type EndingFrame } from '../ChannelLifecycle.js'
 import { creditWindowOf, type CreditOwner } from '../../flowControl/credit.js'
@@ -264,7 +264,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // The control-frame cap counts each channel's id at this length (`WIRE_MAX_CTRL_FRAME_BYTES`).
     assertUsage(
       id === undefined || isChannelId(id),
-      `\`new Channel()\`'s \`id\` should be a string of at most ${UPGRADE_MAX_ID_BYTES} bytes`,
+      `\`new Channel()\`'s \`id\` should be a string of at most ${MAX_CHANNEL_ID_BYTES} bytes`,
     )
     this.ack = ack
     this.id = id ?? crypto.randomUUID()

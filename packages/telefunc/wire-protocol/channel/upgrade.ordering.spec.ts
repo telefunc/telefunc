@@ -4,8 +4,14 @@ import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
 import { decode, encode, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
-import { CHANNEL_TRANSPORT, WIRE_MAX_RAW_FRAME_BYTES } from '../constants.js'
-import { WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import {
+  CHANNEL_TRANSPORT,
+  UPGRADE_EARLY_BYTES,
+  UPGRADE_EARLY_POOL_BYTES,
+  WIRE_MAX_RAW_FRAME_BYTES,
+} from '../constants.js'
+import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import { concat } from '../wire/envelope.js'
 import { PathEstimate } from '../flowControl/PathEstimate.js'
 
 function createHarness() {
@@ -48,6 +54,7 @@ function createHarness() {
       },
       terminated: () => terminated,
       deliver: (frame: Uint8Array<ArrayBuffer>) => mux.onWireMessage(conn, frame),
+      close: () => mux.onWireClosed(conn, 'transient'),
     }
   }
   const channel = new ServerChannel<number, never>({ id: 'A' })
@@ -105,15 +112,14 @@ test('a concurrent ordinary claim of the old session loses to the barrier commit
 test('a control frame is bounded by what the protocol can describe, a data frame is not', async () => {
   const h = createHarness()
   const wire = h.wire()
-  // A perfectly well-formed RECONCILE, just larger than a connection could legitimately need.
-  // Well-formed matters: a malformed one would be refused by the parser either way, which is
-  // exactly what this has to distinguish — the cap has to reject it without parsing it.
-  const open = Array.from({ length: Math.ceil(WIRE_MAX_CTRL_FRAME_BYTES / 256) }, (_, ix) => ({
-    id: 'x'.repeat(256),
-    ix,
-    lastSeq: 0,
-  }))
-  const oversize = encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open })
+  // A RECONCILE the checks take, padded with whitespace past the cap: one they refuse would be refused by the parser
+  // either way, which is exactly what this has to distinguish — the cap has to reject it without parsing it.
+  const legal = encode.reconcile({
+    sessionId: crypto.randomUUID(),
+    attempt: 1,
+    open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
+  })
+  const oversize = concat(legal, new TextEncoder().encode(' '.repeat(WIRE_MAX_CTRL_FRAME_BYTES)))
   expect(oversize.byteLength).toBeGreaterThan(WIRE_MAX_CTRL_FRAME_BYTES)
   await wire.deliver(oversize)
   expect(wire.terminated()).toBe(true)
@@ -134,4 +140,55 @@ test('a control frame is bounded by what the protocol can describe, a data frame
   expect(big.byteLength).toBeLessThan(WIRE_MAX_RAW_FRAME_BYTES)
   await data.deliver(big)
   expect(data.terminated()).toBe(false)
+})
+
+/** A session on its own SSE wire, the way a page opens one. */
+async function openSession(h: ReturnType<typeof createHarness>): Promise<string> {
+  const old = h.wire()
+  await old.deliver(encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] }))
+  return defined(old.sessionId())
+}
+
+/** The early bytes the probe's READY granted, if one came. */
+const earlyBytesOf = (sent: DecodedFrame[]) => {
+  const ready = sent.find((frame) => frame.tag === TAG.READY)
+  return ready?.tag === TAG.READY ? ready.payload.earlyBytes : undefined
+}
+
+test('a PREPARE padded past its cap ends its probe unread, and stages nothing', async () => {
+  const h = createHarness()
+  const sessionId = await openSession(h)
+  const legal = encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() })
+  // Whitespace pads the JSON without changing what it says: the checks would take it, so only the cap refuses it.
+  const padded = concat(legal, new TextEncoder().encode(' '.repeat(PREPARE_MAX_FRAME_BYTES)))
+  const flooded = h.wire()
+  await flooded.deliver(padded)
+  expect(flooded.terminated()).toBe(true)
+  expect(earlyBytesOf(flooded.sent)).toBeUndefined()
+
+  const probe = h.wire()
+  await probe.deliver(legal)
+  expect(earlyBytesOf(probe.sent)).toBe(UPGRADE_EARLY_BYTES)
+})
+
+test("a stage past the early-byte pool is granted what the pool has left, down to nothing, and its probe's end gives it back", async () => {
+  const h = createHarness()
+  const fullStages = UPGRADE_EARLY_POOL_BYTES / UPGRADE_EARLY_BYTES
+  const probes: ReturnType<typeof h.wire>[] = []
+  for (let i = 0; i <= fullStages; i++) {
+    const sessionId = await openSession(h)
+    const probe = h.wire()
+    await probe.deliver(encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() }))
+    probes.push(probe)
+  }
+  const granted = probes.map((probe) => earlyBytesOf(probe.sent))
+  expect(granted.slice(0, fullStages)).toEqual(Array(fullStages).fill(UPGRADE_EARLY_BYTES))
+  expect(granted.at(-1)).toBe(0)
+  expect(probes.some((probe) => probe.terminated())).toBe(false)
+
+  defined(probes[0]).close()
+  const sessionId = await openSession(h)
+  const next = h.wire()
+  await next.deliver(encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() }))
+  expect(earlyBytesOf(next.sent)).toBe(UPGRADE_EARLY_BYTES)
 })

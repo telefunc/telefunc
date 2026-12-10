@@ -119,14 +119,19 @@ export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
 /** How long a staged, uncommitted upgrade may hold its session before the probe is dropped. */
 export const UPGRADE_STAGE_TTL_MS = 10_000
 
-/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
-export const UPGRADE_MAX_ID_BYTES = 256
+/** The most upgrades staged at once, one per session: each holds a probe WebSocket no session vouches for yet. */
+export const UPGRADE_MAX_STAGES = 1_024
 
-/** Bounds what unauthenticated PREPARE frames can pin in memory before any of them commits. */
-export const UPGRADE_MAX_STAGED_RECORDS = 1_024
-export const UPGRADE_MAX_STAGED_BYTES = 64 * 1024 * 1024
+/** What a probe may send before its upgrade commits, reserved for it as it stages, and what every stage reserves at
+ *  once. A stage past the pool is granted what is left of it, down to nothing: its page then waits for the commit to
+ *  send, while a staging flood refuses no one's upgrade. */
+export const UPGRADE_EARLY_BYTES = 256 * 1024
+export const UPGRADE_EARLY_POOL_BYTES = 64 * 1024 * 1024
 
 // ===== Server ingress bounds =====
+
+/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
+export const MAX_CHANNEL_ID_BYTES = 256
 
 /** Largest data-plane frame. Generous because it carries user payloads. */
 export const WIRE_MAX_RAW_FRAME_BYTES = 64 * 1024 * 1024

@@ -1,7 +1,12 @@
 export { UpgradeStages }
 export type { UpgradeStagesOwner }
 
-import { UPGRADE_MAX_STAGED_BYTES, UPGRADE_MAX_STAGED_RECORDS, UPGRADE_STAGE_TTL_MS } from '../../constants.js'
+import {
+  UPGRADE_EARLY_BYTES,
+  UPGRADE_EARLY_POOL_BYTES,
+  UPGRADE_MAX_STAGES,
+  UPGRADE_STAGE_TTL_MS,
+} from '../../constants.js'
 import { assert } from '../../../utils/assert.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
@@ -20,23 +25,24 @@ type UpgradeStagesOptions = {
 /** A probe WebSocket's stage, from its PREPARE until its barrier commits it. */
 type StagedUpgrade = {
   upgradeId: string
-  /** The session the upgrade moves off, which its barrier retires. */
-  prevSessionId: string
+  /** The session the upgrade moves onto the probe. */
+  sessionId: string
   /** The page's number for the probe, from its PREPARE. */
   attempt: number
-  /** The PREPARE's bytes, which count in the staged byte budget. */
-  bytes: number
+  /** What the probe may send before the commit, reserved in the pool for it. */
+  earlyBytes: number
   timer: ReturnType<typeof setTimeout>
   phase: 'staged' | 'committing'
 }
 
-/** The SSE→WS upgrades staged on probe WebSockets, one per session, within a record and a byte budget. A stage ends
- *  when its barrier commits it, its TTL passes, a RECONCILE claims its session, or its probe closes. */
+/** The SSE→WS upgrades staged on probe WebSockets, one per session, at most `UPGRADE_MAX_STAGES`, each with the early
+ *  bytes it reserved in a shared pool. A stage ends when its barrier commits it, its TTL passes, a RECONCILE claims its
+ *  session, or its probe closes. */
 class UpgradeStages {
   private readonly owner: UpgradeStagesOwner
   private readonly byProbe = new Map<Wire, StagedUpgrade>()
-  private readonly byPrevSession = new Map<string, Wire>()
-  private stagedBytes = 0
+  private readonly bySession = new Map<string, Wire>()
+  private poolLeft = UPGRADE_EARLY_POOL_BYTES
 
   constructor({ owner }: UpgradeStagesOptions) {
     this.owner = owner
@@ -48,39 +54,37 @@ class UpgradeStages {
 
   /** The probe staged to take over the session `sessionId`. */
   probeFor(sessionId: string): Wire | undefined {
-    return this.byPrevSession.get(sessionId)
+    return this.bySession.get(sessionId)
   }
 
-  /** Stages `probe` for the PREPARE's session; false, staging nothing, where the session's stage is a newer attempt's.
-   *  A page stages one attempt at a time, so a newer PREPARE replaces what an earlier attempt left staged. */
-  stage(probe: Wire, payload: PreparePayload, bytes: number): boolean {
-    const staged = this.byPrevSession.get(payload.sessionId)
-    const replaced = staged === undefined ? undefined : this.byProbe.get(staged)
+  /** Stages `probe` for the PREPARE's session and returns the early bytes it reserved, all a stage may have or what the
+   *  pool has left; null, staging nothing, where the session's stage is a newer attempt's. A page stages one attempt at
+   *  a time, so a newer PREPARE replaces what an earlier attempt left staged. */
+  stage(probe: Wire, payload: PreparePayload): number | null {
+    const staged = this.bySession.get(payload.sessionId)
     if (staged !== undefined) {
+      const replaced = this.byProbe.get(staged)
       assert(replaced)
       assertProtocol(replaced.phase === 'staged', 'session already committing')
-      if (payload.attempt <= replaced.attempt) return false
+      if (payload.attempt <= replaced.attempt) return null
     }
-    // The budgets count the stage this one replaces as gone, and are checked before it goes: a PREPARE they refuse
-    // leaves it staged.
-    const replacedRecords = replaced === undefined ? 0 : 1
-    assertProtocol(this.byProbe.size - replacedRecords < UPGRADE_MAX_STAGED_RECORDS, 'staged record budget')
-    const replacedBytes = replaced?.bytes ?? 0
-    assertProtocol(this.stagedBytes - replacedBytes + bytes <= UPGRADE_MAX_STAGED_BYTES, 'staged byte budget')
+    // The stage this one replaces counts as gone, and is checked before it goes: a PREPARE refused leaves it staged.
+    assertProtocol(this.byProbe.size - (staged === undefined ? 0 : 1) < UPGRADE_MAX_STAGES, 'stage count')
     if (staged !== undefined) this.abandon(staged)
 
+    const earlyBytes = Math.min(UPGRADE_EARLY_BYTES, this.poolLeft)
+    this.poolLeft -= earlyBytes
     const timer = unrefTimer(setTimeout(() => this.abandon(probe), UPGRADE_STAGE_TTL_MS))
     this.byProbe.set(probe, {
       upgradeId: payload.upgradeId,
-      prevSessionId: payload.sessionId,
+      sessionId: payload.sessionId,
       attempt: payload.attempt,
-      bytes,
+      earlyBytes,
       timer,
       phase: 'staged',
     })
-    this.byPrevSession.set(payload.sessionId, probe)
-    this.stagedBytes += bytes
-    return true
+    this.bySession.set(payload.sessionId, probe)
+    return earlyBytes
   }
 
   /** Marks the probe's stage committing: from now on a claim of its session is refused and `abandon` is a no-op. */
@@ -93,7 +97,7 @@ class UpgradeStages {
   /** A RECONCILE claims `sessionId`: the probe staged for it is abandoned. A committing barrier already owns the
    *  session, so a claim on it then is refused rather than allowed to abandon the stage under the commit. */
   claim(sessionId: string): void {
-    const staleProbe = this.byPrevSession.get(sessionId)
+    const staleProbe = this.bySession.get(sessionId)
     if (staleProbe === undefined) return
     assertProtocol(this.byProbe.get(staleProbe)?.phase !== 'committing', 'session claimed mid-commit')
     this.abandon(staleProbe)
@@ -113,7 +117,7 @@ class UpgradeStages {
     if (!stage) return
     clearTimeout(stage.timer)
     this.byProbe.delete(probe)
-    if (this.byPrevSession.get(stage.prevSessionId) === probe) this.byPrevSession.delete(stage.prevSessionId)
-    this.stagedBytes -= stage.bytes
+    if (this.bySession.get(stage.sessionId) === probe) this.bySession.delete(stage.sessionId)
+    this.poolLeft += stage.earlyBytes
   }
 }

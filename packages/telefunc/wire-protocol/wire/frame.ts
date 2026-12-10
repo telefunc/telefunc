@@ -721,13 +721,9 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
   TAG.WANT,
 ])
 
-/** Server ingress: `decode` owns the frame's shape, this owns its direction and the upgrade frames'
- *  size cap. The cap is checked on the raw bytes because its job is to bound what an unauthenticated
- *  peer can make us parse — after `decode` it would be bounding nothing. */
-function decodeClientFrame(raw: Uint8Array<ArrayBuffer>, maxUpgradeFrameBytes: number): DecodedFrame {
-  const tag = readTag(raw)
-  const isUpgradeFrame = tag === TAG.PREPARE || tag === TAG.BARRIER
-  assertProtocol(!isUpgradeFrame || raw.byteLength <= maxUpgradeFrameBytes, 'upgrade frame over byte cap')
+/** Server ingress: `decode` owns the frame's shape, this owns its direction. Its size is checked before, on the raw
+ *  bytes (`ChannelMux`'s `overBudget`). */
+function decodeClientFrame(raw: Uint8Array<ArrayBuffer>): DecodedFrame {
   const frame = decode(raw)
   assertProtocol(CLIENT_TAGS.has(frame.tag), `client sent a server-only frame ${frame.tag}`)
   // SSE reads can return a view of a chunk containing several frames. Retain only the binary payload.
