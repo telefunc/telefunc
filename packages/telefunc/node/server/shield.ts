@@ -182,7 +182,13 @@ function shield<
   Return extends TelefunctionReturn,
   This = unknown,
 >(
-  ...args: [...shieldArgs: ShieldArgs, handler: (this: This, ...args: InferOutputs<ShieldArgs>) => Return]
+  ...args: [
+    ...shieldArgs: ShieldArgs,
+    // A lone `shield.type.tuple()` is the list of arguments, as with the array below
+    handler: ShieldArgs extends readonly [{ [isVerifierTupleKey]: true }]
+      ? never
+      : (this: This, ...args: InferOutputs<ShieldArgs>) => Return,
+  ]
 ): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
 /** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
 // `A` keeps the three type arguments that callers pass explicitly.
@@ -199,13 +205,15 @@ function shield<
   const TelefunctionArguments extends [...A],
   Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
 >(
-  telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
+  telefunctionShield: LegacyShieldArgs<TelefunctionArguments> | BuiltinTuple<TelefunctionArguments, unknown[]>,
   telefunction: Telefunction,
 ): ShieldedTelefunction<Telefunction>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) return shieldTelefunctionFirst(arg1, arg2)
-  if (args.length === 2 && Array.isArray(arg1) && isTelefunction(arg2)) return shieldWithTypes(arg2, arg1)
+  if (args.length === 2 && (Array.isArray(arg1) || isVerifierTuple(arg1)) && isTelefunction(arg2)) {
+    return shieldWithTypes(arg2, arg1)
+  }
   return shieldWithSchemas(args)
 }
 
@@ -253,14 +261,15 @@ function assertNotShielded(handler: Function) {
   )
 }
 
-function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): Function {
+function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
   assertNotShielded(handler)
   assertUsage(
-    !telefunctionShield.some((item) => isStandardSchema(item) && !isVerifier(item)),
+    !Array.isArray(telefunctionShield) ||
+      !telefunctionShield.some((item) => isStandardSchema(item) && !isVerifier(item)),
     `[shield([...], telefunction)] Pass Standard Schemas without the array, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
-  const verifier = shieldType.tuple(...telefunctionShield)
+  const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   installShield(handler, verifier)
   return wrapShieldedHandler(handler, (args) => {

@@ -13,10 +13,6 @@ shield(onNewTodo, [t.string]) // [!code --]
 async function onNewTodo(text: string) {} // [!code --]
 // @docpress-replace onNewTodo2 onNewTodo
 export const onNewTodo2 = shield([t.string], async (text) => {}) // [!code ++]
-
-export const onTextChange = shield(t.tuple(t.number, t.string), async (id, text) => {}) // [!code --]
-// @docpress-replace onTextChange2 onTextChange
-export const onTextChange2 = shield([t.number, t.string], async (id, text) => {}) // [!code ++]
 ```
 
 To get the TypeScript type of a shield, use `shield.infer`:
@@ -35,8 +31,3 @@ type TodoItem2 = shield.infer<typeof TodoItemShield> // [!code ++]
 ```
 
 See: <Link href="/shield" />
-
-## See also
-
-- <Link href="/shield" />
-- <Link href="/RPC" />
