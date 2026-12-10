@@ -45,14 +45,19 @@ type GeneratedShield = {
 assertModuleScope('generateShield/generateShield.ts')
 const generatedShields: GeneratedShield[] = []
 let resultAlreadyLogged = false
-const projects: Record<string, Project> = {}
+const projects: Record<string, Project & { tsConfigFilePath: null | string }> = {}
 
 // Cache populated by both the batch path and the per-file fallback.
 // Keyed by absolute module id. An entry is fresh while its `code` matches
-// the incoming source and its project has had no telefunc file rewritten
-// since (`generation`), because a rewrite can change the types another
-// file imports.
-type CachedShield = { code: string; project: Project; generation: number } & ShieldResult
+// the incoming source, it was generated under the tsconfig that owns the
+// file, and its project has had no telefunc file rewritten since
+// (`generation`), because a rewrite can change the types another file imports.
+type CachedShield = {
+  code: string
+  tsConfigFilePath: string | null
+  project: Project
+  generation: number
+} & ShieldResult
 const shieldCache: Map<string, CachedShield> = new Map()
 
 // Per project, bumped whenever a telefunc file's text in it changes.
@@ -69,8 +74,14 @@ function setTelefuncFileText(project: Project, sourceFile: SourceFile, code: str
   projectGenerations.set(project, getGeneration(project) + 1)
 }
 
-function cacheShield(filePath: string, code: string, project: Project, result: ShieldResult) {
-  shieldCache.set(filePath, { code, project, generation: getGeneration(project), ...result })
+function cacheShield(
+  filePath: string,
+  code: string,
+  project: Project & { tsConfigFilePath: null | string },
+  result: ShieldResult,
+) {
+  const { tsConfigFilePath } = project
+  shieldCache.set(filePath, { code, tsConfigFilePath, project, generation: getGeneration(project), ...result })
 }
 
 // `records` are pushed to `generatedShields` only when the shield is served.
@@ -82,9 +93,20 @@ function serveShield(result: ShieldResult): string {
   return result.shield
 }
 
-function getFreshShield(telefuncFilePath: string, telefuncFileCode: string): ShieldResult | undefined {
+// A batch caches every telefunc file its tsconfig includes, which can be a
+// file that a referenced tsconfig owns. Such an entry is not served.
+function getFreshShield(
+  telefuncFilePath: string,
+  telefuncFileCode: string,
+  tsConfigFilePath: string | null,
+): ShieldResult | undefined {
   const cached = shieldCache.get(telefuncFilePath)
-  if (cached?.code !== telefuncFileCode || cached.generation !== getGeneration(cached.project)) return undefined
+  if (
+    cached?.code !== telefuncFileCode ||
+    cached.tsConfigFilePath !== tsConfigFilePath ||
+    cached.generation !== getGeneration(cached.project)
+  )
+    return undefined
   return cached
 }
 
@@ -98,13 +120,13 @@ async function generateShield(
   exportList: ExportList,
   extensionImports: string[],
 ): Promise<string> {
-  const cached = getFreshShield(telefuncFilePath, telefuncFileCode)
+  const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
+  const cached = getFreshShield(telefuncFilePath, telefuncFileCode, tsConfigFilePath)
   if (cached) return serveShield(cached)
 
-  const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
   if (tsConfigFilePath) {
     await getOrStartBatch(tsConfigFilePath, extensionImports)
-    const fresh = getFreshShield(telefuncFilePath, telefuncFileCode)
+    const fresh = getFreshShield(telefuncFilePath, telefuncFileCode, tsConfigFilePath)
     if (fresh) return serveShield(fresh)
     if (process.env.TELEFUNC_SHIELD_DEBUG) {
       // Common cause: an upstream plugin transformed the file before
@@ -122,11 +144,13 @@ async function generateShield(
 }
 
 // A failed batch caches nothing, so every file falls back to the per-file
-// path, which raises the error only for the file that causes it.
+// path, which raises the error only for the file that causes it. Project
+// setup errors (e.g. missing `strict`) concern every file, so they are thrown.
 function getOrStartBatch(tsConfigFilePath: string, extensionImports: string[]): Promise<void> {
   let p = batchPromises.get(tsConfigFilePath)
   if (!p) {
-    p = runBatchForTsConfig(tsConfigFilePath, extensionImports).catch((err: unknown) => {
+    const project = ensureProject(tsConfigFilePath)
+    p = runBatchForTsConfig(project, extensionImports).catch((err: unknown) => {
       if (process.env.TELEFUNC_SHIELD_DEBUG) {
         process.stderr.write(`[telefunc] batch failed: tsconfig=${tsConfigFilePath} — falling back to per-file\n`)
         process.stderr.write(`${err instanceof Error ? err.stack : String(err)}\n`)
@@ -149,15 +173,16 @@ function generateShieldPerFile(
   return result
 }
 
-function ensureProject(tsConfigFilePath: string | null): Project {
+function ensureProject(tsConfigFilePath: string | null): Project & { tsConfigFilePath: null | string } {
   const key = tsConfigFilePath ?? '__no_tsconfig'
-  if (projects[key]) return projects[key]!
+  const existing = projects[key]
+  if (existing) return existing
 
   // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
   const tsConfigAddendum = { skipLibCheck: true }
   let project: Project
   if (!tsConfigFilePath) {
-    project = projects[key] = new Project({
+    project = new Project({
       compilerOptions: {
         ...tsConfigAddendum,
         // See assertUsage() comment
@@ -165,7 +190,7 @@ function ensureProject(tsConfigFilePath: string | null): Project {
       },
     })
   } else {
-    project = projects[key] = new Project({
+    project = new Project({
       tsConfigFilePath,
       // Add all project files, which is needed for picking up the Telefunc.Context value
       //  - What `Telefunc.Context` is, is explained at https://telefunc.com/getContext#typescript
@@ -190,6 +215,9 @@ function ensureProject(tsConfigFilePath: string | null): Project {
   // This source file is used for evaluating the template literal types' values
   project.addSourceFileAtPath(getTypeToShieldPath())
 
+  // Stored only once valid, so a failed setup is retried and fails the same way.
+  objectAssign(project, { tsConfigFilePath })
+  projects[key] = project
   return project
 }
 
@@ -202,7 +230,6 @@ function ensureProjectHasFile(
   const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
 
   const project = ensureProject(tsConfigFilePath)
-  objectAssign(project, { tsConfigFilePath })
 
   if (!tsConfigFilePath && !project.getSourceFile(telefuncFilePath)) {
     // We need `overwrite` because `telefuncFilePath` already exists on the filesystem
@@ -499,11 +526,13 @@ function formatEntries(
 // into the project (tsconfig's `include` is the authority), pre-validate
 // each one (exportList computed here so parse errors fall through to the
 // per-file path with the original error), then call the primitive once.
-async function runBatchForTsConfig(tsConfigFilePath: string, extensionImports: string[]): Promise<void> {
+async function runBatchForTsConfig(
+  project: Project & { tsConfigFilePath: null | string },
+  extensionImports: string[],
+): Promise<void> {
   const debug = process.env.TELEFUNC_SHIELD_DEBUG
   const _t0 = Date.now()
-  const project = ensureProject(tsConfigFilePath)
-  objectAssign(project, { tsConfigFilePath })
+  const { tsConfigFilePath } = project
 
   const telefuncSources = project.getSourceFiles().filter((sf) => sf.getFilePath().endsWith('.telefunc.ts'))
   if (telefuncSources.length === 0) return
@@ -534,7 +563,7 @@ async function runBatchForTsConfig(tsConfigFilePath: string, extensionImports: s
     setTelefuncFileText(project, project.getSourceFileOrThrow(filePath), code)
   }
 
-  const shields = generateShieldsForFiles(project as Project & { tsConfigFilePath: null | string }, inputs)
+  const shields = generateShieldsForFiles(project, inputs)
   for (const { filePath, code } of inputs) {
     const result = shields.get(filePath)
     if (result !== undefined) cacheShield(filePath, code, project, result)

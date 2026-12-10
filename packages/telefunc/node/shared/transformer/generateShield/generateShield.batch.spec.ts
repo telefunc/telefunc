@@ -16,8 +16,11 @@ afterEach(() => {
 function createApp(files: Record<string, string>): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'telefunc-shield-batch-')))
   tmpDirs.push(dir)
-  fs.writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true } }))
-  for (const [name, code] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), code)
+  files = { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }), ...files }
+  for (const [name, code] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), code)
+  }
   return dir
 }
 
@@ -47,6 +50,39 @@ describe('generateShield batch path', () => {
     })
 
     expect(await shieldFor(dir, 'good.telefunc.ts', good)).toContain('__telefunc_shield(good, [__telefunc_t.string]')
+  })
+
+  it('a file is served the shield of the tsconfig that owns it, whichever batch runs first', async () => {
+    const root = `export async function root(x: string) {}\n`
+    const app = `import type { T } from '#t'\nexport async function app(x: T) {}\n`
+    const dir = createApp({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['**/*.ts'],
+        references: [{ path: './app/tsconfig.app.json' }],
+      }),
+      'app/tsconfig.app.json': JSON.stringify({
+        compilerOptions: { strict: true, composite: true, baseUrl: '.', paths: { '#t': ['./t.ts'] } },
+        include: ['./**/*.ts'],
+      }),
+      'app/t.ts': 'export type T = number\n',
+      'root.telefunc.ts': root,
+      'app/app.telefunc.ts': app,
+    })
+
+    // The root tsconfig's batch also loads app/app.telefunc.ts, where `#t` doesn't resolve.
+    await shieldFor(dir, 'root.telefunc.ts', root)
+    expect(await shieldFor(dir, 'app/app.telefunc.ts', app)).toContain('__telefunc_shield(app, [__telefunc_t.number]')
+  })
+
+  it('a tsconfig without `strict` reports the usage error', async () => {
+    const f = `export async function f(x: string) {}\n`
+    const dir = createApp({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { strict: false } }),
+      'f.telefunc.ts': f,
+    })
+
+    await expect(shieldFor(dir, 'f.telefunc.ts', f)).rejects.toThrow('Set `compilerOptions.strict` to `true`')
   })
 
   it('files with extension imports are served from the batch', async () => {
