@@ -157,6 +157,17 @@ type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, an
 type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, infer N>
   ? AsyncGenerator<Y, R, N>
   : Promise<Awaited<Return>>
+// The telefunction's own type when the returned telefunction has the same signature, which keeps its overloads and generics
+type ShieldedTelefunction<Telefunction extends (...args: any[]) => unknown> = [
+  keyof Telefunction,
+  ReturnType<Telefunction>,
+  ShieldedReturn<ReturnType<Telefunction>>,
+] extends [never, TelefunctionReturn, ReturnType<Telefunction>]
+  ? Telefunction
+  : (
+      this: ThisParameterType<Telefunction>,
+      ...args: Parameters<Telefunction>
+    ) => ShieldedReturn<ReturnType<Telefunction>>
 
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
@@ -190,17 +201,7 @@ function shield<
 >(
   telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
   telefunction: Telefunction,
-  // The telefunction's own type when the returned telefunction has the same signature, which keeps its overloads and generics
-): [keyof Telefunction, ReturnType<Telefunction>, ShieldedReturn<ReturnType<Telefunction>>] extends [
-  never,
-  TelefunctionReturn,
-  ReturnType<Telefunction>,
-]
-  ? Telefunction
-  : (
-      this: ThisParameterType<Telefunction>,
-      ...args: Parameters<Telefunction>
-    ) => ShieldedReturn<ReturnType<Telefunction>>
+): ShieldedTelefunction<Telefunction>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
   if (args.length === 2 && isTelefunction(arg1)) return shieldTelefunctionFirst(arg1, arg2)
@@ -279,7 +280,7 @@ function shieldWithSchemas(args: unknown[]): Function {
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
   assertNotShielded(handler)
-  args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
+  for (let i = 0; i < args.length; i++) assertShieldArg(args[i], `argument ${i}`)
   const shieldArgs = args as ShieldArg[]
   return wrapShieldedHandler(handler, (telefunctionArgs) => validateArguments(shieldArgs, telefunctionArgs))
 }
@@ -308,20 +309,7 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
       const context = getRawContext()
       const generator: AsyncGenerator<unknown> = handler.apply(this, await validate(telefunctionArgs))
       if (!context) return yield* generator
-      // The first pull runs the handler up to its first `yield`, in the context of that pull's caller
-      let isFirstPull = true
-      return yield* {
-        [Symbol.asyncIterator]() {
-          return this
-        },
-        next(sent?: unknown) {
-          if (!isFirstPull) return generator.next(sent)
-          isFirstPull = false
-          return restoreContext(context, () => generator.next(sent))
-        },
-        throw: (err?: unknown) => generator.throw(err),
-        return: (value?: unknown) => generator.return(value),
-      }
+      return yield* withContextOnFirstPull(generator, context)
     }
   }
   return function (this: unknown, ...telefunctionArgs: unknown[]) {
@@ -334,6 +322,22 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     } catch (err) {
       return Promise.reject(err)
     }
+  }
+}
+// The first pull runs the handler up to its first `yield`, in the context of that pull's caller
+function withContextOnFirstPull(generator: AsyncGenerator<unknown>, context: Context): AsyncIterableIterator<unknown> {
+  let isFirstPull = true
+  return {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next(sent?: unknown) {
+      if (!isFirstPull) return generator.next(sent)
+      isFirstPull = false
+      return restoreContext(context, () => generator.next(sent))
+    },
+    throw: (err?: unknown) => generator.throw(err),
+    return: (value?: unknown) => generator.return(value),
   }
 }
 async function callAfterValidation(

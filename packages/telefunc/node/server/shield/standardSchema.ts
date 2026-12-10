@@ -109,14 +109,16 @@ function validateArguments(
   args: unknown[],
 ): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
-  return mapWhenAll(
-    shieldArgs,
-    (shieldArg, i) => validateValue(shieldArg, args[i], [i]),
-    (results) => {
-      const validated = combine(results, () => results.map((result) => result.value))
-      return validated.issues === undefined ? validated.value : formatIssues(validated.issues)
-    },
-  )
+  const results = startAll(shieldArgs, (shieldArg, i) => validateValue(shieldArg, args[i], [i]))
+  return isPromise(results) ? finishArguments(results) : collectArguments(results)
+}
+async function finishArguments(results: Promise<Validated<unknown>[]>): Promise<unknown[] | string> {
+  return collectArguments(await results)
+}
+function collectArguments(results: Validated<unknown>[]): unknown[] | string {
+  const issues = collectIssues(results)
+  if (issues.length > 0) return formatIssues(issues)
+  return results.map((result) => result.value)
 }
 
 function validateValue(
@@ -129,49 +131,71 @@ function validateValue(
     return isPromise(result) ? prefixIssuesAsync(result, path) : prefixIssues(result, path)
   }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
-  // Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
-  const fields = Object.keys(shieldArg)
-  return mapWhenAll(
-    fields,
-    (field) =>
-      validateValue(shieldArg[field]!, Object.hasOwn(input, field) ? input[field] : undefined, [...path, field]),
-    (results) =>
-      combine(results, () =>
-        Object.fromEntries(
-          fields.flatMap((field, i) =>
-            results[i]!.value === undefined && !Object.hasOwn(input, field) ? [] : [[field, results[i]!.value]],
-          ),
-        ),
-      ),
-  )
+  return validateFieldMap(shieldArg, input, path)
 }
 
-/** Calls `fn` on each item, then `done` with the results, once they resolve if one of them is a promise. */
-function mapWhenAll<Item, Result, Value>(
+// Fields the schema doesn't declare are dropped: the telefunction only sees declared fields
+function validateFieldMap(
+  fieldMap: FieldMap,
+  input: Record<string, unknown>,
+  path: PropertyKey[],
+): Validated<unknown> | Promise<Validated<unknown>> {
+  const fields = Object.keys(fieldMap)
+  const present = fields.map((field) => Object.hasOwn(input, field))
+  const results = startAll(fields, (field, i) =>
+    validateValue(fieldMap[field]!, present[i] ? input[field] : undefined, [...path, field]),
+  )
+  if (isPromise(results)) return finishFieldMap(fields, present, results)
+  return collectFieldMap(fields, present, results)
+}
+async function finishFieldMap(
+  fields: string[],
+  present: boolean[],
+  results: Promise<Validated<unknown>[]>,
+): Promise<Validated<unknown>> {
+  return collectFieldMap(fields, present, await results)
+}
+function collectFieldMap(fields: string[], present: boolean[], results: Validated<unknown>[]): Validated<unknown> {
+  const issues = collectIssues(results)
+  if (issues.length > 0) return { issues }
+  const output: Record<string, unknown> = {}
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!
+    const value = results[i]!.value
+    if (value !== undefined || present[i]) {
+      output[field] = value
+    }
+  }
+  return { value: output }
+}
+
+function collectIssues(results: Validated<unknown>[]): Issue[] {
+  const issues: Issue[] = []
+  for (const result of results) {
+    if (result.issues) issues.push(...result.issues)
+  }
+  return issues
+}
+
+/** Calls `fn` on every item, then returns the results; a promise of them if one of them is a promise. */
+function startAll<Item, Result>(
   items: readonly Item[],
   fn: (item: Item, i: number) => Result | Promise<Result>,
-  done: (results: Result[]) => Value,
-): Value | Promise<Value> {
+): Result[] | Promise<Result[]> {
   const results: (Result | Promise<Result>)[] = []
+  let hasPromise = false
   try {
-    for (let i = 0; i < items.length; i++) results.push(fn(items[i]!, i))
+    for (let i = 0; i < items.length; i++) {
+      const result = fn(items[i]!, i)
+      if (isPromise(result)) hasPromise = true
+      results.push(result)
+    }
   } catch (err) {
     // Settle the earlier async validators so that none leaks as an unhandled rejection
-    if (results.some(isPromise)) void Promise.allSettled(results)
+    if (hasPromise) void Promise.allSettled(results)
     throw err
   }
-  return results.some(isPromise) ? whenAllResolved(results, done) : done(results as Result[])
-}
-async function whenAllResolved<Result, Value>(
-  results: (Result | Promise<Result>)[],
-  done: (results: Result[]) => Value,
-): Promise<Value> {
-  return done(await Promise.all(results))
-}
-
-function combine<Value>(results: Validated<unknown>[], collect: () => Value): Validated<Value> {
-  const issues = results.flatMap((result) => result.issues ?? [])
-  return issues.length > 0 ? { issues } : { value: collect() }
+  return hasPromise ? Promise.all(results) : (results as Result[])
 }
 
 function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKey[]): Validated<unknown> {
@@ -179,7 +203,6 @@ function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKe
   if (result.issues.length === 0) return { issues: [{ message: 'Validation failed', path }] }
   return { issues: result.issues.map((issue) => ({ message: issue.message, path: [...path, ...(issue.path ?? [])] })) }
 }
-
 async function prefixIssuesAsync(
   result: Promise<StandardSchemaV1.Result<unknown>>,
   path: PropertyKey[],
@@ -188,10 +211,10 @@ async function prefixIssuesAsync(
 }
 
 function formatIssues(issues: Issue[]): string {
-  return issues
-    .map(({ message, path = [] }) => {
-      const keys = path.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
-      return keys.length > 0 ? `${keys.join('.')}: ${message}` : message
-    })
-    .join('; ')
+  return issues.map(formatIssue).join('; ')
+}
+function formatIssue({ message, path = [] }: Issue): string {
+  if (path.length === 0) return message
+  const keys = path.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
+  return `${keys.join('.')}: ${message}`
 }
