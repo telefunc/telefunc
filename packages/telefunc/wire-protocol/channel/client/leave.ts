@@ -1,5 +1,6 @@
 export { postLeave }
 
+import { encodeFramedJson } from '../../wire/envelope.js'
 import type { LeavePayload } from '../../wire/payloads.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { ClientConnectionOptions } from './ClientConnection.js'
@@ -9,8 +10,8 @@ function postLeave({ session, fetchImpl, headers }: ClientConnectionOptions, lea
   // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
   void fetchImpl(session.requestUrl(REQUEST_KIND.LEAVE), {
     method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
-    body: JSON.stringify(leave),
+    headers: { ...headers, 'Content-Type': 'application/octet-stream', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
+    body: encodeFramedJson(leave),
     keepalive: true,
   }).catch(() => {})
 }

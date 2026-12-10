@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
+import { encodeFramedJson, encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
@@ -184,7 +184,7 @@ test('a request that opens no stream lets go of its body once answered', async (
     expect(await readUntilReconciled(opened)).toBe(true)
     for (const [handle, body] of [
       [handleChannelLeaveRequest, leaveBody(sessionId, 1)],
-      [handleChannelLeaveRequest, new Blob(['x'.repeat(LEAVE_MAX_BYTES + 1)])],
+      [handleChannelLeaveRequest, new Blob([encodeU32(LEAVE_MAX_BYTES + 1)])],
       // A batch for the wire the leave just ended.
       [handleSseChannelRequest, encodeSseRequest({ connId }, [encode.ping([])])],
       [handleSseChannelRequest, new Blob([encodeU32(2), '{}'])],
@@ -192,8 +192,7 @@ test('a request that opens no stream lets go of its body once answered', async (
       const bytes = new Uint8Array(await body.arrayBuffer())
       if (viaNode) {
         const node = new PassThrough()
-        if (handle === handleChannelLeaveRequest) node.end(bytes)
-        else node.write(bytes)
+        node.write(bytes)
         const { statusCode } = await handle(postRequest(), node)
         answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
       } else {
@@ -233,7 +232,7 @@ async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Arra
 }
 
 function leaveBody(sessionId: string, attempt: number) {
-  return new Blob([JSON.stringify({ sessionId, attempt })])
+  return new Blob([encodeFramedJson({ sessionId, attempt })])
 }
 
 test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {

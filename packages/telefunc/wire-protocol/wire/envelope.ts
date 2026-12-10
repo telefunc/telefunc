@@ -11,6 +11,7 @@ export {
   encodeRequestEnvelope,
   encodeSseRequest,
   encodeSseRequestMetadata,
+  encodeFramedJson,
   encodeLengthPrefixedBlob,
   parseSseRequestMetadata,
   textEncoder,
@@ -154,7 +155,12 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(JSON.stringify(metadata))
+  return encodeFramedJson(metadata)
+}
+
+/** `[u32 length][UTF-8 JSON]`: `value` as one frame, as a `FrameReader` reads it (`readFrame`). */
+function encodeFramedJson(value: unknown): Uint8Array<ArrayBuffer> {
+  const bytes = textEncoder.encode(JSON.stringify(value))
   const out = new Uint8Array(U32_SIZE + bytes.byteLength)
   writeU32(out, 0, bytes.byteLength)
   out.set(bytes, U32_SIZE)
