@@ -13,7 +13,7 @@ import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
-  decodeParticipantDeclaration,
+  decodeRoomDeclaration,
   decodeParticipantFrame,
   decodeParticipantRequest,
   isRoomRequest,
@@ -30,12 +30,14 @@ import {
   type ParticipantStubRequest,
   type InboxMessage,
   type MemberSnapshot,
+  type PresenceEntry,
   type RoomResult,
 } from '../shared/protocol.js'
 import { unorderedEventBody } from './publishBodies.js'
 import { reportRoomError } from './reportRoomError.js'
 import {
   PendingDmReplies,
+  admitsPresence,
   assertPublishShield,
   closeAfterReconnectWindow,
   receiveFromPage,
@@ -50,6 +52,7 @@ type RoomParticipantStubOptions = {
   participant: ServerLocalParticipant
   end: ServerBroadcastEnd
   publishShield?: ShieldValidator
+  presenceShield?: ShieldValidator
 }
 
 /** One client's hold on a server participant: its requests act as that participant, whose inbox, demand, meta and leave
@@ -60,14 +63,16 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
   private readonly publishShield: ShieldValidator | undefined
+  private readonly presenceShield: ShieldValidator | undefined
   private readonly dmReplies = new PendingDmReplies()
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
-  constructor({ room, participant, end, publishShield }: RoomParticipantStubOptions) {
+  constructor({ room, participant, end, publishShield, presenceShield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
     this.publishShield = publishShield
+    this.presenceShield = presenceShield
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
@@ -101,12 +106,23 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.notify({ __r: 'demand-state', tracks: watchStates(participant._watches) })
   }
 
-  /** A request, sent with an ack, answers with its result; an ack DM's reply, sent without one, settles that DM. */
+  /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
-    const { ackId, reply } = decodeParticipantDeclaration(message)
-    this.dmReplies.settle(ackId, reply)
+    const declaration = decodeRoomDeclaration(message)
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries)
+    else this.dmReplies.settle(declaration.ackId, declaration.reply)
     return undefined
+  }
+
+  /** Its participant's presence, as a room stub takes its members': a hidden participant has none. */
+  private takePresence(entries: PresenceEntry[]): void {
+    const { id } = this.participant
+    if (this.left || this.room.model.memberHidden(id) !== false) return
+    for (const [of, presence] of entries) {
+      if (of !== id || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
+      this.room.replica.presenceExchange.set(id, presence)
+    }
   }
 
   /** Performed as its participant, and not copied: what it decoded from the wire is its own. */

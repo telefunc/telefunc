@@ -57,6 +57,7 @@ type MemberListeners = {
   data: Listeners<MessageListener<ResolvedSender>> | null
   tracks: { listeners: Listeners<TrackListener>; counts: TrackCounts } | null
   change: Listeners<() => void> | null
+  presence: Listeners<() => void> | null
   disconnect: Listeners<() => void> | null
   reconnect: Listeners<() => void> | null
   leave: Listeners<(cause: LeaveCause) => void> | null
@@ -82,11 +83,12 @@ type RoomStateOptions = {
 
 /** What its listeners want crossed: the first listener of a kind came, or the last one went. `listeners`: its
  *  listeners, or those besides the package fields'; `text`: the room-wide messages (`member` null) or one member's;
- *  `track`: a track. */
+ *  `track`: a track; `presence`: the room-wide presence (`member` null) or one member's. */
 type WantChange =
   | { kind: 'listeners' }
   | { kind: 'text'; member: string | null; on: boolean }
   | { kind: 'track'; change: BinaryWantChange }
+  | { kind: 'presence'; member: string | null; on: boolean }
 
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
@@ -110,6 +112,11 @@ class RoomState {
   private readonly changeListeners: Listeners<() => void> = new Listeners()
   /** A change waits for the end of its task, so the changes of one task call `onChange` once. */
   private changeDue = false
+  private readonly presenceListeners: Listeners<() => void> = new Listeners()
+  /** The members with an `onPresence()` listener. */
+  private readonly presenceWanted = new Set<string>()
+  /** Whose presence listeners fire at the end of the task: a member's, or the room's for `null`. */
+  private readonly presenceDue = new Set<MemberEntry | null>()
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */
   private readonly reportError: (error: unknown) => void
@@ -196,6 +203,11 @@ class RoomState {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
 
+  /** Whether a listener takes the participants' presence: a room-level `onPresence()` listener, or a member's. */
+  get wantsPresence(): boolean {
+    return this.presenceListeners.size > 0 || this.presenceWanted.size > 0
+  }
+
   messageMemory(): QueueMemory | undefined {
     return this.owner.messageMemory?.()
   }
@@ -240,6 +252,13 @@ class RoomState {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
 
+  /** `cb` is fired at the end of the task too, so it can deliver the presence as it is then. */
+  onPresence(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    const stop = this.register(this.presenceListeners, cb, { adder, options: opts })
+    this.presenceSoon(null)
+    return stop
+  }
+
   // A member's own listeners: one added after the member left is never held, as its listeners went at its leave.
   subscribeMember(
     entry: MemberEntry,
@@ -277,6 +296,15 @@ class RoomState {
     return this.register((listeners[event] ??= new Listeners()), cb, { adder, options: opts, entry })
   }
 
+  /** As `onPresence()`, for the member's presence alone. */
+  onMemberPresence(entry: MemberEntry, cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    if (entry.left) return makeDisposer()
+    const listeners = this.listenersOf(entry)
+    const stop = this.register((listeners.presence ??= new Listeners()), cb, { adder, options: opts, entry })
+    this.presenceSoon(entry)
+    return stop
+  }
+
   /** A member that left already tells a late listener its leave at once. */
   onMemberLeave(
     entry: MemberEntry,
@@ -293,13 +321,20 @@ class RoomState {
   }
 
   // Each of these tells one change of the model, while this state has a listener.
+  /** What `snapshot()` shows changed, which may change the presence `onPresence()` lists. */
   changed(): void {
+    this.presenceSoon(null)
     if (this.changeDue) return
     this.changeDue = true
     queueMicrotask(() => {
       this.changeDue = false
       this.fireAll(this.changeListeners)
     })
+  }
+
+  presenceChanged(entry: MemberEntry): void {
+    this.presenceSoon(null)
+    this.presenceSoon(entry)
   }
 
   /** A visible member joined. */
@@ -395,6 +430,7 @@ class RoomState {
       data: null,
       tracks: null,
       change: null,
+      presence: null,
       disconnect: null,
       reconnect: null,
       leave: null,
@@ -402,6 +438,28 @@ class RoomState {
     }
     this.memberListeners.set(entry, listeners)
     return listeners
+  }
+
+  /** A member's presence listeners, or the room's for `null`. */
+  private presenceListenersOf(entry: MemberEntry | null): Listeners<() => void> | null {
+    return entry === null ? this.presenceListeners : (this.memberListeners.get(entry)?.presence ?? null)
+  }
+
+  /** Fires `entry`'s presence listeners at the end of the task, with the others due by then. */
+  private presenceSoon(entry: MemberEntry | null): void {
+    if (!this.presenceListenersOf(entry)?.size) return
+    if (this.presenceDue.size === 0) queueMicrotask(() => this.firePresence())
+    this.presenceDue.add(entry)
+  }
+
+  private firePresence(): void {
+    // A listener may add another, which is due at the end of the next task.
+    const due = [...this.presenceDue]
+    this.presenceDue.clear()
+    for (const entry of due) {
+      const listeners = this.presenceListenersOf(entry)
+      if (listeners) this.fireAll(listeners)
+    }
   }
 
   private registerRoomTrack(listener: TrackListener, opts: ListenerOptions | undefined, adder: Adder): () => void {
@@ -474,9 +532,13 @@ class RoomState {
     }
     if (crossed(list.size)) {
       if (list === this.roomDataListeners) this.owner.onWantChanged({ kind: 'text', member: null, on })
+      else if (list === this.presenceListeners) this.owner.onWantChanged({ kind: 'presence', member: null, on })
       else if (entry !== undefined && list === this.memberListeners.get(entry)?.data) {
         toggle(this.textWanted, entry.id, on)
         this.owner.onWantChanged({ kind: 'text', member: entry.id, on })
+      } else if (entry !== undefined && list === this.memberListeners.get(entry)?.presence) {
+        toggle(this.presenceWanted, entry.id, on)
+        this.owner.onWantChanged({ kind: 'presence', member: entry.id, on })
       }
     }
     if (track !== null) this.owner.onWantChanged({ kind: 'track', change: track })

@@ -174,15 +174,23 @@ async function createRoom(label: string) {
   return [roomId, await onGetRoom(roomId)] as const
 }
 
+/** Each participant's name and presence, as a room's `onPresence()` listener got them. */
+function named(presence: Presence) {
+  return presence.map(({ participant, state }) => [participant.meta.name, state])
+}
+
 let selfCloseBase = ''
 
 type RoomView = Awaited<ReturnType<typeof onGetRoom>>
+type Presence = Parameters<Parameters<RoomView['onPresence']>[0]>[0]
 type ServerJoined = Awaited<ReturnType<typeof onJoinAsServerSelf>>
 
 /** The join the `away-join` card starts when its second button is clicked. */
 let startAwayJoin: (() => void) | null = null
 /** The status the `join-only` card's member sets when its second button is clicked. */
 let goAway: (() => void) | null = null
+/** The listener the `presence-unused` card adds when its second button is clicked. */
+let listenToPresence: (() => void) | null = null
 /** The check the `member-keeps-room` card runs when its second button is clicked. */
 let checkKeptMember: (() => void) | null = null
 /** The removal the `removed-identity` card makes when its second button is clicked. */
@@ -675,8 +683,146 @@ function Room() {
             (err: Error) => err.name,
           )
 
-        await pollUntil(() => ({ result: { okAck, badError, trackBadError, received }, done: received.length >= 1 }))
+        // Presence too: the shield drops what a hostile page sends past the type, and a value over 4 KiB never leaves.
+        const watcher = await onGetRoom(roomId)
+        const presence: unknown[] = []
+        watcher.onPresence((shown) => presence.push(...shown.map(({ state }) => state)))
+        // @ts-expect-error The presence has no number `x`.
+        me.setPresence({ x: 'left' })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        let tooLarge: string | null = null
+        try {
+          // @ts-expect-error The presence has no `note`.
+          me.setPresence({ x: 1, note: 'x'.repeat(5000) })
+        } catch (err) {
+          tooLarge = messageOf(err)
+        }
+        me.setPresence({ x: 1 })
+
+        await pollUntil(() => ({
+          result: { okAck, badError, trackBadError, received, presence, tooLarge },
+          done: received.length >= 1 && presence.length >= 1,
+        }))
       })}
+
+      {scenario('presence-burst', 'Presence', 'A participant moves its cursor at 120 Hz', async () => {
+        const [roomId, room] = await createRoom('presence-burst')
+        const watcher = await onGetRoom(roomId)
+        const me = await room.join({ meta: { name: 'Mover' } })
+        await pollUntil(() => ({ done: watcher.count === 1 }))
+        let calls = 0
+        let changes = 0
+        let latest: Presence = []
+        watcher.onPresence((presence) => {
+          calls++
+          latest = presence
+        })
+        watcher.onChange(() => changes++)
+        const start = performance.now()
+        for (let x = 1; x <= 120; x++) {
+          me.updatePresence({ x })
+          await new Promise((resolve) => setTimeout(resolve, 8))
+        }
+        await pollUntil(() => ({ done: latest[0]?.state.x === 120 }))
+        const perSecond = Math.round(calls / ((performance.now() - start) / 1000))
+        setResult(JSON.stringify({ shown: named(latest), perSecond, changes }))
+      })}
+
+      {scenario(
+        'presence-member',
+        null,
+        "One participant's presence: its own listener, one added late, one added after the page stopped listening, and the room's snapshot on a change",
+        async () => {
+          const [roomId, room] = await createRoom('presence-member')
+          const watcher = await onGetRoom(roomId)
+          const snapshots: boolean[] = []
+          watcher.onChange((snapshot) => snapshots.push(snapshot === watcher.snapshot()))
+          const ann = await room.join({ meta: { name: 'Ann' } })
+          const ben = await room.join({ meta: { name: 'Ben' } })
+          const cy = await room.join({ meta: { name: 'Cy' } })
+          const annThere = await getParticipantWhenJoined(watcher, ann.id)
+          const benThere = await getParticipantWhenJoined(watcher, ben.id)
+          const cyThere = await getParticipantWhenJoined(watcher, cy.id)
+          const heard: unknown[] = []
+          const late: unknown[] = []
+          const benHeard: unknown[] = []
+          const stops = [annThere.onPresence((state) => heard.push(state))]
+          // Cy's presence rides the same send as Ann's: a page that follows Ann alone never gets it.
+          cy.setPresence({ x: 0 })
+          ann.setPresence({ x: 1 })
+          await pollUntil(() => ({ done: heard.length === 2 }))
+          const unfollowed = await new Promise((resolve) => {
+            const stop = cyThere.onPresence((state) => {
+              stop()
+              resolve(state)
+            })
+          })
+          stops.push(benThere.onPresence((state) => benHeard.push(state)))
+          ben.setPresence({ x: 2 })
+          await pollUntil(() => ({ done: benHeard.length === 2 }))
+          stops.push(annThere.onPresence((state) => late.push(state)))
+          await pollUntil(() => ({ done: late.length === 1 }))
+          // While the watcher doesn't listen, both change in one send: a view that gets Ben's change got Ann's.
+          for (const stop of stops) stop()
+          const other = await onGetRoom(roomId)
+          let shown: Presence = []
+          other.onPresence((presence) => {
+            shown = presence
+          })
+          ann.setPresence(null)
+          ben.setPresence({ x: 3 })
+          await pollUntil(() => ({ done: shown.some(({ state }) => state.x === 3) }))
+          const again: unknown[] = []
+          const benAgain: unknown[] = []
+          annThere.onPresence((state) => again.push(state))
+          benThere.onPresence((state) => benAgain.push(state))
+          await pollUntil(() => ({ done: benAgain.length === 2 }))
+          const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
+          setResult(JSON.stringify({ heard, unfollowed, late, benHeard, again, benAgain, sameSnapshot }))
+        },
+      )}
+
+      {scenario(
+        'presence-self',
+        null,
+        'Presence of selfDelivery: false, of a participant returned alone, and a leave',
+        async () => {
+          const [roomId, room] = await createRoom('presence-self')
+          const watcher = await onGetRoom(roomId)
+          const me = await room.join({ meta: { name: 'Quiet' }, selfDelivery: false })
+          const lone = await onJoinAsServer(roomId, 'Lone')
+          let own: Presence = []
+          let watched: Presence = []
+          room.onPresence((presence) => {
+            own = presence
+          })
+          watcher.onPresence((presence) => {
+            watched = presence
+          })
+          me.setPresence({ at: 1 })
+          lone.setPresence({ at: 2 })
+          await pollUntil(() => ({ done: watched.length === 2 && own.length === 2 }))
+          const before = { watcher: named(watched), own: named(own), mine: me.presence }
+          await me.leave()
+          await pollUntil(() => ({ done: watched.length === 1 }))
+          setResult(JSON.stringify({ ...before, afterLeave: named(watched), mineAfterLeave: me.presence }))
+        },
+      )}
+
+      {scenario('presence-unused', null, 'A room nobody listens to presence in', async () => {
+        const [roomId, room] = await createRoom('presence-unused')
+        const me = await room.join({ meta: { name: 'Talker' } })
+        room.subscribe(() => {})
+        await me.publish('hi')
+        listenToPresence = () => {
+          room.onPresence(() => {})
+          setResult(JSON.stringify({ roomId, listening: true }))
+        }
+        setResult(JSON.stringify({ roomId, listening: false }))
+      })}
+      <button id="test-room-presence-unused-listen" onClick={() => listenToPresence?.()}>
+        Listen to presence
+      </button>
 
       {scenario('own-bytes', 'Bytes of its own', 'Listeners that write into or transfer their bytes', async () => {
         const roomId = await createRoomId('own-bytes')

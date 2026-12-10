@@ -8,7 +8,7 @@ import {
   type BackendSubscription,
   type SourceRules,
 } from 'telefunc/__internal'
-import type { EveryMemberLane, EveryTrackLane, LaneId, RoomDriver, RoomSubscriptionSource } from './contract.js'
+import type { RoomDriver, RoomSubscriptionSource } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { assert } from '../utils/assert.js'
 import { RoomStore, type RoomReads } from './RoomStore.js'
@@ -66,12 +66,17 @@ class RoomPlane {
   subscribeLane(
     roomId: string,
     inc: string,
-    lane: LaneId | EveryTrackLane | EveryMemberLane,
+    lane: RoomSubscriptionSource['lane'],
     listener: BackendListener<Uint8Array>,
     registeredBy?: RoomSubscriptionSource['registeredBy'],
   ): BackendSubscription {
     // A lane carries bytes.
     return this.subscriptions.subscribe({ roomId, inc, lane, registeredBy }, 'binary', listener)
+  }
+
+  /** `RoomDriver.relay()`: presence, which no store or call account sees. */
+  relay(roomId: string, inc: string, payload: Uint8Array): void {
+    this.driver.relay(roomId, inc, payload)
   }
 
   dispose(): void {

@@ -1,5 +1,5 @@
 export { RoomReplica }
-export type { PresenceEvent }
+export type { RosterEvent }
 
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -11,12 +11,19 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
 import { ROOM_MEMBER_TRACKS_MAX } from '../shared/constants.js'
 import { DemandExchange } from './lanes/DemandExchange.js'
+import { PresenceExchange } from './lanes/PresenceExchange.js'
 import { RoomDemand } from './lanes/RoomDemand.js'
 import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE, RoomError } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
-import type { MemberMetaUpdate, MemberSnapshot, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
+import type {
+  MemberMetaUpdate,
+  MemberSnapshot,
+  MemberWants,
+  RoomCtrlEnvelope,
+  SenderStamp,
+} from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
@@ -48,8 +55,8 @@ import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from 
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
 
-/** What the control lane carries for the model: everything but another process's ask, which the report answers. */
-type PresenceEvent = Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' }>
+/** What the control lane carries for the model: everything but another process's asks, which the exchanges answer. */
+type RosterEvent = Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' | 'presence-ask' }>
 
 const REPLICAS = Symbol.for('telefunc.room.replicas')
 
@@ -112,6 +119,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly publishedTracks = new PublishedTracks()
   /** This process's demand to the other processes, and theirs to `incomingDemand`. */
   private readonly demandExchange: DemandExchange
+  /** The members' presence between this process, the others and the pages here. */
+  readonly presenceExchange: PresenceExchange
   private readonly lanePlan: LanePlan
   /** Who is at each page holding the room here. */
   private readonly pages: PageIndex
@@ -125,7 +134,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly acks = new PendingDmAcks()
   /** Every handle's attached stubs. */
   private readonly stubs = new Set<RoomStub>()
-  /** The clients the roster and the presence events reach: every attached stub, and each participant stub whose
+  /** The clients the roster and its events reach: every attached stub, and each participant stub whose
    *  participant someone receives a track of, so its page names them. */
   private readonly rosterClients = new Set<RoomStub | RoomParticipantStub>()
   /** The handle holding each member it joined. */
@@ -139,7 +148,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
    *  costs nothing per handle that takes none. */
   private readonly receivers = new Set<RoomHandle>()
   /** What the served handles are to the room, which the lane plan reads. */
-  private readonly roles = { observed: false, listened: false, tailHeld: false, owned: this.owners }
+  private readonly roles = {
+    observed: false,
+    listened: false,
+    presenceListened: false,
+    tailHeld: false,
+    owned: this.owners,
+  }
 
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.id = incarnation.id
@@ -156,9 +171,23 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
     const { model, demandExchange } = this
     const { outgoingDemand } = demandExchange
+    const presenceExchange = (this.presenceExchange = new PresenceExchange({
+      incarnation,
+      model,
+      instance: outgoingDemand.instance,
+    }))
     const pages = (this.pages = new PageIndex({ model }))
     const roles = this.roles
-    this.lanePlan = new LanePlan({ owner: this, roles, incarnation, model, outgoingDemand, demandExchange, pages })
+    this.lanePlan = new LanePlan({
+      owner: this,
+      roles,
+      incarnation,
+      model,
+      outgoingDemand,
+      demandExchange,
+      presenceExchange,
+      pages,
+    })
     const lanePlan = this.lanePlan
     this.roster = new RosterStream({ model, clients: this.rosterClients })
     this.authority = new AuthoritySync({ owner: this, incarnation, roster: this.roster, model, lanePlan })
@@ -217,10 +246,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (served) this.placeAtPage(handle.local)
     else this.leavePage(handle.local)
     const roles = this.roles
-    roles.observed = roles.listened = roles.tailHeld = false
+    roles.observed = roles.listened = roles.presenceListened = roles.tailHeld = false
     for (const served of this.served) {
       roles.observed ||= served.isObserved()
       roles.listened ||= served.state.listenerCount > 0
+      roles.presenceListened ||= served.state.wantsPresence
       roles.tailHeld ||= served.holdsTail()
     }
   }
@@ -261,9 +291,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** The stub's client attached: the roster is read again unless the view is current, which tells every client its
-   *  drift, and the client gets the room's meta and the demand for the members it holds. */
+   *  drift, and the client gets the room's meta, the demand for the members it holds, and the presence it missed. */
   onStubAttached(stub: RoomStub): void {
     void this.authority.ensureRoster().catch(reportRoomError)
+    this.presenceExchange.attached(stub)
     stub.relayEvent({ __r: 'update', seq: this.model.metaSeq, meta: this.model.metaEntries() })
     for (const member of stub.heldMembers()) {
       stub.relayEvent({ __r: 'demand-state', member, tracks: watchStates(this.incomingDemand.watchesOf(member)) })
@@ -278,9 +309,21 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.rosterClients.delete(stub)
     void this.hosting.dropView(stub)
     this.lanePlan.holderGone(stub)
+    this.presenceWanted(stub, null)
   }
 
-  /** The participant stub's client gets the roster as this view knows it, then each presence event, until
+  /** Whose presence the stub's page wants, `null` for none, which the presence lane follows. */
+  presenceWanted(stub: RoomStub, wants: MemberWants | null): void {
+    if (this.presenceExchange.want(stub, wants)) this.lanePlan.syncLanes()
+  }
+
+  /** A handle's `onPresence()` listeners came or went, which the presence lane follows. */
+  presenceListened(handle: RoomHandle): void {
+    this.reconsider(handle)
+    this.lanePlan.syncLanes()
+  }
+
+  /** The participant stub's client gets the roster as this view knows it, then each roster event, until
    *  `unfollowRoster()`. */
   async followRoster(stub: RoomParticipantStub): Promise<void> {
     if (this.rosterClients.has(stub)) return
@@ -353,11 +396,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (this.publishedTracks.add(member, track)) this.incomingDemand.published(member, track)
   }
 
-  /** Applies a presence event to the model and relays what it changed to the clients: as the lane carried it when
+  /** Applies a roster event to the model and relays what it changed to the clients: as the lane carried it when
    *  `carried` is given, else as applied. A leave reaches them from `onMemberLeft`, whatever applied it, and an update
    *  as each one it let apply, in seq order. A failover's rewind of the control lane, and of the meta cells, which
    *  share its slot, makes the view forget its meta seqs. */
-  applyControl(event: PresenceEvent | AuthorityChange, carried?: () => PublishBody): void {
+  applyControl(event: RosterEvent | AuthorityChange, carried?: () => PublishBody): void {
     if (event.__r === 'rewound') {
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
@@ -398,7 +441,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   applyStamp(id: string, { fromMeta, fromMetaSeq, fromDisconnected }: SenderStamp): void {
     const hidden = this.model.memberHidden(id)
     if (hidden === null || !this.model.newerStamp(id, fromMetaSeq)) return
-    const update: Extract<PresenceEvent, { __r: 'p-meta' }> = { __r: 'p-meta', id, meta: fromMeta, seq: fromMetaSeq }
+    const update: Extract<RosterEvent, { __r: 'p-meta' }> = { __r: 'p-meta', id, meta: fromMeta, seq: fromMetaSeq }
     if (fromDisconnected) update.disconnected = true
     if (hidden) update.hidden = true
     this.applyControl(update)
@@ -519,6 +562,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.authority.controlDelivered(info)
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
+    if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
     this.applyControl(ctrl, () => orderedBody(serialized, info))
   }
 
@@ -576,7 +620,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     )
   }
 
-  private relayControl(event: PresenceEvent, carried: () => PublishBody): void {
+  private relayControl(event: RosterEvent, carried: () => PublishBody): void {
     if (this.rosterClients.size === 0) return
     const body = carried()
     const hiddenMember = hiddenMemberOf(event)
@@ -597,6 +641,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   onMemberLeft(id: string, cause: LeaveCause, hidden: boolean | null): void {
     const removedFrom = cause.type === 'removed' ? this.pages.pagesHolding(id) : []
     this.acks.settleMember(id, DM_FAILURE.left) // strand no waiter on a gone sender or recipient
+    this.presenceExchange.forget(id)
     this.pages.memberChanged(id)
     this.attributionChanged()
     for (const handle of this.receivers) handle.local.forgetMember(id)
@@ -609,7 +654,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
     // Every leave of a known member reaches the clients here, once, whatever applied it.
     if (hidden !== null) {
-      const leave: Extract<PresenceEvent, { __r: 'leave' }> = { __r: 'leave', id, ...leaveCauseToWire(cause) }
+      const leave: Extract<RosterEvent, { __r: 'leave' }> = { __r: 'leave', id, ...leaveCauseToWire(cause) }
       if (hidden) leave.hidden = true
       this.relayControl(leave, () => unorderedEventBody(leave))
     }
@@ -633,12 +678,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.reconsider(handle)
     }
     this.demandExchange.close()
+    this.presenceExchange.close()
     void this.lanePlan.replan()
   }
 }
 
 /** The owner that wrote the event flags a hidden member; room-level events always reach clients. */
-function hiddenMemberOf(event: PresenceEvent): string | null {
+function hiddenMemberOf(event: RosterEvent): string | null {
   if (event.__r === 'join' || event.__r === 'leave' || event.__r === 'p-meta') {
     return event.hidden === true ? event.id : null
   }

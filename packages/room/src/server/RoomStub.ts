@@ -46,6 +46,7 @@ import {
   type RoomCtrlEnvelope,
   type RoomDataPublish,
   type RoomDemandEvent,
+  type PresenceEntry,
   type RoomDmEnvelope,
   type RoomResult,
   type RoomRosterEvent,
@@ -53,9 +54,16 @@ import {
 import type { RoomDataEnvelope } from './protocol.js'
 import type { LeaveCause } from '../types.js'
 import { toggle } from '../utils/sets.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import {
+  MemberMessageBodies,
+  PRESENCE_STREAM,
+  orderedBody,
+  trackFrameBody,
+  unorderedEventBody,
+} from './publishBodies.js'
 import {
   PendingDmReplies,
+  admitsPresence,
   assertPublishShield,
   closeAfterReconnectWindow,
   receiveFromPage,
@@ -69,6 +77,7 @@ type RoomStubOptions = {
   roster: RosterStream
   end: ServerBroadcastEnd
   publishShield?: ShieldValidator
+  presenceShield?: ShieldValidator
   /** The hidden members its response handed the client, which a streamed response may add to after the stub
    *  attached. */
   grantedHidden: ReadonlySet<string>
@@ -81,6 +90,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private readonly room: RoomHandle
   private readonly roster: RosterStream
   private readonly publishShield: ShieldValidator | undefined
+  private readonly presenceShield: ShieldValidator | undefined
   /** The members its client joined, each with its `selfDelivery`. */
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
@@ -99,10 +109,11 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Whether its client attached, before which its tail holds. */
   private attached = false
 
-  constructor({ room, roster, end, publishShield, grantedHidden }: RoomStubOptions) {
+  constructor({ room, roster, end, publishShield, presenceShield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
     this.publishShield = publishShield
+    this.presenceShield = presenceShield
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)
@@ -141,10 +152,11 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.room.onHolderTextChanged(this, before)
   }
 
-  /** The members and pairs the page wants, as its want declares them whole, with the room-wide text before them: applied
-   *  where they differ from what it holds. */
+  /** The members, pairs and presence the page wants, as its want declares them whole, with the room-wide text before
+   *  them: applied where they differ from what it holds. */
   _onPageWantParts(parts: unknown): void {
-    const { members, tracks } = decodeRoomWantParts(parts)
+    const { members, tracks, presence } = decodeRoomWantParts(parts)
+    this.room.replica.presenceWanted(this, presence)
     const texts = new Map<string, boolean>()
     for (const id of this.textMemberWants) if (!members.has(id)) texts.set(id, false)
     for (const id of members) if (!this.textMemberWants.has(id)) texts.set(id, true)
@@ -163,9 +175,19 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeRoomRequest(message)))
-    const { ackId, reply } = decodeRoomDeclaration(message)
-    this.dmReplies.settle(ackId, reply)
+    const declaration = decodeRoomDeclaration(message)
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries)
+    else this.dmReplies.settle(declaration.ackId, declaration.reply)
     return undefined
+  }
+
+  /** The presence of the members its client joined: one of a member that left since, or that the presence shield
+   *  refuses, is dropped. */
+  private takePresence(entries: PresenceEntry[]): void {
+    for (const [id, presence] of entries) {
+      if (!this.members.has(id) || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
+      this.room.replica.presenceExchange.set(id, presence)
+    }
   }
 
   async handleRequest(req: RoomRequest): Promise<unknown> {
@@ -352,6 +374,19 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   relayDm(bodies: MemberMessageBodies, { from, ackId }: RoomDmEnvelope): void {
     if (ackId) this.awaitDmReply(ackId, from)
     this.end.deliver(this.namesSender(from) ? bodies.unstamped() : bodies.stamped())
+  }
+
+  /** Whether its page's wire is attached. */
+  get isAttached(): boolean {
+    return this.end.isAttached
+  }
+
+  /** Whether its page takes a presence body now: it is attached, took the last one, and names every member a body
+   *  names. */
+  takesPresence(): boolean {
+    return (
+      this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM) && this.roster.sentTo(this) && this.roster.settled
+    )
   }
 
   /** Whether this client names `member` as this view does: it got the whole roster since it attached, and every event

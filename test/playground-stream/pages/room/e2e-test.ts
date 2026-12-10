@@ -19,9 +19,10 @@ import type { Response, WebSocket } from 'playwright-chromium'
 import { startFaultyLink } from '../../faulty-link'
 import { navigate, getResult, retryOnNetworkChange } from '../../e2e-utils'
 import { serverState, runServerAction, cutWire, forceServerGc } from '../../control'
+import { getRedisChannels } from '../../backendControl'
 import type { LaneView } from '../../lane'
 import { newCDPSession } from '../../../utils'
-import { fieldOf, listOf, numberOf, present } from '../../../checked'
+import { fieldOf, listOf, numberOf, present, textAt } from '../../../checked'
 import type { NamedDemand } from './demandNames'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
@@ -219,11 +220,14 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
   /** The chat's activity lines about `who`: a test's cut drops every page's connection for a moment. */
   const activity = async (who: string) =>
     (await tab.locator('#chat-activity li').allTextContents()).filter((line) => line.startsWith(who))
-  return { context, tab, sees, activity }
+  /** What the chat shows the others typing. */
+  const typing = () => tab.locator('#chat-typing li').allTextContents()
+  return { context, tab, sees, activity, typing }
 }
 
 function testRoom(lane: LaneView) {
   if (lane.transports[0] === 'ws') testRoomMalformedAnswer()
+  testRoomPresence(lane)
 
   testRoomScenario<{ first: string; outcomes: string[]; got: string[] }>(
     'dm-overflow',
@@ -657,15 +661,24 @@ function testRoom(lane: LaneView) {
       expect(result.inbox).deep.equal(['psst'])
     },
   )
-  testRoomScenario<{ okAck: boolean; badError: string | null; trackBadError: string | null; received: string[] }>(
+  testRoomScenario<{
+    okAck: boolean
+    badError: string | null
+    trackBadError: string | null
+    received: string[]
+    presence: unknown[]
+    tooLarge: string | null
+  }>(
     'shield',
-    'room: the declared message type is shielded at runtime (a malformed publish is rejected)',
+    'room: the declared message and presence types are shielded at runtime (a malformed publish is rejected, a malformed presence dropped), and a presence over 4 KiB is refused',
     (r) => {
       expect(r.okAck).toBe(true)
       // The generated shield rejects malformed ingress through the publish promise.
       expect(r.badError).toBe('ShieldValidationError')
       expect(r.trackBadError).toBe('ShieldValidationError')
       expect(r.received).deep.equal(['hi'])
+      expect(r.presence).deep.equal([{ x: 1 }])
+      expect(r.tooLarge).toContain('A presence is at most 4096 bytes serialized')
     },
   )
   testRoomScenario<AdminResult>(
@@ -2263,6 +2276,105 @@ function testRoomPublishHold() {
       expect(r.seen).deep.equal(['1', '2', '3'])
     },
   )
+}
+
+/** A participant's presence, on pages and between them: what each view shows, how often, and what it costs. */
+function testRoomPresence(lane: LaneView) {
+  testRoomScenario<{ shown: unknown[]; perSecond: number; changes: number }>(
+    'presence-burst',
+    "room: a participant's presence moving at 120 Hz reaches another view at most about 30 times a second, ends at its last value, and changes nothing snapshot() shows",
+    (r) => {
+      expect(r.shown).deep.equal([['Mover', { x: 120 }]])
+      expect(r.perSecond).lessThanOrEqual(40)
+      expect(r.changes).toBe(0)
+    },
+  )
+  testRoomScenario<
+    Record<'heard' | 'unfollowed' | 'late' | 'benHeard' | 'again' | 'benAgain' | 'sameSnapshot', unknown>
+  >(
+    'presence-member',
+    "room: a participant's presence listener gets its presence at once, then only its changes, never another participant's, and none it missed while the page didn't listen; the page gets no presence of a participant it doesn't follow; room.onChange() gets the room's snapshot",
+    (r) => {
+      expect(r).deep.equal({
+        heard: [null, { x: 1 }],
+        unfollowed: null,
+        late: [{ x: 1 }],
+        benHeard: [null, { x: 2 }],
+        again: [null],
+        benAgain: [null, { x: 3 }],
+        sameSnapshot: true,
+      })
+    },
+  )
+  testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterLeave' | 'mineAfterLeave', unknown>>(
+    'presence-self',
+    "room: presence reaches every view, the own view of a selfDelivery: false participant and a participant's returned alone too; a leave takes it",
+    (r) => {
+      expect(r).deep.equal({
+        watcher: [
+          ['Quiet', { at: 1 }],
+          ['Lone', { at: 2 }],
+        ],
+        own: [
+          ['Quiet', { at: 1 }],
+          ['Lone', { at: 2 }],
+        ],
+        mine: { at: 1 },
+        afterLeave: [['Lone', { at: 2 }]],
+        mineAfterLeave: null,
+      })
+    },
+  )
+  if (lane.redis)
+    test('room: a room nobody listens to presence in subscribes no presence channel, and its first presence listener does', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      try {
+        await page.click('#test-room-presence-unused')
+        let roomId = ''
+        await autoRetry(async () => {
+          roomId = textAt(await getResult('#room-result'), 'roomId')
+        })
+        const channels = () => getRedisChannels(`*${encodeURIComponent(roomId)}*presence`)
+        expect(await channels()).deep.equal([])
+        await page.click('#test-room-presence-unused-listen')
+        await autoRetry(async () => expect(await channels()).lengthOf(1))
+      } finally {
+        await page.goto('about:blank')
+      }
+    })
+  test('room: in a chat, everyone sees what the others type, one who opens it later at once; it goes as they send it or clear it, and shows them reconnecting while they lose their connection', async () => {
+    const chatId = `e2e-chat:${crypto.randomUUID()}`
+    const alice = await openChat(chatId, 'Alice', 'join')
+    const bob = await openChat(chatId, 'Bob', 'join')
+    let carol: Awaited<ReturnType<typeof openChat>> | undefined
+    try {
+      await bob.tab.fill('#chat-draft', 'hello')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: hello']))
+      carol = await openChat(chatId, 'Carol', 'join')
+      await autoRetry(async () => expect(await present(carol, 'Carol').typing()).deep.equal(['Bob: hello']))
+      await bob.tab.fill('#chat-draft', '')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal([]))
+      await bob.tab.fill('#chat-draft', 'bye')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: bye']))
+      await bob.tab.press('#chat-draft', 'Enter')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal([])
+        expect(await alice.activity('bye')).deep.equal(['bye'])
+      })
+      if (!lane.canCutWire) return
+      await bob.tab.fill('#chat-draft', 'back soon')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
+      await bob.context.setOffline(true)
+      await cutWire()
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon (reconnecting…)']))
+      await bob.context.setOffline(false)
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
+    } finally {
+      await alice.context.close()
+      await bob.context.close()
+      await carol?.context.close()
+    }
+  })
 }
 
 /** Tests that wait out Room's fixed timeouts, run in one lane. */

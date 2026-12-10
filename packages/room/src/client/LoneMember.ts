@@ -8,6 +8,7 @@ import {
   type ParticipantStubMetadata,
   type ParticipantStubNotice,
   type ParticipantStubRequest,
+  type PresenceDeclaration,
 } from '../shared/protocol.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomState, type RoomStateOwner } from '../shared/RoomState.js'
@@ -16,6 +17,7 @@ import { ClientParticipant, reportClientCallbackError, type PageLink } from './C
 import { deliverDm, request } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
 import { roomsOf } from './page.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
 import type { Sender } from '../types.js'
 
 /** A participant stub's channel: it relays the stub's notices, and takes no text publish (one goes as a request). */
@@ -28,6 +30,8 @@ class LoneMember implements PageLink {
   readonly participant: ClientParticipant
   private readonly end: LoneMemberChannel
   private readonly room: LoneRoom
+  /** Sends its participant's presence at most once per interval, the newest. */
+  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
   constructor({ end, metadata }: LoneMemberOptions) {
     this.end = end
@@ -75,6 +79,19 @@ class LoneMember implements PageLink {
     return value
   }
 
+  presenceChanged(): void {
+    this.presenceTick.due()
+  }
+
+  /** A newer send takes the place of one still waiting. */
+  private sendPresence(): void {
+    if (this.end.isClosed) return
+    const { id, _presenceSerialized } = this.participant
+    this.end.send({ __r: 'presence', entries: [[id, _presenceSerialized]] } satisfies PresenceDeclaration, {
+      lossy: true,
+    })
+  }
+
   resolveSender(): Sender | null {
     return null
   }
@@ -115,7 +132,7 @@ class LoneMember implements PageLink {
   }
 }
 
-/** The room a `me` returned alone lists its watchers by: the roster and presence events its stub sends once someone
+/** The room a `me` returned alone lists its watchers by: the roster and its events its stub sends once someone
  *  receives one of its tracks; it knows nobody before. Its listeners declare nothing: the stub's channel carries no
  *  message of the room. */
 class LoneRoom implements RoomStateOwner {

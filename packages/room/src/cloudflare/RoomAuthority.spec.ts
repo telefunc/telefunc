@@ -6,11 +6,14 @@ import { encodeLaneKey } from '../backend/laneKey.js'
 import type { OperationArgs } from '../server/store/roomOperations.js'
 import { hasNodeSqlite, sqliteStorage } from '../../../telefunc/wire-protocol/test/cloudflareSql.js'
 import { RoomAuthority, type OperationWire } from './RoomAuthority.js'
+import { decodeRelays } from './routes.js'
+import { assert } from '../utils/assert.js'
 
 afterEach(() => vi.useRealTimers())
 
 /** An open room's authority on the SQLite stand-in, whose hand-ons and directory calls are taken at once: its storage,
- *  the seq of each commit it handed on, and the method and arguments of each call to a directory. */
+ *  the seq of each commit it handed on, each hand-on's frame and session DOs, and the method and arguments of each call
+ *  to a directory. */
 async function openRoom(forwarded?: Promise<void>) {
   const directoryCalls: unknown[][] = []
   const namespace: TelefuncExtensionNamespace = {
@@ -24,13 +27,15 @@ async function openRoom(forwarded?: Promise<void>) {
     }),
   }
   const handedOn: number[] = []
+  const frames: { payload: string | Uint8Array; to: string[] }[] = []
   const { storage } = sqliteStorage()
   const room = new RoomAuthority(
     { storage, waitUntil() {} },
     {
       regions: {
-        async forward(_key, delivery) {
+        async forward(_key, delivery, members) {
           handedOn.push(delivery.info.seq)
+          frames.push({ payload: delivery.payload, to: [...members].map(({ member }) => member) })
           await forwarded
         },
       },
@@ -43,7 +48,7 @@ async function openRoom(forwarded?: Promise<void>) {
     { head: { rev: 'rev', currentInc: 'inc', state: 'open', config: new Uint8Array() } },
     { roomId: 'room', bucket: 'weur' },
   )
-  return { room, storage, handedOn, directoryCalls }
+  return { room, storage, handedOn, frames, directoryCalls }
 }
 
 /** Alice's join, which carries her inbox's lease. */
@@ -141,6 +146,43 @@ describe.runIf(hasNodeSqlite)('RoomAuthority: a closing head whose closer stoppe
       handedOn: [1],
       listed: undefined,
       shown: [['show', 'room', null]],
+    })
+  })
+})
+
+describe.runIf(hasNodeSqlite)("RoomAuthority: a session's presence relay", () => {
+  it('goes to the subscribed sessions at once, then one batch per tick, writing no row, and none of a closed incarnation', async () => {
+    vi.useFakeTimers()
+    const { room, storage, frames } = await openRoom()
+    const grant = await room.grantHolder('session')
+    const route = { ...inbox, laneKey: encodeLaneKey({ kind: 'presence' }), leaseId: 'presence-A' }
+    await room.registerRoute(route, { grant, seq: 1 })
+    const alarm = await storage.getAlarm()
+    const writes: string[] = []
+    const exec = storage.sql.exec.bind(storage.sql)
+    storage.sql.exec = (query, ...values) => {
+      if (!/^\s*SELECT/i.test(query)) writes.push(query)
+      return exec(query, ...values)
+    }
+    const text = new TextEncoder()
+    for (const relay of ['a', 'b', 'c']) await room.relayPresence('inc', text.encode(relay))
+    await room.relayPresence('closed-inc', text.encode('x'))
+    await vi.advanceTimersByTimeAsync(100)
+    const decoder = new TextDecoder()
+    expect({
+      batches: frames.map(({ payload, to }) => {
+        assert(payload instanceof Uint8Array)
+        return { relays: [...decodeRelays(payload)].map((relay) => decoder.decode(relay)), to }
+      }),
+      writes,
+      alarmKept: (await storage.getAlarm()) === alarm,
+    }).toEqual({
+      batches: [
+        { relays: ['a'], to: ['session'] },
+        { relays: ['b', 'c'], to: ['session'] },
+      ],
+      writes: [],
+      alarmKept: true,
     })
   })
 })

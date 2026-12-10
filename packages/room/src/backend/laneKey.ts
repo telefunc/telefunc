@@ -8,10 +8,12 @@ export {
 }
 
 import { assert } from '../utils/assert.js'
-import type { EveryMemberLane, EveryTrackLane, LaneId, RoomSubscriptionSource } from './contract.js'
+import type { LaneId, RoomSubscriptionSource } from './contract.js'
 
-function encodeLaneKey(lane: LaneId | EveryTrackLane | EveryMemberLane): string {
-  if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand') return lane.kind
+function encodeLaneKey(lane: RoomSubscriptionSource['lane']): string {
+  if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand' || lane.kind === 'presence') {
+    return lane.kind
+  }
   if (lane.kind === 'inbox') return `inbox:${encodeURIComponent(lane.member)}`
   if (lane.kind === 'binary-all') return everyTrackLaneKey(lane.member)
   if (lane.kind === 'binary-track') return everyMemberLaneKey(lane.track)
