@@ -137,11 +137,13 @@ function nameOf(raw: Uint8Array): string {
 
 describe('SSE batch POSTs behind a size cap', () => {
   const limit = 16 * 1024
-  const grant = encode.receipt({
-    frontier: 0,
-    timing: null,
-    rows: [{ ix: 1, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }],
-  })
+  /** Channel 1's grant, which rides the next POST. */
+  const grant = (transport: SseTransport) =>
+    transport.link.ingress.grant(
+      1,
+      () => ({ ix: 1, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }),
+      'acknowledgement',
+    )
   /** Channel 2's data that fills a POST alone. */
   const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
     encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
@@ -152,7 +154,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       const data = fillingPost(postBytes)
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: data })
       await vi.waitFor(() => expect(posts).toHaveLength(2))
       await new Promise((resolve) => setTimeout(resolve, 450))
@@ -174,7 +176,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
       await vi.waitFor(() => expect(posts).toHaveLength(1))
       // Past the throttle and the idle delay, within the second the answer asked to wait.
@@ -202,7 +204,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       refuseNext({ status: 422 })
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
       await vi.waitFor(() => expect(posts).toHaveLength(2))
       // Past the throttle and the idle delay: a POST the grant caused would be out.
@@ -227,13 +229,9 @@ describe('SSE batch POSTs behind a size cap', () => {
     try {
       transport.start()
       await opened
-      const grant = encode.receipt({
-        frontier: 0,
-        timing: null,
-        rows: open.slice(0, 25).map(({ ix }) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
-      })
-      expect(postBytes([grant, barrier])).toBeGreaterThan(limit)
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      const rows = open.slice(0, 25).map(({ ix }) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
+      expect(postBytes([encode.receipt({ frontier: 0, timing: null, rows }), barrier])).toBeGreaterThan(limit)
+      for (const row of rows) transport.link.ingress.grant(row.ix, () => row, 'acknowledgement')
       const emitted = await transport.emitBarrier(
         () => ({ kind: 'reconcile', frame: barrier }),
         new AbortController().signal,

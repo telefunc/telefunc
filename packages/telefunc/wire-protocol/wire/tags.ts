@@ -50,9 +50,9 @@ const TAG = {
   /** What this side read of the wire, its timing and its channels' grants (`flowControl/PathEstimate.ts`). Its seq: the
    *  bytes read (mod 2^32). Payload: u8 flags, a timing echo if flag bit 0, a rate span if bit 1, then grant rows. */
   RECEIPT: 0x0b as const,
-  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Payload: none, or u32 the sender's base
-   *  round trip plus how late receipts came back lately, in µs (0 where unmeasured), and a row per channel its peer's
-   *  credit holds back. */
+  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Its index: 1 where it rides, with u32 the
+   *  sender's ms as it went for payload, else 0. Payload: none, or u32 the sender's base round trip plus how late
+   *  receipts came back lately, in µs (0 where unmeasured), and a row per channel its peer's credit holds back. */
   RECEIPT_REQ: 0x0c as const,
   /** Goes ahead of a frame of no fixed size that another follows in its message. Its seq: that frame's bytes (see
    *  `messageFrames`). */

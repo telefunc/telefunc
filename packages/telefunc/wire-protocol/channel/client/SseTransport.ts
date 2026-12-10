@@ -116,7 +116,7 @@ class SseTransport implements UpgradeSource {
   private partwayAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
-  /** The frames that ride the next POST, causing none: feedback nobody waits on (`acknowledgement`). */
+  /** The RECEIPTs that ride the next POST, causing none: feedback nobody waits on. */
   private carried: OutboxEntry[] = []
   /** Data whose POST failed or was refused, waiting out `heldWait` (`hold`). */
   private held: OutboxEntry[] = []
@@ -290,10 +290,6 @@ class SseTransport implements UpgradeSource {
     const own = this.getFrameDeadline(frame.kind, now)
     const deadline = frame.released ? Math.min(own, now + SSE_RECONCILE_DEADLINE_MS) : own
     const entry = { frame: frame.frame, deadline }
-    if (frame.kind === 'acknowledgement') {
-      this.carried.push(entry)
-      return
-    }
     if (this.held.length > 0 && isSequenced(entry)) {
       const ix = readU16(entry.frame, 1)
       if (this.held.some((held) => isDataOf(held, ix))) {
@@ -627,7 +623,7 @@ class SseTransport implements UpgradeSource {
       }
       if (frame.rows.length === 0) return null
     } else if (frame.tag === TAG.RECEIPT_REQ) {
-      link.ingress.marked(frame.mark, frame.demand !== null)
+      link.ingress.marked(frame)
       if (frame.demand === null) return null
     }
     if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
@@ -1070,7 +1066,6 @@ class SseTransport implements UpgradeSource {
       case 'heartbeat':
         return now + this.heartbeatFlushDelayMs
       case 'flow-control':
-      case 'acknowledgement':
       case 'ack':
       case 'data':
         // From the last POST's start: a frame coming as that POST's credit returns would hold the next one longer.

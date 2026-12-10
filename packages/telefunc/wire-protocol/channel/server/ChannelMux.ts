@@ -641,7 +641,7 @@ class ChannelMux implements UpgradeStagesOwner {
       return null
     }
     if (frame.tag === TAG.RECEIPT_REQ) {
-      entry.sender.ingress.marked(frame.mark, frame.demand !== null)
+      entry.sender.ingress.marked(frame)
       if (frame.demand) this.applyDemand(entry, frame.demand)
       return null
     }

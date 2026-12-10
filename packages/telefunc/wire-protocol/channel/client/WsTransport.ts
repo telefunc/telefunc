@@ -127,7 +127,7 @@ class PageSocket {
       this.sender.receipt(frame, at)
       if (frame.rows.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {
-      this.link.ingress.marked(frame.mark, frame.demand !== null)
+      this.link.ingress.marked(frame)
       if (frame.demand === null) return
     }
     const paired = this.pair(frame, head)
@@ -368,12 +368,10 @@ class WsTransport implements UpgradeTarget {
     return this.socket.tag === 'connecting'
   }
 
-  sendFrame({ kind, frame }: OutboundFrame): void {
+  sendFrame({ frame }: OutboundFrame): void {
     const socket = this.socket
     assert(socket.tag === 'open')
-    const { sender } = socket.socket
-    if (kind === 'acknowledgement') sender.carry(() => frame)
-    else sender.send(frame)
+    socket.socket.sender.send(frame)
   }
 
   takes(ix: number, ahead = 0): boolean {

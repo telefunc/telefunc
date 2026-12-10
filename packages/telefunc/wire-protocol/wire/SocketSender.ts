@@ -303,8 +303,9 @@ class SocketSender implements WireQueue {
     const full = this.gatheredBytes >= WIRE_GATHER_BYTES
     if (!full) this.takeCarried()
     if (this.gathered.length === 0 || this.closed) return
+    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
     const rider = full ? null : this.owner.rider()
-    if (rider !== null) this.gathered.push(rider)
+    if (rider !== null) this.gathered.unshift(rider)
     const frames = this.gathered
     const [first] = frames
     if (first === undefined) return

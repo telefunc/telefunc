@@ -27,7 +27,7 @@ import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
-type OutboundFrameKind = 'reconcile' | 'control' | Urgency | 'ack' | 'data' | 'heartbeat'
+type OutboundFrameKind = 'reconcile' | 'control' | Exclude<Urgency, 'acknowledgement'> | 'ack' | 'data' | 'heartbeat'
 
 /** A frame and its kind, which it keeps through every wait. `released`: it waited (held back, for headroom, or in the
  *  replay), and goes by the sooner of its kind's deadline and the release's. */

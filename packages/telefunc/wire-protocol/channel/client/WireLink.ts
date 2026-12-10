@@ -9,16 +9,19 @@ class WireLink implements IngressOwner {
   readonly ingress = new Ingress(this)
   readonly path: PathEstimate
   readonly demands: Demands
-  private readonly send: (frame: Uint8Array<ArrayBuffer>, urgency: Urgency) => void
+  private readonly send: (frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>) => void
 
-  /** `send`: hands the wire a frame of its own, or has it ride the next frame where `urgency` is an `acknowledgement`. */
-  constructor(path: PathEstimate, send: (frame: Uint8Array<ArrayBuffer>, urgency: Urgency) => void) {
+  /** `send`: hands the wire a frame of its own, owed at `urgency`. */
+  constructor(
+    path: PathEstimate,
+    send: (frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>) => void,
+  ) {
     this.path = path
     this.send = send
     this.demands = new Demands(path, (frame) => send(frame, 'urgent-flow-control'))
   }
 
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void {
     this.send(frame, urgency)
   }
 }

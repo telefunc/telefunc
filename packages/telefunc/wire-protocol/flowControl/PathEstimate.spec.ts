@@ -112,16 +112,31 @@ describe('with no rate measured', () => {
   })
 })
 
-describe('marks where a receipt costs a request', () => {
-  test('wait for half the send-ahead in flight', () => {
+describe('marks', () => {
+  test('ride lossy values, a round apart, till half the send-ahead is in flight', () => {
     const path = new PathEstimate(225)
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
     path.rests(false)
     path.handed(WIRE_MARK_MIN_BYTES)
     expect(path.takeDueMark(1_000, null)).toBe(null)
+    expect(path.takesLossy(100, 1_000)).toBe(true)
+    path.handed(100)
+    expect(reqOf(path.takeDueMark(1_000, null)).sentMs).toBe(1_000)
+    expect(path.takesLossy(100, 1_100)).toBe(true)
+    path.handed(100)
+    expect(path.takeDueMark(1_100, null)).toBe(null)
     path.handed(path.room())
-    expect(path.takeDueMark(1_000, null)).not.toBe(null)
+    expect(reqOf(path.takeDueMark(1_300, null))).toMatchObject({ demand: null, sentMs: null })
+  })
+
+  test('a blocked sender asks past a riding mark, whose answer waits for a message to ride', () => {
+    const path = new PathEstimate()
+    expect(path.takesLossy(100, 0)).toBe(true)
+    path.handed(100)
+    expect(reqOf(path.takeDueMark(0, null)).sentMs).toBe(0)
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    expect(reqOf(path.takeDueMark(1, 'data')).demand).toEqual({ roundUs: 0, rows: [] })
   })
 })
 
@@ -129,11 +144,11 @@ describe("a mark's receipt", () => {
   test('goes as this task ends, urgent where its sender waits on it', async () => {
     const sendReceipt = vi.fn()
     const ingress = new Ingress({ sendReceipt })
-    ingress.marked(1, true)
+    ingress.marked({ mark: 1, demand: { roundUs: 0, rows: [] }, sentMs: null })
     expect(sendReceipt).not.toHaveBeenCalled()
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'urgent-flow-control')
-    ingress.marked(2, false)
+    ingress.marked({ mark: 2, demand: null, sentMs: null })
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'flow-control')
     expect(sendReceipt).toHaveBeenCalledTimes(2)
@@ -142,7 +157,7 @@ describe("a mark's receipt", () => {
   test('carries the grants its demand calls for, all in one receipt', async () => {
     const sendReceipt = vi.fn()
     const ingress = new Ingress({ sendReceipt })
-    ingress.marked(7, true)
+    ingress.marked({ mark: 7, demand: { roundUs: 0, rows: [] }, sentMs: null })
     for (const ix of [1, 2, 3])
       ingress.grant(ix, () => ({ ix, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'urgent-flow-control')
     await Promise.resolve()
@@ -159,11 +174,56 @@ describe("a mark's receipt", () => {
     const sendReceipt = vi.fn()
     const ingress = new Ingress({ sendReceipt })
     ingress.grant(1, () => ({ ix: 1, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
-    ingress.marked(7, false)
+    ingress.marked({ mark: 7, demand: null, sentMs: null })
     ingress.grant(2, () => ({ ix: 2, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenCalledTimes(1)
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'flow-control')
+  })
+})
+
+describe('riding marks', () => {
+  /** An ingress that reads riding marks sent 150 ms apart, the `n`th arriving `late[n]` ms late, and the urgency of
+   *  each receipt it sends at once. */
+  async function alarms(late: number[]) {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    const sent: (string | null)[] = []
+    for (const [n, ms] of late.entries()) {
+      ingress.arrived(150 * n + ms)
+      ingress.marked({ mark: n + 1, demand: null, sentMs: 150 * n })
+      const before = sendReceipt.mock.calls.length
+      await Promise.resolve()
+      sent.push(sendReceipt.mock.calls.length > before ? (sendReceipt.mock.lastCall?.[1] ?? null) : null)
+    }
+    return { sent, rider: ingress.riderIfChanged() }
+  }
+
+  test('owe a receipt that only rides, through jitter within the slack', async () => {
+    const { sent, rider } = await alarms([10, 35, 5, 40, 12, 30, 0])
+    expect(sent).toEqual([null, null, null, null, null, null, null])
+    expect(decode(rider ?? new Uint8Array())).toMatchObject({ tag: TAG.RECEIPT, timing: { mark: 7 } })
+  })
+
+  test('raise an alarm where arrivals spread past the slack twice in a row, each time', async () => {
+    const { sent } = await alarms([0, 40, 80, 120, 120])
+    expect(sent).toEqual([null, null, 'flow-control', 'flow-control', null])
+  })
+
+  test('raise an alarm where arrivals spread past three times the slack once, as a stall that clears does', async () => {
+    const { sent } = await alarms([0, 0, 200, 0, 0])
+    expect(sent).toEqual([null, null, 'flow-control', null, null])
+  })
+
+  test('take marks sent apart past an idle as a new start', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    ingress.arrived(0)
+    ingress.marked({ mark: 1, demand: null, sentMs: 0 })
+    ingress.arrived(60_000)
+    ingress.marked({ mark: 2, demand: null, sentMs: 20_000 })
+    await Promise.resolve()
+    expect(sendReceipt).not.toHaveBeenCalled()
   })
 })
 

@@ -30,6 +30,7 @@ export type {
   GrantRow,
   Receipt,
   ReceiptTiming,
+  ReceiptReq,
   Demand,
   SequencedEncoder,
 }
@@ -121,6 +122,10 @@ type Receipt = { frontier: number; timing: ReceiptTiming | null; rows: GrantRow[
  *  messages. */
 type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
 
+/** A mark: with a demand, the sender waits on its receipt; with `sentMs`, the sender's clock as it went (mod 2^32), it
+ *  rides, and its receipt goes with whatever the receiver sends next. */
+type ReceiptReq = { mark: number; demand: Demand | null; sentMs: number | null }
+
 /** Ack result outcome on the wire — same byte value in memory and on the wire.
  *  - `OK`: `text` is the serialized ack value.
  *  - `ERROR`: a generic listener/channel error; `text` is the user-facing message.
@@ -190,7 +195,7 @@ type WireCtrlFrame =
   /** `piece`: empty where its bytes are the WebSocket message that follows. */
   | { tag: typeof TAG.PIECE; route: number; routeSeq: number; kind: PieceKind; total: number; piece: Uint8Array }
   | ({ tag: typeof TAG.RECEIPT } & Receipt)
-  | { tag: typeof TAG.RECEIPT_REQ; mark: number; demand: Demand | null }
+  | ({ tag: typeof TAG.RECEIPT_REQ } & ReceiptReq)
 
 type DecodedFrame = ChannelFrame | WireCtrlFrame
 
@@ -369,6 +374,13 @@ const encode = {
       frame[offset + 2] = axes
       offset += DEMAND_ROW_BYTES
     }
+    return frame
+  },
+  /** Wire: [header index=1 seq=mark][u32 sentMs]: a mark that rides. */
+  ridingReceiptReq(mark: number, sentMs: number): Uint8Array<ArrayBuffer> {
+    const frame = new Uint8Array(HEADER + 4)
+    writeHeader(frame, TAG.RECEIPT_REQ, 1, mark)
+    writeU32(frame, HEADER, sentMs)
     return frame
   },
   // ── Per-channel ctrls ──
@@ -612,7 +624,12 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.RECEIPT_REQ: {
       const mark = readU32(frame, SEQ_OFFSET)
       assertProtocol(mark !== 0, 'RECEIPT_REQ of mark 0')
-      if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
+      assertProtocol(index <= 1, `RECEIPT_REQ index ${index}`)
+      if (index === 1) {
+        assertProtocol(payload.length === 4, 'riding RECEIPT_REQ payload')
+        return { tag: TAG.RECEIPT_REQ, mark, demand: null, sentMs: readU32(payload, 0) }
+      }
+      if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null, sentMs: null }
       const tail = payload.length - 4
       assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
       assertProtocol(tail / DEMAND_ROW_BYTES <= MAX_CHANNELS_PER_CONNECTION, 'RECEIPT_REQ over the channel cap')
@@ -626,7 +643,7 @@ function decode(frame: Uint8Array): DecodedFrame {
         seen.add(ix)
         rows.push({ ix, axes })
       }
-      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows } }
+      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows }, sentMs: null }
     }
 
     case TAG.CLOSE:

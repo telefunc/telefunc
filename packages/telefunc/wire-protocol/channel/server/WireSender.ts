@@ -91,7 +91,11 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
       queue.whenTaken(this.rebalanceMemory)
-      queue.ridesWith(() => this.ingress.riderIfChanged())
+      // A rider is pulled as each chunk of the event stream forms: the wire sends then, however long ago its frames came.
+      queue.ridesWith(() => {
+        this.lastSentAt = performance.now()
+        return this.ingress.riderIfChanged()
+      })
     }
     this.demands = new Demands(this.path, (frame) => this.send(frame))
     this.heldChannels = heldChannels

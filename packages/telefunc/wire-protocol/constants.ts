@@ -89,7 +89,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 7
+export const WIRE_VERSION = 8
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -196,10 +196,9 @@ export const WIRE_PIECE_MIN_BYTES = 1024
 /** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
  *  longer behind it. */
 export const WIRE_TURN_MS = 20
-/** A sender marks its data for a receipt once this much went unmarked... */
+/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and this much at least... */
 export const WIRE_MARK_MIN_BYTES = 16 * 1024
-/** ...at most this often where each receipt goes as it is written, but for the second mark of a busy run still under
- *  way and once a quarter of a measured send-ahead went unmarked. */
+/** ...at most this often, but for the second mark of a busy run before a rate is measured. */
 export const WIRE_MARK_GAP_MS = 50
 /** How soon a sender looks again while its data waits for copy room another wire frees. */
 export const WIRE_COPY_RETRY_MS = 50
