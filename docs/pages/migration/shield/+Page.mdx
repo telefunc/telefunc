@@ -1,0 +1,42 @@
+import { Link } from '@brillout/docpress'
+
+When using `shield()` with Telefunc's built-in types, you must now pass the types first, as an array, and export the telefunction that `shield()` returns:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+const t = shield.type
+
+shield(onNewTodo, [t.string]) // [!code --]
+async function onNewTodo(text: string) {} // [!code --]
+// @docpress-replace onNewTodo2 onNewTodo
+export const onNewTodo2 = shield([t.string], async (text) => {}) // [!code ++]
+
+export const onTextChange = shield(t.tuple(t.number, t.string), async (id, text) => {}) // [!code --]
+// @docpress-replace onTextChange2 onTextChange
+export const onTextChange2 = shield([t.number, t.string], async (id, text) => {}) // [!code ++]
+```
+
+To get the TypeScript type of a shield, use `shield.infer`:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+const t = shield.type
+
+const TodoItemShield = { title: t.string }
+type TodoItem = typeof TodoItemShield // [!code --]
+// @docpress-replace TodoItem2 TodoItem
+type TodoItem2 = shield.infer<typeof TodoItemShield> // [!code ++]
+```
+
+See: <Link href="/shield" />
+
+## See also
+
+- <Link href="/shield" />
+- <Link href="/RPC" />
