@@ -58,11 +58,9 @@ class PageSocket {
       ws.send(message)
       onSent()
     }
-    this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
-    this.link = new WireLink(this.sender.path, (frame, urgency) => {
-      if (urgency === 'acknowledgement') this.sender.carry(() => frame)
-      else this.sender.send(frame)
-    })
+    const owner = { onRoom, rider: () => this.link.ingress.riderIfChanged() }
+    this.sender = new SocketSender({ socket: { send }, owner, pingInterval, gathersData: false })
+    this.link = new WireLink(this.sender.path, (frame) => this.sender.send(frame))
   }
 
   /** The tag of the RECONCILED or other frame of the wire's own not yet whole. */

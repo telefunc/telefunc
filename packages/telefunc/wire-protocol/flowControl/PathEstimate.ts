@@ -17,7 +17,6 @@ import { encode, type Demand, type GrantRow, type Receipt } from '../wire/frame.
 import { HEADER, SEQ_SPAN } from '../wire/header.js'
 import { TAG } from '../wire/tags.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
-import { assert } from '../../utils/assert.js'
 import type { Urgency } from './credit.js'
 
 // Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
@@ -471,8 +470,8 @@ class Demands {
 
 /** Sends the RECEIPTs of a wire's ingress, and reads its channels' grants. */
 interface IngressOwner {
-  /** Sends `frame` now, or with this side's next frame where `urgency` is an `acknowledgement`. */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void
+  /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`riderIfChanged`). */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void
 }
 
 const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-control': 1, 'urgent-flow-control': 2 }
@@ -492,8 +491,10 @@ class Ingress {
   private prior: { mark: number; read: Read } | null = null
   /** The channels whose grant the next receipt carries, by ix. */
   private readonly rows = new Map<number, () => GrantRow>()
-  /** The most urgent receipt owed, null for none; one owed goes as this task ends. */
+  /** The most urgent receipt owed, null for none. */
   private owed: Urgency | null = null
+  /** A receipt owed past riding goes as this task ends. */
+  private sending = false
 
   constructor(owner: IngressOwner) {
     this.owner = owner
@@ -527,18 +528,27 @@ class Ingress {
     this.rows.delete(ix)
   }
 
-  /** What is owed goes as this task ends, all in one receipt, as urgent as the most urgent of it. */
+  /** What is owed goes in one receipt, as urgent as the most urgent of it: as this task ends, or where it only rides,
+   *  in the next message this side forms. */
   private owe(urgency: Urgency): void {
-    if (this.owed === null) queueMicrotask(this.sendOwed)
-    else if (URGENCY_RANK[urgency] <= URGENCY_RANK[this.owed]) return
+    if (this.owed !== null && URGENCY_RANK[urgency] <= URGENCY_RANK[this.owed]) return
     this.owed = urgency
+    if (urgency === 'acknowledgement' || this.sending) return
+    this.sending = true
+    queueMicrotask(this.sendOwed)
   }
 
-  /** Sends what is owed: an `acknowledgement` rides the next frame this side sends. */
   private readonly sendOwed = (): void => {
+    this.sending = false
     const urgency = this.owed
-    assert(urgency !== null)
+    // A message formed meanwhile took what was owed as its rider.
+    if (urgency === null || urgency === 'acknowledgement') return
     this.owner.sendReceipt(this.take(), urgency)
+  }
+
+  /** The receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
+  riderIfChanged(): Uint8Array<ArrayBuffer> | null {
+    return this.owed === null ? null : this.take()
   }
 
   /** The receipt owed, as it goes now. */

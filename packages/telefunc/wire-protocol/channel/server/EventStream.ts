@@ -38,6 +38,8 @@ class EventStream implements BufferedWireQueue {
   private eventsBytes = 0
   /** Runs once the stream took all that waited for it. */
   private onTaken: (() => void) | null = null
+  /** The RECEIPT the wire owes, which rides each chunk (`ridesWith`). */
+  private rider: () => Uint8Array<ArrayBuffer> | null = () => null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
@@ -67,6 +69,7 @@ class EventStream implements BufferedWireQueue {
       unitBytes: eventBytes,
       frameBytes: eventFrameBytes,
       pingInterval: () => pingInterval,
+      rider: () => this.rider(),
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
       onTaken: () => {
         // The mux's wire sender registers it as the stream opens, before the stream can take anything.
@@ -91,6 +94,10 @@ class EventStream implements BufferedWireQueue {
   /** `onTaken` runs each time the stream took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void {
     this.onTaken = onTaken
+  }
+
+  ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void {
+    this.rider = rider
   }
 
   /** Aborts the stream, dropping what the page hasn't read, which also ends the response body it backs. */

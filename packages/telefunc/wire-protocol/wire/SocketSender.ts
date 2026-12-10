@@ -25,6 +25,8 @@ interface SocketSenderOwner {
   copied?(bytes: number, end: number): void
   /** A receipt freed room: what waits elsewhere for it may go (`takes`). */
   onRoom(): void
+  /** The receipt this side owes, built as a message forms so that it rides it; null where none is owed. */
+  rider(): Uint8Array<ArrayBuffer> | null
 }
 
 type SocketSenderOptions = {
@@ -307,9 +309,12 @@ class SocketSender implements WireQueue {
   flush(): void {
     const full = this.gatheredBytes >= WIRE_GATHER_BYTES
     if (!full) this.takeCarried()
+    if (this.gathered.length === 0 || this.closed) return
+    const rider = full ? null : this.owner.rider()
+    if (rider !== null) this.gathered.push(rider)
     const frames = this.gathered
     const [first] = frames
-    if (first === undefined || this.closed) return
+    if (first === undefined) return
     let message = first
     if (frames.length > 1) {
       const last = frames.length - 1

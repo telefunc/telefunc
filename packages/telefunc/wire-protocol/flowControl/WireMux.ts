@@ -38,6 +38,8 @@ interface BufferedWireQueue extends WireQueue {
   readonly copiedBytes: number
   /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void
+  /** Each message it forms carries what `rider` returns then: the RECEIPT this side owes. */
+  ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void
   whenLetGo(onLetGo: () => void): void
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */

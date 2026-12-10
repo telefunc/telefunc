@@ -433,6 +433,7 @@ class SseTransport implements UpgradeSource {
 
   /** The streaming upload POST, its metadata alone, aborted with the wire's `abortController` or alone: the probe. */
   private openUpload(abortController: AbortController): StreamUpload {
+    const { link } = this
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
     // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
@@ -451,11 +452,12 @@ class SseTransport implements UpgradeSource {
       abort,
       ended: answerOf(fetch),
       sender: new StreamSender({
-        path: this.link.path,
+        path: link.path,
         ...recordWriter(body, () => this.heartbeat?.noteSent()),
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
+        rider: () => link.ingress.riderIfChanged(),
         asking,
         // The request read all that waited: what waits for the drain went.
         onTaken: () => {
@@ -711,6 +713,9 @@ class SseTransport implements UpgradeSource {
     }
     const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
+    // The RECEIPT owed rides the POST, built as it forms.
+    const rider = this.link.ingress.riderIfChanged()
+    if (rider !== null) this.carried.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength
       if (!fits(size)) {

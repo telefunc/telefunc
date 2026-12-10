@@ -27,6 +27,7 @@ function createHarness() {
         dropWaitingFrom() {},
         copiedBytes: 0,
         whenTaken() {},
+        ridesWith() {},
         whenLetGo: (onLetGo) => onLetGo(),
         path: new PathEstimate(),
         receipt() {},

@@ -91,6 +91,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
       queue.whenTaken(this.rebalanceMemory)
+      queue.ridesWith(() => this.ingress.riderIfChanged())
     }
     this.demands = new Demands(this.path, (frame) => this.send(frame))
     this.heldChannels = heldChannels
@@ -157,10 +158,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type)
   }
 
-  /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
-    if (urgency === 'acknowledgement') this.carry(frame)
-    else this.send(frame)
+  /** `IngressOwner`: a RECEIPT owed past riding goes as any frame of the wire does. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>): void {
+    this.send(frame)
+  }
+
+  /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
+  rider(): Uint8Array<ArrayBuffer> | null {
+    return this.ingress.riderIfChanged()
   }
 
   /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */

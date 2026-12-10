@@ -20,6 +20,8 @@ type StreamSenderOptions = {
   frameBytes: (size: number) => number
   /** The wire's ping interval now, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
   pingInterval: () => number
+  /** The RECEIPT this side owes, built as a pass ends so that it rides the chunk; null where none is owed. */
+  rider: () => Uint8Array<ArrayBuffer> | null
   /** Whether the stream asks for more as the sender starts. */
   asking: boolean
   /** Runs each time the stream took all that waited and asks for more. */
@@ -39,17 +41,30 @@ class StreamSender {
   private readonly flush: () => boolean
   private readonly unitBytes: (bytes: number) => number
   private readonly pingInterval: () => number
+  private readonly rider: () => Uint8Array<ArrayBuffer> | null
   private readonly onTaken: (() => void) | undefined
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
+  private endQueued = false
 
-  constructor({ path, write, flush, unitBytes, frameBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
+  constructor({
+    path,
+    write,
+    flush,
+    unitBytes,
+    frameBytes,
+    pingInterval,
+    rider,
+    asking,
+    onTaken,
+  }: StreamSenderOptions) {
     this.path = path
     this.write = write
     this.flush = flush
     this.unitBytes = unitBytes
     this.pingInterval = pingInterval
+    this.rider = rider
     this.asking = asking
     this.onTaken = onTaken
     this.waiting = new WireMux({
@@ -59,13 +74,15 @@ class StreamSender {
     })
   }
 
-  /** Sends `frame`: the wire's own as the stream asks, data as its lane, the stream and the path's room allow. A
-   *  publish's head goes only with its body, which follows it at once. */
+  /** Sends `frame`: the wire's own as the stream asks, in the chunk of this task's frames, data as its lane, the stream
+   *  and the path's room allow. A publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) {
       this.hand(frame)
-      return this.endPass()
+      if (this.endQueued) return
+      this.endQueued = true
+      return queueMicrotask(this.endTask)
     }
     this.waiting.push(frame, lane)
     if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
@@ -133,19 +150,29 @@ class StreamSender {
     if (this.asking && waiting.size === 0) this.onTaken?.()
   }
 
-  /** Writes the wire's own frames that wait, then `last`, whether the stream asks or not, as the stream ends behind
-   *  them: nothing else that waits goes. */
+  /** Writes the wire's own frames that wait and the RECEIPT owed, then `last`, whether the stream asks or not, as the
+   *  stream ends behind them: nothing else that waits goes. */
   finish(last: Uint8Array<ArrayBuffer>): void {
     for (let frame = this.waiting.shift(CONTROL_LANE); frame !== undefined; frame = this.waiting.shift(CONTROL_LANE))
       this.hand(frame)
     this.waiting.clear()
+    const rider = this.rider()
+    if (rider !== null) this.hand(rider)
     this.hand(last)
+    this.written = false
+    this.asking = this.flush()
+  }
+
+  private readonly endTask = (): void => {
+    this.endQueued = false
     this.endPass()
   }
 
-  /** The stream takes what the pass wrote. */
+  /** The stream takes what the pass wrote, the RECEIPT owed riding it. */
   private endPass(): void {
     if (!this.written) return
+    const rider = this.rider()
+    if (rider !== null) this.hand(rider)
     this.written = false
     this.asking = this.flush()
   }
