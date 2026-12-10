@@ -224,7 +224,7 @@ function shieldTelefunctionFirst(telefunction: Telefunction, telefunctionShield:
     `[shield(telefunction, args)] ${pc.code('args')} should be an array. Example of correct usage: ${pc.code('shield(telefunction, [shield.type.string])')}. Example of wrong usage: ${pc.code('shield(telefunction, shield.type.string)')}.`,
   )
   assertNotShielded(telefunction)
-  // Deprecated because this form installs the shield on the telefunction, so the server's own calls of it skip validation
+  // Deprecated because it returns the telefunction itself, so the server's own calls of it skip validation
   assertWarning(
     false,
     `[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example ${pc.code('export const onNewTodo = shield([shield.type.string], async (text) => {})')}. See https://telefunc.com/migration/shield`,
