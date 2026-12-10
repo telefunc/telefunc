@@ -158,6 +158,37 @@ it('runs Broadcast callbacks and channel close callbacks without the context of 
   )
 })
 
+it('runs `signal` listeners without the context of the request that aborts them', async () => {
+  const heard: string[] = []
+  let releaseListen: (() => void) | undefined
+  const listenController = new AbortController()
+  const telefunctions = {
+    async listen() {
+      getContext<AppContext>().signal.addEventListener('abort', () => heard.push(userOrNone()))
+      await new Promise<void>((resolve) => (releaseListen = resolve))
+    },
+    async abortListen() {
+      listenController.abort()
+      return userOrNone()
+    },
+  }
+  const telefunc = new Telefunc({ telefunctions })
+  const request = (name: string, signal?: AbortSignal) =>
+    new Request('http://localhost/_telefunc', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+      body: JSON.stringify({ name, args: [] }),
+      signal,
+    })
+  const listen = telefunc.serve({ request: request('listen', listenController.signal), context: { user: 'bob' } })
+  await vi.waitFor(() => expect(releaseListen).toBeDefined())
+  const response = await telefunc.serve({ request: request('abortListen'), context: { user: 'alice' } })
+  expect(await response?.text()).toContain('alice')
+  releaseListen!()
+  await listen
+  expect(heard).toEqual(['none'])
+})
+
 it("runs Broadcast callbacks without the context of the request that opened the broadcast transport's connection", async () => {
   // A broker connection whose messages arrive, as a socket's do, in the context of the code that opened it.
   const createBroker = () => {
