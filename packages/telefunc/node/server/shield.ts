@@ -308,7 +308,6 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     return async function* (this: unknown, ...telefunctionArgs: unknown[]) {
       const context = getRawContext()
       const generator: AsyncGenerator<unknown> = handler.apply(this, await validate(telefunctionArgs))
-      if (!context) return yield* generator
       return yield* withContextOnFirstPull(generator, context)
     }
   }
@@ -325,7 +324,10 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
   }
 }
 // The first pull runs the handler up to its first `yield`, in the context of that pull's caller
-function withContextOnFirstPull(generator: AsyncGenerator<unknown>, context: Context): AsyncIterableIterator<unknown> {
+function withContextOnFirstPull(
+  generator: AsyncGenerator<unknown>,
+  context: Context | null,
+): AsyncIterableIterator<unknown> {
   let isFirstPull = true
   return {
     [Symbol.asyncIterator]() {
@@ -348,7 +350,7 @@ async function callAfterValidation(
 ) {
   const args = await parsedArgs
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-  return context ? restoreContext(context, () => handler.apply(thisArg, args)) : handler.apply(thisArg, args)
+  return restoreContext(context, () => handler.apply(thisArg, args))
 }
 
 type ShieldWrapper = {

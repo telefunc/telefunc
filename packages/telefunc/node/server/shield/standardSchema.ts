@@ -110,14 +110,14 @@ function validateArguments(
 ): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
   const results = startAll(shieldArgs, (shieldArg, i) => validateValue(shieldArg, args[i], [i]))
-  return isPromise(results) ? finishArguments(results) : collectArguments(results)
+  return isPromise(results) ? collectArgumentsAsync(results) : collectArguments(results)
 }
-async function finishArguments(results: Promise<Validated<unknown>[]>): Promise<unknown[] | string> {
+async function collectArgumentsAsync(results: Promise<Validated<unknown>[]>): Promise<unknown[] | string> {
   return collectArguments(await results)
 }
 function collectArguments(results: Validated<unknown>[]): unknown[] | string {
   const issues = collectIssues(results)
-  if (issues.length > 0) return formatIssues(issues)
+  if (issues.length > 0) return issues.map(formatIssue).join('; ')
   return results.map((result) => result.value)
 }
 
@@ -145,10 +145,10 @@ function validateFieldMap(
   const results = startAll(fields, (field, i) =>
     validateValue(fieldMap[field]!, present[i] ? input[field] : undefined, [...path, field]),
   )
-  if (isPromise(results)) return finishFieldMap(fields, present, results)
+  if (isPromise(results)) return collectFieldMapAsync(fields, present, results)
   return collectFieldMap(fields, present, results)
 }
-async function finishFieldMap(
+async function collectFieldMapAsync(
   fields: string[],
   present: boolean[],
   results: Promise<Validated<unknown>[]>,
@@ -210,9 +210,6 @@ async function prefixIssuesAsync(
   return prefixIssues(await result, path)
 }
 
-function formatIssues(issues: Issue[]): string {
-  return issues.map(formatIssue).join('; ')
-}
 function formatIssue({ message, path = [] }: Issue): string {
   if (path.length === 0) return message
   const keys = path.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
