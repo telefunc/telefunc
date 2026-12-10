@@ -66,8 +66,9 @@ type WaitingCall = TelefuncId & { abort: CallAbort }
 
 const IMPORT = {
   streams: () => import('./streams.js'),
-  channels: () => import('./channels.js'),
-  broadcasts: () => import('./broadcasts.js'),
+  // Dynamic-only wrappers so static `telefunc/__internal/{channels,broadcasts}` imports don't warn in Rollup.
+  channels: () => import('./chunks/channels.js'),
+  broadcasts: () => import('./chunks/broadcasts.js'),
 } as const
 
 async function importFeature(feature: Feature): Promise<void> {
