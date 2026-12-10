@@ -192,7 +192,8 @@ test('a request that opens no stream lets go of its body once answered', async (
       const bytes = new Uint8Array(await body.arrayBuffer())
       if (viaNode) {
         const node = new PassThrough()
-        node.end(bytes)
+        if (handle === handleChannelLeaveRequest) node.end(bytes)
+        else node.write(bytes)
         const { statusCode } = await handle(postRequest(), node)
         answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
       } else {
