@@ -6,7 +6,7 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
+import type { Context } from './context/context.js'
 import { REQUEST_CONTEXT } from './context/requestContext.js'
 import { applyViteBuildConfig } from './runTelefunc/loadTelefuncFilesUsingVite.js'
 import { getViteDevServer } from './globalContext.js'
@@ -296,7 +296,7 @@ async function runTelefunc_(
   }: {
     request: Request
     readable?: StreamReadableNode
-    context?: Telefunc.Context
+    context: Context
     clientGone: AbortSignal
     gcRegistry?: GcRegistry
     telefunctions?: Telefunctions
@@ -329,12 +329,7 @@ async function runTelefunc_(
     objectAssign(runContext, { logMalformedRequests })
   }
 
-  objectAssign(runContext, {
-    context: {
-      [PROVIDED_CONTEXT]: context,
-      [REQUEST_CONTEXT]: requestContext,
-    },
-  })
+  objectAssign(runContext, { context: { ...context, [REQUEST_CONTEXT]: requestContext } })
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {

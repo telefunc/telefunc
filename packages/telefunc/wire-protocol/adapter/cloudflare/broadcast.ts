@@ -20,7 +20,7 @@ import type {
   BroadcastAdapter,
   Listening,
 } from '../../broadcast/broadcastAdapter.js'
-import type { AsyncLocalStorage } from 'node:async_hooks'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WirePublishInfo } from '../../wire/publishInfo.js'
 import type { CloudflareScale, LocationBucket } from './routing.js'
 
@@ -267,21 +267,12 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
   /** Where it isn't known whose code runs (`runInObject`), the stub to each key's authority of this synchronous run, which
    *  is one Durable Object's: its publishes in one run stay in order. Later runs may be another's, so they get their own. */
   private readonly authorityStubsOfThisRun = new Map<string, TelefuncBroadcastStub>()
-  /** The Durable Object whose code runs (`runInObject`); null on a Worker without AsyncLocalStorage. */
-  private readonly runningObject: AsyncLocalStorage<string> | null
+  /** The Durable Object whose code runs (`runInObject`). */
+  private readonly runningObject = new AsyncLocalStorage<string>()
 
-  constructor({
-    baseInstanceName,
-    scale,
-    runningObject = null,
-  }: {
-    baseInstanceName: string
-    scale?: CloudflareScale
-    runningObject?: AsyncLocalStorage<string> | null
-  }) {
+  constructor({ baseInstanceName, scale }: { baseInstanceName: string; scale?: CloudflareScale }) {
     this.baseInstanceName = baseInstanceName
     this.scale = scale
-    this.runningObject = runningObject
   }
 
   attachBinding(binding: DurableObjectNamespace, bindingName: string): void {
@@ -297,10 +288,9 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     this.requestOwners.set(request, doName)
   }
 
-  /** Runs `run` as the Durable Object `doName`'s code: what it subscribes with no page's wire is `doName`'s. Without
-   *  AsyncLocalStorage no scope survives an await, so nothing is kept. */
+  /** Runs `run` as the Durable Object `doName`'s code: what it subscribes with no page's wire is `doName`'s. */
   runInObject<T>(doName: string, run: () => T): T {
-    return this.runningObject ? this.runningObject.run(doName, run) : run()
+    return this.runningObject.run(doName, run)
   }
 
   attachIsolateInfo(locationBucket: LocationBucket): void {
@@ -432,12 +422,6 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
 
   /** The Durable Object whose code runs (`runInObject`). */
   private requireRunningObject(): string {
-    assertUsage(
-      this.runningObject,
-      'Broadcast on Cloudflare finds the Durable Object its server-side subscriber runs in through AsyncLocalStorage: ' +
-        // spellcheck-ignore  nodejs_als is Cloudflare's AsyncLocalStorage compatibility flag
-        'add "nodejs_als" to the compatibility_flags of your wrangler.jsonc',
-    )
     const doName = this.runningObject.getStore()
     assertUsage(
       doName !== undefined,
@@ -659,7 +643,7 @@ class CloudflareBroadcastTransport implements BroadcastAdapter {
     invoke: (stub: TelefuncBroadcastStub) => Promise<T>,
   ): Promise<T> {
     const open = () => this.getBoundStub(`${this.baseInstanceName}:broadcast:authority:${key}`, locationHint)
-    const sender = this.runningObject?.getStore()
+    const sender = this.runningObject.getStore()
     if (sender === undefined) return invoke(this.authorityStubOfThisRun(key, open))
     return this.authorityCalls.call(JSON.stringify([sender, key]), open, invoke)
   }

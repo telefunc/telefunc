@@ -17,6 +17,7 @@ import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { Outcome } from '../channel/channel.js'
 import { channelMemory, type PublishBody } from '../channel/server/channelMemory.js'
+import { restoreContext } from '../../node/server/context/context.js'
 import type { WirePublishInfo } from '../wire/publishInfo.js'
 
 /** Transport-level publish result. */
@@ -320,10 +321,13 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     if (targets) {
       const delivery = this.inMemoryDelivery
       try {
-        for (const onMessage of targets) {
-          delivered++
-          onMessage(data, info, delivery)
-        }
+        // Subscribers never run in the context of the request that publishes.
+        restoreContext(null, () => {
+          for (const onMessage of targets) {
+            delivered++
+            onMessage(data, info, delivery)
+          }
+        })
       } finally {
         delivery.body = undefined
       }
@@ -344,7 +348,10 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
   private deliverTo<T>(targets: Iterable<Deliver<T>> | undefined, data: T, info: WirePublishInfo): void {
     if (!targets) return
     const delivery: BroadcastDelivery = { body: undefined }
-    for (const onMessage of targets) onMessage(data, info, delivery)
+    // Subscribers never run in the context of the code that opened the transport's connection.
+    restoreContext(null, () => {
+      for (const onMessage of targets) onMessage(data, info, delivery)
+    })
   }
 
   private releaseSeq(key: string): void {
