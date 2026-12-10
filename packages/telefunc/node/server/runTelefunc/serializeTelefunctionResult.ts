@@ -211,7 +211,7 @@ class ResponseValues {
 }
 
 /** The pumps pull and cancel a generator or stream the telefunction returned in its request's context: each pull may
- *  resume the app's code, which only a context restored around the call reaches where there is no `AsyncLocalStorage`. */
+ *  resume the app's code, which otherwise runs in the context of whoever pulls. */
 function producerInContext(producer: StreamingProducer, context: Context): StreamingProducer {
   return {
     next: () => restoreContext(context, () => producer.next()),
