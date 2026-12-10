@@ -1,0 +1,223 @@
+import { expect, it, vi } from 'vitest'
+import { Hono } from 'hono'
+import { Telefunc } from '../../../serve/node.js'
+import { createClient } from '../../../client/createClient.js'
+import { getContext, provideTelefuncContext } from './getContext.js'
+import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
+import {
+  DefaultBroadcastAdapter,
+  getBroadcastAdapter,
+  _resetBroadcastAdapterForTesting,
+  type BroadcastTransport,
+} from '../../../wire-protocol/broadcast/broadcastAdapter.js'
+
+// After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
+vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
+
+type AppContext = { user: string }
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5))
+
+function userOrNone() {
+  try {
+    return getContext<AppContext>().user
+  } catch {
+    return 'none'
+  }
+}
+
+// An app whose middleware provides the user once, before `serve()` and before its pages call the bound `api`.
+function createApp() {
+  const telefunctions = {
+    async whoami() {
+      await tick()
+      const { user } = getContext<AppContext>()
+      return { user }
+    },
+  }
+  const api = createClient<typeof telefunctions>()
+  const telefunc = new Telefunc({ telefunctions, client: api })
+  const app = new Hono()
+  app.use('*', async (c, next) => {
+    await tick()
+    const user = c.req.header('x-user')
+    if (!user) return next()
+    return provideTelefuncContext({ user }, next)
+  })
+  app.all('/_telefunc', async (c) => {
+    const response = await telefunc.serve({ request: c.req.raw })
+    return response ?? c.notFound()
+  })
+  app.get('/ssr', async (c) => {
+    await tick()
+    return c.json(await api.whoami())
+  })
+  // The browser's client, calling over HTTP.
+  const http = (user?: string) =>
+    createClient<typeof telefunctions>({
+      url: 'http://localhost/_telefunc',
+      headers: user ? { 'x-user': user } : {},
+      fetch: async (input, init) => app.fetch(new Request(input, init)),
+    })
+  const ssr = async (user: string): ReturnType<typeof telefunctions.whoami> =>
+    (await app.request('/ssr', { headers: { 'x-user': user } })).json()
+  return { http, ssr }
+}
+
+it('keeps concurrent requests apart', async () => {
+  const { http, ssr } = createApp()
+  const users = ['alice', 'bob', 'carol']
+  const calls = [1, 2, 3].flatMap(() =>
+    users.flatMap((user) => [
+      { user, result: http(user).whoami() },
+      { user, result: ssr(user) },
+    ]),
+  )
+  const answered = await Promise.all(calls.map(async ({ result }) => (await result).user))
+  expect(answered).toEqual(calls.map(({ user }) => user))
+})
+
+it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {
+  const heard: Record<string, string[]> = {}
+  const hear = (name: string) => () => {
+    heard[name] ??= []
+    heard[name].push(userOrNone())
+  }
+  Broadcast.subscribe('news', hear('outside'))
+  let channel: BroadcastChannel | undefined
+  const telefunctions = {
+    async subscribe() {
+      Broadcast.subscribe('news', hear('subscribe'))
+      Broadcast.subscribeBinary('news', hear('subscribeBinary'))
+      channel = new BroadcastChannel({ key: 'news' })
+      channel.subscribe(hear('channel'))
+      channel.subscribeBinary(hear('channelBinary'))
+      channel.onClose(hear('onClose'))
+    },
+    async publish() {
+      const mine = new BroadcastChannel({ key: 'news' })
+      // Before the first `await`
+      Broadcast.publish('news', 'hello')
+      Broadcast.publishBinary('news', new Uint8Array([1]))
+      void mine.publish('hello')
+      void mine.publishBinary(new Uint8Array([1]))
+      const beforeAwait = userOrNone()
+      await tick()
+      await Broadcast.publish('news', 'hello')
+      const afterPublish = userOrNone()
+      await Broadcast.publishBinary('news', new Uint8Array([1]))
+      const afterPublishBinary = userOrNone()
+      await mine.publish('hello')
+      const afterChannelPublish = userOrNone()
+      await mine.publishBinary(new Uint8Array([1]))
+      const afterChannelPublishBinary = userOrNone()
+      await channel?.close()
+      const afterClose = userOrNone()
+      return {
+        beforeAwait,
+        afterPublish,
+        afterPublishBinary,
+        afterChannelPublish,
+        afterChannelPublishBinary,
+        afterClose,
+      }
+    },
+  }
+  const telefunc = new Telefunc({ telefunctions })
+  const app = new Hono()
+  app.all(
+    '/_telefunc',
+    async (c) =>
+      (await telefunc.serve({ request: c.req.raw, context: { user: c.req.header('x-user') } })) ?? c.notFound(),
+  )
+  const http = (user: string) =>
+    createClient<typeof telefunctions>({
+      url: 'http://localhost/_telefunc',
+      headers: { 'x-user': user },
+      fetch: async (input, init) => app.fetch(new Request(input, init)),
+    })
+  await http('bob').subscribe()
+  expect(await http('alice').publish()).toMatchObject({
+    beforeAwait: 'alice',
+    afterPublish: 'alice',
+    afterPublishBinary: 'alice',
+    afterChannelPublish: 'alice',
+    afterChannelPublishBinary: 'alice',
+    afterClose: 'alice',
+  })
+  const fourTimes = ['none', 'none', 'none', 'none']
+  await vi.waitFor(() =>
+    expect(heard).toEqual({
+      outside: fourTimes,
+      subscribe: fourTimes,
+      subscribeBinary: fourTimes,
+      channel: fourTimes,
+      channelBinary: fourTimes,
+      onClose: ['none'],
+    }),
+  )
+})
+
+it("runs Broadcast callbacks without the context of the request that opened the broadcast transport's connection", async () => {
+  // A broker connection whose messages arrive, as a socket's do, in the context of the code that opened it.
+  const createBroker = () => {
+    const listeners = new Map<string, (payload: never, info: { seq: number; timestamp: number }) => void>()
+    const inbox: (() => void)[] = []
+    let wake: (() => void) | undefined
+    let seq = 0
+    const connect = async () => {
+      for (;;) {
+        for (const deliver of inbox.splice(0)) {
+          deliver()
+        }
+        await new Promise<void>((resolve) => (wake = resolve))
+      }
+    }
+    const send = (key: string, payload: unknown) => {
+      const info = { seq: ++seq, timestamp: Date.now() }
+      inbox.push(() => listeners.get(key)?.(payload as never, info))
+      wake?.()
+      return info
+    }
+    const listen = (key: string, onMessage: (payload: never, info: { seq: number; timestamp: number }) => void) => {
+      // As ioredis' `lazyConnect`: the first subscriber connects.
+      if (!wake) void connect()
+      listeners.set(key, onMessage)
+      return () => listeners.delete(key)
+    }
+    const transport: BroadcastTransport = {
+      send,
+      sendBinary: (key, payload) => send(`binary:${key}`, payload),
+      listen,
+      listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
+    }
+    return { transport, connect }
+  }
+  const previous = getBroadcastAdapter()
+  try {
+    for (const connectedBy of ['bob', 'dave']) {
+      const broker = createBroker()
+      _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(broker.transport))
+      // As an app whose module creating the Redis client first loads in Dave's request, under a middleware.
+      if (connectedBy === 'dave') provideTelefuncContext({ user: 'dave' }, () => void broker.connect())
+      const heard: Record<string, string[]> = {}
+      const hear = (name: string) => () => {
+        heard[name] ??= []
+        heard[name].push(userOrNone())
+      }
+      provideTelefuncContext({ user: 'bob' }, () => {
+        Broadcast.subscribe('news', hear('subscribe'))
+        Broadcast.subscribeBinary('news', hear('subscribeBinary'))
+      })
+      const publisher = await provideTelefuncContext({ user: 'alice' }, async () => {
+        await Broadcast.publish('news', 'hello')
+        await Broadcast.publishBinary('news', new Uint8Array([1]))
+        return userOrNone()
+      })
+      expect(publisher).toBe('alice')
+      await vi.waitFor(() => expect(heard).toEqual({ subscribe: ['none'], subscribeBinary: ['none'] }))
+    }
+  } finally {
+    _resetBroadcastAdapterForTesting(previous)
+  }
+})
