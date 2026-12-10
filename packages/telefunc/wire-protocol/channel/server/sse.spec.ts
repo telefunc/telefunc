@@ -8,8 +8,9 @@ import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
 import { config } from '../../../node/server/serverConfig.js'
-import type { ReconcileOpenEntry } from '../../wire/payloads.js'
+import { LEAVE_MAX_BYTES, type ReconcileOpenEntry } from '../../wire/payloads.js'
 import { handleSseChannelRequest } from './sse.js'
+import { handleChannelLeaveRequest } from './leave.js'
 import { getChannelMux } from './ChannelMux.js'
 import { ServerChannel } from './ServerChannel.js'
 
@@ -176,21 +177,22 @@ test('a request that opens no stream lets go of its body once answered', async (
     const sessionId = crypto.randomUUID()
     const opened = (await openWire(openSession(sessionId, 1, undefined, connId))).getReader()
     expect(await readUntilReconciled(opened)).toBe(true)
-    for (const body of [
-      encodeSseRequest({ leave: { sessionId, attempt: 1 } }),
+    for (const [handle, body] of [
+      [handleChannelLeaveRequest, leaveBody(sessionId, 1)],
+      [handleChannelLeaveRequest, new Blob(['x'.repeat(LEAVE_MAX_BYTES + 1)])],
       // A batch for the wire the leave just ended.
-      encodeSseRequest({ connId }, [encode.ping([])]),
-      new Blob([encodeU32(2), '{}']),
-    ]) {
+      [handleSseChannelRequest, encodeSseRequest({ connId }, [encode.ping([])])],
+      [handleSseChannelRequest, new Blob([encodeU32(2), '{}'])],
+    ] as const) {
       const bytes = new Uint8Array(await body.arrayBuffer())
       if (viaNode) {
         const node = new PassThrough()
-        node.write(bytes)
-        const { statusCode } = await handleSseChannelRequest(postRequest(), node)
+        node.end(bytes)
+        const { statusCode } = await handle(postRequest(), node)
         answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
       } else {
         const web = postRequest(bytes)
-        const { statusCode } = await handleSseChannelRequest(web, undefined)
+        const { statusCode } = await handle(web, undefined)
         answers.push({ statusCode, locked: web.body?.locked })
       }
     }
@@ -202,7 +204,9 @@ test('a request that opens no stream lets go of its body once answered', async (
     { statusCode: 200, ...web },
     { statusCode: 400, ...web },
     { statusCode: 400, ...web },
+    { statusCode: 400, ...web },
     { statusCode: 200, ...node },
+    { statusCode: 400, ...node },
     { statusCode: 400, ...node },
     { statusCode: 400, ...node },
   ])
@@ -228,8 +232,12 @@ async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Arra
   return true
 }
 
+function leaveBody(sessionId: string, attempt: number) {
+  return new Blob([JSON.stringify({ sessionId, attempt })])
+}
+
 function leave(sessionId: string, attempt: number) {
-  return post(encodeSseRequest({ leave: { sessionId, attempt } }))
+  return handleChannelLeaveRequest(postRequest(leaveBody(sessionId, attempt)), undefined)
 }
 
 test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {

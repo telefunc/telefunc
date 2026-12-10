@@ -1,5 +1,4 @@
 export { handleSseChannelRequest }
-export type { SseChannelHttpResponse }
 
 import type { Readable } from 'node:stream'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -17,21 +16,9 @@ import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
-import {
-  WIRE_VERSION_REFUSAL,
-  refusalContentType,
-  wireEnd,
-  type Refusal,
-  type RefusalContentType,
-} from '../../refusal.js'
+import { WIRE_VERSION_REFUSAL, wireEnd, type Refusal } from '../../refusal.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
-
-type SseChannelHttpResponse = {
-  statusCode: 200 | 400 | 409
-  contentType: 'text/plain' | 'text/event-stream' | RefusalContentType
-  headers: [string, string][]
-  body: string | Readable | ReadableStream<Uint8Array<ArrayBuffer>>
-}
+import { okResponse, refuse, type ChannelHttpResponse } from './channelHttpResponse.js'
 
 type SseWire = {
   connId: string
@@ -73,7 +60,8 @@ class SseServerTransport {
     close: (wire, { refusal }) => this.endStream(wire, refusal),
   }
 
-  async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
+  async handleRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
+    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
     // A Web `Request` sent without a body has `body === null`; a Node one, an empty stream (below).
@@ -110,18 +98,11 @@ class SseServerTransport {
   }
 
   private async dispatch(
-    metadata: SseRequestMetadata,
+    { connId, kind }: SseRequestMetadata,
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
-  ): Promise<SseChannelHttpResponse> {
-    // A page leaves over this request whatever transport its wire is.
-    if (metadata.kind === 'leave') {
-      this.mux.leave(metadata.sessionId, metadata.attempt)
-      return okResponse()
-    }
-    if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
-    const { connId, kind } = metadata
+  ): Promise<ChannelHttpResponse> {
     try {
       switch (kind) {
         case 'streamResponse':
@@ -146,7 +127,7 @@ class SseServerTransport {
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
@@ -187,7 +168,7 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     signal: AbortSignal,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     // The open-ack is the client's duplex probe (ACK ⇒ its upload bytes reached the server) and must
@@ -217,7 +198,7 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     signal: AbortSignal,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
@@ -238,11 +219,7 @@ class SseServerTransport {
    *  a frame the server was reading as the wire ended. A cut on a wire still open is `handleRequest`'s, the same
    *  `retry`. A frame over the limit is `wire`'s fault, whatever wire its connId names by then: the mux decides what it
    *  ends, and the rest of the body is read off, as after any end. */
-  private async answerAfterBody(
-    wire: SseWire,
-    reader: FrameReader,
-    read: Promise<void>,
-  ): Promise<SseChannelHttpResponse> {
+  private async answerAfterBody(wire: SseWire, reader: FrameReader, read: Promise<void>): Promise<ChannelHttpResponse> {
     wire.bodies.add(reader)
     try {
       await read
@@ -483,19 +460,7 @@ const REFUSED = {
   truncated: { kind: 'retry', reason: 'The request ended in the middle of a frame.' },
 } as const satisfies Record<string, Refusal>
 
-/** Telefunc's own refusal, which says so in its media type (`refusal.ts`); the body repeats its reason for a person. */
-function refuse(refusal: Refusal, statusCode: 400 | 409 = 400): SseChannelHttpResponse {
-  return { statusCode, contentType: refusalContentType(refusal), headers: [], body: refusal.reason }
-}
-
-function okResponse(): SseChannelHttpResponse {
-  return { statusCode: 200, contentType: 'text/plain', headers: [], body: '' }
-}
-
-async function handleSseChannelRequest(
-  request: Request,
-  readable: Readable | undefined,
-): Promise<SseChannelHttpResponse> {
+async function handleSseChannelRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
   globalObject.sseTransport ??= new SseServerTransport()
   return globalObject.sseTransport.handleRequest(request, readable)
 }

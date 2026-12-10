@@ -656,7 +656,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       serverConfig: getServerConfig(),
     })
     expect(parsed.isMalformedRequest).toBe(false)
-    if (parsed.isMalformedRequest || parsed.isSseRequest) throw new Error('expected a telefunction request')
+    if (parsed.isMalformedRequest || parsed.isChannelRequest) throw new Error('expected a telefunction request')
 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()

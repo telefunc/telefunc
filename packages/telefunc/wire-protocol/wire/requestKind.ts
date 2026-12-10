@@ -1,4 +1,5 @@
 export { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM, getRequestKind, namesWireVersion, getSessionToken }
+export { isChannelRequestKind }
 export type { RequestKind }
 export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
@@ -13,6 +14,7 @@ const REQUEST_KIND = {
   SSE: 'sse',
   BINARY: 'bin',
   WS: 'ws',
+  LEAVE: 'leave',
   INVALID: 'invalid',
 } as const
 
@@ -20,7 +22,17 @@ type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'in
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
 
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
-  return kind === REQUEST_KIND.TEXT || kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.BINARY
+  return (
+    kind === REQUEST_KIND.TEXT ||
+    kind === REQUEST_KIND.SSE ||
+    kind === REQUEST_KIND.BINARY ||
+    kind === REQUEST_KIND.LEAVE
+  )
+}
+
+/** Whether a request of `kind` belongs to the channel wire, so that it names the wire's version. */
+function isChannelRequestKind(kind: RequestKind): boolean {
+  return kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS || kind === REQUEST_KIND.LEAVE
 }
 
 /** Whether an HTTP request is Telefunc's, on any path: it carries the `x-telefunc-request` header or an HTTP

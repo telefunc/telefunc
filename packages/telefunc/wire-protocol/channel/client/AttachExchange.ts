@@ -5,7 +5,13 @@ import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame } from './ClientConnection.js'
 import type { SendQueue } from './SendQueue.js'
 import type { ProbeSession } from './Upgrade.js'
-import { MAX_U32, type ReconcileOpenEntry, type ReconcilePayload, type ReconciledPayload } from '../../wire/payloads.js'
+import {
+  MAX_U32,
+  type LeavePayload,
+  type ReconcileOpenEntry,
+  type ReconcilePayload,
+  type ReconciledPayload,
+} from '../../wire/payloads.js'
 import { CHANNEL_TRANSPORT, RECONCILE_FLOOR_BYTES_PER_MS, RECONCILE_TIMEOUT_MS } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { readU16 } from '../../wire/header.js'
@@ -122,7 +128,7 @@ class AttachExchange {
 
   /** What the page's leave names: its session, and its last attempt, which none of the attempts it made may take the
    *  session back from. Null before its first attempt, when the server has nothing of it. */
-  get leave(): { sessionId: string; attempt: number } | null {
+  get leave(): LeavePayload | null {
     return this.attempts === 0 ? null : { sessionId: this.ownId, attempt: this.attempts }
   }
 
