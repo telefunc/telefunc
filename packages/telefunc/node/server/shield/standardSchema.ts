@@ -110,10 +110,7 @@ function validateArguments(
 ): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
   const results = startAll(shieldArgs, (shieldArg, i) => validateValue(shieldArg, args[i], [i]))
-  return isPromise(results) ? collectArgumentsAsync(results) : collectArguments(results)
-}
-async function collectArgumentsAsync(results: Promise<Validated<unknown>[]>): Promise<unknown[] | string> {
-  return collectArguments(await results)
+  return then(results, collectArguments)
 }
 function collectArguments(results: Validated<unknown>[]): unknown[] | string {
   const issues = collectIssues(results)
@@ -127,8 +124,7 @@ function validateValue(
   path: PropertyKey[],
 ): Validated<unknown> | Promise<Validated<unknown>> {
   if (isStandardSchema(shieldArg)) {
-    const result = shieldArg['~standard'].validate(input)
-    return isPromise(result) ? prefixIssuesAsync(result, path) : prefixIssues(result, path)
+    return then(shieldArg['~standard'].validate(input), (result) => prefixIssues(result, path))
   }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   return validateFieldMap(shieldArg, input, path)
@@ -145,15 +141,7 @@ function validateFieldMap(
   const results = startAll(fields, (field, i) =>
     validateValue(fieldMap[field]!, present[i] ? input[field] : undefined, [...path, field]),
   )
-  if (isPromise(results)) return collectFieldMapAsync(fields, present, results)
-  return collectFieldMap(fields, present, results)
-}
-async function collectFieldMapAsync(
-  fields: string[],
-  present: boolean[],
-  results: Promise<Validated<unknown>[]>,
-): Promise<Validated<unknown>> {
-  return collectFieldMap(fields, present, await results)
+  return then(results, (validated) => collectFieldMap(fields, present, validated))
 }
 function collectFieldMap(fields: string[], present: boolean[], results: Validated<unknown>[]): Validated<unknown> {
   const issues = collectIssues(results)
@@ -203,11 +191,10 @@ function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKe
   if (result.issues.length === 0) return { issues: [{ message: 'Validation failed', path }] }
   return { issues: result.issues.map((issue) => ({ message: issue.message, path: [...path, ...(issue.path ?? [])] })) }
 }
-async function prefixIssuesAsync(
-  result: Promise<StandardSchemaV1.Result<unknown>>,
-  path: PropertyKey[],
-): Promise<Validated<unknown>> {
-  return prefixIssues(await result, path)
+
+// Calls `fn` right away on a value that isn't a promise, so a synchronous validation stays synchronous
+function then<T, R>(value: T | Promise<T>, fn: (value: T) => R): R | Promise<R> {
+  return isPromise(value) ? (value as Promise<T>).then(fn) : fn(value as T)
 }
 
 function formatIssue({ message, path = [] }: Issue): string {

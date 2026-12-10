@@ -10,11 +10,11 @@ import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { validateTelefunctionError } from './validateTelefunctionError.js'
-import { getShieldWrapper } from '../shield.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
 async function executeTelefunction(runContext: {
   telefunction: Telefunction
+  handler: Function
   telefunctionName: string
   telefuncFilePath?: string
   telefunctionArgs: unknown[]
@@ -24,7 +24,7 @@ async function executeTelefunction(runContext: {
   requestExtensions: Record<string, Record<string, unknown>>
   serverConfig: ConfigResolved
 }) {
-  const { telefunction, telefunctionArgs, requestExtensions } = runContext
+  const { telefunction, handler, telefunctionArgs, requestExtensions } = runContext
   const { extensions } = runContext.serverConfig
 
   /** Restore unified context before executing `fn`. */
@@ -46,11 +46,8 @@ async function executeTelefunction(runContext: {
     }
   }
 
-  const wrapper = getShieldWrapper(telefunction)
   let resultSync: unknown
   try {
-    // A shield() already validated the arguments: its handler runs without validating them again
-    const handler = wrapper?.handler ?? telefunction
     resultSync = withContext(() => handler.apply(null, telefunctionArgs))
   } catch (err: unknown) {
     onTopLevelError(err)
@@ -58,7 +55,7 @@ async function executeTelefunction(runContext: {
 
   if (!telefunctionHasErrored && !telefunctionAborted) {
     // The telefunction that shield() returns is async, whatever its handler returns
-    if (!wrapper) assertTelefunctionResult(resultSync, runContext)
+    if (handler === telefunction) assertTelefunctionResult(resultSync, runContext)
     if (isPromise(resultSync)) {
       try {
         telefunctionReturn = await resultSync

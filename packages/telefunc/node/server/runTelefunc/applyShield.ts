@@ -4,6 +4,7 @@ import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '
 import { restoreContext, type Context } from '../context/context.js'
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assertWarning } from '../../../utils/assert.js'
+import { stringify } from '@brillout/json-serializer/stringify'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
@@ -19,7 +20,7 @@ type ApplyShieldContext = {
 
 async function applyShield(
   runContext: ApplyShieldContext,
-): Promise<{ isValidRequest: true; parsedArgs: unknown[] } | { isValidRequest: false }> {
+): Promise<{ isValidRequest: true; parsedArgs: unknown[]; handler: Function } | { isValidRequest: false }> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
   const wrapper = getShieldWrapper(telefunction)
@@ -30,7 +31,8 @@ async function applyShield(
       logArgumentsError(runContext, parsed)
       return { isValidRequest: false }
     }
-    return { isValidRequest: true, parsedArgs: parsed }
+    // A shield() already validated the arguments: its handler runs without validating them again
+    return { isValidRequest: true, parsedArgs: parsed, handler: wrapper.handler }
   }
 
   const hasShield = !shieldIsMissing(telefunction)
@@ -50,11 +52,11 @@ async function applyShield(
       { onlyOnce: true },
     )
   }
-  if (!hasShield) return { isValidRequest: true, parsedArgs: telefunctionArgs }
+  if (!hasShield) return { isValidRequest: true, parsedArgs: telefunctionArgs, handler: telefunction }
 
   const applyResult = shieldApply(telefunction, telefunctionArgs)
   if (applyResult === true) {
-    return { isValidRequest: true, parsedArgs: telefunctionArgs }
+    return { isValidRequest: true, parsedArgs: telefunctionArgs, handler: telefunction }
   }
 
   logArgumentsError(runContext, applyResult)
@@ -75,10 +77,10 @@ function logArgumentsError(runContext: ApplyShieldContext, wrongType: string) {
   )
 }
 
-// Arguments such as `1n` aren't JSON-serializable
+// Arguments such as functions and circular objects aren't serializable
 function formatArgumentsForLog(args: unknown[]): string {
   try {
-    return JSON.stringify(args)
+    return stringify(args)
   } catch {
     return String(args)
   }

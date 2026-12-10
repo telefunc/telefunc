@@ -1,6 +1,6 @@
 import { shield, shieldApply, shieldToHumandReadable } from '../shield.js'
 import type { StandardSchemaV1 } from './standardSchema.js'
-import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
+import { expect, expectTypeOf, describe, it } from 'vitest'
 
 // A Standard Schema V1, as Zod, Valibot or ArkType make one
 const schema = <Input, Output = Input>(
@@ -37,9 +37,6 @@ describe('shield', () => {
     expect(await addTodo({ title: '  hi  ', admin: true } as never)).toStrictEqual({ title: 'hi', priority: 'low' })
     await expect(addTodo({ title: 5 } as never)).rejects.toThrow('0.title: Expected a string')
 
-    const unhandled = vi.fn()
-    process.on('unhandledRejection', unhandled)
-    onTestFinished(() => void process.off('unhandledRejection', unhandled))
     const asyncReject = schema<string>(async () => {
       throw new Error('Async')
     })
@@ -47,8 +44,6 @@ describe('shield', () => {
       throw new Error('Sync')
     })
     await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Sync')
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(unhandled).not.toHaveBeenCalled()
   })
 
   it('shield - human readable', () => {

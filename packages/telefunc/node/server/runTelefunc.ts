@@ -377,7 +377,7 @@ async function runTelefunc_(
       })
       return { ...shieldValidationError }
     }
-    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs })
+    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs, handler: shielded.handler })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.

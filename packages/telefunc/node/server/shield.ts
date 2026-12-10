@@ -297,7 +297,7 @@ function shieldWithSchemas(args: unknown[]): Function {
 function wrapShieldedHandler(handler: Function, parse: ShieldWrapper['parse']): Function {
   const validate = (args: unknown[]) => {
     const parsed = parse(args)
-    return isPromise(parsed) ? unwrapParsedAsync(parsed) : unwrapParsed(parsed)
+    return isPromise(parsed) ? parsed.then(unwrapParsed) : unwrapParsed(parsed)
   }
   const telefunction = callValidated(handler, validate)
   shieldWrappers.set(telefunction, { handler, parse })
@@ -306,9 +306,6 @@ function wrapShieldedHandler(handler: Function, parse: ShieldWrapper['parse']): 
 function unwrapParsed(parsed: unknown[] | string): unknown[] {
   if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
   return parsed
-}
-async function unwrapParsedAsync(parsed: Promise<unknown[] | string>): Promise<unknown[]> {
-  return unwrapParsed(await parsed)
 }
 
 /** Validates a call from the server. `runTelefunc()` validates a call from a client with `parse()`, then calls the handler itself. */
