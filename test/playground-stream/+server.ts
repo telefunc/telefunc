@@ -16,8 +16,6 @@ import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
 import { mountBackendControl } from './backendTestControl'
 
-if (process.env.TEST_ASYNC_CONTEXT === '1') await import('telefunc/async_hooks')
-
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
 // A lane reaching a channel limit sets it low, e.g. `{"maxMemory":2097152}`.

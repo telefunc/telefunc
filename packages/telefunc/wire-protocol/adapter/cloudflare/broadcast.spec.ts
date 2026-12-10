@@ -1,5 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   DEFAULT_BROADCAST_BUCKETS,
   assertLocationFallbackIsScaled,
@@ -34,7 +33,6 @@ import { disposeBackend, installBackend } from '../../backend/install.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
-import { installAsyncContext } from '../../../node/server/context/async.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 
 /** What the server reported through `onBug()`. */
@@ -479,7 +477,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   }
 })
 
-// What a subscriber's `ready` says, on a Worker without AsyncLocalStorage: the REAL ServerBroadcast on the REAL
+// What a subscriber's `ready` says: the REAL ServerBroadcast on the REAL
 // CloudflareBackend and CloudflareBroadcast, each session's member registering its presence with the key's authority,
 // whose RPC this test answers from a real authority state, refusing or holding it where a case asks.
 describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
@@ -588,8 +586,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   }
 
   // A page subscribes and calls at once, so its call brings the subscription before its wire attaches; the call runs in
-  // the session's Durable Object, which knows the request without AsyncLocalStorage.
-  describe("a page's subscription its call brings, on a Worker without AsyncLocalStorage", () => {
+  // the session's Durable Object, which knows the request.
+  describe("a page's subscription its call brings", () => {
     /** A broadcast a call of the first session returned, its want brought by that session's next call. */
     const brought = (w: ReturnType<typeof worker>) => {
       const returning = new Request('https://telefunc.test/_telefunc?session=page', { method: 'POST' })
@@ -605,7 +603,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       return { broadcast, inEffect }
     }
 
-    it("a page's subscription its call brings before its first attach, on a Worker without AsyncLocalStorage, is the Durable Object's that the call reached", async () => {
+    it("a page's subscription its call brings before its first attach is the Durable Object's that the call reached", async () => {
       const w = worker()
       const { broadcast, inEffect } = brought(w)
       await inEffect
@@ -639,689 +637,674 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     })
   })
 
-  it('a subscriber with no page, on a Worker without AsyncLocalStorage, throws an error that names the flag', () => {
-    const { inObject } = worker()
-    expect(() => inObject(() => Broadcast.subscribe('room:test', () => {}))).toThrow(
-      // spellcheck-ignore  nodejs_als is Cloudflare's AsyncLocalStorage compatibility flag
-      'add "nodejs_als" to the compatibility_flags',
-    )
+  // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
+  it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {
+    const { state, inObject, present } = worker()
+    const stored = Promise.withResolvers<void>()
+    state.held = stored.promise
+    const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    let ready = false
+    void remove.opened.then(() => (ready = true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(ready).toBe(false)
+    stored.resolve()
+    await vi.waitFor(() => expect(ready).toBe(true))
+    expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
+    remove()
   })
 
-  // Last in its file: AsyncLocalStorage, once installed, stays for the file's tests that come after it. Server code that
-  // subscribes needs it.
-  describe('on a Worker with AsyncLocalStorage', () => {
-    beforeAll(() => installAsyncContext(AsyncLocalStorage))
+  it("a subscriber's presence is renewed every 30 s and stays at the key's authority for as long as it is subscribed", async () => {
+    vi.useFakeTimers()
+    const { inObject, present, presences } = worker()
+    const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    await vi.advanceTimersByTimeAsync(0)
+    await subscriber.opened
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect({
+      present: present('room:test').map(({ member }) => member),
+      renewals: presences.filter((call) => call.op === 'renew').length,
+    }).toEqual({ present: ['telefunc-shard-weur-0'], renewals: 10 })
+    subscriber()
+  })
 
-    // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
-    it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {
-      const { state, inObject, present } = worker()
-      const stored = Promise.withResolvers<void>()
-      state.held = stored.promise
-      const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      let ready = false
-      void remove.opened.then(() => (ready = true))
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(ready).toBe(false)
-      stored.resolve()
-      await vi.waitFor(() => expect(ready).toBe(true))
-      expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
-      remove()
+  // A private message's sender learns that it was lost where a Durable Object it went to had no receiver for it.
+  describe('a delivery whose sender is owed every receiver', () => {
+    const route: BroadcastRoute = { key: 'room:lane', kind: 'text' }
+    const [first, second] = ['telefunc-shard-weur-0', 'telefunc-shard-weur-1']
+
+    it('to a Durable Object that has no receiver for its route rejects', async () => {
+      const { forward } = worker()
+      await expect(forward([route], [first], true)).rejects.toThrow('lost to 1/1')
     })
 
-    it("a subscriber's presence is renewed every 30 s and stays at the key's authority for as long as it is subscribed", async () => {
+    it('to two Durable Objects rejects where one has no receiver, though the other took it', async () => {
+      const { forward, sessions } = worker()
+      const taken: unknown[] = []
+      sessions.first.broadcast.subscribeLocal(route, { deliver: (payload) => void taken.push(payload) })
+      await expect(forward([route], [first, second], true)).rejects.toThrow('lost to 1/2')
+      expect(taken).toEqual(['frame'])
+    })
+
+    it('counts a forwarded delivery as taken after the authority confirms its receiver was released', async () => {
+      const { forward, present, sessions, state } = worker()
+      const member = sessions.first.broadcast
+      const received = vi.fn()
+      const receiver = { deliver: received }
+      const attempt = member.openSubscription(route, receiver)
+      const ready = Promise.withResolvers<void>()
+      attempt.onStateChange((state) => {
+        if (state === 'ready') ready.resolve()
+      })
+      await ready.promise
+
+      const release = member.subscribeLocal(route, receiver)
+      const forwarded = Promise.withResolvers<void>()
+      const deliver = Promise.withResolvers<void>()
+      state.waitForDelivery = () => {
+        forwarded.resolve()
+        return deliver.promise
+      }
+
+      const delivery = forward([route], [first], true)
+      await forwarded.promise
+      release()
+      await attempt.unsubscribe()
+      expect(present(route.key)).toEqual([])
+      deliver.resolve()
+      await expect(delivery).resolves.toBeUndefined()
+      expect(received).not.toHaveBeenCalled()
+
+      member.subscribeLocal(route, receiver)
+      release()
+      await expect(forward([route], [first], true)).resolves.toBeUndefined()
+      expect(received).toHaveBeenCalledOnce()
+    })
+
+    it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
       vi.useFakeTimers()
+      const member = worker().sessions.first.broadcast
+      const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
+      member.subscribeLocal(route, { deliver() {} })()
+      for (let index = 1; index < 1_000; index++) {
+        member.subscribeLocal({ key: String(index), kind: 'text' }, { deliver() {} })()
+      }
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(LEASE_TTL_MS - 1)
+      expect(member.deliver(delivery)).toBe(0)
+      expect(member['localReceivers'].size).toBe(1_000)
+      vi.advanceTimersByTime(1)
+      expect(member.deliver(delivery)).toBe(1)
+      expect(member['localReceivers'].size).toBe(0)
+    })
+
+    it('that is a publish, owed no receiver, resolves where a Durable Object has none', async () => {
+      const { forward } = worker()
+      await expect(forward([route], [first], false)).resolves.toBeUndefined()
+    })
+  })
+
+  // A page that subscribes and then announces itself, as a chat's "joined", hears its own announcement.
+  it('a publish the Durable Object makes right after it subscribes reaches the authority after its presence', async () => {
+    const { inObject } = worker()
+    const heard: string[] = []
+    const subscriber = inObject(() => {
+      const subscriber = Broadcast.subscribe<string>('room:test', (text) => heard.push(text))
+      void Broadcast.publish('room:test', 'joined')
+      return subscriber
+    })
+    await subscriber.opened
+    await vi.waitFor(() => expect(heard).toEqual(['joined']))
+    subscriber()
+  })
+
+  it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { state, inObject } = worker()
+    vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockReturnValue(new Promise(() => {}))
+    void Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).catch(() => {})
+    // The presence write fails as one Cloudflare says to retry: the stub it went through may be broken.
+    state.fail = Object.assign(new Error('reset'), { retryable: true })
+    state.failOnly = 'hold'
+    const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    const ready = outcome(subscriber.opened)
+    await vi.advanceTimersByTimeAsync(0)
+    state.fail = undefined
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await Promise.race([ready, 'pending'])).toBe('reset')
+    subscriber()
+  })
+
+  // A key's text and binary routes share its authority, which issues a grant in a round trip of its own.
+  it("a Durable Object's text and binary subscriptions to one key, made at once, wait for one grant", async () => {
+    const { grants, presences, inObject } = worker()
+    const [text, binary] = inObject(() => [
+      Broadcast.subscribe('room:test', () => {}),
+      Broadcast.subscribeBinary('room:test', () => {}),
+    ])
+    await Promise.all([text.opened, binary.opened])
+    expect({ grants: grants.asked, holds: presences.filter(({ op }) => op === 'hold').length }).toEqual({
+      grants: 1,
+      holds: 2,
+    })
+    text()
+    binary()
+  })
+
+  // A presence the authority refuses to store is a subscription that failed, as a refused one is on any other backend.
+  describe("where the key's authority refuses the presence write", () => {
+    it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object registers again", async () => {
+      vi.useFakeTimers()
+      const { state, presences, inObject, present } = worker()
+      state.refuse = true
+      const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      const firstOpened = outcome(first.opened)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await firstOpened).toBe(REFUSAL)
+      // Each refused first write is released after, which the authority refuses too until it takes it.
+      const holds = () => presences.filter(({ op }) => op === 'hold')
+      expect(holds()).toHaveLength(1)
+      const second = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      const secondOpened = outcome(second.opened)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await secondOpened).toBe(REFUSAL)
+      expect(holds()).toHaveLength(2)
+      first()
+      second()
+      state.refuse = false
+      const third = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      const thirdOpened = outcome(third.opened)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await thirdOpened).toBe('resolved')
+      third()
+      // Each release is made again until the authority takes it, at most 5 s after the last: none goes on past this row.
+      await vi.advanceTimersByTimeAsync(5_000)
+      const calls = presences.length
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect({ present: present('room:test'), callsSince: presences.length - calls }).toEqual({
+        present: [],
+        callsSince: 0,
+      })
+    })
+
+    // Cloudflare marks a transient failure `.retryable`, and one it says not to retry `.overloaded`. Neither appeared on
+    // any error local workerd raised, so these errors are made here.
+    const transient = (overloaded: boolean, message = 'Durable Object is overloaded or reset') =>
+      Object.assign(new Error(message), { retryable: true, overloaded })
+
+    /** What the subscriber's `ready` settled with (`'resolved'`, the cause of its rejection, or `'pending'`), when each
+     *  presence write reached the authority in ms after it subscribed, and the bugs reported, `ms` after it subscribed:
+     *  the n-th write fails with `failures[n]`, while one is left, and the subscriber is removed at `removeAt`. */
+    async function firstRegistration(failures: Error[], { ms = 2_000, random = 1, removeAt = Infinity } = {}) {
+      vi.useFakeTimers()
+      vi.spyOn(Math, 'random').mockReturnValue(random)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      bugs.length = 0
+      // A test may make more than one.
+      disposeBackend()
+      const { state, presences, inObject } = worker()
+      const startedAt = Date.now()
+      const writtenAt: number[] = []
+      // A first write that failed is released after; only the first writes count here.
+      const holds = () => presences.filter(({ op }) => op === 'hold')
+      const written = () => {
+        while (writtenAt.length < holds().length) writtenAt.push(Date.now() - startedAt)
+        state.fail = failures[holds().length]
+      }
+      state.fail = failures[0]
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      // Its first write goes once the authority granted its Durable Object, in this millisecond.
+      await vi.advanceTimersByTimeAsync(0)
+      written()
+      let ready: unknown = 'pending'
+      subscriber.opened.then(
+        () => (ready = 'resolved'),
+        (err: unknown) => (ready = err instanceof Error ? err.cause : err),
+      )
+      for (let elapsed = 1; elapsed <= ms; elapsed++) {
+        await vi.advanceTimersByTimeAsync(1)
+        written()
+        if (elapsed === removeAt) subscriber()
+      }
+      if (removeAt === Infinity) subscriber()
+      return { ready, writtenAt, bugs: [...bugs] }
+    }
+
+    it("a first presence write that fails as retryable twice is written again after the waits the backoff draws, and the subscriber's `ready` resolves once it is stored", async () => {
+      const failures = [transient(false, 'first'), transient(false, 'second')]
+      expect({
+        1: await firstRegistration(failures, { random: 1 }),
+        0.5: await firstRegistration(failures, { random: 0.5 }),
+      }).toEqual({
+        1: { ready: 'resolved', writtenAt: [0, 100, 300], bugs: [] },
+        0.5: { ready: 'resolved', writtenAt: [0, 50, 150], bugs: [] },
+      })
+    })
+
+    it("a first presence write that fails as retryable 3 times rejects the subscriber's `ready` with the last error, reports it once, and is not written again", async () => {
+      const last = transient(false, 'third')
+      const { ready, writtenAt, bugs } = await firstRegistration([
+        transient(false, 'first'),
+        transient(false, 'second'),
+        last,
+      ])
+      expect(writtenAt).toEqual([0, 100, 300])
+      expect(ready).toBe(last)
+      expect(bugs.map((bug) => (bug instanceof Error ? bug.cause : bug))).toEqual([last])
+      expect(bugs.map((bug) => bug instanceof Error && bug.cause === last)).toEqual([true])
+    })
+
+    it("a first presence write that fails as overloaded, at once or once written again, rejects the subscriber's `ready` with that error, and is not written again", async () => {
+      const overloaded = transient(true, 'overloaded')
+      const atOnce = await firstRegistration([overloaded])
+      const writtenAgain = await firstRegistration([transient(false), overloaded])
+      expect({ atOnce: atOnce.writtenAt, writtenAgain: writtenAgain.writtenAt }).toEqual({
+        atOnce: [0],
+        writtenAgain: [0, 100],
+      })
+      expect([atOnce.ready, writtenAgain.ready]).toEqual([overloaded, overloaded])
+      expect([atOnce.ready === overloaded, writtenAgain.ready === overloaded]).toEqual([true, true])
+      expect([atOnce.bugs.length, writtenAgain.bugs.length]).toEqual([1, 1])
+    })
+
+    // The runtime retries a call itself for up to 10 s; a failure that reaches the code that late isn't made again.
+    it("a first presence write that fails as retryable 10 seconds in rejects the subscriber's `ready` with that error, and is not written again", async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, presences, inObject } = worker()
+      const failed = transient(false)
+      state.held = new Promise((resolve) => setTimeout(resolve, 9_999))
+      state.fail = failed
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      let ready: unknown = 'pending'
+      subscriber.opened.catch((err: unknown) => (ready = err instanceof Error ? err.cause : err))
+      // Its first write goes once the authority granted its Durable Object.
+      await vi.advanceTimersByTimeAsync(0)
+      state.held = undefined
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(presences.filter(({ op }) => op === 'hold')).toHaveLength(1)
+      expect(ready).toBe(failed)
+      subscriber()
+    })
+
+    it('a subscriber removed while its retryable first presence write waits 50 ms to be written again is not written again', async () => {
+      const waiting = await firstRegistration([transient(false)], { ms: 60, random: 0.5 })
+      const removed = await firstRegistration([transient(false)], { random: 0.5, removeAt: 25 })
+      expect({ waiting: waiting.writtenAt, removed: removed.writtenAt }).toEqual({ waiting: [0, 50], removed: [0] })
+    })
+
+    // A refresh that fails loses the subscription for a while, whatever the failure: the next one that succeeds restores it.
+    it('a subscriber whose presence refresh fails hears what another Durable Object publishes once a later refresh succeeds', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject, sessions } = worker()
+      const heard: string[] = []
+      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
+      await vi.advanceTimersByTimeAsync(0)
+      await subscriber.opened
+      state.refuse = true
+      await vi.advanceTimersByTimeAsync(30_000)
+      state.refuse = false
+      await vi.advanceTimersByTimeAsync(30_000)
+      await inObject(() => Broadcast.publish('room:test', 'after'), sessions.second)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(heard).toEqual(['after'])
+      subscriber()
+    })
+
+    // A publish the authority answered overloaded pauses this Durable Object's calls to it for 10 s.
+    const overloadedPublish = async (inObject: <T>(run: () => T) => T) => {
+      vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockRejectedValueOnce(transient(true))
+      await Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).catch(() => {})
+    }
+
+    it('a held presence whose refresh falls in a pause a publish answered overloaded caused is not reported lost, is tried no more while the pause lasts, and is refreshed once it ends', async () => {
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
+      const { inObject, present, presences, sessions } = worker()
+      // This Durable Object's calls, which are all a spy on the prototype counts only while no other row's go on.
+      const tried = vi.spyOn(sessions.first.broadcast.calls, 'call')
+      const renewals = () => presences.filter((call) => call.op === 'renew').length
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(0)
+      await subscriber.opened
+      await vi.advanceTimersByTimeAsync(29_000)
+      await overloadedPublish(inObject)
+      const before = tried.mock.calls.length
+      await vi.advanceTimersByTimeAsync(9_500)
+      expect({
+        present: present('room:test').length,
+        lost: lost(),
+        renewals: renewals(),
+        tries: tried.mock.calls.length - before,
+      }).toEqual({ present: 1, lost: 0, renewals: 0, tries: 1 })
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect({ present: present('room:test').length, lost: lost(), renewals: renewals() }).toEqual({
+        present: 1,
+        lost: 0,
+        renewals: 1,
+      })
+      subscriber()
+    })
+
+    it('a held presence whose refreshes the pause keeps from being sent for longer than its 90 s is reported lost, and recorded again once the authority takes calls', async () => {
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
       const { inObject, present, presences } = worker()
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       await vi.advanceTimersByTimeAsync(0)
       await subscriber.opened
-      await vi.advanceTimersByTimeAsync(300_000)
-      expect({
-        present: present('room:test').map(({ member }) => member),
-        renewals: presences.filter((call) => call.op === 'renew').length,
-      }).toEqual({ present: ['telefunc-shard-weur-0'], renewals: 10 })
+      // A publish answered overloaded every 9 s keeps the authority paused from 25 s to 107 s.
+      await vi.advanceTimersByTimeAsync(25_000)
+      for (let at = 25_000; at < 100_000; at += 9_000) {
+        await overloadedPublish(inObject)
+        await vi.advanceTimersByTimeAsync(9_000)
+      }
+      expect({ lost: lost(), renewals: presences.filter((call) => call.op === 'renew').length }).toEqual({
+        lost: 1,
+        renewals: 0,
+      })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
       subscriber()
     })
 
-    // A private message's sender learns that it was lost where a Durable Object it went to had no receiver for it.
-    describe('a delivery whose sender is owed every receiver', () => {
-      const route: BroadcastRoute = { key: 'room:lane', kind: 'text' }
-      const [first, second] = ['telefunc-shard-weur-0', 'telefunc-shard-weur-1']
-
-      it('to a Durable Object that has no receiver for its route rejects', async () => {
-        const { forward } = worker()
-        await expect(forward([route], [first], true)).rejects.toThrow('lost to 1/1')
-      })
-
-      it('to two Durable Objects rejects where one has no receiver, though the other took it', async () => {
-        const { forward, sessions } = worker()
-        const taken: unknown[] = []
-        sessions.first.broadcast.subscribeLocal(route, { deliver: (payload) => void taken.push(payload) })
-        await expect(forward([route], [first, second], true)).rejects.toThrow('lost to 1/2')
-        expect(taken).toEqual(['frame'])
-      })
-
-      it('counts a forwarded delivery as taken after the authority confirms its receiver was released', async () => {
-        const { forward, present, sessions, state } = worker()
-        const member = sessions.first.broadcast
-        const received = vi.fn()
-        const receiver = { deliver: received }
-        const attempt = member.openSubscription(route, receiver)
-        const ready = Promise.withResolvers<void>()
-        attempt.onStateChange((state) => {
-          if (state === 'ready') ready.resolve()
-        })
-        await ready.promise
-
-        const release = member.subscribeLocal(route, receiver)
-        const forwarded = Promise.withResolvers<void>()
-        const deliver = Promise.withResolvers<void>()
-        state.waitForDelivery = () => {
-          forwarded.resolve()
-          return deliver.promise
-        }
-
-        const delivery = forward([route], [first], true)
-        await forwarded.promise
-        release()
-        await attempt.unsubscribe()
-        expect(present(route.key)).toEqual([])
-        deliver.resolve()
-        await expect(delivery).resolves.toBeUndefined()
-        expect(received).not.toHaveBeenCalled()
-
-        member.subscribeLocal(route, receiver)
-        release()
-        await expect(forward([route], [first], true)).resolves.toBeUndefined()
-        expect(received).toHaveBeenCalledOnce()
-      })
-
-      it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
-        vi.useFakeTimers()
-        const member = worker().sessions.first.broadcast
-        const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
-        member.subscribeLocal(route, { deliver() {} })()
-        for (let index = 1; index < 1_000; index++) {
-          member.subscribeLocal({ key: String(index), kind: 'text' }, { deliver() {} })()
-        }
-        expect(vi.getTimerCount()).toBe(0)
-        vi.advanceTimersByTime(LEASE_TTL_MS - 1)
-        expect(member.deliver(delivery)).toBe(0)
-        expect(member['localReceivers'].size).toBe(1_000)
-        vi.advanceTimersByTime(1)
-        expect(member.deliver(delivery)).toBe(1)
-        expect(member['localReceivers'].size).toBe(0)
-      })
-
-      it('that is a publish, owed no receiver, resolves where a Durable Object has none', async () => {
-        const { forward } = worker()
-        await expect(forward([route], [first], false)).resolves.toBeUndefined()
-      })
-    })
-
-    // A page that subscribes and then announces itself, as a chat's "joined", hears its own announcement.
-    it('a publish the Durable Object makes right after it subscribes reaches the authority after its presence', async () => {
-      const { inObject } = worker()
-      const heard: string[] = []
-      const subscriber = inObject(() => {
-        const subscriber = Broadcast.subscribe<string>('room:test', (text) => heard.push(text))
-        void Broadcast.publish('room:test', 'joined')
-        return subscriber
-      })
+    it('a held presence whose first write was answered 8 s after it went out is reported lost once 90 s have passed since it went out, while the pause keeps its refreshes from being sent', async () => {
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
+      const { inObject, presences, state } = worker()
+      state.held = new Promise((resolve) => setTimeout(resolve, 8_000))
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(8_000)
       await subscriber.opened
-      await vi.waitFor(() => expect(heard).toEqual(['joined']))
+      // A publish answered overloaded every 9 s keeps the authority paused from 21 s to 103 s, and the refresh due at
+      // 38 s is tried at each pause's end: 40 s, 49 s, and so on to 94 s.
+      await vi.advanceTimersByTimeAsync(13_000)
+      for (let at = 21_000; at < 95_000; at += 9_000) {
+        await overloadedPublish(inObject)
+        await vi.advanceTimersByTimeAsync(Math.min(9_000, 95_000 - at))
+      }
+      expect({ lost: lost(), renewals: presences.filter((call) => call.op === 'renew').length }).toEqual({
+        lost: 1,
+        renewals: 0,
+      })
       subscriber()
     })
 
-    it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
+    it('a held presence whose refresh waits for a pause is refreshed no more, and leaves no timer, once its last subscriber left', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { inObject, presences } = worker()
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(0)
+      await subscriber.opened
+      await vi.advanceTimersByTimeAsync(29_000)
+      await overloadedPublish(inObject)
+      await vi.advanceTimersByTimeAsync(2_000)
+      subscriber()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect({
+        renewals: presences.filter((call) => call.op === 'renew').length,
+        timers: vi.getTimerCount(),
+      }).toEqual({ renewals: 0, timers: 0 })
+    })
+
+    it("a first presence write the key's authority never answers rejects the subscriber's `ready` within 10 s", async () => {
       vi.useFakeTimers()
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const { state, inObject } = worker()
-      vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockReturnValue(new Promise(() => {}))
-      void Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).catch(() => {})
-      // The presence write fails as one Cloudflare says to retry: the stub it went through may be broken.
-      state.fail = Object.assign(new Error('reset'), { retryable: true })
-      state.failOnly = 'hold'
+      state.held = new Promise<void>(() => {})
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      const ready = outcome(subscriber.opened)
+      let ready = 'pending'
+      subscriber.opened.then(
+        () => (ready = 'resolved'),
+        () => (ready = 'rejected'),
+      )
       await vi.advanceTimersByTimeAsync(0)
-      state.fail = undefined
+      state.held = undefined
       await vi.advanceTimersByTimeAsync(10_000)
-      expect(await Promise.race([ready, 'pending'])).toBe('reset')
+      expect(ready).toBe('rejected')
       subscriber()
     })
 
-    // A key's text and binary routes share its authority, which issues a grant in a round trip of its own.
-    it("a Durable Object's text and binary subscriptions to one key, made at once, wait for one grant", async () => {
-      const { grants, presences, inObject } = worker()
-      const [text, binary] = inObject(() => [
-        Broadcast.subscribe('room:test', () => {}),
-        Broadcast.subscribeBinary('room:test', () => {}),
-      ])
-      await Promise.all([text.opened, binary.opened])
-      expect({ grants: grants.asked, holds: presences.filter(({ op }) => op === 'hold').length }).toEqual({
-        grants: 1,
-        holds: 2,
-      })
-      text()
-      binary()
+    it('a presence that lapsed is reported lost once, however many refreshes the authority tells of it before it is recorded again', async () => {
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = () => reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of')).length
+      const { state, inObject, present } = worker()
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(0)
+      await subscriber.opened
+      // Its refreshes fail past the presence's 90 s.
+      state.fail = new Error('reset')
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect([present('room:test'), lost()]).toEqual([[], 0])
+      // The next refresh is told of the lapse; recording the presence again fails twice, then succeeds.
+      state.failOnly = 'hold'
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([present('room:test'), lost()]).toEqual([[], 1])
+      state.fail = undefined
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect([present('room:test').map(({ member }) => member), lost()]).toEqual([['telefunc-shard-weur-0'], 1])
+      subscriber()
     })
 
-    // A presence the authority refuses to store is a subscription that failed, as a refused one is on any other backend.
-    describe("where the key's authority refuses the presence write", () => {
-      it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object registers again", async () => {
+    it('a presence write that throws at once fails as a refused one: `ready` rejects with its error, and a publish goes on', async () => {
+      const { state, inObject } = worker()
+      state.throwAtOnce = new Error('RPC invocation failed')
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      expect(await outcome(subscriber.opened)).toBe('RPC invocation failed')
+      const published = await Promise.race([
+        Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).then(() => 'published'),
+        new Promise((resolve) => setTimeout(() => resolve('held'), 1_000)),
+      ])
+      expect(published).toBe('published')
+      subscriber()
+    })
+
+    // A withdrawal that fails lapses with the presence's time to live; its error is logged, not thrown at the subscriber.
+    it('a presence delete that throws at once is warned of as a refused one', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject } = worker()
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await subscriber.opened
+      state.throwAtOnce = new Error('RPC invocation failed')
+      subscriber()
+      await vi.waitFor(() =>
+        expect(
+          logged.mock.calls.some(([error]) => error instanceof Error && error.message.includes('RPC invocation')),
+        ).toBe(true),
+      )
+    })
+
+    // The authority applies a refresh it answers late before a withdrawal asked of it meanwhile, as one stub carries both.
+    for (const comesBack of [false, true]) {
+      it(`a refresh the key's authority acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
         vi.useFakeTimers()
-        const { state, presences, inObject, present } = worker()
-        state.refuse = true
-        const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        const firstOpened = outcome(first.opened)
-        await vi.advanceTimersByTimeAsync(0)
-        expect(await firstOpened).toBe(REFUSAL)
-        // Each refused first write is released after, which the authority refuses too until it takes it.
-        const holds = () => presences.filter(({ op }) => op === 'hold')
-        expect(holds()).toHaveLength(1)
-        const second = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        const secondOpened = outcome(second.opened)
-        await vi.advanceTimersByTimeAsync(0)
-        expect(await secondOpened).toBe(REFUSAL)
-        expect(holds()).toHaveLength(2)
-        first()
-        second()
-        state.refuse = false
-        const third = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        const thirdOpened = outcome(third.opened)
-        await vi.advanceTimersByTimeAsync(0)
-        expect(await thirdOpened).toBe('resolved')
-        third()
-        // Each release is made again until the authority takes it, at most 5 s after the last: none goes on past this row.
-        await vi.advanceTimersByTimeAsync(5_000)
-        const calls = presences.length
-        await vi.advanceTimersByTimeAsync(5_000)
-        expect({ present: present('room:test'), callsSince: presences.length - calls }).toEqual({
-          present: [],
-          callsSince: 0,
-        })
-      })
-
-      // Cloudflare marks a transient failure `.retryable`, and one it says not to retry `.overloaded`. Neither appeared on
-      // any error local workerd raised, so these errors are made here.
-      const transient = (overloaded: boolean, message = 'Durable Object is overloaded or reset') =>
-        Object.assign(new Error(message), { retryable: true, overloaded })
-
-      /** What the subscriber's `ready` settled with (`'resolved'`, the cause of its rejection, or `'pending'`), when each
-       *  presence write reached the authority in ms after it subscribed, and the bugs reported, `ms` after it subscribed:
-       *  the n-th write fails with `failures[n]`, while one is left, and the subscriber is removed at `removeAt`. */
-      async function firstRegistration(failures: Error[], { ms = 2_000, random = 1, removeAt = Infinity } = {}) {
-        vi.useFakeTimers()
-        vi.spyOn(Math, 'random').mockReturnValue(random)
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        bugs.length = 0
-        // A test may make more than one.
-        disposeBackend()
-        const { state, presences, inObject } = worker()
-        const startedAt = Date.now()
-        const writtenAt: number[] = []
-        // A first write that failed is released after; only the first writes count here.
-        const holds = () => presences.filter(({ op }) => op === 'hold')
-        const written = () => {
-          while (writtenAt.length < holds().length) writtenAt.push(Date.now() - startedAt)
-          state.fail = failures[holds().length]
-        }
-        state.fail = failures[0]
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        // Its first write goes once the authority granted its Durable Object, in this millisecond.
-        await vi.advanceTimersByTimeAsync(0)
-        written()
-        let ready: unknown = 'pending'
-        subscriber.opened.then(
-          () => (ready = 'resolved'),
-          (err: unknown) => (ready = err instanceof Error ? err.cause : err),
-        )
-        for (let elapsed = 1; elapsed <= ms; elapsed++) {
-          await vi.advanceTimersByTimeAsync(1)
-          written()
-          if (elapsed === removeAt) subscriber()
-        }
-        if (removeAt === Infinity) subscriber()
-        return { ready, writtenAt, bugs: [...bugs] }
-      }
-
-      it("a first presence write that fails as retryable twice is written again after the waits the backoff draws, and the subscriber's `ready` resolves once it is stored", async () => {
-        const failures = [transient(false, 'first'), transient(false, 'second')]
-        expect({
-          1: await firstRegistration(failures, { random: 1 }),
-          0.5: await firstRegistration(failures, { random: 0.5 }),
-        }).toEqual({
-          1: { ready: 'resolved', writtenAt: [0, 100, 300], bugs: [] },
-          0.5: { ready: 'resolved', writtenAt: [0, 50, 150], bugs: [] },
-        })
-      })
-
-      it("a first presence write that fails as retryable 3 times rejects the subscriber's `ready` with the last error, reports it once, and is not written again", async () => {
-        const last = transient(false, 'third')
-        const { ready, writtenAt, bugs } = await firstRegistration([
-          transient(false, 'first'),
-          transient(false, 'second'),
-          last,
-        ])
-        expect(writtenAt).toEqual([0, 100, 300])
-        expect(ready).toBe(last)
-        expect(bugs.map((bug) => (bug instanceof Error ? bug.cause : bug))).toEqual([last])
-        expect(bugs.map((bug) => bug instanceof Error && bug.cause === last)).toEqual([true])
-      })
-
-      it("a first presence write that fails as overloaded, at once or once written again, rejects the subscriber's `ready` with that error, and is not written again", async () => {
-        const overloaded = transient(true, 'overloaded')
-        const atOnce = await firstRegistration([overloaded])
-        const writtenAgain = await firstRegistration([transient(false), overloaded])
-        expect({ atOnce: atOnce.writtenAt, writtenAgain: writtenAgain.writtenAt }).toEqual({
-          atOnce: [0],
-          writtenAgain: [0, 100],
-        })
-        expect([atOnce.ready, writtenAgain.ready]).toEqual([overloaded, overloaded])
-        expect([atOnce.ready === overloaded, writtenAgain.ready === overloaded]).toEqual([true, true])
-        expect([atOnce.bugs.length, writtenAgain.bugs.length]).toEqual([1, 1])
-      })
-
-      // The runtime retries a call itself for up to 10 s; a failure that reaches the code that late isn't made again.
-      it("a first presence write that fails as retryable 10 seconds in rejects the subscriber's `ready` with that error, and is not written again", async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { state, presences, inObject } = worker()
-        const failed = transient(false)
-        state.held = new Promise((resolve) => setTimeout(resolve, 9_999))
-        state.fail = failed
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        let ready: unknown = 'pending'
-        subscriber.opened.catch((err: unknown) => (ready = err instanceof Error ? err.cause : err))
-        // Its first write goes once the authority granted its Durable Object.
-        await vi.advanceTimersByTimeAsync(0)
-        state.held = undefined
-        await vi.advanceTimersByTimeAsync(12_000)
-        expect(presences.filter(({ op }) => op === 'hold')).toHaveLength(1)
-        expect(ready).toBe(failed)
-        subscriber()
-      })
-
-      it('a subscriber removed while its retryable first presence write waits 50 ms to be written again is not written again', async () => {
-        const waiting = await firstRegistration([transient(false)], { ms: 60, random: 0.5 })
-        const removed = await firstRegistration([transient(false)], { random: 0.5, removeAt: 25 })
-        expect({ waiting: waiting.writtenAt, removed: removed.writtenAt }).toEqual({ waiting: [0, 50], removed: [0] })
-      })
-
-      // A refresh that fails loses the subscription for a while, whatever the failure: the next one that succeeds restores it.
-      it('a subscriber whose presence refresh fails hears what another Durable Object publishes once a later refresh succeeds', async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { state, inObject, sessions } = worker()
-        const heard: string[] = []
-        const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
-        await vi.advanceTimersByTimeAsync(0)
-        await subscriber.opened
-        state.refuse = true
-        await vi.advanceTimersByTimeAsync(30_000)
-        state.refuse = false
-        await vi.advanceTimersByTimeAsync(30_000)
-        await inObject(() => Broadcast.publish('room:test', 'after'), sessions.second)
-        await vi.advanceTimersByTimeAsync(0)
-        expect(heard).toEqual(['after'])
-        subscriber()
-      })
-
-      // A publish the authority answered overloaded pauses this Durable Object's calls to it for 10 s.
-      const overloadedPublish = async (inObject: <T>(run: () => T) => T) => {
-        vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockRejectedValueOnce(transient(true))
-        await Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).catch(() => {})
-      }
-
-      it('a held presence whose refresh falls in a pause a publish answered overloaded caused is not reported lost, is tried no more while the pause lasts, and is refreshed once it ends', async () => {
-        vi.useFakeTimers()
-        const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
-        const { inObject, present, presences, sessions } = worker()
-        // This Durable Object's calls, which are all a spy on the prototype counts only while no other row's go on.
-        const tried = vi.spyOn(sessions.first.broadcast.calls, 'call')
-        const renewals = () => presences.filter((call) => call.op === 'renew').length
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(0)
-        await subscriber.opened
-        await vi.advanceTimersByTimeAsync(29_000)
-        await overloadedPublish(inObject)
-        const before = tried.mock.calls.length
-        await vi.advanceTimersByTimeAsync(9_500)
-        expect({
-          present: present('room:test').length,
-          lost: lost(),
-          renewals: renewals(),
-          tries: tried.mock.calls.length - before,
-        }).toEqual({ present: 1, lost: 0, renewals: 0, tries: 1 })
-        await vi.advanceTimersByTimeAsync(2_500)
-        expect({ present: present('room:test').length, lost: lost(), renewals: renewals() }).toEqual({
-          present: 1,
-          lost: 0,
-          renewals: 1,
-        })
-        subscriber()
-      })
-
-      it('a held presence whose refreshes the pause keeps from being sent for longer than its 90 s is reported lost, and recorded again once the authority takes calls', async () => {
-        vi.useFakeTimers()
-        const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
-        const { inObject, present, presences } = worker()
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(0)
-        await subscriber.opened
-        // A publish answered overloaded every 9 s keeps the authority paused from 25 s to 107 s.
-        await vi.advanceTimersByTimeAsync(25_000)
-        for (let at = 25_000; at < 100_000; at += 9_000) {
-          await overloadedPublish(inObject)
-          await vi.advanceTimersByTimeAsync(9_000)
-        }
-        expect({ lost: lost(), renewals: presences.filter((call) => call.op === 'renew').length }).toEqual({
-          lost: 1,
-          renewals: 0,
-        })
-        await vi.advanceTimersByTimeAsync(60_000)
-        expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
-        subscriber()
-      })
-
-      it('a held presence whose first write was answered 8 s after it went out is reported lost once 90 s have passed since it went out, while the pause keeps its refreshes from being sent', async () => {
-        vi.useFakeTimers()
-        const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
-        const { inObject, presences, state } = worker()
-        state.held = new Promise((resolve) => setTimeout(resolve, 8_000))
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(8_000)
-        await subscriber.opened
-        // A publish answered overloaded every 9 s keeps the authority paused from 21 s to 103 s, and the refresh due at
-        // 38 s is tried at each pause's end: 40 s, 49 s, and so on to 94 s.
-        await vi.advanceTimersByTimeAsync(13_000)
-        for (let at = 21_000; at < 95_000; at += 9_000) {
-          await overloadedPublish(inObject)
-          await vi.advanceTimersByTimeAsync(Math.min(9_000, 95_000 - at))
-        }
-        expect({ lost: lost(), renewals: presences.filter((call) => call.op === 'renew').length }).toEqual({
-          lost: 1,
-          renewals: 0,
-        })
-        subscriber()
-      })
-
-      it('a held presence whose refresh waits for a pause is refreshed no more, and leaves no timer, once its last subscriber left', async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { inObject, presences } = worker()
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(0)
-        await subscriber.opened
-        await vi.advanceTimersByTimeAsync(29_000)
-        await overloadedPublish(inObject)
-        await vi.advanceTimersByTimeAsync(2_000)
-        subscriber()
-        await vi.advanceTimersByTimeAsync(20_000)
-        expect({
-          renewals: presences.filter((call) => call.op === 'renew').length,
-          timers: vi.getTimerCount(),
-        }).toEqual({ renewals: 0, timers: 0 })
-      })
-
-      it("a first presence write the key's authority never answers rejects the subscriber's `ready` within 10 s", async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { state, inObject } = worker()
-        state.held = new Promise<void>(() => {})
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        let ready = 'pending'
-        subscriber.opened.then(
-          () => (ready = 'resolved'),
-          () => (ready = 'rejected'),
-        )
-        await vi.advanceTimersByTimeAsync(0)
-        state.held = undefined
-        await vi.advanceTimersByTimeAsync(10_000)
-        expect(ready).toBe('rejected')
-        subscriber()
-      })
-
-      it('a presence that lapsed is reported lost once, however many refreshes the authority tells of it before it is recorded again', async () => {
-        vi.useFakeTimers()
-        const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const lost = () =>
-          reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of')).length
-        const { state, inObject, present } = worker()
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(0)
-        await subscriber.opened
-        // Its refreshes fail past the presence's 90 s.
-        state.fail = new Error('reset')
-        await vi.advanceTimersByTimeAsync(90_000)
-        expect([present('room:test'), lost()]).toEqual([[], 0])
-        // The next refresh is told of the lapse; recording the presence again fails twice, then succeeds.
-        state.failOnly = 'hold'
-        await vi.advanceTimersByTimeAsync(60_000)
-        expect([present('room:test'), lost()]).toEqual([[], 1])
-        state.fail = undefined
-        await vi.advanceTimersByTimeAsync(30_000)
-        expect([present('room:test').map(({ member }) => member), lost()]).toEqual([['telefunc-shard-weur-0'], 1])
-        subscriber()
-      })
-
-      it('a presence write that throws at once fails as a refused one: `ready` rejects with its error, and a publish goes on', async () => {
-        const { state, inObject } = worker()
-        state.throwAtOnce = new Error('RPC invocation failed')
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        expect(await outcome(subscriber.opened)).toBe('RPC invocation failed')
-        const published = await Promise.race([
-          Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).then(() => 'published'),
-          new Promise((resolve) => setTimeout(() => resolve('held'), 1_000)),
-        ])
-        expect(published).toBe('published')
-        subscriber()
-      })
-
-      // A withdrawal that fails lapses with the presence's time to live; its error is logged, not thrown at the subscriber.
-      it('a presence delete that throws at once is warned of as a refused one', async () => {
-        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { state, inObject } = worker()
-        const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await subscriber.opened
-        state.throwAtOnce = new Error('RPC invocation failed')
-        subscriber()
-        await vi.waitFor(() =>
-          expect(
-            logged.mock.calls.some(([error]) => error instanceof Error && error.message.includes('RPC invocation')),
-          ).toBe(true),
-        )
-      })
-
-      // The authority applies a refresh it answers late before a withdrawal asked of it meanwhile, as one stub carries both.
-      for (const comesBack of [false, true]) {
-        it(`a refresh the key's authority acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
-          vi.useFakeTimers()
-          const { state, inObject, present } = worker()
-          const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          await vi.advanceTimersByTimeAsync(0)
-          await left.opened
-          const written = present('room:test').map(({ member }) => member)
-          const acknowledge = Promise.withResolvers<void>()
-          state.held = acknowledge.promise
-          await vi.advanceTimersByTimeAsync(30_000)
-          state.held = undefined
-          left()
-          const back = comesBack ? inObject(() => Broadcast.subscribe('room:test', () => {})) : undefined
-          acknowledge.resolve()
-          await vi.advanceTimersByTimeAsync(0)
-          await back?.opened
-          expect(present('room:test').map(({ member }) => member)).toEqual(comesBack ? written : [])
-          back?.()
-        })
-      }
-
-      it('whose publish right after it subscribed, 100 s after its last subscriber left and another Durable Object subscribed, reaches its presence', async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { inObject, sessions } = worker()
-        const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await vi.advanceTimersByTimeAsync(0)
-        await first.opened
-        first()
-        await vi.advanceTimersByTimeAsync(100_000)
-        // Another Durable Object subscribes. The first one's grant ended 90 s after it left, and it asks for another.
-        const other = inObject(() => Broadcast.subscribe('room:test', () => {}), sessions.second)
-        await vi.advanceTimersByTimeAsync(0)
-        await other.opened
-        const heard: string[] = []
-        const back = inObject(() => {
-          const back = Broadcast.subscribe<string>('room:test', (text) => heard.push(text))
-          void Broadcast.publish('room:test', 'joined')
-          return back
-        })
-        for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0)
-        await back.opened
-        for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0)
-        expect(heard).toEqual(['joined'])
-        back()
-        other()
-      })
-
-      it('whose refresh is answered lapsed after the last subscriber left stores no presence', async () => {
-        vi.useFakeTimers()
-        vi.spyOn(console, 'error').mockImplementation(() => {})
         const { state, inObject, present } = worker()
         const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
         await vi.advanceTimersByTimeAsync(0)
         await left.opened
-        // Its refreshes fail past the presence's 90 s.
-        state.fail = new Error('reset')
-        await vi.advanceTimersByTimeAsync(90_000)
-        state.fail = undefined
-        // The next refresh reaches the authority; its answer comes after the last subscriber left.
-        const answer = Promise.withResolvers<void>()
-        state.held = answer.promise
+        const written = present('room:test').map(({ member }) => member)
+        const acknowledge = Promise.withResolvers<void>()
+        state.held = acknowledge.promise
         await vi.advanceTimersByTimeAsync(30_000)
         state.held = undefined
         left()
+        const back = comesBack ? inObject(() => Broadcast.subscribe('room:test', () => {})) : undefined
+        acknowledge.resolve()
         await vi.advanceTimersByTimeAsync(0)
+        await back?.opened
+        expect(present('room:test').map(({ member }) => member)).toEqual(comesBack ? written : [])
+        back?.()
+      })
+    }
+
+    it('whose publish right after it subscribed, 100 s after its last subscriber left and another Durable Object subscribed, reaches its presence', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { inObject, sessions } = worker()
+      const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(0)
+      await first.opened
+      first()
+      await vi.advanceTimersByTimeAsync(100_000)
+      // Another Durable Object subscribes. The first one's grant ended 90 s after it left, and it asks for another.
+      const other = inObject(() => Broadcast.subscribe('room:test', () => {}), sessions.second)
+      await vi.advanceTimersByTimeAsync(0)
+      await other.opened
+      const heard: string[] = []
+      const back = inObject(() => {
+        const back = Broadcast.subscribe<string>('room:test', (text) => heard.push(text))
+        void Broadcast.publish('room:test', 'joined')
+        return back
+      })
+      for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0)
+      await back.opened
+      for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0)
+      expect(heard).toEqual(['joined'])
+      back()
+      other()
+    })
+
+    it('whose refresh is answered lapsed after the last subscriber left stores no presence', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject, present } = worker()
+      const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(0)
+      await left.opened
+      // Its refreshes fail past the presence's 90 s.
+      state.fail = new Error('reset')
+      await vi.advanceTimersByTimeAsync(90_000)
+      state.fail = undefined
+      // The next refresh reaches the authority; its answer comes after the last subscriber left.
+      const answer = Promise.withResolvers<void>()
+      state.held = answer.promise
+      await vi.advanceTimersByTimeAsync(30_000)
+      state.held = undefined
+      left()
+      await vi.advanceTimersByTimeAsync(0)
+      answer.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(present('room:test').map(({ member }) => member)).toEqual([])
+    })
+
+    // A Durable Object subscribes again while the withdrawal of its presence is on its way: that of its release, or the
+    // one after a refresh the authority answered once it had left. Its one stub to the authority carries the withdrawal
+    // ahead of the new registration (OrderedStubs), so the authority applies them in that order.
+    for (const withdrawing of ['its release', 'a late refresh'] as const) {
+      it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
+        vi.useFakeTimers()
+        const { state, inObject, present, presences } = worker()
+        const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
+        await vi.advanceTimersByTimeAsync(0)
+        await left.opened
+        const written = present('room:test').map(({ member }) => member)
+        const answer = Promise.withResolvers<void>()
+        state.held = answer.promise
+        if (withdrawing === 'a late refresh') await vi.advanceTimersByTimeAsync(30_000)
+        left()
+        await vi.advanceTimersByTimeAsync(0)
+        state.held = undefined
+        const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
         answer.resolve()
         await vi.advanceTimersByTimeAsync(0)
-        await vi.advanceTimersByTimeAsync(0)
-        expect(present('room:test').map(({ member }) => member)).toEqual([])
+        await back.opened
+        expect({
+          asked: presences.map(({ op }) => (op === 'release' ? 'withdraw' : 'record')).slice(-2),
+          present: present('room:test').map(({ member }) => member),
+        }).toEqual({ asked: ['withdraw', 'record'], present: written })
+        back()
       })
+    }
 
-      // A Durable Object subscribes again while the withdrawal of its presence is on its way: that of its release, or the
-      // one after a refresh the authority answered once it had left. Its one stub to the authority carries the withdrawal
-      // ahead of the new registration (OrderedStubs), so the authority applies them in that order.
-      for (const withdrawing of ['its release', 'a late refresh'] as const) {
-        it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
-          vi.useFakeTimers()
-          const { state, inObject, present, presences } = worker()
-          const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          await vi.advanceTimersByTimeAsync(0)
-          await left.opened
-          const written = present('room:test').map(({ member }) => member)
-          const answer = Promise.withResolvers<void>()
-          state.held = answer.promise
-          if (withdrawing === 'a late refresh') await vi.advanceTimersByTimeAsync(30_000)
-          left()
-          await vi.advanceTimersByTimeAsync(0)
-          state.held = undefined
-          const back = inObject(() => Broadcast.subscribe('room:test', () => {}))
-          answer.resolve()
-          await vi.advanceTimersByTimeAsync(0)
-          await back.opened
-          expect({
-            asked: presences.map(({ op }) => (op === 'release' ? 'withdraw' : 'record')).slice(-2),
-            present: present('room:test').map(({ member }) => member),
-          }).toEqual({ asked: ['withdraw', 'record'], present: written })
-          back()
-        })
-      }
-
-      it("a broadcast that subscribes closes with the authority's error", async () => {
-        const { state, inObject } = worker()
-        state.refuse = true
-        const room = inObject(() => {
-          const broadcast = new ServerBroadcast<string>({ key: 'room:test:refused' })
-          broadcast.subscribe(() => {})
-          return broadcast
-        })
-        expect((await room.closed)?.cause).toMatchObject({ message: REFUSAL })
+    it("a broadcast that subscribes closes with the authority's error", async () => {
+      const { state, inObject } = worker()
+      state.refuse = true
+      const room = inObject(() => {
+        const broadcast = new ServerBroadcast<string>({ key: 'room:test:refused' })
+        broadcast.subscribe(() => {})
+        return broadcast
       })
-
-      // A removed subscriber's `ready` keeps what its subscription's start came to.
-      it("a static subscriber's remover keeps the authority's first refusal in its `ready` once it is removed", async () => {
-        const { state, inObject } = worker()
-        state.refuse = true
-        const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        remove()
-        state.refuse = false
-        expect(await outcome(remove.opened)).toBe(REFUSAL)
-      })
+      expect((await room.closed)?.cause).toMatchObject({ message: REFUSAL })
     })
 
-    it('records what a call subscribes after an `await` under the Durable Object that received that call', async () => {
-      const w = worker()
-      const deliveredIn: string[] = []
-      const subscribingTelefunction = async (name: string, resumeAfter: Promise<void>) => {
-        await resumeAfter
-        const channel = new ServerBroadcast<string>({ key: 'room:test:call' })
-        const subscribed = channel.subscribe(() => deliveredIn.push(`${name}'s listener in ${w.delivering.in}`))
-        await subscribed.opened
-        return channel
-      }
-      const secondCallStart = Promise.withResolvers<void>()
-      // The first call resumes only after the second one ran, so each subscribes while the other's call is under way.
-      const firstCall = w.inObject(
-        () => subscribingTelefunction('telefunc-shard-weur-1', secondCallStart.promise),
-        w.session('telefunc-shard-weur-1'),
-      )
-      const secondCall = w.inObject(() => {
-        secondCallStart.resolve()
-        return subscribingTelefunction('telefunc-shard-weur-2', Promise.resolve())
-      }, w.session('telefunc-shard-weur-2'))
-      const channels = await Promise.all([firstCall, secondCall])
-      await channels[0].publish('hello')
-
-      expect({ deliveredIn: deliveredIn.sort(), members: w.presences.map(({ member }) => member).sort() }).toEqual({
-        deliveredIn: [
-          "telefunc-shard-weur-1's listener in telefunc-shard-weur-1",
-          "telefunc-shard-weur-2's listener in telefunc-shard-weur-2",
-        ],
-        members: ['telefunc-shard-weur-1', 'telefunc-shard-weur-2'],
-      })
-      for (const channel of channels) channel.abort()
+    // A removed subscriber's `ready` keeps what its subscription's start came to.
+    it("a static subscriber's remover keeps the authority's first refusal in its `ready` once it is removed", async () => {
+      const { state, inObject } = worker()
+      state.refuse = true
+      const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      remove()
+      state.refuse = false
+      expect(await outcome(remove.opened)).toBe(REFUSAL)
     })
+  })
 
-    it('records what a listener subscribes while a publish is delivered under the Durable Object it runs in', async () => {
-      const w = worker()
-      const deliveredIn: Array<string | null> = []
-      const joined = new ServerBroadcast<string>({ key: 'room:test:joined' })
-      const joining = Promise.withResolvers<Promise<void>>()
-      const join = w.inObject(
-        () =>
-          new ServerBroadcast<string>({ key: 'room:test:join' }).subscribe(() =>
-            joining.resolve(joined.subscribe(() => deliveredIn.push(w.delivering.in)).opened),
-          ),
-        w.session('telefunc-shard-weur-1'),
-      )
-      await join.opened
-      await Broadcast.publish('room:test:join', 'join')
-      await await joining.promise
-      await joined.publish('hello')
+  it('records what a call subscribes after an `await` under the Durable Object that received that call', async () => {
+    const w = worker()
+    const deliveredIn: string[] = []
+    const subscribingTelefunction = async (name: string, resumeAfter: Promise<void>) => {
+      await resumeAfter
+      const channel = new ServerBroadcast<string>({ key: 'room:test:call' })
+      const subscribed = channel.subscribe(() => deliveredIn.push(`${name}'s listener in ${w.delivering.in}`))
+      await subscribed.opened
+      return channel
+    }
+    const secondCallStart = Promise.withResolvers<void>()
+    // The first call resumes only after the second one ran, so each subscribes while the other's call is under way.
+    const firstCall = w.inObject(
+      () => subscribingTelefunction('telefunc-shard-weur-1', secondCallStart.promise),
+      w.session('telefunc-shard-weur-1'),
+    )
+    const secondCall = w.inObject(() => {
+      secondCallStart.resolve()
+      return subscribingTelefunction('telefunc-shard-weur-2', Promise.resolve())
+    }, w.session('telefunc-shard-weur-2'))
+    const channels = await Promise.all([firstCall, secondCall])
+    await channels[0].publish('hello')
 
-      expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
-      joined.abort()
+    expect({ deliveredIn: deliveredIn.sort(), members: w.presences.map(({ member }) => member).sort() }).toEqual({
+      deliveredIn: [
+        "telefunc-shard-weur-1's listener in telefunc-shard-weur-1",
+        "telefunc-shard-weur-2's listener in telefunc-shard-weur-2",
+      ],
+      members: ['telefunc-shard-weur-1', 'telefunc-shard-weur-2'],
     })
+    for (const channel of channels) channel.abort()
+  })
 
-    it('a subscriber with no page, outside the code of any Durable Object, throws an error that says where to subscribe', () => {
-      worker()
-      expect(() => Broadcast.subscribe('room:test', () => {})).toThrow(
-        'subscribe from a telefunction or a channel handler, not from outside a request',
-      )
-    })
+  it('records what a listener subscribes while a publish is delivered under the Durable Object it runs in', async () => {
+    const w = worker()
+    const deliveredIn: Array<string | null> = []
+    const joined = new ServerBroadcast<string>({ key: 'room:test:joined' })
+    const joining = Promise.withResolvers<Promise<void>>()
+    const join = w.inObject(
+      () =>
+        new ServerBroadcast<string>({ key: 'room:test:join' }).subscribe(() =>
+          joining.resolve(joined.subscribe(() => deliveredIn.push(w.delivering.in)).opened),
+        ),
+      w.session('telefunc-shard-weur-1'),
+    )
+    await join.opened
+    await Broadcast.publish('room:test:join', 'join')
+    await await joining.promise
+    await joined.publish('hello')
+
+    expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
+    joined.abort()
+  })
+
+  it('a subscriber with no page, outside the code of any Durable Object, throws an error that says where to subscribe', () => {
+    worker()
+    expect(() => Broadcast.subscribe('room:test', () => {})).toThrow(
+      'subscribe from a telefunction or a channel handler, not from outside a request',
+    )
   })
 })
 

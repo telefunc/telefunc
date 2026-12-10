@@ -4,7 +4,6 @@ export { Telefunc }
 export type { CloudflareOptions }
 
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
-import { installAsyncContext } from '../node/server/context/async.js'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
@@ -55,15 +54,6 @@ import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
-
-// A subscription finds its session through AsyncLocalStorage, which a compatibility flag enables. A Worker without it
-// still serves telefunctions and channels; Broadcast and Room ask for the flag (session.ts). The specifier is a
-// variable so that the bundler leaves the import to the runtime, and doesn't warn a Worker without the flag about it.
-const asyncHooksModule = 'node:async_hooks'
-const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
-  () => null,
-)
-if (asyncHooks) installAsyncContext(asyncHooks.AsyncLocalStorage)
 
 // At Worker start, so that the server entry (the build's config, the extensions' server entries) runs before the first
 // request and before a Durable Object's first call, which may be an alarm()

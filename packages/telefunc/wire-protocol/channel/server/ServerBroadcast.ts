@@ -42,7 +42,7 @@ import { EVERY_STREAM } from '../ownStream.js'
 import type { BroadcastKind } from '../../wire/payloads.js'
 import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
 import { Abort } from '../../../node/server/Abort.js'
-import { withoutContext } from '../../../node/server/context/context.js'
+import { withoutContext } from '../../../node/server/context/getContext.js'
 import { invokeChannelListeners } from '../../../node/server/context/invokeWithoutContext.js'
 assertIsNotBrowser()
 

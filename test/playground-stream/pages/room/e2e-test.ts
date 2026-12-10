@@ -1883,9 +1883,8 @@ function testRoomMalformedAnswer() {
   })
 }
 
-function testRoomListenerContext(lane: LaneView) {
-  const { asyncContext } = lane
-  test(`Room and Broadcast listeners withhold both requests' context (${asyncContext ? 'async' : 'sync'})`, async () => {
+function testRoomListenerContext() {
+  test("Room and Broadcast listeners withhold both requests' context", async () => {
     const call = async (name: string, user: string, args: unknown[] = []) => {
       const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
         headers: { 'x-telefunc-request': 'txt', 'x-test-user': user },
@@ -1907,17 +1906,16 @@ function testRoomListenerContext(lane: LaneView) {
       ],
       publisherMark: null,
     })
-    if (asyncContext)
-      expect(result.scopedMarks).deep.equal([
-        [null, 1],
-        [null, 2],
-      ])
+    expect(result.scopedMarks).deep.equal([
+      [null, 1],
+      [null, 2],
+    ])
   })
 }
 
 /** Tests that need the failing backend (failing-backend.ts), which a server without Redis installs. */
 function testRoomFailingBackend(lane: LaneView) {
-  testRoomListenerContext(lane)
+  testRoomListenerContext()
 
   test('room: a memory-backed join retains metadata larger than a Redis row', async () => {
     const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
