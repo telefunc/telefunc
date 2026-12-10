@@ -274,6 +274,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this.peer?.grant(() => ({ ...this.receiveCredit.limits(), lastSeq: this._lastClientSeq >>> 0 }), urgency),
       demand: (axes) => this.peer?.demand(axes),
       holdsEnough: channelMemory.holdsEnough,
+      // A channel with no page attached grants nothing, so nothing of its grants rides.
+      rideMs: () => this.peer?.sender.rideMs() ?? 0,
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })

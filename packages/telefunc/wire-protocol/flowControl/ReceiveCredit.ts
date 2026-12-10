@@ -16,9 +16,9 @@ type ReceiveCreditOptions = {
 }
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
- *  of its wire's RECEIPTs. A grant nobody asked for goes as cheaply as its carrier allows; once the sender says its
- *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds, measured
- *  from the first frame after the channel was last quiet. */
+ *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; once the sender says its
+ *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds and a
+ *  ride, measured from the first frame after the channel was last quiet. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -183,16 +183,15 @@ class ReceiveCredit {
   }
 
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
-   *  rounds, its demand's round and the wait of a grant that rides; with no round, doubles one it consumed two thirds
-   *  of. The other window grows with it where two messages show it runs out next: within a round, or with no round,
-   *  two thirds consumed; a byte window that grows takes the message window to the messages it holds at the sizes
-   *  consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew.
+   *  rounds, its demand's round and the wait of a grant that rides. The other window grows with it where two messages
+   *  show it runs out next within a round; a byte window that grows takes the message window to the messages it holds
+   *  at the sizes consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew.
    *  A growth starts the next sample, as does a round past it once every frame that arrived was consumed: a quiet gap
    *  since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
-    const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + (this.owner.rideMs?.() ?? 0)
+    const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + this.owner.rideMs()
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const rounds = round / elapsed
@@ -200,7 +199,6 @@ class ReceiveCredit {
     const grown = (window: number, cap: number, consumed: number, axis: number): number => {
       const ranOut = (this.demanded & axis) !== 0
       if (!ranOut && messages < 2) return window
-      if (round === 0) return consumed * 3 >= window * 2 ? Math.min(cap, 2 * window) : window
       const ahead = Math.ceil(3 * consumed * rounds)
       if (ranOut) return Math.min(cap, Math.max(window, ahead))
       return ahead > 3 * window ? Math.min(cap, ahead) : window
@@ -211,7 +209,7 @@ class ReceiveCredit {
     const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
     const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS))
     if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) {
-      if (round > 0 && elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
+      if (elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
       return false
     }
     this.byteWindowNow = bytes
@@ -231,11 +229,10 @@ class ReceiveCredit {
     if (refreshes) this.refresh()
   }
 
-  /** A grant for what was consumed: one nobody asked for rides where a grant costs a request; one the sender waits
-   *  for goes at once, the windows grown. */
+  /** A grant for what was consumed: one nobody asked for rides; one the sender waits for goes at once, the windows
+   *  grown. */
   private refresh(): void {
-    if (this.demanded === 0)
-      return this.advertise((this.owner.rideMs?.() ?? 0) > 0 ? 'acknowledgement' : 'flow-control')
+    if (this.demanded === 0) return this.advertise('acknowledgement')
     this.grow()
     this.advertise('urgent-flow-control')
   }

@@ -145,7 +145,6 @@ type WsTransportOptions = {
 class WsTransport implements UpgradeTarget {
   readonly type = CHANNEL_TRANSPORT.WS
   readonly carriesReconcileInOpen = false
-  readonly rideMs = 0
   heartbeat: Heartbeat | null = null
   /** The transport tracks the probe from opening until it ends or is adopted. The server counts every frame on the
    *  same socket, so adoption keeps its `PageSocket`. */
@@ -157,6 +156,10 @@ class WsTransport implements UpgradeTarget {
   private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
+
+  get rideMs(): number {
+    return this.pingInterval
+  }
 
   private readonly session: Session
   private readonly owner: TransportOwner

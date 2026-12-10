@@ -14,6 +14,8 @@ interface PeerSender extends WireQueue {
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
   /** Sends `frame` in the next message the wire sends, where it can carry one (see `SocketSender.carry`). */
   carry(frame: Uint8Array): void
+  /** In ms, how long a frame that rides waits at most for the next message down (see `CreditOwner.rideMs`). */
+  rideMs(): number
   /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
   bufferedAmount(): number | undefined
   /** What the page owes the sender: its channels' grants ride its RECEIPTs. */

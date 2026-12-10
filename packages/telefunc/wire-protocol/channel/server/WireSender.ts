@@ -4,6 +4,7 @@ import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
+import { heartbeatHold } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
 import { SocketSender, type SocketSenderOwner } from '../../wire/SocketSender.js'
 import type { ServerChannel } from './ServerChannel.js'
@@ -45,6 +46,7 @@ type WireSenderOptions = {
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
+  private readonly pingInterval: number
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -76,6 +78,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
     this.wire = wire
     this.transport = transport
+    this.pingInterval = pingInterval
     if (transport.wholeMessages) {
       const socket = {
         send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
@@ -144,6 +147,12 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** Channel `ix`'s credit ran out on `axes`. */
   demand(ix: number, axes: number): void {
     this.demands.add(ix, axes)
+  }
+
+  /** A frame that rides waits for the PONG that answers the page's next message after an interval of silence, which
+   *  over SSE the page may hold. */
+  rideMs(): number {
+    return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type)
   }
 
   /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */

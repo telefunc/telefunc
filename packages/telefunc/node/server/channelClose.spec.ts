@@ -25,6 +25,7 @@ function createPeer(frames: Uint8Array[]) {
         frames.push(frame)
       },
       carry() {},
+      rideMs: () => 0,
       bufferedAmount: () => 0,
       ingress: new Ingress({ sendReceipt() {} }),
       lossyTakes: () => true,

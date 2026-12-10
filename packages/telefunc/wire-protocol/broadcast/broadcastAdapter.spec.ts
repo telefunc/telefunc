@@ -171,6 +171,7 @@ describe('keyed in-process broadcast', () => {
           },
           send() {},
           carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
           lossyTakes: () => true,
@@ -205,6 +206,7 @@ describe('keyed in-process broadcast', () => {
             frames.push(decode(frame) as ChannelFrame)
           },
           carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
           lossyTakes: () => true,
@@ -730,6 +732,7 @@ describe('Broadcast shield validation', () => {
             frames.push(frame)
           },
           carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
           lossyTakes: () => true,
@@ -775,6 +778,7 @@ describe('Broadcast shield validation', () => {
           sendPublish() {},
           send: () => {},
           carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
           ingress: new Ingress({ sendReceipt() {} }),
           lossyTakes: () => true,

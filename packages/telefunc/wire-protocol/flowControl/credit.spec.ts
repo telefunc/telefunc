@@ -105,9 +105,10 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
   it('byte-refresh threshold scales with the adaptive window', () => {
     const { flow, emit } = makeFlow()
     flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES_AXIS, Infinity)
+    vi.advanceTimersByTime(30)
     flow.receive.onConsumed(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES_AXIS, Infinity)
+    // Three 20 ms rounds consume twice the initial window at this rate.
+    flow.receive.onDemand(BYTES_AXIS, 20)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
     emit.windowCalls.length = 0
 
@@ -121,7 +122,7 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
 
 describe('ReceiveCredit — window cap', () => {
   it('grants no more than a window capped below the initial one, from its first grant', () => {
-    const owner: CreditOwner = { grant() {}, demand() {} }
+    const owner: CreditOwner = { grant() {}, demand() {}, rideMs: () => 0 }
     const receive = new ReceiveCredit({ owner, selfTime: new SelfTime() })
     receive.capWindow(1024 * 1024)
     expect(receive.limits().byteLimit).toBe(1024 * 1024)
@@ -203,7 +204,7 @@ describe('ReceiveCredit — demand', () => {
     while (flow.receive.byteWindow < CREDIT_WINDOW_MAX_BYTES) {
       flow.receive.onReceived(flow.receive.byteWindow)
       flow.receive.onConsumed(flow.receive.byteWindow)
-      flow.receive.onDemand(BYTES_AXIS, Infinity)
+      flow.receive.onDemand(BYTES_AXIS, 10)
     }
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_MAX_BYTES)
   })
@@ -283,18 +284,6 @@ describe('ReceiveCredit — demand after a quiet spell', () => {
     flow.receive.onConsumed(100)
     vi.advanceTimersByTime(900)
     expect(transfer(flow, emit, { total: 64 * MiB, rtt: 50 }).rounds).toBeLessThanOrEqual(5)
-  })
-
-  // With no round, a 2 MiB window doubles once 4/3 MiB of it were consumed, however many asks that takes.
-  it('doubles a window on a path with no round once two thirds of it were consumed across asks', () => {
-    const { flow } = makeFlow()
-    flow.receive.attach()
-    for (const window of [2, 4]) {
-      flow.receive.onReceived(MiB)
-      flow.receive.onConsumed(MiB)
-      flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
-      expect(flow.receive.byteWindow).toBe(window * MiB)
-    }
   })
 
   // 2 MiB in 500 ms is 600 KiB in three 50 ms rounds: the initial window already holds that. Its sender asks with the

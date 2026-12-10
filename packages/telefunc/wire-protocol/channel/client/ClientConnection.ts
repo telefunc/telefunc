@@ -121,8 +121,8 @@ type ClientChannelTransport = {
   /** True if the request that opens the wire carries the RECONCILE and the frames buffered behind it. If false, the
    *  RECONCILE goes once the wire is open, and the buffered frames after its RECONCILED. */
   readonly carriesReconcileInOpen: boolean
-  /** In ms, how long a frame that rides waits for the next request up: the heartbeat's hold where frames go in batch
-   *  POSTs, 0 where each goes as it is written. */
+  /** In ms, how long a frame that rides waits at most for the next message up: the PING that fills an interval of
+   *  silence, and where frames go in batch POSTs, the heartbeat's hold. */
   readonly rideMs: number
   /** The link of the wire this transport carries, or of the one it opens next. */
   readonly link: WireLink
