@@ -1,6 +1,8 @@
 export { WireLink }
 
-import { Demands, Ingress, type IngressOwner, type PathEstimate } from '../../flowControl/PathEstimate.js'
+import { Demands } from '../../flowControl/Demands.js'
+import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
+import type { PathEstimate } from '../../flowControl/PathEstimate.js'
 import type { Urgency } from '../../flowControl/credit.js'
 
 /** A page's wire as its channels' credit sees it: the RECEIPTs that carry their grants, the RECEIPT_REQs that carry

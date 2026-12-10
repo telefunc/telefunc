@@ -7,7 +7,7 @@ import { PublishBody } from './channelMemory.js'
 import type { ServerReplay } from './ServerReplay.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import type { WireQueue } from '../../flowControl/WireMux.js'
-import type { Ingress } from '../../flowControl/PathEstimate.js'
+import type { Ingress } from '../../flowControl/Ingress.js'
 
 interface PeerSender extends WireQueue {
   send(frame: Uint8Array): void

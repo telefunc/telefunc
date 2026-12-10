@@ -1,5 +1,6 @@
 export {
   TAG,
+  COUNTS_FRONTIER,
   WIRE_ERROR_CODE,
   isWireCtrlTag,
   isChannelCtrlTag,
@@ -47,7 +48,7 @@ const TAG = {
   /** A piece of a frame too large for one write turn (`fragments.ts`). Its index and seq: the route of a routed frame,
    *  else 0. Payload: u32 the frame's kind and bytes, then at least one byte of it. */
   PIECE: 0x0a as const,
-  /** What this side read of the wire, its timing and its channels' grants (`flowControl/PathEstimate.ts`). Its seq: the
+  /** What this side read of the wire, its timing and its channels' grants (`flowControl/Ingress.ts`). Its seq: the
    *  bytes read (mod 2^32). Payload: u8 flags, a timing echo if flag bit 0, a rate span if bit 1, then grant rows. */
   RECEIPT: 0x0b as const,
   /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Its index: 1 where it rides, with u32 the
@@ -105,6 +106,10 @@ const TAG = {
    *  `CHANNEL_CONNECT_TTL_MS`. */
   ATTACH_RESULT: 0x3b as const,
 }
+
+/** Per tag, whether its frames count toward the bytes a receipt says were read (`carrierBytes.ts`); a tag not listed
+ *  counts. Feedback on what arrived doesn't, as it would otherwise count itself forever. */
+const COUNTS_FRONTIER: { readonly [tag: number]: boolean } = { [TAG.RECEIPT]: false, [TAG.RECEIPT_REQ]: false }
 
 /** Why a channel ended, as its ERROR frame or a refusal carries it. */
 const WIRE_ERROR_CODE = {

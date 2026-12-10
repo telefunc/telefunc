@@ -26,7 +26,8 @@ import {
   encodeSseRequestMetadata,
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
-import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
+import { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { countsFrontier, eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
@@ -103,6 +104,7 @@ class SseTransport implements UpgradeSource {
   readonly carriesReconcileInOpen = true
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
+  private flushThrottleMs = SSE_FLUSH_THROTTLE_MS
   link = this.newLink()
   /** How long a frame that rides waits at most: an interval for the PING, and on batch POSTs, the heartbeat's hold. */
   get rideMs(): number {
@@ -141,7 +143,6 @@ class SseTransport implements UpgradeSource {
   }
   /** The frames in `outbox`. */
   private outboxBytes = 0
-  private flushThrottleMs = SSE_FLUSH_THROTTLE_MS
   private postIdleFlushDelayMs = SSE_POST_IDLE_FLUSH_DELAY_MS
   private heartbeatFlushDelayMs = heartbeatHold(CHANNEL_PING_INTERVAL_MS, CHANNEL_TRANSPORT.SSE)
   private drainCallbacks: Array<() => void> = []
@@ -318,7 +319,7 @@ class SseTransport implements UpgradeSource {
   private newLink(): WireLink {
     // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
     // a batch POST's turn, a throttle apart, till its upload carries it.
-    const link: WireLink = new WireLink(new PathEstimate(SSE_FLUSH_THROTTLE_MS), (frame, kind) => {
+    const link: WireLink = new WireLink(new PathEstimate(this.flushThrottleMs), (frame, kind) => {
       if (this.link === link) this.sendFrame({ kind, frame })
     })
     return link
@@ -498,6 +499,7 @@ class SseTransport implements UpgradeSource {
     // Active once the upload holds them all: its sender, emptied partway, would otherwise tell a drain the rest went.
     for (const entry of waiting) upload.sender.send(entry.frame)
     this.streamRequest = { tag: 'active', upload }
+    this.setFeedbackFloor()
     this.settleDrained()
     this.owner.onTransportHeadroom(this)
   }
@@ -616,7 +618,7 @@ class SseTransport implements UpgradeSource {
       return end
     }
     if (frame.tag === TAG.RECEIPT) {
-      link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
+      link.path.receipt(frame, performance.now())
       if (link === this.link && this.streamRequest.tag === 'active') {
         this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)
@@ -1088,6 +1090,7 @@ class SseTransport implements UpgradeSource {
     this.openState = IDLE
     // The abandoned controller still owns the upload and aborts it when the next wire takes over.
     if (this.streamRequest.tag !== 'failed') this.streamRequest = { tag: 'idle' }
+    this.setFeedbackFloor()
     this.closeAbandonedTransport()
     this.abandonedStream = abortController
     this.abandonedControllers.add(abortController)
@@ -1104,6 +1107,13 @@ class SseTransport implements UpgradeSource {
   applyReconciledSettings(ctrl: ReconciledPayload): void {
     this.flushThrottleMs = ctrl.sseFlushThrottle
     this.postIdleFlushDelayMs = ctrl.ssePostIdleFlushDelay
+    this.setFeedbackFloor()
+  }
+
+  /** The server's receipts answer the page's marks as they come: each as it is written on its upload, else on batch
+   *  POSTs a throttle apart. */
+  private setFeedbackFloor(): void {
+    this.link.path.setFeedbackFloor(this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
   }
 
   sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
@@ -1168,6 +1178,7 @@ class SseTransport implements UpgradeSource {
     else if (state.tag === 'probing' || state.tag === 'acknowledged') state.upload.abort.abort()
     else return
     this.streamRequest = { tag: 'idle' }
+    this.setFeedbackFloor()
     // What waited on the upload went with it, or with its barrier.
     if (state.tag === 'active') this.settleDrained()
   }

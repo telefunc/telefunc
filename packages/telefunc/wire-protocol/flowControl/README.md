@@ -49,8 +49,8 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 |---|---|---|
 | `WireMux` | `flowControl/WireMux.ts` | Round-robin per-channel outbound lanes (`FIN` last); control frames bypass it. |
 | `PathEstimate` | `flowControl/PathEstimate.ts` | Sender-side flight tracking, base RTT, delivery rate, state, piece sizing, which mark is due, and lossy pacing (`room()`, `sizes()`, `takeDueMark()`, `takesLossy()`, `fallsBehind()`). |
-| `Ingress` | `flowControl/PathEstimate.ts` | Receiver-side byte frontier, mark timestamps, the spread alarm (`marked()`), and the one cumulative rider (`riderIfChanged()`). |
-| `Demands` | `flowControl/PathEstimate.ts` | Batches credit-starved channel IDs into one `RECEIPT_REQ`. |
+| `Ingress` | `flowControl/Ingress.ts` | Receiver-side byte frontier, mark timestamps, the spread alarm (`marked()`), and the one cumulative rider (`riderIfChanged()`). |
+| `Demands` | `flowControl/Demands.ts` | Batches credit-starved channel IDs into one `RECEIPT_REQ`. |
 | `ReceiveCredit` / `SendCredit` | `flowControl/{Receive,Send}Credit.ts` | Per-channel cumulative byte/message credit windows (grows to ~3 rounds when starved, within memory limits). |
 | `LossyStream` | `channel/LossyStream.ts` | Per-channel latest-wins mailbox for `lossy: true` sends; drops stale queued values when the path falls behind. |
 | `SelfTime` | `flowControl/SelfTime.ts` | Telefunc's share of a channel's wall-clock time, which both credit directions read. |

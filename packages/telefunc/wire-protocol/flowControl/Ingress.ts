@@ -1,0 +1,136 @@
+export { Ingress }
+export type { IngressOwner }
+
+import { LOSSY_RTT_WINDOW_MS } from '../constants.js'
+import { encode, type GrantRow, type ReceiptReq } from '../wire/frame.js'
+import type { Urgency } from './credit.js'
+
+/** A riding mark that arrived this much later after the one before than it was sent, or an eighth of the time between
+ *  their sends if more, spread out behind a queue. */
+const SPREAD_SLACK_MS = 30
+
+/** Sends the RECEIPTs of a wire's ingress, and reads its channels' grants. */
+interface IngressOwner {
+  /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`riderIfChanged`). */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void
+}
+
+const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-control': 1, 'urgent-flow-control': 2 }
+
+/** A read at its arrival: which one, and when. */
+type Read = { n: number; at: number }
+
+/** One direction of a wire as its receiver reads it: the bytes read, when its marks arrived, and the grants its
+ *  channels owe the sender. Its RECEIPTs carry all three. */
+class Ingress {
+  private readonly owner: IngressOwner
+  /** The bytes read that count (`countsFrontier`). */
+  private frontier = 0
+  private read: Read = { n: 0, at: 0 }
+  /** The newest mark that arrived since the last receipt, and an earlier one read apart from it. */
+  private latest: { mark: number; read: Read } | null = null
+  private prior: { mark: number; read: Read } | null = null
+  /** The newest riding mark: the sender's ms as it went, when it was read, and how far it spread out past the one before,
+   *  in slacks. */
+  private riding: { sentMs: number; at: number; spread: number } | null = null
+  /** The channels whose grant the next receipt carries, by ix. */
+  private readonly rows = new Map<number, () => GrantRow>()
+  /** The most urgent receipt owed, null for none. */
+  private owed: Urgency | null = null
+  /** A receipt owed past riding goes as this task ends. */
+  private sending = false
+
+  constructor(owner: IngressOwner) {
+    this.owner = owner
+  }
+
+  /** A physical read at `at`: a WebSocket message, or a chunk of an event stream or a POST; its records share its time. */
+  arrived(at: number): void {
+    this.read = { n: this.read.n + 1, at }
+  }
+
+  /** A record of `units` that counts was read. */
+  counted(units: number): void {
+    this.frontier += units
+  }
+
+  /** A RECEIPT_REQ was read: a receipt goes as this task ends, urgent where its sender waits on it (`demand`). One that
+   *  rides goes with whatever this side sends next, but as an alarm: where riding marks arrived later after each other
+   *  than they were sent, past the slack twice in a row or three times it once, a queue is forming that their sender
+   *  can't see. */
+  marked({ mark, demand, sentMs }: ReceiptReq): void {
+    if (this.latest !== null && this.latest.read.n !== this.read.n) this.prior = this.latest
+    this.latest = { mark, read: this.read }
+    if (sentMs === null) return this.owe(demand === null ? 'flow-control' : 'urgent-flow-control')
+    const last = this.riding
+    const { at } = this.read
+    const sentIn = last === null ? 0 : (sentMs - last.sentMs) | 0
+    // A pair out of order, or across an idle, times nothing.
+    const timed = last !== null && sentIn > 0 && sentIn <= LOSSY_RTT_WINDOW_MS
+    const spread = timed ? (at - last.at - sentIn) / Math.max(SPREAD_SLACK_MS, sentIn / 8) : 0
+    this.riding = { sentMs, at, spread }
+    const alarms = spread > 3 || (spread > 1 && last !== null && last.spread > 1)
+    this.owe(alarms ? 'flow-control' : 'acknowledgement')
+  }
+
+  /** Channel `ix` owes the sender its grant, which `row` reads as the receipt goes. */
+  grant(ix: number, row: () => GrantRow, urgency: Urgency): void {
+    this.rows.set(ix, row)
+    this.owe(urgency)
+  }
+
+  /** The channel `ix` left the wire: it owes nothing on it. */
+  forget(ix: number): void {
+    this.rows.delete(ix)
+  }
+
+  /** What is owed goes in one receipt, as urgent as the most urgent of it: as this task ends, or where it only rides,
+   *  in the next message this side forms. */
+  private owe(urgency: Urgency): void {
+    if (this.owed !== null && URGENCY_RANK[urgency] <= URGENCY_RANK[this.owed]) return
+    this.owed = urgency
+    if (urgency === 'acknowledgement' || this.sending) return
+    this.sending = true
+    queueMicrotask(this.sendOwed)
+  }
+
+  private readonly sendOwed = (): void => {
+    this.sending = false
+    const urgency = this.owed
+    // A message formed meanwhile took what was owed as its rider.
+    if (urgency === null || urgency === 'acknowledgement') return
+    this.owner.sendReceipt(this.take(), urgency)
+  }
+
+  /** The receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
+  riderIfChanged(): Uint8Array<ArrayBuffer> | null {
+    return this.owed === null ? null : this.take()
+  }
+
+  /** The receipt owed, as it goes now. */
+  private take(): Uint8Array<ArrayBuffer> {
+    const now = performance.now()
+    const { latest, prior } = this
+    const timing =
+      latest === null
+        ? null
+        : {
+            mark: latest.mark,
+            arrivedMs: Math.floor(latest.read.at) >>> 0,
+            writtenMs: Math.floor(now) >>> 0,
+            span: prior === null || prior.read.n === latest.read.n ? null : spanOf(prior, latest),
+          }
+    if (latest !== null) this.prior = latest
+    this.latest = null
+    const rows: GrantRow[] = []
+    for (const row of this.rows.values()) rows.push(row())
+    this.rows.clear()
+    this.owed = null
+    return encode.receipt({ frontier: this.frontier >>> 0, timing, rows })
+  }
+}
+
+/** The µs between two marks' reads, as a receipt's span says it. */
+function spanOf(prior: { mark: number; read: Read }, latest: { read: Read }): { mark: number; us: number } {
+  return { mark: prior.mark, us: Math.min(0xffffffff, Math.round((latest.read.at - prior.read.at) * 1000)) }
+}

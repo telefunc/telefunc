@@ -10,7 +10,7 @@ import {
   WS_CLOSE_WIRE_VERSION,
   WS_PROBE_TIMEOUT_MS,
 } from '../../constants.js'
-import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { countsFrontier } from '../../wire/carrierBytes.js'
 import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'

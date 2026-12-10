@@ -1,7 +1,8 @@
 export { StreamSender }
 
 import { CONTROL_LANE, WireMux } from '../flowControl/WireMux.js'
-import { countsFrontier, type PathEstimate } from '../flowControl/PathEstimate.js'
+import type { PathEstimate } from '../flowControl/PathEstimate.js'
+import { countsFrontier } from './carrierBytes.js'
 import { encode } from './frame.js'
 import { pieceRoute } from './fragments.js'
 import { readU16, readU32, SEQ_OFFSET } from './header.js'

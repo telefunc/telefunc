@@ -1,7 +1,8 @@
 // One direction of a wire as its sender measures it from the receiver's RECEIPTs, on a controlled clock.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Ingress, PathEstimate } from './PathEstimate.js'
+import { Ingress } from './Ingress.js'
+import { PathEstimate } from './PathEstimate.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
@@ -301,6 +302,21 @@ describe('the lossy pace', () => {
     const since = now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS - 10)
     expect(path.fallsBehind(20 * path.rate, since, now)).toBe(true)
     expect(path.fallsBehind(1, since, now)).toBe(false)
+  })
+})
+
+describe('the gain cycle', () => {
+  test("starts as the path starts measuring, on a clock that counts from the epoch as workerd's does", () => {
+    vi.advanceTimersByTime(1_796_935_371_156)
+    const now = performance.now()
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    const mark = reqOf(path.takeDueMark(now, null)).mark
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, mark, Math.floor(now + 5) >>> 0), now + 10)
+    expect(path.measured).toBe(true)
+    // Its first round is the probe's, at 1.25 times the rate.
+    expect(path.takesLossy(64 * 1024, now + 10)).toBe(true)
+    expect(path.lossyWaitMs(now + 10)).toBeCloseTo((64 * 1024) / (1.25 * path.rate), 0)
   })
 })
 

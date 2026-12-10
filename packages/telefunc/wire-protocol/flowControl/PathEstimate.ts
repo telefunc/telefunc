@@ -1,5 +1,5 @@
-export { PathEstimate, Ingress, Demands, countsFrontier, eventBytes, eventFrameBytes, recordBytes }
-export type { IngressOwner, Sizes }
+export { PathEstimate }
+export type { Sizes }
 
 import {
   CHANNEL_PING_INTERVAL_MS,
@@ -13,38 +13,9 @@ import {
   WIRE_SEND_AHEAD_ROUND_TRIPS,
   WIRE_TURN_MS,
 } from '../constants.js'
-import { encode, type Demand, type GrantRow, type Receipt, type ReceiptReq } from '../wire/frame.js'
-import { HEADER, SEQ_SPAN } from '../wire/header.js'
-import { TAG } from '../wire/tags.js'
+import { encode, type Demand, type Receipt } from '../wire/frame.js'
+import { SEQ_SPAN } from '../wire/header.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
-import type { Urgency } from './credit.js'
-
-// Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
-// says what arrived, which would otherwise count itself forever. A WebSocket record costs its frame's bytes, without
-// the LENGTH a message puts ahead of it; an SSE event `eventBytes`; an upload record `recordBytes`.
-
-/** Whether `frame` counts toward the bytes a receipt says were read: not a RECEIPT, a RECEIPT_REQ or a bare PING or
- *  PONG. Such a frame still takes its time on the wire, but nothing waits for a receipt of it. */
-function countsFrontier(frame: Uint8Array): boolean {
-  const tag = frame[0]
-  if (tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return false
-  return !((tag === TAG.PING || tag === TAG.PONG) && frame.byteLength === HEADER)
-}
-
-/** An SSE event's bytes for a record of `bytes`, base64url unpadded. */
-function eventBytes(bytes: number): number {
-  return 8 + Math.ceil((4 * bytes) / 3)
-}
-
-/** The most bytes of a record an SSE event of `size` carries: `eventBytes`' inverse. */
-function eventFrameBytes(size: number): number {
-  return Math.max(0, Math.floor((3 * (size - 8)) / 4))
-}
-
-/** An upload record's bytes for a frame of `bytes`, its u32 length ahead of it. */
-function recordBytes(bytes: number): number {
-  return 4 + bytes
-}
 
 /** A RECEIPT_REQ handed to the carrier: where it stands among the bytes sent, when it went, the busy run it went in,
  *  whether data waited for room since the mark before it, whether it asks, whether it rides, and for an ask till a
@@ -87,9 +58,6 @@ const LOSSY_DRAIN_GAIN = 0.75
 const GAIN_CYCLE = [LOSSY_GAIN, LOSSY_DRAIN_GAIN, 1, 1, 1, 1, 1, 1]
 /** How many quiet rounds in a row, a round trip apart with no value held, bring a contested path back to calm. */
 const QUIET_ROUNDS = 4
-/** A riding mark that arrived this much later after the one before than it was sent, or an eighth of the time between
- *  their sends if more, spread out behind a queue. */
-const SPREAD_SLACK_MS = 30
 
 /** One direction of a wire as its sender knows it: what it handed, what the receiver said it read, the round trip of
  *  its marks and the rate the path carried between two of them while data kept coming. Its receiver dates arrivals
@@ -155,8 +123,13 @@ class PathEstimate {
 
   /** `feedbackFloor`: in ms, the least gap of the receiver's receipts: 0 where each goes as it is written, and where
    *  they ride a page's batch POSTs, one out at a time, each a flush throttle after the last, what their batching adds.
-   *  Each receipt says it again for the carrier it came on. */
+   *  The carrier says it again as it changes (`setFeedbackFloor`). */
   constructor(private feedbackFloor = 0) {}
+
+  /** The receiver's receipts now come on a carrier whose least gap between them is `ms` (see the constructor). */
+  setFeedbackFloor(ms: number): void {
+    this.feedbackFloor = ms
+  }
 
   /** The bytes in flight: handed, and not yet said read. */
   get flight(): number {
@@ -235,7 +208,7 @@ class PathEstimate {
     const since = now - this.lastMarkAt
     if (since >= this.feedbackFloor && this.prompts(unmarked, since)) {
       // A push with no rate: its receipts measure the path.
-      if (!this.measured && this.state === 'calm') this.state = 'measuring'
+      if (!this.measured && this.state === 'calm') this.enter('measuring', now)
       return this.mark(now)
     }
     if (this.lossyWent && since >= Math.max(this.round, LOSSY_CONFIRM_SLACK_MS / 2)) return this.ride(now)
@@ -295,9 +268,8 @@ class PathEstimate {
     return id
   }
 
-  /** Takes a RECEIPT that arrived at `at` on a carrier of `feedbackFloor`. Returns whether it said more was read. */
-  receipt({ frontier, timing }: Receipt, at: number, feedbackFloor = this.feedbackFloor): boolean {
-    this.feedbackFloor = feedbackFloor
+  /** Takes a RECEIPT that arrived at `at`. Returns whether it said more was read. */
+  receipt({ frontier, timing }: Receipt, at: number): boolean {
     const newly = (frontier - this.took) >>> 0
     // A receipt older than the newest says nothing new; one past what was sent is the peer's error.
     if (newly >= SEQ_SPAN / 2) return false
@@ -349,7 +321,7 @@ class PathEstimate {
     const queues = excess > slack && lag > QUEUE_SLACK_MS
     this.queued = queues ? this.queued + 1 : 0
     this.onPrior = false
-    if (queues) this.contend()
+    if (queues) this.contend(at)
     else this.quiet(mark, at)
     const behind = back - this.backLeast.least
     const late = (mark.rides ? 0 : hold) + behind + (queues ? 0 : excess)
@@ -373,12 +345,17 @@ class PathEstimate {
   }
 
   /** A queue stood, or a lossy value waited for room: lossy values go at the path's pace from now, first draining. */
-  private contend(): void {
+  private contend(now: number): void {
     this.quietRounds = 0
     if (this.state === 'contested') return
-    this.state = 'contested'
+    this.enter('contested', now)
     this.cycle = 1
-    this.cycleAt = performance.now()
+  }
+
+  /** The path enters a state whose receipts time it a cadence apart: its gain cycle's round begins at `now`. */
+  private enter(state: 'measuring' | 'contested', now: number): void {
+    this.state = state
+    this.cycleAt = now
   }
 
   /** The path stood idle past `LOSSY_RTT_WINDOW_MS` and data comes again at `now`: its capacity is a prior, at whose pace
@@ -397,15 +374,14 @@ class PathEstimate {
     this.probeHeld = false
   }
 
-  /** A round of the gain cycle ended. The probe goes on while no queue stands where its round raised the capacity or held
-   *  lossy values back: a path that got faster is climbed round by round, till the probe queues. */
-  private nextRound(): void {
-    if (this.cycle === 0 && this.queued === 0 && (this.probeHeld || this.capacity > this.probeStartCap)) {
-      this.probe()
-      return
-    }
-    this.cycle = (this.cycle + 1) % GAIN_CYCLE.length
-    if (this.cycle === 0) this.probe()
+  /** `rounds` rounds of the gain cycle ended. The probe goes on while no queue stands where its round raised the capacity
+   *  or held lossy values back: a path that got faster is climbed round by round, till the probe queues. Nothing the
+   *  first round decides on changes in the rounds after it, which only move the cycle on. */
+  private advance(rounds: number): void {
+    const climbs = this.cycle === 0 && this.queued === 0 && (this.probeHeld || this.capacity > this.probeStartCap)
+    const cycle = (climbs ? 0 : this.cycle + 1) + rounds - 1
+    if (climbs || cycle >= GAIN_CYCLE.length) this.probe()
+    this.cycle = cycle % GAIN_CYCLE.length
   }
 
   /** A receipt at `at` of `mark` saw no queue: a cadence apart from the last, one more quiet round, but on a contested
@@ -495,12 +471,13 @@ class PathEstimate {
     const { flight } = this
     if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior)) {
       if (flight === 0 || this.room() > 0) return this.sendsLossy()
-      return this.holdsLossy()
+      return this.holdsLossy(now)
     }
     const { cadence } = this
-    while (now - this.cycleAt >= cadence) {
-      this.cycleAt += cadence
-      this.nextRound()
+    const rounds = Math.floor((now - this.cycleAt) / cadence)
+    if (rounds > 0) {
+      this.cycleAt += rounds * cadence
+      this.advance(rounds)
     }
     const gain = this.onPrior ? LOSSY_GAIN : (GAIN_CYCLE[this.cycle] as number)
     const rate = this.rate * (gain < 1 && this.queued === 0 ? 1 : gain)
@@ -509,7 +486,7 @@ class PathEstimate {
     const paced = ahead && (gain < 1 || flight >= this.capacity * this.baseRtt)
     // Two round trips' worth, and what goes while the receipts of a cadence gather.
     const allowance = this.capacity * (2 * this.baseRtt + cadence + this.feedbackGap)
-    if (flight > 0 && (paced || allowance <= flight)) return this.holdsLossy()
+    if (flight > 0 && (paced || allowance <= flight)) return this.holdsLossy(now)
     // One that goes ahead of the pace, on an empty path or one not yet full, owes it nothing: the pace runs on from now.
     this.lossyAt = (ahead ? now : Math.max(this.lossyAt, now)) + bytes / rate
     return this.sendsLossy()
@@ -526,10 +503,10 @@ class PathEstimate {
   }
 
   /** A lossy value waits: the round's rate is the path's, and once measured, the path is contested. */
-  private holdsLossy(): false {
+  private holdsLossy(now: number): false {
     this.held = true
     this.probeHeld = true
-    if (this.measured) this.contend()
+    if (this.measured) this.contend(now)
     return false
   }
 
@@ -556,155 +533,4 @@ class RecentLeast {
     while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
     this.values.push({ value, at })
   }
-}
-
-/** The channels whose credit ran out on a wire, and on which axes: one RECEIPT_REQ says so for all of them as this
- *  task ends, with the path's round, which tells their receivers how fast a window of theirs was read. */
-class Demands {
-  private readonly path: PathEstimate
-  private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
-  private readonly axes = new Map<number, number>()
-
-  constructor(path: PathEstimate, send: (frame: Uint8Array<ArrayBuffer>) => void) {
-    this.path = path
-    this.send = send
-  }
-
-  /** Channel `ix`'s credit ran out on `axes`. */
-  add(ix: number, axes: number): void {
-    if (this.axes.size === 0) queueMicrotask(this.sendAll)
-    this.axes.set(ix, (this.axes.get(ix) ?? 0) | axes)
-  }
-
-  private readonly sendAll = (): void => {
-    const rows = [...this.axes].map(([ix, axes]) => ({ ix, axes }))
-    this.axes.clear()
-    this.send(this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows }))
-  }
-}
-
-/** Sends the RECEIPTs of a wire's ingress, and reads its channels' grants. */
-interface IngressOwner {
-  /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`riderIfChanged`). */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void
-}
-
-const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-control': 1, 'urgent-flow-control': 2 }
-
-/** A read at its arrival: which one, and when. */
-type Read = { n: number; at: number }
-
-/** One direction of a wire as its receiver reads it: the bytes read, when its marks arrived, and the grants its
- *  channels owe the sender. Its RECEIPTs carry all three. */
-class Ingress {
-  private readonly owner: IngressOwner
-  /** The bytes read that count (`countsFrontier`). */
-  private frontier = 0
-  private read: Read = { n: 0, at: 0 }
-  /** The newest mark that arrived since the last receipt, and an earlier one read apart from it. */
-  private latest: { mark: number; read: Read } | null = null
-  private prior: { mark: number; read: Read } | null = null
-  /** The newest riding mark: the sender's ms as it went, when it was read, and how far it spread out past the one before,
-   *  in slacks. */
-  private riding: { sentMs: number; at: number; spread: number } | null = null
-  /** The channels whose grant the next receipt carries, by ix. */
-  private readonly rows = new Map<number, () => GrantRow>()
-  /** The most urgent receipt owed, null for none. */
-  private owed: Urgency | null = null
-  /** A receipt owed past riding goes as this task ends. */
-  private sending = false
-
-  constructor(owner: IngressOwner) {
-    this.owner = owner
-  }
-
-  /** A physical read at `at`: a WebSocket message, or a chunk of an event stream or a POST; its records share its time. */
-  arrived(at: number): void {
-    this.read = { n: this.read.n + 1, at }
-  }
-
-  /** A record of `units` that counts was read. */
-  counted(units: number): void {
-    this.frontier += units
-  }
-
-  /** A RECEIPT_REQ was read: a receipt goes as this task ends, urgent where its sender waits on it (`demand`). One that
-   *  rides goes with whatever this side sends next, but as an alarm: where riding marks arrived later after each other
-   *  than they were sent, past the slack twice in a row or three times it once, a queue is forming that their sender
-   *  can't see. */
-  marked({ mark, demand, sentMs }: ReceiptReq): void {
-    if (this.latest !== null && this.latest.read.n !== this.read.n) this.prior = this.latest
-    this.latest = { mark, read: this.read }
-    if (sentMs === null) return this.owe(demand === null ? 'flow-control' : 'urgent-flow-control')
-    const last = this.riding
-    const { at } = this.read
-    const sentIn = last === null ? 0 : (sentMs - last.sentMs) | 0
-    // A pair out of order, or across an idle, times nothing.
-    const timed = last !== null && sentIn > 0 && sentIn <= LOSSY_RTT_WINDOW_MS
-    const spread = timed ? (at - last.at - sentIn) / Math.max(SPREAD_SLACK_MS, sentIn / 8) : 0
-    this.riding = { sentMs, at, spread }
-    const alarms = spread > 3 || (spread > 1 && last !== null && last.spread > 1)
-    this.owe(alarms ? 'flow-control' : 'acknowledgement')
-  }
-
-  /** Channel `ix` owes the sender its grant, which `row` reads as the receipt goes. */
-  grant(ix: number, row: () => GrantRow, urgency: Urgency): void {
-    this.rows.set(ix, row)
-    this.owe(urgency)
-  }
-
-  /** The channel `ix` left the wire: it owes nothing on it. */
-  forget(ix: number): void {
-    this.rows.delete(ix)
-  }
-
-  /** What is owed goes in one receipt, as urgent as the most urgent of it: as this task ends, or where it only rides,
-   *  in the next message this side forms. */
-  private owe(urgency: Urgency): void {
-    if (this.owed !== null && URGENCY_RANK[urgency] <= URGENCY_RANK[this.owed]) return
-    this.owed = urgency
-    if (urgency === 'acknowledgement' || this.sending) return
-    this.sending = true
-    queueMicrotask(this.sendOwed)
-  }
-
-  private readonly sendOwed = (): void => {
-    this.sending = false
-    const urgency = this.owed
-    // A message formed meanwhile took what was owed as its rider.
-    if (urgency === null || urgency === 'acknowledgement') return
-    this.owner.sendReceipt(this.take(), urgency)
-  }
-
-  /** The receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
-  riderIfChanged(): Uint8Array<ArrayBuffer> | null {
-    return this.owed === null ? null : this.take()
-  }
-
-  /** The receipt owed, as it goes now. */
-  private take(): Uint8Array<ArrayBuffer> {
-    const now = performance.now()
-    const { latest, prior } = this
-    const timing =
-      latest === null
-        ? null
-        : {
-            mark: latest.mark,
-            arrivedMs: Math.floor(latest.read.at) >>> 0,
-            writtenMs: Math.floor(now) >>> 0,
-            span: prior === null || prior.read.n === latest.read.n ? null : spanOf(prior, latest),
-          }
-    if (latest !== null) this.prior = latest
-    this.latest = null
-    const rows: GrantRow[] = []
-    for (const row of this.rows.values()) rows.push(row())
-    this.rows.clear()
-    this.owed = null
-    return encode.receipt({ frontier: this.frontier >>> 0, timing, rows })
-  }
-}
-
-/** The µs between two marks' reads, as a receipt's span says it. */
-function spanOf(prior: { mark: number; read: Read }, latest: { read: Read }): { mark: number; us: number } {
-  return { mark: prior.mark, us: Math.min(0xffffffff, Math.round((latest.read.at - prior.read.at) * 1000)) }
 }

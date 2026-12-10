@@ -2,7 +2,8 @@ export { SocketSender }
 export type { MessageSocket, SocketSenderOwner }
 
 import { WIRE_COPY_RETRY_MS, WIRE_GATHER_BYTES } from '../constants.js'
-import { PathEstimate, countsFrontier, type Sizes } from '../flowControl/PathEstimate.js'
+import { PathEstimate, type Sizes } from '../flowControl/PathEstimate.js'
+import { countsFrontier } from './carrierBytes.js'
 import { FIN_LANE, WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
 import { encode, lengthBytes, writeMessageFrame, type Receipt } from './frame.js'
 import { pieceRoute } from './fragments.js'

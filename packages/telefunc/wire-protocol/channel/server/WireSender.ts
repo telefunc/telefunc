@@ -12,14 +12,10 @@ import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
-import {
-  Demands,
-  Ingress,
-  eventBytes,
-  recordBytes,
-  type IngressOwner,
-  type PathEstimate,
-} from '../../flowControl/PathEstimate.js'
+import { Demands } from '../../flowControl/Demands.js'
+import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
+import type { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
@@ -124,15 +120,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
-   *  copies. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room, and copies. */
+  receipt(receipt: Receipt, at: number): void {
     // Its wire's turns stop as it closes (`runInboundTurn`).
     assert(this.state !== 'closed')
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {
-      mode.queue.receipt(receipt, at, feedbackFloor)
+      mode.queue.receipt(receipt, at)
       this.onRoom()
     }
     this.releaseCopies()

@@ -11,7 +11,7 @@ import { createDeferred } from '../../utils/createDeferred.js'
 import { ChannelCloseUnknownError } from '../../wire-protocol/channel/channelErrors.js'
 import { TIMER_DELAY_MAX_MS } from '../../wire-protocol/constants.js'
 import { reconnectWindow } from './serverConfig.js'
-import { Ingress } from '../../wire-protocol/flowControl/PathEstimate.js'
+import { Ingress } from '../../wire-protocol/flowControl/Ingress.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 
 function createPeer(frames: Uint8Array[]) {

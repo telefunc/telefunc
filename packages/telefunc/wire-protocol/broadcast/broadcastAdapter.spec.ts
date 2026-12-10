@@ -14,7 +14,7 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 /** The adapter's subscription as the function that stops it. */
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
-import { Ingress } from '../flowControl/PathEstimate.js'
+import { Ingress } from '../flowControl/Ingress.js'
 import { getChannelMux } from '../channel/server/ChannelMux.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()

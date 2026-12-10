@@ -41,7 +41,7 @@ import type {
 } from '../../wire/payloads.js'
 import { IndexedPeer } from './IndexedPeer.js'
 import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { countsFrontier } from '../../wire/carrierBytes.js'
 import { Fragments } from '../../wire/fragments.js'
 import { creditWindowOf } from '../../flowControl/credit.js'
 import { WireSender } from './WireSender.js'
@@ -465,7 +465,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const now = performance.now()
     state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
-    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
+    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
       this.fillSilence(entry, now, this.options.pingInterval)
@@ -546,7 +546,6 @@ class ChannelMux implements UpgradeStagesOwner {
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
     byteLength: number,
-    arrival: Arrival,
   ): Promise<ReconcileOutcome | null> {
     try {
       // A turn queued on a wire that closed since takes nothing: the close dealt with what the wire held, and what the
@@ -557,7 +556,7 @@ class ChannelMux implements UpgradeStagesOwner {
           this.refuseReconciled(entry, rawFrame, entry.closed)
         return null
       }
-      return await this.handleFrame(entry, rawFrame, arrival)
+      return await this.handleFrame(entry, rawFrame)
     } catch (err) {
       // A bug is reported here, as no WebSocket host awaits a message's handling. The wire goes on, unless its page
       // waits for the RECONCILED that won't come: then it ends as a lost one, and the page resumes on the next.
@@ -628,7 +627,6 @@ class ChannelMux implements UpgradeStagesOwner {
   private handleFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    arrival: Arrival,
   ): null | ReconcileOutcome | Promise<ReconcileOutcome | null> {
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     if (frame.tag === TAG.PING) {
@@ -636,7 +634,7 @@ class ChannelMux implements UpgradeStagesOwner {
       return null
     }
     if (frame.tag === TAG.RECEIPT) {
-      entry.sender.receipt(frame, performance.now(), arrival === 'uncounted' ? this.batchedFeedbackFloor : 0)
+      entry.sender.receipt(frame, performance.now())
       this.applyGrants(entry, frame.rows)
       return null
     }

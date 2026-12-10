@@ -34,7 +34,7 @@ interface BufferedWireQueue extends WireQueue {
   /** What its sender knows of the path its events take. */
   readonly path: PathEstimate
   /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void
+  receipt(receipt: Receipt, at: number): void
   readonly copiedBytes: number
   /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
   whenTaken(onTaken: () => void): void

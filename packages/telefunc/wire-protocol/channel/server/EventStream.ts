@@ -8,7 +8,8 @@ import { encodeSseEvent, sseEvent } from '../../wire/SseEvents.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
 import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { PathEstimate, eventBytes, eventFrameBytes } from '../../flowControl/PathEstimate.js'
+import { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, eventFrameBytes } from '../../wire/carrierBytes.js'
 import { assert } from '../../../utils/assert.js'
 
 /** The events a pass hands go to the stream in chunks of whole events of at most a slice of their frames' bytes, a
@@ -19,7 +20,7 @@ const SSE_EVENT_SLICE_BYTES = 48 * 1024
 type EventStreamOptions = {
   useNodeStream: boolean
   onCancel: () => void
-  /** The page's receipts' feedback floor till one says what it is (`PathEstimate`). */
+  /** The page's receipts' feedback floor till its upload carries them (`PathEstimate`). */
   feedbackFloor: number
   pingInterval: number
 }
@@ -119,9 +120,9 @@ class EventStream implements BufferedWireQueue {
     this.sender.waitsForRoom()
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
-    this.path.receipt(receipt, at, feedbackFloor)
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
+  receipt(receipt: Receipt, at: number): void {
+    this.path.receipt(receipt, at)
     this.sender.release()
   }
 
