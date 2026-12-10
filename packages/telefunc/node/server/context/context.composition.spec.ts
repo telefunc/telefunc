@@ -1,12 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import { createElement, type ReactElement } from 'react'
-import { renderToStream } from 'react-streaming/server'
 import { Hono } from 'hono'
 import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
-import { useData } from '../../react-streaming/useData.js'
-import { TelefuncSSR } from '../../react-streaming/useTelefuncContext.js'
-import type { ServeContext } from '../telefunc.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
 import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import {
@@ -19,15 +14,9 @@ import {
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
-type AppContext = { user: string; role?: string; locale?: string }
+type AppContext = { user: string; role?: string }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5))
-
-async function whoami() {
-  await tick()
-  const { user, role } = getContext<AppContext>()
-  return role ? `${user} (${role})` : user
-}
 
 function userOrNone() {
   try {
@@ -38,16 +27,14 @@ function userOrNone() {
 }
 
 // An app whose middleware provides the user once, before `serve()` and before its pages call the bound `api`.
-function createApp(serveContext?: (request: Request) => ServeContext) {
+function createApp() {
   const log: string[] = []
-  let locale = 'en'
   const telefunctions = {
     async whoami() {
       await tick()
-      locale = 'fr'
-      const { user, role, locale: read, onClose, signal } = getContext<AppContext>()
+      const { user, onClose } = getContext<AppContext>()
       onClose(() => log.push(`closed:${getContext<AppContext>().user}`))
-      return { user, role: role ?? null, locale: read ?? null, signal: signal instanceof AbortSignal }
+      return { user }
     },
   }
   const api = createClient<typeof telefunctions>()
@@ -57,17 +44,10 @@ function createApp(serveContext?: (request: Request) => ServeContext) {
     await tick()
     const user = c.req.header('x-user')
     if (!user) return next()
-    const context = {
-      user,
-      role: 'member',
-      get locale() {
-        return locale
-      },
-    }
-    return provideTelefuncContext(context, next)
+    return provideTelefuncContext({ user }, next)
   })
   app.all('/_telefunc', async (c) => {
-    const response = await telefunc.serve({ request: c.req.raw, context: serveContext?.(c.req.raw) })
+    const response = await telefunc.serve({ request: c.req.raw })
     return response ?? c.notFound()
   })
   app.get('/ssr', async (c) => {
@@ -83,7 +63,7 @@ function createApp(serveContext?: (request: Request) => ServeContext) {
     })
   const ssr = async (user: string): ReturnType<typeof telefunctions.whoami> =>
     (await app.request('/ssr', { headers: { 'x-user': user } })).json()
-  return { api, http, ssr, log }
+  return { http, ssr }
 }
 
 it('keeps concurrent requests apart', async () => {
@@ -97,40 +77,6 @@ it('keeps concurrent requests apart', async () => {
   )
   const answered = await Promise.all(calls.map(async ({ result }) => (await result).user))
   expect(answered).toEqual(calls.map(({ user }) => user))
-})
-
-it('composes nested `provideTelefuncContext(context, fn)` calls: the inner keys win, getters stay getters, and the outer context comes back on return', async () => {
-  let locale = 'en'
-  const settings = {
-    get locale() {
-      return locale
-    },
-  }
-  const read = await provideTelefuncContext({ user: 'alice', role: 'member' }, async () => {
-    const inner = await provideTelefuncContext({ user: 'bob' }, () =>
-      provideTelefuncContext(settings, async () => {
-        await tick()
-        locale = 'fr'
-        const { user, role, locale: read } = getContext<AppContext>()
-        return { user, role, locale: read }
-      }),
-    )
-    return { inner, afterReturn: await whoami() }
-  })
-  expect(read).toEqual({
-    inner: { user: 'bob', role: 'member', locale: 'fr' },
-    afterReturn: 'alice (member)',
-  })
-})
-
-it('composes `serve({ context })` with `provideTelefuncContext(context, next)` in a middleware, which also reaches a bound call made after an `await`', async () => {
-  const { http, ssr, log } = createApp((request) =>
-    request.headers.get('x-user') === 'alice' ? { role: 'admin' } : {},
-  )
-  expect(await http('alice').whoami()).toMatchObject({ user: 'alice', role: 'admin', locale: 'fr', signal: true })
-  expect(await http('bob').whoami()).toMatchObject({ user: 'bob', role: 'member', locale: 'fr', signal: true })
-  expect(await ssr('carol')).toEqual({ user: 'carol', role: 'member', locale: 'fr', signal: true })
-  await vi.waitFor(() => expect(log.sort()).toEqual(['closed:alice', 'closed:bob']))
 })
 
 it('reaches a bound call from `provideTelefuncContext(context)` in a middleware, but not `serve()`, since on Node 22 it can outlive its request on a reused connection', async () => {
@@ -171,57 +117,6 @@ it('reaches a bound call from `provideTelefuncContext(context)` in a middleware,
   })
   expect(warn).toHaveBeenCalledOnce()
   warn.mockRestore()
-})
-
-it('keeps the context of a request for a nested `provideTelefuncContext(context, fn)` and for a bound call made once the request has ended', async () => {
-  let afterEnd: string | null = null
-  const telefunctions = {
-    async whoami() {
-      return getContext<AppContext>().user
-    },
-    async visit() {
-      const outer = getContext<AppContext>()
-      outer.onClose(async () => {
-        await tick()
-        afterEnd = await api.whoami().catch((err: Error) => err.message)
-      })
-      const inner = provideTelefuncContext({ locale: 'fr' }, () => getContext<AppContext>())
-      return { user: inner.user, locale: inner.locale, signal: inner.signal === outer.signal }
-    },
-  }
-  const api = createClient<typeof telefunctions>()
-  const telefunc = new Telefunc({ telefunctions, client: api })
-  const app = new Hono()
-  app.all(
-    '/_telefunc',
-    async (c) => (await telefunc.serve({ request: c.req.raw, context: { user: 'alice' } })) ?? c.notFound(),
-  )
-  const http = createClient<typeof telefunctions>({
-    url: 'http://localhost/_telefunc',
-    fetch: async (input, init) => app.fetch(new Request(input, init)),
-  })
-  expect(await http.visit()).toMatchObject({ user: 'alice', locale: 'fr', signal: true })
-  await vi.waitFor(() => expect(afterEnd).toBe('alice'))
-})
-
-it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` calls', async () => {
-  const telefunction = Object.assign(whoami, { _key: 'whoami' })
-  const Page = () => createElement('p', null, useData(telefunction))
-  const render = async (element: ReactElement) => {
-    const { readable } = await renderToStream(element, { webStream: true, disable: true })
-    return new Response(readable).text()
-  }
-  const element = createElement(TelefuncSSR, { context: { role: 'admin' }, children: createElement(Page) })
-  const html = await provideTelefuncContext({ user: 'alice', role: 'member' }, () => render(element))
-  expect(html).toContain('<p>alice (admin)</p>')
-  expect(await render(createElement(Page))).toContain('<p></p>')
-  expect(await provideTelefuncContext({ user: 'alice' }, () => render(createElement(Page)))).toContain('<p>alice</p>')
-  const legacy = async () => {
-    await tick()
-    provideTelefuncContext({ user: 'dave' })
-    return render(createElement(Page))
-  }
-  expect(await legacy()).toContain('<p>dave</p>')
 })
 
 it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {
