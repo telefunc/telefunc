@@ -183,8 +183,8 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
 // ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
 
-/** The most bytes of the small frames one task sends that go in one WebSocket message, which holds at most one data
- *  frame on a page: a frame this size or larger goes alone. On a page's upload, the bytes at which a pass stops writing
+/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame this size or larger
+ *  goes alone. On a page's upload, the bytes at which a pass stops writing
  *  records into its chunk, the record that reaches them the last. */
 export const WIRE_GATHER_BYTES = 16 * 1024
 /** The most a PIECE carries: what crosses well inside a WebSocket's 10 s ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`

@@ -86,7 +86,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
         send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
+      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval }) }
     } else {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }

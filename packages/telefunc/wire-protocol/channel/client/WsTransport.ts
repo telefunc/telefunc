@@ -59,7 +59,7 @@ class PageSocket {
       onSent()
     }
     const owner = { onRoom, rider: () => this.link.ingress.riderIfChanged() }
-    this.sender = new SocketSender({ socket: { send }, owner, pingInterval, gathersData: false })
+    this.sender = new SocketSender({ socket: { send }, owner, pingInterval })
     this.link = new WireLink(this.sender.path, (frame) => this.sender.send(frame))
   }
 

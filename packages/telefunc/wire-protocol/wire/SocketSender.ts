@@ -33,11 +33,9 @@ type SocketSenderOptions = {
   socket: MessageSocket
   owner: SocketSenderOwner
   pingInterval: number
-  gathersData: boolean
 }
 
-/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message, with at most
- *  one data frame on a page; a frame larger than a turn allows goes in PIECEs, one per message, between which the
+/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message; a frame larger than a turn allows goes in PIECEs, one per message, between which the
  *  wire's control and other channels' turns go. What the path has no room for waits in its channel's lane (`WireMux`)
  *  for a receipt, so that one channel's backlog holds up no other's. A publish's shared body goes untouched: whole
  *  right behind its PUBLISH_TO, or in pieces each a PIECE descriptor and then a message of the body's own bytes. */
@@ -48,13 +46,11 @@ class SocketSender implements WireQueue {
   private readonly copiesOnSend: boolean
   /** What waits for room, a lane per channel; a lane's head may be under way, in pieces. */
   private readonly mux = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame })
-  /** The frames this task gathered, until they go to the socket in one message, and whether they hold data, or a frame
-   *  that goes at once. */
+  /** The frames this task gathered, until they go to the socket in one message, and whether they hold a frame that
+   *  goes at once. */
   private readonly gathered: Uint8Array<ArrayBuffer>[] = []
   private gatheredBytes = 0
-  private gatheredKind: 'none' | 'data' | 'atOnce' = 'none'
-  /** Whether a message gathers several data frames: a page's holds one. */
-  private readonly gathersData: boolean
+  private gatheredAtOnce = false
   /** What returns the frames that ride in the next message handed to the socket (see `carry`). */
   private readonly carried: (() => Uint8Array<ArrayBuffer> | null)[] = []
   private endQueued = false
@@ -64,12 +60,11 @@ class SocketSender implements WireQueue {
   private pingInterval: number
   private closed = false
 
-  constructor({ socket, owner, pingInterval, gathersData }: SocketSenderOptions) {
+  constructor({ socket, owner, pingInterval }: SocketSenderOptions) {
     this.socket = socket
     this.owner = owner
     this.copiesOnSend = socket.copiesOnSend === true
     this.pingInterval = pingInterval
-    this.gathersData = gathersData
   }
 
   setPingInterval(ms: number): void {
@@ -251,17 +246,15 @@ class SocketSender implements WireQueue {
   }
 
   /** Adds `frame` to the message of this task's frames: data behind a frame that goes at once starts a new one, as does
-   *  one that would take it past `WIRE_GATHER_BYTES` or that size alone; a page's message holds one data frame. */
+   *  one that would take it past `WIRE_GATHER_BYTES` or that size alone. */
   private gather(frame: Uint8Array<ArrayBuffer>, data: boolean): void {
-    const { gatheredKind } = this
-    const behind = data && (gatheredKind === 'atOnce' || (gatheredKind === 'data' && !this.gathersData))
+    const behind = data && this.gatheredAtOnce
     const alone = frame.byteLength >= WIRE_GATHER_BYTES
     if (behind || alone || this.gatheredBytes + frame.byteLength > WIRE_GATHER_BYTES) this.flush()
     this.takeCarried()
     this.gathered.push(frame)
     this.gatheredBytes += frame.byteLength
-    if (!data) this.gatheredKind = 'atOnce'
-    else if (this.gatheredKind === 'none') this.gatheredKind = 'data'
+    if (!data) this.gatheredAtOnce = true
     this.counted(frame)
     if (this.endQueued) return
     this.endQueued = true
@@ -328,7 +321,7 @@ class SocketSender implements WireQueue {
     const counted = frames.some(countsFrontier)
     frames.length = 0
     this.gatheredBytes = 0
-    this.gatheredKind = 'none'
+    this.gatheredAtOnce = false
     this.give(message, message !== first || readTag(first) === TAG.PIECE, counted)
     if (full) this.flush()
   }
