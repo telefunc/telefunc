@@ -64,12 +64,15 @@ function loadedWithExtensions(features: {
 
 type WaitingCall = TelefuncId & { abort: CallAbort }
 
+const IMPORT = {
+  streams: () => import('./streams.js'),
+  channels: () => import('./channels.js'),
+  broadcasts: () => import('./broadcasts.js'),
+} as const
+
 async function importFeature(feature: Feature): Promise<void> {
-  const { loaded } = globalObject
   try {
-    if (feature === 'streams') loaded.streams = await import('./streams.js')
-    if (feature === 'channels') loaded.channels = await import('./channels.js')
-    if (feature === 'broadcasts') loaded.broadcasts = await import('./broadcasts.js')
+    Object.assign(globalObject.loaded, { [feature]: await IMPORT[feature]() })
   } catch (err) {
     // The next call that needs it calls import() again, which loads the chunk in browsers that retry a failed module fetch (whatwg/html#10327).
     delete globalObject.loading[feature]

@@ -25,9 +25,9 @@ type Claim = {
    *  channel leaves a value not yet taken to the app. */
   open(channels: NonNullable<Features['channels']>, connection: ConnectionOptions): Omit<Replaced, 'value'>
   /** Takes the value at once, for a channel that opens once the page loads channels' code. */
-  take(): void
+  take?(): void
   /** The call ends unsent before the channel opened: lets go of what `take()` took. */
-  release(reason: unknown): void
+  release?(reason: unknown): void
 }
 /** A value whose tag is written and whose resources are live: the call ties them to its own end. */
 type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
@@ -37,12 +37,17 @@ const bodyTypes: ClientReplacerType[] = [fileReplacer, blobReplacer]
 /** Carried over a channel of their own. */
 const channelTypes: ChannelCarriedType[] = [readableStreamType, functionType]
 
-function createRequestReplacer(
-  context: ClientReplacerContext,
-  onReplaced: (replaced: Replaced) => void,
-  onClaimed: (value: unknown, claim: Claim) => void,
-  extensionTypes: ClientReplacerType[],
-) {
+function createRequestReplacer({
+  context,
+  onReplaced,
+  onClaimed,
+  extensionTypes,
+}: {
+  context: ClientReplacerContext
+  onReplaced: (replaced: Replaced) => void
+  onClaimed: (value: unknown, claim: Claim) => void
+  extensionTypes: ClientReplacerType[]
+}) {
   const replace = (type: ClientReplacerType, value: unknown, serializer: (v: unknown) => string) => {
     const { metadata, close, abort } = type.replace(value, context)
     onReplaced({ value, close, abort })

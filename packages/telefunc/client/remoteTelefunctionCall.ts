@@ -77,8 +77,6 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
   const callContext = {
     ...id,
     ...endpoint,
-    // Read at the call's invocation, as a cold call sends its request once its channels' code loaded.
-    fetch: endpoint.fetch ?? globalThis.fetch,
     ...getClientExtensionTypes(),
     connectionKey: options?.channel?.connectionKey,
     channelIdleTimeout: options?.channel?.idleTimeout,
@@ -98,5 +96,5 @@ async function sendOnceChannelsPrepared(
 ) {
   const headers = await prepareChannels()
   throwIfAborted(callContext)
-  return makeHttpRequest(callContext, headers)
+  return makeHttpRequest({ ...callContext, headers })
 }

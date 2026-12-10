@@ -29,8 +29,7 @@ function resolveEndpoint(
     // Without per-call headers, the stubs send the client config's `headers` object, which the app may change later.
     headers: options?.headers ? mergeHeaders(defaults.headers, options.headers) : defaults.headers,
     fetch: defaults.fetch,
-    // A copy: a cold call opens its channels once their code loaded, on the transports of its invocation.
-    channel: { transports: [...(options?.channel?.transports ?? defaults.channel.transports)] },
+    channel: { transports: options?.channel?.transports ?? defaults.channel.transports },
     stream: options?.stream?.transport ? options.stream : defaults.stream,
   }
   assertTelefuncUrlOrigin(endpoint)

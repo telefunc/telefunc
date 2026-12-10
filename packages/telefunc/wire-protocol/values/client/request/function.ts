@@ -17,8 +17,6 @@ const functionType: ChannelCarriedType<FunctionContract> = {
         channel.listen((args) => fn(...args))
         return channelLifetime(channel)
       },
-      take() {},
-      release() {},
     }
   },
 }

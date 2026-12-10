@@ -31,7 +31,7 @@ type CallContext = {
   connectionKey?: string
   channelIdleTimeout?: number
   headers: Record<string, string> | undefined
-  fetch: typeof globalThis.fetch
+  fetch: typeof globalThis.fetch | undefined
   session: Session
 }
 
@@ -75,8 +75,8 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const replacedValues: Replaced[] = []
   let claimed: Claimed[] | undefined
 
-  const replacer = createRequestReplacer(
-    {
+  const replacer = createRequestReplacer({
+    context: {
       registerFile: (body) => files.push(body) - 1,
       createChannel(opts) {
         const { ClientChannel } = loadedFeature('channels')
@@ -88,19 +88,19 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return pumpClientProducerToChannel(createProducer, new ClientChannel({ channelId: randomUuid(), connection }))
       },
     },
-    (replaced) => replacedValues.push(replaced),
-    (value, claim) => {
+    onReplaced: (replaced) => replacedValues.push(replaced),
+    onClaimed(value, claim) {
       const { channels } = loadedFeatures()
       if (!channels) {
-        claim.take()
+        claim.take?.()
         claimed ??= []
         claimed.push({ value, claim })
         return
       }
       replacedValues.push({ value, ...claim.open(channels, connection) })
     },
-    callContext.extensionRequestTypes,
-  )
+    extensionTypes: callContext.extensionRequestTypes,
+  })
   let dataMainSerialized: string
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
@@ -108,7 +108,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     // The call won't be made: abort channels created for arguments serialized before the failure, and let go of what
     // it claimed.
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
-    claimed?.forEach(({ claim }) => claim.release(err))
+    claimed?.forEach(({ claim }) => claim.release?.(err))
     throw err
   }
   const request: CallRequest = {
@@ -142,7 +142,7 @@ function channelsPreparation(
     } catch (err) {
       // The call won't be sent: its abort ends what it opened, and it lets go of what it claimed.
       callContext.abort.controller.abort()
-      for (const { claim } of claimed) claim.release(err)
+      for (const { claim } of claimed) claim.release?.(err)
       throw err
     }
   }

@@ -1,11 +1,9 @@
 export { reviveWithDownloads }
 
 import { assert } from '../../../../utils/assert.js'
-import { Fifo } from '../../../../utils/Fifo.js'
+import { createDeferred } from '../../../../utils/createDeferred.js'
 import type { ResponseTag } from './registry.js'
 import { isPendingValue, PendingValue } from './PendingValue.js'
-
-type Settled = { ok: true; tag: ResponseTag; value: unknown } | { ok: false; err: unknown }
 
 /** Revives `tags` into `replacements` with `revive`, or returns a `PendingValue` of `finish()` while files they hold
  *  download. A tag whose metadata holds a file still downloading revives once it is, so that its reviver gets the file as
@@ -13,9 +11,7 @@ type Settled = { ok: true; tag: ResponseTag; value: unknown } | { ok: false; err
 function reviveWithDownloads(
   tags: Iterable<ResponseTag>,
   replacements: Map<object, unknown>,
-  revive: (tag: ResponseTag) => unknown,
-  onResume: () => void,
-  finish: () => unknown,
+  { revive, onResume, finish }: { revive: (tag: ResponseTag) => unknown; onResume: () => void; finish: () => unknown },
 ): PendingValue<unknown> | undefined {
   const downloading = new Map<ResponseTag, PendingValue<unknown>>()
   const isKnown = (tag: ResponseTag) => replacements.has(tag) && !isPendingValue(replacements.get(tag))
@@ -52,38 +48,29 @@ function reviveWithDownloads(
   }
   if (downloading.size === 0) return
   // A waiting tag revives as soon as the files it holds download, and may start a download of its own.
-  const reviveDownloaded = async () => {
-    const settled = new Fifo<Settled>()
-    let wake = () => {}
-    const watch = async (tag: ResponseTag, file: PendingValue<unknown>) => {
-      try {
-        settled.push({ ok: true, tag, value: await file.promise })
-      } catch (err) {
-        settled.push({ ok: false, err })
-      }
-      wake()
-    }
-    let open = 0
-    const watchDownloading = () => {
-      for (const [tag, file] of downloading) void watch(tag, file)
-      open += downloading.size
-      downloading.clear()
-    }
-    watchDownloading()
-    while (open > 0) {
-      // A turn before each completed download: an abort the previous one queued stops it.
-      if (settled.length > 0) await Promise.resolve()
-      else await new Promise<void>((resolve) => (wake = resolve))
-      const next = settled.shift()
-      assert(next)
-      if (!next.ok) throw next.err
-      open--
-      replacements.set(next.tag, next.value)
+  const done = createDeferred<unknown>()
+  let remaining = 0
+  let failed = false
+  const watch = async (tag: ResponseTag, file: PendingValue<unknown>) => {
+    try {
+      const value = await file.promise
+      // The first failure ends the revival: nothing revives after it.
+      if (failed) return
+      replacements.set(tag, value)
       onResume()
-      reviveDependents(next.tag)
+      reviveDependents(tag)
       watchDownloading()
+      if (--remaining === 0) done.resolve(finish())
+    } catch (err) {
+      failed = true
+      done.reject(err)
     }
-    return finish()
   }
-  return new PendingValue(reviveDownloaded())
+  const watchDownloading = () => {
+    remaining += downloading.size
+    for (const [tag, file] of downloading) void watch(tag, file)
+    downloading.clear()
+  }
+  watchDownloading()
+  return new PendingValue(done.promise)
 }

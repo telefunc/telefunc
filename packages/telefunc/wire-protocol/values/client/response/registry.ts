@@ -120,7 +120,7 @@ class ResponseValues {
     if (this.features?.has('streams')) {
       // Only a file is revived while it downloads, and its tag is a streams tag.
       assert(loaded.streams)
-      const downloading = loaded.streams.reviveWithDownloads(tags.values(), replacements, revive, onResume, finish)
+      const downloading = loaded.streams.reviveWithDownloads(tags.values(), replacements, { revive, onResume, finish })
       if (downloading) return downloading
     } else {
       for (const tag of tags.values()) replacements.set(tag, revive(tag))
@@ -132,7 +132,7 @@ class ResponseValues {
 function responseType(wire: string, extensions: ClientResponseType[]): TagType | undefined {
   if (wire.startsWith(SERIALIZER_PREFIX_STEM)) {
     const prefix = wire.slice(0, wire.indexOf(':') + 1) as BuiltInPrefix
-    if (Object.prototype.hasOwnProperty.call(FEATURE_OF_PREFIX, prefix)) {
+    if (Object.hasOwn(FEATURE_OF_PREFIX, prefix)) {
       return { prefix, feature: FEATURE_OF_PREFIX[prefix] }
     }
   }
