@@ -2,8 +2,9 @@ export default BabelPluginTelefunc
 
 import { parse } from '@babel/parser'
 import { transformTelefuncFileClientSideSync } from '../shared/transformer/transformTelefuncFileClientSideSync.js'
-import { getExtensionImports } from '../shared/discoverExtensions.js'
+import { getExtensions, getMissingExtensionImports, type Extensions } from '../shared/extensionImports.js'
 import { toPosixPath } from '../../utils/path.js'
+import { assertWarning } from '../../utils/assert.js'
 import type { PluginObj, NodePath } from '@babel/core'
 import type { types as BabelTypes } from '@babel/core'
 
@@ -62,34 +63,63 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
   return exported
 }
 
-let clientExtensionImports: string[] | undefined
+const extensionsByRoot = new Map<string, Extensions>()
 
+/** @deprecated `telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
 function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
+  // TO-DO/next-major-release: remove
+  assertWarning(
+    false,
+    '`telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer',
+    { onlyOnce: true },
+  )
   return {
     visitor: {
       Program(path, context) {
         const filename: string = context.filename!
-
-        if (!filename.includes('.telefunc.')) return
-        if (isFileAlreadyTransformed(path, babel.types)) return
-
-        const exportNames = getExportsFromBabelAST(path, babel.types)
-
         const root: string = context.file.opts.root!
-        clientExtensionImports ??= getExtensionImports(toPosixPath(root), 'client')
-        const code: string = transformTelefuncFileClientSideSync(
-          toPosixPath(filename),
-          toPosixPath(root),
-          exportNames,
-          clientExtensionImports,
-        ).code
 
-        const parsed = parse(code, { sourceType: 'module' })
+        if (filename.includes('.telefunc.') && !isFileAlreadyTransformed(path, babel.types)) {
+          const exportNames = getExportsFromBabelAST(path, babel.types)
 
-        path.replaceWith(parsed.program)
+          const code: string = transformTelefuncFileClientSideSync(
+            toPosixPath(filename),
+            toPosixPath(root),
+            exportNames,
+          ).code
+
+          const parsed = parse(code, { sourceType: 'module' })
+
+          path.replaceWith(parsed.program)
+        }
+
+        if (filename.includes('node_modules')) return
+        const posixRoot = toPosixPath(root)
+        const extensions = extensionsByRoot.get(posixRoot) ?? getExtensions(posixRoot)
+        extensionsByRoot.set(posixRoot, extensions)
+        addExtensionImports(path, babel.types, toPosixPath(filename), extensions)
       },
     },
   }
+}
+
+function addExtensionImports(
+  path: NodePath<BabelTypes.Program>,
+  types: typeof BabelTypes,
+  id: string,
+  extensions: Extensions,
+) {
+  const imported = path.node.body.map((node) =>
+    types.isImportDeclaration(node) || types.isExportAllDeclaration(node) || types.isExportNamedDeclaration(node)
+      ? node.source?.value
+      : undefined,
+  )
+  const missing = getMissingExtensionImports(id, imported, extensions, false)
+  if (missing.length === 0) return
+  path.unshiftContainer(
+    'body',
+    missing.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
+  )
 }
 
 function isFileAlreadyTransformed(path: NodePath<BabelTypes.Program>, types: typeof BabelTypes): boolean {

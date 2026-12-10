@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('cloudflare:workers', () => ({
@@ -78,13 +77,8 @@ function createMockKV(writes?: string[]): KVNamespace {
   } as unknown as KVNamespace
 }
 
-/** A transport on a Worker with AsyncLocalStorage, so that `runInObject` names the Durable Object. */
 function createTransport(scale: CloudflareScale): CloudflareBroadcastTransport {
-  return new CloudflareBroadcastTransport({
-    baseInstanceName: 'telefunc',
-    scale,
-    runningObject: new AsyncLocalStorage(),
-  })
+  return new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale })
 }
 
 async function flushMicrotasks(turns = 6): Promise<void> {
@@ -870,7 +864,7 @@ describe('cloudflare broadcast routing', () => {
   })
 
   // The page subscribes and calls at once, so its call brings the subscription before its wire attaches.
-  it("a page's subscription its call brings before its first attach, on a Worker without AsyncLocalStorage, is the Durable Object's that the call reached", async () => {
+  it("a page's subscription its call brings before its first attach is the Durable Object's that the call reached", async () => {
     const transport = new CloudflareBroadcastTransport({ baseInstanceName: 'telefunc', scale: 1 })
     const kvWrites: string[] = []
 

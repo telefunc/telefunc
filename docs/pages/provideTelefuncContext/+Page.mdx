@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-`provideTelefuncContext()` makes the `context` object available to telefunctions (via <Link href="/getContext">`getContext()`</Link>) — **it's useful when a telefunction runs outside <Link href="/Telefunc">Telefunc's server middleware</Link> and you therefore cannot pass the context to `serve({ context })`**, such as Server-Side Rendering (SSR) or tests.
+Makes a `context` object available to telefunctions via <Link href="/getContext">`getContext()`</Link> in middleware, during server-side rendering, or when testing.
 
 ```ts
 // Environment: server
@@ -17,10 +17,47 @@ const { todoItems } = await provideTelefuncContext(context, () => {
 })
 ```
 
-> With <Link href="/Telefunc">`new Telefunc()`</Link> or <Link href="/serve">`serve()`</Link>, the context is automatically provided to telefunctions — see <Link href="/getContext#provide" />. Reach for `provideTelefuncContext()` only when a telefunction runs outside both.
+> You can also pass `context` directly to `telefunc.serve({ request, context })` — see <Link href="/getContext#provide" />.
+
+
+## Middleware
+
+Wrap your request handler in `provideTelefuncContext(context, next)` to share one context across `telefunc.serve()` and direct server-side rendering calls — see <Link href="/createClient#server-side-rendering" />.
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { Hono } from 'hono'
+import { provideTelefuncContext } from 'telefunc'
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions'
+import { getUser } from './auth'
+
+const app = new Hono()
+const telefunc = new Telefunc({ telefunctions })
+
+app.use('*', async (c, next) => {
+  const user = await getUser(c.req.raw)
+  return provideTelefuncContext({ user }, next)
+})
+
+app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+```
+
+> Passing `context` to `telefunc.serve({ request, context })` or a nested `provideTelefuncContext(context, fn)` merges into the outer context and overrides matching keys.
+
+{/* spellcheck-ignore:on */}
+
+> On Cloudflare Workers, pass `context` to `new Telefunc({ context })` for HTTP calls, while the middleware's context still reaches direct server-side rendering calls — see <Link href="/stream/cloudflare#context" />. With a `compatibility_date` before `2026-08-04`, Telefunc needs `nodejs_als` or `nodejs_compat` in `wrangler.jsonc`.
+
+{/* spellcheck-ignore:off */}
+
+> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184). Pass `context` to `telefunc.serve({ request, context })` for HTTP calls, wrap direct server-side rendering calls in `provideTelefuncContext(context, () => onLoadTodoItems())`, and call `getContext()` before any `await`.
 
 
 ## See also
 
 - <Link href="/getContext" />
 - <Link href="/Telefunc" />
+- <Link href="/createClient" />
