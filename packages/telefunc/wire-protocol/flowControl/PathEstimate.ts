@@ -238,7 +238,8 @@ class PathEstimate {
       if (!this.measured && this.state === 'calm') this.state = 'measuring'
       return this.mark(now)
     }
-    return this.lossyWent && since >= Math.max(this.round, LOSSY_CONFIRM_SLACK_MS / 2) ? this.ride(now) : null
+    if (this.lossyWent && since >= Math.max(this.round, LOSSY_CONFIRM_SLACK_MS / 2)) return this.ride(now)
+    return null
   }
 
   /** Whether `unmarked` bytes, `since` ms after the last mark, call for a prompt mark (`takeDueMark`). */
@@ -491,8 +492,10 @@ class PathEstimate {
    *  flight, the pace yields but to drain a queue, so the path is kept full. */
   takesLossy(bytes: number, now: number): boolean {
     const { flight } = this
-    if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior))
-      return flight === 0 || this.room() > 0 ? this.sendsLossy() : this.holdsLossy()
+    if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior)) {
+      if (flight === 0 || this.room() > 0) return this.sendsLossy()
+      return this.holdsLossy()
+    }
     const { cadence } = this
     while (now - this.cycleAt >= cadence) {
       this.cycleAt += cadence

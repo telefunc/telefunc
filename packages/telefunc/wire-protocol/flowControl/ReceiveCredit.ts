@@ -185,9 +185,9 @@ class ReceiveCredit {
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
    *  rounds, its demand's round and the wait of a grant that rides. The other window grows with it where two messages
    *  show it runs out next within a round; a byte window that grows takes the message window to the messages it holds
-   *  at the sizes consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a window grew.
-   *  A growth starts the next sample, as does a round past it once every frame that arrived was consumed: a quiet gap
-   *  since never thins the rate, and a backlog keeps it. */
+   *  at the sizes consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a
+   *  window grew. A growth starts the next sample, as does a round past it once every frame that arrived was consumed:
+   *  a quiet gap since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
@@ -232,9 +232,11 @@ class ReceiveCredit {
   /** A grant for what was consumed: one nobody asked for rides; one the sender waits for goes at once, the windows
    *  grown, as does one it would run out before. */
   private refresh(): void {
-    const short = this.demanded === 0 ? this.shortBeforeRide() : 0
-    if (short !== 0) return this.onDemand(short, this.senderRound)
-    if (this.demanded === 0) return this.advertise('acknowledgement')
+    if (this.demanded === 0) {
+      const short = this.shortBeforeRide()
+      if (short !== 0) return this.onDemand(short, this.senderRound)
+      return this.advertise('acknowledgement')
+    }
     this.grow()
     this.advertise('urgent-flow-control')
   }
@@ -243,8 +245,9 @@ class ReceiveCredit {
    *  grant that rides reaches it. */
   private shortBeforeRide(): number {
     const { sample } = this
-    const messages = sample === null ? 0 : this.consumedMessages - sample.messages
-    if (sample === null || messages < 2) return 0
+    if (sample === null) return 0
+    const messages = this.consumedMessages - sample.messages
+    if (messages < 2) return 0
     const elapsed = Math.max(1, performance.now() - sample.at)
     const ride = this.owner.rideMs()
     const bytes = this.consumedBytes - sample.bytes

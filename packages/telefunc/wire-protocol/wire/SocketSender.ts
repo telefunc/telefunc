@@ -35,10 +35,11 @@ type SocketSenderOptions = {
   pingInterval: number
 }
 
-/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message; a frame larger than a turn allows goes in PIECEs, one per message, between which the
- *  wire's control and other channels' turns go. What the path has no room for waits in its channel's lane (`WireMux`)
- *  for a receipt, so that one channel's backlog holds up no other's. A publish's shared body goes untouched: whole
- *  right behind its PUBLISH_TO, or in pieces each a PIECE descriptor and then a message of the body's own bytes. */
+/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message; a frame larger
+ *  than a turn allows goes in PIECEs, one per message, between which the wire's control and other channels' turns go.
+ *  What the path has no room for waits in its channel's lane (`WireMux`) for a receipt, so that one channel's backlog
+ *  holds up no other's. A publish's shared body goes untouched: whole right behind its PUBLISH_TO, or in pieces each a
+ *  PIECE descriptor and then a message of the body's own bytes. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
   private readonly socket: MessageSocket
@@ -302,13 +303,12 @@ class SocketSender implements WireQueue {
   flush(): void {
     const full = this.gatheredBytes >= WIRE_GATHER_BYTES
     if (!full) this.takeCarried()
-    if (this.gathered.length === 0 || this.closed) return
-    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
-    const rider = full ? null : this.owner.rider()
-    if (rider !== null) this.gathered.unshift(rider)
     const frames = this.gathered
     const [first] = frames
-    if (first === undefined) return
+    if (first === undefined || this.closed) return
+    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
+    const rider = full ? null : this.owner.rider()
+    if (rider !== null) frames.unshift(rider)
     let message = first
     if (frames.length > 1) {
       const last = frames.length - 1
