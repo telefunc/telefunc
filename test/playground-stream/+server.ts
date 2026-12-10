@@ -15,6 +15,7 @@ import { installFailingBackend } from './failing-backend'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
 import { mountBackendControl } from './backendTestControl'
+import { telefunctions as rxjsTelefunctions } from './pages/rxjs/client/telefunctions'
 
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
@@ -62,8 +63,8 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
 
 // Loaded once `config.shield` is set: in development, a `.telefunc` file's shields are generated as Vite loads it.
 const { onChannelCounted } = await import('./pages/channel/Channel.telefunc')
-// What the `/channel` page's `createClient()` client calls.
-const telefunctions = { onChannelCounted }
+// What the `/channel` and `/rxjs/client` pages' `createClient()` clients call.
+const telefunctions = { onChannelCounted, ...rxjsTelefunctions }
 // `pnpm preview:bun` and `pnpm preview:deno` serve the same build through Telefunc's Bun and Deno adapters.
 const tfBun = 'Bun' in globalThis ? new TelefuncBun({ telefunctions }) : undefined
 const tfDeno = 'Deno' in globalThis ? new TelefuncDeno({ telefunctions }) : undefined

@@ -3,16 +3,32 @@ export { install }
 import path, { resolve } from 'node:path'
 import { logResult } from '../shared/transformer/generateShield/generateShield.js'
 import { getRoot } from './getInfo.js'
+import { getExtensions } from '../shared/extensionImports.js'
+import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 const loader = resolve(__dirname_, './loader.js')
 
-function install<T extends any[]>(config: { module?: { rules?: T }; plugins?: any }, logSuccessPrefix?: string) {
+function install<T extends any[]>(
+  config: { context?: string; module?: { rules?: T }; plugins?: any },
+  logSuccessPrefix?: string,
+) {
   config.module!.rules!.push({
     test: /\.telefunc\./,
     use: [{ loader }],
   })
+  // Webpack's default context is the current working directory
+  const extensions = getExtensions(toPosixPath(config.context ?? process.cwd()))
+  if (extensions.client.length > 0 || extensions.server.length > 0) {
+    // Adds the extension imports to the app's modules, once compiled to JavaScript
+    config.module!.rules!.push({
+      test: /\.[cm]?[jt]sx?$/,
+      exclude: [/node_modules/, /\.telefunc\./],
+      enforce: 'post',
+      use: [{ loader }],
+    })
+  }
   if (logSuccessPrefix) {
     // Possible altenertive: use `process.on('exit', () => { /*...*/ })`
     //  - `afterEmitPlugin()` logs at the right time and fits well Next.js's build logs, but it may not fit the build logs of other stacks.

@@ -12,6 +12,7 @@ import { Telefunc } from 'telefunc/cloudflare'
 import { cleanupState } from './cleanup-state'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest } from './testControl'
+import { telefunctions } from './pages/rxjs/client/telefunctions'
 
 type Env = { TelefuncDurableObject: DurableObjectNamespace }
 
@@ -31,6 +32,7 @@ onBug((err) => {
 // Every session in one Durable Object, which the test routes reach too: what a telefunction records and the
 // actions it leaves are in its memory.
 const tf = new Telefunc({
+  telefunctions,
   scale: { weur: 1 },
   context: (request) => {
     const user = request.headers.get('x-test-user')
