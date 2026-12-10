@@ -398,14 +398,9 @@ class ChannelMux implements UpgradeStagesOwner {
     if (stagedProbe !== undefined) this.stages.abandon(stagedProbe)
   }
 
-  /** The page left for good: the wire that holds its session closes, or the channels waiting for its reconnect end, each
-   *  with `ChannelPageLeftError`, and none of its attempts up to `attempt` takes the session again. An id the server
-   *  keeps nothing under stays unknown. */
+  /** The page left for good: its session ends with `ChannelPageLeftError`, and no attempt up to `attempt` retakes it. */
   leave(sessionId: string, attempt: number): void {
-    const session = this.sessions.get(sessionId)
-    const record = session ?? this.sessions.keptOf(sessionId)
-    if (record === undefined) return
-    record.high = Math.max(record.high, attempt)
+    const session = this.sessions.advanceAttempt(sessionId, attempt)
     if (session === undefined) return
     if (session.holder !== null) this.closeWire(session.holder, { how: 'pageLeft', refusal: null })
     else this.detachSession(session, 'pageLeft')
