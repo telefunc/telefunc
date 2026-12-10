@@ -125,7 +125,7 @@ class PageSocket {
   ) {
     if (frame.tag === TAG.RECEIPT) {
       this.sender.receipt(frame, at)
-      if (frame.rows.length === 0) return
+      if (frame.rows.length === 0 && frame.released.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {
       this.link.ingress.marked(frame)
       if (frame.demand === null) return
@@ -322,7 +322,7 @@ class WsTransport implements UpgradeTarget {
     this.socket = { tag: 'open', ws, socket }
     const take = (frame: ReceivedFrame, byteLength: number): void => {
       if (frame.tag === TAG.PONG) {
-        this.owner.onTransportPong(frame.ended)
+        this.owner.onTransportPong()
       } else {
         this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
       }
@@ -440,10 +440,10 @@ class WsTransport implements UpgradeTarget {
     this.probed?.setPingInterval(this.pingInterval)
   }
 
-  sendPing(frame: Uint8Array<ArrayBuffer>): void {
+  sendPing(): void {
     const socket = this.socket
     if (socket.tag !== 'open' || socket.ws.readyState !== WebSocket.OPEN) return
-    socket.socket.sender.send(frame)
+    socket.socket.sender.send(encode.ping())
   }
 
   dispose(): void {

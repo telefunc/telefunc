@@ -7,8 +7,8 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 - **Mark:** a `RECEIPT_REQ` the sender puts behind the bytes it handed; the receipt that answers it times the path.
 - **Prompt mark:** a mark (index 0) whose receipt goes as the receiver's task ends: `flow-control`, or `urgent-flow-control` where it carries a demand.
 - **Riding mark:** a mark (index 1, with the sender's u32 ms) behind lossy values, whose receipt waits for whatever the receiver sends next.
-- **Rider:** the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, grant rows), built as a message forms (`Ingress.riderIfChanged()`).
-- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for that long (`ChannelMux.fillSilence`). A rider waits for one at the latest (`rideMs`).
+- **Rider:** the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, the channels its side let go, grant rows), built as a message forms (`Ingress.riderIfChanged()`).
+- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for that long (`ChannelMux.fillSilence`). Both are bare frames. A rider waits for one at the latest (`rideMs`).
 - **`calm` / `measuring` / `contested`:** the sender's view of its path: no queue; a push with no rate measured yet; a queue, or a lossy value held for room.
 
 ## Who buys a message
@@ -49,7 +49,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 |---|---|---|
 | `WireMux` | `flowControl/WireMux.ts` | Round-robin per-channel outbound lanes (`FIN` last); control frames bypass it. |
 | `PathEstimate` | `flowControl/PathEstimate.ts` | Sender-side flight tracking, base RTT, delivery rate, state, piece sizing, which mark is due, and lossy pacing (`room()`, `sizes()`, `takeDueMark()`, `takesLossy()`, `fallsBehind()`). |
-| `Ingress` | `flowControl/Ingress.ts` | Receiver-side byte frontier, mark timestamps, the spread alarm (`marked()`), and the one cumulative rider (`riderIfChanged()`). |
+| `Ingress` | `flowControl/Ingress.ts` | Receiver-side byte frontier, mark timestamps, the spread alarm (`marked()`), the channels its side let go (`release()`), and the one cumulative rider (`riderIfChanged()`). |
 | `Demands` | `flowControl/Demands.ts` | Batches credit-starved channel IDs into one `RECEIPT_REQ`. |
 | `ReceiveCredit` / `SendCredit` | `flowControl/{Receive,Send}Credit.ts` | Per-channel cumulative byte/message credit windows (grows to ~3 rounds when starved, within memory limits). |
 | `LossyStream` | `channel/LossyStream.ts` | Per-channel latest-wins mailbox for `lossy: true` sends; drops stale queued values when the path falls behind. |

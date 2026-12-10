@@ -35,6 +35,8 @@ class Ingress {
   private riding: { sentMs: number; at: number; spread: number } | null = null
   /** The channels whose grant the next receipt carries, by ix. */
   private readonly rows = new Map<number, () => GrantRow>()
+  /** The channels this side let go since the last receipt, which the next one names. */
+  private readonly released = new Set<number>()
   /** The most urgent receipt owed, null for none. */
   private owed: Urgency | null = null
   /** A receipt owed past riding goes as this task ends. */
@@ -84,6 +86,13 @@ class Ingress {
     this.rows.delete(ix)
   }
 
+  /** This side let go of channel `ix`: it owes no grant on it, and the next receipt says so, riding. */
+  release(ix: number): void {
+    this.rows.delete(ix)
+    this.released.add(ix)
+    this.owe('acknowledgement')
+  }
+
   /** What is owed goes in one receipt, as urgent as the most urgent of it: as this task ends, or where it only rides,
    *  in the next message this side forms. */
   private owe(urgency: Urgency): void {
@@ -125,8 +134,10 @@ class Ingress {
     const rows: GrantRow[] = []
     for (const row of this.rows.values()) rows.push(row())
     this.rows.clear()
+    const released = [...this.released]
+    this.released.clear()
     this.owed = null
-    return encode.receipt({ frontier: this.frontier >>> 0, timing, rows })
+    return encode.receipt({ frontier: this.frontier >>> 0, timing, released, rows })
   }
 }
 

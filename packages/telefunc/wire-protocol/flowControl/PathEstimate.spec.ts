@@ -25,7 +25,7 @@ function receiptOf(
   arrivedMs: number,
   span: { mark: number; us: number } | null = null,
 ) {
-  const receipt: Receipt = { frontier, timing: { mark, arrivedMs, writtenMs: arrivedMs, span }, rows: [] }
+  const receipt: Receipt = { frontier, timing: { mark, arrivedMs, writtenMs: arrivedMs, span }, released: [], rows: [] }
   return receipt
 }
 
@@ -62,6 +62,7 @@ function link({ rate, oneWay }: { rate: number; oneWay: number }) {
             writtenMs: Math.floor(arrived),
             span: prior === null ? null : { mark: prior.mark, us: Math.round((arrived - prior.at) * 1000) },
           },
+          released: [],
           rows: [],
         }
         prior = { mark: id, at: arrived }
@@ -78,7 +79,7 @@ describe('with no rate measured', () => {
     expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES)
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     expect(path.room()).toBe(0)
-    path.receipt({ frontier: WIRE_SEND_AHEAD_MIN_BYTES, timing: null, rows: [] }, 0)
+    path.receipt({ frontier: WIRE_SEND_AHEAD_MIN_BYTES, timing: null, released: [], rows: [] }, 0)
     expect(path.room()).toBe(2 * WIRE_SEND_AHEAD_MIN_BYTES)
     // A busy run that begins on an empty path starts it over: what was read before says nothing of it.
     path.rests(false)
@@ -176,6 +177,18 @@ describe("a mark's receipt", () => {
     expect(urgency).toBe('urgent-flow-control')
     expect(receipt.timing?.mark).toBe(7)
     expect(receipt.rows.map(({ ix }) => ix)).toEqual([1, 2, 3])
+  })
+
+  test('names a channel this side let go once, riding, its grant gone with it', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = new Ingress({ sendReceipt })
+    ingress.grant(4, () => ({ ix: 4, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    ingress.release(4)
+    await Promise.resolve()
+    expect(sendReceipt).not.toHaveBeenCalled()
+    expect(decode(ingress.riderIfChanged() ?? new Uint8Array())).toMatchObject({ released: [4], rows: [] })
+    ingress.grant(5, () => ({ ix: 5, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    expect(decode(ingress.riderIfChanged() ?? new Uint8Array())).toMatchObject({ released: [], rows: [{ ix: 5 }] })
   })
 
   test('a grant that rides goes as urgent as the receipt it rides with', async () => {
@@ -324,7 +337,9 @@ describe('what a RECEIPT may say', () => {
   test('one of more than was sent ends the wire', () => {
     const path = new PathEstimate()
     path.handed(100)
-    expect(() => path.receipt({ frontier: 101, timing: null, rows: [] }, 0)).toThrow(ProtocolViolationError)
+    expect(() => path.receipt({ frontier: 101, timing: null, released: [], rows: [] }, 0)).toThrow(
+      ProtocolViolationError,
+    )
   })
 
   test('one older than the newest says nothing new, across the u32 wrap', () => {
@@ -332,9 +347,9 @@ describe('what a RECEIPT may say', () => {
     path.sent = 0xffff_fff0
     path.took = 0xffff_fff0
     path.handed(0x20)
-    expect(path.receipt({ frontier: 0x10, timing: null, rows: [] }, 0)).toBe(true)
+    expect(path.receipt({ frontier: 0x10, timing: null, released: [], rows: [] }, 0)).toBe(true)
     expect(path.took).toBe(0x1_0000_0010)
-    expect(path.receipt({ frontier: 0xffff_fff8, timing: null, rows: [] }, 0)).toBe(false)
+    expect(path.receipt({ frontier: 0xffff_fff8, timing: null, released: [], rows: [] }, 0)).toBe(false)
     expect(path.took).toBe(0x1_0000_0010)
   })
 
@@ -348,6 +363,6 @@ describe('what a RECEIPT may say', () => {
     path.takenBack(500, 600)
     expect(path.sent).toBe(100)
     const timing = { mark: mark.mark, arrivedMs: 10, writtenMs: 10, span: null }
-    expect(path.receipt({ frontier: 100, timing, rows: [] }, 20)).toBe(true)
+    expect(path.receipt({ frontier: 100, timing, released: [], rows: [] }, 20)).toBe(true)
   })
 })

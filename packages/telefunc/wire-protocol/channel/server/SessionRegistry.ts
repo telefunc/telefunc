@@ -138,16 +138,20 @@ class SessionRegistry {
     return channels
   }
 
-  removeChannel(channelId: string): void {
+  /** Unbinds the channel from every session it is in, and returns where it was. */
+  removeChannel(channelId: string): { session: Session; ix: number }[] {
     const bindings = this.byChannel.get(channelId)
-    if (!bindings) return
+    if (!bindings) return []
     this.byChannel.delete(channelId)
+    const removed: { session: Session; ix: number }[] = []
     for (const [sessionId, ix] of bindings) {
       const session = this.bySession.get(sessionId)
       if (!session) continue
       session.channels.delete(ix)
+      removed.push({ session, ix })
       this.dropIfEmpty(session)
     }
+    return removed
   }
 
   private unbind(sessionId: string, handle: ChannelHandle): void {

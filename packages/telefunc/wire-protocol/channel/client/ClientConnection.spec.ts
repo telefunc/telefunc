@@ -230,7 +230,9 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       const rows = open.slice(0, 25).map(({ ix }) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
-      expect(postBytes([encode.receipt({ frontier: 0, timing: null, rows }), barrier])).toBeGreaterThan(limit)
+      expect(postBytes([encode.receipt({ frontier: 0, timing: null, released: [], rows }), barrier])).toBeGreaterThan(
+        limit,
+      )
       for (const row of rows) transport.link.ingress.grant(row.ix, () => row, 'acknowledgement')
       const emitted = await transport.emitBarrier(
         () => ({ kind: 'reconcile', frame: barrier }),

@@ -132,9 +132,8 @@ type ClientChannelTransport = {
   cancelAttempt(): void
   hasWire(): boolean
   isConnecting(): boolean
-  /** Send a wire-level ping on this wire. Heartbeat's send callback calls this; `now` sends it without the heartbeat's
-   *  hold. */
-  sendPing(frame: Uint8Array<ArrayBuffer>, now?: boolean): void
+  /** Sends a PING on this wire, as the heartbeat's send. */
+  sendPing(): void
   sendFrame(frame: OutboundFrame): void
   /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
    *  Other frames go at once. */

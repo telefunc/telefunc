@@ -747,9 +747,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       if (frame.seq !== 0 && frame.seq <= this._lastClientSeq) return
       if (frame.seq > this._lastClientSeq) this._lastClientSeq = frame.seq
     }
-    // An ended channel tracks the page's last seq and lets go of what its page confirms; it acts on nothing else.
+    // An ended channel tracks the page's last seq and lets go of what its page confirms; it acts on nothing else. Once
+    // the page ended its side too, or read all the server sent on it, it is kept for nothing.
     if (this._phase === 'ended') {
       if (tellsLastRead(frame)) this.onPageHasThrough(frame.lastSeq)
+      else if (frame.tag === TAG.ABORT || frame.tag === TAG.ERROR) this.pageClosed = true
+      this.letGoIfNeedless()
       return
     }
     if (isChannelCtrlTag(frame.tag)) {
@@ -1066,13 +1069,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.pageClosed = true
   }
 
-  /** @internal The page closed its end after receiving this channel's frames through `lastSeq`, the low 32 bits a PING
-   *  carries. */
-  _onPageClosed(lastSeq: number): void {
-    this.pageClosed = true
-    this.onPageHasThrough(lastSeq)
-  }
-
   /** As `onPageHas`, from the low 32 bits of `lastSeq` the wire carries. */
   private onPageHasThrough(lastSeq: number): void {
     this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0))
@@ -1090,6 +1086,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (replay === null) return false
     if (this.pageClosed) return true
     return replay.isEmpty && this.nothingPending()
+  }
+
+  /** Kept for its page, it goes once the page needs nothing more of it. */
+  private letGoIfNeedless(): void {
+    const { attachment } = this
+    if (attachment.tag === 'retained' && this.pageNeedsNothing(attachment.replay))
+      attachment.reg.mux.letGoEnded(this.id)
   }
 
   /** Whether the offline send, answer, and end queues are empty. */

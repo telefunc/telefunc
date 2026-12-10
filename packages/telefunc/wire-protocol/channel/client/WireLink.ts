@@ -26,4 +26,9 @@ class WireLink implements IngressOwner {
   sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void {
     this.send(frame, urgency)
   }
+
+  /** A prompt mark: the receipt the server owes, the channels it let go included, goes as its task ends. */
+  askReceipt(): void {
+    this.send(this.path.mark(performance.now()), 'flow-control')
+  }
 }

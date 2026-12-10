@@ -30,7 +30,7 @@ import { PathEstimate } from '../../flowControl/PathEstimate.js'
 import { countsFrontier, eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
-import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
@@ -623,7 +623,7 @@ class SseTransport implements UpgradeSource {
         this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)
       }
-      if (frame.rows.length === 0) return null
+      if (frame.rows.length === 0 && frame.released.length === 0) return null
     } else if (frame.tag === TAG.RECEIPT_REQ) {
       link.ingress.marked(frame)
       if (frame.demand === null) return null
@@ -632,7 +632,7 @@ class SseTransport implements UpgradeSource {
       onOpenAck()
     } else if (frame.tag === TAG.PONG) {
       if (this.transportAbort !== abortController) return null
-      this.owner.onTransportPong(frame.ended)
+      this.owner.onTransportPong()
     } else {
       const paired = pair(frame, routed)
       if (paired)
@@ -1116,9 +1116,9 @@ class SseTransport implements UpgradeSource {
     this.link.path.setFeedbackFloor(this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
   }
 
-  sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
+  sendPing(): void {
     if (!this.hasWire()) return
-    this.sendFrame({ kind: now ? 'control' : 'heartbeat', frame })
+    this.sendFrame({ kind: 'heartbeat', frame: encode.ping() })
   }
 
   /** Its PINGs wait for a POST as long as the ping deadline allows the page to hold them. */

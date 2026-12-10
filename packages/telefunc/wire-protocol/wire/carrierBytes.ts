@@ -1,18 +1,15 @@
 export { countsFrontier, eventBytes, eventFrameBytes, recordBytes }
 
-import { COUNTS_FRONTIER, TAG } from './tags.js'
-import { HEADER, readTag } from './header.js'
+import { COUNTS_FRONTIER } from './tags.js'
+import { readTag } from './header.js'
 
 // Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
 // says what arrived, which would otherwise count itself forever. A WebSocket record costs its frame's bytes, without
 // the LENGTH a message puts ahead of it; an SSE event `eventBytes`; an upload record `recordBytes`.
 
-/** Whether `frame` counts toward the bytes a receipt says were read (`COUNTS_FRONTIER`), a bare PING or PONG not: such
- *  a frame still takes its time on the wire, but nothing waits for a receipt of it. */
+/** Whether `frame` counts toward the bytes a receipt says were read (`COUNTS_FRONTIER`). */
 function countsFrontier(frame: Uint8Array): boolean {
-  const tag = readTag(frame)
-  if (!(COUNTS_FRONTIER[tag] ?? true)) return false
-  return !((tag === TAG.PING || tag === TAG.PONG) && frame.byteLength === HEADER)
+  return COUNTS_FRONTIER[readTag(frame)] ?? true
 }
 
 /** An SSE event's bytes for a record of `bytes`, base64url unpadded. */

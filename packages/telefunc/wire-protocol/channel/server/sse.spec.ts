@@ -53,7 +53,7 @@ test('a page whose upload POST is read only after server code held the event loo
   // The page sent its upload POST meanwhile; the server reads it some turns after letting go of the event loop. Its
   // 200 ms are armed in the first timers phase after the hold, which reads the clock again: a timer armed during the
   // hold counts from the loop's time read before it, so it would already be due.
-  const ping = encode.ping([])
+  const ping = encode.ping()
   const upload = post(
     new ReadableStream<Uint8Array>({
       start: (controller) => {
@@ -80,7 +80,7 @@ test('a page that held its PING for a POST, then stalled for most of an interval
 
   // Its PING goes an interval on, held half an interval for a POST, and the page stalls 0.8 interval more.
   await new Promise((resolve) => setTimeout(resolve, 2_300))
-  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  expect((await post(encodeSseRequest({ connId }, [encode.ping()]))).statusCode).toBe(200)
 })
 
 test("a page whose open's RECONCILE crosses for longer than the ping deadline, its bytes arriving all along, gets its RECONCILED before its wire ends", async () => {
@@ -163,7 +163,7 @@ test('an open with the connId of an open wire is refused, lets go of its body, a
     webLocked: false,
     nodeListeners: before,
   })
-  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  expect((await post(encodeSseRequest({ connId }, [encode.ping()]))).statusCode).toBe(200)
   await opened.cancel()
 })
 
@@ -176,7 +176,7 @@ test('a request that opens no stream lets go of its body once answered', async (
     for (const body of [
       encodeSseRequest({ connId, close: true }),
       // A batch for the wire the close just ended.
-      encodeSseRequest({ connId }, [encode.ping([])]),
+      encodeSseRequest({ connId }, [encode.ping()]),
       new Blob([encodeU32(2), '{}']),
     ]) {
       const bytes = new Uint8Array(await body.arrayBuffer())

@@ -30,7 +30,7 @@ import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViola
 import { frameRefusal, type Refusal } from '../../refusal.js'
 import { ChannelPageLeftError } from '../channelErrors.js'
 import { END_CAUSE, type FrameRefusalCause, type SessionCause } from '../endCause.js'
-import type { ChannelFrame, PingEntry, PongEntry } from '../../wire/frame.js'
+import type { ChannelFrame } from '../../wire/frame.js'
 import { WIRE_MAX_CTRL_FRAME_BYTES, isChannelId } from '../../wire/payloads.js'
 import type {
   BarrierPayload,
@@ -254,7 +254,8 @@ class ChannelMux implements UpgradeStagesOwner {
 
   private unregisterChannel(channelId: string): void {
     this.channels.delete(channelId)
-    this.sessions.removeChannel(channelId)
+    // Its page's closed end, kept for what it sent, may go: the wire holding each session it was in says so, riding.
+    for (const { session, ix } of this.sessions.removeChannel(channelId)) session.holder?.sender.ingress.release(ix)
   }
 
   /** Keeps an ended channel attachable while its client still needs to read the outcome. */
@@ -522,7 +523,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** The server PONGs only to fill silence: a wire it sent nothing on for `threshold` ms as of `now` gets one, which
    *  shows the page the wire is alive and carries what rides. */
   private fillSilence(entry: WireEntry, now: number, threshold: number): void {
-    if (now - entry.sender.lastSentAt >= threshold) this.pong(entry, [])
+    if (now - entry.sender.lastSentAt >= threshold) entry.sender.send(encode.pong())
   }
 
   /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
@@ -630,12 +631,13 @@ class ChannelMux implements UpgradeStagesOwner {
   ): null | ReconcileOutcome | Promise<ReconcileOutcome | null> {
     const frame = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     if (frame.tag === TAG.PING) {
-      this.handlePing(entry, frame.ended)
+      this.handlePing(entry)
       return null
     }
     if (frame.tag === TAG.RECEIPT) {
       entry.sender.receipt(frame, performance.now())
       this.applyGrants(entry, frame.rows)
+      if (frame.released.length > 0) this.applyReleased(entry, frame.released)
       return null
     }
     if (frame.tag === TAG.RECEIPT_REQ) {
@@ -674,22 +676,34 @@ class ChannelMux implements UpgradeStagesOwner {
     for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, round)
   }
 
-  /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
-  private handlePing(entry: WireEntry, ended: PingEntry[]): void {
-    assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
+  /** A PING fills the page's silence: half an interval of the server's answers it. */
+  private handlePing(entry: WireEntry): void {
     this.resetDeadWireTimer(entry)
     // The session's channels acknowledge what arrived, so the page's replay lets it go.
     if (!entry.state.messagePinged) {
       entry.state.messagePinged = true
       for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
     }
-    // A PING that names no channel only fills the page's silence: half an interval of the server's answers it.
-    if (ended.length === 0) return this.fillSilence(entry, performance.now(), this.options.pingInterval / 2)
-    if (entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
-    // What it names, the page sent before it: answered once the frames ahead of it had their turn.
+    this.fillSilence(entry, performance.now(), this.options.pingInterval / 2)
+  }
+
+  /** The page let go of these channels: as a RECONCILE's `released`, on the wire that holds its session, after the
+   *  RECONCILE or barrier that wire has yet to settle. */
+  private applyReleased(entry: WireEntry, released: number[]): void {
+    const session = entry.holds
+    if (session !== null) return this.releaseNamed(entry, session, released)
     void this.chainRecv(entry, async () => {
-      if (entry.closed === null) this.pong(entry, this.answerPing(entry, ended))
+      if (entry.closed === null && entry.holds !== null) this.releaseNamed(entry, entry.holds, released)
     })
+  }
+
+  /** Ends each channel the page let go: a kept one is released, a live one fails its recovery. */
+  private releaseNamed(entry: WireEntry, session: Session, released: number[]): void {
+    for (const ix of released) {
+      const handle = this.sessions.remove(session, ix)
+      if (handle) this.detachHandle(handle, 'recoveryFailed')
+    }
+    entry.state.awaited.forget(released)
   }
 
   /** A RECONCILE opens or reopens the page's session on `entry`, or, for an attempt older than one answered or for a
@@ -774,29 +788,6 @@ class ChannelMux implements UpgradeStagesOwner {
     assert(ctrl.attempt !== undefined)
     const named = this.sessions.get(ctrl.sessionId)
     return named !== undefined && ctrl.attempt <= named.high
-  }
-
-  /** Answers each closed channel the page lists on its session's wire: the last seq the server has from it, or null
-   *  once the channel is gone. */
-  private answerPing(entry: WireEntry, ended: PingEntry[]): PongEntry[] {
-    const session = entry.holds
-    if (session === null) return []
-    const answers: PongEntry[] = []
-    for (const { ix, lastSeq } of ended) {
-      const channel = session.channels.get(ix)?.channel
-      if (channel === undefined) {
-        answers.push({ ix, lastSeq: null })
-        continue
-      }
-      channel._onPageClosed(lastSeq)
-      const released = this.ended.release(channel)
-      answers.push({ ix, lastSeq: released ? null : channel._lastClientSeq })
-    }
-    return answers
-  }
-
-  private pong(entry: WireEntry, ended: PongEntry[]): void {
-    entry.sender.send(encode.pong(ended))
   }
 
   private dispatchChannelFrame(session: Session, frame: ChannelFrame): void {
@@ -986,11 +977,7 @@ class ChannelMux implements UpgradeStagesOwner {
       handles.push(handle)
       this.sessions.add(session, handle)
     }
-    for (const ix of released) {
-      const handle = this.sessions.remove(session, ix)
-      if (handle) this.detachHandle(handle, 'recoveryFailed')
-    }
-    entry.state.awaited.forget(released)
+    this.releaseNamed(entry, session, released)
     return handles
   }
 

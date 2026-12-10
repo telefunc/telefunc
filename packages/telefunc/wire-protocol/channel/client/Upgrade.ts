@@ -405,7 +405,7 @@ class Upgrade implements ProbeOwner {
       intervalMs,
       // The probe is a WebSocket.
       pongTimeoutMs: pingDeadline(intervalMs, CHANNEL_TRANSPORT.WS),
-      tick: () => false,
+      tick: () => {},
       send: () => probe.ping(),
       onDead: () => attempt.abort(),
     })

@@ -3,8 +3,8 @@ export { Heartbeat }
 type HeartbeatOptions = {
   intervalMs: number
   pongTimeoutMs: number
-  /** Runs at each check: whether a PING is owed however busy the wire is. */
-  tick: () => boolean
+  /** Runs at each check. */
+  tick: () => void
   send: () => void
   onDead: () => void
 }
@@ -15,7 +15,7 @@ type HeartbeatOptions = {
 class Heartbeat {
   readonly intervalMs: number
   readonly pongTimeoutMs: number
-  private readonly tick: () => boolean
+  private readonly tick: () => void
   private readonly send: () => void
   private readonly onDead: () => void
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -79,7 +79,8 @@ class Heartbeat {
       this.timer = null
       return this.onDead()
     }
-    if (this.tick() || now - this.lastSentAt >= this.intervalMs) {
+    this.tick()
+    if (now - this.lastSentAt >= this.intervalMs) {
       this.lastSentAt = now
       this.send()
     }
