@@ -10,7 +10,7 @@ const t = shield.type
 const TodoItemShield = {
   text: t.string,
 }
-type TodoItem = typeof TodoItemShield
+type TodoItem = shield.infer<typeof TodoItemShield>
 
 class TodoModel {
   static add(userId: UserId, todoItemNew: TodoItem) {
