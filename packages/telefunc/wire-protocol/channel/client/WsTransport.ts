@@ -33,6 +33,14 @@ type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
 /** The frames a message completes, each with its bytes. */
 type ReadFrames = { frame: ReceivedFrame; bytes: number }[]
 
+type PageSocketOptions = {
+  ws: WebSocket
+  pingInterval: number
+  onRoom: () => void
+  /** Runs each time a message goes to the socket. */
+  onSent: () => void
+}
+
 /** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
  *  read and grants, and the frames that come in pieces. */
 class PageSocket {
@@ -43,10 +51,12 @@ class PageSocket {
   /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
   private bodyPiece: PieceFrame | null = null
 
-  constructor(ws: WebSocket, pingInterval: number, onRoom: () => void) {
+  constructor({ ws, pingInterval, onRoom, onSent }: PageSocketOptions) {
     // A closing socket would discard the message with a console error: the replay resends what the page sent.
     const send = (message: Uint8Array<ArrayBuffer>) => {
-      if (ws.readyState <= WebSocket.OPEN) ws.send(message)
+      if (ws.readyState > WebSocket.OPEN) return
+      ws.send(message)
+      onSent()
     }
     this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
     this.link = new WireLink(this.sender.path, (frame, urgency) => {
@@ -153,7 +163,6 @@ class WsTransport implements UpgradeTarget {
   /** The wire the page left, still read until the next takes over; its sender's timers may still send. */
   private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
   private drainCallbacks: Array<() => void> = []
-  private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
@@ -284,14 +293,11 @@ class WsTransport implements UpgradeTarget {
 
   attachHeartbeat(heartbeat: Heartbeat): void {
     this.heartbeat = heartbeat
-    this.firstPing = 'waiting'
   }
 
   detachHeartbeat(): void {
     this.heartbeat?.stop()
     this.heartbeat = null
-    if (this.firstPing && this.firstPing !== 'waiting') clearTimeout(this.firstPing.timer)
-    this.firstPing = null
   }
 
   drained(): Promise<void> {
@@ -305,7 +311,12 @@ class WsTransport implements UpgradeTarget {
   }
 
   private pageSocket(ws: WebSocket): PageSocket {
-    const socket: PageSocket = new PageSocket(ws, this.pingInterval, () => this.onRoom(socket))
+    const socket: PageSocket = new PageSocket({
+      ws,
+      pingInterval: this.pingInterval,
+      onRoom: () => this.onRoom(socket),
+      onSent: () => this.heartbeatOf(ws)?.noteSent(),
+    })
     return socket
   }
 
@@ -313,7 +324,6 @@ class WsTransport implements UpgradeTarget {
     this.socket = { tag: 'open', ws, socket }
     const take = (frame: ReceivedFrame, byteLength: number): void => {
       if (frame.tag === TAG.PONG) {
-        this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
       } else {
         this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
@@ -366,7 +376,6 @@ class WsTransport implements UpgradeTarget {
     const { sender } = socket.socket
     if (kind === 'acknowledgement') sender.carry(() => frame)
     else sender.send(frame)
-    if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
   }
 
   takes(ix: number, ahead = 0): boolean {
@@ -435,22 +444,7 @@ class WsTransport implements UpgradeTarget {
     this.probed?.setPingInterval(this.pingInterval)
   }
 
-  sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
-    if (now) this.flushFirstPing()
-    if (now || this.firstPing !== 'waiting') return this.sendPingFrame(frame)
-    // The first heartbeat can share the controls queued with the first downlink frames.
-    this.firstPing = { frame, timer: setTimeout(this.flushFirstPing) }
-  }
-
-  private readonly flushFirstPing = (): void => {
-    const first = this.firstPing
-    if (first === null || first === 'waiting') return
-    clearTimeout(first.timer)
-    this.firstPing = null
-    this.sendPingFrame(first.frame)
-  }
-
-  private sendPingFrame(frame: Uint8Array<ArrayBuffer>): void {
+  sendPing(frame: Uint8Array<ArrayBuffer>): void {
     const socket = this.socket
     if (socket.tag !== 'open' || socket.ws.readyState !== WebSocket.OPEN) return
     socket.socket.sender.send(frame)

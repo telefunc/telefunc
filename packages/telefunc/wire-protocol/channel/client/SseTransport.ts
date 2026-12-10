@@ -452,7 +452,7 @@ class SseTransport implements UpgradeSource {
       ended: answerOf(fetch),
       sender: new StreamSender({
         path: this.link.path,
-        ...recordWriter(body),
+        ...recordWriter(body, () => this.heartbeat?.noteSent()),
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
@@ -632,7 +632,6 @@ class SseTransport implements UpgradeSource {
       onOpenAck()
     } else if (frame.tag === TAG.PONG) {
       if (this.transportAbort !== abortController) return null
-      this.heartbeat?.resetPong()
       this.owner.onTransportPong(frame.ended)
     } else {
       const paired = pair(frame, routed)
@@ -978,6 +977,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
+    this.heartbeat?.noteSent()
     return this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
@@ -1175,7 +1175,10 @@ class SseTransport implements UpgradeSource {
 
 /** Writes an upload's records, each `frame` with its length ahead of it and a PIECE descriptor's `slice` behind it, a
  *  pass's in one chunk of its own: the request's reader may keep or transfer it, while the replay keeps the frames. */
-function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
+function recordWriter(
+  body: PushReadableStream<Uint8Array<ArrayBuffer>>,
+  onSent: () => void,
+): {
   write: (frame: Uint8Array<ArrayBuffer>, slice?: Uint8Array<ArrayBuffer>) => boolean
   flush: () => boolean
 } {
@@ -1189,6 +1192,7 @@ function recordWriter(body: PushReadableStream<Uint8Array<ArrayBuffer>>): {
     return bytes < WIRE_GATHER_BYTES
   }
   const flush = () => {
+    onSent()
     const asks = body.push(concatAll(parts))
     parts.length = 0
     bytes = 0

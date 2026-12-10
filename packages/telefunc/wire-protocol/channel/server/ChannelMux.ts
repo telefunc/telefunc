@@ -140,8 +140,6 @@ type WireState = {
   lastReceivedAt: number
   /** The frames the page sends in PIECEs, put back together. */
   fragments: Fragments
-  /** When the last PONG went out. */
-  pongedAt: number
   recvChain: Promise<unknown> | null
   /** A message can complete at most one RECONCILE or BARRIER. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
@@ -287,7 +285,6 @@ class ChannelMux implements UpgradeStagesOwner {
         deadWireTimer: new DeadlineTimer({ unref: true }),
         lastReceivedAt: 0,
         fragments: new Fragments(),
-        pongedAt: performance.now(),
         recvChain: null,
         messageReconcile: null,
         messagePinged: false,
@@ -471,17 +468,17 @@ class ChannelMux implements UpgradeStagesOwner {
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
-      this.answerArrival(entry, now)
+      this.fillSilence(entry, now, this.options.pingInterval)
       return this.chainRecv(entry, exec)
     }
     // Each one owes a RECONCILED, and a page has one out at a time.
     assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
     if (tag === TAG.BARRIER) {
-      this.answerArrival(entry, now)
+      this.fillSilence(entry, now, this.options.pingInterval)
       state.messageReconcile = this.chainRecv(entry, exec)
       return state.messageReconcile
     }
-    this.answerArrival(entry, now)
+    this.fillSilence(entry, now, this.options.pingInterval)
     if (entry.sender.wholeMessages) {
       const receipt = encode.reconcileTaken()
       // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
@@ -497,7 +494,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const { state } = entry
     const now = performance.now()
     state.lastReceivedAt = now
-    this.answerArrival(entry, now)
+    this.fillSilence(entry, now, this.options.pingInterval)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
     assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
@@ -519,13 +516,13 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return
     entry.state.lastReceivedAt = performance.now()
-    this.answerArrival(entry, entry.state.lastReceivedAt)
+    this.fillSilence(entry, entry.state.lastReceivedAt, this.options.pingInterval)
   }
 
-  /** A wire whose bytes keep arriving, the latest at `now`, gets a PONG each ping interval, as its PING may wait behind
-   *  an upload. */
-  private answerArrival(entry: WireEntry, now: number): void {
-    if (now - entry.state.pongedAt >= this.options.pingInterval) this.pong(entry, [])
+  /** The server PONGs only to fill silence: a wire it sent nothing on for `threshold` ms as of `now` gets one, which
+   *  shows the page the wire is alive and carries what rides. */
+  private fillSilence(entry: WireEntry, now: number, threshold: number): void {
+    if (now - entry.sender.lastSentAt >= threshold) this.pong(entry, [])
   }
 
   /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
@@ -688,9 +685,10 @@ class ChannelMux implements UpgradeStagesOwner {
       entry.state.messagePinged = true
       for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
     }
-    if (ended.length === 0 || entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
+    // A PING that names no channel only fills the page's silence: half an interval of the server's answers it.
+    if (ended.length === 0) return this.fillSilence(entry, performance.now(), this.options.pingInterval / 2)
+    if (entry.state.recvChain === null) return this.pong(entry, this.answerPing(entry, ended))
     // What it names, the page sent before it: answered once the frames ahead of it had their turn.
-    this.pong(entry, [])
     void this.chainRecv(entry, async () => {
       if (entry.closed === null) this.pong(entry, this.answerPing(entry, ended))
     })
@@ -800,7 +798,6 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   private pong(entry: WireEntry, ended: PongEntry[]): void {
-    entry.state.pongedAt = performance.now()
     entry.sender.send(encode.pong(ended))
   }
 

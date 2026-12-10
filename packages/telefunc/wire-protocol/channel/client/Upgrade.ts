@@ -267,7 +267,7 @@ class Upgrade implements ProbeOwner {
 
   onProbePong(): void {
     const u = this.state
-    if (u.tag === 'preparing' || u.tag === 'ready' || u.tag === 'pre-flip') u.session.probeHeartbeat.resetPong()
+    if (u.tag === 'preparing' || u.tag === 'ready' || u.tag === 'pre-flip') u.session.probeHeartbeat.noteReceived()
   }
 
   onProbeFrame(frame: ReceivedFrame, byteLength: number): void {
@@ -405,10 +405,11 @@ class Upgrade implements ProbeOwner {
       intervalMs,
       // The probe is a WebSocket.
       pongTimeoutMs: pingDeadline(intervalMs, CHANNEL_TRANSPORT.WS),
+      tick: () => false,
       send: () => probe.ping(),
       onDead: () => attempt.abort(),
     })
-    heartbeat.start(false)
+    heartbeat.start()
     attempt.signal.addEventListener(
       'abort',
       () => {

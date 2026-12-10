@@ -49,12 +49,14 @@ class Liveness {
     else this.installProvisional(transport)
   }
 
-  /** Does nothing when the wire already beats at `intervalMs`; replaces a provisional heartbeat. Queues its first PING. */
+  /** Does nothing when the wire already beats at `intervalMs`; replaces a provisional heartbeat. A PING goes at once
+   *  only to name closed channels: the RECONCILED's attach grants already went. */
   install(transport: ClientChannelTransport, intervalMs: number): void {
     if (this.beats(transport, 'confirmed') && this.pingIntervalMs === intervalMs) return
     this.pingIntervalMs = intervalMs
     this.heartbeatKind = 'confirmed'
-    this.replaceHeartbeat(transport, intervalMs).start(true)
+    this.replaceHeartbeat(transport, intervalMs).start()
+    if (this.namesClosed()) transport.sendPing(this.buildPing())
   }
 
   /** Before the first RECONCILED: beats at the shortest interval, its first PING one interval later. */
@@ -62,7 +64,7 @@ class Liveness {
     // A wire's one RECONCILE before its first RECONCILED installs it, and a lost wire's heartbeat is detached.
     assert(!this.beats(transport, 'provisional'))
     this.heartbeatKind = 'provisional'
-    this.replaceHeartbeat(transport, CHANNEL_PING_INTERVAL_MIN_MS).start(false)
+    this.replaceHeartbeat(transport, CHANNEL_PING_INTERVAL_MIN_MS).start()
   }
 
   private beats(transport: ClientChannelTransport, kind: 'provisional' | 'confirmed'): boolean {
@@ -75,7 +77,8 @@ class Liveness {
     const heartbeat = new Heartbeat({
       intervalMs,
       pongTimeoutMs: pingDeadline(intervalMs, transport.type),
-      send: () => this.beat(transport),
+      tick: () => this.tick(),
+      send: () => transport.sendPing(this.buildPing()),
       onDead: () => this.owner.onWireLate(transport),
     })
     transport.attachHeartbeat(heartbeat)
@@ -99,11 +102,18 @@ class Liveness {
     transport.sendPing(this.buildPing(), true)
   }
 
-  /** Each open channel acknowledges what arrived since its last grant, then the PING goes. */
-  private beat(transport: ClientChannelTransport): void {
+  /** Each open channel acknowledges what arrived since its last grant, which rides; a PING is owed while closed
+   *  channels are to be named. */
+  private tick(): boolean {
     for (const { channel, state } of this.channels.values())
       if (state.tag !== 'closed') channel._attach.receiveCredit.acknowledge()
-    transport.sendPing(this.buildPing())
+    return this.namesClosed()
+  }
+
+  /** Whether a PING would name a closed channel the server attached, or let one go. */
+  private namesClosed(): boolean {
+    for (const { state } of this.channels.values()) if (state.tag === 'closed' && !state.initial) return true
+    return false
   }
 
   /** Names each closed channel the server attached; one a PING named, with nothing to replay or send, is let go. */

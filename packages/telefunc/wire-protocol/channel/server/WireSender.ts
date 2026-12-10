@@ -47,6 +47,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly pingInterval: number
+  /** When the wire last handed its transport a message. */
+  lastSentAt = performance.now()
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -81,7 +83,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.pingInterval = pingInterval
     if (transport.wholeMessages) {
       const socket = {
-        send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
+        send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
         copiesOnSend: transport.copiesOnSend === true,
       }
       this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
@@ -258,7 +260,12 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     if (this.state !== 'open') return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.send(frame)
-    else this.transport.sendNow(this.wire, frame)
+    else this.sendNow(frame)
+  }
+
+  private sendNow(message: Uint8Array<ArrayBuffer>): void {
+    this.lastSentAt = performance.now()
+    this.transport.sendNow(this.wire, message)
   }
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
@@ -314,7 +321,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** Gives the transport the channels' ends `close('first')` kept, as they would have gone on the wire. */
   handLastEnds(): void {
-    for (const frame of this.lastEnds.splice(0)) this.transport.sendNow(this.wire, frame)
+    for (const frame of this.lastEnds.splice(0)) this.sendNow(frame)
   }
 
   /** The channels' ends the socket has no byte of, taken from what holds them, in the order they go. */
