@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Pass a callback to `provideTelefuncContext()`: the context then applies only to the code the callback runs and doesn't leak into other requests. On Node.js and Bun, that code includes `serve()`. On Deno and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
+When using `provideTelefuncContext()`, you must now call your telefunction inside the `provideTelefuncContext()` callback:
 
 ```ts
 // Environment: server
