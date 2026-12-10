@@ -50,8 +50,6 @@ export async function onLoad() {
 
 > On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `getContext()` before any `await`.
 
-> In a callback that other code triggers later, such as a <Link href="/channel#broadcast">`Broadcast`</Link> subscriber, `channel.onClose()`, or an `EventEmitter` listener, `getContext()` doesn't have your telefunction's context (it throws, or in a third-party listener may return another user's). Read `getContext()` when your telefunction starts.
-
 Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
 
 <CodeBlockTransformer lineBreak="break-word">
