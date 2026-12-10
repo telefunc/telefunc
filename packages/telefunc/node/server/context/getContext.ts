@@ -4,10 +4,10 @@ export { PROVIDED_CONTEXT }
 export { composeContext }
 export type { Telefunc }
 
-import { assert, assertUsage, assertWarning } from '../../../utils/assert.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isObject } from '../../../utils/isObject.js'
-import { getRawContext, getParentContext, restoreContext, enterContext } from './context.js'
+import { getRawContext, restoreContext } from './context.js'
 import type { Context } from './context.js'
 import { REQUEST_CONTEXT } from './requestContext.js'
 import type { RequestContext } from './requestContext.js'
@@ -48,29 +48,22 @@ type TelefuncBuiltins = {
   signal: AbortSignal
 }
 
-function provideTelefuncContext<Context extends object = Telefunc.Context>(context: Context): void
-function provideTelefuncContext<Context extends object, Result>(context: Context, fn: () => Result): Result
-function provideTelefuncContext(context: object, fn?: () => unknown): unknown {
+function provideTelefuncContext<Context extends object, Result>(context: Context, fn: () => Result): Result {
   /* TO-DO/eventually: check whether it's possible to deprecate Async Hooks for Nuxt.
   assertWarning(false, 'provideTelefuncContext() is deprecated', { onlyOnce: true })
   */
-  assertUsage(isObject(context), '[provideTelefuncContext()] Argument `context` should be an object')
+  assertUsage(isObject(context), '[provideTelefuncContext(context, fn)] Argument `context` should be an object')
   assertUsage(
-    arguments.length === 1 || isCallable(fn),
-    '[provideTelefuncContext(context, fn)] Argument `fn` should be a function',
+    arguments.length >= 2,
+    '[provideTelefuncContext(context, fn)] Argument `fn` missing, see https://telefunc.com/migration/provideTelefuncContext',
   )
-  if (fn) return restoreContext(composeContext(context), fn)
-  enterContext({ [PROVIDED_CONTEXT]: context })
-  assertWarning(
-    false,
-    '[provideTelefuncContext(context)] Calling provideTelefuncContext() without a callback is deprecated, does not reach serve(), and can leak across requests; pass a callback: provideTelefuncContext(context, fn), see https://telefunc.com/migration/provideTelefuncContext',
-    { onlyOnce: true },
-  )
+  assertUsage(isCallable(fn), '[provideTelefuncContext(context, fn)] Argument `fn` should be a function')
+  return restoreContext(composeContext(context), fn)
 }
 
 /** A new scope keeps the keys of the current one: `provided` adds to its provided context and overrides its keys. */
 function composeContext(provided: object | null | undefined): Context {
-  const parent = getParentContext()
+  const parent = getRawContext()
   const context: Context = { ...parent }
   if (provided) {
     const parentProvided = parent?.[PROVIDED_CONTEXT] as object | undefined

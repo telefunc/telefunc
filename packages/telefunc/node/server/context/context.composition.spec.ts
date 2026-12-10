@@ -28,12 +28,10 @@ function userOrNone() {
 
 // An app whose middleware provides the user once, before `serve()` and before its pages call the bound `api`.
 function createApp() {
-  const log: string[] = []
   const telefunctions = {
     async whoami() {
       await tick()
-      const { user, onClose } = getContext<AppContext>()
-      onClose(() => log.push(`closed:${getContext<AppContext>().user}`))
+      const { user } = getContext<AppContext>()
       return { user }
     },
   }
@@ -77,46 +75,6 @@ it('keeps concurrent requests apart', async () => {
   )
   const answered = await Promise.all(calls.map(async ({ result }) => (await result).user))
   expect(answered).toEqual(calls.map(({ user }) => user))
-})
-
-it('reaches a bound call from `provideTelefuncContext(context)` in a middleware, but not `serve()`, since on Node 22 it can outlive its request on a reused connection', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const telefunctions = {
-    async whoami() {
-      await tick()
-      const { user, role } = getContext<AppContext>()
-      return { user: user ?? null, role: role ?? null }
-    },
-  }
-  const api = createClient<typeof telefunctions>()
-  const telefunc = new Telefunc({ telefunctions, client: api })
-  const app = new Hono()
-  app.use('*', async (c, next) => {
-    await tick()
-    provideTelefuncContext({ user: c.req.header('x-user') })
-    await next()
-  })
-  app.all(
-    '/_telefunc',
-    async (c) => (await telefunc.serve({ request: c.req.raw, context: { role: 'member' } })) ?? c.notFound(),
-  )
-  app.get('/ssr', async (c) => {
-    await tick()
-    return c.json(await api.whoami())
-  })
-  const http = (path: string) =>
-    createClient<typeof telefunctions>({
-      url: `http://localhost${path}`,
-      headers: { 'x-user': 'alice' },
-      fetch: async (input, init) => app.fetch(new Request(input, init)),
-    })
-  expect(await http('/_telefunc').whoami()).toMatchObject({ user: null, role: 'member' })
-  expect(await (await app.request('/ssr', { headers: { 'x-user': 'bob' } })).json()).toEqual({
-    user: 'bob',
-    role: null,
-  })
-  expect(warn).toHaveBeenCalledOnce()
-  warn.mockRestore()
 })
 
 it('runs Broadcast callbacks and channel close callbacks without the context of the request that publishes or closes, which keeps its own', async () => {

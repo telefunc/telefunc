@@ -4,13 +4,11 @@ export { createDenoSyncStore }
 export type { ContextStore }
 
 import type { Context } from '../node/server/context/context.js'
-import { assertUsage } from '../utils/assert.js'
 import { hasProp } from '../utils/hasProp.js'
 
 type ContextStore = {
   getStore(): Context | null | undefined
   run<T>(context: Context | null, fn: () => T): T
-  enterWith(context: Context): void
 }
 
 function createDenoSyncStore(): ContextStore | null {
@@ -31,12 +29,6 @@ function createDenoSyncStore(): ContextStore | null {
         // We restore the previous value because nested scopes and direct calls run synchronously inside an outer context.
         syncState.context = previous
       }
-    },
-    enterWith() {
-      assertUsage(
-        false,
-        "[provideTelefuncContext(context, fn)] Argument `fn` missing: Telefunc doesn't use AsyncLocalStorage on Deno (https://github.com/denoland/deno/issues/37184), see https://telefunc.com/migration/provideTelefuncContext",
-      )
     },
   }
 }
