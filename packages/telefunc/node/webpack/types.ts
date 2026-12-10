@@ -1,5 +1,6 @@
 export type { Loader }
 export type { Compiler }
+export type { SourceMap }
 
 // Subset of `import type { LoaderDefinitionFunction } from 'webpack'`
 type Loader = {
