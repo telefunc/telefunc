@@ -368,15 +368,16 @@ async function runTelefunc_(
   }
 
   {
-    const { isValidRequest } = applyShield(runContext)
-    objectAssign(runContext, { isValidRequest })
-    if (!isValidRequest) {
+    const shielded = await applyShield(runContext)
+    objectAssign(runContext, { isValidRequest: shielded.isValidRequest })
+    if (!shielded.isValidRequest) {
       objectAssign(runContext, {
         telefunctionAborted: true,
         telefunctionReturn: undefined,
       })
       return { ...shieldValidationError }
     }
+    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
