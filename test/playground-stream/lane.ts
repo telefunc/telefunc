@@ -45,9 +45,6 @@ type Lane = {
   redisStack?: boolean
   /** Docker only: the compose stack, compose.yaml's by default. */
   compose?: 'redis-cluster'
-  /** Node only: the server imports `telefunc/async_hooks`, so a telefunction's context reaches the callbacks it
-   *  registers. */
-  asyncContext?: boolean
   /** How much longer than test-e2e's default the server may take to serve, and each test to run. Default: 40 s outside
    *  Docker, where a test waits out a 60 s timeout (a room's acknowledgement timeout, the `reconnectTimeout` a closed
    *  tab gets on SSE, or a stream's pause lapsing); 0 under Docker. */
@@ -103,7 +100,6 @@ function runLane(lane: Lane): void {
     PUBLIC_ENV__CHANNEL_TRANSPORTS: JSON.stringify(view.transports),
     CHANNEL_CONFIG: view.channelConfig && JSON.stringify(view.channelConfig),
     TELEFUNC_NATIVE: view.adapter === 'req-res' ? '1' : view.adapter === 'readable' ? 'readable' : undefined,
-    TEST_ASYNC_CONTEXT: view.asyncContext ? '1' : undefined,
     // Compose sets it in its containers.
     NO_HTTPS: view.inDocker ? undefined : 'true',
   }
