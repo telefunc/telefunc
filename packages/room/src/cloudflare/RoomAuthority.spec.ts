@@ -114,11 +114,7 @@ describe.runIf(hasNodeSqlite)('RoomAuthority: a closing head whose closer stoppe
     directoryCalls.length = 0
     vi.setSystemTime(leaseEnd + 1)
     const finished = vi.fn()
-    const alarmRun = runAlarm()
-    async function runAlarm() {
-      await room.alarm()
-      finished()
-    }
+    const alarmRun = room.alarm().then(finished)
     await vi.advanceTimersByTimeAsync(0)
     expect(handedOn).toEqual([1])
     expect(finished).not.toHaveBeenCalled()

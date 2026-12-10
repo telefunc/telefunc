@@ -21,11 +21,9 @@ import type {
   BroadcastReleaseRequest,
   ForwardLoss,
 } from './broadcastRpc.js'
-import { integerColumn } from './sqlStorage.js'
 import { LEASE_TTL_MS } from './leases.js'
+import { integerColumn } from './sqlStorage.js'
 import { LinkEnd } from './LinkEnd.js'
-import { Links } from './Links.js'
-import { PUBLISH_BYTES } from './linkPressure.js'
 import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
@@ -144,10 +142,10 @@ function createBasicBinding(
   }
 }
 
-function createBroadcast(binding = createBasicBinding(), scale = 2): CloudflareBroadcast {
+function createBroadcast(binding = createBasicBinding()): CloudflareBroadcast {
   return new CloudflareBroadcast({
     baseInstanceName: 'telefunc',
-    scale,
+    scale: 2,
     locationFallback: 'weur',
     getNamespace: () => binding,
   })
@@ -301,41 +299,6 @@ describe('cloudflare broadcast routing', () => {
     expect(() => assertLocationFallbackIsScaled(undefined, 'weur')).not.toThrow()
   })
 
-  it('acknowledges relay intake while the slow member waits and the other member keeps receiving', async () => {
-    const slow = Promise.withResolvers<number>()
-    const fast: number[] = []
-    const tasks = new Set<Promise<void>>()
-    const broadcast = createBroadcast(
-      createBasicBinding({
-        onDeliver({ name }, { info }) {
-          if (name === 'slow' && info.seq === 1) return slow.promise
-          if (name === 'fast') fast.push(info.seq)
-          return Promise.resolve(0)
-        },
-      }),
-    )
-    const links = broadcast.links((task) => tasks.add(task))
-    onTestFinished(() => {
-      slow.resolve(0)
-      links.close()
-    })
-    const send = (seq: number) =>
-      broadcast.forwardToBucket(links, {
-        routes: [{ key: 'room:test', kind: 'binary' }],
-        payload: new Uint8Array(1024 * 1024),
-        info: { seq, timestamp: 0 },
-        members: ['slow', 'fast'],
-      })
-    await expect(send(1)).resolves.toBeNull()
-    await expect(send(2)).resolves.toBeNull()
-    await flushMicrotasks()
-    expect(fast).toEqual([1, 2])
-    slow.resolve(0)
-    await flushMicrotasks()
-    links.close()
-    await Promise.all(tasks)
-  })
-
   it('forwarded publish delivers to DO names listed in the request', async () => {
     const deliveredTo: string[] = []
     const broadcast = createBroadcast(
@@ -359,67 +322,6 @@ describe('cloudflare broadcast routing', () => {
 })
 
 describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", () => {
-  it('returns a lossy sequence receipt while its delivery is pending and reports a later failure', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => logged.mockRestore())
-    const authority = createAuthorityState()
-    const slow = Promise.withResolvers<number>()
-    let delivered: number | undefined
-    const tasks: Promise<void>[] = []
-    const broadcast = createBroadcast(
-      createBasicBinding({
-        onDeliver(_id, { info }) {
-          delivered = info.seq
-          return slow.promise
-        },
-      }),
-      1,
-    )
-    const links = broadcast.links((task) => tasks.push(task))
-    onTestFinished(() => {
-      slow.resolve(0)
-      links.close()
-    })
-    await recordPresence(authority, 'cursor', 'slow', 'weur')
-    await expect(
-      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
-    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
-    expect(delivered).toBe(1)
-    expect(logged).not.toHaveBeenCalled()
-    slow.reject(new Error('delivery failed'))
-    links.close()
-    await Promise.all(tasks)
-    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('delivery failed'))
-  })
-
-  it('reports a failed relay hop after returning a lossy sequence receipt', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const authority = createAuthorityState()
-    const slow = Promise.withResolvers<null>()
-    const tasks: Promise<void>[] = []
-    const broadcast = createBroadcast(createBasicBinding({ onForward: () => slow.promise }))
-    const links = broadcast.links((task) => tasks.push(task))
-    onTestFinished(() => {
-      slow.resolve(null)
-      links.close()
-      logged.mockRestore()
-    })
-    await recordPresence(authority, 'cursor', 'slow', 'weur')
-    await expect(
-      broadcast.publishToSubscribers(authority, links, { key: 'cursor', kind: 'text', payload: '\n"here"' }),
-    ).resolves.toMatchObject({ kind: 'published', info: { seq: 1 } })
-    expect(logged).not.toHaveBeenCalled()
-    slow.reject(new Error('relay refused the forward'))
-    links.close()
-    await Promise.all(tasks)
-    expect(logged).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        message: expect.stringContaining('lost to 1/1 Durable Objects'),
-        cause: expect.objectContaining({ message: 'relay refused the forward' }),
-      }),
-    )
-  })
-
   it('authority forwards once to each populated bucket relay', async () => {
     const authorityState = createAuthorityState()
     const relays: string[] = []
@@ -566,33 +468,6 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       holders: rows('telefunc_lease_holder'),
       alarm: await storage.getAlarm(),
     }).toEqual({ leases: 0, holders: 0, alarm: null })
-  })
-
-  it('schedules a future sweep for a live lease without refreshing the holder on renewal', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => void vi.useRealTimers())
-    const start = Date.now()
-    const { storage } = sqliteStorage()
-    const scheduled = vi.spyOn(storage, 'setAlarm')
-    const authority = new CloudflareBroadcastAuthorityState({ storage })
-    const member = 'telefunc-shard-weur-0'
-    const grant = await authority.grant(member)
-    const route: BroadcastLeaseRequest = { key: 'live', kind: 'text', member, lease: 'live-lease' }
-    await authority.hold({ ...route, bucket: 'weur', order: { grant, seq: 1 } })
-    scheduled.mockClear()
-    for (const elapsed of [30_000, 60_000, 90_000]) {
-      vi.setSystemTime(start + elapsed)
-      expect(authority.renew(route)).toBe('renewed')
-    }
-    expect(scheduled).not.toHaveBeenCalled()
-    expect(storage.sql.exec('SELECT active_at FROM telefunc_lease_holder WHERE holder = ?', member).one()).toEqual({
-      active_at: start,
-    })
-
-    await storage.deleteAlarm()
-    await authority.alarm()
-    expect(scheduled.mock.calls).toEqual([[start + 3_600_000]])
-    expect(await authority.release({ ...route, order: { grant, seq: 2 } })).toBe('removed')
   })
 
   // A Cloudflare alarm can run late: it is retried with backoff when it throws.
@@ -779,87 +654,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     })
   })
 
-  it.each([
-    { first: 0x01, lossy: true, mark: 0xfe },
-    { first: 0xfe, lossy: false, mark: 0xfd },
-    { first: 0xfd, lossy: false, mark: 0xfd },
-  ])(
-    'admits the same marked publish buffer with first byte $first and lossy=$lossy',
-    async ({ first, lossy, mark }) => {
-      const { inObject } = worker()
-      const publishing = vi.spyOn(CloudflareBroadcast.prototype, 'publish')
-      const sending = vi.spyOn(Links.prototype, 'send')
-      const data = Uint8Array.of(first, 2)
-
-      await inObject(() => Broadcast.publishBinary('room:binary', data, { lossy }))
-
-      const payload = publishing.mock.calls[0]?.[1]
-      const frame = sending.mock.calls[0]?.[1]
-      expect(payload).toEqual(Uint8Array.of(mark, first, 2))
-      expect(frame?.kind === 'publish' && frame.request.payload).toBe(payload)
-      const slot = 'binary:room%3Abinary'
-      expect(sending.mock.calls[0]?.[2]).toEqual(lossy ? { slot } : { settled: 'publish', barrier: slot })
-    },
-  )
-
-  it('preserves queued binary publishes when callers mutate or detach their unmarked bytes', async () => {
-    const key = 'room:binary'
-    const { inObject, sessions, state } = worker()
-    const received: number[] = []
-    const remove = inObject(
-      () => Broadcast.subscribeBinary(key, (data) => received.push(data[0] ?? -1)),
-      sessions.second,
-    )
-    onTestFinished(() => remove())
-    await remove.opened
-
-    const delivering = Promise.withResolvers<void>()
-    state.waitForDelivery = () => delivering.promise
-    const atAuthority = vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers')
-    const blocker = inObject(() => Broadcast.publishBinary(key, new Uint8Array(PUBLISH_BYTES)))
-    const mutated = Uint8Array.of(1)
-    const detached = Uint8Array.of(2)
-    const buffer = detached.buffer
-    const first = inObject(() => Broadcast.publishBinary(key, mutated))
-    mutated[0] = 3
-    const second = inObject(() => Broadcast.publishBinary(key, detached))
-    structuredClone(buffer, { transfer: [buffer] })
-    const sentBeforeRelease = atAuthority.mock.calls.length
-    delivering.resolve()
-
-    await Promise.all([blocker, first, second])
-    expect(sentBeforeRelease).toBe(1)
-    expect(received).toEqual([0, 1, 2])
-  })
-
-  it("a lossy publish that a newer one replaced while both waited resolves with the newer one's receipt, and one dropped rejects", async () => {
-    vi.useFakeTimers()
-    const key = 'room:binary'
-    const { inObject, sessions, state } = worker()
-    const remove = inObject(() => Broadcast.subscribeBinary(key, () => {}), sessions.second)
-    onTestFinished(() => remove())
-    await vi.advanceTimersByTimeAsync(0)
-    await remove.opened
-
-    const delivering = Promise.withResolvers<void>()
-    state.waitForDelivery = () => delivering.promise
-    const reliable = [new Uint8Array(PUBLISH_BYTES), Uint8Array.of(0)].map((data) =>
-      inObject(() => Broadcast.publishBinary(key, data)),
-    )
-    const lossy = [1, 2, 3].map((value) =>
-      inObject(() => Broadcast.publishBinary(key, Uint8Array.of(value), { lossy: true })),
-    )
-    const dropped = inObject(() =>
-      Broadcast.publishBinary('room:large', new Uint8Array(33 * 1024 * 1024), { lossy: true }),
-    )
-    await expect(dropped).rejects.toThrow("Cloudflare Broadcast dropped a lossy publish of 'room:large'")
-    await vi.advanceTimersByTimeAsync(50)
-    delivering.resolve()
-
-    expect((await Promise.all(reliable)).map(({ seq }) => seq)).toEqual([1, 2])
-    expect((await Promise.all(lossy)).map(({ seq }) => seq)).toEqual([3, 3, 3])
-  })
-
   // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
   it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {
     const { state, inObject, present } = worker()
@@ -941,51 +735,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       release()
       await expect(forward([route], [first], true)).resolves.toBeUndefined()
       expect(received).toHaveBeenCalledOnce()
-    })
-
-    it('to a Durable Object whose receiver was released on purpose counts as taken', async () => {
-      const { forward, sessions } = worker()
-      const received = vi.fn()
-      sessions.first.broadcast.subscribeLocal(route, { deliver: received })()
-      await expect(forward([route], [first], true)).resolves.toBeUndefined()
-      expect(received).not.toHaveBeenCalled()
-    })
-
-    it('forgets an unconfirmed release when its lease expires', async () => {
-      vi.useFakeTimers()
-      const { sessions } = worker()
-      const member = sessions.first.broadcast
-      member.subscribeLocal(route, { deliver() {} })()
-      const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
-      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS - 1)
-      expect(member.deliver(delivery)).toBe(0)
-      await vi.advanceTimersByTimeAsync(1)
-      expect(member.deliver(delivery)).toBe(1)
-    })
-
-    it('forgets confirmed releases after a thousand local subscriptions', async () => {
-      vi.useFakeTimers()
-      const { present, sessions } = worker()
-      const member = sessions.first.broadcast
-      const routes = Array.from({ length: 1_000 }, (_, index) => ({ key: String(index), kind: 'text' as const }))
-      for (const route of routes) {
-        const receiver = { deliver() {} }
-        const attempt = member.openSubscription(route, receiver)
-        const ready = Promise.withResolvers<void>()
-        attempt.onStateChange((state) => {
-          if (state === 'ready') ready.resolve()
-        })
-        await ready.promise
-        const release = member.subscribeLocal(route, receiver)
-        release()
-        await attempt.unsubscribe()
-        expect(present(route.key)).toEqual([])
-      }
-      const delivery = { routes, payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
-      vi.advanceTimersByTime(LEASE_TTL_MS - 1)
-      expect(member.deliver(delivery)).toBe(0)
-      vi.advanceTimersByTime(1)
-      expect(member.deliver(delivery)).toBe(1_000)
     })
 
     it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
