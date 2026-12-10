@@ -1035,11 +1035,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
   private leave(): void {
     if (this.closed) return
-    const { leave } = this.exchange
-    if (leave !== null) this.postLeave(leave)
-    this.upgrade.pageLeft()
-    this.transport.pageLeft()
-    this.dispose()
+    const { lastAttempt } = this.exchange
+    if (lastAttempt !== null) this.postLeave(lastAttempt)
+    this.dispose('pageLeft')
   }
 
   /** Tells the server the page left. Its answer isn't read, as the page may be gone. */
@@ -1054,7 +1052,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }).catch(() => {})
   }
 
-  private dispose(): void {
+  private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
@@ -1062,11 +1060,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
-    this.upgrade.abandon()
+    this.upgrade.abandon(reason)
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose()
+    this.transport.dispose(reason)
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()

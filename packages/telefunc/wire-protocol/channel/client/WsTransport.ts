@@ -440,21 +440,10 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
-  pageLeft(): void {
-    this.probed?.pageLeft()
-    const socket = this.socket
-    if (socket.tag !== 'open') return
-    // A socket sends what it was handed before its close.
-    socket.socket.sender.flush()
-    try {
-      socket.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
-  }
-
-  dispose(): void {
+  dispose(reason?: 'pageLeft'): void {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
-    this.probed?.discard()
+    this.probed?.dispose(reason)
     const socket = this.socket
     this.socket = IDLE_SOCKET
     if (socket.tag === 'open') {
@@ -462,9 +451,7 @@ class WsTransport implements UpgradeTarget {
       pageSocket.sender.flush()
       pageSocket.close()
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      try {
-        ws.close()
-      } catch {}
+      closeSocket(ws, reason)
     }
     this.closeAbandonedTransport()
     this.settleDrained()
@@ -543,18 +530,10 @@ class PendingProbe implements ProbeWire {
     this.socket.sender.setPingInterval(pingInterval)
   }
 
-  /** The page left for good: its socket says so, and it ends telling its owner nothing. */
-  pageLeft(): void {
-    try {
-      this.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
-    this.end()
-  }
-
   /** The transport went: what its sender holds goes out, and it ends telling its owner nothing. */
-  discard(): void {
+  dispose(reason?: 'pageLeft'): void {
     this.socket.sender.flush()
-    this.end()
+    this.end(reason)
   }
 
   private readonly take = (frame: ReceivedFrame, byteLength: number): void => {
@@ -564,7 +543,7 @@ class PendingProbe implements ProbeWire {
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
-  private end(): void {
+  private end(reason?: 'pageLeft'): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
@@ -572,8 +551,13 @@ class PendingProbe implements ProbeWire {
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)
-    try {
-      this.ws.close()
-    } catch {}
+    closeSocket(this.ws, reason)
   }
+}
+
+/** Closes `ws`, with `WS_CLOSE_PAGE_LEFT` where the page left for good. */
+function closeSocket(ws: WebSocket, reason: 'pageLeft' | undefined): void {
+  try {
+    ws.close(reason === 'pageLeft' ? WS_CLOSE_PAGE_LEFT : undefined)
+  } catch {}
 }

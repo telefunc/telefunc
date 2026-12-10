@@ -126,9 +126,9 @@ class AttachExchange {
     return this.attached?.sessionId ?? null
   }
 
-  /** What the page's leave names: its session, and its last attempt, which none of the attempts it made may take the
-   *  session back from. Null before its first attempt, when the server has nothing of it. */
-  get leave(): LeavePayload | null {
+  /** The page's session and its last attempt, which its leave names. Null before its first attempt, when the server has
+   *  nothing of it. */
+  get lastAttempt(): LeavePayload | null {
     return this.attempts === 0 ? null : { sessionId: this.ownId, attempt: this.attempts }
   }
 

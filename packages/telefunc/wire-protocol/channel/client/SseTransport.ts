@@ -1120,9 +1120,6 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  /** The connection's leave already told the server. */
-  pageLeft(): void {}
-
   dispose(): void {
     const abortController = this.transportAbort
     this.resetOpenState()

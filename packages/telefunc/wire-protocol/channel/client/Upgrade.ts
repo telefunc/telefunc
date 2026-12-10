@@ -238,28 +238,24 @@ class Upgrade implements ProbeOwner {
     if (u.tag !== 'idle' && u.tag !== 'joining') u.attempt.abort()
   }
 
-  /** The page left for good: the probe says so. A joining probe is the connection's transport already. */
-  pageLeft(): void {
-    const u = this.state
-    if (u.tag !== 'idle' && u.tag !== 'joining') u.to.pageLeft()
-  }
-
-  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
-  forget(): JoiningUpgrade | null {
+  /** The connection left its open state: ends the attempt and its target, or the join, and returns the join it ended. */
+  forget(reason?: 'pageLeft'): JoiningUpgrade | null {
     const u = this.state
     if (u.tag === 'idle') return null
     if (u.tag === 'joining') {
       this.endJoin(u)
       return u
     }
+    // Ahead of the abort, which closes a probe still opening: a page that leaves says so in its probe's close code.
+    u.to.dispose(reason)
     u.attempt.abort()
     this.endAttempt(u.attempt)
     return null
   }
 
   /** Disable future upgrades and return any undelivered frames from the old wire. */
-  abandon(): Omit<JoinRelease, 'new'> | null {
-    const abandoned = this.forget()
+  abandon(reason?: 'pageLeft'): Omit<JoinRelease, 'new'> | null {
+    const abandoned = this.forget(reason)
     this.state = { tag: 'idle', allowed: false }
     if (abandoned === null) return null
     return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
@@ -357,7 +353,7 @@ class Upgrade implements ProbeOwner {
       adopted = true
       return { tag: 'flipped', completion: this.flip() }
     } finally {
-      // A target it didn't adopt goes with it: its probe closes with the attempt, and the transport is disposed.
+      // A target it didn't adopt goes with it; disposing one `forget` disposed already does nothing.
       if (!adopted) {
         attempt.abort()
         to.dispose()
