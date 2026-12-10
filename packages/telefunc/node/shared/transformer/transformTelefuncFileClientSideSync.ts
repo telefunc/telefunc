@@ -5,26 +5,19 @@ import { assertPosixPath } from '../../../utils/path.js'
 import { rollupSourceMapRemove } from '../../../utils/rollupSourceMap.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 
-function transformTelefuncFileClientSideSync(
-  id: string,
-  appRootDir: string,
-  exportNames: string[],
-  extensionImports: string[],
-) {
+function transformTelefuncFileClientSideSync(id: string, appRootDir: string, exportNames: string[]) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
   const telefuncFilePath = toFileKey(id, appRootDir)
 
-  const code = getCode(exportNames, telefuncFilePath, extensionImports)
+  const code = getCode(exportNames, telefuncFilePath)
   return rollupSourceMapRemove(code)
 }
 
-export function getCode(exportNames: readonly string[], telefuncFilePath: string, extensionImports: string[]) {
+export function getCode(exportNames: readonly string[], telefuncFilePath: string) {
   const lines: string[] = []
 
   lines.push('// @ts-nocheck')
-
-  lines.push(...extensionImports)
 
   lines.push(`import { __remoteTelefunctionCall } from 'telefunc/client';`)
 
