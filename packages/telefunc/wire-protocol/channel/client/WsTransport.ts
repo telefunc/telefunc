@@ -261,9 +261,7 @@ class WsTransport implements UpgradeTarget {
     ws.onopen = () => ws.close()
     ws.onmessage = ws.onclose = ws.onerror = null
     socket.close()
-    try {
-      ws.close()
-    } catch {}
+    closeSocket(ws)
   }
 
   attachHeartbeat(heartbeat: Heartbeat): void {
@@ -407,9 +405,7 @@ class WsTransport implements UpgradeTarget {
     this.abandoned = null
     ws.onmessage = ws.onclose = null
     socket.close()
-    try {
-      ws.close()
-    } catch {}
+    closeSocket(ws)
   }
 
   applyReconciledSettings(ctrl: ReconciledPayload): void {
@@ -556,7 +552,7 @@ class PendingProbe implements ProbeWire {
 }
 
 /** Closes `ws`, with `WS_CLOSE_PAGE_LEFT` where the page left for good. */
-function closeSocket(ws: WebSocket, reason: 'pageLeft' | undefined): void {
+function closeSocket(ws: WebSocket, reason?: 'pageLeft'): void {
   try {
     ws.close(reason === 'pageLeft' ? WS_CLOSE_PAGE_LEFT : undefined)
   } catch {}

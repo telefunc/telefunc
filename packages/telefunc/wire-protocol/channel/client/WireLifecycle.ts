@@ -25,8 +25,7 @@ import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
-import type { LeavePayload, ReconciledPayload } from '../../wire/payloads.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
+import type { ReconciledPayload } from '../../wire/payloads.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
 import { SendQueue, type SendQueueOwner } from './SendQueue.js'
@@ -45,6 +44,7 @@ import { reconnectWindowOf } from '../../wire/pingDeadline.js'
 
 import { WsTransport } from './WsTransport.js'
 import { SseTransport } from './SseTransport.js'
+import { postLeave } from './leave.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
 
@@ -1034,22 +1034,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
   private leave(): void {
-    if (this.closed) return
     const { lastAttempt } = this.exchange
-    if (lastAttempt !== null) this.postLeave(lastAttempt)
+    if (lastAttempt !== null) postLeave(this.connectionOptions, lastAttempt)
     this.dispose('pageLeft')
-  }
-
-  /** Tells the server the page left. Its answer isn't read, as the page may be gone. */
-  private postLeave(leave: LeavePayload): void {
-    const { session, fetchImpl, headers } = this.connectionOptions
-    // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-    void fetchImpl(session.requestUrl(REQUEST_KIND.LEAVE), {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
-      body: JSON.stringify(leave),
-      keepalive: true,
-    }).catch(() => {})
   }
 
   private dispose(reason?: 'pageLeft'): void {

@@ -28,10 +28,15 @@ function post(body: BodyInit) {
   return handleSseChannelRequest(postRequest(body), undefined)
 }
 
-function opening(connId: string, open: ReconcileOpenEntry[] = []) {
-  return encodeSseRequest({ connId, streamResponse: true }, [
-    encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open }),
-  ])
+function opening(
+  connId: string,
+  {
+    open = [],
+    sessionId = crypto.randomUUID(),
+    attempt = 1,
+  }: { open?: ReconcileOpenEntry[]; sessionId?: string; attempt?: number } = {},
+) {
+  return encodeSseRequest({ connId, streamResponse: true }, [encode.reconcile({ sessionId, attempt, open })])
 }
 
 /** The event stream an open POST was answered with. */
@@ -92,7 +97,7 @@ test("a page whose open's RECONCILE crosses for longer than the ping deadline, i
     const connId = crypto.randomUUID()
     // 64 channels' entries, 512 bytes every 500 ms: about 4.5 s, past the deadline of 2.5 s.
     const open = Array.from({ length: 64 }, (_, ix) => ({ id: crypto.randomUUID(), ix, lastSeq: 0 }))
-    const bytes = new Uint8Array(await opening(connId, open).arrayBuffer())
+    const bytes = new Uint8Array(await opening(connId, { open }).arrayBuffer())
     let sent = 0
     const body = new ReadableStream<Uint8Array>(
       {
@@ -175,7 +180,7 @@ test('a request that opens no stream lets go of its body once answered', async (
   for (const viaNode of [false, true]) {
     const connId = crypto.randomUUID()
     const sessionId = crypto.randomUUID()
-    const opened = (await openWire(openSession(sessionId, 1, undefined, connId))).getReader()
+    const opened = (await openWire(opening(connId, { sessionId }))).getReader()
     expect(await readUntilReconciled(opened)).toBe(true)
     for (const [handle, body] of [
       [handleChannelLeaveRequest, leaveBody(sessionId, 1)],
@@ -212,12 +217,6 @@ test('a request that opens no stream lets go of its body once answered', async (
   ])
 })
 
-/** A page's session, opened on an SSE wire by its attempt `attempt`, with `channel` where one is given. */
-function openSession(sessionId: string, attempt: number, channel?: ServerChannel, connId = crypto.randomUUID()) {
-  const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
-  return encodeSseRequest({ connId, streamResponse: true }, [encode.reconcile({ sessionId, attempt, open })])
-}
-
 /** Reads the event stream up to its RECONCILED: true once it came, false where the stream ended first. */
 async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Array>): Promise<boolean> {
   const decoder = new SseEvents()
@@ -236,22 +235,20 @@ function leaveBody(sessionId: string, attempt: number) {
   return new Blob([JSON.stringify({ sessionId, attempt })])
 }
 
-function leave(sessionId: string, attempt: number) {
-  return handleChannelLeaveRequest(postRequest(leaveBody(sessionId, attempt)), undefined)
-}
-
 test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {
   const reconciled: boolean[] = []
   for (const withChannel of [true, false]) {
     const channel = withChannel ? new ServerChannel() : undefined
     if (channel) getChannelMux().registerChannel(channel)
     const sessionId = crypto.randomUUID()
-    const events = (await openWire(openSession(sessionId, 1, channel))).getReader()
+    const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
+    const events = (await openWire(opening(crypto.randomUUID(), { sessionId, open }))).getReader()
     expect(await readUntilReconciled(events)).toBe(true)
     // The page's second attempt was under way as it left: the server reads it after the leave.
     await events.cancel()
-    await leave(sessionId, 2)
-    reconciled.push(await readUntilReconciled((await openWire(openSession(sessionId, 2))).getReader()))
+    await handleChannelLeaveRequest(postRequest(leaveBody(sessionId, 2)), undefined)
+    const late = (await openWire(opening(crypto.randomUUID(), { sessionId, attempt: 2 }))).getReader()
+    reconciled.push(await readUntilReconciled(late))
   }
   expect(reconciled).toEqual([false, false])
 })
