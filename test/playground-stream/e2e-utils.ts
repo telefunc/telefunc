@@ -5,7 +5,6 @@ export {
   expectServerError,
   getResult,
   countConnections,
-  scriptsRequestedDuring,
   REDIS_TOOK_REFUSED_KEY,
   defined,
   withRoute,
@@ -13,7 +12,7 @@ export {
 }
 
 import { page, getServerUrl, expectLog, sleep } from '@brillout/test-e2e'
-import type { Page, Request, Response, WebSocket } from 'playwright-chromium'
+import type { Page, Response, WebSocket } from 'playwright-chromium'
 import { startFaultyLink, type FaultyLink } from './faulty-link'
 import { cutWire } from './control'
 
@@ -146,21 +145,6 @@ async function withRoute(
 
 async function getResult<T = any>(selector: string): Promise<T> {
   return JSON.parse((await page.textContent(selector))!)
-}
-
-/** The scripts the page requests while `action` runs. */
-async function scriptsRequestedDuring(action: () => Promise<void>): Promise<string[]> {
-  const scripts: string[] = []
-  const onRequest = (request: Request) => {
-    if (request.resourceType() === 'script') scripts.push(request.url())
-  }
-  page.on('request', onRequest)
-  try {
-    await action()
-  } finally {
-    page.off('request', onRequest)
-  }
-  return scripts
 }
 
 /** Counts the WebSockets and SSE streams the page opens to Telefunc from now until `stop()`. */

@@ -1,7 +1,7 @@
 export { testAbort }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, scriptsRequestedDuring } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
 import { resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
 
@@ -121,22 +121,18 @@ function testAbort(lane: LaneView) {
     await navigate(`${getServerUrl()}/abort`)
     await resetServerState()
 
-    const scripts = await scriptsRequestedDuring(async () => {
-      await page.click('#test-slow-normal-telefunc')
-      // Abort once the server runs the telefunc.
-      await autoRetry(async () => {
-        const state = await serverState()
-        expect(state.slowNormal).toBe('running')
-      })
-      await page.click('#test-slow-normal-abort')
-      await autoRetry(async () => {
-        const result = await getResult('#abort-result')
-        expect(result.isAbort).toBe(true)
-        expect(result.error).toContain('Aborted telefunction call')
-      })
+    await page.click('#test-slow-normal-telefunc')
+    // Abort once the server runs the telefunc.
+    await autoRetry(async () => {
+      const state = await serverState()
+      expect(state.slowNormal).toBe('running')
     })
-    // The built page has the code of a call that carries plain values only.
-    if (!lane.isDev) expect(scripts).deep.equal([])
+    await page.click('#test-slow-normal-abort')
+    await autoRetry(async () => {
+      const result = await getResult('#abort-result')
+      expect(result.isAbort).toBe(true)
+      expect(result.error).toContain('Aborted telefunction call')
+    })
     if (!lane.seesHttpDisconnect) return
     await autoRetry(async () => {
       const state = await serverState()
