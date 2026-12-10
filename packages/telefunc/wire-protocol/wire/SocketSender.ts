@@ -1,7 +1,7 @@
 export { SocketSender }
 export type { MessageSocket, SocketSenderOwner }
 
-import { WIRE_GATHER_BYTES, WIRE_MARK_GAP_MS } from '../constants.js'
+import { WIRE_COPY_RETRY_MS, WIRE_GATHER_BYTES } from '../constants.js'
 import { PathEstimate, countsFrontier, type Sizes } from '../flowControl/PathEstimate.js'
 import { FIN_LANE, WireMux, lossyOf, type Turn, type WireQueue } from '../flowControl/WireMux.js'
 import { encode, lengthBytes, writeMessageFrame, type Receipt } from './frame.js'
@@ -156,7 +156,7 @@ class SocketSender implements WireQueue {
     // What waits for room keeps its busy run going, however empty the path gets meanwhile.
     this.path.rests(blocked !== null)
     // Data waits: the receipt the ask asks for frees room, or another wire frees copies.
-    if (blocked === 'copies') this.timer = unrefTimer(setTimeout(this.lookAgain, WIRE_MARK_GAP_MS))
+    if (blocked === 'copies') this.timer = unrefTimer(setTimeout(this.lookAgain, WIRE_COPY_RETRY_MS))
   }
 
   private readonly lookAgain = (): void => {

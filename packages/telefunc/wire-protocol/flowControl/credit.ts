@@ -19,7 +19,7 @@ interface CreditOwner {
   demand(axes: number): void
   /** On a server: whether it holds enough that this side grants no more credit. */
   holdsEnough?(): boolean
-  /** In ms, how long a grant that rides waits for the next frame this side sends: 0 where feedback costs nothing. */
+  /** In ms, how long a grant that rides waits at most for the next frame this side sends. */
   rideMs?(): number
 }
 

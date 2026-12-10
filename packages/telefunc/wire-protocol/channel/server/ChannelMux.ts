@@ -135,7 +135,7 @@ type DetachReason = WireClose | 'recoveryFailed'
 type Arrival = 'read' | 'uncounted' | 'pieced'
 
 type WireState = {
-  pingTimer: DeadlineTimer
+  deadWireTimer: DeadlineTimer
   /** When the wire last delivered a frame, or the ping deadline was last set. */
   lastReceivedAt: number
   /** The frames the page sends in PIECEs, put back together. */
@@ -284,7 +284,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry: WireEntry = {
       wire,
       state: {
-        pingTimer: new DeadlineTimer({ unref: true }),
+        deadWireTimer: new DeadlineTimer({ unref: true }),
         lastReceivedAt: 0,
         fragments: new Fragments(),
         pongedAt: performance.now(),
@@ -311,7 +311,7 @@ class ChannelMux implements UpgradeStagesOwner {
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
     if (connId !== null) this.wiresByConnId.set(connId, wire)
-    this.resetPingTimer(entry)
+    this.resetDeadWireTimer(entry)
   }
 
   async onWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<void> {
@@ -392,7 +392,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
   private dispose(entry: WireEntry, reason: WireClose): void {
     const { wire } = entry
-    entry.state.pingTimer.disarm()
+    entry.state.deadWireTimer.disarm()
     entry.state.awaited.stop()
     entry.sender.close()
     this.stages.clear(wire)
@@ -682,7 +682,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
   private handlePing(entry: WireEntry, ended: PingEntry[]): void {
     assertProtocol(ended.length <= MAX_CHANNELS_PER_CONNECTION, 'PING over entry cap')
-    this.resetPingTimer(entry)
+    this.resetDeadWireTimer(entry)
     // The session's channels acknowledge what arrived, so the page's replay lets it go.
     if (!entry.state.messagePinged) {
       entry.state.messagePinged = true
@@ -912,7 +912,7 @@ class ChannelMux implements UpgradeStagesOwner {
 
   private settleReconcile(entry: WireEntry, ctrl: ReconcilePayload, isBarrier: boolean): ReconcileOutcome {
     const { state } = entry
-    this.resetPingTimer(entry)
+    this.resetDeadWireTimer(entry)
     const held = entry.holds
     // The session keeps its id for its life. One the server has no record of starts under the id the page named, which
     // the page made: its end is then kept under that id from its first wire on.
@@ -1162,7 +1162,7 @@ class ChannelMux implements UpgradeStagesOwner {
   }
 
   /** A wire that closed keeps no timer. */
-  private resetPingTimer(entry: WireEntry): void {
+  private resetDeadWireTimer(entry: WireEntry): void {
     if (entry.closed !== null) return
     entry.state.lastReceivedAt = performance.now()
     this.armPingDeadline(entry, entry.state.lastReceivedAt + this.pingDeadlineOf(entry))
@@ -1171,7 +1171,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Checks for a dead wire after giving already-queued socket reads a chance to run. */
   private armPingDeadline(entry: WireEntry, dueAt: number, recheck = false): void {
     const { wire, state } = entry
-    state.pingTimer.arm(dueAt, () => {
+    state.deadWireTimer.arm(dueAt, () => {
       // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes: a frame
       // larger than what crosses in that time on the slowest link comes in PIECEs.
       const deadline = this.pingDeadlineOf(entry)
