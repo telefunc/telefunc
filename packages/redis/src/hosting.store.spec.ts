@@ -1,7 +1,6 @@
 // A member counts as a participant only while its own lease can host, as the store observes it beside the member's
 // cell, on the oldest and the newest Redis and Valkey Telefunc supports: a lease claimed by a reap, lapsed or removed
-// hosts no one, whatever the order of the reads and the reaps around it. A view that keeps such a member for its leave
-// is a row of packages/room/src/server/store/hosting.spec.ts alone: it waits for the view's own roster reconcile.
+// hosts no one, whatever the order of the reads and the reaps around it.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
