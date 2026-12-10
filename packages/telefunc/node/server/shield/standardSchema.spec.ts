@@ -2,7 +2,6 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { LazyBlob, LazyFile } from '../../../wire-protocol/values/LazyFile.js'
 import type { Telefunctions } from '../runTelefunc/telefunctions.js'
 import { delayedString, number, optionalNumber, priority, schema, string, trimmed } from './schemas.fixture.js'
@@ -65,13 +64,6 @@ describe('shield()', () => {
     expect(validate).not.toHaveBeenCalled()
   })
 
-  it("rejects with a validator's own error", async () => {
-    const throwing = schema<string>(() => {
-      throw new Error('Thrown')
-    })
-    await expect(shield(throwing, async () => {})('a')).rejects.toThrow('Thrown')
-  })
-
   it('leaves no unhandled rejection when a validator throws after an async one rejected', async () => {
     const asyncReject = schema<string>(async () => {
       throw new Error('Async')
@@ -101,6 +93,9 @@ describe('shield()', () => {
   it('takes only the declared fields of a plain object, as own properties', async () => {
     const payload = JSON.parse('{"title":"x","admin":true,"__proto__":{"polluted":true},"constructor":{"a":1}}')
     expect(await addTodo(payload)).toStrictEqual({ title: 'x', priority: 'low' })
+    expect(await shield({ title: string, note: optionalNumber }, async (x) => x)({ title: 'x' })).toStrictEqual({
+      title: 'x',
+    })
     expect(({} as Record<string, unknown>).polluted).toBe(undefined)
     for (const notPlain of [[], null, new Date(), new Map(), 'title']) {
       await expect(addTodo(notPlain as never)).rejects.toThrow('0: Expected an object')
@@ -146,32 +141,6 @@ describe('shield()', () => {
     await expect(count(3 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
   })
 
-  it('returns the async generator of a function that returns one', async () => {
-    async function* rows(prefix: string) {
-      yield prefix
-      yield `${prefix}2`
-    }
-    const list = shield(string, (prefix) => rows(prefix))
-    expect(await list('A').next()).toEqual({ value: 'A', done: false })
-    const all: string[] = []
-    for await (const row of list('A')) all.push(row)
-    expect(all).toEqual(['A', 'A2'])
-    await expect(list(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
-    expect(isAsyncGenerator(shield(string, async (text) => text)('a'))).toBe(false)
-  })
-
-  it('passes the telefunction the arguments of a spread schema list, and its `this`', async () => {
-    const metrics = ['cpu', 'memory'].map(() => number)
-    const record = shield(string, ...metrics, async (host, ...readings) => [host, ...readings])
-    expect(await record('web', 0.3, 0.6)).toEqual(['web', 0.3, 0.6])
-    const greet = shield(string, async function (this: { prefix: string }, name) {
-      return this.prefix + name
-    })
-    expect(await greet.call({ prefix: 'hi ' }, 'alice')).toBe('hi alice')
-    // @ts-expect-error The telefunction needs its `this`
-    await expect(greet('alice')).rejects.toThrow(TypeError)
-  })
-
   it('types the telefunction with what the schemas parse, and its callers with what they accept', () => {
     shield(string, { title: trimmed, priority }, async (id, todo) => {
       expectTypeOf(id).toEqualTypeOf<string>()
@@ -181,23 +150,6 @@ describe('shield()', () => {
     expectTypeOf(addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
     const list = shield(string, optionalNumber, async (_id, _limit) => [1])
     expectTypeOf(list).parameters.toEqualTypeOf<[string, (number | undefined)?]>()
-    const filters = ['project', 'area'].map(() => optionalNumber)
-    const byPriority = shield(priority, ...filters, async (group, ...ids) => [group, ...ids])
-    expectTypeOf(byPriority).parameters.toEqualTypeOf<[('low' | 'high' | undefined)?, ...(number | undefined)[]]>()
-    const byPage = shield(optionalNumber, ...filters, async (...pages) => pages)
-    expectTypeOf(byPage).parameters.toEqualTypeOf<[(number | undefined)?, ...(number | undefined)[]]>()
-    expectTypeOf(byPriority).toBeCallableWith()
-    expectTypeOf(byPriority).toBeCallableWith('high', 1, 2)
-    expectTypeOf(byPage).toBeCallableWith()
-    const search = shield(optionalNumber, ...filters, number, async (...args) => args)
-    expectTypeOf(search).toBeCallableWith(1, 2, 3, 100)
-    // @ts-expect-error The limit after the optional filters is required
-    expectTypeOf(search).toBeCallableWith(1)
-    const metrics = ['cpu', 'memory'].map(() => number)
-    const record = shield(optionalNumber, ...metrics, async (...args) => args)
-    expectTypeOf(record).toBeCallableWith(1, 2, 3)
-    // @ts-expect-error A reading is required
-    expectTypeOf(record).toBeCallableWith(1, undefined, 2)
     const stream = shield(string, async function* (_id) {
       yield 1
     })

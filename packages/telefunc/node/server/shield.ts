@@ -189,6 +189,7 @@ function shield<
 >(
   telefunctionShield: LegacyShieldArgs<TelefunctionArguments>,
   telefunction: Telefunction,
+  // The telefunction's own type when the returned telefunction has the same signature, which keeps its overloads and generics
 ): [keyof Telefunction, ReturnType<Telefunction>, ShieldedReturn<ReturnType<Telefunction>>] extends [
   never,
   TelefunctionReturn,
@@ -201,33 +202,37 @@ function shield<
     ) => ShieldedReturn<ReturnType<Telefunction>>
 function shield(...args: unknown[]): Function {
   const [arg1, arg2] = args
-  if (args.length === 2 && isTelefunction(arg1)) {
-    assertUsage(
-      !isStandardSchema(arg2) || isVerifier(arg2),
-      '[shield(telefunction, schema)] Pass the schemas before the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
-    )
-    assertUsage(
-      Array.isArray(arg2) || isVerifierTuple(arg2),
-      '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`. Example of wrong usage: `shield(telefunction, shield.type.string)`.',
-    )
-    assertNotShielded(arg1)
-    assertWarning(
-      false,
-      '[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example `export const onNewTodo = shield([shield.type.string], async (text) => {})`. See https://telefunc.com/shield',
-      { onlyOnce: true },
-    )
-    installShield(arg1, Array.isArray(arg2) ? shieldType.tuple(...arg2) : arg2)
-    return arg1
-  }
-  if (args.length === 2 && Array.isArray(arg1) && isTelefunction(arg2)) {
-    return shieldWithTypes(arg2, arg1)
-  }
+  if (args.length === 2 && isTelefunction(arg1)) return shieldTelefunctionFirst(arg1, arg2)
+  if (args.length === 2 && Array.isArray(arg1) && isTelefunction(arg2)) return shieldWithTypes(arg2, arg1)
   return shieldWithSchemas(args)
 }
 
 namespace shield {
   /** The validated TypeScript type of a schema, a `shield.type.*` validator, or a `{ field: schema }` map. */
   export type infer<T extends ShieldArg> = InferOutput<T>
+}
+
+/** The deprecated `shield(telefunction, [...])`: it installs the shield on the telefunction and returns it. */
+function shieldTelefunctionFirst(telefunction: Telefunction, telefunctionShield: unknown): Function {
+  assertUsage(
+    !isStandardSchema(telefunctionShield) || isVerifier(telefunctionShield),
+    '[shield(telefunction, schema)] Pass the schemas before the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
+  )
+  assertUsage(
+    Array.isArray(telefunctionShield) || isVerifierTuple(telefunctionShield),
+    '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`. Example of wrong usage: `shield(telefunction, shield.type.string)`.',
+  )
+  assertNotShielded(telefunction)
+  assertWarning(
+    false,
+    '[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example `export const onNewTodo = shield([shield.type.string], async (text) => {})`. See https://telefunc.com/shield',
+    { onlyOnce: true },
+  )
+  installShield(
+    telefunction,
+    Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield,
+  )
+  return telefunction
 }
 
 function isTelefunction(thing: unknown): thing is Telefunction {
@@ -249,16 +254,12 @@ function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): 
   assertNotShielded(handler)
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = shieldType.tuple(...telefunctionShield)
-  const telefunction = wrapShieldedHandler(handler, (args) => {
-    const verified = verifyOuter(verifier, args)
-    if (verified !== true) throw new ShieldValidationError(verified)
-    return args
-  })
-  shieldWrappers.set(telefunction, { handler })
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
   installShield(handler, verifier)
-  installShield(telefunction, verifier)
-  return telefunction
+  return wrapShieldedHandler(handler, (args) => {
+    const verified = verifyOuter(verifier, args)
+    return verified === true ? args : verified
+  })
 }
 
 function shieldWithSchemas(args: unknown[]): Function {
@@ -274,11 +275,15 @@ function shieldWithSchemas(args: unknown[]): Function {
   assertNotShielded(handler)
   args.forEach((shieldArg, i) => assertShieldArg(shieldArg, `argument ${i}`))
   const shieldArgs = args as ShieldArg[]
-  const parse = (telefunctionArgs: unknown[]) => validateArguments(shieldArgs, telefunctionArgs)
-  const telefunction = wrapShieldedHandler(handler, (telefunctionArgs) => {
-    const parsed = parse(telefunctionArgs)
+  return wrapShieldedHandler(handler, (telefunctionArgs) => validateArguments(shieldArgs, telefunctionArgs))
+}
+
+function wrapShieldedHandler(handler: Function, parse: ShieldWrapper['parse']): Function {
+  const validate = (args: unknown[]) => {
+    const parsed = parse(args)
     return isPromise(parsed) ? unwrapParsedAsync(parsed) : unwrapParsed(parsed)
-  })
+  }
+  const telefunction = callValidated(handler, validate)
   shieldWrappers.set(telefunction, { handler, parse })
   return telefunction
 }
@@ -290,11 +295,8 @@ async function unwrapParsedAsync(parsed: Promise<unknown[] | string>): Promise<u
   return unwrapParsed(await parsed)
 }
 
-/** Validates a call from the server. `runTelefunc()` validates a call from a client, then calls the handler itself. */
-function wrapShieldedHandler(
-  handler: Function,
-  validate: (args: unknown[]) => unknown[] | Promise<unknown[]>,
-): Function {
+/** Validates a call from the server. `runTelefunc()` validates a call from a client with `parse()`, then calls the handler itself. */
+function callValidated(handler: Function, validate: (args: unknown[]) => unknown[] | Promise<unknown[]>): Function {
   if (handler instanceof AsyncGeneratorFunction) {
     return async function* (this: unknown, ...telefunctionArgs: unknown[]) {
       const context = getRawContext()
@@ -321,7 +323,7 @@ function wrapShieldedHandler(
       const parsedArgs = validate(telefunctionArgs)
       if (isPromise(parsedArgs)) return callAfterValidation(handler, this, parsedArgs, getRawContext())
       const result = handler.apply(this, parsedArgs)
-      // A function that returns an async generator keeps returning it, as without shield()
+      // A function that returns an async generator keeps returning it when validation passes synchronously
       return isAsyncGenerator(result) ? result : Promise.resolve(result)
     } catch (err) {
       return Promise.reject(err)
@@ -341,7 +343,8 @@ async function callAfterValidation(
 
 type ShieldWrapper = {
   handler: Function
-  parse?: (args: unknown[]) => unknown[] | string | Promise<unknown[] | string>
+  /** The parsed arguments, or why they are invalid */
+  parse: (args: unknown[]) => unknown[] | string | Promise<unknown[] | string>
 }
 const { shieldWrappers } = getGlobalObject('shield.ts', {
   shieldWrappers: new WeakMap<Function, ShieldWrapper>(),

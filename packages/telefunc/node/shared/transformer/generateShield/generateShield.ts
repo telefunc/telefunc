@@ -301,65 +301,43 @@ function walkSites(
   callableExpr: (typeRef: string) => string,
   out: { segments: string[]; name: string; expr: string }[],
   shieldsEscapedName: string,
-  segments: string[] = [],
-  seen: Set<ts.Type> = new Set(),
 ): void {
-  if (type.getCallSignatures().length > 0) {
-    out.push({ segments, name: callableName, expr: callableExpr(typeRef) })
-    return
-  }
-  const shieldsProp = type.getProperty(shieldsEscapedName)
-  if (shieldsProp) {
-    // Every entry gets a shield — no skips. `never`, `void`, `undefined` all map to concrete
-    // runtime verifiers via `ShieldStr` (`__telefunc_t.never` rejects everything;
-    // `__telefunc_t.const(undefined)` accepts only undefined). Skipping here would let a
-    // non-TS client bypass the type contract for positions TypeScript marks uninhabited.
-    for (const entry of shieldsProp.getTypeAtLocation(locationNode).getProperties()) {
-      const name = entry.getName()
-      out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, '${name}'>>}]\`` })
-    }
-    return
-  }
-  // Stops a self-referencing type on the current path; siblings sharing a type are still walked
-  if (seen.has(type.compilerType)) return
-  seen.add(type.compilerType)
-  try {
-    if (type.isTuple()) {
-      type.getTupleElements().forEach((el, i) => {
-        walkSites(
-          el,
-          `${typeRef}[${i}]`,
-          locationNode,
-          callableName,
-          callableExpr,
-          out,
-          shieldsEscapedName,
-          [...segments, String(i)],
-          seen,
-        )
-      })
+  // The types on the current path: a self-referencing type stops there, siblings sharing a type are still walked
+  const path = new Set<ts.Type>()
+  walk(type, typeRef, [])
+
+  function walk(type: Type, typeRef: string, segments: string[]): void {
+    if (type.getCallSignatures().length > 0) {
+      out.push({ segments, name: callableName, expr: callableExpr(typeRef) })
       return
     }
-    // A mapped type is what a `shield()` field map's argument type resolves to
-    if (type.isAnonymous() || (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0) {
+    const shieldsProp = type.getProperty(shieldsEscapedName)
+    if (shieldsProp) {
+      // Every entry gets a shield — no skips. `never`, `void`, `undefined` all map to concrete
+      // runtime verifiers via `ShieldStr` (`__telefunc_t.never` rejects everything;
+      // `__telefunc_t.const(undefined)` accepts only undefined). Skipping here would let a
+      // non-TS client bypass the type contract for positions TypeScript marks uninhabited.
+      for (const entry of shieldsProp.getTypeAtLocation(locationNode).getProperties()) {
+        const name = entry.getName()
+        out.push({ segments, name, expr: `\`[\${ShieldStr<ShieldField<${typeRef}, '${name}'>>}]\`` })
+      }
+      return
+    }
+    if (path.has(type.compilerType)) return
+    path.add(type.compilerType)
+    if (type.isTuple()) {
+      type.getTupleElements().forEach((el, i) => walk(el, `${typeRef}[${i}]`, [...segments, String(i)]))
+    } else if (
+      type.isAnonymous() ||
+      // A mapped type is what a `shield()` field map's argument type resolves to
+      (type.getObjectFlags() & ts.ObjectFlags.Mapped) !== 0
+    ) {
       for (const prop of type.getProperties()) {
         const name = prop.getName()
-        const propType = prop.getTypeAtLocation(locationNode)
-        walkSites(
-          propType,
-          `${typeRef}['${name}']`,
-          locationNode,
-          callableName,
-          callableExpr,
-          out,
-          shieldsEscapedName,
-          [...segments, name],
-          seen,
-        )
+        walk(prop.getTypeAtLocation(locationNode), `${typeRef}['${name}']`, [...segments, name])
       }
     }
-  } finally {
-    seen.delete(type.compilerType)
+    path.delete(type.compilerType)
   }
 }
 

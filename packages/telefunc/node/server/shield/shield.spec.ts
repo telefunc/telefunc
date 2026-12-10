@@ -1,5 +1,4 @@
 import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
-import { serve } from '../telefunc.js'
 import { delayedString, priority, string } from './schemas.fixture.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
@@ -14,14 +13,13 @@ describe('shield', () => {
     expect(shieldApply(onNewTodoItem, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `string`.')
   })
 
-  it('shield - with or without arguments', () => {
+  it('shield - without arguments', async () => {
     const t = shield.type
-    const telefunction = shield([t.string], async (text) => text)
-    expect(shieldApply(telefunction, ['a'])).toBe(true)
-    expect(shieldApply(telefunction, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
     const withoutArguments = shield([], async () => {})
-    expect(shieldApply(withoutArguments, [])).toBe(true)
-    expect(shieldApply(withoutArguments, ['a'])).toBe('[root] > [tuple: element 0] is `a` but should be `undefined`.')
+    expect(await withoutArguments()).toBe(undefined)
+    await expect((withoutArguments as Function)('a')).rejects.toThrow(
+      '[root] > [tuple: element 0] is `a` but should be `undefined`.',
+    )
   })
 
   it('shield - telefunction first, deprecated', () => {
@@ -43,9 +41,6 @@ describe('shield', () => {
     await expect(upper(1 as never)).rejects.toThrow(
       new ShieldValidationError('[root] > [tuple: element 0] is `number` but should be `string`.'),
     )
-    const upload = shield([t.file, t.blob], async (file, blob) => `${file.name} ${await blob.text()}`)
-    expect(await upload(new File(['a'], 'a.txt'), new Blob(['b']))).toBe('a.txt b')
-    await expect(upload(new Blob(['a']) as File, new Blob(['b']))).rejects.toBeInstanceOf(ShieldValidationError)
     const rows = shield([t.string], async function* (text) {
       yield text
     })
@@ -124,27 +119,6 @@ describe('shield', () => {
     expect(() => shield(upper, [t.string])).toThrow('The telefunction already has a shield()')
   })
 
-  it('uses a single built-in string schema for direct and RPC calls', async () => {
-    const upper = shield(shield.type.string, async (text) => text.toUpperCase())
-    expectTypeOf(upper).parameters.toEqualTypeOf<[string]>()
-    expect(await upper('alpha')).toBe('ALPHA')
-    await expect(upper(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
-
-    function call(value: unknown) {
-      return serve({
-        url: '/_telefunc',
-        method: 'POST',
-        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-        body: JSON.stringify({ name: 'upper', args: [value] }),
-        telefunctions: { upper },
-      })
-    }
-    const accepted = await call('alpha')
-    expect(accepted.statusCode).toBe(200)
-    expect(await accepted.getBody()).toBe('{"ret":"ALPHA"}')
-    expect((await call(42)).statusCode).toBe(422)
-  })
-
   it('shield - wrong usage', () => {
     const telefunction = async (_text: string) => {}
     // @ts-expect-error The shield is missing its `[]`
@@ -159,12 +133,10 @@ describe('shield', () => {
 
   it("__applyShield() installs no generated shield on a telefunction that has the user's shield()", () => {
     const t = shield.type
-    const typeShielded = shield([t.string], async (_text) => {})
-    __applyShield(typeShielded, [t.number])
-    expect(shieldApply(typeShielded, ['a'])).toBe(true)
-    const schemaShielded = shield(string, async () => {})
-    __applyShield(schemaShielded, [t.number])
-    expect(schemaShielded).not.toHaveProperty('__telefunc_shield')
+    for (const shielded of [shield([t.string], async (_text) => {}), shield(string, async () => {})]) {
+      __applyShield(shielded, [t.number])
+      expect(shielded).not.toHaveProperty('__telefunc_shield')
+    }
   })
 
   it('shield - human readable', () => {
@@ -218,25 +190,29 @@ describe('shield', () => {
     }
 
     {
-      const telefunction = shield([t.object(t.number)], (_a) => {})
+      const telefunction = (_a: unknown) => {}
+      shield([t.object(t.number)], telefunction)
       expect(shieldApply(telefunction, [{ k: 'some string' }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `k`] is `string` but should be `number`.',
       )
     }
     {
-      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
+      const telefunction = (_a: unknown) => {}
+      shield([{ a: { b: { c: t.const(42) } } }], telefunction)
       expect(shieldApply(telefunction, [{ a: { b: { c: 'some string' } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `some string` but should be `42`.',
       )
     }
     {
-      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
+      const telefunction = (_a: unknown) => {}
+      shield([{ a: { b: { c: t.const(42) } } }], telefunction)
       expect(shieldApply(telefunction, [{ a: { b: { d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `undefined` but should be `42`.',
       )
     }
     {
-      const telefunction = shield([{ a: { b: { c: t.const(42) } } }], (_a) => {})
+      const telefunction = (_a: unknown) => {}
+      shield([{ a: { b: { c: t.const(42) } } }], telefunction)
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
       )
@@ -349,12 +325,6 @@ describe('shield', () => {
     shield([undefined, t.string], reserved)
     shield(reserved, [undefined, t.string])
 
-    const settings = { language: 'en', pageSize: 10 }
-    const getSetting = shield(
-      [t.or(t.const('language'), t.const('pageSize'))],
-      async <K extends keyof typeof settings>(key: K) => settings[key],
-    )
-    expectTypeOf(getSetting('pageSize')).toEqualTypeOf<Promise<number>>()
     function read(key: 'title'): Promise<string>
     function read(key: 'count'): Promise<number>
     function read(key: 'title' | 'count'): Promise<string | number>

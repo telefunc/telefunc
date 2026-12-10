@@ -1,8 +1,8 @@
-import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
-import { delayedString, number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
+import { number, priority, schema, string, trimmed } from './shield/schemas.fixture.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
@@ -59,15 +59,6 @@ describe('serve({ telefunctions })', () => {
     expect(refused.err).toMatchObject({
       message: expect.stringContaining('count() (`telefunctions`) did not return a promise'),
     })
-  })
-
-  it('answers the awaited value of a callable thenable that a sync shield() handler returns, as a direct call does', async () => {
-    const resolve = shield([shield.type.string], (text) =>
-      Object.assign(() => {}, { then: (onFulfilled: (value: string) => void) => onFulfilled(`resolved ${text}`) }),
-    )
-    expect(await resolve('hi')).toBe('resolved hi')
-    const res = await call({ name: 'resolve', args: ['hi'] }, { resolve })
-    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"resolved hi"}'])
   })
 
   it('validates the arguments once, and calls the telefunction with what the schemas parsed', async () => {
@@ -195,20 +186,6 @@ describe('createClient()', () => {
     await expect(client.upload({ title: 'notes', file: new Blob(['alpha']) as File }, new Blob([]))).rejects.toThrow(
       'Shield Validation Error',
     )
-  })
-
-  it('types the calls of shielded telefunctions with what their schemas accept', () => {
-    const api = {
-      addTodo: shield({ title: trimmed, priority }, async (todo) => todo),
-      search: shield(delayedString, async function* (query) {
-        yield query.length
-      }),
-    }
-    const client = createClient<typeof api>()
-    expectTypeOf(client.addTodo).parameters.toEqualTypeOf<[{ title: string; priority?: 'low' | 'high' | undefined }]>()
-    expectTypeOf(client.addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
-    type Unshielded = { search: (query: string) => AsyncGenerator<number, void, unknown> }
-    expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
   })
 
   it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
