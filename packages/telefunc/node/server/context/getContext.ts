@@ -2,12 +2,15 @@ export { getContext }
 export { provideTelefuncContext }
 export { PROVIDED_CONTEXT }
 export { WITHHELD_CONTEXT }
+export { composeContext }
+export { withoutContext }
 export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isObject } from '../../../utils/isObject.js'
-import { getRawContext, provideContext, restoreContext, isAsyncMode } from './context.js'
+import { getRawContext, restoreContext } from './context.js'
+import type { Context } from './context.js'
 import { REQUEST_CONTEXT } from './requestContext.js'
 import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
@@ -22,12 +25,10 @@ function getContext<Context extends object = Telefunc.Context>(): Context & Tele
     !raw?.[WITHHELD_CONTEXT],
     "[getContext()] A server-side callback that delivers other users' messages has no context: read the context before you subscribe",
   )
-  if (!raw) {
-    if (isAsyncMode()) {
-      assertUsage(false, '[getContext()] Make sure to call provideTelefuncContext() before calling getContext()')
-    }
-    assertUsage(false, '[getContext()] Cannot access context object, see https://telefunc.com/getContext#access')
-  }
+  assertUsage(
+    raw,
+    '[getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access',
+  )
   const providedContext = (raw[PROVIDED_CONTEXT] ?? {}) as Context
   assert(isObject(providedContext))
 
@@ -55,21 +56,42 @@ type TelefuncBuiltins = {
   signal: AbortSignal
 }
 
-function provideTelefuncContext<Context extends object = Telefunc.Context>(context: Context): void
-function provideTelefuncContext<Context extends object, Result>(context: Context, fn: () => Result): Result
-function provideTelefuncContext(context: object, fn?: () => unknown): unknown {
-  /* TO-DO/eventually: check whether it's possible to deprecate Async Hooks for Nuxt.
-  assertWarning(false, 'provideTelefuncContext() is deprecated', { onlyOnce: true })
-  */
-  assertUsage(isObject(context), '[provideTelefuncContext()] Argument `context` should be an object')
+function provideTelefuncContext<Context extends object, Result>(context: Context, fn: () => Result): Result {
+  assertUsage(isObject(context), '[provideTelefuncContext(context, fn)] Argument `context` should be an object')
   assertUsage(
-    arguments.length === 1 || isCallable(fn),
-    '[provideTelefuncContext(context, fn)] Argument `fn` should be a function',
-  )
-  if (fn) return restoreContext({ [PROVIDED_CONTEXT]: context }, fn)
-  assertUsage(
-    isAsyncMode(),
+    arguments.length >= 2,
     '[provideTelefuncContext(context, fn)] Argument `fn` missing, see https://telefunc.com/migration/provideTelefuncContext',
   )
-  provideContext(context)
+  assertUsage(isCallable(fn), '[provideTelefuncContext(context, fn)] Argument `fn` should be a function')
+  return restoreContext(composeContext(context), fn)
+}
+
+/** A new scope keeps the keys of the current one: `provided` adds to its provided context and overrides its keys. A
+ *  withheld context stays with the callback that withholds it. */
+function composeContext(provided: object | null | undefined): Context {
+  const { [WITHHELD_CONTEXT]: _withheld, ...context }: Context = getRawContext() ?? {}
+  if (provided) {
+    const parentProvided = context[PROVIDED_CONTEXT] as object | undefined
+    context[PROVIDED_CONTEXT] = parentProvided ? mergeProperties(parentProvided, provided) : provided
+  }
+  return context
+}
+
+/** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers other users' messages gets no
+ *  user's context, whoever's code delivered the message. */
+function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
+  const raw = getRawContext()
+  // Outside any context there is none to withhold, and inside a withheld one it is withheld already.
+  if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
+  // An adapter's scope stays: on Cloudflare, the session a publish or subscribe from `fn` goes through.
+  const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
+  return restoreContext({ ...adapterScope, [WITHHELD_CONTEXT]: true }, () => fn(...args))
+}
+
+// Keeps getters, which `getContext()` reads on each call.
+function mergeProperties(target: object, source: object): object {
+  return Object.defineProperties(
+    {},
+    { ...Object.getOwnPropertyDescriptors(target), ...Object.getOwnPropertyDescriptors(source) },
+  )
 }

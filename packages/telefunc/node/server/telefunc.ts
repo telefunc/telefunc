@@ -2,7 +2,7 @@ export { serve, serveDurableObject, serveNode, telefunc }
 export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
-import { Telefunc } from './context/getContext.js'
+import { Telefunc, composeContext } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
@@ -101,7 +101,7 @@ async function runRequest(
     gcRegistry,
   }
   try {
-    const context = await resolveContext(httpRequest.context, httpRequestResolved.request)
+    const context = composeContext(await resolveContext(httpRequest.context, httpRequestResolved.request))
     const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
     // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
     const { readable } = httpRequestResolved
