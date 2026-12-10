@@ -1,10 +1,9 @@
 export { throwAbortError, throwIfAborted, abortable, makeAbortError, throwBugError, makeBugError }
 
-import { createDeferred } from '../../utils/createDeferred.js'
+import { settledOrAborted } from '../../utils/settledOrAborted.js'
 import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import { createAbortError } from '../../shared/Abort.js'
 import { callOnAbortListeners } from './onAbort.js'
-import type { CallAbort } from './CallAbort.js'
 import { STATUS_BODY_INTERNAL_SERVER_ERROR } from '../../shared/constants.js'
 
 function makeAbortError(abortValue: unknown, messageOrContext?: string | TelefuncId) {
@@ -18,32 +17,21 @@ function throwAbortError(telefunctionName: string, telefuncFilePath: string | un
 }
 
 /** Where a call resumes after an `await`: an abort in between ends it there, before it starts anything more. */
-function throwIfAborted(call: TelefuncId & { abort: CallAbort }) {
+function throwIfAborted(call: TelefuncId & { abort: { signal: AbortSignal } }) {
   if (call.abort.signal.aborted) throwAbortError(call.telefunctionName, call.telefuncFilePath, undefined)
 }
 
-const ABORTED = Symbol('ABORTED')
-
 /** Waits for what `start()` returns unless the call is aborted: an abort rejects at once, and an aborted call starts
  *  nothing. */
-async function abortable<T>(call: TelefuncId & { abort: CallAbort }, start: () => Promise<T>): Promise<Awaited<T>> {
+async function abortable<T>(
+  call: TelefuncId & { abort: { signal: AbortSignal } },
+  start: () => Promise<T>,
+): Promise<T> {
   throwIfAborted(call)
-  const { signal } = call.abort
-  const aborted = createDeferred<typeof ABORTED>()
-  const onAbort = () => aborted.resolve(ABORTED)
-  signal.addEventListener('abort', onAbort, { once: true })
-  let result: Awaited<T> | typeof ABORTED
-  try {
-    result = await Promise.race([start(), aborted.promise])
-  } catch (err) {
-    // A rejection that the abort caused ends the call as aborted.
-    if (!signal.aborted) throw err
-    result = ABORTED
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
-  if (result === ABORTED) throwAbortError(call.telefunctionName, call.telefuncFilePath, undefined)
-  return result
+  const started = start()
+  await settledOrAborted(started, call.abort.signal)
+  throwIfAborted(call)
+  return started
 }
 
 function getAbortMessage(messageOrContext?: string | TelefuncId) {
