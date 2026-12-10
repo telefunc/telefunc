@@ -14,7 +14,7 @@ import {
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
-type AppContext = { user: string; role?: string }
+type AppContext = { user: string }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5))
 
