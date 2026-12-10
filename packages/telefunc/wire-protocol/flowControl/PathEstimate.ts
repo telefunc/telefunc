@@ -244,9 +244,10 @@ class PathEstimate {
   /** Whether `unmarked` bytes, `since` ms after the last mark, call for a prompt mark (`takeDueMark`). */
   private prompts(unmarked: number, since: number): boolean {
     if (this.state !== 'calm' && since >= this.cadence) return true
-    if (unmarked < WIRE_MARK_MIN_BYTES) return false
+    // Its receipt's delivery rate spans the busy run from its start, so the run's bytes make its train.
     const secondOfRun = !this.measured && this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES
-    return secondOfRun || (since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight)
+    if (secondOfRun) return true
+    return unmarked >= WIRE_MARK_MIN_BYTES && since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight
   }
 
   /** Whether a mark its receiver answers at once is unanswered: an ask, or where receipts go as they are written, any
