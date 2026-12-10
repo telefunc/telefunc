@@ -3,6 +3,7 @@ export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Se
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -136,6 +137,8 @@ type Arrival = 'read' | 'uncounted' | 'pieced'
 
 type WireState = {
   deadWireTimer: DeadlineTimer
+  /** Each ping interval, busy wire or not, the session's channels acknowledge what arrived. */
+  beat: ReturnType<typeof setInterval>
   /** When the wire last delivered a frame, or the ping deadline was last set. */
   lastReceivedAt: number
   /** The frames the page sends in PIECEs, put back together. */
@@ -143,8 +146,6 @@ type WireState = {
   recvChain: Promise<unknown> | null
   /** A message can complete at most one RECONCILE or BARRIER. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
-  /** Whether a PING of this message acknowledged the session's channels: the message's other PINGs don't again. */
-  messagePinged: boolean
   recvBacklog: RecvBacklog
   awaited: AwaitedChannels
   /** Channels attaching in this turn, before its session holds them: what they send counts in the headroom too. */
@@ -284,11 +285,11 @@ class ChannelMux implements UpgradeStagesOwner {
       wire,
       state: {
         deadWireTimer: new DeadlineTimer({ unref: true }),
+        beat: unrefTimer(setInterval(() => this.onBeat(entry), this.options.pingInterval)),
         lastReceivedAt: 0,
         fragments: new Fragments(),
         recvChain: null,
         messageReconcile: null,
-        messagePinged: false,
         recvBacklog,
         awaited: new AwaitedChannels({ backlog: recvBacklog, waits: this.registrationWaits }),
         attaching,
@@ -391,6 +392,7 @@ class ChannelMux implements UpgradeStagesOwner {
   private dispose(entry: WireEntry, reason: WireClose): void {
     const { wire } = entry
     entry.state.deadWireTimer.disarm()
+    clearInterval(entry.state.beat)
     entry.state.awaited.stop()
     entry.sender.close()
     this.stages.clear(wire)
@@ -426,7 +428,6 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return Promise.resolve(null)
     entry.state.messageReconcile = null
-    entry.state.messagePinged = false
     // One read: every frame of the message arrived with it.
     entry.sender.ingress.arrived(performance.now())
     const arrival = counted ? 'read' : 'uncounted'
@@ -679,12 +680,12 @@ class ChannelMux implements UpgradeStagesOwner {
   /** A PING fills the page's silence: half an interval of the server's answers it. */
   private handlePing(entry: WireEntry): void {
     this.resetDeadWireTimer(entry)
-    // The session's channels acknowledge what arrived, so the page's replay lets it go.
-    if (!entry.state.messagePinged) {
-      entry.state.messagePinged = true
-      for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
-    }
     this.fillSilence(entry, performance.now(), this.options.pingInterval / 2)
+  }
+
+  /** The session's channels acknowledge what arrived, which rides, so the page's replay lets it go. */
+  private onBeat(entry: WireEntry): void {
+    for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
   }
 
   /** The page let go of these channels: as a RECONCILE's `released`, on the wire that holds its session, after the

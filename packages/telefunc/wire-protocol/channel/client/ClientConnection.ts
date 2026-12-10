@@ -53,6 +53,10 @@ interface MuxChannel {
   _onGrant(row: GrantRow): void
   /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
   _onDemand(axes: number, round: number): void
+  /** It acknowledges what arrived since its last grant, which rides. */
+  _acknowledge(): void
+  /** The page answered the newest of what arrived on it. */
+  _answered(): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
@@ -251,7 +255,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
       return encode.ackRes(ix, seq, ackedSeq, error, ACK_STATUS.ERROR)
     })
-    if (sent !== null && ackedSeq === lastSeq) channel._attach.receiveCredit.answered()
+    if (sent !== null && ackedSeq === lastSeq) channel._answered()
   }
 
   abortReasonLimit(channel: MuxChannel): AbortReasonLimit {
