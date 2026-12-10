@@ -310,10 +310,9 @@ class PathEstimate {
     const { span } = timing
     const prior = span === null ? undefined : this.marks.find((each) => each.id === span.mark)
     const spanned = span !== null && prior !== undefined && prior.busy === mark.busy && mark.end > prior.end
-    const sentIn = spanned ? mark.at - prior.at : 0
-    const arrivedIn = spanned ? span.us / 1000 : 0
-    const spreads = spanned && arrivedIn - sentIn > QUEUE_SLACK_MS
-    this.time(mark, timing.arrivedMs, timing.writtenMs, at, spreads)
+    const lag = spanned ? span.us / 1000 - (mark.at - prior.at) : 0
+    const spreads = lag > QUEUE_SLACK_MS
+    this.time(mark, timing.arrivedMs, timing.writtenMs, at, lag)
     // The delivery rate: what was read since the mark went, over the longer of the span its sends took and the span its
     // receipts took.
     const delivered = this.took - mark.tookAt
@@ -328,9 +327,9 @@ class PathEstimate {
 
   /** A mark sent at `mark.at` arrived at `arrivedMs` and its receipt went at `writtenMs`, both of the peer's clock, and
    *  came back at `at`: `(a − s) − (w − r)` is the round trip without the peer's hold, which for a mark that rides is
-   *  the wait for a message to ride, not a gap in its feedback. `spreads`: the arrivals since the mark its receipt spans
-   *  fell `QUEUE_SLACK_MS` further behind their sends. */
-  private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number, spreads: boolean): void {
+   *  the wait for a message to ride, not a gap in its feedback. `lag`: in ms, how much further behind their sends the
+   *  arrivals since the mark its receipt spans fell, 0 where it spans none. */
+  private time(mark: Mark, arrivedMs: number, writtenMs: number, at: number, lag: number): void {
     const hold = (writtenMs - arrivedMs) >>> 0
     if (hold >= SEQ_SPAN / 2) return
     this.heardAt = at
@@ -339,13 +338,15 @@ class PathEstimate {
     const forward = arrived - mark.at
     const back = at - (arrived + hold)
     this.forwardLeast.add(forward, at)
+    // The spanned mark's own leg too: the first of a busy run rides its first bytes, onto an empty path.
+    this.forwardLeast.add(forward - lag, at)
     this.backLeast.add(back, at)
     // The forward leg and the least way back: a receipt that waited on its way says nothing of the path's.
     const rtt = Math.max(CLOCK_MS, forward + this.backLeast.least)
     const excess = forward - this.forwardLeast.least
     const slack = Math.max(QUEUE_SLACK_MS, this.baseRtt / 4)
     // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
-    const queues = excess > slack && spreads
+    const queues = excess > slack && lag > QUEUE_SLACK_MS
     this.queued = queues ? this.queued + 1 : 0
     this.onPrior = false
     if (queues) this.contend()

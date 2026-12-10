@@ -27,7 +27,7 @@ calm ──prompt mark, no rate──▶ measuring ──2 quiet rounds, rate me
 any  ──queue, or lossy value held once measured──▶ contested ──4 quiet rounds, none held──▶ calm
 ```
 
-- A **queue** is a forward leg past its least by more than `max(QUEUE_SLACK_MS, baseRtt / 4)`, where arrivals spread out past their sends. A **quiet round** is a timed receipt with no queue, a cadence after the last.
+- A **queue** is a forward leg past its least by more than `max(QUEUE_SLACK_MS, baseRtt / 4)`, where arrivals spread out past their sends. A receipt's span also gives the forward leg of the mark it spans back to, so the first mark of a busy run, riding its first bytes onto an empty path, times the least. A **quiet round** is a timed receipt with no queue, a cadence after the last.
 - **`calm` lossy values are ungated:** a value goes when the path is empty or `room() > 0`. Its marks ride, at most once per round trip or per `LOSSY_CONFIRM_SLACK_MS / 2`, whichever is longer.
 - **`measuring` (once measured), `contested`, and a capacity on its prior pace lossy values.** A value that finds no room waits in its `LossyStream`, where a newer one replaces those waiting once the path would carry the last of them no sooner than `baseRtt + feedbackGap + LOSSY_CONFIRM_SLACK_MS` after the oldest began to wait. Each value counts its frame's bytes.
 
