@@ -98,17 +98,24 @@ describe('with no rate measured', () => {
     expect(reqOf(path.takeDueMark(8, 'lossy')).demand).toBe(null)
   })
 
-  test("a pair across a path that stood empty isn't a rate", () => {
+  test('a few bytes the sender had measure no rate: a burst after them finds the send-ahead grown by what was read', () => {
+    const path = new PathEstimate()
+    path.handed(200)
+    path.receipt(receiptOf(200, reqOf(path.mark(0)).mark, 1), 2)
+    expect(path.measured).toBe(false)
+    expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES + 200)
+  })
+
+  test('a busy run that begins on an empty path is timed from its own start, not across the idle before it', () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)
-    const first = reqOf(path.mark(0)).mark
-    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, first, 5), 10)
+    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, reqOf(path.mark(0)).mark, 5), 10)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 10)
+    vi.advanceTimersByTime(100_000)
     path.rests(false)
     path.handed(WIRE_MARK_MIN_BYTES)
-    const second = reqOf(path.mark(100)).mark
-    const span = { mark: first, us: 200_000 }
-    path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, second, 205, span), 210)
-    expect(path.measured).toBe(false)
+    path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, reqOf(path.mark(100_000)).mark, 100_002), 100_005)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 5)
   })
 })
 
@@ -228,12 +235,17 @@ describe('riding marks', () => {
 })
 
 describe('the rate', () => {
-  test('two marks of one busy run measure the rate the link carried between them', () => {
+  /** What a round sent at once from an empty path delivers per ms: its bytes over their time on the link and the round
+   *  trip. */
+  const delivered = (bytes: number, { rate, oneWay }: { rate: number; oneWay: number }) =>
+    bytes / (bytes / rate + 2 * oneWay)
+
+  test('a receipt measures what the link delivered since its mark went', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
     send(64 * 1024)
     send(64 * 1024)
     deliver()
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
     expect(path.baseRtt).toBeGreaterThanOrEqual(400)
   })
 
@@ -243,7 +255,7 @@ describe('the rate', () => {
     send(64 * 1024)
     deliver()
     vi.advanceTimersByTime(3_600_000)
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
   })
 
   test('a queue on the way back alone leaves the forward rate as it was', () => {
@@ -251,12 +263,33 @@ describe('the rate', () => {
     send(64 * 1024)
     send(64 * 1024)
     deliver()
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < 6; round++) {
       send(64 * 1024)
       send(64 * 1024)
       deliver(2_000)
     }
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
+  })
+})
+
+describe('the lossy pace', () => {
+  test('values that go ahead of it on a path not yet full owe it nothing: it runs on from the last of them', () => {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    send(64 * 1024)
+    send(64 * 1024)
+    deliver()
+    // A value finds no room, so the path is contested and lossy values go at its pace.
+    send(Math.ceil(path.room()))
+    expect(path.takesLossy(1000, performance.now())).toBe(false)
+    deliver()
+    // Past the gain cycle's drain round, the pace yields while less than a round trip's worth is in flight.
+    vi.advanceTimersByTime(2_000)
+    const now = performance.now()
+    for (let value = 0; value < 3; value++) {
+      expect(path.takesLossy(1000, now)).toBe(true)
+      path.handed(1000)
+    }
+    expect(path.lossyWaitMs(now)).toBeCloseTo(1000 / path.rate, 0)
   })
 })
 

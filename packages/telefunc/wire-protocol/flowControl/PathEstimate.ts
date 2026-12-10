@@ -48,7 +48,8 @@ function recordBytes(bytes: number): number {
 
 /** A RECEIPT_REQ handed to the carrier: where it stands among the bytes sent, when it went, the busy run it went in,
  *  whether data waited for room since the mark before it, whether it asks, whether it rides, and for an ask till a
- *  receipt reads past it, where and when its busy run began. */
+ *  receipt reads past it, where and when its busy run began. As it went: what the receiver had said it read, when it
+ *  last said more, and when the mark that said so went, which its receipt's delivery rate spans. */
 type Mark = {
   id: number
   end: number
@@ -58,6 +59,9 @@ type Mark = {
   asks: boolean
   rides: boolean
   from: Start | null
+  tookAt: number
+  deliveredAt: number
+  firstSentAt: number
 }
 /** What a sender saw of its path: no queue (`calm`), a push with no rate to bound it (`measuring`), or a queue, or a
  *  lossy value held for room (`contested`). */
@@ -69,17 +73,18 @@ type Sizes = { piece: number; turn: number; whole: number }
 
 /** How many marks a sender remembers: a receipt names the newest and an earlier one, never an older one than this. */
 const MARKS_KEPT = 16
-/** How many busy rounds the capacity keeps its fastest of, and how many slower ones in a row displace it. */
-const BUSY_ROUNDS = 3
+/** How many delivery rates the capacity keeps the fastest of. */
+const BUSY_ROUNDS = 10
 /** Spans shorter than this say nothing of a rate: the coarsest clock a browser gives a page. */
 const CLOCK_MS = 1
 /** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue where the arrivals
  *  between two marks fell this much further behind their sends. */
 const QUEUE_SLACK_MS = 5
-/** The gains on a lossy value's round trip of room, and on its pace: past it while the path shows no queue, under it to
- *  drain one. */
+/** The gains on a contested path's lossy pace, a round trip each: past the capacity to probe for more, under it to drain
+ *  the probe's queue, then at it. */
 const LOSSY_GAIN = 1.25
 const LOSSY_DRAIN_GAIN = 0.75
+const GAIN_CYCLE = [LOSSY_GAIN, LOSSY_DRAIN_GAIN, 1, 1, 1, 1, 1, 1]
 /** How many quiet rounds in a row, a round trip apart with no value held, bring a contested path back to calm. */
 const QUIET_ROUNDS = 4
 /** A riding mark that arrived this much later after the one before than it was sent, or an eighth of the time between
@@ -108,21 +113,28 @@ class PathEstimate {
   private held = false
   /** A lossy value went since the last mark: a mark may ride its bytes, for the receiver to time. */
   private lossyWent = false
-  /** In bytes per ms, the fastest clean rate of the last busy rounds; 0 until two marks of one interval measure it. A
-   *  quiet path keeps it: only slower busy rounds displace it, or a busy run that measures anew (`measured`). */
+  /** In bytes per ms, the fastest delivery rate of the last `BUSY_ROUNDS` receipts; 0 until one measures it. A quiet path
+   *  keeps it, as a prior once it stood idle (`onPrior`). */
   private capacity = 0
   private readonly rounds: number[] = []
-  private slower = 0
-  /** The last busy round of less than a mark's worth measured past a gain over the capacity. */
-  private jumped = false
-  /** When a round trip last came within a queue's slack of the least. */
-  private quietAt = Number.NEGATIVE_INFINITY
+  /** When a receipt last said more was read, and when the mark it timed went: a delivery rate spans from them. */
+  private deliveredAt = 0
+  private firstSentAt = 0
   /** When the pace lets the next lossy value go. */
   private lossyAt = 0
   private state: PathState = 'calm'
   /** The quiet rounds in a row, and when the last began. */
   private quietRounds = 0
   private quietRoundAt = Number.NEGATIVE_INFINITY
+  /** The capacity is a prior: kept across an idle past `LOSSY_RTT_WINDOW_MS`, till a receipt confirms or replaces it,
+   *  lossy values go at its pace. */
+  private onPrior = false
+  /** Where the contested pace is in `GAIN_CYCLE`, and when that round began. */
+  private cycle = 0
+  private cycleAt = 0
+  /** In the probe's round: the capacity as it began, and whether a lossy value waited for it. */
+  private probeStartCap = 0
+  private probeHeld = false
   /** In ms, how late the receipts came lately past the base round trip, but for a forward queue: its feedback's service
    *  gap. */
   private gap = 0
@@ -157,10 +169,9 @@ class PathEstimate {
     return Math.max(CLOCK_MS, this.forwardLeast.least + this.backLeast.least)
   }
 
-  /** Whether a rate is measured, and still stands: a path that stood empty past `LOSSY_RTT_WINDOW_MS` with no receipt
-   *  timing it may have changed meanwhile, so its next busy run measures it anew from the cold window. */
+  /** Whether a rate is measured. */
   get measured(): boolean {
-    return this.capacity > 0 && !(this.from === null && this.flight === 0 && this.quietSince(performance.now()))
+    return this.capacity > 0
   }
 
   /** In bytes per ms, what the path carries now: its capacity, less a quarter while a forward queue stands. */
@@ -180,9 +191,13 @@ class PathEstimate {
     // On an empty path, after a pass that ended with nothing waiting, a busy run begins: what was read before says
     // nothing of it.
     if (this.from === null && this.sent === this.took) {
+      const now = performance.now()
       this.busy = this.nextMark
       this.tookAtEmpty = this.took
-      if (this.quietSince(performance.now())) this.forget()
+      // Nothing in flight: the next delivery rate spans from now.
+      this.deliveredAt = now
+      this.firstSentAt = now
+      if (this.quietSince(now) && this.measured) this.resume(now)
     }
     this.from ??= { sent: this.sent, at: performance.now() }
     this.sent += units
@@ -228,7 +243,7 @@ class PathEstimate {
 
   /** Whether `unmarked` bytes, `since` ms after the last mark, call for a prompt mark (`takeDueMark`). */
   private prompts(unmarked: number, since: number): boolean {
-    if (this.state === 'contested') return since >= this.round
+    if (this.state !== 'calm' && since >= this.cadence) return true
     if (unmarked < WIRE_MARK_MIN_BYTES) return false
     const secondOfRun = !this.measured && this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES
     return secondOfRun || (since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight)
@@ -256,7 +271,20 @@ class PathEstimate {
   private track(now: number, { asks, rides, from }: { asks: boolean; rides: boolean; from: Start | null }): number {
     const id = this.nextMark
     this.nextMark = this.nextMark === 0xffffffff ? 1 : this.nextMark + 1
-    this.marks.push({ id, end: this.sent, at: now, busy: this.busy, held: this.held, asks, rides, from })
+    const { took: tookAt, deliveredAt, firstSentAt } = this
+    this.marks.push({
+      id,
+      end: this.sent,
+      at: now,
+      busy: this.busy,
+      held: this.held,
+      asks,
+      rides,
+      from,
+      tookAt,
+      deliveredAt,
+      firstSentAt,
+    })
     this.held = false
     this.lossyWent = false
     if (this.marks.length > MARKS_KEPT) this.marks.shift()
@@ -284,14 +312,15 @@ class PathEstimate {
     const arrivedIn = spanned ? span.us / 1000 : 0
     const spreads = spanned && arrivedIn - sentIn > QUEUE_SLACK_MS
     this.time(mark, timing.arrivedMs, timing.writtenMs, at, spreads)
-    if (!spanned) return newly > 0
-    const elapsed = Math.max(sentIn, arrivedIn)
-    const rate = (mark.end - prior.end) / elapsed
-    // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender: only a
-    // train of its may raise the rate.
+    // The delivery rate: what was read since the mark went, over the longer of the span its sends took and the span its
+    // receipts took.
+    const delivered = this.took - mark.tookAt
+    const elapsed = Math.max(mark.at - mark.firstSentAt, at - mark.deliveredAt)
+    this.deliveredAt = at
+    this.firstSentAt = mark.at
+    // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender.
     const pathBound = mark.held || this.queued > 0 || spreads
-    const train = mark.end - prior.end >= WIRE_MARK_MIN_BYTES && rate >= this.capacity
-    if (elapsed >= CLOCK_MS && (pathBound || train)) this.sampled(rate, mark.end - prior.end)
+    if (delivered > 0 && elapsed >= CLOCK_MS) this.sampled(delivered, elapsed, pathBound)
     return newly > 0
   }
 
@@ -316,13 +345,13 @@ class PathEstimate {
     // A late forward leg is a queue where the arrivals spread out, else the reader's own delay, which receipts take.
     const queues = excess > slack && spreads
     this.queued = queues ? this.queued + 1 : 0
+    this.onPrior = false
     if (queues) this.contend()
     else this.quiet(mark, at)
     const behind = back - this.backLeast.least
     const late = (mark.rides ? 0 : hold) + behind + (queues ? 0 : excess)
     this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     this.backGap = this.backGap === 0 ? behind : 0.875 * this.backGap + 0.125 * behind
-    if (rtt - this.baseRtt <= slack / 2) this.quietAt = at
     // An ask's busy run was read by the time this mark was, the ask itself or one this receipt read past.
     for (const each of this.marks) {
       const { from } = each
@@ -340,20 +369,51 @@ class PathEstimate {
     return at
   }
 
-  /** A queue stood, or a lossy value waited for room: lossy values go at the path's pace from now. */
+  /** A queue stood, or a lossy value waited for room: lossy values go at the path's pace from now, first draining. */
   private contend(): void {
-    this.state = 'contested'
     this.quietRounds = 0
+    if (this.state === 'contested') return
+    this.state = 'contested'
+    this.cycle = 1
+    this.cycleAt = performance.now()
   }
 
-  /** A receipt at `at` of `mark` saw no queue: a round apart from the last, with no value held, one more quiet round.
-   *  `QUIET_ROUNDS` of them bring a contested path back to calm, and two a measuring one that measured its rate. */
+  /** The path stood idle past `LOSSY_RTT_WINDOW_MS` and data comes again at `now`: its capacity is a prior, at whose pace
+   *  lossy values go, its probe's first round under way. */
+  private resume(now: number): void {
+    this.onPrior = true
+    this.cycleAt = now
+    this.lossyAt = now
+    this.probe()
+  }
+
+  /** A round of the gain cycle's probe begins. */
+  private probe(): void {
+    this.cycle = 0
+    this.probeStartCap = this.capacity
+    this.probeHeld = false
+  }
+
+  /** A round of the gain cycle ended. The probe goes on while no queue stands where its round raised the capacity or held
+   *  lossy values back: a path that got faster is climbed round by round, till the probe queues. */
+  private nextRound(): void {
+    if (this.cycle === 0 && this.queued === 0 && (this.probeHeld || this.capacity > this.probeStartCap)) {
+      this.probe()
+      return
+    }
+    this.cycle = (this.cycle + 1) % GAIN_CYCLE.length
+    if (this.cycle === 0) this.probe()
+  }
+
+  /** A receipt at `at` of `mark` saw no queue: a cadence apart from the last, one more quiet round, but on a contested
+   *  path where a lossy value was held. `QUIET_ROUNDS` of them bring a contested path back to calm, and two a measuring
+   *  one that measured its rate. */
   private quiet(mark: Mark, at: number): void {
-    if (mark.held) {
+    if (this.state === 'contested' && mark.held) {
       this.quietRounds = 0
       return
     }
-    if (at - this.quietRoundAt < this.baseRtt) return
+    if (at - this.quietRoundAt < this.cadence) return
     this.quietRoundAt = at
     this.quietRounds++
     const rounds = this.state === 'contested' ? QUIET_ROUNDS : 2
@@ -365,39 +425,15 @@ class PathEstimate {
     return now - this.heardAt > LOSSY_RTT_WINDOW_MS
   }
 
-  /** Forgets what the receipts measured: the rate, the round trips, the peer's clock and the gaps. */
-  private forget(): void {
-    this.capacity = 0
-    this.rounds.length = 0
-    this.slower = 0
-    this.jumped = false
-    this.forwardLeast.clear()
-    this.backLeast.clear()
-    this.peerClock = null
-    this.gap = 0
-    this.backGap = 0
-    this.queued = 0
-    this.lossyAt = 0
-    this.state = 'calm'
-    this.quietRounds = 0
-  }
-
-  /** A busy round of `bytes` measured `rate`: the fastest of the last rounds stands, till as many slower ones in a row.
-   *  One of less than a mark's worth past a gain over it stands only behind another, so that a value read late doesn't. */
-  private sampled(rate: number, bytes: number): void {
-    const jumps = bytes < WIRE_MARK_MIN_BYTES && this.capacity > 0 && rate > LOSSY_GAIN * this.capacity
-    const stands = !jumps || this.jumped
-    this.jumped = jumps
-    if (!stands) return
+  /** A receipt measured `delivered` bytes in `elapsed` ms, the path's rate where `pathBound`, else only what the sender
+   *  had: that says only that the path carries at least it, and measures a path first only from a mark's worth, as a
+   *  few bytes say little of it. The fastest of the last `BUSY_ROUNDS` stands. */
+  private sampled(delivered: number, elapsed: number, pathBound: boolean): void {
+    const rate = delivered / elapsed
+    if (!pathBound && (rate < this.capacity || (this.capacity === 0 && delivered < WIRE_MARK_MIN_BYTES))) return
     this.rounds.push(rate)
     if (this.rounds.length > BUSY_ROUNDS) this.rounds.shift()
-    if (rate >= this.capacity) {
-      this.capacity = rate
-      this.slower = 0
-    } else if (++this.slower >= BUSY_ROUNDS) {
-      this.capacity = Math.max(...this.rounds)
-      this.slower = 0
-    }
+    this.capacity = Math.max(...this.rounds)
   }
 
   /** The bytes that may go now. With no rate, a send-ahead's worth that grows with what was read since the path was
@@ -430,6 +466,12 @@ class PathEstimate {
     return Number.isFinite(this.baseRtt) ? this.baseRtt : 0
   }
 
+  /** In ms, how often a measuring or contested path's receipts time it, each a round of its gain cycle: a round trip,
+   *  and no more often than a prompt mark goes. */
+  private get cadence(): number {
+    return Math.max(this.round, WIRE_MARK_GAP_MS, this.feedbackFloor)
+  }
+
   /** In ms, how late a receipt comes past the base round trip: its service gap, and at least the feedback's floor. */
   private get ackGap(): number {
     return Math.max(this.gap, this.feedbackFloor)
@@ -441,22 +483,30 @@ class PathEstimate {
     return Math.max(this.backGap, this.feedbackFloor)
   }
 
-  /** Whether a lossy value of `bytes` goes now: on a path that isn't contested, alone or where there is room; on a
-   *  contested one, alone, or within a round trip's worth of room once its pace let the last go, so newer values wait
-   *  here, where they can take its place, rather than behind it on the path. One that goes holds the pace for its time at
-   *  the capacity, past it while the path shows no queue, under it to drain one. */
+  /** Whether a lossy value of `bytes` goes now: on a path neither contested nor on a prior, alone or where there is
+   *  room; else alone, or within two round trips' worth of room once its pace let the last go, so newer values wait here,
+   *  where they can take its place, rather than behind it on the path. One that goes holds the pace for its time at the
+   *  round's gain on the capacity (`GAIN_CYCLE`); while less than a round trip's worth is in flight, the pace yields but
+   *  to drain a queue, so the path is kept full. */
   takesLossy(bytes: number, now: number): boolean {
-    const flight = this.sent - this.took
-    if (this.state !== 'contested' || !this.measured || !Number.isFinite(this.baseRtt))
+    const { flight } = this
+    if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior))
       return flight === 0 || this.room() > 0 ? this.sendsLossy() : this.holdsLossy()
-    // An empty path holds no queue of this side's.
-    if (flight === 0) this.quietAt = now
-    const rate = this.capacity * (now - this.quietAt < LOSSY_RTT_WINDOW_MS / 2 ? LOSSY_GAIN : LOSSY_DRAIN_GAIN)
+    const { cadence } = this
+    while (now - this.cycleAt >= cadence) {
+      this.cycleAt += cadence
+      this.nextRound()
+    }
+    const gain = this.onPrior ? LOSSY_GAIN : (GAIN_CYCLE[this.cycle] as number)
+    const rate = this.capacity * (gain < 1 && this.queued === 0 ? 1 : gain)
     // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
-    const paced = now < this.lossyAt - CLOCK_MS && flight >= this.capacity * this.baseRtt
-    if (flight > 0 && (paced || rate * this.baseRtt + this.capacity * this.feedbackGap <= flight))
-      return this.holdsLossy()
-    this.lossyAt = Math.max(this.lossyAt, now) + bytes / rate
+    const ahead = now < this.lossyAt - CLOCK_MS
+    const paced = ahead && (gain < 1 || flight >= this.capacity * this.baseRtt)
+    // Two round trips' worth, and what goes while the receipts of a cadence gather.
+    const allowance = this.capacity * (2 * this.baseRtt + cadence + this.feedbackGap)
+    if (flight > 0 && (paced || allowance <= flight)) return this.holdsLossy()
+    // One that goes ahead of the pace, on an empty path or one not yet full, owes it nothing: the pace runs on from now.
+    this.lossyAt = (ahead ? now : Math.max(this.lossyAt, now)) + bytes / rate
     return this.sendsLossy()
   }
 
@@ -473,6 +523,7 @@ class PathEstimate {
   /** A lossy value waits: the round's rate is the path's, and once measured, the path is contested. */
   private holdsLossy(): false {
     this.held = true
+    this.probeHeld = true
     if (this.measured) this.contend()
     return false
   }
@@ -501,10 +552,6 @@ class RecentLeast {
     while ((this.values[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.values.shift()
     while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
     this.values.push({ value, at })
-  }
-
-  clear(): void {
-    this.values.length = 0
   }
 }
 
