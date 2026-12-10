@@ -5,39 +5,26 @@ import { Link } from '@brillout/docpress'
 You use `shield()` to guarantee the type of telefunction arguments. (As explained in <Link href="/RPC" />,
 telefunctions are public and need protection.)
 
-You can use any [Standard Schema](https://standardschema.dev) library, such as [Zod](https://zod.dev) (3.24 or later), [Valibot](https://valibot.dev) or [ArkType](https://arktype.io). You can also use Telefunc's <Link href="#built-in-types">built-in types</Link> without installing a schema library. The Standard Schema examples on this page use Zod:
-
-```bash
-npm install zod
-```
+You can use any [Standard Schema](https://standardschema.dev) library ([Zod](https://zod.dev), [Valibot](https://valibot.dev), [ArkType](https://arktype.io), etc.) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
 
 ```js
 // CreateTodo.telefunc.js
 // Environment: server
 
-export { onNewTodo }
-
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-const onNewTodo = shield(z.string(), async (text) => {
-  // `text` is guaranteed to be a `string`
+export const onNewTodo = shield(z.string().trim(), async (text) => {
+  // `text` is guaranteed to be a trimmed `string`
 })
 ```
-
-You pass `shield()` one schema (or a plain `{ field: schema }` object) per argument, then the telefunction.
-The telefunction receives the values your schemas return, so a schema can also clean up an argument, for example with `z.string().trim()`.
-
-> With a plain `{ field: schema }` object, the telefunction receives only the fields you declare.
-
-> The telefunction that `shield()` returns validates calls from both client and server code. A server call rejects with a `ShieldValidationError` that says which argument is wrong; a client call receives a generic error, and the server logs the reason if <Link href="/log">shield-error logging</Link> is enabled.
 
 > If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
 
 
 ## Built-in types
 
-Telefunc's built-in types validate arguments without a schema library. You can pass them as individual schemas, use them in a plain `{ field: schema }` object, or pass them as an array:
+Without a schema library, use `shield.type`:
 
 ```js
 // CreateTodo.telefunc.js
@@ -51,11 +38,7 @@ export const onNewTodo = shield([t.string], async (text) => {
 })
 ```
 
-> The built-in types pass arguments unchanged. In the array form, a plain object literal like `[{ title: t.string }]` rejects extra defined fields such as `{ title: 'Todo', count: 1 }`.
-
-> Use `t.file` and `t.blob` to accept uploads, also inside a plain `{ field: schema }` object.
-
-Use `shield.infer<typeof Schema>` to get the validated type of a schema, a built-in type, or a plain `{ field: schema }` object:
+Mix schemas and built-in types in a plain `{ field: schema }` object, and use `shield.infer` to extract its TypeScript type:
 
 ```ts ts-only
 // CreateTodo.telefunc.ts
@@ -65,15 +48,12 @@ import { shield } from 'telefunc'
 import { z } from 'zod'
 
 const Todo = { title: z.string(), image: shield.type.file }
-// { title: string; image: File }
-type Todo = shield.infer<typeof Todo>
+type Todo = shield.infer<typeof Todo> // { title: string; image: File }
 
 export const onNewTodo = shield(Todo, async (todo) => {
   // `todo` is guaranteed to be a `Todo`
 })
 ```
-
-See <Link href="#common-types" /> and <Link href="#common-built-in-types" />.
 
 
 ## TypeScript - Automatic

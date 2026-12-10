@@ -381,9 +381,9 @@ export const onNewTodo = shield([{ text: t.string, isCompleted: t.boolean }], as
 })
 ```
 
-Invalid arguments raise a `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
+Invalid arguments throw `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
 
-> You can also write the schemas of the arguments with a [Standard Schema](https://standardschema.dev) library such as Zod, Valibot or ArkType, see <Link href="/shield" />.
+> You can also use a [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, etc.), see <Link href="/shield" />.
 
 <Link href="/shield#typescript-automatic">When using TypeScript, Telefunc can automatically generate `shield()` for each telefunction.</Link>
 

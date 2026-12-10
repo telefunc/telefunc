@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-When using `shield()` with Telefunc's built-in types, pass the types first, as an array, and export the telefunction that `shield()` returns:
+Pass the shield first and export the returned telefunction:
 
 ```ts
 // TodoList.telefunc.ts
@@ -33,8 +33,6 @@ type TodoItem = typeof TodoItemShield // [!code --]
 // @docpress-replace TodoItem2 TodoItem
 type TodoItem2 = shield.infer<typeof TodoItemShield> // [!code ++]
 ```
-
-See: <Link href="/shield" />
 
 ## See also
 
