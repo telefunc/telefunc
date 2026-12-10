@@ -1,8 +1,6 @@
 export { readLive, currentQuery }
 export type { LiveQuery }
 
-// A query's reads are recorded across its `await`s, and released with its telefunction call's response.
-import 'telefunc/async_hooks'
 // The `Live` it resolves to can be sent.
 import './wire/server.js'
 import { AsyncLocalStorage } from 'node:async_hooks'

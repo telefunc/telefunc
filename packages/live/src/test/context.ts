@@ -1,6 +1,5 @@
 export { runWithContext }
 
-import 'telefunc/async_hooks'
 import type { AsyncLocalStorage } from 'node:async_hooks'
 
 /** Runs `fn` inside Telefunc's async context store, as a telefunction request does. */
