@@ -8,6 +8,7 @@ import { hasProp } from '../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { isPromise } from '../../../utils/isPromise.js'
+import pc from '@brillout/picocolors'
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -91,13 +92,13 @@ function assertShieldArg(shieldArg: unknown, path: string): asserts shieldArg is
     const props = shieldArg['~standard']
     assertUsage(
       hasProp(props, 'validate', 'function') && props.version === 1,
-      `[shield()] ${path} isn't a Standard Schema V1: its \`~standard.validate\` should be a function. See https://telefunc.com/shield`,
+      `[shield()] ${path} isn't a Standard Schema V1: its ${pc.code('~standard.validate')} should be a function. See https://telefunc.com/shield`,
     )
     return
   }
   assertUsage(
     isPlainObject(shieldArg),
-    `[shield()] ${path} should be a schema or a plain \`{ field: schema }\` object. See https://telefunc.com/shield`,
+    `[shield()] ${path} should be a schema or a plain ${pc.code('{ field: schema }')} object. See https://telefunc.com/shield`,
   )
   for (const field of Object.keys(shieldArg)) assertShieldArg(shieldArg[field], `${path}.${field}`)
 }

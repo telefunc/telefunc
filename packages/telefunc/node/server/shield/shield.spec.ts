@@ -122,13 +122,13 @@ describe('shield', () => {
   it('shield - wrong usage', () => {
     const telefunction = async (_text: string) => {}
     // @ts-expect-error The shield is missing its `[]`
-    expect(() => shield(telefunction, shield.type.string)).toThrow(
-      '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`.',
-    )
+    expect(() => shield(telefunction, shield.type.string)).toThrow('[shield(telefunction, args)]')
     // @ts-expect-error Schemas go before the telefunction
     expect(() => shield(telefunction, string)).toThrow('Pass the schemas before the telefunction')
     // @ts-expect-error A string is no schema
     expect(() => shield('not-a-schema', telefunction)).toThrow('argument 0 should be a schema')
+    // @ts-expect-error Standard Schemas go without the array
+    expect(() => shield([string], async () => {})).toThrow('Pass Standard Schemas without the array')
   })
 
   it("__applyShield() installs no generated shield on a telefunction that has the user's shield()", () => {

@@ -28,6 +28,7 @@ import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { getRawContext, restoreContext, type Context } from './context/context.js'
+import pc from '@brillout/picocolors'
 import {
   assertShieldArg,
   isStandardSchema,
@@ -129,7 +130,7 @@ type LegacyShieldArgs<Args extends unknown[]> = [
     [I in keyof Args]: Args[I] extends { [isVerifierKey]: true }
       ? Args[I]
       :
-          | (Args[I] & ({ [isVerifierKey]?: never } | null | undefined))
+          | (Args[I] & ({ [isVerifierKey]?: never; '~standard'?: never } | null | undefined))
           | BuiltinShield<NoInfer<Args[I]>>
           | BuiltinShield<any>
   },
@@ -216,16 +217,17 @@ namespace shield {
 function shieldTelefunctionFirst(telefunction: Telefunction, telefunctionShield: unknown): Function {
   assertUsage(
     !isStandardSchema(telefunctionShield) || isVerifier(telefunctionShield),
-    '[shield(telefunction, schema)] Pass the schemas before the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
+    `[shield(telefunction, schema)] Pass the schemas before the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   assertUsage(
     Array.isArray(telefunctionShield) || isVerifierTuple(telefunctionShield),
-    '[shield(telefunction, args)] `args` should be an array. Example of correct usage: `shield(telefunction, [shield.type.string])`. Example of wrong usage: `shield(telefunction, shield.type.string)`.',
+    `[shield(telefunction, args)] ${pc.code('args')} should be an array. Example of correct usage: ${pc.code('shield(telefunction, [shield.type.string])')}. Example of wrong usage: ${pc.code('shield(telefunction, shield.type.string)')}.`,
   )
   assertNotShielded(telefunction)
+  // Deprecated because this form installs the shield on the telefunction, so the server's own calls of it skip validation
   assertWarning(
     false,
-    '[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example `export const onNewTodo = shield([shield.type.string], async (text) => {})`. See https://telefunc.com/shield',
+    `[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example ${pc.code('export const onNewTodo = shield([shield.type.string], async (text) => {})')}. See https://telefunc.com/migration/shield`,
     { onlyOnce: true },
   )
   installShield(
@@ -252,6 +254,10 @@ function assertNotShielded(handler: Function) {
 
 function shieldWithTypes(handler: Telefunction, telefunctionShield: unknown[]): Function {
   assertNotShielded(handler)
+  assertUsage(
+    !telefunctionShield.some((item) => isStandardSchema(item) && !isVerifier(item)),
+    `[shield([...], telefunction)] Pass Standard Schemas without the array, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
+  )
   // Built once, as `verifyOuter()` would build the tuple of an array on each call
   const verifier = shieldType.tuple(...telefunctionShield)
   // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
@@ -266,7 +272,7 @@ function shieldWithSchemas(args: unknown[]): Function {
   const handler = args.pop()
   assertUsage(
     isCallable(handler) && !isStandardSchema(handler),
-    '[shield()] The last argument should be the telefunction, for example `shield(z.string(), async (name) => {})`. See https://telefunc.com/shield',
+    `[shield()] The last argument should be the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   assertUsage(
     args.length > 0,
