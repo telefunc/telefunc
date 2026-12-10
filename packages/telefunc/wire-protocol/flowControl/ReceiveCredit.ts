@@ -17,8 +17,8 @@ type ReceiveCreditOptions = {
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
  *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; once the sender says its
- *  credit ran out, the window it ran out of grows to what this side consumes in three of the sender's rounds and a
- *  ride, measured from the first frame after the channel was last quiet. */
+ *  credit ran out, or would before a grant that rides reaches it, the window it ran out of grows to what this side
+ *  consumes in three of the sender's rounds and a ride, measured from the first frame after the channel was last quiet. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -230,11 +230,29 @@ class ReceiveCredit {
   }
 
   /** A grant for what was consumed: one nobody asked for rides; one the sender waits for goes at once, the windows
-   *  grown. */
+   *  grown, as does one it would run out before. */
   private refresh(): void {
+    const short = this.demanded === 0 ? this.shortBeforeRide() : 0
+    if (short !== 0) return this.onDemand(short, this.senderRound)
     if (this.demanded === 0) return this.advertise('acknowledgement')
     this.grow()
     this.advertise('urgent-flow-control')
+  }
+
+  /** The axes on which the sender, at the rate consumed since the sample, runs out of what it was granted before a
+   *  grant that rides reaches it. */
+  private shortBeforeRide(): number {
+    const { sample } = this
+    const messages = sample === null ? 0 : this.consumedMessages - sample.messages
+    if (sample === null || messages < 2) return 0
+    const elapsed = Math.max(1, performance.now() - sample.at)
+    const ride = this.owner.rideMs()
+    const bytes = this.consumedBytes - sample.bytes
+    const short = (left: number, consumed: number) => left * elapsed < consumed * ride
+    return (
+      (short(this.grantedBytes - this.receivedBytes, bytes) ? BYTES_AXIS : 0) |
+      (short(this.grantedMessages - this.receivedMessages, messages) ? MESSAGES_AXIS : 0)
+    )
   }
 
   /** The channel owes its grant; an `acknowledgement` rides. */

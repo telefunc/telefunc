@@ -188,6 +188,18 @@ describe('ReceiveCredit — demand', () => {
     expect(emit.urgencies).toEqual(['acknowledgement', 'urgent-flow-control'])
   })
 
+  // 30 messages a second run through the initial 100 in 3.3 s, before a grant that rides in 5 s reaches the sender.
+  it('grants at once, the window grown past a ride, where the sender would run out before a grant that rides', () => {
+    const { flow, emit } = makeFlow(5_000)
+    for (let i = 0; i < 25; i++) {
+      flow.receive.onReceived(100)
+      flow.receive.onConsumed(100)
+      vi.advanceTimersByTime(33)
+    }
+    expect(emit.urgencies).toEqual(['urgent-flow-control'])
+    expect(flow.receive.msgWindow).toBeGreaterThan(5 * 30)
+  })
+
   it("a demand ahead of the data it was granted stays till a grant past it goes, so the next grant doesn't ride", () => {
     const { flow, emit } = makeFlow(2_500)
     flow.receive.attach()
