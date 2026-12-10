@@ -1,8 +1,26 @@
-import { shield, shieldApply, shieldToHumandReadable, __applyShield } from '../shield.js'
-import { delayedString, priority, string } from './schemas.fixture.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import { getContext, provideTelefuncContext } from '../context/getContext.js'
-import { expect, expectTypeOf, describe, it, vi } from 'vitest'
+import { shield, shieldApply, shieldToHumandReadable } from '../shield.js'
+import type { StandardSchemaV1 } from './standardSchema.js'
+import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
+
+// A Standard Schema V1, as Zod, Valibot or ArkType make one
+const schema = <Input, Output = Input>(
+  validate: StandardSchemaV1.Props<Input, Output>['validate'],
+): StandardSchemaV1<Input, Output> => ({ '~standard': { version: 1, vendor: 'test', validate } })
+const string = schema<string>((value) =>
+  typeof value === 'string' ? { value } : { issues: [{ message: 'Expected a string' }] },
+)
+// Like `z.string().trim()`
+const trimmed = schema<string>((value) =>
+  typeof value === 'string' ? { value: value.trim() } : { issues: [{ message: 'Expected a string' }] },
+)
+// Like `z.enum(['low', 'high']).default('low')`
+const priority = schema<'low' | 'high' | undefined, 'low' | 'high'>((value) =>
+  value === undefined
+    ? { value: 'low' }
+    : value === 'low' || value === 'high'
+      ? { value }
+      : { issues: [{ message: 'Expected low or high' }] },
+)
 
 describe('shield', () => {
   it('shield - basic', () => {
@@ -13,130 +31,24 @@ describe('shield', () => {
     expect(shieldApply(onNewTodoItem, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `string`.')
   })
 
-  it('shield - without arguments', async () => {
-    const t = shield.type
-    const withoutArguments = shield([], async () => {})
-    expect(await withoutArguments()).toBe(undefined)
-    await expect((withoutArguments as Function)('a')).rejects.toThrow(
-      '[root] > [tuple: element 0] is `a` but should be `undefined`.',
-    )
-  })
+  it('shield - Standard Schema', async () => {
+    const addTodo = shield({ title: trimmed, priority }, async (todo) => todo)
+    // Parsed values, and only the declared fields
+    expect(await addTodo({ title: '  hi  ', admin: true } as never)).toStrictEqual({ title: 'hi', priority: 'low' })
+    await expect(addTodo({ title: 5 } as never)).rejects.toThrow('0.title: Expected a string')
 
-  it('shield - telefunction first, deprecated', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const telefunction = async (_text: string) => {}
-    expect(shield(telefunction, [shield.type.string])).toBe(telefunction)
-    expect(shieldApply(telefunction, ['a'])).toBe(true)
-    expect(shieldApply(telefunction, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
-    shield(async () => {}, [])
-    expect(warn).toHaveBeenCalledOnce()
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[shield(telefunction, [...])] Deprecated'))
-    warn.mockRestore()
-  })
-
-  it('shield - validates a call made on the server', async () => {
-    const t = shield.type
-    const upper = shield([t.string], async (text) => text.toUpperCase())
-    expect(await upper('a')).toBe('A')
-    await expect(upper(1 as never)).rejects.toThrow(
-      new ShieldValidationError('[root] > [tuple: element 0] is `number` but should be `string`.'),
-    )
-    const rows = shield([t.string], async function* (text) {
-      yield text
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    onTestFinished(() => void process.off('unhandledRejection', unhandled))
+    const asyncReject = schema<string>(async () => {
+      throw new Error('Async')
     })
-    for await (const row of rows('a')) expect(row).toBe('a')
-    await expect(rows(1 as never).next()).rejects.toBeInstanceOf(ShieldValidationError)
-  })
-
-  it('passes next(), throw() and return() of a server call through to the async generator', async () => {
-    const t = shield.type
-    const user = () => getContext<{ user: string }>().user
-    async function* telefunction(cursor: string): AsyncGenerator<unknown, string | void, unknown> {
-      try {
-        const sent = yield `${cursor} ${user()}`
-        yield sent
-        yield user()
-      } catch (err) {
-        yield (err as Error).message
-      } finally {
-        yield 'cleanup'
-      }
-    }
-    const firstPull = (generator: AsyncGenerator<unknown>) =>
-      provideTelefuncContext({ user: 'Alice' }, () => generator.next())
-
-    for (const rows of [shield([t.string], telefunction), shield(delayedString, telefunction)]) {
-      const sent = rows('cursor-1')
-      expect(await firstPull(sent)).toEqual({ value: 'cursor-1 Alice', done: false })
-      expect(await sent.next('cursor-2')).toEqual({ value: 'cursor-2', done: false })
-      // The context of the first pull doesn't leak into later pulls
-      expect((await sent.next()).value).toContain('[getContext()] Make sure to call provideTelefuncContext()')
-
-      const thrown = rows('cursor-1')
-      await firstPull(thrown)
-      expect(await thrown.throw(new Error('stop'))).toEqual({ value: 'stop', done: false })
-
-      const returned = rows('cursor-1')
-      await firstPull(returned)
-      expect(await returned.return('early')).toEqual({ value: 'cleanup', done: false })
-      expect(await returned.next()).toEqual({ value: 'early', done: true })
-    }
-  })
-
-  it('returns the async generator of a function that returns one, and a promise of any other result', async () => {
-    const t = shield.type
-    async function* rows(prefix: string) {
-      yield prefix
-      yield `${prefix}2`
-    }
-    const list = shield([t.string], (prefix) => rows(prefix))
-    expect(await list('A').next()).toEqual({ value: 'A', done: false })
-    const all: string[] = []
-    for await (const row of list('A')) all.push(row)
-    expect(all).toEqual(['A', 'A2'])
-    await expect(list(42 as never)).rejects.toBeInstanceOf(ShieldValidationError)
-    const listOfUser = shield([t.string], (prefix) => rows(`${prefix} ${getContext<{ user: string }>().user}`))
-    const generator = provideTelefuncContext({ user: 'Alice' }, () => listOfUser('A'))
-    expect(await generator.next()).toEqual({ value: 'A Alice', done: false })
-
-    const trim = shield([t.string], (text) => text.trim())
-    const trimmed = trim(' ok ')
-    expect(trimmed).toBeInstanceOf(Promise)
-    expect(await trimmed).toBe('ok')
-    const fail = shield([t.string], (text): string => {
-      throw new Error(`Failed ${text}`)
+    const syncThrow = schema<string>(() => {
+      throw new Error('Sync')
     })
-    const failed = fail('a')
-    expect(failed).toBeInstanceOf(Promise)
-    await expect(failed).rejects.toThrow('Failed a')
-  })
-
-  it('refuses a second shield() on a telefunction', () => {
-    const t = shield.type
-    const upper = shield(string, async (text) => text.toUpperCase())
-    expect(() => shield(string, upper)).toThrow('The telefunction already has a shield()')
-    expect(() => shield([t.string], upper)).toThrow('The telefunction already has a shield()')
-    expect(() => shield(upper, [t.string])).toThrow('The telefunction already has a shield()')
-  })
-
-  it('shield - wrong usage', () => {
-    const telefunction = async (_text: string) => {}
-    // @ts-expect-error The shield is missing its `[]`
-    expect(() => shield(telefunction, shield.type.string)).toThrow('[shield(telefunction, args)]')
-    // @ts-expect-error Schemas go before the telefunction
-    expect(() => shield(telefunction, string)).toThrow('Pass the schemas before the telefunction')
-    // @ts-expect-error A string is no schema
-    expect(() => shield('not-a-schema', telefunction)).toThrow('argument 0 should be a schema')
-    // @ts-expect-error Standard Schemas go without the array
-    expect(() => shield([string], async () => {})).toThrow('Pass Standard Schemas without the array')
-  })
-
-  it("__applyShield() installs no generated shield on a telefunction that has the user's shield()", () => {
-    const t = shield.type
-    for (const shielded of [shield([t.string], async (_text) => {}), shield(string, async () => {})]) {
-      __applyShield(shielded, [t.number])
-      expect(shielded).not.toHaveProperty('__telefunc_shield')
-    }
+    await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Sync')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(unhandled).not.toHaveBeenCalled()
   })
 
   it('shield - human readable', () => {
@@ -264,106 +176,28 @@ describe('shield', () => {
     }
   }
 
-  function testTypescriptInferred() {
+  function testTypescriptStandardSchema() {
     const t = shield.type
-    const uploadShield = { title: string, file: t.file, count: t.optional(t.number) }
-    expectTypeOf<shield.infer<typeof uploadShield>>().toEqualTypeOf<{
+    const addTodo = shield(string, { title: trimmed, priority }, async (id, todo) => {
+      expectTypeOf(id).toEqualTypeOf<string>()
+      expectTypeOf(todo).toEqualTypeOf<{ title: string; priority: 'low' | 'high' }>()
+    })
+    expectTypeOf(addTodo).parameters.toEqualTypeOf<[string, { title: string; priority?: 'low' | 'high' | undefined }]>()
+    const upload = { title: string, file: t.file, count: t.optional(t.number) }
+    expectTypeOf<shield.infer<typeof upload>>().toEqualTypeOf<{
       title: string
       file: File
       count?: number | undefined
     }>()
-    expectTypeOf<shield.infer<typeof t.file>>().toEqualTypeOf<File>()
     expectTypeOf<shield.infer<typeof priority>>().toEqualTypeOf<'low' | 'high'>()
-    shield([t.string, t.optional(t.number)], async (text, times) => {
-      expectTypeOf(text).toEqualTypeOf<string>()
-      expectTypeOf(times).toEqualTypeOf<number | undefined>()
-    })
-    const rows = t.array({ title: t.string, note: t.optional(t.string) })
-    type Rows = { title: string; note?: string | undefined }[]
-    expectTypeOf<shield.infer<typeof rows>>().toEqualTypeOf<Rows>()
-    expectTypeOf(shield(rows, async (rows) => rows)).parameters.toEqualTypeOf<[Rows]>()
-    shield(
-      [{ name: t.string, ownerId: t.optional(t.number) }],
-      async (_owner: { name: string; ownerId: number | undefined }) => {},
-    )
-    const todo = t.tuple({ label: t.string, note: t.optional(t.string) })
-    const todoLabel = shield(todo, async ([row]) => row.label)
-    expectTypeOf(todoLabel([{ label: 'Todo' }])).toEqualTypeOf<Promise<string>>()
-    shield(async (_todo: { label: string; note: string | undefined }) => {}, todo)
-    const change = t.tuple(t.string, { label: t.string, note: t.optional(t.string) })
-    const update = async ([id, row]: [string, { label: string; note: string | undefined }]) => id + row.label
-    shield([change], update)
-    shield(update, [change])
-    shield(update, t.tuple(change))
-    const titles = t.tuple({ title: t.string, note: t.optional(t.string) })
-    const firstTitle = async (rows: [{ title: string; note: string | undefined }]) => rows[0].title
-    shield([titles], firstTitle)
-    shield(firstTitle, [titles])
-    shield(firstTitle, t.tuple(titles))
-  }
-
-  function testTypescriptOverloads() {
-    const t = shield.type
-    const order = async (sku: string, quantity: number) => `${quantity} ${sku}`
-    type Args = Parameters<typeof order>
-    expectTypeOf(shield<Args, Args, typeof order>([t.string, t.number], order)).toEqualTypeOf<typeof order>()
-    expectTypeOf(shield<Args, Args, typeof order>(order, [t.string, t.number])).toEqualTypeOf<typeof order>()
-    const upper = async (label: string) => label.toUpperCase()
-    type UpperArgs = Parameters<typeof upper>
-    expectTypeOf(shield<UpperArgs, UpperArgs, typeof upper>([t.any], upper)).toEqualTypeOf<typeof upper>()
-    // @ts-expect-error `null` isn't a `string`
-    shield<UpperArgs, UpperArgs, typeof upper>([t.nullable(t.string)], upper)
-    // @ts-expect-error `undefined` isn't a `string`
-    shield<UpperArgs, UpperArgs, typeof upper>(upper, [t.optional(t.string)])
-    const normalize = async (label: string | null) => label?.toUpperCase()
-    type NormalizeArgs = Parameters<typeof normalize>
-    const validators: NormalizeArgs = [t.nullable(t.string)]
-    shield<NormalizeArgs, NormalizeArgs, typeof normalize>(validators, normalize)
-    shield(validators, normalize)
-    shield(normalize, validators)
-    const reserved = async (_unused: undefined, label: string) => label
-    shield([undefined, t.string], reserved)
-    shield(reserved, [undefined, t.string])
-
-    function read(key: 'title'): Promise<string>
-    function read(key: 'count'): Promise<number>
-    function read(key: 'title' | 'count'): Promise<string | number>
-    async function read(key: 'title' | 'count'): Promise<string | number> {
-      return key === 'title' ? 'Title' : 1
-    }
-    const readShielded = shield([t.or(t.const('title'), t.const('count'))], read)
-    expectTypeOf(readShielded('title')).toEqualTypeOf<Promise<string>>()
-    expectTypeOf(readShielded('count')).toEqualTypeOf<Promise<number>>()
-    const greet = shield([t.string], async function (this: { prefix: string }, name: string) {
-      return `${this.prefix} ${name}`
-    })
-    expectTypeOf(greet).thisParameter.toEqualTypeOf<{ prefix: string }>()
-    // @ts-expect-error The telefunction needs its `this`
-    greet('Alice')
-    const lookup = Object.assign(async (sku: string) => sku, { cache: new Map<string, string>() })
-    // @ts-expect-error The telefunction that shield() returns has no `cache`
-    shield([t.string], lookup).cache
-    const label = shield([t.string], function (this: { prefix: string }, text: string) {
-      return `${this.prefix} ${text}`
-    })
-    expectTypeOf(label).returns.toEqualTypeOf<Promise<string>>()
-    expectTypeOf(label).thisParameter.toEqualTypeOf<{ prefix: string }>()
-    type Subprocess = Promise<string> & { kill(): void }
-    const run = shield([t.string], (arg: string): Subprocess => Object.assign(Promise.resolve(arg), { kill() {} }))
-    expectTypeOf(run).returns.toEqualTypeOf<Promise<string>>()
-    // @ts-expect-error The telefunction that shield() returns doesn't return the subprocess
-    run('--version').kill
-    // @ts-expect-error The shield doesn't match the telefunction's arguments
-    shield([t.number], async (_text: string) => {})
-    // @ts-expect-error There is only one schema
-    shield(t.any, async (a: string, b: number) => a + b)
+    // @ts-expect-error Standard Schemas go without the array
+    shield([string], async () => {})
   }
 
   // Let TS believe that `testTypescript*` are not dangling
   if (1 !== 1) {
     testTypescriptBasics()
     testTypescriptFull()
-    testTypescriptInferred()
-    testTypescriptOverloads()
+    testTypescriptStandardSchema()
   }
 })

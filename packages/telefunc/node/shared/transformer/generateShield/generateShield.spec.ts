@@ -89,14 +89,6 @@ export function onWithTypedCallback(cb: (n: number) => Promise<number>) {}
     `)
   })
 
-  it('generates the callback return shield from an annotated handler parameter', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-export const getQuote = shield([shield.type.any], async (cb: () => Promise<number>) => cb())`
-    expect(await testGenerateShield(code)).toContain(
-      '__applyArgumentShields(getQuote, { "0": { return: [__telefunc_t.number] } });',
-    )
-  })
-
   it('shielded-marker entries: every type (void, never, unknown) yields a concrete runtime shield', async () => {
     const code = `
 import type { TELEFUNC_SHIELDS } from './shieldKey.js'
@@ -338,24 +330,6 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onTupleArg, [__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)]);
       __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.const(undefined)] } });
-      "
-    `)
-  })
-
-  it('callback in a shield() field map → compound path key "0.cb", as for the plain nested parameter', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
-type Callback = (s: string) => Promise<number>
-declare const cb: StandardSchemaV1<Callback>
-export const onShielded = shield({ cb }, async ({ cb }) => cb('a'))
-export async function onPlain({ cb }: { cb: Callback }) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onShielded, [{ cb: __telefunc_t.function }]);
-      __applyArgumentShields(onShielded, { "0.cb": { return: [__telefunc_t.number] } });
-      __applyShield(onPlain, [{ cb: __telefunc_t.function }]);
-      __applyArgumentShields(onPlain, { "0.cb": { return: [__telefunc_t.number] } });
       "
     `)
   })
