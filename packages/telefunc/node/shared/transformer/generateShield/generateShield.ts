@@ -334,7 +334,7 @@ function walkSites(
     ) {
       for (const prop of type.getProperties()) {
         const name = prop.getName()
-        walk(prop.getTypeAtLocation(locationNode), `${typeRef}['${name}']`, [...segments, name])
+        walk(prop.getTypeAtLocation(locationNode), `${typeRef}[${JSON.stringify(name)}]`, [...segments, name])
       }
     }
     path.delete(type.compilerType)

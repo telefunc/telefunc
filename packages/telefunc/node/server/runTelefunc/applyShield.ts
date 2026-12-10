@@ -69,8 +69,17 @@ function logArgumentsError(runContext: ApplyShieldContext, wrongType: string) {
       telefuncFilePath: runContext.telefuncFilePath,
       subject: 'the arguments passed',
       wrongType,
-      extra: `Arguments: \`${JSON.stringify(runContext.telefunctionArgs)}\`.`,
+      extra: `Arguments: \`${formatArgumentsForLog(runContext.telefunctionArgs)}\`.`,
     },
     runContext.serverConfig.log.shieldErrors,
   )
+}
+
+// Arguments such as `1n` aren't JSON-serializable
+function formatArgumentsForLog(args: unknown[]): string {
+  try {
+    return JSON.stringify(args)
+  } catch {
+    return String(args)
+  }
 }
