@@ -12,22 +12,15 @@ import type { Context } from './context.js'
 import { REQUEST_CONTEXT } from './requestContext.js'
 import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
-import { isDenoAsyncHooksDisabled } from '../../../workarounds/denoSyncContext.js'
 
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
 
 function getContext<Context extends object = Telefunc.Context>(): Context & TelefuncBuiltins {
   const raw = getRawContext()
-  if (!raw) {
-    assertUsage(
-      !isDenoAsyncHooksDisabled(),
-      "[getContext()] Cannot access context object: Telefunc doesn't use AsyncLocalStorage on Deno (https://github.com/denoland/deno/issues/37184), so call getContext() before any await, see https://telefunc.com/getContext#access",
-    )
-    assertUsage(
-      false,
-      '[getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access',
-    )
-  }
+  assertUsage(
+    raw,
+    '[getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access',
+  )
   const providedContext = (raw[PROVIDED_CONTEXT] ?? {}) as Context
   assert(isObject(providedContext))
 

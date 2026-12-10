@@ -204,50 +204,6 @@ it('keeps the context of a request for a nested `provideTelefuncContext(context,
   await vi.waitFor(() => expect(afterEnd).toBe('alice'))
 })
 
-it("on Deno, where Telefunc doesn't use AsyncLocalStorage (https://github.com/denoland/deno/issues/37184), provides the context until the first `await`", async () => {
-  vi.stubGlobal('Deno', {})
-  try {
-    const errorOf = (fn: () => unknown) => {
-      try {
-        fn()
-      } catch (err) {
-        return (err as Error).message
-      }
-    }
-    const telefunctions = {
-      async whoami() {
-        const { user } = getContext<AppContext>()
-        await tick()
-        return { user, afterAwait: errorOf(getContext) }
-      },
-    }
-    const telefunc = new Telefunc({ telefunctions })
-    const app = new Hono()
-    app.all(
-      '/_telefunc',
-      async (c) => (await telefunc.serve({ request: c.req.raw, context: { user: 'alice' } })) ?? c.notFound(),
-    )
-    const http = createClient<typeof telefunctions>({
-      url: 'http://localhost/_telefunc',
-      fetch: async (input, init) => app.fetch(new Request(input, init)),
-    })
-    expect(await http.whoami()).toMatchObject({
-      user: 'alice',
-      afterAwait: expect.stringContaining('denoland/deno/issues/37184'),
-    })
-    expect(provideTelefuncContext({ user: 'bob' }, () => getContext<AppContext>().user)).toBe('bob')
-    await expect(
-      provideTelefuncContext({ user: 'bob' }, async () => {
-        await tick()
-        return getContext()
-      }),
-    ).rejects.toThrow('denoland/deno/issues/37184')
-    expect(() => provideTelefuncContext({ user: 'carol' })).toThrow('denoland/deno/issues/37184')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
-
 it('composes `<TelefuncSSR context>` for the telefunctions that `useData()` calls', async () => {
   const telefunction = Object.assign(whoami, { _key: 'whoami' })
   const Page = () => createElement('p', null, useData(telefunction))
