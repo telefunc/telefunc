@@ -30,12 +30,6 @@
       "types": "./dist/node/server/index.d.ts",
       "default": "./dist/node/server/index.js"
     },
-    "./async_hooks": {
-      "worker": "./dist/node/server/async_hooks.js",
-      "browser": "./dist/client/poisen-pills/async_hooks.js",
-      "types": "./dist/node/server/async_hooks.d.ts",
-      "default": "./dist/node/server/async_hooks.js"
-    },
     "./client": {
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"

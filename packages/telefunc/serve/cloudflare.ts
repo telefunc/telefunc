@@ -34,15 +34,6 @@ import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
-// A subscription finds its Durable Object through AsyncLocalStorage, which a compatibility flag enables. A Worker without
-// it still serves telefunctions and channels; a Broadcast subscribed on the server asks for the flag (broadcast.ts). The
-// specifier is a variable so that the bundler leaves the import to the runtime, and doesn't warn a Worker without the
-// flag about it.
-const asyncHooksModule = 'node:async_hooks'
-const asyncHooks: typeof import('node:async_hooks') | null = await import(/* @vite-ignore */ asyncHooksModule).catch(
-  () => null,
-)
-
 /** A Durable Object takes a WebSocket message of 32 MiB at most. */
 const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
 /** An isolate has 128 MB, heap included, and is replaced past it, with the channels it holds. A channel holds this and its
@@ -104,7 +95,6 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       new CloudflareBroadcastTransport({
         baseInstanceName,
         scale,
-        runningObject: asyncHooks && new asyncHooks.AsyncLocalStorage<string>(),
       }),
   )
 
