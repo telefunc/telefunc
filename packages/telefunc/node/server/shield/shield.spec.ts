@@ -75,7 +75,7 @@ describe('shield', () => {
       expect(await firstPull(sent)).toEqual({ value: 'cursor-1 Alice', done: false })
       expect(await sent.next('cursor-2')).toEqual({ value: 'cursor-2', done: false })
       // The context of the first pull doesn't leak into later pulls
-      expect((await sent.next()).value).toContain('[getContext()] Cannot access context object')
+      expect((await sent.next()).value).toContain('[getContext()] Make sure to call provideTelefuncContext()')
 
       const thrown = rows('cursor-1')
       await firstPull(thrown)

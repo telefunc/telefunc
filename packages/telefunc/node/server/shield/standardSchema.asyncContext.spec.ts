@@ -1,12 +1,9 @@
-import '../async_hooks.js'
 import { expect, it } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { schema } from './schemas.fixture.js'
-
-// Its own file, so its own process: importing `telefunc/async_hooks` turns on the AsyncLocalStorage context for good.
 
 it('lets a validator and the telefunction read getContext() after an await', async () => {
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
