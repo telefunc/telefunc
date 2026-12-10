@@ -49,9 +49,6 @@ type TelefuncBuiltins = {
 }
 
 function provideTelefuncContext<Context extends object, Result>(context: Context, fn: () => Result): Result {
-  /* TO-DO/eventually: check whether it's possible to deprecate Async Hooks for Nuxt.
-  assertWarning(false, 'provideTelefuncContext() is deprecated', { onlyOnce: true })
-  */
   assertUsage(isObject(context), '[provideTelefuncContext(context, fn)] Argument `context` should be an object')
   assertUsage(
     arguments.length >= 2,
