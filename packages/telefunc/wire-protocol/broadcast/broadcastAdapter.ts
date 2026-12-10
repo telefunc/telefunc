@@ -177,40 +177,37 @@ class DefaultBroadcastAdapter implements BroadcastAdapter {
     let earlyDepth = 0
     if (transport && !listening) {
       early = new Fifo()
-      // A connection the transport opens here would otherwise carry this request's context into every later delivery.
       const started = listeningOf(
-        restoreContext(null, () =>
-          listen(transport, (payload, info) => {
-            if (!early) return this.deliverTo(subscriptions.get(key), payload, info)
-            if (earlyFailure) return
-            if (draining && earlyDepth === MAX_ANSWER_DEPTH) {
-              earlyFailure = endlessAnswersError()
-              early = new Fifo()
-              return
-            }
-            const size = channelMemory.heldFrameBytes(
-              typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength,
-            )
-            // One message alone goes through whatever its size.
-            if (earlyBytes > 0 && earlyBytes + size > CHANNEL_HOLD_MAX_BYTES) {
-              earlyFailure = earlyOverflowError()
-              early = new Fifo()
-              return
-            }
-            earlyBytes += size
-            // The transport may reuse its buffer or info object once onMessage returns.
-            early.push({
-              payload: typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
-              info: { seq: info.seq, timestamp: info.timestamp },
-              size,
-              depth: draining ? earlyDepth + 1 : 0,
-              // A publish made while the messages before it are delivered goes to the subscribers there were when it came.
-              targets: draining
-                ? [...(subscriptions.get(key) ?? [])].map((target) => ({ target, deliver: target.taken?.() ?? target }))
-                : undefined,
-            })
-          }),
-        ),
+        listen(transport, (payload, info) => {
+          if (!early) return this.deliverTo(subscriptions.get(key), payload, info)
+          if (earlyFailure) return
+          if (draining && earlyDepth === MAX_ANSWER_DEPTH) {
+            earlyFailure = endlessAnswersError()
+            early = new Fifo()
+            return
+          }
+          const size = channelMemory.heldFrameBytes(
+            typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength,
+          )
+          // One message alone goes through whatever its size.
+          if (earlyBytes > 0 && earlyBytes + size > CHANNEL_HOLD_MAX_BYTES) {
+            earlyFailure = earlyOverflowError()
+            early = new Fifo()
+            return
+          }
+          earlyBytes += size
+          // The transport may reuse its buffer or info object once onMessage returns.
+          early.push({
+            payload: typeof payload === 'string' ? payload : (new Uint8Array(payload) as T),
+            info: { seq: info.seq, timestamp: info.timestamp },
+            size,
+            depth: draining ? earlyDepth + 1 : 0,
+            // A publish made while the messages before it are delivered goes to the subscribers there were when it came.
+            targets: draining
+              ? [...(subscriptions.get(key) ?? [])].map((target) => ({ target, deliver: target.taken?.() ?? target }))
+              : undefined,
+          })
+        }),
       )
       if (earlyFailure) {
         early = undefined

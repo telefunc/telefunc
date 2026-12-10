@@ -207,8 +207,6 @@ it('keeps the context of a request for a nested `provideTelefuncContext(context,
 it("on Deno, where Telefunc doesn't use AsyncLocalStorage (https://github.com/denoland/deno/issues/37184), provides the context until the first `await`", async () => {
   vi.stubGlobal('Deno', {})
   try {
-    // It can't turn AsyncLocalStorage on.
-    await import('../async_hooks.js')
     const errorOf = (fn: () => unknown) => {
       try {
         fn()
@@ -356,13 +354,11 @@ it("runs Broadcast callbacks without the context of the request that opened the 
   const createBroker = () => {
     const listeners = new Map<string, (payload: never, info: { seq: number; timestamp: number }) => void>()
     const inbox: (() => void)[] = []
-    const connectedAs: string[] = []
     let wake: (() => void) | undefined
     let seq = 0
     const connect = async () => {
       for (;;) {
         for (const deliver of inbox.splice(0)) {
-          connectedAs.push(userOrNone())
           deliver()
         }
         await new Promise<void>((resolve) => (wake = resolve))
@@ -386,7 +382,7 @@ it("runs Broadcast callbacks without the context of the request that opened the 
       listen,
       listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
     }
-    return { transport, connect, connectedAs }
+    return { transport, connect }
   }
   const previous = getBroadcastAdapter()
   try {
@@ -411,7 +407,6 @@ it("runs Broadcast callbacks without the context of the request that opened the 
       })
       expect(publisher).toBe('alice')
       await vi.waitFor(() => expect(heard).toEqual({ subscribe: ['none'], subscribeBinary: ['none'] }))
-      expect(broker.connectedAs).toEqual(connectedBy === 'dave' ? ['dave', 'dave'] : ['none', 'none'])
     }
   } finally {
     _resetBroadcastAdapterForTesting(previous)
