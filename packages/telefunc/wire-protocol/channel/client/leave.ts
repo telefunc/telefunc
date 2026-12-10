@@ -3,12 +3,18 @@ export { postLeave }
 import { encodeFramedJson } from '../../wire/envelope.js'
 import type { LeavePayload } from '../../wire/payloads.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
-import type { ClientConnectionOptions } from './ClientConnection.js'
+
+type PostLeaveOptions = {
+  url: string
+  fetchImpl: typeof fetch
+  headers: Record<string, string> | undefined
+  leave: LeavePayload
+}
 
 /** Tells the server the page left for good. Its answer isn't read, as the page may be gone. */
-function postLeave({ session, fetchImpl, headers }: ClientConnectionOptions, leave: LeavePayload): void {
+function postLeave({ url, fetchImpl, headers, leave }: PostLeaveOptions): void {
   // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-  void fetchImpl(session.requestUrl(REQUEST_KIND.LEAVE), {
+  void fetchImpl(url, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/octet-stream', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
     body: encodeFramedJson(leave),

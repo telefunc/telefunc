@@ -44,6 +44,7 @@ import { reconnectWindowOf } from '../../wire/pingDeadline.js'
 
 import { WsTransport } from './WsTransport.js'
 import { SseTransport } from './SseTransport.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { postLeave } from './leave.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
@@ -1035,7 +1036,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
   private leave(): void {
     const { lastAttempt } = this.exchange
-    if (lastAttempt !== null) postLeave(this.connectionOptions, lastAttempt)
+    if (lastAttempt !== null) {
+      const { session, fetchImpl, headers } = this.connectionOptions
+      postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt })
+    }
     this.dispose('pageLeft')
   }
 
