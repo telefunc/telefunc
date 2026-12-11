@@ -127,6 +127,7 @@ type Post = { frames: DecodedFrame[]; status: number | 'lost' }
 
 type Harness = {
   ix: number
+  sessionId: string
   probe: FakeWebSocket
   /** Resolves with the attempt of the BARRIER the page sealed its old wire with. */
   barrierSent: Promise<{ attempt: number }>
@@ -290,6 +291,7 @@ async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {
   expect(probe.sent.find((frame) => frame.tag === TAG.PREPARE)).toBeDefined()
   const harness: Harness = {
     ix,
+    sessionId,
     probe,
     barrierSent,
     uploadEnded,
@@ -384,6 +386,23 @@ describe('SSE→WS switch', () => {
     h.pushOld(encode.fin())
     await settle()
     expect(tagsOf(h.probe.sent)).toContain(TAG.RECONCILE)
+  })
+
+  test("a RECONCILED that came on the old wire while the page switches leaves its follow-up till the old wire's FIN", async () => {
+    const { harness: h } = await connectAndProbe()
+    h.register(fakeMuxChannel())
+    await settle()
+    const inFlight = defined(h.upstream.findLast((frame) => frame.tag === TAG.RECONCILE))
+    h.probe.deliver(encode.ready({ earlyBytes: UPGRADE_EARLY_BYTES }))
+    await h.barrierSent
+    h.register(fakeMuxChannel())
+    await settle()
+    h.pushOld(reconciled({ ix: defined(inFlight.payload.open[0]).ix, sessionId: h.sessionId }))
+    await settle()
+    expect(tagsOf(h.probe.sent)).not.toContain(TAG.RECONCILE)
+    h.pushOld(encode.fin())
+    await settle()
+    expect(tagsOf(h.probe.sent).filter((tag) => tag === TAG.RECONCILE)).toHaveLength(1)
   })
 
   test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {

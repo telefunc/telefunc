@@ -319,7 +319,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** The wire can't take a RECONCILE now: it isn't open, or an upgrade switches it, whose new wire delivers nothing
    *  before the old one's FIN, a RECONCILE's answers included. */
-  private get reconcileHeld(): boolean {
+  get reconcileHeld(): boolean {
     return !this.connected || this.upgrade.switching
   }
 

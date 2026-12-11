@@ -60,6 +60,8 @@ interface AttachExchangeOwner {
   readonly transport: ClientChannelTransport
   /** Advances each time the connection moves to another wire: what went out on the one before may not have arrived. */
   readonly wire: number
+  /** The wire can't take a RECONCILE now: the follow-up a RECONCILED would send stays owed. */
+  readonly reconcileHeld: boolean
   /** A registration owes a RECONCILE, the task that registered it over: it goes now if the wire can take one. */
   onReconcileDue(): void
   /** The RECONCILED didn't come by the deadline, and the wire delivered nothing meanwhile. */
@@ -229,7 +231,7 @@ class AttachExchange {
       .sort((a, b) => latestFirst(a.datedAt, b.datedAt))
       .map(({ frame }) => frame)
 
-    if (hasNewChannels) {
+    if (hasNewChannels && !this.owner.reconcileHeld) {
       const { reconcileFrame, movedBufferedFrames } = this.stageReconcileBatch()
       frames.push(reconcileFrame)
       for (const frame of movedBufferedFrames) frames.push(frame)
