@@ -470,17 +470,17 @@ class ChannelMux implements UpgradeStagesOwner {
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
-      this.fillSilence(entry, now, this.options.pingInterval)
+      entry.sender.fillSilence(now, this.options.pingInterval)
       return this.chainRecv(entry, exec)
     }
     // Each one owes a RECONCILED, and a page has one out at a time.
     assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
     if (tag === TAG.BARRIER) {
-      this.fillSilence(entry, now, this.options.pingInterval)
+      entry.sender.fillSilence(now, this.options.pingInterval)
       state.messageReconcile = this.chainRecv(entry, exec)
       return state.messageReconcile
     }
-    this.fillSilence(entry, now, this.options.pingInterval)
+    entry.sender.fillSilence(now, this.options.pingInterval)
     if (entry.sender.wholeMessages) {
       const receipt = encode.reconcileTaken()
       // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
@@ -496,7 +496,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const { state } = entry
     const now = performance.now()
     state.lastReceivedAt = now
-    this.fillSilence(entry, now, this.options.pingInterval)
+    entry.sender.fillSilence(now, this.options.pingInterval)
     const piece = decodeClientFrame(rawFrame, WIRE_MAX_CTRL_FRAME_BYTES)
     assert(piece.tag === TAG.PIECE)
     assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
@@ -518,13 +518,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (!entry) return
     entry.state.lastReceivedAt = performance.now()
-    this.fillSilence(entry, entry.state.lastReceivedAt, this.options.pingInterval)
-  }
-
-  /** The server PONGs only to fill silence: a wire it sent nothing on for `threshold` ms as of `now` gets one, which
-   *  shows the page the wire is alive and carries what rides. */
-  private fillSilence(entry: WireEntry, now: number, threshold: number): void {
-    if (now - entry.sender.lastSentAt >= threshold) entry.sender.send(encode.pong())
+    entry.sender.fillSilence(entry.state.lastReceivedAt, this.options.pingInterval)
   }
 
   /** Checks message and receive-backlog limits before accepting the frame. Past the backlog, the one channel past a
@@ -680,7 +674,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** A PING fills the page's silence: half an interval of the server's answers it. */
   private handlePing(entry: WireEntry): void {
     this.resetDeadWireTimer(entry)
-    this.fillSilence(entry, performance.now(), this.options.pingInterval / 2)
+    entry.sender.fillSilence(performance.now(), this.options.pingInterval / 2)
   }
 
   /** The session's channels acknowledge what arrived, which rides, so the page's replay lets it go. */

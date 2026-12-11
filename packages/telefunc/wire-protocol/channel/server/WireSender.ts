@@ -44,8 +44,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly pingInterval: number
-  /** When the wire last handed its transport a message. */
-  lastSentAt = performance.now()
+  /** When the wire last handed its transport a message, or queued a PONG. */
+  private lastSentAt = performance.now()
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -273,6 +273,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     }
     this.backlogRoom -= frame.byteLength
     return true
+  }
+
+  /** The server PONGs only to fill silence: a wire it sent nothing on for `threshold` ms as of `now` gets one, which
+   *  shows the page the wire is alive and carries what rides. */
+  fillSilence(now: number, threshold: number): void {
+    if (now - this.lastSentAt < threshold) return
+    this.lastSentAt = now
+    this.send(encode.pong())
   }
 
   /** Gives an admitted frame to the transport. */

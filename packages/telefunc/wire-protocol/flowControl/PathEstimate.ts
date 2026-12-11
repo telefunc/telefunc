@@ -190,9 +190,12 @@ class PathEstimate {
   /** `units` handed, that ended at `end`, never reach the carrier: the marks handed behind them stand that much nearer. */
   takenBack(units: number, end: number): void {
     this.sent -= units
-    this.deliveredFrom = Math.min(this.deliveredFrom, this.sent)
+    if (this.deliveredFrom >= end) this.deliveredFrom -= units
     if (this.markedUpTo >= end) this.markedUpTo -= units
-    for (const mark of this.marks) if (mark.end >= end) mark.end -= units
+    for (const mark of this.marks) {
+      if (mark.end >= end) mark.end -= units
+      if (mark.tookAt >= end) mark.tookAt -= units
+    }
   }
 
   /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` with bytes in flight, by data

@@ -8,7 +8,7 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 - **Prompt mark:** a mark (index 0) whose receipt goes as the receiver's task ends: `flow-control`, or `urgent-flow-control` where it carries a demand.
 - **Riding mark:** a mark (index 1, with the sender's u32 ms) behind lossy values, whose receipt waits for whatever the receiver sends next.
 - **Rider:** the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, the channels its side let go, grant rows), built as a message forms (`Ingress.riderIfChanged()`).
-- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for that long (`ChannelMux.fillSilence`). Both are bare frames. A rider waits for one at the latest (`rideMs`).
+- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for that long (`WireSender.fillSilence`). Both are bare frames. A rider waits for one at the latest (`rideMs`).
 - **`calm` / `measuring` / `contested`:** the sender's view of its path: no queue; a push with no rate measured yet; a queue, or a lossy value held for room.
 
 ## Who buys a message
