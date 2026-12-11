@@ -764,7 +764,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** The switch ended with the old wire's FIN: what the new wire delivered meanwhile goes, then a RECONCILE owed since
    *  the seal. */
   switched(held: ReceivedFrame[]): void {
-    for (const frame of held) this.dispatchFrame(frame)
+    // The held frames arrive at once from memory, which is no rate the windows may grow to.
+    for (const { channel } of this.channels.values()) channel._attach.receiveCredit.pauseSampling()
+    try {
+      for (const frame of held) this.dispatchFrame(frame)
+    } finally {
+      for (const { channel } of this.channels.values()) channel._attach.receiveCredit.resumeSampling()
+    }
     this.startTtlIfIdle()
     this.onReconcileDue()
   }

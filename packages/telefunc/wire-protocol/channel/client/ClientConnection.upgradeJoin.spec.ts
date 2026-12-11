@@ -18,7 +18,8 @@ import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
 import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { CREDIT_MSG_WINDOW_INITIAL, UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { MESSAGES_AXIS } from '../../flowControl/credit.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 
@@ -403,6 +404,34 @@ describe('SSE→WS switch', () => {
     h.pushOld(encode.fin())
     await settle()
     expect(tagsOf(h.probe.sent).filter((tag) => tag === TAG.RECONCILE)).toHaveLength(1)
+  })
+
+  test("the new wire's frames held till the old wire's FIN take credit, but the windows don't grow on them", async () => {
+    const h = await upgradeToBarrier()
+    const credit = h.channel._attach.receiveCredit
+    h.channel._dispatchFrame = (frame) => {
+      if (frame.tag !== TAG.TEXT) return
+      credit.onReceived(frame.bytes)
+      credit.onConsumed(frame.bytes)
+    }
+    h.channel._onDemand = (axes, round) => credit.onDemand(axes, round)
+    let seq = 0
+    // Ten messages, then the server's word that it ran out of message credit, in rounds of 50 ms.
+    const deliverAndDemand = (mark: number) => {
+      for (let i = 0; i < 10; i++) h.probe.deliver(encode.text(h.ix, '"new"', ++seq))
+      h.probe.deliver(encode.receiptReq(mark, { roundUs: 50_000, rows: [{ ix: h.ix, axes: MESSAGES_AXIS }] }))
+    }
+
+    deliverAndDemand(1)
+    h.probe.deliver(encode.committed())
+    h.pushOld(encode.fin())
+    await settle()
+    expect(credit.msgWindow).toBe(CREDIT_MSG_WINDOW_INITIAL)
+    expect(credit.limits().msgLimit, 'the held messages were consumed').toBe(10 + CREDIT_MSG_WINDOW_INITIAL)
+
+    deliverAndDemand(2)
+    await settle()
+    expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
   })
 
   test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {

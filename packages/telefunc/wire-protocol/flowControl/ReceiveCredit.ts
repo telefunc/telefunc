@@ -41,8 +41,8 @@ class ReceiveCredit {
   /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
   /** What was consumed, and when, as the first frame after a quiet spell arrived or the last sample ended (see
-   *  `grow`); null while quiet. */
-  private sample: { at: number; bytes: number; messages: number } | null = null
+   *  `grow`); null while quiet, `paused` while frames that waited arrive at once (`pauseSampling`). */
+  private sample: { at: number; bytes: number; messages: number } | 'paused' | null = null
   /** The axes the sender said its credit ran out on, each till a grant past what it had then goes; 0 while it didn't. */
   private demanded = 0
   /** The limits granted when the sender last said so. */
@@ -110,7 +110,8 @@ class ReceiveCredit {
   acknowledge(): void {
     if (this.withheld) this.advertise('flow-control')
     else if (this.arrived) this.advertise('acknowledgement')
-    if (!this.arrivedThisBeat && this.receivedMessages === this.consumedMessages) this.sample = null
+    if (!this.arrivedThisBeat && this.receivedMessages === this.consumedMessages && this.sample !== 'paused')
+      this.sample = null
     this.arrivedThisBeat = false
   }
 
@@ -135,13 +136,23 @@ class ReceiveCredit {
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
   attach(): void {
-    this.sample = null
+    if (this.sample !== 'paused') this.sample = null
     if (!this.wired) {
       this.wired = true
       if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) this.advertise('flow-control')
       return
     }
     this.advertise('flow-control')
+  }
+
+  /** Frames that waited arrive at once: they take credit, but the windows don't grow on them. */
+  pauseSampling(): void {
+    this.sample = 'paused'
+  }
+
+  /** Frames arrive as they come again: the next one starts a sample. */
+  resumeSampling(): void {
+    this.sample = null
   }
 
   /** The largest byte window its peer's replay allows, advertised with the next limit. */
@@ -190,7 +201,12 @@ class ReceiveCredit {
    *  A growth starts the next sample, as does a round past it once every frame that arrived was consumed: a quiet gap
    *  since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
-    if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
+    if (
+      this.sample === null ||
+      this.sample === 'paused' ||
+      this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD ||
+      this.owner.holdsEnough?.()
+    )
       return false
     const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + (this.owner.rideMs?.() ?? 0)
     const now = performance.now()
