@@ -584,22 +584,26 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
-  dispose(mode: 'leave' | 'switch' = 'leave'): void {
+  dispose(): void {
+    assert(this.socket.tag !== 'open')
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
+    this.closeAbandonedTransport()
+    this.settleDrained()
+  }
+
+  leave(): void {
     const socket = this.socket
-    this.socket = IDLE_SOCKET
     if (socket.tag === 'open') {
-      assert(mode === 'leave')
+      this.socket = IDLE_SOCKET
       const { ws } = socket
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
       socket.socket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
     }
-    if (mode === 'leave') this.abandonedPageLeft()
-    this.closeAbandonedTransport()
-    this.settleDrained()
+    this.abandonedPageLeft()
+    this.dispose()
   }
 }
 

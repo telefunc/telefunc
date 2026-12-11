@@ -1100,21 +1100,29 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(mode: 'leave' | 'switch' = 'leave'): void {
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
+  dispose(): void {
+    assert(this.transportAbort === null)
+    this.release()
+  }
+
+  leave(): void {
     const abortController = this.transportAbort
+    this.release()
+    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
+    if (abortController) {
+      this.postClose()
+      abortController.abort()
+    }
+  }
+
+  private release(): void {
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.resetOpenState()
     this.flushScheduler.cancel()
     this.takeOutbox()
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
-    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    if (abortController) {
-      assert(mode === 'leave')
-      this.postClose()
-      abortController.abort()
-    }
     this.closeAbandonedTransport()
     this.settleDrained()
   }

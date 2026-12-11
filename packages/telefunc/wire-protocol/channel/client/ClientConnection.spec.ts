@@ -165,7 +165,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       await vi.waitFor(() => expect(posts).toHaveLength(3))
       expect(posts[2]?.frames.map(nameOf)).toEqual(['binary 2', 'grant'])
     } finally {
-      transport.dispose()
+      transport.leave()
     }
   })
 
@@ -187,7 +187,7 @@ describe('SSE batch POSTs behind a size cap', () => {
         [200, ['binary 2', 'grant']],
       ])
     } finally {
-      transport.dispose()
+      transport.leave()
     }
   })
 
@@ -213,7 +213,7 @@ describe('SSE batch POSTs behind a size cap', () => {
         [200, ['reconcile', 'grant']],
       ])
     } finally {
-      transport.dispose()
+      transport.leave()
     }
   })
 
@@ -242,7 +242,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       expect(emitted).toBe('emitted')
       expect(posts.filter(({ tags }) => tags.includes(TAG.BARRIER)).map(({ status }) => status)).toEqual([200])
     } finally {
-      transport.dispose()
+      transport.leave()
     }
   })
 })

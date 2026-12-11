@@ -66,10 +66,11 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
+  private readonly onSendError: (err: unknown) => void
   /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the wire: it hands nothing more.
-   *  `'closed'`: the wire closed: it takes no new sends and holds nothing but the channels' ends kept in `lastEnds`,
-   *  which go to the socket ahead of its close. */
-  private state: 'open' | 'pastBacklog' | 'closed' = 'open'
+   *  `'sendFailed'`: the same, where the transport threw on a message. `'closed'`: the wire closed: it takes no new
+   *  sends and holds nothing but the channels' ends kept in `lastEnds`, which go to the socket ahead of its close. */
+  private state: 'open' | 'pastBacklog' | 'sendFailed' | 'closed' = 'open'
   /** What may be written before the backlog is measured again (`measureBacklogRoom`). */
   private backlogRoom = 0
   /** What the wire holds for its page that none of its channels holds, held in the ledger as of its last measure. */
@@ -97,19 +98,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.owner = owner
     this.wire = wire
     this.transport = transport
+    this.onSendError = onSendError
     if (transport.wholeMessages) {
-      let failed = false
       const socket = {
-        // A failed send is told after the turn: a close within it would leave the copies its sender goes on counting.
-        send: (message: Uint8Array<ArrayBuffer>) => {
-          if (failed) return
-          try {
-            transport.sendNow(wire, message)
-          } catch (err) {
-            failed = true
-            queueMicrotask(() => onSendError(err))
-          }
-        },
+        send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
         copiesOnSend: transport.copiesOnSend === true,
       }
       this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
@@ -260,6 +252,18 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     const lossy = lossyOf(ix)
     this.held.remove(lossy.drops)
     return this.queue.dropUngiven(ix) + lossy.count()
+  }
+
+  /** Hands the transport a message of the socket's. The owner is told of one it throws on after the turn, as a close
+   *  within it would leave the copies the socket's sender goes on counting. */
+  private sendNow(message: Uint8Array<ArrayBuffer>): void {
+    if (this.state === 'sendFailed') return
+    try {
+      this.transport.sendNow(this.wire, message)
+    } catch (err) {
+      this.state = 'sendFailed'
+      queueMicrotask(() => this.onSendError(err))
+    }
   }
 
   /** Counts `frame` against what the wire may hold, whether it is handed now or held for a RECONCILED; false once the

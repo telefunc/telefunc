@@ -384,15 +384,14 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     const entry = this.wires.get(wire)
     if (entry === undefined) return
     if (entry.uploads?.onSocketMessage(rawFrame)) return
-    const outcome = await this.dispatchMessage(entry, rawFrame, true)
+    const outcome = await this.dispatchMessage(entry, rawFrame, { counted: true })
     if (outcome) this.sendReconciled(outcome)
   }
 
   private onUploadMessage(entry: WireEntry, message: Uint8Array<ArrayBuffer>): Promise<unknown> | null {
     const immediate: Promise<unknown>[] = []
-    void this.dispatchMessage(entry, message, true, { immediate, sendReconciledInline: true }).catch(
-      handleTelefunctionBug,
-    )
+    const upload: UploadDispatch = { immediate, sendReconciledInline: true }
+    void this.dispatchMessage(entry, message, { counted: true, upload }).catch(handleTelefunctionBug)
     if (immediate.length === 0) return null
     return immediate.length === 1 ? (immediate[0] ?? null) : Promise.allSettled(immediate)
   }
@@ -531,14 +530,13 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
    *  was read; a batch POST's don't, as the page may send one again. */
   dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
     const entry = this.wires.get(wire)
-    return entry === undefined ? Promise.resolve(null) : this.dispatchMessage(entry, rawFrame, counted)
+    return entry === undefined ? Promise.resolve(null) : this.dispatchMessage(entry, rawFrame, { counted })
   }
 
   private dispatchMessage(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    counted: boolean,
-    upload?: UploadDispatch,
+    { counted, upload }: { counted: boolean; upload?: UploadDispatch },
   ): Promise<ReconcileOutcome | null> {
     entry.state.messageReconcile = null
     entry.state.messagePinged = false

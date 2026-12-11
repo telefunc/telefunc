@@ -158,6 +158,7 @@ function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is Telefunc
   const methods = ['fetch', 'webSocketMessage', 'telefuncLink', 'telefuncDurableObjectCall']
   return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
 }
+/** The page's FIN, a bare frame: [u8 tag 0x03 (TAG.FIN)][u16 channel 0][u32 seq 0]. */
 function isUplinkFin(message: string | ArrayBuffer): boolean {
   if (typeof message === 'string' || message.byteLength !== 7) return false
   const bytes = new Uint8Array(message)

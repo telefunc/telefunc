@@ -649,7 +649,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       return
     }
     this.transport.abandonActiveTransport()
-    this.transport.dispose('switch')
+    this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.connectionOptions, this)
     this.handleTransportLoss(err, false)
   }
@@ -658,7 +658,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private leaveWsWhereSse(): void {
     if (!this.connectionOptions.transports.includes(CHANNEL_TRANSPORT.SSE)) return
     if (this.unopenedInARow !== null) this.unopenedInARow = 0
-    this.transport.dispose('switch')
+    this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
   }
 
@@ -847,7 +847,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const abandoned = this.upgrade.abandon()
     this.transport.detachHeartbeat()
     this.transport.abandonActiveTransport()
-    this.transport.dispose('switch')
+    this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
     if (abandoned === null) return
@@ -1039,7 +1039,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose()
+    this.transport.leave()
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()

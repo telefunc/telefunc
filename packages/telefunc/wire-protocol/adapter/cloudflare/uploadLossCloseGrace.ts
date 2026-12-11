@@ -3,11 +3,11 @@ export { uploadLossCloseGrace }
 import type { Peer } from 'crossws'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getChannelMux, type SessionHold } from '../../channel/server/ChannelMux.js'
-import type { CloudflareUplinkHooks } from '../../channel/server/ws.js'
+import type { UploadHooks } from '../../channel/server/ws.js'
 import { UPLOAD_LOSS_CLOSE_GRACE_MS, WS_CLOSE_PAGE_LEFT } from '../../constants.js'
 
 /** A departing page can lose its upload before its WebSocket close arrives. Give that close time to end the session. */
-function uploadLossCloseGrace(): Pick<CloudflareUplinkHooks, 'onUploadLoss' | 'onClose'> {
+function uploadLossCloseGrace(): Pick<UploadHooks, 'onUploadLoss' | 'onClose'> {
   // A Durable Object can be evicted before its timer runs. The isolate must not keep its peer alive.
   const pending = new WeakMap<Peer, { held: SessionHold; timer: ReturnType<typeof setTimeout>; deadlineAt: number }>()
   return {

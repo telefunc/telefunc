@@ -1,5 +1,5 @@
 export { getTelefuncChannelOptions }
-export type { CloudflareUplinkHooks }
+export type { UploadHooks }
 
 import { defineHooks, type Hooks, type Message, type Peer } from 'crossws'
 import { handleError } from '../../../node/server/runTelefunc/handleError.js'
@@ -17,7 +17,8 @@ import { guardCrosswsHook, getCrosswsNamespace } from '../../../workarounds/cros
 const NOT_IN_HOST = /[/\\?#@]/
 
 type CloseDetails = (NonNullable<Parameters<Hooks['close']>[1]> & { wasClean?: boolean }) | undefined
-type CloudflareUplinkHooks = {
+/** Where a WebSocket's uplink moves to streaming POSTs: their home, and the close of a wire whose upload was lost. */
+type UploadHooks = {
   wireHome(request: Request): string | undefined
   onUploadLoss(peer: Peer, held: SessionHold | null, terminate: (peer: Peer) => void): void
   onClose(peer: Peer, details: CloseDetails): boolean
@@ -31,14 +32,14 @@ function getTelefuncChannelOptions({
   terminate = (peer) => peer.terminate(),
   bufferedAmount = (peer) => peer.bufferedAmount,
   copiesOnSend,
-  cloudflareUplinks,
+  uploads,
 }: {
   upgrade?: Hooks['upgrade']
   send?: (peer: Peer, frame: Uint8Array<ArrayBuffer>) => void
   terminate?: (peer: Peer) => void
   bufferedAmount?: (peer: Peer) => number | undefined
   copiesOnSend?: boolean
-  cloudflareUplinks?: CloudflareUplinkHooks
+  uploads?: UploadHooks
 } = {}) {
   enableWebSocket()
   const close: ServerTransport<Peer>['close'] = (peer, { refusal }) => {
@@ -46,7 +47,7 @@ function getTelefuncChannelOptions({
     else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
   }
   const transport: ServerTransport<Peer> = {
-    // The mux indexes SSE wires by connId. Cloudflare WebSocket uploads have their own index.
+    // The mux indexes SSE wires by connId. A WebSocket's uploads have their own index.
     getConnId: () => null,
     sendNow: send,
     type: CHANNEL_TRANSPORT.WS,
@@ -58,10 +59,10 @@ function getTelefuncChannelOptions({
     // An end the server decided closes with its refusal as the reason, after what the socket already holds and ahead of
     // what the wire's sender holds back, which goes with the wire.
     close:
-      cloudflareUplinks === undefined
+      uploads === undefined
         ? close
         : (peer, end, held) => {
-            if (end.fromUpload) cloudflareUplinks.onUploadLoss(peer, held, terminate)
+            if (end.fromUpload) uploads.onUploadLoss(peer, held, terminate)
             else close(peer, end, held)
           },
   }
@@ -83,11 +84,7 @@ function getTelefuncChannelOptions({
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
         if (!namesWireVersion(peer.request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
-        getChannelMux().onWireOpen(
-          peer,
-          transport,
-          cloudflareUplinks ? { home: cloudflareUplinks.wireHome(peer.request) } : undefined,
-        )
+        getChannelMux().onWireOpen(peer, transport, uploads ? { home: uploads.wireHome(peer.request) } : undefined)
       },
       terminate,
       handleError,
@@ -100,7 +97,7 @@ function getTelefuncChannelOptions({
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
       (peer, details: CloseDetails) => {
-        if (cloudflareUplinks?.onClose(peer, details)) return
+        if (uploads?.onClose(peer, details)) return
         if (details?.code === WS_CLOSE_PAGE_LEFT) getChannelMux().onWireClosed(peer, 'pageLeft', details.reason)
         else getChannelMux().onWireClosed(peer, 'transient')
       },
