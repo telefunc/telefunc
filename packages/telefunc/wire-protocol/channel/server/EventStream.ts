@@ -42,8 +42,6 @@ class EventStream implements BufferedWireQueue {
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
-  /** The stream ended (`close`, `letGo`): the end of a task under way writes nothing more to it. */
-  private closed = false
 
   constructor({ useNodeStream, onCancel, feedbackFloor, pingInterval }: EventStreamOptions) {
     this.path = new PathEstimate(feedbackFloor)
@@ -100,7 +98,6 @@ class EventStream implements BufferedWireQueue {
   }
 
   endTask(): void {
-    if (this.closed) return
     this.sender.endTask()
   }
 
@@ -109,7 +106,9 @@ class EventStream implements BufferedWireQueue {
     const { beforeLetGo } = this
     if (beforeLetGo === null) return
     this.beforeLetGo = null
-    this.closed = true
+    this.sender.close()
+    this.events.length = 0
+    this.eventsBytes = 0
     clearTimeout(beforeLetGo.timer)
     this.stream.abort()
     beforeLetGo.onLetGo?.()
@@ -168,7 +167,7 @@ class EventStream implements BufferedWireQueue {
    *  server channel settled with it. What the stream then holds goes `letGoAfter` ms later, unless its page left
    *  before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
-    const waiting = this.sender.waiting.clear()
+    const waiting = this.sender.close()
     if (last !== null) {
       while (this.events.length > 0) this.pushEvents()
       for (const frame of waiting) if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
@@ -176,7 +175,6 @@ class EventStream implements BufferedWireQueue {
     }
     this.events.length = 0
     this.eventsBytes = 0
-    this.closed = true
     this.stream.close()
     if (this.beforeLetGo !== null) this.beforeLetGo.timer = unrefTimer(setTimeout(() => this.letGo(), letGoAfter))
   }

@@ -1211,9 +1211,10 @@ class SseTransport implements UpgradeSource {
    *  carried nothing. `failed` stays the connection's. */
   private closeStreamRequest(): void {
     const state = this.streamRequest
+    if (state.tag === 'idle' || state.tag === 'failed') return
+    state.upload.sender.close()
     if (state.tag === 'active') state.upload.body.close()
-    else if (state.tag === 'probing' || state.tag === 'acknowledged') state.upload.abort.abort()
-    else return
+    else state.upload.abort.abort()
     this.streamRequest = { tag: 'idle' }
     this.setFeedbackFloor()
     // What waited on the upload went with it, or with its barrier.

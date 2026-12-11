@@ -751,9 +751,8 @@ type RequestKind = 'open' | 'upload' | 'post'
 
 /** For `addInitScript`: `window.requestKinds` gets the kind of each request the page makes, its SSE opens, streaming
  *  uploads and batch POSTs, `window.onlineAt` how many it made before its network came back, and `window.uploadAcks`
- *  each open whose event stream acknowledged an upload (STREAM_REQUEST_OPEN_ACK, tag 0x06 in
- *  packages/telefunc/wire-protocol/wire/tags.ts); each upload waits for `window.beforeUpload()` where the test exposes
- *  it. */
+ *  each open whose event stream acknowledged an upload (STREAM_REQUEST_OPEN_ACK, tag 0x06); each upload waits for
+ *  `window.beforeUpload()` where the test exposes it. */
 function watchRequestKinds() {
   const kinds: RequestKind[] = []
   const acks: number[] = []
@@ -781,7 +780,7 @@ function watchRequestKinds() {
               const lines = (line + decoder.decode(value, { stream: true })).split('\n')
               line = lines.pop() ?? ''
               for (const event of lines) {
-                if (!event.startsWith('data: ')) continue
+                if (!event.startsWith('data: ') || event.length < 10) continue
                 const tag = atob(event.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0)
                 if (tag === 0x06) acks.push(n)
               }

@@ -50,6 +50,8 @@ class StreamSender {
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
+  /** The stream ended (`close`, `finish`): a send, an ask or a task end queued before writes nothing to it. */
+  private closed = false
 
   constructor({
     path,
@@ -82,6 +84,7 @@ class StreamSender {
   /** Sends `frame`: the wire's own as the stream asks, in the chunk of this task's frames, data as its lane, the stream
    *  and the path's room allow. A publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
+    if (this.closed) return
     const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) {
       this.hand(frame)
@@ -106,12 +109,14 @@ class StreamSender {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
+    if (this.closed) return
     const mark = this.path.takeDueMark(performance.now(), 'lossy')
     if (mark !== null) this.send(mark)
   }
 
   /** The stream asks for more. */
   asks(): void {
+    if (this.closed) return
     this.asking = true
     this.release()
   }
@@ -119,7 +124,7 @@ class StreamSender {
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
    *  each channel's lane in turn, a publish's body right behind its head. */
   release(): void {
-    if (!this.asking) return
+    if (this.closed || !this.asking) return
     const { path, waiting } = this
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
@@ -156,6 +161,7 @@ class StreamSender {
   /** Writes the wire's own frames that wait and the RECEIPT owed, then `last`, whether the stream asks or not, as the
    *  stream ends behind them: nothing else that waits goes. */
   finish(last: Uint8Array<ArrayBuffer>): void {
+    if (this.closed) return
     for (let frame = this.waiting.shift(CONTROL_LANE); frame !== undefined; frame = this.waiting.shift(CONTROL_LANE))
       this.hand(frame)
     this.waiting.clear()
@@ -163,13 +169,23 @@ class StreamSender {
     if (rider !== null) this.hand(rider)
     this.hand(last)
     this.written = false
-    this.asking = this.flush()
+    this.flush()
+    this.closed = true
+    this.asking = false
+  }
+
+  /** The stream ends: nothing goes to it anymore. Returns what waited. */
+  close(): Uint8Array<ArrayBuffer>[] {
+    this.closed = true
+    this.written = false
+    this.asking = false
+    return this.waiting.clear()
   }
 
   /** The stream takes what was written, the RECEIPT owed riding it: as the task ends, and as a pass over what waits
    *  ends. */
   endTask(): void {
-    if (!this.written) return
+    if (this.closed || !this.written) return
     const rider = this.rider()
     if (rider !== null) this.hand(rider)
     this.written = false
