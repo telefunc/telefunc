@@ -139,11 +139,12 @@ class SseTransport implements UpgradeSource {
    *  or in a POST, and the wire sends nothing more, its receipts included. Till then, the receipts of what the page
    *  reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame back
    *  (`requeue`) leaves it to go again. `pingIntervalMs`: that of the heartbeat the seal stopped, which the bare PINGs
-   *  keep while `last` waits. */
+   *  keep while `last` waits. `lastHeardAt`: when the last request the server took left, no later than the server last
+   *  heard of the wire. */
   private uplinkEnd:
     | { tag: 'open' }
-    | { tag: 'sealing'; last: OutboxEntry; pingIntervalMs: number }
-    | { tag: 'ended'; last: OutboxEntry | null; pingIntervalMs: number } = { tag: 'open' }
+    | { tag: 'sealing'; last: OutboxEntry; pingIntervalMs: number; lastHeardAt: number }
+    | { tag: 'ended'; last: OutboxEntry | null; pingIntervalMs: number; lastHeardAt: number } = { tag: 'open' }
   /** While `last` waits in `sealing`, the timer of the next bare PING, which keeps the server's ping deadline off the
    *  wire. */
   private sealingPing: ReturnType<typeof setTimeout> | null = null
@@ -197,9 +198,11 @@ class SseTransport implements UpgradeSource {
    *  POST out or held data keeps `last` back, a bare PING each interval keeps the server from taking the wire for dead. */
   seal(last: Uint8Array<ArrayBuffer>): void {
     const pingIntervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
+    // The server last heard of the wire as the last POST went.
+    const lastHeardAt = this.lastPostStartedAt
     this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
-      this.uplinkEnd = { tag: 'ended', last: null, pingIntervalMs }
+      this.uplinkEnd = { tag: 'ended', last: null, pingIntervalMs, lastHeardAt }
       assert(this.flushing === false)
       assert(this.outbox.length === 0)
       const { upload } = this.streamRequest
@@ -212,27 +215,35 @@ class SseTransport implements UpgradeSource {
     // An upload not yet carrying anything goes: the outbox's frames go in batch POSTs.
     this.closeStreamRequest()
     const entry = { frame: last, deadline: performance.now() }
-    this.uplinkEnd = { tag: 'sealing', last: entry, pingIntervalMs }
+    this.uplinkEnd = { tag: 'sealing', last: entry, pingIntervalMs, lastHeardAt }
     this.outbox.push(entry)
     this.outboxBytes += last.byteLength
     void this.flushOutbox()
-    // The server last heard of the wire as the last POST went.
-    const sinceLastPost = performance.now() - this.lastPostStartedAt
-    if (this.uplinkEnd.tag === 'sealing') this.scheduleSealingPing(Math.max(0, pingIntervalMs - sinceLastPost))
+    if (this.uplinkEnd.tag === 'sealing') this.scheduleSealingPing(lastHeardAt)
   }
 
-  /** A bare PING in `delayMs`, then each interval, while the wire's last frame waits. */
-  private scheduleSealingPing(delayMs: number): void {
+  /** A bare PING an interval after `from`, then each interval, while the wire's last frame waits. */
+  private scheduleSealingPing(from: number): void {
     this.stopSealingPing()
-    this.sealingPing = setTimeout(() => {
-      this.sealingPing = null
-      const { uplinkEnd } = this
-      assert(uplinkEnd.tag === 'sealing')
-      // A wire that ended meanwhile pings no more.
-      if (this.transportAbort === null) return
-      void this.sendPingAlone(encode.ping([]))
-      this.scheduleSealingPing(uplinkEnd.pingIntervalMs)
-    }, delayMs)
+    const { uplinkEnd } = this
+    assert(uplinkEnd.tag === 'sealing')
+    this.sealingPing = setTimeout(
+      () => {
+        this.sealingPing = null
+        assert(this.uplinkEnd.tag === 'sealing')
+        // A wire that ended meanwhile pings no more.
+        if (this.transportAbort === null) return
+        void this.sendPingAlone(encode.ping([]))
+        this.scheduleSealingPing(performance.now())
+      },
+      Math.max(0, from + uplinkEnd.pingIntervalMs - performance.now()),
+    )
+  }
+
+  /** A request that left at `sentAt` reached the server, whose ping deadline runs from no earlier than then. */
+  private heardFrom(sentAt: number): void {
+    const { uplinkEnd } = this
+    if (uplinkEnd.tag !== 'open') uplinkEnd.lastHeardAt = Math.max(uplinkEnd.lastHeardAt, sentAt)
   }
 
   private stopSealingPing(): void {
@@ -740,7 +751,7 @@ class SseTransport implements UpgradeSource {
     if (uplinkEnd.tag === 'sealing' && last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
       left.pop()
       queued.push(last)
-      this.uplinkEnd = { tag: 'ended', last, pingIntervalMs: uplinkEnd.pingIntervalMs }
+      this.uplinkEnd = { ...uplinkEnd, tag: 'ended' }
       this.stopSealingPing()
     }
     this.outbox = left
@@ -752,8 +763,9 @@ class SseTransport implements UpgradeSource {
   private requeue(entries: OutboxEntry[]): void {
     const { uplinkEnd } = this
     if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last)) {
-      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last, pingIntervalMs: uplinkEnd.pingIntervalMs }
-      this.scheduleSealingPing(uplinkEnd.pingIntervalMs)
+      // A refused POST leaves the server's ping deadline where the last request it took left it.
+      this.uplinkEnd = { ...uplinkEnd, tag: 'sealing', last: uplinkEnd.last }
+      this.scheduleSealingPing(uplinkEnd.lastHeardAt)
     }
     this.outbox = entries.concat(this.outbox)
     this.outboxBytes += bytesOf(entries)
@@ -802,6 +814,7 @@ class SseTransport implements UpgradeSource {
     if (answer === 'left') return
     if (answer?.tag === 'expected') {
       this.uplinkMovedAt = performance.now()
+      this.heardFrom(post.startedAt)
       this.sizePosts(post.bytes, performance.now() - post.startedAt)
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
@@ -1044,11 +1057,14 @@ class SseTransport implements UpgradeSource {
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
     const wire = this.transportAbort
     if (wire === null) return
+    const sentAt = performance.now()
     const answer = await this.answerOn(
       this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
     )
-    if (answer === 'left' || answer === null || answer.tag === 'expected' || this.uplinkEnd.tag === 'ended') return
+    if (answer === 'left' || answer === null) return
+    if (answer.tag === 'expected') return this.heardFrom(sentAt)
+    if (this.uplinkEnd.tag === 'ended') return
     const counted = countedAnswer(answer)
     if (counted !== null && !this.owner.onTransportRefused([frame], counted)) return
     this.abandonActiveTransport()
