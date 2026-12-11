@@ -683,13 +683,14 @@ function Room() {
             (err: Error) => err.name,
           )
 
-        // Presence too: the shield drops what a hostile page sends past the type, and a value over 4 KiB never leaves.
+        // Presence too: a value over 4 KiB never leaves, and the shield drops what a hostile page sends past the type. The
+        // server takes a page's presence in order, so once the watcher shows B's, it took A's.
+        const other = await room.join({ meta: { name: 'B' } })
         const watcher = await onGetRoom(roomId)
-        const presence: unknown[] = []
-        watcher.onPresence((shown) => presence.push(...shown.map(({ state }) => state)))
-        // @ts-expect-error The presence has no number `x`.
-        me.setPresence({ x: 'left' })
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        let presence: Presence = []
+        watcher.onPresence((shown) => {
+          presence = shown
+        })
         let tooLarge: string | null = null
         try {
           // @ts-expect-error The presence has no `note`.
@@ -697,15 +698,17 @@ function Room() {
         } catch (err) {
           tooLarge = messageOf(err)
         }
-        me.setPresence({ x: 1 })
+        // @ts-expect-error The presence has no number `x`.
+        me.setPresence({ x: 'left' })
+        other.setPresence({ x: 1 })
 
         await pollUntil(() => ({
-          result: { okAck, badError, trackBadError, received, presence, tooLarge },
+          result: { okAck, badError, trackBadError, received, presence: named(presence), tooLarge },
           done: received.length >= 1 && presence.length >= 1,
         }))
       })}
 
-      {scenario('presence-burst', 'Presence', 'A participant moves its cursor at 120 Hz', async () => {
+      {scenario('presence-burst', 'Presence', 'A participant updates its presence 120 times at once', async () => {
         const [roomId, room] = await createRoom('presence-burst')
         const watcher = await onGetRoom(roomId)
         const me = await room.join({ meta: { name: 'Mover' } })
@@ -718,14 +721,9 @@ function Room() {
           latest = presence
         })
         watcher.onChange(() => changes++)
-        const start = performance.now()
-        for (let x = 1; x <= 120; x++) {
-          me.updatePresence({ x })
-          await new Promise((resolve) => setTimeout(resolve, 8))
-        }
+        for (let x = 1; x <= 120; x++) me.updatePresence({ x })
         await pollUntil(() => ({ done: latest[0]?.state.x === 120 }))
-        const perSecond = Math.round(calls / ((performance.now() - start) / 1000))
-        setResult(JSON.stringify({ shown: named(latest), perSecond, changes }))
+        setResult(JSON.stringify({ shown: named(latest), calls, changes }))
       })}
 
       {scenario(

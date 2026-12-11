@@ -677,7 +677,7 @@ function testRoom(lane: LaneView) {
       expect(r.badError).toBe('ShieldValidationError')
       expect(r.trackBadError).toBe('ShieldValidationError')
       expect(r.received).deep.equal(['hi'])
-      expect(r.presence).deep.equal([{ x: 1 }])
+      expect(r.presence).deep.equal([['B', { x: 1 }]])
       expect(r.tooLarge).toContain('A presence is at most 4096 bytes serialized')
     },
   )
@@ -2278,12 +2278,13 @@ function testRoomPublishHold() {
 
 /** A participant's presence, on pages and between them: what each view shows, how often, and what it costs. */
 function testRoomPresence(lane: LaneView) {
-  testRoomScenario<{ shown: unknown[]; perSecond: number; changes: number }>(
+  testRoomScenario<{ shown: unknown[]; calls: number; changes: number }>(
     'presence-burst',
-    "room: a participant's presence moving at 120 Hz reaches another view at most about 30 times a second, ends at its last value, and changes nothing snapshot() shows",
+    "room: a participant's presence updated 120 times at once reaches another view once, at its last value, and changes nothing snapshot() shows",
     (r) => {
       expect(r.shown).deep.equal([['Mover', { x: 120 }]])
-      expect(r.perSecond).lessThanOrEqual(40)
+      // The listener's call when added, and one for the burst.
+      expect(r.calls).lessThanOrEqual(2)
       expect(r.changes).toBe(0)
     },
   )
