@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
@@ -138,6 +138,26 @@ test('the old wire, draining to its FIN, ends with the probe that took its sessi
   expect(h.old.terminated()).toBe(false)
   h.probe.close()
   expect(h.old.terminated()).toBe(true)
+})
+
+test('a PING the page sent before its BARRIER, arriving after it, sets no ping deadline on the old wire draining to its FIN', async () => {
+  vi.useFakeTimers()
+  try {
+    const setup = setupUpgrade()
+    await vi.advanceTimersByTimeAsync(0)
+    const h = await setup
+    await h.old.deliver(encode.barrier(2))
+    await h.old.deliver(encode.ping())
+    // Past the old wire's ping deadline, of 12.5 s, the probe pinging all along.
+    for (let at = 0; at < 15_000; at += 1_000) {
+      await h.probe.deliver(encode.ping())
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(h.old.terminated()).toBe(false)
+    expect(h.probe.terminated()).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("a RECONCILE that claims the session before the commit ends the probe, and the barrier's wire with it", async () => {

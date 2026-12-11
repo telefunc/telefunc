@@ -7,6 +7,7 @@
 // WebSocket, so each interleaving is chosen rather than raced.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Message, Peer } from 'crossws'
 import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
@@ -22,6 +23,10 @@ import { CREDIT_MSG_WINDOW_INITIAL, UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTE
 import { MESSAGES_AXIS } from '../../flowControl/credit.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
+import { handleSseChannelRequest } from '../server/sse.js'
+import { getTelefuncChannelOptions } from '../server/ws.js'
+import { ServerChannel } from '../server/ServerChannel.js'
+import { getChannelMux } from '../server/ChannelMux.js'
 
 // The orderings below are pinned apart from the deadlines: a loaded runner must not reach one between steps. The
 // deadlines have their own tests, on the real bounds.
@@ -36,10 +41,15 @@ vi.mock('../../constants.js', async (importOriginal) => ({
   },
   RECONCILE_TIMEOUT_MS: 60_000,
 }))
-vi.mock('../../wire/pingDeadline.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../wire/pingDeadline.js')>()),
-  pingDeadline: () => 60_000,
-}))
+const pingDeadlines = vi.hoisted(() => ({ real: false }))
+vi.mock('../../wire/pingDeadline.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../wire/pingDeadline.js')>()
+  return {
+    ...actual,
+    pingDeadline: (...args: Parameters<typeof actual.pingDeadline>) =>
+      pingDeadlines.real ? actual.pingDeadline(...args) : 60_000,
+  }
+})
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** Long enough for the connect POST, the probe handshake and any chained microtasks to drain. */
@@ -706,6 +716,104 @@ describe('SSE→WS handoff over batch POSTs', () => {
     } finally {
       vi.useRealTimers()
       patienceBounds.min = patienceBounds.max = 60_000
+    }
+  })
+
+  test("the old wire's PINGs keep the server's ping deadline off it while a data POST holds the barrier back", async () => {
+    pingDeadlines.real = true
+    vi.useFakeTimers()
+    try {
+      const { hooks } = getTelefuncChannelOptions()
+      // What the server sends on the probe reaches the page once `probeAnswers` resolves.
+      const probeAnswers = createDeferred<void>()
+      class ServerWebSocket extends FakeWebSocket {
+        private readonly peer: Peer
+        constructor(url: string) {
+          super(url)
+          this.peer = {
+            request: new Request(url.replace(/^ws/, 'http')),
+            send: (frame: Uint8Array) => void probeAnswers.promise.then(() => this.deliver(frame.slice())),
+            terminate: () => this.close(),
+            close: () => this.close(),
+            bufferedAmount: 0,
+          } as unknown as Peer
+          void hooks.open?.(this.peer)
+        }
+        override send(data: ArrayBuffer | Uint8Array): void {
+          super.send(data)
+          const message = new Uint8Array(data).slice()
+          void hooks.message?.(this.peer, { uint8Array: () => message } as unknown as Message)
+        }
+        override close(): void {
+          if (this.readyState === 3) return
+          super.close()
+          void hooks.close?.(this.peer, { code: 1006, reason: '' })
+        }
+      }
+      ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = ServerWebSocket
+
+      let opens = 0
+      let holdPings = false
+      const { promise: barrierGoes, resolve: barrierGo } = createDeferred<void>()
+      // The page's requests go to the real server, but its streaming upload, refused: it sends in batch POSTs.
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        const body = init.body
+        if (!(body instanceof Blob)) return new Response('', { status: 400 })
+        const raw = new Uint8Array(await body.arrayBuffer())
+        const [metadata, ...frames] = parseLengthPrefixed(raw)
+        if (JSON.parse(new TextDecoder().decode(metadata)).streamResponse) opens++
+        const tags = frames.map((frame) => frame[0])
+        // A proxy answers the PINGs held from here 404 as the barrier goes, ahead of its answer.
+        if (holdPings && tags.every((tag) => tag === TAG.PING)) {
+          await barrierGoes
+          return new Response('', { status: 404 })
+        }
+        if (tags.includes(TAG.BARRIER)) {
+          barrierGo()
+          await delay(1)
+        }
+        const answer = await handleSseChannelRequest(new Request(url, { ...init, body: raw }), undefined)
+        // The server reads a POST of data at once; its answer reaches the page 14 s later.
+        if (tags.includes(TAG.TEXT)) await delay(14_000)
+        return new Response(answer.body as BodyInit, {
+          status: answer.statusCode,
+          headers: [['Content-Type', answer.contentType], ...answer.headers],
+        })
+      }) as unknown as typeof fetch
+
+      const id = crypto.randomUUID()
+      const received: string[] = []
+      const server = new ServerChannel<string, never>({ id })
+      server.listen((value) => void received.push(value))
+      getChannelMux().registerChannel(server)
+      const channel = fakeMuxChannel({ id })
+      const connection = ClientConnection.getOrCreate(channel, {
+        transports: ['sse', 'ws'],
+        fetchImpl,
+        session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
+        connectionKey: crypto.randomUUID(),
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(received).toEqual(['up-1'])
+      // The probe's READY comes while the data POST is out: the barrier waits behind it, past the server's ping
+      // deadline of 12.5 s.
+      probeAnswers.resolve()
+      await vi.advanceTimersByTimeAsync(7_000)
+      // The next PING is answered once the barrier went.
+      holdPings = true
+      await vi.advanceTimersByTimeAsync(10_000)
+      const probe = defined(FakeWebSocket.last)
+      expect(probe.readyState, 'the page switched to the WebSocket').toBe(FakeWebSocket.OPEN)
+      expect(opens).toBe(1)
+      connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(texts(probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-2"'])
+      expect(received).toEqual(['up-1', 'up-2'])
+    } finally {
+      vi.useRealTimers()
+      pingDeadlines.real = false
     }
   })
 })

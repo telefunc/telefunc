@@ -636,8 +636,8 @@ class ChannelMux implements UpgradeStagesOwner {
     return true
   }
 
-  /** Returns a RECONCILE's or barrier's `ReconcileOutcome` for the caller to send. Before a RECONCILE, a channel frame
-   *  is a violation; PING, RECEIPT, RECEIPT_REQ, PREPARE and BARRIER go through their own checks. */
+  /** Returns a RECONCILE's `ReconcileOutcome` for the caller to send, null for any other frame. Before a RECONCILE, a
+   *  channel frame is a violation; PING, RECEIPT, RECEIPT_REQ, PREPARE and BARRIER go through their own checks. */
   private handleFrame(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
@@ -1148,9 +1148,10 @@ class ChannelMux implements UpgradeStagesOwner {
     return pingDeadline(this.options.pingInterval, entry.transport.type)
   }
 
-  /** A wire that closed keeps no timer. */
+  /** A wire that closed keeps no timer, nor one draining to its FIN: a PING the page sent before its BARRIER may arrive
+   *  after it. */
   private resetPingTimer(entry: WireEntry): void {
-    if (entry.closed !== null) return
+    if (entry.closed !== null || entry.drainedBy !== null) return
     entry.state.lastReceivedAt = performance.now()
     this.armPingDeadline(entry, entry.state.lastReceivedAt + this.pingDeadlineOf(entry))
   }

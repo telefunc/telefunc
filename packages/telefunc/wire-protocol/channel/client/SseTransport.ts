@@ -28,7 +28,7 @@ import { createPushReadableStream, type PushReadableStream } from '../../../util
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
-import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
@@ -138,11 +138,15 @@ class SseTransport implements UpgradeSource {
    *  POST that takes everything else the wire holds (`takeOutboxHead`). `ended`: it went, on the upload (`last` null)
    *  or in a POST, and the wire sends nothing more, its receipts included. Till then, the receipts of what the page
    *  reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame back
-   *  (`requeue`) leaves it to go again. */
+   *  (`requeue`) leaves it to go again. `pingIntervalMs`: that of the heartbeat the seal stopped, which the bare PINGs
+   *  keep while `last` waits. */
   private uplinkEnd:
     | { tag: 'open' }
-    | { tag: 'sealing'; last: OutboxEntry }
-    | { tag: 'ended'; last: OutboxEntry | null } = { tag: 'open' }
+    | { tag: 'sealing'; last: OutboxEntry; pingIntervalMs: number }
+    | { tag: 'ended'; last: OutboxEntry | null; pingIntervalMs: number } = { tag: 'open' }
+  /** While `last` waits in `sealing`, the timer of the next bare PING, which keeps the server's ping deadline off the
+   *  wire. */
+  private sealingPing: ReturnType<typeof setTimeout> | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
     return this.batch !== null
@@ -189,11 +193,13 @@ class SseTransport implements UpgradeSource {
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming upload, behind what its
    *  lanes hold; in batch POSTs, in the one that takes the last of the outbox and of the held data, as POSTs go one at a
-   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. */
+   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. While a
+   *  POST out or held data keeps `last` back, a bare PING each interval keeps the server from taking the wire for dead. */
   seal(last: Uint8Array<ArrayBuffer>): void {
+    const pingIntervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
     this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
-      this.uplinkEnd = { tag: 'ended', last: null }
+      this.uplinkEnd = { tag: 'ended', last: null, pingIntervalMs }
       assert(this.flushing === false)
       assert(this.outbox.length === 0)
       const { upload } = this.streamRequest
@@ -206,10 +212,33 @@ class SseTransport implements UpgradeSource {
     // An upload not yet carrying anything goes: the outbox's frames go in batch POSTs.
     this.closeStreamRequest()
     const entry = { frame: last, deadline: performance.now() }
-    this.uplinkEnd = { tag: 'sealing', last: entry }
+    this.uplinkEnd = { tag: 'sealing', last: entry, pingIntervalMs }
     this.outbox.push(entry)
     this.outboxBytes += last.byteLength
     void this.flushOutbox()
+    // The server last heard of the wire as the last POST went.
+    const sinceLastPost = performance.now() - this.lastPostStartedAt
+    if (this.uplinkEnd.tag === 'sealing') this.scheduleSealingPing(Math.max(0, pingIntervalMs - sinceLastPost))
+  }
+
+  /** A bare PING in `delayMs`, then each interval, while the wire's last frame waits. */
+  private scheduleSealingPing(delayMs: number): void {
+    this.stopSealingPing()
+    this.sealingPing = setTimeout(() => {
+      this.sealingPing = null
+      const { uplinkEnd } = this
+      assert(uplinkEnd.tag === 'sealing')
+      // A wire that ended meanwhile pings no more.
+      if (this.transportAbort === null) return
+      void this.sendPingAlone(encode.ping([]))
+      this.scheduleSealingPing(uplinkEnd.pingIntervalMs)
+    }, delayMs)
+  }
+
+  private stopSealingPing(): void {
+    if (this.sealingPing === null) return
+    clearTimeout(this.sealingPing)
+    this.sealingPing = null
   }
 
   start(): void {
@@ -669,7 +698,8 @@ class SseTransport implements UpgradeSource {
     const rode: OutboxEntry[] = []
     const fits = (size: number) =>
       taken.length + asks.length + rode.length === 0 || body + size <= this.owner.ssePostLimit
-    const sealing = this.uplinkEnd.tag === 'sealing' ? this.uplinkEnd.last : null
+    const { uplinkEnd } = this
+    const sealing = uplinkEnd.tag === 'sealing' ? uplinkEnd.last : null
     for (const entry of this.outbox) {
       if (entry === sealing) {
         left.push(entry)
@@ -707,10 +737,11 @@ class SseTransport implements UpgradeSource {
     this.carried = waits
     const queued = taken.concat(rode, asks)
     const last = left.length === 1 && waits.length === 0 && this.held.length === 0 ? left[0] : undefined
-    if (last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
+    if (uplinkEnd.tag === 'sealing' && last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
       left.pop()
       queued.push(last)
-      this.uplinkEnd = { tag: 'ended', last }
+      this.uplinkEnd = { tag: 'ended', last, pingIntervalMs: uplinkEnd.pingIntervalMs }
+      this.stopSealingPing()
     }
     this.outbox = left
     this.outboxBytes = bytesOf(left)
@@ -720,8 +751,10 @@ class SseTransport implements UpgradeSource {
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
     const { uplinkEnd } = this
-    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last))
-      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last }
+    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last)) {
+      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last, pingIntervalMs: uplinkEnd.pingIntervalMs }
+      this.scheduleSealingPing(uplinkEnd.pingIntervalMs)
+    }
     this.outbox = entries.concat(this.outbox)
     this.outboxBytes += bytesOf(entries)
   }
@@ -1005,8 +1038,9 @@ class SseTransport implements UpgradeSource {
   }
 
   /** A PING that passes the POST out, alone. Its answer goes to the decision every POST's goes to: a refusal is counted
-   *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on; a network failure
-   *  is the heartbeat's deadline to notice. */
+   *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on, till its last frame
+   *  went: from then, the wire's FIN tells whether it still delivers. A network failure is the heartbeat's deadline to
+   *  notice. */
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
     const wire = this.transportAbort
     if (wire === null) return
@@ -1014,7 +1048,7 @@ class SseTransport implements UpgradeSource {
       this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
     )
-    if (answer === 'left' || answer === null || answer.tag === 'expected') return
+    if (answer === 'left' || answer === null || answer.tag === 'expected' || this.uplinkEnd.tag === 'ended') return
     const counted = countedAnswer(answer)
     if (counted !== null && !this.owner.onTransportRefused([frame], counted)) return
     this.abandonActiveTransport()
@@ -1069,6 +1103,7 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     if (!abortController) return
     this.openState = IDLE
+    this.stopSealingPing()
     // The abandoned controller still owns the upload and aborts it when the next wire takes over.
     if (this.streamRequest.tag !== 'failed') this.streamRequest = { tag: 'idle' }
     this.closeAbandonedTransport()
@@ -1128,6 +1163,7 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
+    this.stopSealingPing()
     this.takeOutbox()
     this.dropHeld()
     this.folded = null

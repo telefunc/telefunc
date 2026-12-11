@@ -109,7 +109,7 @@ export const UPGRADE_PATIENCE_MAX_MS = 30_000
 export const UPGRADE_RETRY_MAX_MS = 300_000
 
 /** How long a staged, uncommitted upgrade may hold its session before the probe is dropped: twice the longest step the
- *  page waits, so the page's own patience runs out first. */
+ *  page waits. A batch POST out longer than that holds the BARRIER back past it: the page then reconnects. */
 export const UPGRADE_STAGE_TTL_MS = 2 * UPGRADE_PATIENCE_MAX_MS
 
 /** The most upgrades staged at once, one per session: each holds a probe WebSocket no session vouches for yet. */
