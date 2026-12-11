@@ -4,6 +4,7 @@ export { logResult }
 // For ./generateShield.spec.ts
 export { testGenerateShield }
 export { testGenerateShieldsForFiles }
+export { getImportPath as testGetImportPath }
 
 import { Project, SourceFile, Type, TypeAliasDeclaration, getCompilerOptionsFromTsConfig } from 'ts-morph'
 import { toPathKey } from '../../../../utils/pathKey.js'
@@ -611,19 +612,16 @@ async function testGenerateShieldsForFiles(files: { fileName: string; code: stri
   return new Map(inputs.map(({ filePath }, i) => [files[i]!.fileName, shields.get(filePath)!.shield]))
 }
 
-function getImportPath(importer: string, importedFile: string) {
-  let importPath = path.relative(path.dirname(importer), importedFile)
-  importPath = toImport(importPath)
-  return importPath
-}
+function getImportPath(importer: string, importedFile: string, p: typeof path = path) {
+  assert(importedFile.endsWith('.ts'))
+  const relative = p.relative(p.dirname(importer), importedFile)
 
-function toImport(importPath: string) {
-  assert(importPath.endsWith('.ts'))
-  importPath = importPath.slice(0, -1 * '.ts'.length)
-  if (process.platform === 'win32') {
-    importPath = importPath.split('\\').join('/')
-  }
-  return `./${importPath}`
+  // A file on another Windows drive has no relative path, so import it by absolute path
+  const importPath = p.isAbsolute(relative) ? relative : `./${relative}`
+  return importPath
+    .slice(0, -1 * '.ts'.length)
+    .split(p.sep)
+    .join('/')
 }
 
 function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null | string) {
