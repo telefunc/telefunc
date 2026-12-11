@@ -8,7 +8,7 @@ import { assert } from '../../../utils/assert.js'
 import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
 import { reportBroadcastDeliveryLost } from '../../backend/broadcast/reportBroadcastDeliveryLost.js'
-import type { BroadcastDelivery } from './extensions.js'
+import type { BroadcastDelivery } from './linkProtocol.js'
 import {
   HolderGrants,
   LEASE_CALL_DEADLINE_MS,

@@ -1,40 +1,30 @@
-export { Links, answerFrames, viewedInvoke }
-export type { Frame, LinkTarget, LinkStub, CallOptions, Invoke, LossyOutcome, TakeAnswer }
+export { Links, viewedInvoke }
+export type { LinkTarget, CallOptions, Invoke, LossyOutcome }
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import type { BroadcastForwardRequest, BroadcastPublishRequest, ForwardLoss, PublishAnswer } from './broadcastRpc.js'
-import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
-import {
-  CallNotSent,
-  CallTimedOut,
-  CLOUDFLARE_RETRY_WINDOW_MS,
-  carriedError,
-  isOverloaded,
-  restoredError,
-  type CarriedError,
-} from './transientRetry.js'
+import type {
+  Answers,
+  Frame,
+  LinkStub,
+  TakeAnswer,
+  TelefuncBroadcastStub,
+  TelefuncExtensionStub,
+} from './linkProtocol.js'
+import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, restoredError } from './transientRetry.js'
 import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,
-  FORWARD_BYTES,
   HARD_QUEUE_BYTES,
   LARGE_BYTES,
-  PUBLISH_BYTES,
   QUEUE_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
   type PressureLine,
 } from './linkPressure.js'
-
-type Frame =
-  | { kind: 'publish'; request: BroadcastPublishRequest }
-  | { kind: 'forward'; request: BroadcastForwardRequest }
-  | { kind: 'deliver'; delivery: BroadcastDelivery }
-  | { kind: 'call'; extension: string; method: string; args: unknown[] }
 
 type DataFrame = Exclude<Frame, { kind: 'call' }>
 type Invoke<Stub, T> = (stub: Stub) => Promise<T>
@@ -47,27 +37,17 @@ type CallOptions = {
 }
 
 type LinkTarget = { name: string; hint?: string; byId?: true }
-
-type Answers = {
-  publish: PublishAnswer
-  forward: ForwardLoss | null
-  deliver: number
+type LinksOptions = {
+  peer: (target: LinkTarget) => TelefuncBroadcastStub
+  /** The bytes in flight a line allows of the `settled` frames of each kind, whose answers wait on later hops. */
+  settledBytes: { [Kind in DataFrame['kind']]?: number }
+  keepAlive?: (task: Promise<void>) => void
 }
 
 /** How a lossy frame's call ended: it went and was answered, a newer one of its slot went in its place and was
  *  answered, or it was dropped with nothing newer to send. */
 type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropped' }
 
-/** How the peer answered one frame of a take: with what it returned, or with what it threw. */
-type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: CarriedError }
-
-type LinkStub = {
-  /** Receives `frames` in order, and answers each once all are answered. */
-  take(frames: Frame[]): Promise<TakeAnswer[]>
-  [Symbol.dispose](): void
-}
-
-type Peer = TelefuncExtensionStub & { telefuncLink(): LinkStub }
 type Entry = PendingFrame & {
   answer: Deferred<unknown>
   /** The calls of the frames this one replaced: they hear its answer. */
@@ -94,7 +74,7 @@ type OpenCarrier = {
   /** Paces the takes of those frames: one it holds back leaves its lossy frames waiting and its reliable ones unpaced. */
   pace: TakePace
 }
-type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: Peer }
+type ActiveCarrier = OpenCarrier | { kind: 'unary'; peer: TelefuncBroadcastStub }
 type Carrier = { kind: 'closed' } | { kind: 'draining' } | ActiveCarrier
 
 type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
@@ -120,8 +100,6 @@ type Pass = {
    *  their slots' later frames. */
   passed?: Set<string>
 }
-// Each upstream hop gives the next hop room to report a loss.
-const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 const IDLE_HISTORY = 4096
 
@@ -138,10 +116,14 @@ class Links {
   /** The frames whose answer such calls wait on. */
   private readonly replacedHolders = new Set<Entry>()
 
-  constructor(
-    private readonly peer: (target: LinkTarget) => Peer,
-    private readonly keepAlive?: (task: Promise<void>) => void,
-  ) {
+  private readonly peer: LinksOptions['peer']
+  private readonly settledBytes: LinksOptions['settledBytes']
+  private readonly keepAlive: LinksOptions['keepAlive']
+
+  constructor({ peer, settledBytes, keepAlive }: LinksOptions) {
+    this.peer = peer
+    this.settledBytes = settledBytes
+    this.keepAlive = keepAlive
     this.pressure = new LinkPressure<Entry, Line>(this.lines, {
       coalesce: (line) => this.coalesceSlots(line),
       drop: (line, key, entry) => this.drop(line, key, entry),
@@ -154,7 +136,7 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; barrier?: string; slot?: never },
+    options?: { settled?: true; payloadKey?: object; barrier?: string; slot?: never },
   ): Promise<Answers[F['kind']]>
   /** A newer frame of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
@@ -165,21 +147,23 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { slot?: string; settled?: keyof typeof SETTLED_BYTES; payloadKey?: object; barrier?: string },
+    options?: { slot?: string; settled?: true; payloadKey?: object; barrier?: string },
   ): Promise<unknown> {
     this.sweepPauses()
     const source = frame.kind === 'deliver' ? frame.delivery : frame.request
     const { payload } = source
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
+    const settledCap = options?.settled === true ? this.settledBytes[frame.kind] : undefined
+    assert(options?.settled !== true || settledCap !== undefined)
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
       payload: typeof payload === 'string' ? (options?.payloadKey ?? source) : payload,
       payloadBytes,
-      settledCap: options?.settled === undefined ? undefined : SETTLED_BYTES[options.settled],
+      settledCap,
       slot: options?.slot,
       barrier: options?.barrier,
       opens: true,
-      batched: options?.settled === undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
+      batched: settledCap === undefined && payloadBytes + ENTRY_BYTES <= LARGE_BYTES,
       answer: createDeferred(),
       replaced: [],
       replacedBytes: 0,
@@ -733,16 +717,4 @@ function viewedInvoke<View, T>(
   async function whenReady() {
     return viewed(await invoke)
   }
-}
-
-/** Starts receiving each of `frames` before the next, and answers each, a failure with its marks. */
-async function answerFrames(receive: (frame: Frame) => unknown, frames: Frame[]): Promise<TakeAnswer[]> {
-  const outcomes = await Promise.allSettled(frames.map(async (frame) => receive(frame)))
-  return outcomes.map((outcome): TakeAnswer => {
-    if (outcome.status === 'fulfilled') return { ok: true, value: outcome.value }
-    const carried = carriedError(outcome.reason)
-    // Workers RPC marks an error the receiver throws across it as remote, and one returned across it not.
-    carried.marks.remote = true
-    return { ok: false, error: carried }
-  })
 }
