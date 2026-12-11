@@ -207,13 +207,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     mode.queue.seal(last)
   }
 
-  /** When the page last read a sealed wire's stream: on the wire it moved off, it sends nothing, so reading is all it
-   *  does there. Never, for any other wire. */
-  get takenAt(): number {
-    const { mode } = this
-    return this.state === 'sealed' && mode.kind === 'buffered' ? mode.queue.takenAt : Number.NEGATIVE_INFINITY
-  }
-
   /** The RECONCILED goes ahead of what was held, and that follows, in order. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
     this.owed = false

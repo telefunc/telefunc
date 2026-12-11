@@ -42,8 +42,6 @@ interface BufferedWireQueue extends WireQueue {
   waitsForRoom(): void
   /** Sends `last` behind all that waits, as the transport takes it but without the path's room: nothing goes after it. */
   seal(last: Uint8Array<ArrayBuffer>): void
-  /** When the transport last asked for more of what it is handed. */
-  readonly takenAt: number
 }
 
 /** What a lane did with its turn: handed a unit, had none it may hand now, or keeps the turn till it may. */

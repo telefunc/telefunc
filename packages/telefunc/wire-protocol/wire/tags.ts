@@ -9,13 +9,14 @@ export {
   replayKindOf,
   carriesBytes,
   countsCredit,
+  countsEarly,
 }
 export type { ReplayKind, WireErrorCode }
 
 import { assert } from '../../utils/assert.js'
 
 // Tag layout — sparse ranges so range checks classify:
-//   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH, a PIECE, a RECEIPT and a RECEIPT_REQ)
+//   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH, a PIECE, a RECEIPT, a RECEIPT_REQ and a BARRIER)
 //   0x10–0x2f  data plane (carries seq, payload varies)
 //   0x30–      per-channel control (carries ix; seq 0 except on the four closing frames)
 
@@ -29,7 +30,8 @@ const TAG = {
   PING: 0x01 as const,
   /** Server → client heartbeat: a `PongEntry` per channel the PING names. */
   PONG: 0x02 as const,
-  /** Server → client on old transport after upgrade drain: signals last frame on this transport. */
+  /** Server → page on the wire an upgrade moved the session off, its last frame: everything the server sent on it is
+   *  ahead of it, and everything it sends on the new wire behind it. */
   FIN: 0x03 as const,
   /** Client → server on every (re)connect, and as channels open. JSON payload (`ReconcilePayload`). */
   RECONCILE: 0x04 as const,
@@ -39,10 +41,14 @@ const TAG = {
    *  client→server stream-request POST's metadata has been parsed: what the page writes on that POST from then on
    *  reaches the server as it is sent. Until it comes, the page sends in batch POSTs. */
   STREAM_REQUEST_OPEN_ACK: 0x06 as const,
+  /** Page → server on a probe WebSocket, its first frame: stage it to take over a session. JSON payload
+   *  (`PreparePayload`). */
   PREPARE: 0x07 as const,
+  /** Server → page on a probe: staged, with the bytes the page may send on it before the commit (`ReadyPayload`). Then,
+   *  bare, as the commit moved the session onto the probe: the page sends on it as on any wire. */
   READY: 0x08 as const,
-  /** Client → server on the OLD wire as its final frame: the same cursors as a RECONCILE, but
-   *  addressed to the staged probe. Its own tag so the size cap lands on the raw bytes. */
+  /** Page → server on the wire it moves the session off, its last frame: the session moves to the probe of its seq's
+   *  attempt, as everything the page sent on the old wire went ahead of it. */
   BARRIER: 0x09 as const,
   /** A piece of a frame too large for one write turn (`fragments.ts`). Its index and seq: the route of a routed frame,
    *  else 0. Payload: u32 the frame's kind and bytes, then at least one byte of it. */
@@ -162,4 +168,10 @@ function carriesBytes(tag: number | undefined): boolean {
 /** Whether flow control counts a data frame (see `constants.ts`): a message, not an ack request or its answer. */
 function countsCredit(tag: number): boolean {
   return tag === TAG.TEXT || tag === TAG.BINARY || tag === TAG.PUBLISH || tag === TAG.PUBLISH_BINARY
+}
+
+/** Whether a frame a page sends on a probe counts against the bytes READY lets it send before the commit, as the server
+ *  holds it till then: all but the PINGs, RECEIPTs and RECEIPT_REQs it answers at once. */
+function countsEarly(tag: number): boolean {
+  return tag !== TAG.PING && tag !== TAG.RECEIPT && tag !== TAG.RECEIPT_REQ
 }

@@ -48,11 +48,9 @@ import {
 } from './header.js'
 import { TAG, WIRE_ERROR_CODE, carriesBytes, isSequencedTag, isWireCtrlTag, type WireErrorCode } from './tags.js'
 import {
-  parseBarrierPayload,
   parseJsonPayload,
   parsePreparePayload,
   parseReconcilePayload,
-  type BarrierPayload,
   type PreparePayload,
   type ReadyPayload,
   type ReconcilePayload,
@@ -181,12 +179,13 @@ type WireCtrlFrame =
   | { tag: typeof TAG.FIN }
   | { tag: typeof TAG.END; refusal: string }
   | { tag: typeof TAG.RECONCILE; payload: ReconcilePayload }
-  | { tag: typeof TAG.BARRIER; payload: BarrierPayload }
+  | { tag: typeof TAG.BARRIER; attempt: number }
   | { tag: typeof TAG.RECONCILED; payload: ReconciledPayload }
   | { tag: typeof TAG.STREAM_REQUEST_OPEN_ACK }
   | { tag: typeof TAG.RECONCILE_TAKEN }
   | { tag: typeof TAG.PREPARE; payload: PreparePayload }
-  | { tag: typeof TAG.READY; payload: ReadyPayload }
+  /** `payload` null: the bare READY that says the upgrade committed. */
+  | { tag: typeof TAG.READY; payload: ReadyPayload | null }
   /** `piece`: empty where its bytes are the WebSocket message that follows. */
   | { tag: typeof TAG.PIECE; route: number; routeSeq: number; kind: PieceKind; total: number; piece: Uint8Array }
   | ({ tag: typeof TAG.RECEIPT } & Receipt)
@@ -312,12 +311,14 @@ const encode = {
   fin: () => encodeBareFrame(TAG.FIN),
   end: (refusal: string) => encodeTextFrame(TAG.END, 0, refusal, 0),
   reconcile: (payload: ReconcilePayload) => encodeJsonFrame(TAG.RECONCILE, payload),
-  barrier: (payload: BarrierPayload) => encodeJsonFrame(TAG.BARRIER, payload),
+  /** Wire: [header seq=attempt]. */
+  barrier: (attempt: number) => encodeBareFrame(TAG.BARRIER, 0, attempt),
   reconciled: (payload: ReconciledPayload) => encodeJsonFrame(TAG.RECONCILED, payload),
   streamRequestOpenAck: () => encodeBareFrame(TAG.STREAM_REQUEST_OPEN_ACK),
   reconcileTaken: () => encodeBareFrame(TAG.RECONCILE_TAKEN),
   prepare: (payload: PreparePayload) => encodeJsonFrame(TAG.PREPARE, payload),
   ready: (payload: ReadyPayload) => encodeJsonFrame(TAG.READY, payload),
+  committed: () => encodeBareFrame(TAG.READY),
   /** Wire: [header ix=route, seq=routeSeq][u32 kind << 30 | total][piece]; with no `piece`, the descriptor alone, whose
    *  bytes go as the WebSocket message that follows it. */
   piece(route: number, routeSeq: number, kind: PieceKind, total: number, piece?: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -421,6 +422,7 @@ function fixedBytes(tag: number): number {
 
 const FIXED_BYTES: Partial<Record<number, number>> = {
   [TAG.FIN]: HEADER,
+  [TAG.BARRIER]: HEADER,
   [TAG.PUBLISH_TO]: HEADER,
   [TAG.STREAM_REQUEST_OPEN_ACK]: HEADER,
   [TAG.RECONCILE_TAKEN]: HEADER,
@@ -580,7 +582,8 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.RECONCILE:
       return { tag: TAG.RECONCILE, payload: parseReconcilePayload(parseJsonPayload(payload)) }
     case TAG.BARRIER:
-      return { tag: TAG.BARRIER, payload: parseBarrierPayload(parseJsonPayload(payload)) }
+      assertProtocol(payload.length === 0, 'BARRIER payload')
+      return { tag: TAG.BARRIER, attempt: readU32(frame, SEQ_OFFSET) }
     case TAG.RECONCILED:
       return { tag: TAG.RECONCILED, payload: parseJsonPayload(payload) as ReconciledPayload }
     case TAG.STREAM_REQUEST_OPEN_ACK:
@@ -590,7 +593,7 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.PREPARE:
       return { tag: TAG.PREPARE, payload: parsePreparePayload(parseJsonPayload(payload)) }
     case TAG.READY:
-      return { tag: TAG.READY, payload: parseJsonPayload(payload) as ReadyPayload }
+      return { tag: TAG.READY, payload: payload.length === 0 ? null : (parseJsonPayload(payload) as ReadyPayload) }
     case TAG.PIECE: {
       assertProtocol(payload.length >= PIECE_PREFIX, 'PIECE payload too short')
       const prefix = readU32(payload, 0)

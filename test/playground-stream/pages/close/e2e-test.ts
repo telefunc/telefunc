@@ -5,12 +5,16 @@ import type { WebSocket } from 'playwright-chromium'
 import { navigate, getResult, expectServerError } from '../../e2e-utils'
 import { resetServerState, serverState, forceServerGc } from '../../control'
 import type { LaneView } from '../../lane'
-import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
-/** Whether a WebSocket message carries a RECONCILED, alone or among the frames of a message of several. */
-function carriesReconciled(message: Buffer): boolean {
-  return Array.from(messageFrames(new Uint8Array(message)), (frame) => frame[0]).includes(TAG.RECONCILED)
+/** Whether a WebSocket message carries a COMMITTED, a bare READY, alone or among the frames of a message of several. */
+function carriesCommitted(message: Buffer): boolean {
+  for (const raw of messageFrames(new Uint8Array(message))) {
+    const frame = decode(raw)
+    if (frame.tag === TAG.READY && frame.payload === null) return true
+  }
+  return false
 }
 
 function testClose(lane: LaneView) {
@@ -186,8 +190,8 @@ function testClose(lane: LaneView) {
       let onMoved!: () => void
       const moved = new Promise<void>((resolve) => (onMoved = resolve))
       const onWebSocket = (ws: WebSocket) => {
-        // RECONCILED: the server moved the page's channels to this WebSocket.
-        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && carriesReconciled(payload) && onMoved())
+        // COMMITTED: the server moved the page's channels to this WebSocket.
+        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && carriesCommitted(payload) && onMoved())
       }
       page.on('websocket', onWebSocket)
       try {

@@ -1,7 +1,6 @@
-// The SSE→WS handoff's join: the client flips to the new wire, then waits for BOTH completion frames — FIN on
-// the old wire, RECONCILED on the new one — before it dispatches the new wire's frames. They cross two
-// sockets, so they can arrive in either order. The old wire's frames were all written before the new wire's, so they
-// reach their channels as they arrive.
+// The SSE→WS switch: at the probe's READY the page seals its SSE wire's uplink with the BARRIER and sends on the
+// WebSocket from then on, as far as READY's early bytes go till the server's COMMITTED. The old wire's frames were all
+// written before the new wire's, so they reach their channels as they arrive, and the new wire's wait for its FIN.
 //
 // The browser e2e proves an upgrade happens and delivers exactly-once; it cannot pin these
 // orderings. This spec drives the REAL ClientConnection against a scripted SSE server and a fake
@@ -20,7 +19,6 @@ import { uint8ArrayToBase64url } from '../../wire/base64url.js'
 import { UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
-import { ProtocolViolationError } from '../../wire/protocolViolation.js'
 
 // This spec pins the upgrade's order, not its deadlines: a loaded runner must not reach one between steps.
 vi.mock('../../constants.js', async (importOriginal) => ({
@@ -47,7 +45,7 @@ class FakeWebSocket {
   static OPEN = 1
   static last: FakeWebSocket | null = null
   onopen: (() => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null
   onerror: (() => void) | null = null
   onmessage: ((ev: { data: ArrayBuffer }) => void) | null = null
   binaryType = 'blob'
@@ -69,7 +67,7 @@ class FakeWebSocket {
   close(): void {
     if (this.readyState === 3) return
     this.readyState = 3
-    this.onclose?.()
+    this.onclose?.({ code: 1006, reason: '' })
   }
   /** Server→client on this socket. */
   deliver(frame: Uint8Array): void {
@@ -77,7 +75,7 @@ class FakeWebSocket {
   }
 }
 
-function reconciled(extra: { ix: number; sessionId: string; upgradeId?: string }) {
+function reconciled(extra: { ix: number; sessionId: string }) {
   return encode.reconciled({
     sessionId: extra.sessionId,
     open: [{ ix: extra.ix, lastSeq: 0 }],
@@ -89,7 +87,6 @@ function reconciled(extra: { ix: number; sessionId: string; upgradeId?: string }
     sseFlushThrottle: 300,
     ssePostIdleFlushDelay: 50,
     transports: ['sse', 'ws'],
-    ...(extra.upgradeId === undefined ? {} : { upgradeId: extra.upgradeId }),
   })
 }
 
@@ -102,6 +99,7 @@ function makeDownstream() {
     stream,
     open: () => controller.enqueue(enc.encode(': open\n\n')),
     push: (frame: Uint8Array) => controller.enqueue(enc.encode(`data: ${uint8ArrayToBase64url(bytes(frame))}\n\n`)),
+    end: () => controller.close(),
   }
 }
 
@@ -123,16 +121,24 @@ type Post = { frames: DecodedFrame[]; status: number | 'lost' }
 type Harness = {
   ix: number
   probe: FakeWebSocket
-  /** Resolves once the client has emitted its barrier RECONCILE on the old wire. */
-  barrierSent: Promise<{ upgradeId: string }>
+  /** Resolves with the attempt of the BARRIER the page sealed its old wire with. */
+  barrierSent: Promise<{ attempt: number }>
   /** Resolves with the frames the server read from the streaming upload once it read its end. */
   uploadEnded: Promise<DecodedFrame[]>
   pushOld: (frame: Uint8Array) => void
+  /** The old wire's stream ends. */
+  endOld: () => void
+  /** How many event streams the page opened. */
+  opens: () => number
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
+  /** Registers `channel` on the connection. */
+  register: (channel: MuxChannel) => void
   /** The batch POSTs after the open, in order. */
   posts: Post[]
+  /** What the server read of the old wire's uplink, in batch POSTs or on the streaming upload, in order. */
+  upstream: DecodedFrame[]
 }
 
 type UpgradeOptions = {
@@ -142,21 +148,22 @@ type UpgradeOptions = {
   batch?: { limit?: number; retryAfterS?: number; loseBarrierAnswer?: boolean }
   /** Runs once the wire is open, before the probe's READY. */
   beforeReady?: (connection: ClientConnection, channel: MuxChannel) => void
+  /** What the probe's READY lets the page send on it before the commit. */
+  earlyBytes?: number
 }
 
-/** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
- *  the moment the barrier has been emitted — the start of the join, before either completion frame lands.
- *  `holdUpload`: the server stops reading the streaming upload partway into the record after its metadata, and sends a
- *  RECEIPT_REQ, until the barrier was emitted. */
-async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: UpgradeOptions = {}): Promise<Harness> {
+/** Connect over SSE, reconcile, and let the client probe WS: stops once the probe sent its PREPARE. */
+async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {}) {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
   let ix = 0
-  const downstream = makeDownstream()
+  // The first event stream's, which its upload's ack may reach before its open is answered; each reopen gets its own.
+  const downstreams = [makeDownstream()]
+  let opened = 0
 
-  let resolveBarrier!: (value: { upgradeId: string }) => void
-  const barrierSent = new Promise<{ upgradeId: string }>((resolve) => {
+  let resolveBarrier!: (value: { attempt: number }) => void
+  const barrierSent = new Promise<{ attempt: number }>((resolve) => {
     resolveBarrier = resolve
   })
 
@@ -165,9 +172,11 @@ async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: Upgr
   const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
   const posts: Post[] = []
+  const upstream: DecodedFrame[] = []
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
-    if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
+    upstream.push(frame)
+    if (frame.tag === TAG.BARRIER) resolveBarrier({ attempt: frame.attempt })
   }
 
   const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -192,6 +201,8 @@ async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: Upgr
         if (lost) throw new TypeError('Failed to fetch')
         return new Response('', { status: 200 })
       }
+      if (opened++ > 0) downstreams.push(makeDownstream())
+      const downstream = defined(downstreams.at(-1))
       downstream.open()
       downstream.push(reconciled({ ix, sessionId }))
       return new Response(downstream.stream as BodyInit, {
@@ -203,7 +214,7 @@ async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: Upgr
     if (batch) return new Response('', { status: 400 })
     // Long-lived upstream POST: ack it (that is what keeps the client in duplex mode), then hold
     // the response open and read frames as the client pushes them, as the real server does.
-    downstream.push(encode.streamRequestOpenAck())
+    defined(downstreams.at(-1)).push(encode.streamRequestOpenAck())
     const stream = body as ReadableStream<Uint8Array>
     return await new Promise<Response>((resolve, reject) => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
@@ -239,50 +250,57 @@ async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: Upgr
     })
   }) as unknown as typeof fetch
 
-  const connection = ClientConnection.getOrCreate(channel, {
-    transports: ['sse', 'ws'],
+  const options = {
+    transports: ['sse', 'ws'] as const,
     fetchImpl,
     session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
     connectionKey: crypto.randomUUID(),
-  })
+  }
+  const connection = ClientConnection.getOrCreate(channel, { ...options, transports: [...options.transports] })
 
   await settle()
+  const old = defined(downstreams[0])
   if (holdUpload) {
     // The page owes the server a RECEIPT for this mark, which waits behind the record the server stopped reading.
-    downstream.push(encode.receiptReq(1))
+    old.push(encode.receiptReq(1))
     await settle()
   }
   const probe = defined(FakeWebSocket.last)
-  const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
-  beforeReady?.(connection, channel)
-  probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId, earlyBytes: UPGRADE_EARLY_BYTES }))
-  if (holdUpload) {
+  expect(probe.sent.find((frame) => frame.tag === TAG.PREPARE)).toBeDefined()
+  const harness: Harness = {
+    ix,
+    probe,
+    barrierSent,
+    uploadEnded,
+    pushOld: old.push,
+    endOld: old.end,
+    opens: () => opened,
+    dispatched,
+    connection,
+    channel,
+    register: (other) => void ClientConnection.getOrCreate(other, { ...options, transports: [...options.transports] }),
+    posts,
+    upstream,
+  }
+  return { harness, releaseUpload }
+}
+
+/** As `connectAndProbe`, then answer PREPARE with READY, and stop at the moment the barrier sealed the old wire: the
+ *  switch, before the old wire's FIN or the new wire's COMMITTED. */
+async function upgradeToBarrier(options: UpgradeOptions = {}): Promise<Harness> {
+  const { harness: h, releaseUpload } = await connectAndProbe(options)
+  options.beforeReady?.(h.connection, h.channel)
+  h.probe.deliver(encode.ready({ earlyBytes: options.earlyBytes ?? UPGRADE_EARLY_BYTES }))
+  if (options.holdUpload) {
     await settle()
     releaseUpload()
   }
 
   // A refusal's wait holds the barrier back as long.
-  const waited = settle().then(() => delay(1_000 * (batch?.retryAfterS ?? 0)))
-  const barrier = await Promise.race([barrierSent, waited.then(() => null)])
+  const waited = settle().then(() => delay(1_000 * (options.batch?.retryAfterS ?? 0)))
+  const barrier = await Promise.race([h.barrierSent, waited.then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
-
-  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel, posts }
-}
-
-/** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
-function captureReported(): unknown[] {
-  const reported: unknown[] = []
-  const queue = globalThis.queueMicrotask
-  vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) =>
-    queue(() => {
-      try {
-        callback()
-      } catch (err) {
-        reported.push(err)
-      }
-    }),
-  )
-  return reported
+  return h
 }
 
 const texts = (frames: DecodedFrame[]) => frames.map((frame) => (frame as { text: string }).text)
@@ -298,10 +316,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('SSE→WS handoff join', () => {
-  test("RECONCILED then FIN: the old wire's frames go as they come, the new wire's once FIN came", async () => {
+const tagsOf = (frames: DecodedFrame[]) => frames.map((frame) => frame.tag)
+
+describe('SSE→WS switch', () => {
+  test("the old wire's frames go as they come, the new wire's once the old wire's FIN came", async () => {
     const h = await upgradeToBarrier()
-    const { upgradeId } = await h.barrierSent
 
     // The new wire's frame comes first: it waits, while the old wire's goes at once.
     h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
@@ -309,32 +328,41 @@ describe('SSE→WS handoff join', () => {
     await settle()
     expect(texts(h.dispatched)).toEqual(['"old-1"'])
 
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
+    h.probe.deliver(encode.committed())
     await settle()
-    expect(texts(h.dispatched), 'RECONCILED alone must not end the join — FIN is still outstanding').toEqual([
-      '"old-1"',
-    ])
+    expect(texts(h.dispatched), 'COMMITTED is no FIN: the old wire may still deliver').toEqual(['"old-1"'])
 
     h.pushOld(encode.fin())
     await settle()
     expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])
+    h.probe.deliver(encode.text(h.ix, '"new-2"', 3))
+    await settle()
+    expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"', '"new-2"'])
   })
 
-  test('FIN then RECONCILED: the reordered completion frames still complete the join', async () => {
-    const h = await upgradeToBarrier()
-    const { upgradeId } = await h.barrierSent
+  test("the page's sends go on the WebSocket from the seal, as far as READY's early bytes go, the rest once COMMITTED came", async () => {
+    const h = await upgradeToBarrier({ earlyBytes: 0 })
+    h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
+    await settle()
+    expect(tagsOf(h.probe.sent)).not.toContain(TAG.TEXT)
+    h.probe.deliver(encode.committed())
+    await settle()
+    expect(texts(h.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
 
-    h.pushOld(encode.text(h.ix, '"old-1"', 1))
+    const granted = await upgradeToBarrier()
+    granted.connection.sendSequenced(granted.channel, 'data', encode.text, '"up-1"')
+    await settle()
+    expect(texts(granted.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
+  })
+
+  test("a channel registered while the page switches sends its RECONCILE once the old wire's FIN came", async () => {
+    const h = await upgradeToBarrier()
+    h.register(fakeMuxChannel())
+    await settle()
+    expect(tagsOf(h.probe.sent)).not.toContain(TAG.RECONCILE)
     h.pushOld(encode.fin())
     await settle()
-    expect(texts(h.dispatched), 'FIN alone must not end the join — RECONCILED is still outstanding').toEqual([
-      '"old-1"',
-    ])
-
-    h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
-    await settle()
-    expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])
+    expect(tagsOf(h.probe.sent)).toContain(TAG.RECONCILE)
   })
 
   test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {
@@ -342,18 +370,40 @@ describe('SSE→WS handoff join', () => {
     const uploaded = await h.uploadEnded
     expect(uploaded.slice(-2).map((frame) => frame.tag)).toEqual([TAG.RECEIPT, TAG.BARRIER])
   })
+})
 
-  test("a RECONCILED for another upgrade's id is reported as the server's protocol violation, and settles nothing", async () => {
-    const h = await upgradeToBarrier()
-    await h.barrierSent
-    const reported = captureReported()
-
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId: 'someone-elses' }))
-    h.pushOld(encode.fin())
-    h.probe.deliver(encode.text(h.ix, '"new-1"', 1))
+describe('SSE→WS switch failures', () => {
+  test('a probe that closes before its READY leaves the SSE wire as it was, its uplink unsealed', async () => {
+    const { harness: h } = await connectAndProbe()
+    h.probe.close()
     await settle()
-    expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
-    expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
+    h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
+    await delay(500)
+    expect(texts(h.upstream.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
+    expect(tagsOf(h.upstream)).not.toContain(TAG.BARRIER)
+    expect(h.opens()).toBe(1)
+    h.pushOld(encode.text(h.ix, '"old-1"', 1))
+    await settle()
+    expect(texts(h.dispatched)).toEqual(['"old-1"'])
+  })
+
+  test("the WebSocket closing before the old wire's FIN loses both wires: what it delivered goes unread, and the page reconnects over SSE", async () => {
+    const h = await upgradeToBarrier()
+    h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
+    h.pushOld(encode.text(h.ix, '"old-1"', 1))
+    h.probe.close()
+    await vi.waitFor(() => expect(h.opens()).toBe(2), { timeout: 5_000 })
+    expect(texts(h.dispatched)).toEqual(['"old-1"'])
+  })
+
+  test('the old wire ending without its FIN loses both wires, and the page reconnects over SSE', async () => {
+    const h = await upgradeToBarrier()
+    h.probe.deliver(encode.committed())
+    h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
+    h.endOld()
+    await vi.waitFor(() => expect(h.opens()).toBe(2), { timeout: 5_000 })
+    expect(h.probe.readyState).toBe(3)
+    expect(texts(h.dispatched)).toEqual([])
   })
 })
 
@@ -385,9 +435,23 @@ describe('SSE→WS handoff over batch POSTs', () => {
     },
   )
 
-  test('a barrier whose POST got no answer goes no more, and the join completes', async () => {
+  test('a mark the old wire asks of the page while its barrier waits is answered ahead of the barrier', async () => {
+    const limit = 4 * 1024
+    const { harness: h } = await connectAndProbe({ batch: { limit, retryAfterS: 1 } })
+    queueData(limit)(h.connection, h.channel)
+    h.probe.deliver(encode.ready({ earlyBytes: UPGRADE_EARLY_BYTES }))
+    await settle()
+    // The refusal's wait holds the barrier back: the server's room for the old wire frees only by the page's receipts.
+    const asked = h.upstream.length
+    h.pushOld(encode.receiptReq(2, { roundUs: 0, rows: [] }))
+    await h.barrierSent
+    const after = tagsOf(h.upstream.slice(asked))
+    expect(after).toContain(TAG.RECEIPT)
+    expect(after.indexOf(TAG.RECEIPT)).toBeLessThan(after.indexOf(TAG.BARRIER))
+  })
+
+  test('a barrier whose POST got no answer goes no more, and the switch completes', async () => {
     const h = await upgradeToBarrier({ batch: { loseBarrierAnswer: true } })
-    const { upgradeId } = await h.barrierSent
     await settle()
     expect(h.posts.filter(({ frames }) => frames.some((frame) => frame.tag === TAG.BARRIER))).toHaveLength(1)
 
@@ -397,7 +461,7 @@ describe('SSE→WS handoff over batch POSTs', () => {
     // sends nothing more, through a wait past the POST throttle, which a receipt would wait out.
     h.pushOld(encode.receiptReq(2, { roundUs: 0, rows: [] }))
     await delay(500)
-    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
+    h.probe.deliver(encode.committed())
     h.pushOld(encode.fin())
     await settle()
     expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])

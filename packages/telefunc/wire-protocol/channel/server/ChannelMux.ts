@@ -23,7 +23,7 @@ import {
   type GrantRow,
 } from '../../wire/frame.js'
 import { readTag } from '../../wire/header.js'
-import { TAG, isWireCtrlTag } from '../../wire/tags.js'
+import { TAG, countsEarly, isWireCtrlTag } from '../../wire/tags.js'
 import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
 import { getSessionToken } from '../../wire/requestKind.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
@@ -31,14 +31,8 @@ import { frameRefusal, type Refusal } from '../../refusal.js'
 import { ChannelPageLeftError } from '../channelErrors.js'
 import { END_CAUSE, type FrameRefusalCause, type SessionCause } from '../endCause.js'
 import type { ChannelFrame, PingEntry, PongEntry } from '../../wire/frame.js'
-import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES, isChannelId } from '../../wire/payloads.js'
-import type {
-  BarrierPayload,
-  CallWant,
-  PreparePayload,
-  ReconcileOpenEntry,
-  ReconcilePayload,
-} from '../../wire/payloads.js'
+import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES } from '../../wire/payloads.js'
+import type { CallWant, PreparePayload, ReconcileOpenEntry, ReconcilePayload } from '../../wire/payloads.js'
 import { IndexedPeer } from './IndexedPeer.js'
 import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { countsFrontier } from '../../flowControl/PathEstimate.js'
@@ -92,21 +86,13 @@ type Fault =
   /** The wire is lost: its channels wait `reconnectTimeout` for their page. */
   | { scope: 'loss' }
 
-/** The result used to send RECONCILED after a RECONCILE or BARRIER. */
+/** The result used to send RECONCILED after a RECONCILE. */
 type ReconcileOutcome = {
   sessionId: string
   /** Each `lastSeq` is read as the RECONCILED goes out, so it counts what was dispatched before then. */
   attached: ChannelHandle[]
-  /** The wire a barrier retired, which gets its FIN once this RECONCILED went out; null except on an SSE→WS upgrade. */
-  retiredWire: Wire | null
-  /** The wire this RECONCILED belongs on — a barrier reconciles the staged WS, not the sender. */
+  /** The wire the RECONCILE came on, which its RECONCILED goes on. */
   deliverTo: Wire
-  upgradeId?: string
-}
-
-function retargetToProbe(err: unknown, probe: Wire): unknown {
-  if (!(err instanceof ProtocolViolationError) || err.target !== undefined) return err
-  return new ProtocolViolationError(err.message, probe)
 }
 
 type MuxServerOptions = {
@@ -143,7 +129,7 @@ type WireState = {
   /** When the last PONG went out. */
   pongedAt: number
   recvChain: Promise<unknown> | null
-  /** A message can complete at most one RECONCILE or BARRIER. */
+  /** A message can complete at most one RECONCILE. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
   /** Whether a PING of this message acknowledged the session's channels: the message's other PINGs don't again. */
   messagePinged: boolean
@@ -165,6 +151,9 @@ type WireEntry = {
   holds: Session | null
   /** Close reason, or null while open. Queued receives check it before dispatch. */
   closed: WireClose | null
+  /** The wire this one took its session from at an upgrade, its stream draining to its FIN. The page sends nothing on
+   *  it, so no ping deadline tells whether it reads it: it ends with this wire, through which the page goes on. */
+  drains: WireEntry | null
 }
 
 function getChannelMux(): ChannelMux {
@@ -307,6 +296,7 @@ class ChannelMux implements UpgradeStagesOwner {
       request,
       holds: null,
       closed: null,
+      drains: null,
     }
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
@@ -324,7 +314,6 @@ class ChannelMux implements UpgradeStagesOwner {
     if (entry) {
       entry.sender.sendReconciled(
         encode.reconciled({
-          upgradeId: outcome.upgradeId,
           sessionId: outcome.sessionId,
           open: outcome.attached.map((h) => ({ ix: h.ix, lastSeq: h.channel._lastClientSeq })),
           reconnectTimeout: this.options.reconnectTimeout,
@@ -339,8 +328,6 @@ class ChannelMux implements UpgradeStagesOwner {
       )
     }
     for (const { channel } of outcome.attached) channel._confirmWant()
-    // Sends are sync, so the FIN can't pass anything on the new wire.
-    if (outcome.retiredWire !== null) this.wires.get(outcome.retiredWire)?.sender.seal(encode.fin())
   }
 
   /** The wire's socket sent what it held: what the ledger holds for the wire and the socket no longer holds goes. */
@@ -378,12 +365,9 @@ class ChannelMux implements UpgradeStagesOwner {
     const { wire } = entry
     entry.closed = reason
     this.wires.delete(wire)
+    // A connId names one wire: the SSE transport refuses an open under one it knows.
     const connId = entry.transport.getConnId(wire)
-    // Identity-equality guards against deleting a *replacement* wire's entry when
-    // a duplicate-connId reconnect raced the old wire's teardown.
-    if (connId !== null && this.wiresByConnId.get(connId) === wire) {
-      this.wiresByConnId.delete(connId)
-    }
+    if (connId !== null) this.wiresByConnId.delete(connId)
     const session = entry.holds
     // The wire that holds a session is the page's newest to take it, so its number is the session's highest.
     return session === null ? null : { sessionId: session.id, attempt: session.high }
@@ -395,15 +379,16 @@ class ChannelMux implements UpgradeStagesOwner {
     entry.state.pingTimer.disarm()
     entry.state.awaited.stop()
     entry.sender.close()
-    this.stages.clear(wire)
+    this.stages.drop(wire)
+    if (entry.drains !== null) this.endFault(entry.drains.wire, { scope: 'loss' })
     // A wire that holds no session speaks for no channel: its page's channels are another wire's, or none.
     const session = entry.holds
     if (session === null) return
-    const stagedProbe = this.stages.probeFor(session.id)
     this.releaseSession(entry)
     // Channels survive a transient close (`_onPeerDisconnect`'s reconnectTimeout grace); the others end them.
     this.detachSession(session, reason)
-    if (stagedProbe !== undefined) this.stages.abandon(stagedProbe)
+    // The session's wire is gone, so no BARRIER commits its stage.
+    this.stages.abandon(session.id)
   }
 
   /** Ends a departed page's session if its wire still has the newest connection attempt. */
@@ -421,7 +406,7 @@ class ChannelMux implements UpgradeStagesOwner {
 
   // ── Inbound dispatch ────────────────────────────────────────────────
 
-  /** As `onWireMessage`, but a RECONCILE's or BARRIER's outcome is returned for the caller to send: SSE sends the
+  /** As `onWireMessage`, but a RECONCILE's outcome is returned for the caller to send: SSE sends the
    *  RECONCILED once the stream it answers is open. `counted`: whether its frames count toward what the RECEIPTs say
    *  was read; a batch POST's don't, as the page may send one again. */
   dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
@@ -462,6 +447,11 @@ class ChannelMux implements UpgradeStagesOwner {
       this.endFault(entry.wire, fault)
       return Promise.resolve(null)
     }
+    // Only a wire that holds no session can be a staged probe.
+    if (entry.holds === null && arrival !== 'pieced' && this.pastEarlyBytes(entry, rawFrame)) {
+      this.endFault(entry.wire, { scope: 'loss' })
+      return Promise.resolve(null)
+    }
     const tag = readTag(rawFrame)
     if (arrival === 'read' && countsFrontier(rawFrame)) entry.sender.ingress.counted(entry.sender.units(byteLength))
     if (tag === TAG.PIECE) return this.receivePiece(entry, rawFrame)
@@ -470,18 +460,10 @@ class ChannelMux implements UpgradeStagesOwner {
     state.lastReceivedAt = now
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
-    if (tag !== TAG.RECONCILE && tag !== TAG.BARRIER) {
-      this.answerArrival(entry, now)
-      return this.chainRecv(entry, exec)
-    }
-    // Each one owes a RECONCILED, and a page has one out at a time.
-    assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
-    if (tag === TAG.BARRIER) {
-      this.answerArrival(entry, now)
-      state.messageReconcile = this.chainRecv(entry, exec)
-      return state.messageReconcile
-    }
     this.answerArrival(entry, now)
+    if (tag !== TAG.RECONCILE) return this.chainRecv(entry, exec)
+    // Each one owes a RECONCILED, and a page has one out at a time.
+    assertProtocol(state.messageReconcile === null, 'a second RECONCILE in one message')
     if (entry.sender.wholeMessages) {
       const receipt = encode.reconcileTaken()
       // A RECONCILE waiting behind other frames starts its reply deadline on its own receipt.
@@ -500,7 +482,6 @@ class ChannelMux implements UpgradeStagesOwner {
     this.answerArrival(entry, now)
     const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
-    assertProtocol(this.stages.get(entry.wire) === undefined, 'PIECE on a staged probe')
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
     assertProtocol(piece.total <= this.maxFrameBytes, 'PIECE of a frame over the cap')
     const { fragments } = state
@@ -512,6 +493,18 @@ class ChannelMux implements UpgradeStagesOwner {
     // A page routes no frame: the server's own PUBLISH_TOs go one way.
     assertProtocol(assembled.head === null, 'routed PIECE from a page')
     return this.dispatchFrame(entry, assembled.frame, 'pieced')
+  }
+
+  /** Counts a staged probe's frame against what its READY let the page send before the commit, as the page counts it:
+   *  each frame it sends whole or in PIECEs, all but the PINGs, RECEIPTs and RECEIPT_REQs answered at once. Past that,
+   *  only a page that ignored its READY sends more. */
+  /** A staged probe's frame, counted as the page counts it (`countsEarly`): whether it took the probe past the early
+   *  bytes its READY granted. */
+  private pastEarlyBytes(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): boolean {
+    const stage = this.stages.of(entry.wire)
+    if (stage === undefined || !countsEarly(readTag(rawFrame))) return false
+    stage.earlyLeft -= rawFrame.byteLength
+    return stage.earlyLeft < 0
   }
 
   /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. */
@@ -575,7 +568,7 @@ class ChannelMux implements UpgradeStagesOwner {
         if (readTag(rawFrame) === TAG.RECONCILE) this.endFault(entry.wire, { scope: 'loss' })
       } else {
         const fault: Fault = { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameRefused', wire: 'loss' }
-        this.endFault(err.target ?? entry.wire, fault)
+        this.endFault(entry.wire, fault)
       }
       return null
     } finally {
@@ -654,9 +647,8 @@ class ChannelMux implements UpgradeStagesOwner {
       if (frame.demand) this.applyDemand(entry, frame.demand)
       return null
     }
-    assertProtocol(this.stages.get(entry.wire) === undefined, 'frame on a staged probe')
     if (frame.tag === TAG.PREPARE) return this.handlePrepare(entry, frame.payload)
-    if (frame.tag === TAG.BARRIER) return this.handleBarrier(entry, frame.payload)
+    if (frame.tag === TAG.BARRIER) return this.handleBarrier(entry, frame.attempt)
     if (frame.tag === TAG.RECONCILE) return this.handleReconcile(entry, frame.payload)
     const session = entry.holds
     assertProtocol(session, 'frame on a wire that holds no session')
@@ -674,15 +666,25 @@ class ChannelMux implements UpgradeStagesOwner {
   /** The page's grants of the session's channels: a channel the wire doesn't carry, attached elsewhere or gone, has its
    *  grants again on the wire it attaches on. */
   private applyGrants(entry: WireEntry, rows: GrantRow[]): void {
-    const channels = entry.holds?.channels
+    const channels = this.grantsSession(entry)?.channels
     for (const row of rows) channels?.get(row.ix)?.channel._onGrant(row)
   }
 
   /** The page's credit for some of the session's channels ran out: they may grow their windows. */
   private applyDemand(entry: WireEntry, { roundUs, rows }: Demand): void {
-    const channels = entry.holds?.channels
+    const channels = this.grantsSession(entry)?.channels
     const round = roundUs === 0 ? Number.POSITIVE_INFINITY : roundUs / 1000
     for (const { ix, axes } of rows) channels?.get(ix)?.channel._onDemand(axes, round)
+  }
+
+  /** The session a wire's grants and demands are for: the one it holds, or the one a probe is staged to take. A grant is
+   *  a limit, not a step, so one that arrives on the probe before the commit applies at once, as the old wire's do. */
+  /** The session whose channels the grants and demands `entry` carries are for: the one it holds, or on a staged probe
+   *  the one its stage moves onto it. */
+  private grantsSession(entry: WireEntry): Session | undefined {
+    if (entry.holds !== null) return entry.holds
+    const stage = this.stages.of(entry.wire)
+    return stage && this.sessions.get(stage.sessionId)
   }
 
   /** Answers PING after earlier receives so the PONG confirms all frames handled in order. */
@@ -819,98 +821,78 @@ class ChannelMux implements UpgradeStagesOwner {
   /** An ordinary reconnect cancels a staged upgrade for the same session. */
   private claimSessionForReconcile(ctrl: ReconcilePayload, entry: WireEntry): void {
     if (ctrl.sessionId === entry.holds?.id) return
-    this.stages.claim(ctrl.sessionId)
+    this.stages.abandon(ctrl.sessionId)
   }
 
+  /** Stages the probe for the session the PREPARE names, and sends READY with the bytes the page may send on it before
+   *  the commit. What the probe sends from here waits behind the stage, in order, and runs once the commit or the
+   *  stage's end released it. */
   private handlePrepare(entry: WireEntry, payload: PreparePayload): null {
     const { wire } = entry
     assertProtocol(entry.holds === null, 'PREPARE on a wire that holds a session')
     const session = this.sessions.get(payload.sessionId)
     assertProtocol(session, 'PREPARE for an unknown session')
     // An older attempt's than the session's wire or its stage: the probe goes as a loss, and nothing else is touched.
-    const earlyBytes = payload.attempt <= session.high ? null : this.stages.stage(wire, payload)
-    if (earlyBytes === null) {
+    const stage = payload.attempt <= session.high ? null : this.stages.stage(wire, payload)
+    if (stage === null) {
       this.endFault(wire, { scope: 'loss' })
       return null
     }
-    // From the READY on, the page holds back what it would send on its old wire, its confirmations included.
-    entry.sender.send(encode.ready({ upgradeId: payload.upgradeId, earlyBytes }))
+    void this.chainRecv(entry, () => stage.ended)
+    entry.sender.send(encode.ready({ earlyBytes: stage.earlyBytes }))
     return null
   }
 
-  /** Verifies that the barrier belongs to the session and staged WebSocket before applying it. */
-  private handleBarrier(entry: WireEntry, ctrl: BarrierPayload): Promise<ReconcileOutcome> | null {
+  /** The session's wire ends its uplink with the BARRIER, behind everything the page sent on it: the session moves to
+   *  the probe staged for the BARRIER's attempt. A BARRIER whose stage is gone does nothing: its probe closed, which
+   *  told the page, and the wire keeps the session. */
+  private handleBarrier(entry: WireEntry, attempt: number): null {
     // A page moves off SSE alone, whose stream ends with the FIN behind what it holds.
     assertProtocol(!entry.sender.wholeMessages, 'BARRIER on a WebSocket')
-    const probe = this.stages.probeFor(ctrl.sessionId)
-    const stage = probe === undefined ? undefined : this.stages.get(probe)
     const session = entry.holds
-    // A page names its one session on every wire, as on its RECONCILEs (`admitReconcile`).
-    assertProtocol(session === null || session.id === ctrl.sessionId, 'BARRIER names another session than its wire')
-    // A newer reopen took the session from the barrier's wire: the barrier is stale. Its own stage goes, and so does
-    // its wire, which holds nothing; a stage under another `upgradeId` is another attempt's.
+    // A newer reopen took the session from the barrier's wire, and ended the stage: the wire holds nothing.
     if (session === null) {
-      if (probe !== undefined) {
-        assert(stage)
-        if (stage.upgradeId === ctrl.upgradeId) this.stages.abandon(probe)
-      }
       this.endFault(entry.wire, { scope: 'loss' })
       return null
     }
-    // A barrier for no stage, a committing one or another upgrade's is refused SILENTLY (the page's attempt deadline is
-    // its only watchdog): its wire still holds the session, and the stage waits for its own barrier.
-    if (probe === undefined) return null
-    assert(stage)
-    if (stage.phase !== 'staged') return null
-    if (stage.upgradeId !== ctrl.upgradeId) return null
-
-    try {
-      // Admission policy — `decodeClientFrame` has already established the frame's shape.
-      for (const channel of ctrl.open) {
-        assertProtocol(isChannelId(channel.id), 'channel id over byte cap')
-      }
-      // A page numbers its probe after the wire it moves off.
-      assertProtocol(stage.attempt > session.high, "staged attempt not above the session's", probe)
-
-      const wsEntry = this.wires.get(probe)
-      assert(wsEntry, 'staged probe has no wire entry')
-
-      this.stages.commit(probe)
-      this.moveAwaited(entry, wsEntry, ctrl.open)
-      return this.attachBarrier(wsEntry, { ...ctrl, attempt: stage.attempt }, stage.upgradeId)
-    } catch (err) {
-      this.stages.clear(probe)
-      throw retargetToProbe(err, probe)
-    }
+    const stage = this.stages.take(session.id, attempt)
+    if (stage === null) return null
+    const probe = this.wires.get(stage.probe)
+    // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which ends it.
+    assert(probe !== undefined && stage.attempt > session.high)
+    this.commitUpgrade(entry, probe, session, stage.attempt)
+    return null
   }
 
-  /** Attaches the channels a barrier names to the WebSocket it commits. */
-  private async attachBarrier(
-    wsEntry: WireEntry,
-    ctrl: ReconcilePayload,
-    upgradeId: string,
-  ): Promise<ReconcileOutcome> {
-    const probe = wsEntry.wire
-    try {
-      // `reconcile` ran against the staged WS, so the outcome already carries it as `deliverTo`. Awaited: the stage
-      // stays committing for a microtask, so a claim of the old session that runs in it is refused.
-      const outcome = await this.reconcile(wsEntry, ctrl, true)
-      return { ...outcome, upgradeId }
-    } catch (err) {
-      throw retargetToProbe(err, probe)
-    } finally {
-      this.stages.clear(probe)
+  /** Moves `session` from `retired`, its wire, to `probe`, in one turn: what the page sent on `retired` was read, the
+   *  BARRIER last; what it sent on `probe` runs once the stage released it, behind this turn. What the server sent on
+   *  `retired` goes ahead of its FIN, and the page holds what comes on `probe` until then. */
+  private commitUpgrade(retired: WireEntry, probe: WireEntry, session: Session, attempt: number): void {
+    // The channels `retired` awaits, attached or not, are the probe's to await, with what they hold.
+    retired.state.awaited.handOver(probe.state.awaited, probe)
+    retired.state.pingTimer.disarm()
+    probe.drains = retired
+    retired.holds = null
+    session.holder = probe
+    session.high = attempt
+    probe.holds = session
+    this.resetPingTimer(probe)
+    probe.sender.send(encode.committed())
+    for (const handle of session.channels.values()) {
+      const replay = handle.channel._replayBuffer
+      if (replay === null) continue
+      handle.peer = new IndexedPeer({ sender: probe.sender, index: handle.ix, replay, request: probe.request })
+      handle.channel._movePeer(handle.peer)
     }
+    retired.sender.seal(encode.fin())
   }
 
   // ── Reconcile + attach ──────────────────────────────────────────────
 
-  /** `isBarrier`: this commit retires the old wire's session, so the outcome names that wire, which gets a FIN once
-   *  the new wire's RECONCILED has gone out. */
-  private reconcile(entry: WireEntry, ctrl: ReconcilePayload, isBarrier = false): ReconcileOutcome {
+  private reconcile(entry: WireEntry, ctrl: ReconcilePayload): ReconcileOutcome {
     entry.sender.owesReconciled()
     try {
-      return this.settleReconcile(entry, ctrl, isBarrier)
+      return this.settleReconcile(entry, ctrl)
     } catch (err) {
       // A bug: no RECONCILED will go, and what the wire holds for it would stay held on a wire that is up. It ends as a
       // lost wire does, its channels keeping their grace; a protocol violation ends it for good where it is caught.
@@ -919,7 +901,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
   }
 
-  private settleReconcile(entry: WireEntry, ctrl: ReconcilePayload, isBarrier: boolean): ReconcileOutcome {
+  private settleReconcile(entry: WireEntry, ctrl: ReconcilePayload): ReconcileOutcome {
     const { state } = entry
     this.resetPingTimer(entry)
     const held = entry.holds
@@ -927,8 +909,8 @@ class ChannelMux implements UpgradeStagesOwner {
     // the page made: its end is then kept under that id from its first wire on.
     const session = held ?? this.sessions.get(ctrl.sessionId) ?? this.sessions.create(ctrl.sessionId)
     // Missed frames are replayed where the RECONCILE comes on a wire that doesn't hold the session yet: the wire that
-    // holds it, and a barrier's old wire read up to its FIN, still deliver them.
-    const replay = !isBarrier && session.holder !== entry
+    // holds it still delivers them.
+    const replay = session.holder !== entry
     const { released } = ctrl
     // Transfer ownership before any channel callbacks can run on the new wire.
     const previous = session.holder === entry ? null : session.holder
@@ -937,7 +919,6 @@ class ChannelMux implements UpgradeStagesOwner {
     session.high = Math.max(session.high, ctrl.attempt ?? session.high)
     entry.holds = session
     previous?.state.awaited.stop()
-    const retiredWire = isBarrier ? (previous?.wire ?? null) : null
     const attached =
       released === undefined
         ? this.attachSession(session, ctrl.open, entry, replay)
@@ -953,7 +934,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
 
     state.attaching.clear()
-    return { sessionId: session.id, attached, retiredWire, deliverTo: entry.wire }
+    return { sessionId: session.id, attached, deliverTo: entry.wire }
   }
 
   /** Attaches the channels a full-session RECONCILE names; the session's channels it leaves out end. */
@@ -1057,8 +1038,9 @@ class ChannelMux implements UpgradeStagesOwner {
     this.sessions.add(session, handle)
     entry.state.awaited.attach(awaited)
     // Runs once the registering code has added its listeners. The ATTACH_RESULT goes after the held frames, so its
-    // lastSeq counts them.
+    // lastSeq counts them, on the wire that awaits the channel by then: an upgrade's commit may have moved it.
     const settle = async (): Promise<void> => {
+      const { entry } = awaited
       if (entry.state.awaited.get(awaited.open.ix) !== awaited) return
       this.dispatchHeld(awaited)
       entry.sender.send(encode.attachResult(awaited.open.ix, channel._lastClientSeq))
@@ -1078,21 +1060,6 @@ class ChannelMux implements UpgradeStagesOwner {
     } catch (err) {
       if (!(err instanceof ProtocolViolationError)) throw err
       this.endFault(entry.wire, { scope: 'channel', ix: awaited.open.ix, cause: 'frameRefused', wire: 'kept' })
-    }
-  }
-
-  /** Moves the barrier's awaited channels to the WebSocket; an attached one first gets what the old wire held. */
-  private moveAwaited(oldEntry: WireEntry, wsEntry: WireEntry, open: ReconcileOpenEntry[]): void {
-    for (const { ix } of open) {
-      const awaited = oldEntry.state.awaited.get(ix)
-      if (!awaited) continue
-      if (awaited.status.tag === 'attached') this.dispatchHeld(awaited)
-      else {
-        // The WebSocket awaits it from now on, with what it held.
-        const held = oldEntry.state.awaited.take(awaited)
-        awaited.entry = wsEntry
-        wsEntry.state.awaited.add(awaited, held)
-      }
     }
   }
 
@@ -1182,9 +1149,9 @@ class ChannelMux implements UpgradeStagesOwner {
     const { wire, state } = entry
     state.pingTimer.arm(dueAt, () => {
       // A PING waits behind what the page queued, so the wire is dead only a deadline after its last bytes: a frame
-      // larger than what crosses in that time on the slowest link comes in PIECEs. A page reads a wire it moved off.
+      // larger than what crosses in that time on the slowest link comes in PIECEs.
       const deadline = this.pingDeadlineOf(entry)
-      const deadAt = Math.max(state.lastReceivedAt, entry.sender.takenAt) + deadline
+      const deadAt = state.lastReceivedAt + deadline
       const now = performance.now()
       if (now < deadAt) return this.armPingDeadline(entry, deadAt)
       // Timers run before the sockets are read: after server code that held the event loop past the deadline, the

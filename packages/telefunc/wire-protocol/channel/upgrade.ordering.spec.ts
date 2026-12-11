@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
-import { decode, encode, type DecodedFrame } from '../wire/frame.js'
+import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import {
   CHANNEL_TRANSPORT,
@@ -10,40 +10,53 @@ import {
   UPGRADE_EARLY_POOL_BYTES,
   WIRE_MAX_RAW_FRAME_BYTES,
 } from '../constants.js'
-import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES } from '../wire/payloads.js'
+import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES, type ReconcileOpenEntry } from '../wire/payloads.js'
 import { concat } from '../wire/envelope.js'
 import { PathEstimate } from '../flowControl/PathEstimate.js'
 
+/** A mux and its wires: SSE ones, whose frames go one by one, and WebSockets, whose frames go in messages. */
 function createHarness() {
   const mux = new ChannelMux()
-  const wire = () => {
+  const wire = (kind: 'sse' | 'ws' = 'sse') => {
     const conn = {}
     const sent: DecodedFrame[] = []
     let terminated = false
-    const transport: ServerTransport<object> = {
-      getConnId: () => null,
-      type: CHANNEL_TRANSPORT.SSE,
-      wholeMessages: false,
-      sendNow: (_conn, frame) => sent.push(decode(frame)),
-      bufferedAmount: () => 0,
-      queueOf: () => ({
-        waitingPublishes: () => 0,
-        dropUngiven: () => 0,
-        dropWaitingPublishes() {},
-        dropWaitingFrom() {},
-        copiedBytes: 0,
-        whenTaken() {},
-        whenLetGo: (onLetGo) => onLetGo(),
-        path: new PathEstimate(),
-        receipt() {},
-        waitsForRoom() {},
-        seal: (last) => sent.push(decode(last)),
-        takenAt: 0,
-      }),
-      close: () => {
-        terminated = true
-      },
+    const close = () => {
+      terminated = true
     }
+    const transport: ServerTransport<object> =
+      kind === 'ws'
+        ? {
+            getConnId: () => null,
+            type: CHANNEL_TRANSPORT.WS,
+            wholeMessages: true,
+            sendNow: (_conn, message) => {
+              for (const frame of isOneFrame(message) ? [message] : messageFrames(message)) sent.push(decode(frame))
+            },
+            bufferedAmount: () => 0,
+            close,
+          }
+        : {
+            getConnId: () => null,
+            type: CHANNEL_TRANSPORT.SSE,
+            wholeMessages: false,
+            sendNow: (_conn, frame) => sent.push(decode(frame)),
+            bufferedAmount: () => 0,
+            queueOf: () => ({
+              waitingPublishes: () => 0,
+              dropUngiven: () => 0,
+              dropWaitingPublishes() {},
+              dropWaitingFrom() {},
+              copiedBytes: 0,
+              whenTaken() {},
+              whenLetGo: (onLetGo) => onLetGo(),
+              path: new PathEstimate(),
+              receipt() {},
+              waitsForRoom() {},
+              seal: (last) => sent.push(decode(last)),
+            }),
+            close,
+          }
     mux.onWireOpen(conn, transport)
     return {
       sent,
@@ -64,49 +77,115 @@ function createHarness() {
   return { mux, wire, received }
 }
 
-async function setupUpgrade() {
+type Wire = ReturnType<ReturnType<typeof createHarness>['wire']>
+
+/** The frames a wire's socket took, the WebSocket's batched in a microtask. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+const tagsOf = (wire: Wire) => wire.sent.map((frame) => frame.tag)
+const isCommitted = (frame: DecodedFrame) => frame.tag === TAG.READY && frame.payload === null
+const committedOn = (wire: Wire) => wire.sent.some(isCommitted)
+
+/** Channel A's session on its SSE wire, and a probe WebSocket staged for it under attempt 2. */
+async function setupUpgrade(open: ReconcileOpenEntry[] = [{ id: 'A', ix: 0, lastSeq: 0, initial: true }]) {
   const h = createHarness()
   const old = h.wire()
-  const probe = h.wire()
-  await old.deliver(
-    encode.reconcile({
-      sessionId: crypto.randomUUID(),
-      attempt: 1,
-      open: [{ id: 'A', ix: 0, lastSeq: 0, initial: true }],
-    }),
-  )
-  const sessionId = old.sessionId()
-  expect(sessionId).toBeTypeOf('string')
-  await probe.deliver(encode.prepare({ attempt: 2, sessionId: defined(sessionId), upgradeId: 'upgrade-1' }))
-  const barrier = encode.barrier({
-    sessionId: sessionId!,
-    upgradeId: 'upgrade-1',
-    open: [{ id: 'A', ix: 0, lastSeq: 2 }],
-  })
-  return { ...h, old, probe, sessionId: sessionId!, barrier }
+  const probe = h.wire('ws')
+  await old.deliver(encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open }))
+  const sessionId = defined(old.sessionId())
+  await probe.deliver(encode.prepare({ attempt: 2, sessionId }))
+  await settle()
+  return { ...h, old, probe, sessionId }
 }
 
-test('an old-wire frame queued before the barrier is dispatched before the session rotates', async () => {
+test("frames the page sends on the probe before the commit run once it committed, behind every frame of the old wire's", async () => {
   const h = await setupUpgrade()
-  await Promise.all([
-    h.old.deliver(encode.text(0, '111', 1)),
-    h.old.deliver(encode.text(0, '222', 2)),
-    h.old.deliver(h.barrier),
-  ])
-  expect(h.received).toEqual([111, 222])
-  expect(h.probe.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(1)
+  const early = h.probe.deliver(encode.text(0, '333', 3))
+  await h.old.deliver(encode.text(0, '111', 1))
+  await settle()
+  expect(h.received).toEqual([111])
+  await Promise.all([h.old.deliver(encode.text(0, '222', 2)), h.old.deliver(encode.barrier(2)), early])
+  await settle()
+  expect(h.received).toEqual([111, 222, 333])
+  // The probe's COMMITTED goes once the commit moved the session, and the old wire's FIN last on it.
+  expect(committedOn(h.probe)).toBe(true)
+  expect(tagsOf(h.old).at(-1)).toBe(TAG.FIN)
+  expect(h.old.terminated()).toBe(false)
+  expect(h.probe.terminated()).toBe(false)
 })
 
-test('a concurrent ordinary claim of the old session loses to the barrier commit', async () => {
+test("the commit grants the page its channels' receive credit again, on the probe", async () => {
+  const h = await setupUpgrade()
+  await h.old.deliver(encode.barrier(2))
+  await settle()
+  const grants = h.probe.sent.filter((frame) => frame.tag === TAG.RECEIPT && frame.rows.some((row) => row.ix === 0))
+  expect(grants).not.toHaveLength(0)
+})
+
+test('the old wire, draining to its FIN, ends with the probe that took its session', async () => {
+  const h = await setupUpgrade()
+  await h.old.deliver(encode.barrier(2))
+  await settle()
+  expect(committedOn(h.probe)).toBe(true)
+  expect(h.old.terminated()).toBe(false)
+  h.probe.close()
+  expect(h.old.terminated()).toBe(true)
+})
+
+test("a RECONCILE that claims the session before the commit ends the probe, and the barrier's wire with it", async () => {
   const h = await setupUpgrade()
   const claimant = h.wire()
-  await Promise.all([
-    h.old.deliver(h.barrier),
-    claimant.deliver(encode.reconcile({ sessionId: h.sessionId, attempt: 3, open: [{ id: 'A', ix: 0, lastSeq: 1 }] })),
-  ])
-  expect(h.probe.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(1)
-  expect(claimant.terminated()).toBe(true)
-  expect(claimant.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(0)
+  await claimant.deliver(
+    encode.reconcile({ sessionId: h.sessionId, attempt: 3, open: [{ id: 'A', ix: 0, lastSeq: 0 }] }),
+  )
+  expect(h.probe.terminated()).toBe(true)
+  await h.old.deliver(encode.barrier(2))
+  expect(h.old.terminated()).toBe(true)
+  expect(committedOn(h.probe)).toBe(false)
+  expect(claimant.sessionId()).toBe(h.sessionId)
+})
+
+test('a RECONCILE that claims the session after the commit takes it from the probe as from any wire', async () => {
+  const h = await setupUpgrade()
+  await h.old.deliver(encode.barrier(2))
+  await settle()
+  expect(committedOn(h.probe)).toBe(true)
+  const claimant = h.wire()
+  await claimant.deliver(
+    encode.reconcile({ sessionId: h.sessionId, attempt: 3, open: [{ id: 'A', ix: 0, lastSeq: 0 }] }),
+  )
+  expect(claimant.sessionId()).toBe(h.sessionId)
+  await claimant.deliver(encode.text(0, '111', 1))
+  expect(h.received).toEqual([111])
+})
+
+test('a probe that sends past its early bytes before the commit ends alone, and its session stays on its wire', async () => {
+  const h = await setupUpgrade()
+  void h.probe.deliver(encode.text(0, `"${'x'.repeat(UPGRADE_EARLY_BYTES)}"`, 2))
+  expect(h.probe.terminated()).toBe(true)
+  await h.old.deliver(encode.text(0, '111', 1))
+  // No stage takes the barrier: its probe closed, which the page learns of on its own.
+  await h.old.deliver(encode.barrier(2))
+  expect(h.received).toEqual([111])
+  expect(h.old.terminated()).toBe(false)
+  expect(tagsOf(h.old)).not.toContain(TAG.FIN)
+})
+
+test("a channel the old wire awaits is the probe's to await from the commit, its frames held, its ATTACH_RESULT on the probe", async () => {
+  const h = await setupUpgrade([{ id: 'B', ix: 1, lastSeq: 0, initial: true }])
+  await h.old.deliver(encode.text(1, '111', 1))
+  await h.old.deliver(encode.barrier(2))
+  await settle()
+  expect(committedOn(h.probe)).toBe(true)
+  const received: number[] = []
+  const channel = new ServerChannel<number, never>({ id: 'B' })
+  channel.listen((value) => received.push(value))
+  h.mux.registerChannel(channel)
+  await settle()
+  expect(received).toEqual([111])
+  const attachResult = h.probe.sent.find((frame) => frame.tag === TAG.ATTACH_RESULT)
+  expect(attachResult).toMatchObject({ index: 1, lastSeq: 1 })
+  expect(tagsOf(h.old)).not.toContain(TAG.ATTACH_RESULT)
 })
 
 test('a control frame is bounded by what the protocol can describe, a data frame is not', async () => {
@@ -152,13 +231,13 @@ async function openSession(h: ReturnType<typeof createHarness>): Promise<string>
 /** The early bytes the probe's READY granted, if one came. */
 const earlyBytesOf = (sent: DecodedFrame[]) => {
   const ready = sent.find((frame) => frame.tag === TAG.READY)
-  return ready?.tag === TAG.READY ? ready.payload.earlyBytes : undefined
+  return ready?.tag === TAG.READY ? ready.payload?.earlyBytes : undefined
 }
 
 test('a PREPARE padded past its cap ends its probe unread, and stages nothing', async () => {
   const h = createHarness()
   const sessionId = await openSession(h)
-  const legal = encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() })
+  const legal = encode.prepare({ attempt: 2, sessionId })
   // Whitespace pads the JSON without changing what it says: the checks would take it, so only the cap refuses it.
   const padded = concat(legal, new TextEncoder().encode(' '.repeat(PREPARE_MAX_FRAME_BYTES)))
   const flooded = h.wire()
@@ -178,7 +257,7 @@ test("a stage past the early-byte pool is granted what the pool has left, down t
   for (let i = 0; i <= fullStages; i++) {
     const sessionId = await openSession(h)
     const probe = h.wire()
-    await probe.deliver(encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() }))
+    await probe.deliver(encode.prepare({ attempt: 2, sessionId }))
     probes.push(probe)
   }
   const granted = probes.map((probe) => earlyBytesOf(probe.sent))
@@ -189,6 +268,6 @@ test("a stage past the early-byte pool is granted what the pool has left, down t
   defined(probes[0]).close()
   const sessionId = await openSession(h)
   const next = h.wire()
-  await next.deliver(encode.prepare({ attempt: 2, sessionId, upgradeId: crypto.randomUUID() }))
+  await next.deliver(encode.prepare({ attempt: 2, sessionId }))
   expect(earlyBytesOf(next.sent)).toBe(UPGRADE_EARLY_BYTES)
 })

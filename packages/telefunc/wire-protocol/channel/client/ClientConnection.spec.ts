@@ -216,23 +216,20 @@ describe('SSE batch POSTs behind a size cap', () => {
     }
   })
 
-  test('an upgrade whose barrier fills a POST alone puts it through, with a grant waiting to ride', async () => {
-    const { transport, opened, posts, postBytes } = cappedTransport(limit)
-    const sessionId = crypto.randomUUID()
-    const open: { id: string; ix: number; lastSeq: number }[] = []
-    const barrierOf = () => encode.barrier({ sessionId, upgradeId: crypto.randomUUID(), open })
-    while (postBytes([barrierOf()]) <= limit) open.push({ id: crypto.randomUUID(), ix: open.length, lastSeq: 0 })
-    open.pop()
-    const barrier = barrierOf()
+  test('an upgrade whose barrier passes a POST beside a grant waiting to ride puts it through', async () => {
+    const barrier = encode.barrier(2)
+    const grant = encode.receipt({
+      frontier: 0,
+      timing: null,
+      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
+    })
+    // The proxy takes a POST of the grant or of the barrier, not of both.
+    const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
+      encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
+    const { transport, opened, posts } = cappedTransport(bytesOf([grant, barrier]) - 1)
     try {
       transport.start()
       await opened
-      const grant = encode.receipt({
-        frontier: 0,
-        timing: null,
-        rows: open.slice(0, 25).map(({ ix }) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
-      })
-      expect(postBytes([grant, barrier])).toBeGreaterThan(limit)
       transport.sendFrame({ kind: 'acknowledgement', frame: grant })
       transport.seal(barrier)
       await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))

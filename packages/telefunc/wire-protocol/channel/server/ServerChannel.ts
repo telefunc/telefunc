@@ -734,6 +734,19 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (live && this._phase !== 'closing') this.lifecycle.fireOpen()
   }
 
+  /** @internal An upgrade moved its page's session to another wire: it sends on `peer` from here, behind what it sent on
+   *  the old wire, which the page reads first. It owes its page its grant on the new wire, and a lossy send waiting for
+   *  room may go there. */
+  _movePeer(peer: IndexedPeer): void {
+    const { attached } = this
+    // One that ended, retained for its page, sent its end on the old wire.
+    if (attached === null) return
+    attached.peer.forget()
+    this.attachment = { ...attached, peer }
+    this.receiveCredit.attach()
+    this.lossySends?.mayGo()
+  }
+
   /** @internal — Entry point from the mux for an incoming wire frame. Handles ctrl routing,
    *  client→server seq dedup, and delegation to `dispatchDataFrame`. */
   _dispatchFrame(frame: ChannelFrame): void {

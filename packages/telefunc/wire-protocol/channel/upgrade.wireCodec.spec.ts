@@ -1,16 +1,12 @@
 import { describe, expect, test } from 'vitest'
 
-import { decode, decodeClientFrame, encode } from '../wire/frame.js'
+import { decodeClientFrame, encode } from '../wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
-import {
-  PREPARE_MAX_FRAME_BYTES,
-  WIRE_MAX_CTRL_FRAME_BYTES,
-  type BarrierPayload,
-  type ReconcilePayload,
-  type ReconciledPayload,
-} from '../wire/payloads.js'
+import { HEADER } from '../wire/header.js'
+import { PREPARE_MAX_FRAME_BYTES, type ReconcilePayload, type ReconciledPayload } from '../wire/payloads.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { CHANNEL_TRANSPORT, MAX_CHANNELS_PER_CONNECTION, MAX_CHANNEL_ID_BYTES } from '../constants.js'
+import { concat } from '../wire/envelope.js'
+import { CHANNEL_TRANSPORT, MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
 
 const hostile = (build: (payload: never) => Uint8Array<ArrayBuffer>, payload: unknown) => build(payload as never)
 const goodOpen = [{ id: 'A', ix: 0, lastSeq: 1 }]
@@ -28,25 +24,15 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ...extra,
 })
 
-test('a BARRIER with every channel a connection may hold under the longest id is accepted', () => {
-  const open = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ({
-    id: String(ix).padStart(MAX_CHANNEL_ID_BYTES, 'x'),
-    ix: 0xffff - ix,
-    lastSeq: Number.MAX_SAFE_INTEGER,
-    initial: true as const,
-    want: { version: 0xffffffff, text: false, binary: false },
-  }))
-  // Its ids at the length Telefunc issues them (`crypto.randomUUID()`'s), the longest the server takes.
-  const max: BarrierPayload = { sessionId: 'x'.repeat(36), upgradeId: 'y'.repeat(36), open }
-  const encoded = encode.barrier(max)
-  // The byte cap is derived from the entry caps precisely so this frame is admissible: a cap
-  // that refuses the largest legal barrier would fail every client that hit the entry cap.
-  expect(encoded.byteLength).toBeLessThanOrEqual(WIRE_MAX_CTRL_FRAME_BYTES)
-  expect(decodeClientFrame(encoded)).toEqual({ tag: TAG.BARRIER, payload: max })
+test('a BARRIER is its header alone, the attempt it commits in its seq, at its widest too', () => {
+  const widest = encode.barrier(0xffffffff)
+  expect(widest.byteLength).toBe(HEADER)
+  expect(decodeClientFrame(widest)).toEqual({ tag: TAG.BARRIER, attempt: 0xffffffff })
+  expect(() => decodeClientFrame(concat(widest, new Uint8Array([0x20])))).toThrow(ProtocolViolationError)
 })
 
-test('a PREPARE with its ids at the length Telefunc issues them and its attempt at its widest is under its cap', () => {
-  const widest = encode.prepare({ upgradeId: 'x'.repeat(36), sessionId: 'y'.repeat(36), attempt: 0xffffffff })
+test('a PREPARE with its session id at the length Telefunc issues them and its attempt at its widest is under its cap', () => {
+  const widest = encode.prepare({ sessionId: 'x'.repeat(36), attempt: 0xffffffff })
   expect(widest.byteLength).toBeLessThanOrEqual(PREPARE_MAX_FRAME_BYTES)
   expect(decodeClientFrame(widest).tag).toBe(TAG.PREPARE)
 })
@@ -95,23 +81,6 @@ describe('decodeClientFrame — hostile schemas', () => {
     for (const payload of legal) expect(decodeClientFrame(encode.reconcile(payload)).tag).toBe(TAG.RECONCILE)
   })
 
-  const badBarrier: [string, Record<string, unknown>][] = [
-    ['no sessionId', { upgradeId: 'u', open: goodOpen }],
-    ['an empty sessionId', { sessionId: '', upgradeId: 'u', open: goodOpen }],
-    ['a non-string sessionId', { sessionId: 7, upgradeId: 'u', open: goodOpen }],
-    ['no upgradeId', { sessionId: 's', open: goodOpen }],
-    ['an empty upgradeId', { sessionId: 's', upgradeId: '', open: goodOpen }],
-    ['a non-string upgradeId', { sessionId: 's', upgradeId: 7, open: goodOpen }],
-    ['open that is not an array', { sessionId: 's', upgradeId: 'u', open: 'nope' }],
-    [
-      'an entry with an overflowing ix',
-      { sessionId: 's', upgradeId: 'u', open: [{ id: 'A', ix: 0x10000, lastSeq: 0 }] },
-    ],
-  ]
-  test.each(badBarrier)('a BARRIER with %s is refused', (_name, payload) => {
-    expect(() => decodeClientFrame(hostile(encode.barrier, payload))).toThrow(ProtocolViolationError)
-  })
-
   const nonObjects: [string, unknown][] = [
     ['null', null],
     ['a bare string', 'nope'],
@@ -140,7 +109,8 @@ describe('decodeClientFrame — direction', () => {
   const serverOnly: [string, Uint8Array<ArrayBuffer>][] = [
     ['PONG', encode.pong()],
     ['FIN', encode.fin()],
-    ['READY', encode.ready({ upgradeId: 'u', earlyBytes: 0 })],
+    ['READY', encode.ready({ earlyBytes: 0 })],
+    ['COMMITTED', encode.committed()],
     ['STREAM_REQUEST_OPEN_ACK', encode.streamRequestOpenAck()],
     ['PUBLISH', encode.publish(JSON.stringify(1), { seq: 9, timestamp: 1700000000000 })],
     ['PUBLISH_BINARY', encode.publishBinary(new Uint8Array(14), { seq: 9, timestamp: 1700000000000 })],
@@ -155,8 +125,8 @@ describe('decodeClientFrame — direction', () => {
   const clientLegal: [string, Uint8Array<ArrayBuffer>][] = [
     ['PING', encode.ping()],
     ['RECONCILE', encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: goodOpen })],
-    ['PREPARE', encode.prepare({ attempt: 2, upgradeId: 'u', sessionId: 's' })],
-    ['BARRIER', encode.barrier({ upgradeId: 'u', sessionId: 's', open: goodOpen })],
+    ['PREPARE', encode.prepare({ attempt: 2, sessionId: 's' })],
+    ['BARRIER', encode.barrier(2)],
     ['TEXT', encode.text(0, '"hi"', 1)],
     ['BINARY', encode.binary(0, new Uint8Array([1]), 1)],
     ['TEXT_ACK_REQ', encode.textAckReq(0, '"hi"', 1)],

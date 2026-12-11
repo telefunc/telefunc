@@ -89,7 +89,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 7
+export const WIRE_VERSION = 8
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -103,12 +103,8 @@ export const SESSION_HOME_HEADER = 'x-telefunc-home'
 
 // ===== SSE -> WS upgrade =====
 
-/** Post-flip wait: FIN on the old wire from the flip or its last delivery if later, RECONCILED on the new one. */
+/** From the seal: how long the old wire may deliver nothing, its FIN not yet come, before the switch is given up. */
 export const UPGRADE_HANDOFF_JOIN_TIMEOUT_MS = 2_000
-
-/** Past either bound the upgrade is abandoned rather than letting a stalled join buffer forever. */
-export const UPGRADE_HANDOFF_BUFFER_BYTES = 8 * 1024 * 1024
-export const UPGRADE_HANDOFF_BUFFER_FRAMES = 4_096
 
 /** Wall-clock bound on one attempt, PREPARE to flip (see the assertion below). */
 export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
