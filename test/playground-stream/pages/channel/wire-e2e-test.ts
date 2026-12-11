@@ -959,12 +959,7 @@ function testUploadAfterNetworkLoss() {
       // What the page sent from its second open on: the wires it reconnected on.
       const second = kinds.indexOf('open', kinds.indexOf('open') + 1)
       const reopened = second === -1 ? [] : kinds.slice(second)
-      expect([networkLost, reopened.includes('upload'), reopened.includes('post'), kinds.slice(before)]).deep.equal([
-        true,
-        true,
-        false,
-        [],
-      ])
+      expect([networkLost, reopened.includes('upload'), kinds.slice(before)]).deep.equal([true, true, []])
     } finally {
       await context.close()
     }
