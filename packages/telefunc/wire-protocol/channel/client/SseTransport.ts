@@ -192,7 +192,8 @@ class SseTransport implements UpgradeSource {
     this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
       this.ended = true
-      assert(this.flushing === false && this.outbox.length === 0)
+      assert(this.flushing === false)
+      assert(this.outbox.length === 0)
       const { upload } = this.streamRequest
       this.streamRequest = { tag: 'idle' }
       // The body ends once the last frame went behind all the upload holds.

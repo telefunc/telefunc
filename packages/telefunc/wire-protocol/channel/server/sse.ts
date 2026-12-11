@@ -231,7 +231,7 @@ class SseServerTransport {
     if (!wire) return refuse(REFUSED.noWire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
     const drain = this.drain(wire, reader, (outcome) => {
-      if (!wire.closed) this.mux.sendReconciled(outcome)
+      if (!wire.closed) this.mux.sendReconciled(wire, outcome)
     })
     wire.pendingDispatches.add(drain)
     try {
@@ -276,7 +276,7 @@ class SseServerTransport {
         // A closed wire has nothing to say.
         if (wire.closed) return
         await this.settlePendingDispatches(wire)
-        this.mux.sendReconciled(outcome)
+        this.mux.sendReconciled(wire, outcome)
       })
     } catch (err) {
       // The body ended mid-frame; this promise is fire-and-forget, so a rethrow would be unhandled.

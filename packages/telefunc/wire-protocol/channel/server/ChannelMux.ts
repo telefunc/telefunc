@@ -91,8 +91,6 @@ type ReconcileOutcome = {
   sessionId: string
   /** Each `lastSeq` is read as the RECONCILED goes out, so it counts what was dispatched before then. */
   attached: ChannelHandle[]
-  /** The wire the RECONCILE came on, which its RECONCILED goes on. */
-  deliverTo: Wire
 }
 
 type MuxServerOptions = {
@@ -309,11 +307,11 @@ class ChannelMux implements UpgradeStagesOwner {
 
   async onWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<void> {
     const outcome = await this.dispatchWireMessage(wire, rawFrame)
-    if (outcome) this.sendReconciled(outcome)
+    if (outcome) this.sendReconciled(wire, outcome)
   }
 
-  sendReconciled(outcome: ReconcileOutcome): void {
-    const entry = this.wires.get(outcome.deliverTo)
+  sendReconciled(wire: Wire, outcome: ReconcileOutcome): void {
+    const entry = this.wires.get(wire)
     if (entry) {
       entry.sender.sendReconciled(
         encode.reconciled({
@@ -459,8 +457,7 @@ class ChannelMux implements UpgradeStagesOwner {
       this.endFault(entry.wire, fault)
       return Promise.resolve(null)
     }
-    // Only a wire that holds no session can be a staged probe.
-    if (entry.holds === null && arrival !== 'pieced' && this.pastEarlyBytes(entry, rawFrame)) {
+    if (!this.chargeEarly(entry, rawFrame, arrival)) {
       this.endFault(entry.wire, { scope: 'loss' })
       return Promise.resolve(null)
     }
@@ -507,16 +504,15 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.dispatchFrame(entry, assembled.frame, 'pieced')
   }
 
-  /** Counts a staged probe's frame against what its READY let the page send before the commit, as the page counts it:
-   *  each frame it sends whole or in PIECEs, all but the PINGs, RECEIPTs and RECEIPT_REQs answered at once. Past that,
-   *  only a page that ignored its READY sends more. */
-  /** A staged probe's frame, counted as the page counts it (`countsEarly`): whether it took the probe past the early
-   *  bytes its READY granted. */
-  private pastEarlyBytes(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): boolean {
+  /** Charges a staged probe's frame to the early bytes its READY granted, as the page counts them (`countsEarly`): false
+   *  once past them. */
+  private chargeEarly(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, arrival: Arrival): boolean {
+    // Only a wire that holds no session can be a staged probe; a frame put back together was charged as its PIECEs.
+    if (entry.holds !== null || arrival === 'pieced') return true
     const stage = this.stages.of(entry.wire)
-    if (stage === undefined || !countsEarly(readTag(rawFrame))) return false
+    if (stage === undefined || !countsEarly(readTag(rawFrame))) return true
     stage.earlyLeft -= rawFrame.byteLength
-    return stage.earlyLeft < 0
+    return stage.earlyLeft >= 0
   }
 
   /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. */
@@ -691,8 +687,6 @@ class ChannelMux implements UpgradeStagesOwner {
 
   /** The session a wire's grants and demands are for: the one it holds, or the one a probe is staged to take. A grant is
    *  a limit, not a step, so one that arrives on the probe before the commit applies at once, as the old wire's do. */
-  /** The session whose channels the grants and demands `entry` carries are for: the one it holds, or on a staged probe
-   *  the one its stage moves onto it. */
   private grantsSession(entry: WireEntry): Session | undefined {
     if (entry.holds !== null) return entry.holds
     const stage = this.stages.of(entry.wire)
@@ -871,7 +865,8 @@ class ChannelMux implements UpgradeStagesOwner {
     if (stage === null) return null
     const probe = this.wires.get(stage.probe)
     // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which ends it.
-    assert(probe !== undefined && stage.attempt > session.high)
+    assert(probe !== undefined)
+    assert(stage.attempt > session.high)
     this.commitUpgrade(entry, probe, session, stage.attempt)
     return null
   }
@@ -947,7 +942,7 @@ class ChannelMux implements UpgradeStagesOwner {
     }
 
     state.attaching.clear()
-    return { sessionId: session.id, attached, deliverTo: entry.wire }
+    return { sessionId: session.id, attached }
   }
 
   /** Attaches the channels a full-session RECONCILE names; the session's channels it leaves out end. */

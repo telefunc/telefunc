@@ -1,5 +1,5 @@
 export { UpgradeStages }
-export type { Stage, UpgradeStagesOwner }
+export type { UpgradeStagesOwner }
 
 import {
   UPGRADE_EARLY_BYTES,

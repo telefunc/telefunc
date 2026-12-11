@@ -201,7 +201,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
    *  after it. Only an HTTP wire ends so, as a page moves off SSE alone. */
   seal(last: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
-    assert(mode.kind === 'buffered' && !this.owed)
+    assert(mode.kind === 'buffered')
+    assert(!this.owed)
     // Not measured: the session moved off the wire, so its channels' frames it holds would count as the wire's own.
     if (this.state !== 'open') return
     this.state = 'sealed'
