@@ -16,10 +16,11 @@ type ReceiveCreditOptions = {
 }
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
- *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; once the sender says its
- *  credit ran out, or would before a grant that rides reaches it, the window it ran out of grows to what this side
- *  consumes in three of the sender's rounds and the wait of this side's grant, measured from the first frame after the
- *  channel was last quiet. */
+ *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; where this side holds no
+ *  batch POST, one the sender would run out of bytes before goes as flow control instead. Once the sender says its
+ *  credit ran out, or would run out of messages before a grant that rides reaches it, the window it ran out of grows to
+ *  what this side consumes in three of the sender's rounds and the wait of this side's grant, measured from the first
+ *  frame after the channel was last quiet. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -185,12 +186,12 @@ class ReceiveCredit {
 
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
    *  rounds: its demand's round and the wait of this side's grant, a ride for a message window and a batch POST's hold
-   *  for a byte window; with no round, doubles a byte window it consumed two thirds of. The other window grows with it
-   *  where two messages show it runs out next: within a round, or with no round, two thirds consumed; a byte window that
-   *  grows takes the message window to the messages it holds at the sizes consumed. Never past half the event loop's
-   *  time, nor while the owner holds enough. Returns whether a window grew. A growth starts the next sample, as does a
-   *  message window's round past it once every frame that arrived was consumed: a quiet gap since never thins the rate,
-   *  and a backlog keeps it. */
+   *  for a byte window; with no round, doubles a byte window it ran out of once two thirds of it were consumed. The
+   *  other window grows with it where two messages show it runs out within a round; a byte window that grows takes the
+   *  message window to the messages it holds at the sizes consumed. Never past half the event loop's time, nor while
+   *  the owner holds enough. Returns whether a window grew. A growth starts the next sample, as does a message window's
+   *  round past it once every frame that arrived was consumed: a quiet gap since never thins the rate, and a backlog
+   *  keeps it. */
   private grow(): boolean {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
@@ -205,7 +206,8 @@ class ReceiveCredit {
     const grown = (window: number, cap: number, consumed: number, axis: number, round: number): number => {
       const ranOut = (this.demanded & axis) !== 0
       if (!ranOut && messages < 2) return window
-      if (round === 0) return axis === BYTES_AXIS && consumed * 3 >= window * 2 ? Math.min(cap, 2 * window) : window
+      if (round === 0)
+        return ranOut && axis === BYTES_AXIS && consumed * 3 >= window * 2 ? Math.min(cap, 2 * window) : window
       const ahead = Math.ceil((3 * consumed * round) / elapsed)
       if (ranOut) return Math.min(cap, Math.max(window, ahead))
       return ahead > 3 * window ? Math.min(cap, ahead) : window
@@ -236,12 +238,14 @@ class ReceiveCredit {
     if (refreshes) this.refresh()
   }
 
-  /** A grant for what was consumed: one nobody asked for rides; one the sender waits for goes at once, the windows
-   *  grown, as does one it would run out before. */
+  /** A grant for what was consumed. One the sender waits for, or would run out of messages before it rides, goes at
+   *  once and grows the windows. One it would run out of bytes before goes as flow control, unless this side holds its
+   *  grants for a batch POST. Any other rides. */
   private refresh(): void {
     if (this.demanded === 0) {
       const short = this.shortBeforeRide()
-      if (short !== 0) return this.onDemand(short, this.senderRound)
+      if ((short & MESSAGES_AXIS) !== 0) return this.onDemand(MESSAGES_AXIS, this.senderRound)
+      if ((short & BYTES_AXIS) !== 0 && (this.owner.batchHoldMs?.() ?? 0) === 0) return this.advertise('flow-control')
       return this.advertise('acknowledgement')
     }
     this.grow()
