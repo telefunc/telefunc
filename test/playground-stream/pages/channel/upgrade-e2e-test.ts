@@ -215,6 +215,12 @@ function testUpgrade(lane: LaneView) {
           return window.sendAcrossFlip()
         })
         await autoRetry(() => expect(gate.passedBytes()).greaterThan(bytes / 2))
+        if (!bodyHeld) {
+          // The whole publish reached the page, which holds it till the FIN.
+          await autoRetry(() => expect(gate.passedBytes()).greaterThanOrEqual(bytes))
+          await routed.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)))
+          expect(await acrossFlip()).deep.equal({ received: [] })
+        }
         expect((await gate.flip()) > 0).toBe(bodyHeld)
         await autoRetry(async () => expect(await acrossFlip()).deep.equal({ received: [bytes] }))
       } finally {

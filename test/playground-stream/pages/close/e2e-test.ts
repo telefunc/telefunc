@@ -17,6 +17,13 @@ function carriesCommitted(message: Buffer): boolean {
   return false
 }
 
+declare global {
+  interface Window {
+    /** The page's event stream reached the old wire's FIN, which it holds. */
+    holdsTelefuncFin?: boolean
+  }
+}
+
 function testClose(lane: LaneView) {
   const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
@@ -175,16 +182,29 @@ function testClose(lane: LaneView) {
     test('close: a page that reloads while its connection moves to a WebSocket ends its open channel on the server at once, with ChannelPageLeftError', async () => {
       await navigate(`${getServerUrl()}/close`)
       await resetServerState()
-      // Its POSTs are answered a second late, as on a slow network: the server moves the channel to the WebSocket
-      // before the page hears that it did.
+      // The page's event stream stops at the old wire's FIN, `data: ` and the FIN frame's base64url: the server moved
+      // the channel to the WebSocket, and the page is still switching.
       await page.evaluate(() => {
+        const finEvent = 'data: AwAAAAAAAA\n'
         const fetch = globalThis.fetch
         globalThis.fetch = async (input, init) => {
           const response = await fetch(input, init)
-          if ((init?.headers as Record<string, string> | undefined)?.Accept !== 'text/event-stream') {
-            await new Promise((resolve) => setTimeout(resolve, 1_000))
-          }
-          return response
+          const { body } = response
+          if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
+          const decoder = new TextDecoder()
+          let tail = '\n'
+          const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
+            async transform(chunk, controller) {
+              const text = tail + decoder.decode(chunk, { stream: true })
+              tail = text.slice(-finEvent.length)
+              if (text.includes(`\n${finEvent}`)) {
+                window.holdsTelefuncFin = true
+                await new Promise(() => {})
+              }
+              controller.enqueue(chunk)
+            },
+          })
+          return new Response(body.pipeThrough(holdsFin), response)
         }
       })
       let onMoved!: () => void
@@ -197,6 +217,7 @@ function testClose(lane: LaneView) {
       try {
         await page.click('#test-keep-channel')
         await moved
+        await page.waitForFunction(() => window.holdsTelefuncFin === true)
       } finally {
         page.off('websocket', onWebSocket)
       }
