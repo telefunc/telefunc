@@ -65,6 +65,7 @@ function getTelefuncChannelOptions({
             if (end.fromUpload) uploads.onUploadLoss(peer, held, terminate)
             else close(peer, end, held)
           },
+    uploadHome: uploads === undefined ? undefined : (peer) => uploads.wireHome(peer.request),
   }
   // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as a loss, through the mux's one
   // close, so that it can't cut an end already going. The upgrade hook has no guard: neither `readableHost()` nor
@@ -84,7 +85,7 @@ function getTelefuncChannelOptions({
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
         if (!namesWireVersion(peer.request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
-        getChannelMux().onWireOpen(peer, transport, uploads ? { home: uploads.wireHome(peer.request) } : undefined)
+        getChannelMux().onWireOpen(peer, transport)
       },
       terminate,
       handleError,

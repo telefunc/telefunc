@@ -71,6 +71,8 @@ type ServerTransport<TWire> = {
   bufferedAmount(wire: TWire): number | undefined
   /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
   close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
+  /** Set if the wire's uplink can move to streaming POSTs: the home they go to. */
+  uploadHome?: (wire: TWire) => string | undefined
 } & (
   | {
       /** True if the peer gets a message only once all of it has arrived, as on a WebSocket (see `fragments.ts`). */
@@ -128,7 +130,7 @@ type MuxServerOptions = {
  *  session cause, which each channel of the session ends with. */
 type WireClose = 'transient' | 'pageLeft' | SessionCause
 
-type UploadDispatch = { immediate: Promise<unknown>[]; sendReconciledInline: true }
+type UploadDispatch = { immediate: Promise<unknown>[] }
 
 /** A wire's session ID and connection attempt. */
 type SessionHold = { sessionId: string; attempt: number }
@@ -317,7 +319,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
 
-  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, uploadChain?: { home?: string }): void {
+  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>): void {
     const recvBacklog = new RecvBacklog()
     const attaching = new Set<ServerChannel>()
     const entry: WireEntry = {
@@ -354,7 +356,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       drainingPageLeft: false,
     }
     if (
-      uploadChain !== undefined &&
+      transport.uploadHome !== undefined &&
       transport.type === CHANNEL_TRANSPORT.WS &&
       this.options.transports.includes(CHANNEL_TRANSPORT.SSE)
     ) {
@@ -369,7 +371,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
           onPreFinRetired: () => this.uploadChains.delete(uploads.id),
         },
         preFinTimeoutMs: 3 * this.pingInterval,
-        home: uploadChain.home,
+        home: transport.uploadHome(wire),
       })
       entry.uploads = uploads
       this.uploadChains.set(uploads.id, uploads)
@@ -390,7 +392,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   private onUploadMessage(entry: WireEntry, message: Uint8Array<ArrayBuffer>): Promise<unknown> | null {
     const immediate: Promise<unknown>[] = []
-    const upload: UploadDispatch = { immediate, sendReconciledInline: true }
+    const upload: UploadDispatch = { immediate }
     void this.dispatchMessage(entry, message, { counted: true, upload }).catch(handleTelefunctionBug)
     if (immediate.length === 0) return null
     return immediate.length === 1 ? (immediate[0] ?? null) : Promise.allSettled(immediate)
@@ -592,13 +594,14 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     }
     // Each one owes a RECONCILED, and a page has one out at a time.
     assertProtocol(state.messageReconcile === null, 'a second RECONCILE or BARRIER in one message')
-    const turn = upload?.sendReconciledInline
-      ? async () => {
-          const outcome = await exec()
-          if (outcome !== null) this.sendReconciled(outcome)
-          return null
-        }
-      : exec
+    const turn =
+      upload !== undefined
+        ? async () => {
+            const outcome = await exec()
+            if (outcome !== null) this.sendReconciled(outcome)
+            return null
+          }
+        : exec
     if (tag === TAG.BARRIER) {
       this.answerArrival(entry, now)
       state.messageReconcile = this.chainRecv(entry, turn)
