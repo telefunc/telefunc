@@ -4,7 +4,7 @@ import { getAdapterMaxFrameBytes } from '../../../node/server/serverConfig.js'
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { MAX_RETIRING_UPLOADS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
-import { OversizeFrameError, StreamTruncatedError, letGoAfter, type FrameReader } from '../../wire/FrameReader.js'
+import { OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { channelOf } from '../../wire/frame.js'
 import { HEADER, SEQ_OFFSET, readTag, readU16, readU32 } from '../../wire/header.js'
 import { TAG } from '../../wire/tags.js'
@@ -32,7 +32,16 @@ interface UploadChainOwner {
   onPreFinRetired(): void
 }
 
-type Upload = { index: number; reader: FrameReader }
+/** What the chain reads an upload's body through: a request body's `FrameReader`. */
+type UploadFrameReader = {
+  readonly stopReason: 'open' | 'eof' | 'error' | 'released'
+  onBytes?: () => void
+  readFrame(maxBytes: number, headBytes?: number): Promise<Uint8Array<ArrayBuffer> | null>
+  discardRest(by: 'server'): Promise<void>
+  letGo(): void
+}
+
+type Upload = { index: number; reader: UploadFrameReader }
 type ParkedUpload = Upload & { wake: (outcome: 'active' | 'truncated' | 'no-wire') => void }
 
 type Reading = {
@@ -88,7 +97,7 @@ class UploadChain {
     return true
   }
 
-  async read(index: number, reader: FrameReader, clientGone?: AbortSignal): Promise<UploadReadOutcome> {
+  async read(index: number, reader: UploadFrameReader, clientGone?: AbortSignal): Promise<UploadReadOutcome> {
     const upload = { index, reader }
     const state = this.state
     try {
