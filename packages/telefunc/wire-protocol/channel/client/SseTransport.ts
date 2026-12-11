@@ -666,7 +666,9 @@ class SseTransport implements UpgradeSource {
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
     let carries: number | 'others' | null = null
     let dataEnded = false
-    const fits = (size: number) => taken.length + asks.length === 0 || body + size <= this.owner.ssePostLimit
+    const rode: OutboxEntry[] = []
+    const fits = (size: number) =>
+      taken.length + asks.length + rode.length === 0 || body + size <= this.owner.ssePostLimit
     const sealing = this.uplinkEnd.tag === 'sealing' ? this.uplinkEnd.last : null
     for (const entry of this.outbox) {
       if (entry === sealing) {
@@ -692,7 +694,6 @@ class SseTransport implements UpgradeSource {
       else taken.push(entry)
       body += size
     }
-    const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength

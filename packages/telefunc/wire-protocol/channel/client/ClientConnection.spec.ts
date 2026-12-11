@@ -132,6 +132,7 @@ function nameOf(raw: Uint8Array): string {
   if (frame.tag === TAG.RECEIPT_REQ) return `demand ${frame.demand?.rows.map(({ ix }) => ix).join()}`
   if (frame.tag === TAG.RECEIPT) return 'grant'
   if (frame.tag === TAG.RECONCILE) return 'reconcile'
+  if (frame.tag === TAG.BARRIER) return 'barrier'
   return `tag ${frame.tag}`
 }
 
@@ -233,7 +234,38 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.sendFrame({ kind: 'acknowledgement', frame: grant })
       transport.seal(barrier)
       await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
-      expect(posts.filter(({ tags }) => tags.includes(TAG.BARRIER)).map(({ status }) => status)).toEqual([200])
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [200, ['grant']],
+        [200, ['barrier']],
+      ])
+    } finally {
+      transport.dispose()
+    }
+  })
+
+  test('grants that each fit a POST alone, ahead of a sealed barrier, go in POSTs of their own', async () => {
+    const barrier = encode.barrier(2)
+    const grant = encode.receipt({
+      frontier: 0,
+      timing: null,
+      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
+    })
+    // The proxy takes a POST of one grant or of the barrier, not of two of them.
+    const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
+      encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
+    const { transport, opened, posts } = cappedTransport(bytesOf([grant, barrier]) - 1)
+    try {
+      transport.start()
+      await opened
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.seal(barrier)
+      await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [200, ['grant']],
+        [200, ['grant']],
+        [200, ['barrier']],
+      ])
     } finally {
       transport.dispose()
     }
