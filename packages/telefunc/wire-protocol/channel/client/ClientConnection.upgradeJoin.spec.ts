@@ -567,12 +567,16 @@ describe('SSE→WS switch', () => {
     h.probe.deliver(encode.committed())
     h.pushOld(encode.fin())
     await settle()
+    // The sample's clock moves only as the test says, from the first frame that comes as it arrives.
+    let now = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
     deliver('"new-1"')
     deliver('"new-2"')
     // The frames that came as they arrived are done first, the held one after them.
     for (const i of [1, 2, 0]) defined(settles[i])()
-    // Their consumption, within the sender's round.
     await delay(0)
+    // Their consumption, a fifth of the sender's round in.
+    now += 10
     demand(1, BYTES_AXIS)
     expect(credit.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
     expect(credit.limits().msgLimit, 'the held message was consumed').toBe(3 + CREDIT_MSG_WINDOW_INITIAL)
