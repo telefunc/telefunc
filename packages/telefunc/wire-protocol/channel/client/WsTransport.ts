@@ -495,20 +495,9 @@ class WsTransport implements UpgradeTarget {
     this.socket = IDLE_SOCKET
     this.closeAbandonedTransport()
     pageSocket.abortUploads()
-    const usedUploads = pageSocket.uploadsSwitched
-    this.abandoned = { ws, socket: pageSocket, usedUploads }
+    this.abandoned = { ws, socket: pageSocket, usedUploads: pageSocket.uploadsSwitched }
     ws.onopen = ws.onerror = null
-    if (usedUploads) {
-      ws.onclose = ({ code, reason }) => {
-        ws.onclose = null
-        pageSocket.close()
-        if (code !== WS_CLOSE_REFUSED) return
-        const end = endOfWire(reason)
-        if (end?.kind === 'session-ended' || end?.kind === 'frame-refused') this.owner.onAbandonedRefusal(end)
-      }
-    } else {
-      ws.onclose = () => pageSocket.close()
-    }
+    ws.onclose = () => pageSocket.close()
     this.settleDrained()
   }
 

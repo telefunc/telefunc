@@ -105,7 +105,6 @@ function cappedTransport(
     onTransportReconcileSent() {},
     onTransportAnswered() {},
     onTransportClosed() {},
-    onAbandonedRefusal() {},
     onTransportFrame() {},
     onTransportPong() {},
     onTransportReconciledPiece() {},

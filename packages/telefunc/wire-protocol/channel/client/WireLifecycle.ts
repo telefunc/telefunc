@@ -55,8 +55,6 @@ const ATTEMPT_ALLOWANCE_MIN_MS = 3_000
 /** Each attempt cut since the last open is given this many times as long as the one before it. */
 const ATTEMPT_ALLOWANCE_GROWTH = 2
 
-type WireRefusal = Extract<TransportEnd, { kind: 'session-ended' | 'frame-refused' }>
-
 /** What a transport tells its connection, and the reconcile batch it asks for when its wire opens. */
 interface TransportOwner {
   /** `startedAt`: when the socket or request that opened started. */
@@ -65,7 +63,6 @@ interface TransportOwner {
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
   onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
-  onAbandonedRefusal(end: WireRefusal): void
   onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void
   onTransportPong(ended: PongEntry[]): void
   /** A piece of a RECONCILED came on a WebSocket, the RECONCILED not yet whole. */
@@ -561,16 +558,16 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.dropWire(transport)
   }
 
-  /** A terminal server frame can end a session or channel even on a retired wire. */
-  onAbandonedRefusal(end: WireRefusal): void {
-    if (!this.closed) this.applyWireRefusal(end)
-  }
-
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
     if (this.closed) return
     if (transport === this.transport) this.sendQueue.requeueWaiting()
     transport.detachHeartbeat()
-    if (this.applyWireRefusal(end)) return
+    // A terminal server frame can end the session or channel even on a retired wire.
+    if (end.kind === 'session-ended') {
+      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
+      return
+    }
+    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
     // Ignore transport failures on retired wires, except during an unfinished handoff.
     if (transport !== this.transport) {
       if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
@@ -618,16 +615,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       if (this.unopenedInARow < 2) return
     }
     this.leaveWsWhereSse()
-  }
-
-  /** Applies a server refusal, returning true if it ended the session. */
-  private applyWireRefusal(end: TransportEnd): boolean {
-    if (end.kind === 'session-ended') {
-      this.closeAll(channelErrorFor(end.cause, this.reconnectTimeoutMs))
-      return true
-    }
-    if (end.kind === 'frame-refused') this.endRefusedChannel(end)
-    return false
   }
 
   /** End the refused channel, drop its queued frames and tell the server in the next RECONCILE. */
