@@ -133,7 +133,7 @@ room.onPresence((presence) => drawCursors(presence))
 
 The listener receives `{ participant, state }` entries in `snapshot().participants` order, right after you add it and whenever the list changes: someone's presence, or the metadata or connection of someone who has one. Presence changes don't fire `room.onChange()`.
 
-Follow one participant with `participant.onPresence()`: only that cursor re-renders, and a page without `room.onPresence()` receives only the presence of the participants it follows:
+Follow one participant with `participant.onPresence()`: only that cursor re-renders, and a page without `room.onPresence()` receives only the presence of the participants it follows. A participant keeps its presence while reconnecting, with `isConnected` set to `false`, and loses it when it leaves:
 
 ```jsx
 // Board.jsx
@@ -158,7 +158,7 @@ Use `updatePresence()` to change selected fields (`undefined` removes a field), 
 
 A participant who joins later, or a page that watches without joining, sees everyone's presence right away. Your own presence is listed too (skip `participant.id === me.id` to hide your own cursor), and `me.presence` reads it.
 
-> Presence is never written to storage, and still relays across <Link href="#run-on-multiple-servers">multiple servers</Link> and Cloudflare Workers, up to 4 KiB serialized per participant. `setPresence()` and `updatePresence()` are synchronous and throw on a larger value; the server ignores client presence that fails the type check. A participant keeps its presence while reconnecting, with `participant.isConnected` set to `false`, and loses it when it leaves.
+> Up to 4 KiB serialized per participant: `setPresence()` and `updatePresence()` throw on a larger value.
 
 ## Check the message type
 

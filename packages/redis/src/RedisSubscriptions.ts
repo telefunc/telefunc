@@ -35,7 +35,24 @@ type FrameShape = {
   lanesEndWithMembers: boolean
 }
 
-/** Where an attempt's frames arrive, what they carry, where its lanes start, and whom it delivers to. */
+/** Each of an attempt's lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another,
+ *  and the history that says so. For a Room source: `'ended'` once its room's stored head says its incarnation ended,
+ *  null once no stored head says so. `on`: a former master (`followMoves`) to read them from. */
+type ReadStarts = (on?: RedisClient) => Promise<Starts | 'ended' | null>
+
+/** How an attempt orders its frames. */
+type Ordering =
+  | {
+      /** Each frame is a commit, placed on its lane from where the lane starts. */
+      kind: 'lane'
+      readStarts: ReadStarts
+    }
+  | {
+      /** Each frame is a payload alone, published in no order: it is ready once subscribed. */
+      kind: 'relay'
+    }
+
+/** Where an attempt's frames arrive, what they carry, how it orders them, and whom it delivers to. */
 type RedisAttemptOptions = {
   channel: string
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
@@ -44,11 +61,7 @@ type RedisAttemptOptions = {
   /** On a fan-in channel, the channel of the lane a frame's lane key names: a lane is one across the channels that
    *  carry it. */
   laneChannel: ((laneKey: string) => string) | null
-  /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another, and the
-   *  history that says so. For a Room source: `'ended'` once its room's stored head says its incarnation ended, null
-   *  once no stored head says so. `on`: a former master (`followMoves`) to read them from. Null for a relay channel,
-   *  whose frames are payloads alone, published in no order: it is ready once subscribed. */
-  readStarts: ((on?: RedisClient) => Promise<Starts | 'ended' | null>) | null
+  ordering: Ordering
   receiver: BackendReceiver
   /** Pub/sub keeps no log, so what a drop or the reorder wait passed by is gone. `null`: how many isn't known. */
   reportMissed: (count: number | null) => void
@@ -323,6 +336,9 @@ class RedisSubscriptions {
   async followMoves(moved: Map<number, string>, former: (node: string) => Promise<FormerMaster | null>): Promise<void> {
     const nodes = new Map<string, Promise<FormerMaster | null>>()
     const follow = async (attempt: RedisAttempt) => {
+      const { ordering } = attempt
+      // A relay follows no history.
+      if (ordering.kind === 'relay') return
       const before = moved.get(slotOf(attempt.channel))
       if (before === undefined) return
       const history = attempt.history
@@ -330,7 +346,7 @@ class RedisSubscriptions {
       const old = await getOrCreate(nodes, before, () => former(before))
       let starts: Starts | null = null
       try {
-        starts = await lostNothing(attempt, old, history)
+        starts = await lostNothing(attempt, ordering.readStarts, old, history)
       } catch {
         // An answer it can't read proves nothing.
       }
@@ -497,11 +513,11 @@ class RedisSubscriptions {
   /** Its channels are subscribed on a live connection: ready from where each lane stands now, unless its incarnation is
    *  no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
-    const { readStarts } = attempt
-    if (readStarts === null) return attempt.confirmRelays()
+    const { ordering } = attempt
+    if (ordering.kind === 'relay') return attempt.confirmRelays()
     let starts: Starts | 'ended' | null
     try {
-      starts = await readStarts()
+      starts = await ordering.readStarts()
       // A resume delivers what the starts count that reached this connection. A frame published just before the read can
       // still be on its way, and the acknowledgment of a repeated SUBSCRIBE comes after it.
       if (!attempt.establishing) await socket.subscribe(...attempt.channels)
@@ -562,7 +578,7 @@ class RedisSubscriptions {
 class RedisAttempt extends DriverAttempt implements LaneRoute {
   readonly channel: string
   readonly invalidationChannel: string | null
-  readonly readStarts: RedisAttemptOptions['readStarts']
+  readonly ordering: Ordering
   readonly channels: readonly string[]
   readonly holder: Holder
   private readonly tell: RedisAttemptOptions['reportMissed']
@@ -596,7 +612,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     invalidationChannel,
     frames,
     laneChannel,
-    readStarts,
+    ordering,
     receiver,
     reportMissed: tell,
     holder,
@@ -607,7 +623,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     this.invalidationChannel = invalidationChannel
     this.frames = frames
     this.laneChannel = laneChannel
-    this.readStarts = readStarts
+    this.ordering = ordering
     this.receiver = receiver
     this.tell = tell
     this.holder = holder
@@ -767,7 +783,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   receive(channel: string, message: Buffer): void {
     if (channel === this.invalidationChannel) return this.end()
-    if (this.readStarts === null) return this.relay(message)
+    if (this.ordering.kind === 'relay') return this.relay(message)
     if (this.state() === 'ready') {
       const frame = this.decode(message)
       if (frame === null) return
@@ -905,15 +921,17 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 }
 
-/** The starts of `attempt`'s key's master now, where the attempt follows that master's history already, or `old`, the
- *  master its slot had, shows that it lost nothing of `history`, its own, in the move; else null. It lost nothing where
+/** The starts of `attempt`'s key's master now (`readStarts`), where the attempt follows that master's history already,
+ *  or `old`, the master its slot had, shows that it lost nothing of `history`, its own, in the move; else null. It lost nothing where
  *  `old` gave the slot away by resharding, as master of that history (the slot took its keys, and the bus delivers);
  *  where it rejoined the new master by a partial resync, which Redis grants only to a node with nothing the new master
  *  lacks; and where, not yet resynced, each lane got all its record holds there. */
-async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
-  const { readStarts } = attempt
-  // A relay channel follows no history.
-  assert(readStarts !== null)
+async function lostNothing(
+  attempt: RedisAttempt,
+  readStarts: ReadStarts,
+  old: FormerMaster | null,
+  history: string,
+): Promise<Starts | null> {
   const here = await readStarts()
   if (here === null || here === 'ended') return null
   if (historyOf(here.authority) === history) return here

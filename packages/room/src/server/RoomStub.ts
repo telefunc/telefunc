@@ -376,9 +376,14 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.end.deliver(this.namesSender(from) ? bodies.unstamped() : bodies.stamped())
   }
 
-  /** Whether its page's wire is attached. */
-  get isAttached(): boolean {
-    return this.end.isAttached
+  /** `BroadcastEndOwner`: no presence body waits for its page any more. */
+  _onLossyDrained(stream: string): void {
+    if (stream === PRESENCE_STREAM) this.room.replica.presenceExchange.caughtUp(this)
+  }
+
+  /** `RosterClient`: its page names every member a presence body names. */
+  rosterSettled(): void {
+    this.room.replica.presenceExchange.caughtUp(this)
   }
 
   /** Whether its page takes a presence body now: it is attached, took the last one, and names every member a body

@@ -47,8 +47,6 @@ type RemoteBacking = { state: RoomState; entry: MemberEntry }
 function createGlobalObject() {
   return {
     remoteBackings: new WeakMap<object, RemoteBacking>(),
-    /** Each presence as the views show it, read once by whichever view shows it first. */
-    parsedPresence: new WeakMap<MemberPresence, PresenceState>(),
   }
 }
 declare module '../utils/getGlobalObject.js' {
@@ -56,7 +54,7 @@ declare module '../utils/getGlobalObject.js' {
     'shared/RoomView.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { remoteBackings, parsedPresence } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
+const { remoteBackings } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
 
 /** The state and entry behind a minted `RemoteParticipant` (`null` for anything else). */
 function remoteBacking(value: unknown): RemoteBacking | null {
@@ -76,7 +74,7 @@ class RoomRemotes {
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
-  /** Each member's entry `presence()` lists, with the presence it shows. */
+  /** Each member's entry of `presence()`, with the presence it shows, which is read once. */
   private readonly presences = new WeakMap<MemberEntry, { presence: MemberPresence; value: ParticipantPresence }>()
   /** What `presence()` returned last, which it returns again while its entries are the same. */
   private lastPresence: readonly ParticipantPresence[] = Object.freeze([])
@@ -157,8 +155,10 @@ class RoomRemotes {
   private presenceOf(entry: MemberEntry, presence: MemberPresence): ParticipantPresence {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
-    if (shown?.presence === presence && shown.value.participant === participant) return shown.value
-    const value: ParticipantPresence = Object.freeze({ participant, state: shownPresence(presence) })
+    const same = shown?.presence === presence
+    if (same && shown.value.participant === participant) return shown.value
+    const state = same ? shown.value.state : freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
+    const value: ParticipantPresence = Object.freeze({ participant, state })
     this.presences.set(entry, { presence, value })
     return value
   }
@@ -203,7 +203,7 @@ class RoomRemotes {
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
       onPresence: (cb, opts) => {
-        const deliver = deliverChanges(() => entry.presence && shownPresence(entry.presence), cb)
+        const deliver = deliverChanges(() => entry.presence && this.presenceOf(entry, entry.presence).state, cb)
         return this.holding(state.onMemberPresence(entry, deliver, opts, adder))
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
@@ -358,16 +358,6 @@ function deliverChanges<T>(read: () => T, callback: (value: T) => unknown): () =
     delivered = value
     return callback(value)
   }
-}
-
-/** A presence as the views show it, the same object for each view. */
-function shownPresence(presence: MemberPresence): PresenceState {
-  let state = parsedPresence.get(presence)
-  if (state === undefined) {
-    state = freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
-    parsedPresence.set(presence, state)
-  }
-  return state
 }
 
 /** A snapshot participant's value: its own, so it shadows the remote's getter. */

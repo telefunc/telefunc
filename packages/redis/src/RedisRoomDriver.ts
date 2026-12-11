@@ -339,7 +339,8 @@ class RedisRoomDriver implements RoomDriver {
         lanesEndWithMembers: fanIn || kind === 'inbox' || kind === 'binary',
       },
       laneChannel: fanIn ? (laneKey) => channelKey(prefix, roomId, inc, laneKey) : null,
-      readStarts: kind === 'presence' ? null : (on) => this.readStarts(source, on),
+      ordering:
+        kind === 'presence' ? { kind: 'relay' } : { kind: 'lane', readStarts: (on) => this.readStarts(source, on) },
       receiver,
       reportMissed: (count) =>
         this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),

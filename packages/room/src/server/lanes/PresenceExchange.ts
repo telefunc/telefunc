@@ -17,8 +17,6 @@ type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
 
 /** A page's view of the room, as the exchange sends it presence. */
 interface PresencePage {
-  /** Whether its page's wire is attached. */
-  readonly isAttached: boolean
   /** Whether its page takes a body now: it is attached, took the last one, and names every member a body names. */
   takesPresence(): boolean
   relayEventBody(body: PublishBody): void
@@ -139,6 +137,12 @@ class PresenceExchange {
     this.tick.due()
   }
 
+  /** A page's wire caught up: it took the body it held, or got every member. One catching up is sent all of what it
+   *  wants. */
+  caughtUp(page: PresencePage): void {
+    if (this.catchingUp.has(page)) this.tick.due()
+  }
+
   close(): void {
     this.tick.stop()
     this.pages.clear()
@@ -151,13 +155,6 @@ class PresenceExchange {
   private flush(): void {
     this.relay()
     this.send(this.apply())
-    // An attached page catches up once it took what it holds; a detached one once it attaches.
-    for (const page of this.catchingUp) {
-      if (page.isAttached) {
-        this.tick.due()
-        break
-      }
-    }
   }
 
   /** What the members owned here set since the last tick. */
