@@ -24,6 +24,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   // Before any page loads a .telefunc file, which would register Room.
   testRoomRoleFromWorker()
   testCloudflareBindings()
+  let killingSession = false
   testRunClassic(cmd, {
     // testLapsedPresence() waits as long as its presence may take to be recorded again, longer than testResubscribe()
     // waits out a presence's TTL.
@@ -47,7 +48,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery') ||
       // testKilledSession()'s session dies taking a delivery, which workerd and its relay report.
-      log.logText.includes('Test: the session was killed'),
+      log.logText.includes('Test: the session was killed') ||
+      (killingSession && log.logText.includes('NOSENTRY reporting trace with exception outcome')),
   })
   testTodolist()
   testChannel()
@@ -60,7 +62,9 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testResubscribe()
   testRefusedPresence()
   testRefusedDelivery()
-  testKilledSession()
+  testKilledSession((active) => {
+    killingSession = active
+  })
   testLossyBurst()
   if (!isDev) testLapsedPresence()
   testColdPublish()
@@ -584,7 +588,7 @@ function testRefusedDelivery() {
   })
 }
 
-function testKilledSession() {
+function testKilledSession(setKilling: (active: boolean) => void) {
   test('Broadcast: a publish whose session Durable Object dies taking it rejects, and once that session subscribes again the next publish reaches both', async () => {
     const key = `killed-session:${Math.random()}`
     const regions = await sessionsInTwoRegions('/refused-delivery', key)
@@ -598,7 +602,12 @@ function testKilledSession() {
     )
     // Its page leaves first, so that the Durable Object dies with no request of the page open.
     await regions.sessions[0]!.context().close()
-    expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
+    setKilling(true)
+    try {
+      expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
+    } finally {
+      setKilling(false)
+    }
     // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
     regions.sessions[0] = await regions.open('p1', 'LAX')
     await autoRetry(

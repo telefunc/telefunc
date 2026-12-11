@@ -90,6 +90,7 @@ function openRegionDirectory(namespace: TelefuncExtensionNamespace, bucket: stri
 }
 
 function regionDirectoryTarget(bucket: string): LinkTarget {
+  // Not under ROOM_CLOUDFLARE_PREFIX, which a room id may follow with anything.
   return { name: `__telefunc_room_directory__:${bucket}`, hint: bucket }
 }
 
