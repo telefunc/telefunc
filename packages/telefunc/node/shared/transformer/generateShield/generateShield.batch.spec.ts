@@ -14,7 +14,11 @@ afterEach(() => {
 })
 
 function createApp(files: Record<string, string>): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'telefunc-shield-batch-')))
+  // generateShield() asserts POSIX paths, as Vite passes them
+  const dir = fs
+    .realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'telefunc-shield-batch-')))
+    .split(path.sep)
+    .join('/')
   tmpDirs.push(dir)
   files = { 'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }), ...files }
   for (const [name, code] of Object.entries(files)) {
@@ -25,7 +29,7 @@ function createApp(files: Record<string, string>): string {
 }
 
 async function shieldFor(dir: string, name: string, code: string, extensionImports: string[] = []) {
-  const filePath = path.join(dir, name)
+  const filePath = path.posix.join(dir, name)
   const src = [...extensionImports, code].join('\n')
   return generateShield(src, filePath, dir, await getExportList(src, filePath), extensionImports)
 }

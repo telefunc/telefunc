@@ -275,7 +275,10 @@ function generateShieldsForFiles(
 ): Map<string, ShieldResult> {
   // Use a unique aggregate filename per call so concurrent invocations on
   // the same project (e.g. parallel per-file fallbacks) don't collide.
-  const aggFilePath = path.join(getFilesystemRoot(), `__telefunc_shieldGen_${genRandomId()}.ts`)
+  // The aggregate sits at the analyzed files' root so its relative imports
+  // stay on their drive (or UNC share) on Windows.
+  assert(files[0])
+  const aggFilePath = path.join(path.parse(files[0].filePath).root, `__telefunc_shieldGen_${genRandomId()}.ts`)
   const aggSource = project.createSourceFile(aggFilePath, undefined, { overwrite: true })
   try {
     return generateShieldsFromAggregate(project, files, aggFilePath, aggSource)
@@ -728,15 +731,6 @@ function getTypeToShieldPath() {
   }
   assert(typeToShieldFilePath)
   return typeToShieldFilePath
-}
-
-function getFilesystemRoot(): string {
-  if (process.platform !== 'win32') {
-    return '/'
-  }
-  const fsRoot = process.cwd().split(path.sep)[0]
-  assert(fsRoot)
-  return fsRoot
 }
 
 function assertTelefuncFilesSource(
