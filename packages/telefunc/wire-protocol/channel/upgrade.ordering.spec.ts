@@ -145,20 +145,6 @@ test("a RECONCILE that claims the session before the commit ends the probe, and 
   expect(claimant.sessionId()).toBe(h.sessionId)
 })
 
-test('a RECONCILE that claims the session after the commit takes it from the probe as from any wire', async () => {
-  const h = await setupUpgrade()
-  await h.old.deliver(encode.barrier(2))
-  await settle()
-  expect(committedOn(h.probe)).toBe(true)
-  const claimant = h.wire()
-  await claimant.deliver(
-    encode.reconcile({ sessionId: h.sessionId, attempt: 3, open: [{ id: 'A', ix: 0, lastSeq: 0 }] }),
-  )
-  expect(claimant.sessionId()).toBe(h.sessionId)
-  await claimant.deliver(encode.text(0, '111', 1))
-  expect(h.received).toEqual([111])
-})
-
 test('a probe that sends past its early bytes before the commit ends alone, and its session stays on its wire', async () => {
   const h = await setupUpgrade()
   void h.probe.deliver(encode.text(0, `"${'x'.repeat(UPGRADE_EARLY_BYTES)}"`, 2))

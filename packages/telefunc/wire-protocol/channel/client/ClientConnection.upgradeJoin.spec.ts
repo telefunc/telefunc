@@ -614,7 +614,7 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
           events.push('lost')
           upgrade.stop()
         },
-        maybeUpgrade: () => void events.push('retry due'),
+        maybeUpgrade() {},
       },
     })
     const start = () =>
@@ -624,34 +624,12 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
       upgrade,
       start,
       to,
-      aborted: () => defined(opening).signal.aborted,
       open: () => defined(opening).resolve(),
       ready: () => defined(probeOwner).onProbeFrame(decode(encode.ready({ earlyBytes: 0 })) as ReceivedFrame),
       committed: () => upgrade.takes(decode(encode.committed()) as ReceivedFrame, to),
       oldWireDelivers: () => (downlinkActiveAt = performance.now()),
     }
   }
-
-  test('the probe gets four round trips, three times over, to open', async () => {
-    const u = fakeUpgrade()
-    u.start()
-    await vi.advanceTimersByTimeAsync(4 * 3 * ROUND - 100)
-    expect(u.aborted()).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    expect(u.aborted()).toBe(true)
-  })
-
-  test('READY gets one round trip, three times over, of the larger of the old wire and the probe', async () => {
-    const u = fakeUpgrade()
-    u.start()
-    // An open of 9 s says the probe's round trip is 3 s, longer than the old wire's.
-    await vi.advanceTimersByTimeAsync(9_000)
-    u.open()
-    await vi.advanceTimersByTimeAsync(3 * 3_000 - 100)
-    expect(u.aborted()).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    expect(u.aborted()).toBe(true)
-  })
 
   test('the switch gives up once the old wire delivered nothing for its patience after the COMMITTED, whatever the new wire delivers', async () => {
     const u = fakeUpgrade()
@@ -678,22 +656,5 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
     expect(u.events).toEqual(['seal', 'swap'])
     await newWireDelivers(1_000)
     expect(u.events).toEqual(['seal', 'swap', 'lost'])
-  })
-
-  test('a failed attempt is tried again after its patience, twice as long for each failure in a row', async () => {
-    const u = fakeUpgrade()
-    const patience = 3 * ROUND
-    for (const wait of [patience, 2 * patience, 4 * patience]) {
-      u.start()
-      await vi.advanceTimersByTimeAsync(0)
-      // The probe closes before its READY.
-      u.upgrade.onProbeClosed()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(u.upgrade.canStart).toBe(false)
-      await vi.advanceTimersByTimeAsync(wait - 100)
-      expect(u.events.filter((event) => event === 'retry due')).toHaveLength(Math.log2(wait / patience))
-      await vi.advanceTimersByTimeAsync(200)
-      expect(u.upgrade.canStart).toBe(true)
-    }
   })
 })

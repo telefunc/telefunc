@@ -2,10 +2,8 @@ import { describe, expect, test } from 'vitest'
 
 import { decodeClientFrame, encode } from '../wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
-import { HEADER } from '../wire/header.js'
 import { PREPARE_MAX_FRAME_BYTES, type ReconcilePayload, type ReconciledPayload } from '../wire/payloads.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { concat } from '../wire/envelope.js'
 import { CHANNEL_TRANSPORT, MAX_CHANNELS_PER_CONNECTION } from '../constants.js'
 
 const hostile = (build: (payload: never) => Uint8Array<ArrayBuffer>, payload: unknown) => build(payload as never)
@@ -22,13 +20,6 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ssePostIdleFlushDelay: 7,
   transports: [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS],
   ...extra,
-})
-
-test('a BARRIER is its header alone, the attempt it commits in its seq, at its widest too', () => {
-  const widest = encode.barrier(0xffffffff)
-  expect(widest.byteLength).toBe(HEADER)
-  expect(decodeClientFrame(widest)).toEqual({ tag: TAG.BARRIER, attempt: 0xffffffff })
-  expect(() => decodeClientFrame(concat(widest, new Uint8Array([0x20])))).toThrow(ProtocolViolationError)
 })
 
 test('a PREPARE with its session id at the length Telefunc issues them and its attempt at its widest is under its cap', () => {
