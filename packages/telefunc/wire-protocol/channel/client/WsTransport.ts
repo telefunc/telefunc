@@ -114,9 +114,10 @@ class PageSocket {
     read: ReadFrames,
     head: { index: number; seq: number } | null = null,
   ) {
-    // A bare READY: the server committed the upgrade onto this socket, which sends all it holds from here.
-    if (frame.tag === TAG.READY && frame.payload === null) return this.sender.liftEarly()
-    if (frame.tag === TAG.RECEIPT) {
+    // A bare READY: the server committed the upgrade onto this socket, which sends all it holds from here. The upgrade
+    // takes it too (`Upgrade.takes`).
+    if (frame.tag === TAG.READY && frame.payload === null) this.sender.liftEarly()
+    else if (frame.tag === TAG.RECEIPT) {
       this.sender.receipt(frame, at)
       if (frame.rows.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {

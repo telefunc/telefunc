@@ -110,8 +110,10 @@ class SseTransport implements UpgradeSource {
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
   private abandonedStream: AbortController | null = null
-  /** When the wire last moved bytes either way: a read of its event stream, a batch POST's answer, a read of its upload. */
-  private movedAt = Number.NEGATIVE_INFINITY
+  /** When the wire's uplink last moved bytes, a read of its upload or a batch POST the server took, and when its
+   *  downlink did, a read of its event stream. */
+  private uplinkMovedAt = Number.NEGATIVE_INFINITY
+  private downlinkMovedAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
   /** The frames that ride the next POST, causing none: feedback nobody waits on (`acknowledgement`). */
@@ -235,8 +237,12 @@ class SseTransport implements UpgradeSource {
     this.settleDrained()
   }
 
-  get activeAt(): number {
-    return this.movedAt
+  get uplinkActiveAt(): number {
+    return this.uplinkMovedAt
+  }
+
+  get downlinkActiveAt(): number {
+    return this.downlinkMovedAt
   }
 
   hasWire(): boolean {
@@ -339,7 +345,7 @@ class SseTransport implements UpgradeSource {
         // stopped, still says it moves: its FIN comes behind what it delivers.
         if (this.transportAbort !== abortController) return
         this.heartbeat?.noteReceived(now)
-        this.movedAt = now
+        this.downlinkMovedAt = now
       },
     )
     void this.readEvents(reader, link, abortController, () => {
@@ -433,7 +439,7 @@ class SseTransport implements UpgradeSource {
 
   /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
   private onUploadRead(upload: StreamUpload): void {
-    this.movedAt = performance.now()
+    this.uplinkMovedAt = performance.now()
     // A read that took a record's length asks before the rest of the record is in.
     if (upload.body.bufferedAmount > 0) return
     upload.sender.asks()
@@ -737,7 +743,6 @@ class SseTransport implements UpgradeSource {
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
-      this.movedAt = performance.now()
       this.settlePost(answer, { queued, rode, bytes: body.size, startedAt: now, reconcile })
     } finally {
       this.batch = null
@@ -754,6 +759,7 @@ class SseTransport implements UpgradeSource {
     // Its wire ended already: what the POST carried goes as that wire's outbox does (stageInitialBatch).
     if (answer === 'left') return
     if (answer?.tag === 'expected') {
+      this.uplinkMovedAt = performance.now()
       this.sizePosts(post.bytes, performance.now() - post.startedAt)
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
@@ -768,8 +774,8 @@ class SseTransport implements UpgradeSource {
       return
     }
     // The POST that ends a sealed uplink may have reached the server whatever its answer, so it never goes again, nor
-    // ends its wire, unless a proxy refused it for its size, which the server then never read. The upgrade's own
-    // deadline is what notices one that didn't arrive.
+    // ends its wire, unless a proxy refused it for its size, which the server then never read. One that didn't arrive
+    // leaves the uplink still, and no COMMITTED comes: the switch gives up once its patience is out (`Upgrade`).
     const ended = queued.at(-1) === this.lastEntry
     if (ended && !(answer?.tag === 'tooLarge' && queued.length > 1)) return
     if (answer?.tag === 'tooLarge') {

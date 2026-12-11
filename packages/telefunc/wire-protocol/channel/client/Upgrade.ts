@@ -34,9 +34,12 @@ interface ProbeOwner {
 type UpgradeSource = ClientChannelTransport & {
   /** Ends the wire's uplink with `last`, behind everything it holds; it sends nothing after. */
   seal(last: Uint8Array<ArrayBuffer>): void
-  /** When the wire last moved bytes either way. The switch waits on it alone: a WebSocket alive beside it says nothing of
-   *  whether its FIN can still come. */
-  readonly activeAt: number
+  /** When the wire's uplink last moved bytes: its upload read some, or the server took a batch POST. Till the
+   *  COMMITTED, the switch waits on it alone: the barrier may be lost on it, whatever the downlink delivers. */
+  readonly uplinkActiveAt: number
+  /** When the wire's downlink last delivered bytes. From the COMMITTED, the switch waits on it alone: the FIN comes
+   *  behind them, and a WebSocket alive beside it says nothing of whether the FIN can still come. */
+  readonly downlinkActiveAt: number
 }
 
 /** The wire an upgrade moves TO: it has to be openable without becoming the transport, and adoptable at the seal. */
@@ -83,6 +86,8 @@ type UpgradeState =
       /** What `to` delivered, held till `from`'s FIN. */
       held: ReceivedFrame[]
       sealedAt: number
+      /** When `to` delivered the server's COMMITTED: null till then. */
+      committedAt: number | null
       /** How long `from` may move nothing before the switch is given up. */
       patienceMs: number
       quietTimer: ReturnType<typeof setTimeout>
@@ -203,17 +208,23 @@ class Upgrade implements ProbeOwner {
       to,
       held: [],
       sealedAt: performance.now(),
+      committedAt: null,
       patienceMs,
       quietTimer: setTimeout(() => this.onQuiet(), patienceMs),
     }
     this.owner.swap(to)
   }
 
-  /** Whether the switch takes a frame `source` delivered: one of the new wire's, held till the old wire's FIN, and that
-   *  FIN, which ends the switch. The old wire's other frames go to their channels as they come: the server wrote them
-   *  all before any of the new wire's. */
+  /** Whether the switch takes a frame `source` delivered: the new wire's COMMITTED, which its sender acted on already and
+   *  which may come behind the FIN; one of the new wire's, held till the old wire's FIN; and that FIN, which ends the
+   *  switch. The old wire's other frames go to their channels as they come: the server wrote them all before any of the
+   *  new wire's. */
   takes(frame: ReceivedFrame, source: ClientChannelTransport): boolean {
     const u = this.state
+    if (frame.tag === TAG.READY) {
+      if (u.tag === 'switching' && source === u.to) u.committedAt = performance.now()
+      return true
+    }
     if (u.tag !== 'switching') return false
     if (source === u.to) {
       u.held.push(frame)
@@ -290,8 +301,13 @@ class Upgrade implements ProbeOwner {
   private onQuiet(): void {
     const u = this.state
     assert(u.tag === 'switching')
-    // The switch gives up on the old wire's FIN once that wire moved nothing for a full patience.
-    const quiet = performance.now() - Math.max(u.sealedAt, u.from.activeAt)
+    // The switch gives up once the old wire moved nothing for a full patience: its uplink, which carries the barrier,
+    // till the COMMITTED; its downlink, which carries the FIN, from then.
+    const movedAt =
+      u.committedAt === null
+        ? Math.max(u.sealedAt, u.from.uplinkActiveAt)
+        : Math.max(u.committedAt, u.from.downlinkActiveAt)
+    const quiet = performance.now() - movedAt
     if (quiet < u.patienceMs) {
       u.quietTimer = setTimeout(() => this.onQuiet(), u.patienceMs - quiet)
       return

@@ -116,8 +116,8 @@ export const UPGRADE_STAGE_TTL_MS = 60_000
 export const UPGRADE_MAX_STAGES = 1_024
 
 /** What a probe may send before its upgrade commits, reserved for it as it stages, and what every stage reserves at
- *  once. A stage past the pool is granted what is left of it, down to nothing: its page then waits for the commit to
- *  send, while a staging flood refuses no one's upgrade. */
+ *  once. A stage past the pool is granted what is left of it, down to nothing, rather than refused (what caps the stages
+ *  is their count, `UPGRADE_MAX_STAGES`): its page then waits for the commit to send. */
 export const UPGRADE_EARLY_BYTES = 256 * 1024
 export const UPGRADE_EARLY_POOL_BYTES = 64 * 1024 * 1024
 

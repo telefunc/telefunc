@@ -151,8 +151,9 @@ type Harness = {
 type UpgradeOptions = {
   holdUpload?: boolean
   /** The server refuses the streaming upload: the page sends in batch POSTs, which a proxy refuses past `limit` bytes.
-   *  `loseBarrierAnswer`: the POST that carries the barrier reaches the server, and its answer never reaches the page. */
-  batch?: { limit?: number; retryAfterS?: number; loseBarrierAnswer?: boolean }
+   *  `loseBarrierAnswer`: the POST that carries the barrier reaches the server, and its answer never reaches the page.
+   *  `loseBarrier`: that POST never reaches the server. */
+  batch?: { limit?: number; retryAfterS?: number; loseBarrierAnswer?: boolean; loseBarrier?: boolean }
   /** Runs once the wire is open, before the probe's READY. */
   beforeReady?: (connection: ClientConnection, channel: MuxChannel) => void
   /** What the probe's READY lets the page send on it before the commit. */
@@ -197,6 +198,9 @@ async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {
         posts.push({ frames: decoded, status: 413 })
         const retryAfter = batch?.retryAfterS === undefined ? undefined : { 'Retry-After': String(batch.retryAfterS) }
         return new Response('', { status: 413, headers: retryAfter })
+      }
+      if (batch?.loseBarrier === true && decoded.some((frame) => frame.tag === TAG.BARRIER)) {
+        throw new TypeError('Failed to fetch')
       }
       for (const frame of decoded) {
         if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
@@ -476,6 +480,33 @@ describe('SSE→WS handoff over batch POSTs', () => {
     expect(h.posts.filter(({ frames }) => frames.some((frame) => frame.tag === TAG.BARRIER))).toHaveLength(1)
     expect(h.posts.at(-1)?.frames.at(-1)?.tag).toBe(TAG.BARRIER)
   })
+
+  test('a barrier whose POST never reached the server gives the switch up after its patience, though the old wire delivers', async () => {
+    const { harness: h } = await connectAndProbe({ batch: { loseBarrier: true } })
+    const actual = await vi.importActual<typeof import('../../constants.js')>('../../constants.js')
+    patienceBounds.min = actual.UPGRADE_PATIENCE_MIN_MS
+    patienceBounds.max = actual.UPGRADE_PATIENCE_MAX_MS
+    vi.useFakeTimers()
+    try {
+      h.probe.deliver(encode.ready({ earlyBytes: 0 }))
+      // The server, which never saw the barrier, keeps the page's session on the old wire and sends on it.
+      let seq = 0
+      const oldWireDelivers = async (ms: number) => {
+        h.pushOld(encode.text(h.ix, `"old-${++seq}"`, seq))
+        await vi.advanceTimersByTimeAsync(ms)
+      }
+      for (let at = 0; at < 2_500; at += 500) await oldWireDelivers(500)
+      await oldWireDelivers(400)
+      expect(h.probe.readyState, 'the page still waits for the COMMITTED').toBe(FakeWebSocket.OPEN)
+      await oldWireDelivers(200)
+      expect(h.probe.readyState, 'the page gave the switch up').toBe(3)
+      for (let at = 0; at < 10_000 && h.opens() === 1; at += 500) await vi.advanceTimersByTimeAsync(500)
+      expect(h.opens(), 'the page reconnected over SSE').toBe(2)
+    } finally {
+      vi.useRealTimers()
+      patienceBounds.min = patienceBounds.max = 60_000
+    }
+  })
 })
 
 describe('SSE→WS deadlines at a 2000 ms round trip', () => {
@@ -495,13 +526,14 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
   /** An upgrade between fakes, the old wire's round trip `ROUND`: the probe opens on `open()`, READY comes on `ready()`. */
   function fakeUpgrade() {
     const events: string[] = []
-    let activeAt = Number.NEGATIVE_INFINITY
+    let downlinkActiveAt = Number.NEGATIVE_INFINITY
     let probeOwner: ProbeOwner | null = null
     let opening: { resolve: () => void; signal: AbortSignal } | null = null
     const from = {
       seal: () => void events.push('seal'),
-      get activeAt() {
-        return activeAt
+      uplinkActiveAt: Number.NEGATIVE_INFINITY,
+      get downlinkActiveAt() {
+        return downlinkActiveAt
       },
       detachHeartbeat() {},
       abandonActiveTransport() {},
@@ -539,7 +571,8 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
       aborted: () => defined(opening).signal.aborted,
       open: () => defined(opening).resolve(),
       ready: () => defined(probeOwner).onProbeFrame(decode(encode.ready({ earlyBytes: 0 })) as ReceivedFrame),
-      oldWireMoves: () => (activeAt = performance.now()),
+      committed: () => upgrade.takes(decode(encode.committed()) as ReceivedFrame, to),
+      oldWireDelivers: () => (downlinkActiveAt = performance.now()),
     }
   }
 
@@ -564,7 +597,7 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
     expect(u.aborted()).toBe(true)
   })
 
-  test('the switch gives up once the old wire moved nothing for its patience, whatever the new wire delivers', async () => {
+  test('the switch gives up once the old wire delivered nothing for its patience after the COMMITTED, whatever the new wire delivers', async () => {
     const u = fakeUpgrade()
     u.start()
     await vi.advanceTimersByTimeAsync(0)
@@ -572,6 +605,7 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     u.ready()
     await vi.advanceTimersByTimeAsync(0)
+    u.committed()
     expect(u.events).toEqual(['seal', 'swap'])
     const patience = 3 * ROUND
     // The new wire delivers all along: its frames wait for the FIN, and say nothing of the old wire.
@@ -582,8 +616,8 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
       }
     }
     await newWireDelivers(3_000)
-    // The old wire moved: the quiet runs from then.
-    u.oldWireMoves()
+    // The old wire delivered: the quiet runs from then.
+    u.oldWireDelivers()
     await newWireDelivers(patience - 500)
     expect(u.events).toEqual(['seal', 'swap'])
     await newWireDelivers(1_000)
