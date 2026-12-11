@@ -134,13 +134,15 @@ class SseTransport implements UpgradeSource {
   private postBytes = SSE_POST_MIN_BYTES
   /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded. */
   private batch: { bytes: number } | null = null
-  /** The frame `seal` ended the uplink with, in batch POSTs: it waits at the end of the outbox, and goes in the POST that
-   *  takes everything else the wire holds (`takeOutboxHead`). */
-  private lastEntry: OutboxEntry | null = null
-  /** The frame that ends the sealed uplink went, on the upload or in a POST: the wire sends nothing more, its receipts
-   *  included. Till then, the receipts of what the page reads go ahead of it, so that the server's room for the wire
-   *  goes on freeing; a POST that gives the frame back (`requeue`) leaves it to go again. */
-  private ended = false
+  /** `sealing`: the frame `seal` ended the uplink with, in batch POSTs, waits at the end of the outbox, and goes in the
+   *  POST that takes everything else the wire holds (`takeOutboxHead`). `ended`: it went, on the upload (`last` null)
+   *  or in a POST, and the wire sends nothing more, its receipts included. Till then, the receipts of what the page
+   *  reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame back
+   *  (`requeue`) leaves it to go again. */
+  private uplinkEnd:
+    | { tag: 'open' }
+    | { tag: 'sealing'; last: OutboxEntry }
+    | { tag: 'ended'; last: OutboxEntry | null } = { tag: 'open' }
   /** A batch POST is out. */
   private get flushing(): boolean {
     return this.batch !== null
@@ -191,7 +193,7 @@ class SseTransport implements UpgradeSource {
   seal(last: Uint8Array<ArrayBuffer>): void {
     this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
-      this.ended = true
+      this.uplinkEnd = { tag: 'ended', last: null }
       assert(this.flushing === false)
       assert(this.outbox.length === 0)
       const { upload } = this.streamRequest
@@ -203,8 +205,9 @@ class SseTransport implements UpgradeSource {
     }
     // An upload not yet carrying anything goes: the outbox's frames go in batch POSTs.
     this.closeStreamRequest()
-    this.lastEntry = { frame: last, deadline: performance.now() }
-    this.outbox.push(this.lastEntry)
+    const entry = { frame: last, deadline: performance.now() }
+    this.uplinkEnd = { tag: 'sealing', last: entry }
+    this.outbox.push(entry)
     this.outboxBytes += last.byteLength
     void this.flushOutbox()
   }
@@ -294,7 +297,7 @@ class SseTransport implements UpgradeSource {
     // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
     // a batch POST's turn, a throttle apart, till its upload carries it.
     const link: WireLink = new WireLink(new PathEstimate(SSE_FLUSH_THROTTLE_MS), (frame, kind) => {
-      if (this.link === link && !this.ended) this.sendFrame({ kind, frame })
+      if (this.link === link && this.uplinkEnd.tag !== 'ended') this.sendFrame({ kind, frame })
     })
     return link
   }
@@ -664,8 +667,9 @@ class SseTransport implements UpgradeSource {
     let carries: number | 'others' | null = null
     let dataEnded = false
     const fits = (size: number) => taken.length + asks.length === 0 || body + size <= this.owner.ssePostLimit
+    const sealing = this.uplinkEnd.tag === 'sealing' ? this.uplinkEnd.last : null
     for (const entry of this.outbox) {
-      if (entry === this.lastEntry) {
+      if (entry === sealing) {
         left.push(entry)
         continue
       }
@@ -704,10 +708,10 @@ class SseTransport implements UpgradeSource {
     const last = left.length === 1 && waits.length === 0 && this.held.length === 0 ? left[0] : undefined
     // Unlike `fits`, the riders count: a POST they fill leaves the last frame to the next one, alone.
     const fitsLast = (entry: OutboxEntry) => body + U32_SIZE + entry.frame.byteLength <= this.owner.ssePostLimit
-    if (last === this.lastEntry && (queued.length === 0 || fitsLast(last))) {
+    if (last === sealing && (queued.length === 0 || fitsLast(last))) {
       left.pop()
       queued.push(last)
-      this.ended = true
+      this.uplinkEnd = { tag: 'ended', last }
     }
     this.outbox = left
     this.outboxBytes = bytesOf(left)
@@ -716,7 +720,9 @@ class SseTransport implements UpgradeSource {
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
-    if (this.lastEntry !== null && entries.includes(this.lastEntry)) this.ended = false
+    const { uplinkEnd } = this
+    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last))
+      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last }
     this.outbox = entries.concat(this.outbox)
     this.outboxBytes += bytesOf(entries)
   }
@@ -780,7 +786,8 @@ class SseTransport implements UpgradeSource {
     // The POST that ends a sealed uplink may have reached the server whatever its answer, so it never goes again, nor
     // ends its wire, unless a proxy refused it for its size, which the server then never read. One that didn't arrive
     // leaves the uplink still, and no COMMITTED comes: the switch gives up once its patience is out (`Upgrade`).
-    const ended = queued.at(-1) === this.lastEntry
+    const { uplinkEnd } = this
+    const ended = uplinkEnd.tag !== 'open' && queued.at(-1) === uplinkEnd.last
     if (ended && !(answer?.tag === 'tooLarge' && queued.length > 1)) return
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
