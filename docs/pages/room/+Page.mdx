@@ -114,7 +114,7 @@ room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'sh
 onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
 ```
 
-> A lossy publish that a newer one replaced resolves with the newer one's receipt, or rejects if dropped or if the newer one fails.
+> A lossy publish that a newer one replaced resolves with the newer one's receipt, or rejects if the newer one fails. On Cloudflare, a queued lossy publish dropped before commit rejects with `RoomError` (`PUBLISH_DROPPED`).
 
 For cursors and selections, use <Link href="#show-cursors-and-selections">presence</Link>.
 

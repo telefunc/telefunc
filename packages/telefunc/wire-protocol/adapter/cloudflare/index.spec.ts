@@ -28,7 +28,6 @@ const mocks = vi.hoisted(() => {
         peer: () => {
           throw new Error('Unexpected outgoing link')
         },
-        settledBytes: {},
       })
     readonly members: Array<{ id: string; locate: Mock; deliver: Mock }> = []
     readonly member = vi.fn((id: string) => {
