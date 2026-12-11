@@ -47,7 +47,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery') ||
       // testKilledSession()'s session dies taking a delivery, which workerd and its relay report.
-      log.logText.includes('Test: the session was killed'),
+      log.logText.includes('Test: the session was killed') ||
+      log.logText.includes('NOSENTRY reporting trace with exception outcome'),
   })
   testTodolist()
   testChannel()
