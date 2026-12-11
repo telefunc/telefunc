@@ -738,6 +738,8 @@ declare global {
     sendUnreadableOnUpload?: () => boolean
     /** The kind of each request the page made, in order. */
     requestKinds?: RequestKind[]
+    /** How many requests the page had made when its network last came back. */
+    onlineAt?: number
     /** Resolves once the browser may send the upload the page is about to make. */
     beforeUpload?: () => Promise<void>
   }
@@ -746,7 +748,8 @@ declare global {
 type RequestKind = 'open' | 'upload' | 'post'
 
 /** For `addInitScript`: `window.requestKinds` gets the kind of each request the page makes, its SSE opens, streaming
- *  uploads and batch POSTs; each upload waits for `window.beforeUpload()` where the test exposes it. */
+ *  uploads and batch POSTs, and `window.onlineAt` how many it made before its network came back; each upload waits for
+ *  `window.beforeUpload()` where the test exposes it. */
 function watchRequestKinds() {
   const kinds: RequestKind[] = []
   window.requestKinds = kinds
@@ -757,6 +760,9 @@ function watchRequestKinds() {
     const ready = upload && window.beforeUpload ? window.beforeUpload() : Promise.resolve()
     return ready.then(() => fetchPage(input, init))
   }
+  addEventListener('online', () => {
+    window.onlineAt = kinds.length
+  })
 }
 
 /** For `addInitScript`: `window.sendUnreadableOnUpload()` writes a frame of a tag no version has on the page's newest
@@ -886,7 +892,13 @@ function testUploadAfterNetworkLoss() {
       await autoRetry(async () => {
         expect((await cardOf(own))?.kept.close).toBe('open')
       })
-      await sleep(3_000)
+      // Till the wire it reconnects on once the network is back opens its upload, whose probe then settles.
+      await autoRetry(async () => {
+        const back = await own.evaluate(() => window.requestKinds?.slice(window.onlineAt ?? Infinity) ?? [])
+        const open = back.indexOf('open')
+        expect(open !== -1 && back.slice(open).includes('upload')).toBe(true)
+      })
+      await sleep(500)
       const before = (await own.evaluate(() => window.requestKinds?.length)) ?? 0
       for (let i = 0; i < 10; i++) {
         await own.click('#wire-upload-refused-send-kept')
@@ -899,7 +911,12 @@ function testUploadAfterNetworkLoss() {
       // What the page sent from its second open on: the wires it reconnected on.
       const second = kinds.indexOf('open', kinds.indexOf('open') + 1)
       const reopened = second === -1 ? [] : kinds.slice(second)
-      expect([networkLost, reopened.includes('upload'), kinds.slice(before)]).deep.equal([true, true, []])
+      expect([networkLost, reopened.includes('upload'), reopened.includes('post'), kinds.slice(before)]).deep.equal([
+        true,
+        true,
+        false,
+        [],
+      ])
     } finally {
       await context.close()
     }
