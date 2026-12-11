@@ -33,6 +33,18 @@ function testRxjs(lane: LaneView) {
     })
   })
 
+  test('rxjs: observable — createClient() with new Telefunc({ telefunctions })', async () => {
+    await navigate(`${getServerUrl()}/rxjs/client`)
+
+    await page.click('#test-client-obs')
+
+    await autoRetry(async () => {
+      const result = await getResult('#rxjs-result')
+      expect(result.done).toBe(true)
+      expect(result.values).deep.equal(['a', 'b'])
+    })
+  })
+
   test('rxjs: observable — error propagates to client subscriber', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
 

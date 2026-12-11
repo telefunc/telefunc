@@ -4,6 +4,8 @@ export { CloudflareBroadcastAuthorityState }
 import type { DurableStorage } from './sqlStorage.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import type { BroadcastRoute } from '../../backend/driver.js'
+import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
 import type {
   MemberPlacement,
@@ -17,7 +19,7 @@ import type {
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
   private readonly leases: Leases<MemberPlacement>
-  readonly sequences: SequenceBlocks
+  private readonly sequences: SequenceBlocks
   /** The alarm this run of the object set, null for none; undefined until it first sets or clears it. */
   private alarmAt: number | null | undefined = undefined
 
@@ -61,6 +63,12 @@ class CloudflareBroadcastAuthorityState {
     this.alarmAt = null
     this.storage.transactionSync(() => this.leases.sweep(Date.now()))
     await this.scheduleSweep()
+  }
+
+  /** The next `seq` of a publish of `route`'s key, and the route's live presence then. */
+  sequencedPresence(route: BroadcastRoute, now: number): { info: OrderingInfo; presence: MemberPlacement[] } {
+    const info = this.sequences.next(route.key, now)
+    return { info, presence: this.livePresence(broadcastRouteKey(route), info.timestamp) }
   }
 
   /** The route's member DOs whose presence is unexpired, each with its bucket. */

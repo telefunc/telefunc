@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { escapeRegex } from '../../../utils/escapeRegex.js'
 import { isDevCheck } from '../../../utils/isDev.js'
 import { getMagicString } from '../../shared/getMagicString.js'
-import { getExtensionSpecifiers } from '../../shared/discoverExtensions.js'
+import { getExtensions } from '../../shared/extensionImports.js'
 import { DYNAMIC_IMPORT } from './non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
 import { getServerProductionEntryCode } from './pluginBuildEntry.js'
 
@@ -31,7 +31,7 @@ function pluginBundledEntry(): Plugin[] {
         handler(config, configEnv) {
           root = resolve(config.root ?? process.cwd())
           isDev = isDevCheck(configEnv)
-          specifiers = getExtensionSpecifiers(root, 'server')
+          specifiers = getExtensions(root).server
         },
       },
       configEnvironment: {

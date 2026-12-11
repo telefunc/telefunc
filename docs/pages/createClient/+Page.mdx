@@ -120,15 +120,16 @@ import { renderPage } from './renderPage'
 const app = new Hono()
 const telefunc = new Telefunc({ telefunctions, client: api })
 
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw, context: { user: await getUser(c.req.raw) } })
-  return response ?? c.notFound()
+app.use('*', async (c, next) => {
+  const user = await getUser(c.req.raw)
+  return provideTelefuncContext({ user }, next)
 })
 
+app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+
 app.get('/', async (c) => {
-  const user = await getUser(c.req.raw)
   // Runs getTodos() directly, without HTTP
-  const todos = await provideTelefuncContext({ user }, () => api.getTodos())
+  const todos = await api.getTodos()
   return c.html(renderPage(todos))
 })
 
@@ -137,7 +138,7 @@ serve({ fetch: app.fetch, port: 3000 })
 
 In the browser, the same `api` calls your server over HTTP. Either way, your telefunctions read the `user` with <Link href="/getContext">`getContext()`</Link>.
 
-> A call reads the context when it starts: call `api` inside the function you pass to <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+> For nested contexts, Deno, and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
 
 > A direct call runs your telefunction without <Link href="/shield">`shield()`</Link>, and passes your values as they are, without a copy.
 

@@ -11,6 +11,7 @@ import {
   LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
   lapsedPresences,
 } from './pages/lapsed-presence/presenceRecords'
+import { heldDeliveries } from './pages/lossy-burst/heldDeliveries'
 import { present, textAt } from '../checked'
 
 const tf = new Telefunc({
@@ -62,6 +63,12 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
             refusedDeliveries.add(refused)
             throw new Error('Test: the session refused the delivery')
           }
+          if (this.region !== 'wnam') break
+          // Test-only: the session in wnam dies on a `killed-session:` key's message 'kill'.
+          const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
+          if (killed && payloadText(delivery).includes('kill')) this.ctx.abort('Test: the session was killed')
+          // Test-only: the session in wnam takes none of a key's deliveries while its page holds them.
+          await heldDeliveries.get(delivery.routes[0]?.key ?? '')?.promise
           break
         }
       }
@@ -214,6 +221,16 @@ app.all('/__refused-delivery-publish', async (c) => {
     const causeRemote = typeof cause === 'object' && cause !== null && 'remote' in cause ? cause.remote : null
     return c.json({ rejected: String(error), cause: String(cause), causeRemote })
   }
+})
+// Test-only: publishes `{ index }` to `?key=` from the Worker, lossy, for each index from `?from=` up to `?to=`, each
+// once the last is accepted. Each message carries 32 KiB, so that a burst outruns a session that takes none.
+app.all('/__lossy-burst', async (c) => {
+  const key = present(c.req.query('key'), 'a key')
+  const padding = 'x'.repeat(32 * 1024)
+  for (let index = Number(c.req.query('from')); index < Number(c.req.query('to')); index++) {
+    await Broadcast.publish(key, { index, padding }, { lossy: true })
+  }
+  return c.body(null, 204)
 })
 app.all('/__broadcast-subscribe-from-worker', (c) => {
   try {

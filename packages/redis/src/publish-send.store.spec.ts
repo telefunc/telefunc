@@ -25,7 +25,7 @@ const CEILING = 28 * 1024 * 1024
 const LARGE = 'x'.repeat(29 * 1024 * 1024)
 
 /** From here on, counts the reads of `member`'s record by id: the store lookup `Room.send()` makes, and a participant's
- *  `send()` to a participant outside its view (packages/room/src/server/sizeBeforeWrite.spec.ts counts it there). */
+ *  `send()` to a participant outside its view. */
 function countLookups(member: string): { count: number } {
   const lookups = { count: 0 }
   const { readCells } = RedisRoomDriver.prototype

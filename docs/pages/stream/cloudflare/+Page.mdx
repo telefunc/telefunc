@@ -48,6 +48,7 @@ Bind its Durable Object in Wrangler:
   "name": "my-app",
   "main": "./worker.ts",
   "compatibility_date": "2026-11-17",
+  // Required on compatibility_date before 2026-08-04
   "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
@@ -61,8 +62,6 @@ Bind its Durable Object in Wrangler:
 ```
 
 If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
-
-> Keep `nodejs_als` (or `nodejs_compat`) enabled to join rooms or subscribe to rooms or broadcasts from the server.
 
 {/* spellcheck-ignore:off */}
 

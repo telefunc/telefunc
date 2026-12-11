@@ -2,6 +2,7 @@ export { plugin as telefunc }
 export default plugin
 
 import { pluginTransformTelefuncFiles } from './plugins/pluginTransformTelefuncFiles.js'
+import { pluginExtensions } from './plugins/pluginExtensions.js'
 import { pluginDev } from './plugins/pluginDev.js'
 import { pluginRetrieveDevServer } from './plugins/pluginRetrieveDevServer.js'
 import { pluginDistPackageJsonFile } from './plugins/pluginDistPackageJsonFile.js'
@@ -30,6 +31,7 @@ function plugin(
     ...pluginVirtualFileEntry(),
     ...pluginBundledEntry(),
     ...pluginTransformTelefuncFiles(),
+    ...pluginExtensions(),
     ...pluginDev(),
     ...pluginRetrieveDevServer(),
     ...pluginDistPackageJsonFile(),

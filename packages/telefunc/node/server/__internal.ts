@@ -80,15 +80,17 @@ export {
   CLOUDFLARE_BUCKETS,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
-  BroadcastDelivery,
   CloudflareExtensionKit,
   CloudflareLinks,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
   TelefuncExtensionNamespace,
-  TelefuncExtensionStub,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
+export type {
+  BroadcastDelivery,
+  TelefuncExtensionStub,
+} from '../../wire-protocol/adapter/cloudflare/linkProtocol.js'
 export { viewedInvoke } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'

@@ -1,15 +1,13 @@
 export { getRawContext }
 export { restoreContext }
-export { withoutContext }
-export { provideContext }
-export { installAsyncMode }
-export { isAsyncMode }
 export type { Context }
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assert } from '../../../utils/assert.js'
-import { restoreContext_sync, withoutContext_sync, getContext_sync } from './sync.js'
-import type { Telefunc } from './TelefuncNamespace.js'
+import { isObject } from '../../../utils/isObject.js'
+import { createDenoSyncStore } from '../../../workarounds/denoSyncContext.js'
+import type { ContextStore } from '../../../workarounds/denoSyncContext.js'
 
 /** Unified context object. Symbol-keyed — each concern owns its own key. */
 type Context = {
@@ -18,68 +16,20 @@ type Context = {
 
 // ── Storage ────────────────────────────────────────────────────────
 
-type ContextGetter = () => Context | null
-type RestoreContext = <T>(context: Context | null, fn: () => T) => T
-type WithoutContext = <Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args) => R
-type ProvideTelefuncContext = (context: Telefunc.Context) => void
-
-const globalObject = getGlobalObject<{
-  getContext: ContextGetter
-  restoreContext: RestoreContext
-  withoutContext: WithoutContext
-  provideTelefuncContext: ProvideTelefuncContext | null
-  isAsyncMode: boolean
-}>('context.ts', {
-  getContext: getContext_sync,
-  restoreContext: restoreContext_sync,
-  withoutContext: withoutContext_sync,
-  provideTelefuncContext: null,
-  isAsyncMode: false,
+const globalObject = getGlobalObject<{ asyncStore: ContextStore }>('context/context.ts', {
+  asyncStore: createDenoSyncStore() ?? new AsyncLocalStorage<Context | null>(),
 })
 
 // ── Public accessors ───────────────────────────────────────────────
 
 /** Get the unified context object. Extensions use this to read/write their own symbol keys. */
 function getRawContext(): Context | null {
-  return globalObject.getContext()
+  return globalObject.asyncStore.getStore() ?? null
 }
 
 /** Runs `fn` with `context`: with `null`, with none. */
 function restoreContext<T>(context: Context | null, fn: () => T): T {
-  return globalObject.restoreContext(context, fn)
-}
-
-/** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers other users' messages gets no
- *  user's context, whoever's code delivered the message. The arguments are passed, so a delivery needs no closure. */
-function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
-  return globalObject.withoutContext(fn, ...args)
-}
-
-function provideContext(context: Telefunc.Context): void {
-  assert(globalObject.provideTelefuncContext)
-  globalObject.provideTelefuncContext(context)
-}
-
-// ── Async mode ─────────────────────────────────────────────────────
-
-function installAsyncMode({
-  getContext_async,
-  provideTelefuncContext_async,
-  restoreContext_async,
-  withoutContext_async,
-}: {
-  getContext_async: ContextGetter
-  provideTelefuncContext_async: ProvideTelefuncContext
-  restoreContext_async: RestoreContext
-  withoutContext_async: WithoutContext
-}): void {
-  globalObject.getContext = getContext_async
-  globalObject.provideTelefuncContext = provideTelefuncContext_async
-  globalObject.restoreContext = restoreContext_async
-  globalObject.withoutContext = withoutContext_async
-  globalObject.isAsyncMode = true
-}
-
-function isAsyncMode(): boolean {
-  return globalObject.isAsyncMode
+  assert(context === null || isObject(context))
+  if ((globalObject.asyncStore.getStore() ?? null) === context) return fn()
+  return globalObject.asyncStore.run(context, fn)
 }

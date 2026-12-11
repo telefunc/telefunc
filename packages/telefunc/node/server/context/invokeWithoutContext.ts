@@ -8,7 +8,7 @@ import {
 } from '../../../wire-protocol/channel/channel.js'
 import { soleAnswer as answerOf } from '../../../wire-protocol/channel/listenerAnswer.js'
 import type { Registration } from '../../../utils/Listeners.js'
-import { withoutContext } from './context.js'
+import { withoutContext } from './getContext.js'
 
 function invokeChannelListener<Args extends unknown[]>(
   listener: (...args: Args) => unknown,

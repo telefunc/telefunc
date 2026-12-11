@@ -9,7 +9,6 @@ export {
   CLOUDFLARE_BUCKETS,
 }
 export type {
-  BroadcastDelivery,
   CloudflareExtension,
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
@@ -19,25 +18,16 @@ export type {
   CloudflarePlaneKit,
   CloudflareRegions,
   TelefuncExtensionNamespace,
-  TelefuncExtensionStub,
 }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
-import { isAsyncMode } from '../../../node/server/context/context.js'
 import { servePlane } from '../../backend/driver.js'
-import type {
-  BackendReceiver,
-  BroadcastPayload,
-  BroadcastRoute,
-  PlaneKey,
-  PlaneOf,
-  PlaneServer,
-} from '../../backend/driver.js'
-import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import type { BackendReceiver, BroadcastRoute, PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
 import { currentCloudflareSession } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
 import type { Links } from './Links.js'
+import type { BroadcastDelivery, TelefuncExtensionStub } from './linkProtocol.js'
 import type { DurableStorage } from './sqlStorage.js'
 
 // The types name no Cloudflare global, so that telefunc/__internal type-checks without @cloudflare/workers-types.
@@ -48,23 +38,6 @@ type TelefuncExtensionNamespace = {
   idFromString(id: string): unknown
   /** `locationHint` places the Durable Object near a bucket on its first `get()`. */
   get(id: unknown, options?: { locationHint?: string }): TelefuncExtensionStub
-}
-
-/** The methods of a Telefunc Durable Object that extensions call. */
-type TelefuncExtensionStub = {
-  /** Calls `method` of the extension's `durableObject` on this Durable Object, which then belongs to that extension. */
-  telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
-}
-
-/** A sequenced payload for the subscribers of `routes` on each member DO it reaches. `owed`: its sender awaits every
- *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. `lossy`: a newer one of
- *  its first route replaces it while both wait. */
-type BroadcastDelivery = {
-  routes: BroadcastRoute[]
-  payload: BroadcastPayload
-  info: OrderingInfo
-  owed?: true
-  lossy?: true
 }
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
@@ -194,12 +167,6 @@ function currentCloudflareMember(): CloudflareMember | undefined {
  *  subscription delivers to that session. */
 function currentCloudflareHostKey(): string {
   const member = currentCloudflareMember()
-  assertUsage(
-    member !== undefined || isAsyncMode(),
-    // spellcheck-ignore  nodejs_als is Cloudflare's AsyncLocalStorage compatibility flag
-    'Server code that subscribes on Cloudflare finds its session through AsyncLocalStorage: add "nodejs_als" to the ' +
-      'compatibility_flags of your wrangler.jsonc',
-  )
   assertUsage(
     member !== undefined,
     'A Cloudflare subscription delivers to a Telefunc session: subscribe from a telefunction or a channel handler, ' +
