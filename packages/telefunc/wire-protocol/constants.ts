@@ -319,7 +319,9 @@ export const UPLOAD_HANDOFF_MAX_BYTES = 36 * 1024 * 1024
 export const MAX_RETIRING_UPLOADS = 4
 /** Give a departing page's WebSocket close up to 2 seconds to arrive after its upload fails. */
 export const UPLOAD_LOSS_CLOSE_GRACE_MS = 2_000
-/** Start the next POST after 40,000 messages, including when small messages take little of the byte budget. */
+/** Start the next POST after 40,000 messages. A POST is one Durable Object invocation, whose CPU time (30 seconds by
+ *  default, https://developers.cloudflare.com/durable-objects/platform/limits/) every message it carries shares: small
+ *  messages can use it up before they fill the byte budget. */
 export const UPLOAD_ROTATE_MESSAGES = 40_000
 /** Cap each POST at 50,000 messages, allowing 10,000 more while the next POST opens. */
 export const UPLOAD_MAX_MESSAGES = 50_000
