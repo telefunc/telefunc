@@ -18,8 +18,10 @@ import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
   ENTRY_BYTES,
+  FORWARD_BYTES,
   HARD_QUEUE_BYTES,
   LARGE_BYTES,
+  PUBLISH_BYTES,
   QUEUE_BYTES,
   WINDOW_BYTES,
   type PendingFrame,
@@ -39,8 +41,6 @@ type CallOptions = {
 type LinkTarget = { name: string; hint?: string; byId?: true }
 type LinksOptions = {
   peer: (target: LinkTarget) => TelefuncBroadcastStub
-  /** The bytes in flight a line allows of the `settled` frames of each kind, whose answers wait on later hops. */
-  settledBytes: { [Kind in DataFrame['kind']]?: number }
   keepAlive?: (task: Promise<void>) => void
 }
 
@@ -102,6 +102,8 @@ type Pass = {
    *  their slots' later frames. */
   passed?: Set<string>
 }
+// Each upstream hop gives the next hop room to report a loss.
+const SETTLED_BYTES: { [Kind in DataFrame['kind']]?: number } = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 const IDLE_HISTORY = 4096
 
@@ -120,12 +122,10 @@ class Links {
   private readonly replacedHolders = new Set<Entry>()
 
   private readonly peer: LinksOptions['peer']
-  private readonly settledBytes: LinksOptions['settledBytes']
   private readonly keepAlive: LinksOptions['keepAlive']
 
-  constructor({ peer, settledBytes, keepAlive }: LinksOptions) {
+  constructor({ peer, keepAlive }: LinksOptions) {
     this.peer = peer
-    this.settledBytes = settledBytes
     this.keepAlive = keepAlive
     this.pressure = new LinkPressure<Entry, Line>(this.lines, {
       coalesce: (line) => this.coalesceSlots(line),
@@ -156,7 +156,7 @@ class Links {
     const source = frame.kind === 'deliver' ? frame.delivery : frame.request
     const { payload } = source
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
-    const settledCap = options?.settled === true ? this.settledBytes[frame.kind] : undefined
+    const settledCap = options?.settled === true ? SETTLED_BYTES[frame.kind] : undefined
     assert(options?.settled !== true || settledCap !== undefined)
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,

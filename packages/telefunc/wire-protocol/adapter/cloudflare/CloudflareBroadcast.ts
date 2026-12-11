@@ -9,7 +9,6 @@ import {
   type LocationBucket,
 } from './routing.js'
 import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
-import { FORWARD_BYTES, PUBLISH_BYTES } from './linkPressure.js'
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
@@ -40,8 +39,6 @@ const LEASE_METHODS = [
   'telefuncBroadcastRenew',
   'telefuncBroadcastRelease',
 ] as const satisfies readonly (keyof BroadcastLeaseMethods)[]
-// Each upstream hop gives the next hop room to report a loss.
-const SETTLED_BYTES = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 
 type CloudflareBroadcastOptions = {
   baseInstanceName: string
@@ -219,7 +216,6 @@ class CloudflareBroadcast {
   links(keepAlive?: (task: Promise<void>) => void): Links {
     return new Links({
       peer: ({ name, hint, byId }) => (byId === true ? this.stubById(name) : this.stubByName(name, hint ?? null)),
-      settledBytes: SETTLED_BYTES,
       keepAlive,
     })
   }
