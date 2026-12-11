@@ -127,6 +127,26 @@ describe('with no rate measured', () => {
     path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, reqOf(path.mark(100_000)).mark, 100_002), 100_005)
     expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 5)
   })
+
+  test('a busy run after unmarked bytes that drew no receipt counts neither them nor the idle since', () => {
+    const path = new PathEstimate()
+    path.handed(100)
+    path.rests(false)
+    vi.advanceTimersByTime(100_000)
+    path.handed(WIRE_MARK_MIN_BYTES)
+    path.receipt(receiptOf(100 + WIRE_MARK_MIN_BYTES, reqOf(path.mark(100_000)).mark, 100_002), 100_005)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 5)
+  })
+
+  test("a pass that ends with a mark's worth in flight unmarked keeps its busy run: its rate counts those bytes", () => {
+    const path = new PathEstimate()
+    path.handed(4 * WIRE_MARK_MIN_BYTES)
+    path.rests(false)
+    vi.advanceTimersByTime(10)
+    path.handed(4 * WIRE_MARK_MIN_BYTES)
+    path.receipt(receiptOf(8 * WIRE_MARK_MIN_BYTES, reqOf(path.mark(10)).mark, 45), 50)
+    expect(path.rate).toBeCloseTo((8 * WIRE_MARK_MIN_BYTES) / 50)
+  })
 })
 
 describe('marks', () => {

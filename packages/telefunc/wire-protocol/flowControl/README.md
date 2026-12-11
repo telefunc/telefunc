@@ -36,7 +36,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 - **Delivery rate (BBR):** each timed receipt measures what was read since its mark went (`took − mark.tookAt`). It divides that by the longer of two spans: the sends' (`mark.at − mark.firstSentAt`) and the receipts' (`at − mark.deliveredAt`).
   - A rate of only what the sender had (nothing held, no queue, no spread) may raise the capacity but never lower it, and measures a path first only from `WIRE_MARK_MIN_BYTES` delivered.
   - The capacity is the fastest of the last `BUSY_ROUNDS` (10).
-  - A busy run that begins on an empty path is timed from its own start.
+  - A busy run begins when data goes after a pass that ended with nothing waiting, with every mark answered and less than `WIRE_MARK_MIN_BYTES` in flight. It is timed from its own start and counts only its own bytes, so a few unmarked bytes that went before it, which draw no receipt, take no idle time into its first rate.
 - **Idle prior:** after an idle past `LOSSY_RTT_WINDOW_MS`, the capacity is kept as a prior. Lossy values go at 1.25× its pace until a receipt confirms or replaces it.
 - **ProbeBW gain cycle (`GAIN_CYCLE = [1.25, 0.75, 1, 1, 1, 1, 1, 1]`):** one round per cadence, on the rate: the capacity, less a quarter while a queue stands. A path that turns contested enters at 0.75×, which drains only while a queue stands (else 1×).
   - The 1.25× probe round repeats while no queue stands and it held a value back or raised the capacity, so a faster path is climbed round by round.

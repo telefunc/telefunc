@@ -66,7 +66,7 @@ class PathEstimate {
   /** The bytes handed to the carrier that count (`countsFrontier`), and those the receiver said it read. */
   sent = 0
   took = 0
-  /** What the receiver had read when a busy run last began on an empty path. */
+  /** What the receiver had read when a busy run last began. */
   private tookAtEmpty = 0
   /** Where and when the passes since the last that ended with nothing waiting began; null before their first bytes. */
   private from: Start | null = null
@@ -74,8 +74,8 @@ class PathEstimate {
   private nextMark = 1
   private lastMarkAt = Number.NEGATIVE_INFINITY
   private markedUpTo = 0
-  /** The busy run under way, by the first mark it sends: data handed onto an empty path, after a pass that ended with
-   *  nothing waiting, starts the next. Two marks of one busy run bound a rate. */
+  /** The busy run under way, by the first mark it sends: data handed with every mark answered and less than a mark's
+   *  worth in flight, after a pass that ended with nothing waiting, starts the next. Two marks of one busy run bound a rate. */
   private busy = 1
   /** Data waited for room since the last mark: the rate up to the next is the path's, not only what the sender had. */
   private held = false
@@ -88,6 +88,8 @@ class PathEstimate {
   /** When a receipt last said more was read, and when the mark it timed went: a delivery rate spans from them. */
   private deliveredAt = 0
   private firstSentAt = 0
+  /** The `sent` offset where the current busy run's delivery-rate measurement began. */
+  private deliveredFrom = 0
   /** When the pace lets the next lossy value go. */
   private lossyAt = 0
   private state: PathState = 'calm'
@@ -161,13 +163,14 @@ class PathEstimate {
 
   /** `units` that count were handed to the carrier now. */
   handed(units: number): void {
-    // On an empty path, after a pass that ended with nothing waiting, a busy run begins: what was read before says
-    // nothing of it.
-    if (this.from === null && this.sent === this.took) {
+    // With every mark answered and less than a mark's worth in flight, which draws no receipt of its own, after a pass
+    // that ended with nothing waiting, a busy run begins: the bytes before it say nothing of it.
+    if (this.from === null && this.markedUpTo <= this.took && this.flight < WIRE_MARK_MIN_BYTES) {
       const now = performance.now()
       this.busy = this.nextMark
       this.tookAtEmpty = this.took
-      // Nothing in flight: the next delivery rate spans from now.
+      // The next delivery rate spans from now, and counts only the bytes handed from now.
+      this.deliveredFrom = this.sent
       this.deliveredAt = now
       this.firstSentAt = now
       if (this.quietSince(now) && this.measured) this.resume(now)
@@ -177,8 +180,8 @@ class PathEstimate {
   }
 
   /** A pass over what waits ended, `blocked` where data waits for room or for its carrier to take it: the busy run goes
-   *  on, however empty the path gets meanwhile. Otherwise the next bytes start a new one where they go onto an empty
-   *  path, so that no rate takes in the time the path stood empty. */
+   *  on, however empty the path gets meanwhile. Otherwise the next bytes start a new one where every mark is answered
+   *  and less than a mark's worth is in flight, so that no rate takes in the time the path stood idle. */
   rests(blocked: boolean): void {
     this.held ||= blocked
     this.from = blocked ? (this.from ?? { sent: this.sent, at: performance.now() }) : null
@@ -187,6 +190,7 @@ class PathEstimate {
   /** `units` handed, that ended at `end`, never reach the carrier: the marks handed behind them stand that much nearer. */
   takenBack(units: number, end: number): void {
     this.sent -= units
+    this.deliveredFrom = Math.min(this.deliveredFrom, this.sent)
     if (this.markedUpTo >= end) this.markedUpTo -= units
     for (const mark of this.marks) if (mark.end >= end) mark.end -= units
   }
@@ -246,7 +250,8 @@ class PathEstimate {
   private track(now: number, { asks, rides, from }: { asks: boolean; rides: boolean; from: Start | null }): number {
     const id = this.nextMark
     this.nextMark = this.nextMark === 0xffffffff ? 1 : this.nextMark + 1
-    const { took: tookAt, deliveredAt, firstSentAt } = this
+    const { deliveredAt, firstSentAt } = this
+    const tookAt = Math.max(this.took, this.deliveredFrom)
     this.marks.push({
       id,
       end: this.sent,
@@ -415,8 +420,8 @@ class PathEstimate {
     this.capacity = Math.max(...this.rounds)
   }
 
-  /** The bytes that may go now. With no rate, a send-ahead's worth that grows with what was read since the path was
-   *  last empty, so it doubles each round trip: what the wire sends next, its control frames among them, waits behind
+  /** The bytes that may go now. With no rate, a send-ahead's worth that grows with what was read since the busy run
+   *  began, so it doubles each round trip: what the wire sends next, its control frames among them, waits behind
    *  no more than that on a slow link. With a rate, what the path drains in `WIRE_SEND_AHEAD_ROUND_TRIPS` rounds, or in
    *  two turns where that is more: the rate is measured from what the room let go, so a room of a few millisecond
    *  round trips would keep it from rising to the path's. */
