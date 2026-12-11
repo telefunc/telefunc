@@ -366,9 +366,12 @@ class ChannelMux implements UpgradeStagesOwner {
     const { wire } = entry
     entry.closed = reason
     this.wires.delete(wire)
-    // A connId names one wire: the SSE transport refuses an open under one it knows.
     const connId = entry.transport.getConnId(wire)
-    if (connId !== null) this.wiresByConnId.delete(connId)
+    // Identity-equality guards against deleting a *replacement* wire's entry when
+    // a duplicate-connId reconnect raced the old wire's teardown.
+    if (connId !== null && this.wiresByConnId.get(connId) === wire) {
+      this.wiresByConnId.delete(connId)
+    }
     const session = entry.holds
     // The wire that holds a session is the page's newest to take it, so its number is the session's highest.
     return session === null ? null : { sessionId: session.id, attempt: session.high }
