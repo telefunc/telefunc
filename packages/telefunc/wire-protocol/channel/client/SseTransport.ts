@@ -220,6 +220,8 @@ class SseTransport implements UpgradeSource {
     this.flushScheduler.cancel()
     const queued = this.takeOutbox().map(frameOf)
     const carried = this.carried.splice(0)
+    const rider = this.link.ingress.takeRider()
+    if (rider !== null) carried.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
     this.dropHeld()
     const barrier = buildFrame().frame
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength + U32_SIZE + barrier.byteLength
@@ -465,7 +467,7 @@ class SseTransport implements UpgradeSource {
     // As the request reads what it was handed, what it read left, and what waits for it goes; out of the stream's own
     // call, as it may be in the middle of a send.
     const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () => {
-      this.heartbeat?.noteSent()
+      if (abortController === this.transportAbort) this.heartbeat?.noteSent()
       queueMicrotask(() => this.onUploadRead(upload))
     })
     // Metadata header first — the server classifies the POST by it; `streamRequest: true`
@@ -1009,6 +1011,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
+    const wire = this.transportAbort
     const response = await this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
@@ -1019,7 +1022,8 @@ class SseTransport implements UpgradeSource {
       duplex: extra?.duplex,
     })
     // The POST left once its answer came: one stuck behind the browser's connection cap, or one that failed, sent nothing.
-    this.heartbeat?.noteSent()
+    // One on a wire the page left says nothing of the wire after it.
+    if (wire === this.transportAbort) this.heartbeat?.noteSent()
     return response
   }
 

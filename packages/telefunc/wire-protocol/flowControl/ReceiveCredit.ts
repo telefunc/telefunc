@@ -244,9 +244,13 @@ class ReceiveCredit {
   private refresh(): void {
     if (this.demanded === 0) {
       const short = this.shortBeforeRide()
-      if ((short & MESSAGES_AXIS) !== 0) return this.onDemand(MESSAGES_AXIS, this.senderRound)
-      if ((short & BYTES_AXIS) !== 0 && (this.owner.batchHoldMs?.() ?? 0) === 0) return this.advertise('flow-control')
-      return this.advertise('acknowledgement')
+      if ((short & MESSAGES_AXIS) === 0) {
+        if ((short & BYTES_AXIS) !== 0 && (this.owner.batchHoldMs?.() ?? 0) === 0) return this.advertise('flow-control')
+        return this.advertise('acknowledgement')
+      }
+      // As if the sender demanded messages: what was consumed goes at once, whether the windows grow or not.
+      this.demanded = MESSAGES_AXIS
+      this.asked = { bytes: this.grantedBytes, messages: this.grantedMessages }
     }
     this.grow()
     this.advertise('urgent-flow-control')

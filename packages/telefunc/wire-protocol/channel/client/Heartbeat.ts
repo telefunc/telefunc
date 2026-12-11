@@ -80,8 +80,10 @@ class Heartbeat {
   private readonly check = (): void => {
     const now = performance.now()
     if (now - this.lastReceivedAt >= this.pongTimeoutMs) {
-      this.timer = null
-      return this.onDead()
+      const timer = this.timer
+      this.onDead()
+      // The owner may leave the wire beating, e.g. while a RECONCILE deadline bounds it.
+      if (this.timer !== timer) return
     }
     this.beat()
     if (now - Math.max(this.lastSentAt, this.pingedAt) >= this.intervalMs) {
@@ -90,9 +92,10 @@ class Heartbeat {
     }
     // The PING's send may have stopped the heartbeat.
     if (this.timer === null) return
-    this.arm(
-      Math.min(this.lastReceivedAt + this.pongTimeoutMs, Math.max(this.lastSentAt, this.pingedAt) + this.intervalMs),
-    )
+    const deadline = this.lastReceivedAt + this.pongTimeoutMs
+    const nextPing = Math.max(this.lastSentAt, this.pingedAt) + this.intervalMs
+    // A deadline the owner let pass waits for the next PING, not a 0 ms loop.
+    this.arm(deadline > now ? Math.min(deadline, nextPing) : nextPing)
   }
 
   stop(): void {

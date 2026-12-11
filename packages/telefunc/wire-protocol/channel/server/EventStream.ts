@@ -42,6 +42,8 @@ class EventStream implements BufferedWireQueue {
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
+  /** The stream ended (`close`, `letGo`): the end of a task under way writes nothing more to it. */
+  private closed = false
 
   constructor({ useNodeStream, onCancel, feedbackFloor, pingInterval }: EventStreamOptions) {
     this.path = new PathEstimate(feedbackFloor)
@@ -98,6 +100,7 @@ class EventStream implements BufferedWireQueue {
   }
 
   endTask(): void {
+    if (this.closed) return
     this.sender.endTask()
   }
 
@@ -106,6 +109,7 @@ class EventStream implements BufferedWireQueue {
     const { beforeLetGo } = this
     if (beforeLetGo === null) return
     this.beforeLetGo = null
+    this.closed = true
     clearTimeout(beforeLetGo.timer)
     this.stream.abort()
     beforeLetGo.onLetGo?.()
@@ -172,6 +176,7 @@ class EventStream implements BufferedWireQueue {
     }
     this.events.length = 0
     this.eventsBytes = 0
+    this.closed = true
     this.stream.close()
     if (this.beforeLetGo !== null) this.beforeLetGo.timer = unrefTimer(setTimeout(() => this.letGo(), letGoAfter))
   }
