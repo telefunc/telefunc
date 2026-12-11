@@ -1,12 +1,14 @@
-export { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireRequests }
+export { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireFetch, type WireRequests }
 
 import { createPushReadableStream } from '../../../utils/pushReadableStream.js'
 import { encodeSseRequestMetadata, type WireSseRequestMetadata } from '../../wire/envelope.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import { readAnswer } from './readAnswer.js'
 
+/** How a page sends its wire's requests: its fetch, with the user's headers. */
+type WireFetch = { fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
 /** `url` returns an SSE request's URL, as `Session.requestUrl()` and `pinnedUploadUrl()` make it. */
-type WireRequests = { url: () => string; fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
+type WireRequests = WireFetch & { url: () => string }
 type PostOptions = { accept?: string; duplex?: 'half'; keepalive?: true }
 type StreamUpload = ReturnType<typeof openStreamUpload>['upload']
 type StreamUploadOptions = {

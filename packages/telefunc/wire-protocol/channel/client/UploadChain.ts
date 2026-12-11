@@ -64,11 +64,13 @@ class UploadChain {
     return this.state.tag === 'carrying'
   }
 
+  /** Whether the uploads took the uplink, which then never comes back to the socket. */
   get switched(): boolean {
     const state = this.state
     return state.tag === 'carrying' || (state.tag === 'closed' && state.switched)
   }
 
+  /** What the uploads hold unsent. */
   get liveQueuedBytes(): number {
     const state = this.state
     if (state.tag !== 'carrying') return 0

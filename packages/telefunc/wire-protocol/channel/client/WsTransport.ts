@@ -28,7 +28,7 @@ import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { UploadChain, pageLeftUploadReason, type UploadChainEnd, type UploadChainOptions } from './UploadChain.js'
-import type { WireRequests } from './postWire.js'
+import type { WireFetch } from './postWire.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
@@ -44,7 +44,7 @@ class PageSocket {
   readonly link: WireLink
   private readonly ws: WebSocket
   /** Set once: a socket whose uploads failed to open keeps its uplink. */
-  private uploads: UploadChain | null = null
+  private uploadChain: UploadChain | null = null
   private readonly fragments = new Fragments()
   private readonly pair = pairPublishes()
   /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
@@ -54,7 +54,7 @@ class PageSocket {
     this.ws = ws
     // A closing socket would discard the message with a console error: the replay resends what the page sent.
     const send = (message: Uint8Array<ArrayBuffer>) => {
-      if (this.uploads?.switched) this.uploads.send(message)
+      if (this.uploadChain?.switched) this.uploadChain.send(message)
       else if (ws.readyState <= WebSocket.OPEN) ws.send(message)
     }
     this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
@@ -135,11 +135,16 @@ class PageSocket {
     if (paired !== null) read.push({ frame: paired, bytes })
   }
 
+  /** The streaming POSTs its uplink moves to, once the server offered them. */
+  get uploads(): UploadChain | null {
+    return this.uploadChain
+  }
+
   /** Moves its uplink to streaming POSTs, unless the server offered them before. */
   startUploads(options: Omit<UploadChainOptions, 'leaveSocket'>): void {
-    if (this.uploads !== null) return
+    if (this.uploadChain !== null) return
     const { ws } = this
-    this.uploads = new UploadChain({
+    this.uploadChain = new UploadChain({
       ...options,
       leaveSocket: () => {
         if (ws.readyState !== WebSocket.OPEN) return false
@@ -151,24 +156,6 @@ class PageSocket {
         }
       },
     })
-  }
-
-  ackUpload(index: number): void {
-    this.uploads?.acknowledged(index)
-  }
-
-  /** What its uploads hold unsent. */
-  get uploadQueuedBytes(): number {
-    return this.uploads === null ? 0 : this.uploads.liveQueuedBytes
-  }
-
-  /** Whether its uploads took its uplink, which then never comes back to the socket. */
-  get uploadsSwitched(): boolean {
-    return this.uploads !== null && this.uploads.switched
-  }
-
-  abortUploads(): void {
-    this.uploads?.abort()
   }
 
   /** The page left for good. Uploads that carry its uplink end with the close, which names the last one. */
@@ -200,7 +187,7 @@ class PageSocket {
   close(): void {
     this.sender.close()
     this.fragments.clear()
-    this.uploads?.abort()
+    this.uploadChain?.abort()
   }
 }
 
@@ -211,7 +198,7 @@ const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
   session: Session
-  uploadRequests?: Omit<WireRequests, 'url'> | null
+  uploadRequests: WireFetch | null
   owner: TransportOwner
 }
 
@@ -232,11 +219,11 @@ class WsTransport implements UpgradeTarget {
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
   private readonly session: Session
-  private readonly uploadRequests: Omit<WireRequests, 'url'> | null
+  private readonly uploadRequests: WireFetch | null
   private uploadsRefused = false
   private readonly owner: TransportOwner
 
-  constructor({ session, uploadRequests = null, owner }: WsTransportOptions) {
+  constructor({ session, uploadRequests, owner }: WsTransportOptions) {
     this.owner = owner
     this.session = session
     this.uploadRequests = uploadRequests
@@ -390,7 +377,7 @@ class WsTransport implements UpgradeTarget {
         this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
       } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
-        socket.ackUpload(frame.uploadIndex)
+        socket.uploads?.acknowledged(frame.uploadIndex)
       } else {
         this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
       }
@@ -474,7 +461,7 @@ class WsTransport implements UpgradeTarget {
     const socket = this.socket
     if (socket.tag === 'idle') return 0
     const buffered = socket.tag === 'open' ? socket.ws.bufferedAmount : 0
-    return buffered + socket.socket.uploadQueuedBytes + socket.socket.sender.unhandedBytes
+    return buffered + (socket.socket.uploads?.liveQueuedBytes ?? 0) + socket.socket.sender.unhandedBytes
   }
 
   /** What waits behind the rest of a frame, which goes whole. */
@@ -488,8 +475,8 @@ class WsTransport implements UpgradeTarget {
     const { ws, socket: pageSocket } = socket
     this.socket = IDLE_SOCKET
     this.closeAbandonedTransport()
-    pageSocket.abortUploads()
-    this.abandoned = { ws, socket: pageSocket, usedUploads: pageSocket.uploadsSwitched }
+    pageSocket.uploads?.abort()
+    this.abandoned = { ws, socket: pageSocket, usedUploads: pageSocket.uploads?.switched ?? false }
     ws.onopen = ws.onerror = null
     ws.onclose = () => pageSocket.close()
     this.settleDrained()

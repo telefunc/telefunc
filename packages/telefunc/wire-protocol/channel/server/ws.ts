@@ -62,7 +62,7 @@ function getTelefuncChannelOptions({
       uploads === undefined
         ? close
         : (peer, end, held) => {
-            if (end.fromUpload) uploads.onUploadLoss(peer, held, terminate)
+            if (end.how === 'uploadLost') uploads.onUploadLoss(peer, held, terminate)
             else close(peer, end, held)
           },
     uploadHome: uploads === undefined ? undefined : (peer) => uploads.wireHome(peer.request),

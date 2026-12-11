@@ -22,8 +22,9 @@ type UploadFault =
   | { scope: 'channel'; ix: number | undefined; cause: 'frameOverLimit'; wire: 'loss' }
 
 interface UploadChainOwner {
-  onUploadMessage(message: Uint8Array<ArrayBuffer>): Promise<unknown> | null
-  recvTail(): Promise<unknown> | null
+  onUploadMessage(message: Uint8Array<ArrayBuffer>): void
+  /** The wire's inbound turns under way, or null where none is. */
+  pendingTurns(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
   onUploadLost(): void
@@ -81,6 +82,11 @@ class UploadChain {
     return this.state.tag === 'active' || this.state.tag === 'draining'
   }
 
+  /** Whether its page left for good while its uploads still carried messages: the chain reads them before the wire ends. */
+  get isDraining(): boolean {
+    return this.state.tag === 'draining'
+  }
+
   /** The WebSocket carries messages until its FIN. After that, only the uploads may carry messages. */
   onSocketMessage(rawFrame: Uint8Array<ArrayBuffer>): boolean {
     if (!this.socketEnded && readTag(rawFrame) !== TAG.FIN) return false
@@ -128,7 +134,7 @@ class UploadChain {
       state.active === null &&
       state.parked.size === 0 &&
       this.trailingWork.size === 0 &&
-      this.owner.recvTail() === null
+      this.owner.pendingTurns() === null
     )
       return null
     return this.drain({ ...state, tag: 'draining', maxIndex, done: createDeferred() }, deadlineAt)
@@ -231,13 +237,12 @@ class UploadChain {
   }
 
   private async pump({ index, reader }: Upload): Promise<UploadReadOutcome> {
-    const immediate = new Set<Promise<unknown>>()
     try {
       while (this.socketEnded) {
         const message = await reader.readFrame(this.maxFrameBytes, HEADER)
         if (message === null) {
           const { by } = reader.truncation()
-          if (by === 'body') return await this.completed(index, immediate)
+          if (by === 'body') return await this.completed(index)
           if (by === 'client') {
             this.uploadLost()
             return 'truncated'
@@ -245,8 +250,7 @@ class UploadChain {
           return 'no-wire'
         }
         if (!this.socketEnded) return 'no-wire'
-        const work = this.owner.onUploadMessage(message)
-        if (work !== null) void this.trackImmediate(work, immediate)
+        this.owner.onUploadMessage(message)
       }
       return 'no-wire'
     } catch (error) {
@@ -263,17 +267,6 @@ class UploadChain {
       if (!(error instanceof StreamTruncatedError)) throw error
       this.uploadLost()
       return 'truncated'
-    } finally {
-      if (immediate.size > 0) await Promise.allSettled(immediate)
-    }
-  }
-
-  private async trackImmediate(work: Promise<unknown>, immediate: Set<Promise<unknown>>): Promise<void> {
-    immediate.add(work)
-    try {
-      await work
-    } finally {
-      immediate.delete(work)
     }
   }
 
@@ -283,12 +276,11 @@ class UploadChain {
     else if (state.tag === 'draining') state.done.resolve()
   }
 
-  private async completed(index: number, immediate: Set<Promise<unknown>>): Promise<UploadReadOutcome> {
+  private async completed(index: number): Promise<UploadReadOutcome> {
     const state = this.state
     if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
     assert(index === state.turn)
-    const tail = this.owner.recvTail()
-    const work = Promise.allSettled([tail, ...immediate])
+    const work = Promise.allSettled([this.owner.pendingTurns()])
     this.trailingWork.add(work)
     state.active = null
     state.turn++
@@ -306,7 +298,7 @@ class UploadChain {
 
   private async waitForDrain(state: Draining): Promise<void> {
     await state.done.promise
-    await Promise.allSettled([this.owner.recvTail(), ...this.trailingWork])
+    await Promise.allSettled([this.owner.pendingTurns(), ...this.trailingWork])
   }
 }
 
