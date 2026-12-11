@@ -2,7 +2,7 @@ export { testClose }
 
 import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { WebSocket } from 'playwright-chromium'
-import { navigate, getResult, expectServerError } from '../../e2e-utils'
+import { navigate, getResult, expectServerError, holdTelefuncFin } from '../../e2e-utils'
 import { resetServerState, serverState, forceServerGc } from '../../control'
 import type { LaneView } from '../../lane'
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
@@ -15,13 +15,6 @@ function carriesCommitted(message: Buffer): boolean {
     if (frame.tag === TAG.READY && frame.payload === null) return true
   }
   return false
-}
-
-declare global {
-  interface Window {
-    /** The page's event stream reached the old wire's FIN, which it holds. */
-    holdsTelefuncFin?: boolean
-  }
 }
 
 function testClose(lane: LaneView) {
@@ -184,29 +177,7 @@ function testClose(lane: LaneView) {
       await resetServerState()
       // The page's event stream stops at the old wire's FIN, `data: ` and the FIN frame's base64url: the server moved
       // the channel to the WebSocket, and the page is still switching.
-      await page.evaluate(() => {
-        const finEvent = 'data: AwAAAAAAAA\n'
-        const fetch = globalThis.fetch
-        globalThis.fetch = async (input, init) => {
-          const response = await fetch(input, init)
-          const { body } = response
-          if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
-          const decoder = new TextDecoder()
-          let tail = '\n'
-          const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
-            async transform(chunk, controller) {
-              const text = tail + decoder.decode(chunk, { stream: true })
-              tail = text.slice(-finEvent.length)
-              if (text.includes(`\n${finEvent}`)) {
-                window.holdsTelefuncFin = true
-                await new Promise(() => {})
-              }
-              controller.enqueue(chunk)
-            },
-          })
-          return new Response(body.pipeThrough(holdsFin), response)
-        }
-      })
+      await page.evaluate(holdTelefuncFin)
       let onMoved!: () => void
       const moved = new Promise<void>((resolve) => (onMoved = resolve))
       const onWebSocket = (ws: WebSocket) => {

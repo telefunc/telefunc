@@ -10,7 +10,7 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import { navigate, getResult } from '../../e2e-utils'
+import { navigate, getResult, holdTelefuncFin } from '../../e2e-utils'
 import { serverState, resetServerState, dropNextWebSocket, swallowNextWebSocketAnswer } from '../../control'
 import type { LaneView } from '../../lane'
 import type { ChannelState } from './Channel'
@@ -243,36 +243,7 @@ async function holdFlip(target: Page, heldPast: number) {
   let serverCommitted: () => void
   const committed = new Promise<void>((resolve) => (serverCommitted = resolve))
   await target.exposeFunction('telefuncFinHeld', () => serverCommitted())
-  // The page's event streams are read through a stream that stops at the first FIN event, `data: ` and the FIN frame's
-  // base64url, until the test releases it.
-  await target.addInitScript(() => {
-    const finEvent = 'data: AwAAAAAAAA\n'
-    let release = () => {}
-    const released = new Promise<void>((resolve) => (release = resolve))
-    window.releaseTelefuncFin = release
-    let finHeld = false
-    const fetch = window.fetch
-    window.fetch = async (...args) => {
-      const response = await fetch(...args)
-      const { body } = response
-      if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
-      const decoder = new TextDecoder()
-      let tail = '\n'
-      const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
-        async transform(chunk, controller) {
-          const text = tail + decoder.decode(chunk, { stream: true })
-          tail = text.slice(-finEvent.length)
-          if (!finHeld && text.includes(`\n${finEvent}`)) {
-            finHeld = true
-            window.telefuncFinHeld?.()
-            await released
-          }
-          controller.enqueue(chunk)
-        },
-      })
-      return new Response(body.pipeThrough(holdsFin), response)
-    }
-  })
+  await target.addInitScript(holdTelefuncFin)
   await target.routeWebSocket(/\/_telefunc/, (ws) => {
     const server = ws.connectToServer()
     toPage = ws
@@ -307,9 +278,6 @@ declare global {
     /** The across-flip row's publish of `bytes`, and its send once the page took the new wire. */
     publishAcrossFlip?: (bytes: number) => Promise<unknown>
     sendAcrossFlip?: () => Promise<unknown>
-    /** `holdFlip`'s: the page's old wire's FIN reached it and is held, and what releases it. */
-    telefuncFinHeld?: () => void
-    releaseTelefuncFin?: () => void
   }
 }
 
