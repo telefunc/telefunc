@@ -12,6 +12,7 @@ import { LEAVE_MAX_BYTES, type ReconcileOpenEntry } from '../../wire/payloads.js
 import { handleSseChannelRequest } from './sse.js'
 import { handleChannelLeaveRequest } from './leave.js'
 import { getChannelMux } from './ChannelMux.js'
+import { ChannelPageLeftError } from '../channelErrors.js'
 import { ServerChannel } from './ServerChannel.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
@@ -237,9 +238,15 @@ function leaveBody(sessionId: string, attempt: number) {
 
 test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {
   const reconciled: boolean[] = []
+  const closeErrors: (Error | null)[] = []
   for (const withChannel of [true, false]) {
     const channel = withChannel ? new ServerChannel() : undefined
-    if (channel) getChannelMux().registerChannel(channel)
+    if (channel) {
+      getChannelMux().registerChannel(channel)
+      channel.onClose((err) => {
+        closeErrors.push(err)
+      })
+    }
     const sessionId = crypto.randomUUID()
     const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
     const events = (await openWire(opening(crypto.randomUUID(), { sessionId, open }))).getReader()
@@ -251,4 +258,5 @@ test("a page's attempt that reaches the server after its leave takes nothing, wi
     reconciled.push(await readUntilReconciled(late))
   }
   expect(reconciled).toEqual([false, false])
+  expect(closeErrors).toEqual([expect.any(ChannelPageLeftError)])
 })
