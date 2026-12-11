@@ -1,5 +1,5 @@
 export { UploadChain, pageLeftUploadReason }
-export type { UploadChainEnd, UploadFinishResult }
+export type { UploadChainEnd, UploadChainOptions, UploadFinishResult }
 
 import { assert } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -170,7 +170,7 @@ class UploadChain {
 
   private openUpload(index: number): ChainUpload {
     const { requests, id } = this.options
-    const { upload, headerBytes } = openStreamUpload(requests, { connId: id, uplink: index }, '200')
+    const { upload, headerBytes } = openStreamUpload(requests, { connId: id, uplink: index }, { expects: '200' })
     return { ...upload, index, bodyBytes: headerBytes, messages: 0 }
   }
 

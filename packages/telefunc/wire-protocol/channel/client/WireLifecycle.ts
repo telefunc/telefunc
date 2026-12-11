@@ -1,5 +1,5 @@
 export { WireLifecycle }
-export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwner }
+export type { TransportOwner, SseTransportOwner, WireLifecycleOwner }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
@@ -46,6 +46,7 @@ import { WsTransport } from './WsTransport.js'
 import { SseTransport } from './SseTransport.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
+import type { TransportEnd } from './readAnswer.js'
 
 /** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
 const ATTEMPT_ALLOWANCE_OPENS = 3
@@ -53,23 +54,6 @@ const ATTEMPT_ALLOWANCE_OPENS = 3
 const ATTEMPT_ALLOWANCE_MIN_MS = 3_000
 /** Each attempt cut since the last open is given this many times as long as the one before it. */
 const ATTEMPT_ALLOWANCE_GROWTH = 2
-
-/** Why a transport's wire closed. */
-type TransportEnd =
-  /** The wire was lost; `reason` is Telefunc's own (`retry`). `unopened`: a WebSocket that ended before it opened. */
-  | { kind: 'lost'; reason?: string; unopened?: boolean }
-  /** The server answered the wire's opening with something that isn't a wire. */
-  | { kind: 'open-refused'; reason: string; retryAfterMs: number }
-  /** A request carrying what the page sent was refused with `answer` (see `onTransportRefused`). */
-  | { kind: 'payload-refused'; answer: string; retryAfterMs: number }
-  /** Telefunc ended `channel` for `cause`: that channel ends with the cause's error, and the wire is lost. */
-  | { kind: 'frame-refused'; channel: number; cause: number }
-  /** Telefunc ended the page's session for `cause`: every channel ends with the cause's error. */
-  | { kind: 'session-ended'; cause: number }
-  /** The server runs another `WIRE_VERSION`. */
-  | { kind: 'wrong-wire-version' }
-  /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
-  | { kind: 'sse-routed-away'; reason: string }
 
 type WireRefusal = Extract<TransportEnd, { kind: 'session-ended' | 'frame-refused' }>
 
@@ -784,7 +768,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const wire = this.wire
-    const to = newWsTransport(this.connectionOptions, this)
+    const to = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.connectionOptions, this)
     let end: AttemptEnd
     try {
       end = await this.upgrade.run(
@@ -1129,21 +1113,17 @@ function attemptAllowance(answeredMs: number): number {
 
 // ── Transport registry ──
 
-const TRANSPORT_REGISTRY: Record<
-  ChannelTransport,
-  (options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
-> = {
-  [CHANNEL_TRANSPORT.WS]: newWsTransport,
+const TRANSPORT_REGISTRY = {
+  [CHANNEL_TRANSPORT.WS]: ({ session, transports, fetchImpl, headers }, owner) =>
+    new WsTransport({
+      session,
+      // A WebSocket's uploads are SSE requests.
+      uploadRequests: transports.includes(CHANNEL_TRANSPORT.SSE) ? { fetchImpl, userHeaders: headers } : null,
+      owner,
+    }),
   [CHANNEL_TRANSPORT.SSE]: ({ session, fetchImpl, headers }, owner) =>
     new SseTransport({ session, fetchImpl, userHeaders: headers, owner }),
-}
-
-function newWsTransport(options: ClientConnectionOptions, owner: WireLifecycle): WsTransport {
-  const uploadRequests = options.transports.includes(CHANNEL_TRANSPORT.SSE)
-    ? { fetchImpl: options.fetchImpl, userHeaders: options.headers }
-    : null
-  return new WsTransport({ session: options.session, uploadRequests, owner })
-}
+} satisfies Record<ChannelTransport, (options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport>
 
 /** The page reports `err` as uncaught, on its own, and goes on. */
 function reportUncaught(err: unknown): void {

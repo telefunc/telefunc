@@ -9,6 +9,12 @@ import { readAnswer } from './readAnswer.js'
 type WireRequests = { url: () => string; fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
 type PostOptions = { accept?: string; duplex?: 'half'; keepalive?: true }
 type StreamUpload = ReturnType<typeof openStreamUpload>['upload']
+type StreamUploadOptions = {
+  expects?: Parameters<typeof readAnswer>[1]
+  abort?: AbortController
+  /** Called as the request reads the body. */
+  onRead?: () => void
+}
 
 function postWire(requests: WireRequests, body: BodyInit, signal?: AbortSignal, extra?: PostOptions) {
   const headers: Record<string, string> = {
@@ -43,15 +49,16 @@ async function answerOf(request: Promise<Response>, expects: Parameters<typeof r
   }
 }
 
+/** A streaming POST whose body starts with `metadata`, which the server classifies it by. `asking`: whether its body
+ *  asks for more once the metadata is in. */
 function openStreamUpload(
   requests: WireRequests,
   metadata: WireSseRequestMetadata,
-  expects: Parameters<typeof readAnswer>[1] = 'ok',
-  abort = new AbortController(),
+  { expects = 'ok', abort = new AbortController(), onRead }: StreamUploadOptions = {},
 ) {
-  const body = createPushReadableStream<Uint8Array<ArrayBuffer>>()
+  const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, onRead)
   const header = encodeSseRequestMetadata(metadata)
-  body.push(header)
+  const asking = body.push(header)
   const request = postAndRead(requests, body.readable, abort.signal, { duplex: 'half' })
-  return { upload: { body, abort, ended: answerOf(request, expects) }, headerBytes: header.byteLength }
+  return { upload: { body, abort, ended: answerOf(request, expects) }, headerBytes: header.byteLength, asking }
 }

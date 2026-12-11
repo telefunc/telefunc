@@ -1,9 +1,8 @@
-export { UploadChain, getUploadChain, registerUploadChain, removeUploadChain }
+export { UploadChain }
 
 import { getAdapterMaxFrameBytes } from '../../../node/server/serverConfig.js'
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { MAX_RETIRING_UPLOADS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { OversizeFrameError, StreamTruncatedError, letGoAfter, type FrameReader } from '../../wire/FrameReader.js'
 import { channelOf } from '../../wire/frame.js'
@@ -11,21 +10,26 @@ import { HEADER, SEQ_OFFSET, readTag, readU16, readU32 } from '../../wire/header
 import { TAG } from '../../wire/tags.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
-import type { ChannelMux, Fault } from './ChannelMux.js'
 
 /** A page-left close reason naming the page's final upload index: `uplink=<index>`. */
 const PAGE_LEFT_UPLOAD_REASON = /^uplink=(0|[1-9]\d{0,9})$/
 
 type UploadReadOutcome = 'ok' | 'no-wire' | 'truncated'
 
+/** The faults of `ChannelMux` a chain reports, which its owner ends the wire with. */
+type UploadFault =
+  | { scope: 'loss'; fromUpload?: true }
+  | { scope: 'session'; cause: 'unreadable' }
+  | { scope: 'channel'; ix: number | undefined; cause: 'frameOverLimit'; wire: 'loss' }
+
 interface UploadChainOwner {
   onUploadMessage(message: Uint8Array<ArrayBuffer>): Promise<unknown> | null
   captureRecvTail(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
-  endFault(fault: Fault): void
+  endFault(fault: UploadFault): void
   acknowledgeUpload(index: number): void
-  onPreFinRetired(chain: UploadChain): void
+  onPreFinRetired(): void
 }
 
 type Upload = { index: number; reader: FrameReader }
@@ -192,7 +196,7 @@ class UploadChain {
     if (state.tag === 'pre-fin' && state.parked === parked) {
       this.preFinTimer.disarm()
       this.state = { tag: 'retired-pre-fin' }
-      this.owner.onPreFinRetired(this)
+      this.owner.onPreFinRetired()
       parked.wake('no-wire')
       return
     }
@@ -314,29 +318,6 @@ class UploadChain {
     await state.done.promise
     await Promise.allSettled([this.owner.captureRecvTail(), ...this.trailingWork])
   }
-}
-
-// Upload IDs are only usable in the mux that issued them.
-const { uploadChains } = getGlobalObject('wire-protocol/channel/server/UploadChain.ts', {
-  uploadChains: new WeakMap<ChannelMux, Map<string, UploadChain>>(),
-})
-
-function getUploadChain(mux: ChannelMux, id: string): UploadChain | undefined {
-  return uploadChains.get(mux)?.get(id)
-}
-
-function registerUploadChain(mux: ChannelMux, chain: UploadChain): void {
-  let chains = uploadChains.get(mux)
-  if (chains === undefined) {
-    chains = new Map()
-    uploadChains.set(mux, chains)
-  }
-  chains.set(chain.id, chain)
-}
-
-function removeUploadChain(mux: ChannelMux, chain: UploadChain): void {
-  const chains = uploadChains.get(mux)
-  if (chains?.get(chain.id) === chain) chains.delete(chain.id)
 }
 
 function parsePageLeftUploadIndex(reason: string | undefined): number | undefined {

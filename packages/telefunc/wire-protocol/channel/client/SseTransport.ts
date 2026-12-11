@@ -25,11 +25,11 @@ import {
   encodeSseRequest,
   encodeSseRequestMetadata,
 } from '../../wire/envelope.js'
-import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
+import type { PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate, countsFrontier, eventBytes, recordBytes } from '../../flowControl/PathEstimate.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
-import { answerOf, postAndRead, postWire, type WireRequests } from './postWire.js'
+import { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireRequests } from './postWire.js'
 import { decode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -44,10 +44,10 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
-import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
+import type { SseTransportOwner } from './WireLifecycle.js'
 import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
+import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer, type TransportEnd } from './readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
@@ -59,14 +59,9 @@ type SseInitialBatchStage = {
   movedBufferedFrames: OutboundFrame[]
 }
 
-/** A wire's streaming upload POST: its body, what aborts it alone, and its end: its answer, null where none came. */
-type StreamUpload = {
-  body: PushReadableStream<Uint8Array<ArrayBuffer>>
-  abort: AbortController
-  ended: Promise<HttpAnswer | null>
-  /** What sends the wire's frames on it, as the request reads them and the path's room allows. */
-  sender: StreamSender
-}
+/** A wire's streaming upload POST, and what sends the wire's frames on it, as the request reads them and the path's
+ *  room allows. */
+type SseStreamUpload = StreamUpload & { sender: StreamSender }
 
 type SseEventStreamReader = ReturnType<typeof createSseEventStreamReader>
 
@@ -147,9 +142,9 @@ class SseTransport implements UpgradeSource {
   /** Use batch POSTs until the upload is acknowledged and any outstanding batch finishes. */
   private streamRequest:
     | { tag: 'idle' }
-    | { tag: 'probing'; upload: StreamUpload }
-    | { tag: 'acknowledged'; upload: StreamUpload }
-    | { tag: 'active'; upload: StreamUpload }
+    | { tag: 'probing'; upload: SseStreamUpload }
+    | { tag: 'acknowledged'; upload: SseStreamUpload }
+    | { tag: 'active'; upload: SseStreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
   constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
@@ -428,27 +423,27 @@ class SseTransport implements UpgradeSource {
   }
 
   /** The streaming upload POST, its metadata alone, aborted with the wire's `abortController` or alone: the probe. */
-  private openUpload(abortController: AbortController): StreamUpload {
+  private openUpload(abortController: AbortController): SseStreamUpload {
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
-    // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
-    // the middle of a send.
-    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () =>
-      queueMicrotask(() => this.onUploadRead(upload)),
+    // `streamRequest: true` makes the server emit `reconciled` inline: the body never ends, so it can't wait for its end.
+    const { upload: posted, asking } = openStreamUpload(
+      this.requests,
+      { connId: this.connId, streamRequest: true },
+      {
+        abort,
+        // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
+        // the middle of a send.
+        onRead: () => queueMicrotask(() => this.onUploadRead(upload)),
+      },
     )
-    // Metadata header first — the server classifies the POST by it; `streamRequest: true`
-    // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
-    const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
-    const fetch = postAndRead(this.requests, body.readable, abort.signal, { duplex: 'half' })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
     // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
-    const upload: StreamUpload = {
-      body,
-      abort,
-      ended: answerOf(fetch),
+    const upload: SseStreamUpload = {
+      ...posted,
       sender: new StreamSender({
         path: this.link.path,
-        ...recordWriter(body),
+        ...recordWriter(posted.body),
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
@@ -465,7 +460,7 @@ class SseTransport implements UpgradeSource {
   }
 
   /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
-  private onUploadRead(upload: StreamUpload): void {
+  private onUploadRead(upload: SseStreamUpload): void {
     // A read that took a record's length asks before the rest of the record is in.
     if (upload.body.bufferedAmount > 0) return
     upload.sender.asks()
@@ -474,7 +469,7 @@ class SseTransport implements UpgradeSource {
 
   /** The server acknowledged `upload`, the probe of the wire `abortController` aborts: what it reads from it reaches the
    *  server as it is sent. An acknowledgement on a wire the page left, or of a probe dropped, moves nothing. */
-  private acknowledgeUpload(upload: StreamUpload, abortController: AbortController): void {
+  private acknowledgeUpload(upload: SseStreamUpload, abortController: AbortController): void {
     const probing = this.streamRequest
     if (this.transportAbort !== abortController || probing.tag !== 'probing') return
     // A wire opens one probe.
@@ -501,7 +496,7 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Fall back to batch POSTs when the upload ends before carrying frames, unless its answer requires a new wire. */
-  private async readUploadEnd(upload: StreamUpload, abortController: AbortController): Promise<void> {
+  private async readUploadEnd(upload: SseStreamUpload, abortController: AbortController): Promise<void> {
     const answer = await upload.ended
     const state = this.streamRequest
     if (this.transportAbort !== abortController || state.tag === 'idle' || state.tag === 'failed') return

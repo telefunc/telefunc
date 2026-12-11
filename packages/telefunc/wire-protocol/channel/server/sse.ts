@@ -11,7 +11,6 @@ import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
-import { getUploadChain } from './UploadChain.js'
 import { EventStream } from './EventStream.js'
 import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
@@ -222,7 +221,7 @@ class SseServerTransport {
     reader: FrameReader,
     clientGone?: AbortSignal,
   ): Promise<SseChannelHttpResponse> {
-    const chain = getUploadChain(this.mux, connId)
+    const chain = this.mux.uploadChain(connId)
     if (chain === undefined) {
       reader.letGo()
       return refuse(REFUSED.noWire)
