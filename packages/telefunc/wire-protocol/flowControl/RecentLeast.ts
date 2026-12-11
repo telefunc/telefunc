@@ -11,19 +11,14 @@ class RecentLeast {
     return this.values[0]?.value ?? Number.POSITIVE_INFINITY
   }
 
-  /** The least of the values within `LOSSY_RTT_WINDOW_MS` before `at`. */
-  leastAt(at: number): number {
-    this.forget(at)
-    return this.least
-  }
-
   add(value: number, at: number): void {
-    this.forget(at)
+    this.slideTo(at)
     while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
     this.values.push({ value, at })
   }
 
-  private forget(at: number): void {
+  /** Forgets the values older than `LOSSY_RTT_WINDOW_MS` before `at`. */
+  slideTo(at: number): void {
     while ((this.values[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.values.shift()
   }
 

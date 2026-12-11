@@ -33,7 +33,8 @@ class TakePace {
     const oldest = this.flight.values().next().value
     if (oldest === undefined) return true
     // A carrier behind keeps the round it learned in time; one that isn't forgets a round older than its window.
-    const round = this.behind ? this.round.least : this.round.leastAt(now)
+    if (!this.behind) this.round.slideTo(now)
+    const round = this.round.least
     const late = this.late(round)
     const overdue = now - oldest.at > late
     if (overdue) {
@@ -45,7 +46,8 @@ class TakePace {
     if (this.onTime && !overdue) {
       let frames = 0
       for (const take of this.flight.keys()) frames += take.frames.length
-      if (frames < round / this.serve.leastAt(now)) return true
+      this.serve.slideTo(now)
+      if (frames < round / this.serve.least) return true
       // Two takes in flight that went in different milliseconds show how fast the peer serves.
       if (this.flight.size === 1 && now > oldest.at && now - this.probedAt >= late) {
         this.probedAt = now

@@ -87,6 +87,8 @@ type Line = PressureLine<Entry> & {
   /** The bytes in flight of the frames larger than `LARGE_BYTES`, which have a window of their own. */
   largeBytes: number
   carrier: Carrier
+  /** Whether the line opened over `IDLE_MS` after its target's last send: it closes once its first send settles, so a
+   *  peer that hears from it rarely isn't kept awake, and billed, through `IDLE_MS` after each send. */
   sparse: boolean
   idle?: Timer
 }
@@ -107,6 +109,7 @@ const IDLE_HISTORY = 4096
  *  take, one RPC call: the frames of a turn that their receiver answers at intake share one. */
 class Links {
   private readonly lines = new Map<string, Line>()
+  /** By target, when each of the last `IDLE_HISTORY` lines to close idle last sent, which marks a new line sparse. */
   private readonly lastSends = new Map<string, number>()
   private readonly pressure: LinkPressure<Entry, Line>
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
@@ -575,32 +578,38 @@ class Links {
     else line.carrier = { kind: 'draining' }
   }
 
-  private checkIdle(line: Line, fromTimer = false): void {
+  /** Closes `line`'s open link once idle: a sparse one once settled, any other `IDLE_MS` after its last send. */
+  private checkIdle(line: Line): void {
     if (line.carrier.kind !== 'open' || line.idle !== undefined) return
-    const settled = line.inFlight === 0 && line.queue.size === 0
-    if (line.sparse && settled === false) return
-    const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
-    if (settled && (line.sparse ? fromTimer : remaining <= 0)) {
-      const oldest = this.lastSends.keys().next().value
-      if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
-      this.lastSends.set(line.target.name, line.lastSentAt)
-      this.lines.delete(line.target.name)
-      this.dispose(line, line.carrier)
+    const settled = isSettled(line)
+    if (line.sparse) {
+      // It stays open through the awaiting caller's continuation, which may send on it again.
+      if (settled) this.armIdle(line, 0)
       return
     }
-    // A sparse link stays open through the awaiting caller's continuation.
-    const delay = remaining > 0 ? remaining : IDLE_MS
+    const remaining = IDLE_MS - (Date.now() - line.lastSentAt)
+    if (settled && remaining <= 0) this.closeIdle(line, line.carrier)
+    else this.armIdle(line, remaining > 0 ? remaining : IDLE_MS)
+  }
+
+  private armIdle(line: Line, delay: number): void {
     const done = createDeferred()
-    const timer = setTimeout(
-      () => {
-        line.idle = undefined
-        done.resolve()
-        this.checkIdle(line, true)
-      },
-      line.sparse ? 0 : delay,
-    )
+    const timer = setTimeout(() => {
+      line.idle = undefined
+      done.resolve()
+      if (line.sparse && line.carrier.kind === 'open' && isSettled(line)) this.closeIdle(line, line.carrier)
+      else this.checkIdle(line)
+    }, delay)
     line.idle = { timer, done }
     this.track(done.promise)
+  }
+
+  private closeIdle(line: Line, carrier: OpenCarrier): void {
+    const oldest = this.lastSends.keys().next().value
+    if (this.lastSends.size === IDLE_HISTORY && oldest !== undefined) this.lastSends.delete(oldest)
+    this.lastSends.set(line.target.name, line.lastSentAt)
+    this.lines.delete(line.target.name)
+    this.dispose(line, carrier)
   }
 
   private dispose(line: Line, carrier: OpenCarrier): void {
@@ -661,6 +670,10 @@ function waits(line: Line, entry: Entry): boolean {
   if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
   const window = windowOf(entry)
   return line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)
+}
+
+function isSettled(line: Line): boolean {
+  return line.inFlight === 0 && line.queue.size === 0
 }
 
 function queueBudgetError(target: string): Error {
