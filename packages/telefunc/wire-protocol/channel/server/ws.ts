@@ -16,7 +16,7 @@ import { guardCrosswsHook, getCrosswsNamespace } from '../../../workarounds/cros
 /** A character that ends a URL's authority or marks credentials in it: a `Host` holding one names more than a host. */
 const NOT_IN_HOST = /[/\\?#@]/
 
-type CloseDetails = (NonNullable<Parameters<Hooks['close']>[1]> & { wasClean?: boolean }) | undefined
+type CloseDetails = Parameters<Hooks['close']>[1] & { wasClean?: boolean }
 /** Where a WebSocket's uplink moves to streaming POSTs: their home, and the close of a wire whose upload was lost. */
 type UploadHooks = {
   wireHome(request: Request): string | undefined
@@ -99,7 +99,7 @@ function getTelefuncChannelOptions({
     close: guardCrosswsHook(
       (peer, details: CloseDetails) => {
         if (uploads?.onClose(peer, details)) return
-        if (details?.code === WS_CLOSE_PAGE_LEFT) getChannelMux().onWireClosed(peer, 'pageLeft', details.reason)
+        if (details.code === WS_CLOSE_PAGE_LEFT) getChannelMux().onWirePageLeft(peer, details.reason)
         else getChannelMux().onWireClosed(peer, 'transient')
       },
       null,

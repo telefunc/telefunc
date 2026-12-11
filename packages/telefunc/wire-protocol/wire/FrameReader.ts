@@ -89,19 +89,6 @@ class FrameReader {
     }
   }
 
-  get stopReason(): 'open' | 'eof' | 'error' | 'released' {
-    const { state } = this
-    if (state.tag === 'reading') return 'open'
-    switch (state.stopped.by) {
-      case 'body':
-        return 'eof'
-      case 'client':
-        return 'error'
-      case 'server':
-        return 'released'
-    }
-  }
-
   /** Ends pending and future reads, releasing the Web reader or handing the Node body back without reading further. */
   letGo(): void {
     this.clearBuffer()

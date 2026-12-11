@@ -26,9 +26,9 @@ function uploadLossCloseGrace(): Pick<UploadHooks, 'onUploadLoss' | 'onClose'> {
     onClose(peer, details) {
       const deferred = pending.get(peer)
       if (deferred === undefined) return false
-      const pageLeft = details?.code === WS_CLOSE_PAGE_LEFT
+      const pageLeft = details.code === WS_CLOSE_PAGE_LEFT
       // The adapter can report a socket error as an unclean close before the actual close event.
-      if (pageLeft || details?.wasClean === true) {
+      if (pageLeft || details.wasClean === true) {
         clearTimeout(deferred.timer)
         pending.delete(peer)
         if (pageLeft && performance.now() < deferred.deadlineAt) getChannelMux().endSession(deferred.held)

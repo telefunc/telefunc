@@ -76,11 +76,7 @@ class SseServerTransport {
     close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
   }
 
-  async handleRequest(
-    request: Request,
-    readable: Readable | undefined,
-    clientGone?: AbortSignal,
-  ): Promise<SseChannelHttpResponse> {
+  async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
@@ -109,7 +105,7 @@ class SseServerTransport {
       } finally {
         clearTimeout(deadline)
       }
-      const response = await this.dispatch(metadata, reader, useNodeStream, request, clientGone)
+      const response = await this.dispatch(metadata, reader, useNodeStream, request)
       keepReader = metadata.kind === 'streamResponse' && response.statusCode === 200
       return response
     } finally {
@@ -122,7 +118,6 @@ class SseServerTransport {
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
-    clientGone: AbortSignal | undefined,
   ): Promise<SseChannelHttpResponse> {
     const { connId } = metadata
     try {
@@ -136,7 +131,7 @@ class SseServerTransport {
         case 'batch':
           return await this.handleBatchPost(connId, reader, request.signal)
         case 'uplink':
-          return await this.handleUplinkPost(connId, metadata.index, reader, clientGone)
+          return await this.handleUplinkPost(connId, metadata.index, reader, request.signal)
       }
     } catch (err) {
       // Refuse a body that ends mid-frame and let the caller report any unexpected error as a 500.
@@ -219,14 +214,14 @@ class SseServerTransport {
     connId: string,
     index: number,
     reader: FrameReader,
-    clientGone?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<SseChannelHttpResponse> {
     const chain = this.mux.uploadChain(connId)
     if (chain === undefined) {
       reader.letGo()
       return refuse(REFUSED.noWire)
     }
-    switch (await chain.read(index, reader, clientGone)) {
+    switch (await chain.read(index, reader, signal)) {
       case 'ok':
         return okResponse()
       case 'truncated':
@@ -526,8 +521,7 @@ function okResponse(): SseChannelHttpResponse {
 async function handleSseChannelRequest(
   request: Request,
   readable: Readable | undefined,
-  clientGone?: AbortSignal,
 ): Promise<SseChannelHttpResponse> {
   globalObject.sseTransport ??= new SseServerTransport()
-  return globalObject.sseTransport.handleRequest(request, readable, clientGone)
+  return globalObject.sseTransport.handleRequest(request, readable)
 }

@@ -1,9 +1,8 @@
 export { UploadChain }
 
-import { getAdapterMaxFrameBytes } from '../../../node/server/serverConfig.js'
 import { assert } from '../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import { MAX_RETIRING_UPLOADS, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
+import { MAX_RETIRING_UPLOADS } from '../../constants.js'
 import { OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { channelOf } from '../../wire/frame.js'
 import { HEADER, SEQ_OFFSET, readTag, readU16, readU32 } from '../../wire/header.js'
@@ -24,17 +23,16 @@ type UploadFault =
 
 interface UploadChainOwner {
   onUploadMessage(message: Uint8Array<ArrayBuffer>): Promise<unknown> | null
-  captureRecvTail(): Promise<unknown> | null
+  recvTail(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
   endFault(fault: UploadFault): void
   acknowledgeUpload(index: number): void
-  onPreFinRetired(): void
 }
 
 /** What the chain reads an upload's body through: a request body's `FrameReader`. */
 type UploadFrameReader = {
-  readonly stopReason: 'open' | 'eof' | 'error' | 'released'
+  truncation(): { readonly by: 'client' | 'body' | 'server' }
   onBytes?: () => void
   readFrame(maxBytes: number, headBytes?: number): Promise<Uint8Array<ArrayBuffer> | null>
   discardRest(by: 'server'): Promise<void>
@@ -58,7 +56,7 @@ type ChainState =
   | Draining
   | { tag: 'retired-pre-fin' | 'closed' }
 
-type UploadChainOptions = { owner: UploadChainOwner; preFinTimeoutMs: number; home?: string }
+type UploadChainOptions = { owner: UploadChainOwner; preFinTimeoutMs: number; maxFrameBytes: number; home?: string }
 
 /** Reads a WebSocket's streaming POST uploads in order once the socket hands off its uplink. */
 class UploadChain {
@@ -66,13 +64,15 @@ class UploadChain {
   readonly home: string | undefined
   private readonly owner: UploadChainOwner
   private readonly preFinTimeoutMs: number
+  private readonly maxFrameBytes: number
   private readonly preFinTimer = new DeadlineTimer({ unref: true })
   private readonly trailingWork = new Set<Promise<unknown>>()
   private state: ChainState = { tag: 'pre-fin', parked: null }
 
-  constructor({ owner, preFinTimeoutMs, home }: UploadChainOptions) {
+  constructor({ owner, preFinTimeoutMs, maxFrameBytes, home }: UploadChainOptions) {
     this.owner = owner
     this.preFinTimeoutMs = preFinTimeoutMs
+    this.maxFrameBytes = maxFrameBytes
     this.home = home
   }
 
@@ -97,18 +97,17 @@ class UploadChain {
     return true
   }
 
-  async read(index: number, reader: UploadFrameReader, clientGone?: AbortSignal): Promise<UploadReadOutcome> {
+  async read(index: number, reader: UploadFrameReader, signal: AbortSignal): Promise<UploadReadOutcome> {
     const upload = { index, reader }
     const state = this.state
     try {
-      if (state.tag === 'pre-fin' && index === 0 && state.parked === null)
-        return await this.park(state, upload, clientGone)
+      if (state.tag === 'pre-fin' && index === 0 && state.parked === null) return await this.park(state, upload, signal)
       if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
       // Up to MAX_RETIRING_UPLOADS retiring predecessors plus one final tail upload on close.
       if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS + 1) return 'no-wire'
       if (state.tag === 'draining' && index > state.maxIndex) return 'no-wire'
       state.nextAdmissible++
-      if (index !== state.turn) return await this.park(state, upload, clientGone)
+      if (index !== state.turn) return await this.park(state, upload, signal)
       this.activate(state, upload)
       if (state.tag === 'active') this.owner.acknowledgeUpload(index)
       return await this.pump(upload)
@@ -128,7 +127,7 @@ class UploadChain {
       state.active === null &&
       state.parked.size === 0 &&
       this.trailingWork.size === 0 &&
-      this.owner.captureRecvTail() === null
+      this.owner.recvTail() === null
     )
       return null
     return this.drain({ ...state, tag: 'draining', maxIndex, done: createDeferred() }, deadlineAt)
@@ -163,13 +162,13 @@ class UploadChain {
   private async park(
     state: Extract<ChainState, { tag: 'pre-fin' | 'active' | 'draining' }>,
     upload: Upload,
-    clientGone: AbortSignal | undefined,
+    signal: AbortSignal,
   ): Promise<UploadReadOutcome> {
     const ready = createDeferred<'active' | 'truncated' | 'no-wire'>()
     const parked: ParkedUpload = {
       ...upload,
       wake: (outcome) => {
-        clientGone?.removeEventListener('abort', cancel)
+        signal.removeEventListener('abort', cancel)
         if (outcome !== 'active') upload.reader.letGo()
         ready.resolve(outcome)
       },
@@ -179,9 +178,9 @@ class UploadChain {
       assert(state.parked === null)
       state.parked = parked
     } else state.parked.set(upload.index, parked)
-    if (clientGone?.aborted) cancel()
+    if (signal.aborted) cancel()
     else {
-      clientGone?.addEventListener('abort', cancel, { once: true })
+      signal.addEventListener('abort', cancel, { once: true })
       if (state.tag === 'pre-fin') this.preFinTimer.arm(performance.now() + this.preFinTimeoutMs, cancel)
       if (state.tag !== 'draining') this.owner.acknowledgeUpload(upload.index)
     }
@@ -194,7 +193,6 @@ class UploadChain {
     if (state.tag === 'pre-fin' && state.parked === parked) {
       this.preFinTimer.disarm()
       this.state = { tag: 'retired-pre-fin' }
-      this.owner.onPreFinRetired()
       parked.wake('no-wire')
       return
     }
@@ -234,12 +232,12 @@ class UploadChain {
   private async pump({ index, reader }: Upload): Promise<UploadReadOutcome> {
     const immediate = new Set<Promise<unknown>>()
     try {
-      const maxBytes = getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
       while (this.socketEnded) {
-        const message = await reader.readFrame(maxBytes, HEADER)
+        const message = await reader.readFrame(this.maxFrameBytes, HEADER)
         if (message === null) {
-          if (reader.stopReason === 'eof') return await this.completed(index, immediate)
-          if (reader.stopReason === 'error') {
+          const { by } = reader.truncation()
+          if (by === 'body') return await this.completed(index, immediate)
+          if (by === 'client') {
             this.uploadLost()
             return 'truncated'
           }
@@ -290,7 +288,7 @@ class UploadChain {
     const state = this.state
     if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
     assert(index === state.turn)
-    const tail = this.owner.captureRecvTail()
+    const tail = this.owner.recvTail()
     const work = Promise.allSettled([tail, ...immediate])
     this.trailingWork.add(work)
     state.active = null
@@ -309,7 +307,7 @@ class UploadChain {
 
   private async waitForDrain(state: Draining): Promise<void> {
     await state.done.promise
-    await Promise.allSettled([this.owner.captureRecvTail(), ...this.trailingWork])
+    await Promise.allSettled([this.owner.recvTail(), ...this.trailingWork])
   }
 }
 
