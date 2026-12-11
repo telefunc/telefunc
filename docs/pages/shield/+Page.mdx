@@ -55,6 +55,8 @@ export const onNewTodo = shield(Todo, async (todo) => {
 })
 ```
 
+> Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
+
 
 ## TypeScript - Automatic
 

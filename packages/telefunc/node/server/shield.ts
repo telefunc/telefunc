@@ -327,7 +327,7 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     }
   }
 }
-// The first pull runs the handler up to its first `yield`, in the context of that pull's caller
+// Deno's synchronous context store (denoland/deno#37184) is empty after `await validate()`, so the first pull restores the caller's context
 function withContextOnFirstPull(
   generator: AsyncGenerator<unknown>,
   context: Context | null,
