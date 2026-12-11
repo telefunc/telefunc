@@ -1,6 +1,6 @@
 export { readableStreamType }
 
-import type { ReadableStreamRequestContract, StreamingProducer } from '../../types.js'
+import type { ReadableStreamRequestContract } from '../../types.js'
 import type { ChannelCarriedType } from './registry.js'
 import { SERIALIZER_PREFIX_STREAM } from '../../../constants.js'
 import { createStreamProducer } from '../../createStreamProducer.js'
@@ -15,15 +15,13 @@ const readableStreamType: ChannelCarriedType<ReadableStreamRequestContract> = {
   claim(stream) {
     assertUsage(!stream.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')
     const channelId = randomUuid()
-    let producer: StreamingProducer | undefined
-    // Takes the stream's reader: from then on, the app can't read what it passed.
-    const take = () => (producer ??= createStreamProducer(stream, checkUploadChunk))
     return {
       metadata: { channelId },
       open: ({ ClientChannel, pumpClientProducerToChannel }, connection) =>
-        pumpClientProducerToChannel(take, new ClientChannel({ channelId, connection })),
-      take,
-      release: (reason) => producer?.cancel(reason),
+        pumpClientProducerToChannel(
+          () => createStreamProducer(stream, checkUploadChunk),
+          new ClientChannel({ channelId, connection }),
+        ),
     }
   },
 }

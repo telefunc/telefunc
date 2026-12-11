@@ -92,7 +92,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     onClaimed(value, claim) {
       const { channels } = loadedFeatures()
       if (!channels) {
-        claim.take?.()
         claimed ??= []
         claimed.push({ value, claim })
         return
@@ -105,10 +104,8 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    // The call won't be made: abort channels created for arguments serialized before the failure, and let go of what
-    // it claimed.
+    // The call won't be made: abort channels created for arguments serialized before the failure.
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
-    claimed?.forEach(({ claim }) => claim.release?.(err))
     throw err
   }
   const request: CallRequest = {
@@ -140,9 +137,8 @@ function channelsPreparation(
       }
       return headers
     } catch (err) {
-      // The call won't be sent: its abort ends what it opened, and it lets go of what it claimed.
+      // The call won't be sent: its abort ends what it opened.
       callContext.abort.controller.abort()
-      for (const { claim } of claimed) claim.release?.(err)
       throw err
     }
   }
