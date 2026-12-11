@@ -1,7 +1,7 @@
 // Exercises `generateShield()` through its tsconfig batch path, on real files.
 // Kept apart from generateShield.spec.ts because served shields are recorded for `logResult()`.
 
-import { generateShield } from './generateShield.js'
+import { generateShield, testGetImportPath } from './generateShield.js'
 import { getExportList } from '../getExportList.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
@@ -106,5 +106,16 @@ describe('generateShield batch path', () => {
       stderr.mockRestore()
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('generateShield import paths', () => {
+  it('imports a file beside the aggregate by relative path', () => {
+    expect(testGetImportPath('/__agg.ts', '/app/f.telefunc.ts', path.posix)).toBe('./app/f.telefunc')
+    expect(testGetImportPath('D:\\__agg.ts', 'D:/app/f.telefunc.ts', path.win32)).toBe('./app/f.telefunc')
+  })
+
+  it('imports a file on another Windows drive by absolute path', () => {
+    expect(testGetImportPath('D:\\__agg.ts', 'C:\\pkg\\TypeToShield.ts', path.win32)).toBe('C:/pkg/TypeToShield')
   })
 })
