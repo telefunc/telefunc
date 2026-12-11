@@ -7,7 +7,12 @@ import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
 import { createRequestReplacer, type Claim, type Replaced } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
-import { loadFeatures, loadedFeatures, loadedFeature } from '../../wire-protocol/values/client/loadFeatures.js'
+import {
+  loadFeatures,
+  loadedFeatures,
+  loadedFeature,
+  type Features,
+} from '../../wire-protocol/values/client/loadFeatures.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
@@ -35,13 +40,12 @@ type CallContext = {
   session: Session
 }
 
-/** The call's request, serialized at its invocation. `prepareChannels`: what it awaits before its POST where it claimed
- *  values carried over a channel of their own before the page loaded channels' code, to open their channels; it
- *  resolves to the headers its POST sends. */
+/** The call's request, serialized at its invocation. `channelsOpened`: what its POST waits for while the page loads
+ *  channels' code for the values it carries over channels of their own. */
 type CallRequest = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
-  prepareChannels?: () => Promise<CallContext['headers']>
+  channelsOpened?: Promise<void>
 }
 type Claimed = { value: unknown; claim: Claim }
 
@@ -73,7 +77,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
   const replacedValues: Replaced[] = []
-  let claimed: Claimed[] | undefined
+  const claimed: Claimed[] = []
 
   const replacer = createRequestReplacer({
     context: {
@@ -89,15 +93,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
       },
     },
     onReplaced: (replaced) => replacedValues.push(replaced),
-    onClaimed(value, claim) {
-      const { channels } = loadedFeatures()
-      if (!channels) {
-        claimed ??= []
-        claimed.push({ value, claim })
-        return
-      }
-      replacedValues.push({ value, ...claim.open(channels, connection) })
-    },
+    onClaimed: (value, claim) => claimed.push({ value, claim }),
     extensionTypes: callContext.extensionRequestTypes,
   })
   let dataMainSerialized: string
@@ -113,34 +109,38 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     requestCloseHandlers: [],
   }
   for (const replaced of replacedValues) attach(request, callContext, replaced)
-  if (claimed) request.prepareChannels = channelsPreparation(claimed, request, connection, callContext)
+  const { channels } = loadedFeatures()
+  if (channels) openClaimed(claimed, channels, request, connection, callContext)
+  else if (claimed.length > 0) request.channelsOpened = openClaimedOnceLoaded(claimed, request, connection, callContext)
   return request
 }
 
-/** Loads channels' code for the values a call claimed before the page had it, then opens their channels. */
-function channelsPreparation(
+/** Opens the channels of the values the call claimed. */
+function openClaimed(
+  claimed: Claimed[],
+  channels: NonNullable<Features['channels']>,
+  request: CallRequest,
+  connection: ConnectionOptions,
+  callContext: CallContext,
+): void {
+  try {
+    for (const { value, claim } of claimed) attach(request, callContext, { value, ...claim.open(channels, connection) })
+  } catch (err) {
+    // The call won't be sent: its abort ends what it opened.
+    callContext.abort.controller.abort()
+    throw err
+  }
+}
+
+async function openClaimedOnceLoaded(
   claimed: Claimed[],
   request: CallRequest,
   connection: ConnectionOptions,
   callContext: CallContext,
-): () => Promise<CallContext['headers']> {
-  return async () => {
-    try {
-      // Read at the call's invocation; a throwing header getter fails the call as a failed load does.
-      const headers = callContext.headers && { ...callContext.headers }
-      await loadFeatures(['channels'], callContext.abort)
-      const { channels } = loadedFeatures()
-      assert(channels)
-      for (const { value, claim } of claimed) {
-        attach(request, callContext, { value, ...claim.open(channels, connection) })
-      }
-      return headers
-    } catch (err) {
-      // The call won't be sent: its abort ends what it opened.
-      callContext.abort.controller.abort()
-      throw err
-    }
-  }
+): Promise<void> {
+  const { channels } = await loadFeatures(['channels'], callContext.abort)
+  assert(channels)
+  openClaimed(claimed, channels, request, connection, callContext)
 }
 
 /** Ties a value whose resources are live to its call: the call's abort aborts them, its end closes them, and so does

@@ -72,10 +72,9 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     )
     return client.invoke(call)
   }
-  const endpoint = resolveEndpoint(client, options)
   const callContext = {
     ...id,
-    ...endpoint,
+    ...resolveEndpoint(client, options),
     ...getClientExtensionTypes(),
     connectionKey: options?.channel?.connectionKey,
     channelIdleTimeout: options?.channel?.idleTimeout,
@@ -83,16 +82,14 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     abort,
   }
   // The arguments are serialized at the call's invocation, where a serialization error throws.
-  const { httpRequestBody, requestCloseHandlers, prepareChannels } = serializeTelefunctionArguments(callContext, args)
+  const { httpRequestBody, requestCloseHandlers, channelsOpened } = serializeTelefunctionArguments(callContext, args)
   const request = { ...callContext, httpRequestBody, requestCloseHandlers }
-  return prepareChannels ? sendOnceChannelsPrepared(prepareChannels, request) : makeHttpRequest(request)
+  return channelsOpened ? sendOnceChannelsOpened(channelsOpened, request) : makeHttpRequest(request)
 }
 
-/** A cold call sends what its invocation serialized and read once its claimed values' channels are prepared. */
-async function sendOnceChannelsPrepared(
-  prepareChannels: () => Promise<Record<string, string> | undefined>,
-  callContext: Parameters<typeof makeHttpRequest>[0],
-) {
-  const headers = await prepareChannels()
-  return makeHttpRequest({ ...callContext, headers })
+async function sendOnceChannelsOpened(channelsOpened: Promise<void>, request: Parameters<typeof makeHttpRequest>[0]) {
+  // The headers of the call's invocation: the app may change the config's headers object meanwhile.
+  const headers = request.headers && { ...request.headers }
+  await channelsOpened
+  return makeHttpRequest({ ...request, headers })
 }
