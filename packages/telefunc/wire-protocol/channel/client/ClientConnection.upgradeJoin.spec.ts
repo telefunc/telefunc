@@ -83,13 +83,13 @@ class FakeWebSocket {
   }
 }
 
-function reconciled(extra: { ix: number; sessionId: string }) {
+function reconciled(extra: { ix: number; sessionId: string; pingInterval?: number }) {
   return encode.reconciled({
     sessionId: extra.sessionId,
     open: [{ ix: extra.ix, lastSeq: 0 }],
     reconnectTimeout: 60_000,
     idleTimeout: 60_000,
-    pingInterval: 100_000,
+    pingInterval: extra.pingInterval ?? 100_000,
     maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
     creditWindow: 1_000_000,
     sseFlushThrottle: 300,
@@ -167,10 +167,12 @@ type UpgradeOptions = {
   beforeReady?: (connection: ClientConnection, channel: MuxChannel) => void
   /** What the probe's READY lets the page send on it before the commit. */
   earlyBytes?: number
+  /** The ping interval the server's RECONCILED sets. */
+  pingInterval?: number
 }
 
 /** Connect over SSE, reconcile, and let the client probe WS: stops once the probe sent its PREPARE. */
-async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {}) {
+async function connectAndProbe({ holdUpload = false, batch, pingInterval }: UpgradeOptions = {}) {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
@@ -227,7 +229,7 @@ async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {
       if (opened++ > 0) downstreams.push(makeDownstream())
       const downstream = defined(downstreams.at(-1))
       downstream.open()
-      downstream.push(reconciled({ ix, sessionId }))
+      downstream.push(reconciled({ ix, sessionId, pingInterval }))
       return new Response(downstream.stream as BodyInit, {
         status: 200,
         headers: { 'Content-Type': 'text/event-stream' },
@@ -377,6 +379,38 @@ describe('SSE→WS switch', () => {
     granted.connection.sendSequenced(granted.channel, 'data', encode.text, '"up-1"')
     await settle()
     expect(texts(granted.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
+  })
+
+  test('a PING naming a closed channel waits behind the data held for the COMMITTED, and a bare one goes ahead of it', async () => {
+    const { harness: h } = await connectAndProbe({ pingInterval: 20_000 })
+    const closing = fakeMuxChannel()
+    h.register(closing)
+    await settle()
+    const open = defined(defined(h.upstream.findLast((frame) => frame.tag === TAG.RECONCILE)).payload.open[0])
+    h.pushOld(reconciled({ ix: open.ix, sessionId: h.sessionId, pingInterval: 20_000 }))
+    await settle()
+    vi.useFakeTimers()
+    try {
+      h.probe.deliver(encode.ready({ earlyBytes: 0 }))
+      await vi.advanceTimersByTimeAsync(0)
+      h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
+      h.connection.unregister(closing)
+      const before = h.probe.sent.length
+      await vi.advanceTimersByTimeAsync(20_000)
+      const pings = h.probe.sent.slice(before).filter((frame) => frame.tag === TAG.PING)
+      expect(pings.map(({ ended }) => ended)).toEqual([[]])
+      expect(tagsOf(h.probe.sent)).not.toContain(TAG.TEXT)
+      h.probe.deliver(encode.committed())
+      await vi.advanceTimersByTimeAsync(0)
+      const order = h.probe.sent.flatMap((frame) => {
+        if (frame.tag === TAG.TEXT) return [frame.text]
+        if (frame.tag === TAG.PING && frame.ended.length > 0) return [`ping ${frame.ended.map(({ ix }) => ix).join()}`]
+        return []
+      })
+      expect(order).toEqual(['"up-1"', `ping ${open.ix}`])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test("the WebSocket cuts the page's sends by the ping interval the old wire's RECONCILED set", async () => {
@@ -575,6 +609,38 @@ describe('SSE→WS handoff over batch POSTs', () => {
     } finally {
       vi.useRealTimers()
       patienceBounds.min = patienceBounds.max = 60_000
+    }
+  })
+
+  test('a probe whose early bytes ran out keeps its heartbeat while a data POST holds the barrier back', async () => {
+    const { harness: h } = await connectAndProbe({ batch: { answerDataAfterMs: 100_000 }, pingInterval: 20_000 })
+    vi.useFakeTimers()
+    try {
+      h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
+      await vi.advanceTimersByTimeAsync(500)
+      h.probe.deliver(encode.ready({ earlyBytes: 0 }))
+      await vi.advanceTimersByTimeAsync(0)
+      h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-2"')
+      // The server answers at once each PING that reaches it, for past the ping deadline.
+      let answered = 0
+      for (let at = 0; at < 90_000; at += 500) {
+        await vi.advanceTimersByTimeAsync(500)
+        for (; answered < tagsOf(h.probe.sent).filter((tag) => tag === TAG.PING).length; answered++)
+          h.probe.deliver(encode.pong([]))
+      }
+      expect(tagsOf(h.upstream)).not.toContain(TAG.BARRIER)
+      expect(tagsOf(h.probe.sent)).not.toContain(TAG.TEXT)
+      expect(h.probe.readyState, 'the page still waits for the barrier to go').toBe(FakeWebSocket.OPEN)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(taken(h.posts)).toEqual(['text 1', 'barrier'])
+      h.probe.deliver(encode.committed())
+      h.pushOld(encode.fin())
+      await vi.advanceTimersByTimeAsync(100)
+      expect(texts(h.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-2"'])
+      expect(h.probe.readyState, 'the page stays on the WebSocket').toBe(FakeWebSocket.OPEN)
+      expect(h.opens()).toBe(1)
+    } finally {
+      vi.useRealTimers()
     }
   })
 

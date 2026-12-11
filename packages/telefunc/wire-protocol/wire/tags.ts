@@ -9,7 +9,6 @@ export {
   replayKindOf,
   carriesBytes,
   countsCredit,
-  countsEarly,
 }
 export type { ReplayKind, WireErrorCode }
 
@@ -168,10 +167,4 @@ function carriesBytes(tag: number | undefined): boolean {
 /** Whether flow control counts a data frame (see `constants.ts`): a message, not an ack request or its answer. */
 function countsCredit(tag: number): boolean {
   return tag === TAG.TEXT || tag === TAG.BINARY || tag === TAG.PUBLISH || tag === TAG.PUBLISH_BINARY
-}
-
-/** Whether a frame a page sends on a probe counts against the bytes READY lets it send before the commit, as the server
- *  holds it till then: all but the PINGs, RECEIPTs and RECEIPT_REQs it answers at once. */
-function countsEarly(tag: number): boolean {
-  return tag !== TAG.PING && tag !== TAG.RECEIPT && tag !== TAG.RECEIPT_REQ
 }

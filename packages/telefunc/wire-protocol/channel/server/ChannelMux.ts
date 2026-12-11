@@ -23,7 +23,7 @@ import {
   type GrantRow,
 } from '../../wire/frame.js'
 import { readTag } from '../../wire/header.js'
-import { TAG, countsEarly, isWireCtrlTag } from '../../wire/tags.js'
+import { TAG, isWireCtrlTag } from '../../wire/tags.js'
 import { keptEndWindowOf, pingDeadline } from '../../wire/pingDeadline.js'
 import { getSessionToken } from '../../wire/requestKind.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
@@ -507,13 +507,13 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.dispatchFrame(entry, assembled.frame, 'pieced')
   }
 
-  /** Charges a staged probe's frame to the early bytes its READY granted, as the page counts them (`countsEarly`): false
-   *  once past them. */
+  /** Charges a staged probe's frame to the early bytes its READY granted, as the page counts them (`countsFrontier`):
+   *  false once past them. */
   private chargeEarly(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, arrival: Arrival): boolean {
     // Only a wire that holds no session can be a staged probe; a frame put back together was charged as its PIECEs.
     if (entry.holds !== null || arrival === 'pieced') return true
     const stage = this.stages.of(entry.wire)
-    if (stage === undefined || !countsEarly(readTag(rawFrame))) return true
+    if (stage === undefined || !countsFrontier(rawFrame)) return true
     stage.earlyLeft -= rawFrame.byteLength
     return stage.earlyLeft >= 0
   }

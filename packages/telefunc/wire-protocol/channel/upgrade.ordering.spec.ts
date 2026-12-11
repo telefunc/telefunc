@@ -157,6 +157,22 @@ test('a probe that sends past its early bytes before the commit ends alone, and 
   expect(tagsOf(h.old)).not.toContain(TAG.FIN)
 })
 
+test("a probe's PINGs that name closed channels count against its early bytes, its bare PINGs get their PONGs", async () => {
+  const h = await setupUpgrade()
+  const ping = encode.ping(Array.from({ length: 1024 }, (_, ix) => ({ ix, lastSeq: 1 })))
+  const pongs = () => h.probe.sent.filter((frame) => frame.tag === TAG.PONG).length
+  const fit = Math.floor(UPGRADE_EARLY_BYTES / ping.byteLength)
+  for (let i = 0; i < fit; i++) void h.probe.deliver(ping)
+  await settle()
+  expect(h.probe.terminated()).toBe(false)
+  const before = pongs()
+  await h.probe.deliver(encode.ping())
+  await settle()
+  expect(pongs()).toBe(before + 1)
+  void h.probe.deliver(ping)
+  expect(h.probe.terminated()).toBe(true)
+})
+
 test("a channel the old wire awaits is the probe's to await from the commit, its frames held, its ATTACH_RESULT on the probe", async () => {
   const h = await setupUpgrade([{ id: 'B', ix: 1, lastSeq: 0, initial: true }])
   await h.old.deliver(encode.text(1, '111', 1))
