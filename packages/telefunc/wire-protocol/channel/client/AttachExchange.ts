@@ -87,7 +87,7 @@ class AttachExchange {
   private registerReconcileTimer: ReturnType<typeof setTimeout> | null = null
   /** The session the last RECONCILED named, the wire it came on, and whether what it released is still on its way to
    *  the transport (`batchHanded`). */
-  private attached: { sessionId: string; wire: number; committing: boolean } | null = null
+  private attached: { sessionId: string; wire: number; draining: boolean } | null = null
   /** The id the page names its session by until a RECONCILED gives it the server's: the page makes it, so that the
    *  server keeps the session's end under it even when its first RECONCILED never reaches the page. */
   private readonly ownId = randomUuid()
@@ -118,7 +118,7 @@ class AttachExchange {
    *  what that released went. */
   get liveWire(): boolean {
     const { attached } = this
-    return attached?.wire === this.owner.wire && !attached.committing
+    return attached?.wire === this.owner.wire && !attached.draining
   }
 
   /** Whether `liveWire` takes `record`'s new frames: the server has its channel, and no RECONCILE out names it. */
@@ -135,7 +135,7 @@ class AttachExchange {
 
   /** What the RECONCILED released went to the transport: new frames may go past what waits. */
   batchHanded(): void {
-    if (this.attached !== null) this.attached.committing = false
+    if (this.attached !== null) this.attached.draining = false
   }
 
   /** The number of a wire the connection opens now. Every wire is an attempt the reconnect delay paces, so it can't
@@ -204,7 +204,7 @@ class AttachExchange {
   }
 
   applyReconciled(ctrl: ReconciledPayload): ReconcileOutcome {
-    this.attached = { sessionId: ctrl.sessionId, wire: this.owner.wire, committing: true }
+    this.attached = { sessionId: ctrl.sessionId, wire: this.owner.wire, draining: true }
     // From here on no RECONCILE out names its channels: what `closeUnacknowledged` sends goes as the wire takes it.
     const inFlight = this.takeInFlight() ?? reconcileInFlight()
     const serverHas = this.settleAnswers(ctrl, inFlight)

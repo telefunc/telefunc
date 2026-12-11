@@ -28,7 +28,7 @@ import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
-import { SendQueue, type SendQueueOwner } from './SendQueue.js'
+import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
 import { Upgrade, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
@@ -305,16 +305,16 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return this.state.tag === 'reconnecting'
   }
 
-  get sendsOpen(): boolean {
-    return this.connected && this.transport.hasWire() && !this.exchange.reconciling && !this.exchange.reconcileOwed
+  get sends(): WireSends {
+    if (!this.connected || !this.transport.hasWire()) return 'none'
+    if (!this.exchange.reconciling && !this.exchange.reconcileOwed) return 'all'
+    return this.exchange.liveWire ? 'live' : 'none'
   }
 
-  get liveWire(): boolean {
-    return this.connected && this.transport.hasWire() && this.exchange.liveWire
-  }
-
-  takesLive(record: ChannelRecord): boolean {
-    return this.liveWire && this.exchange.takesLive(record)
+  sendRoute(record: ChannelRecord): 'wire' | 'hold' {
+    const { sends } = this
+    if (record.awaited || sends === 'none') return 'hold'
+    return sends === 'all' || this.exchange.takesLive(record) ? 'wire' : 'hold'
   }
 
   /** The wire can't take a RECONCILE now: it isn't open, or an upgrade switches it, whose new wire delivers nothing
@@ -324,7 +324,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   /** Sends the RECONCILE a registration owes, where the wire takes one; no-op when none is owed. While the wire can't
-   *  (connecting, awaiting a RECONCILED, switching) it stays owed: `reconcileOwed` keeps `sendsOpen` false, so data
+   *  (connecting, awaiting a RECONCILED, switching) it stays owed: `reconcileOwed` keeps `sends` short of `all`, so data
    *  frames buffer behind it, and the wire's open and the switch's end call this again. A RECONCILED names what
    *  registered meanwhile in its follow-up. */
   onReconcileDue(): void {
@@ -367,7 +367,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   onTransportHeadroom(transport: ClientChannelTransport): void {
     if (transport !== this.transport) return
     this.sendQueue.wakeLossy()
-    if (!this.sendsOpen && !this.liveWire) return
+    if (this.sends === 'none') return
     this.sendQueue.sendRunnable()
     this.startTtlIfIdle()
   }
