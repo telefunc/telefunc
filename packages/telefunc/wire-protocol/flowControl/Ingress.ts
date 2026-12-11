@@ -147,7 +147,7 @@ class Ingress {
           }
     if (latest !== null) this.prior = latest
     this.latest = null
-    // Rows before releases, as the server applies them.
+    // Rows before releases, as the server applies them, so releases wait for a receipt that carries the last row.
     const rows: GrantRow[] = []
     for (const [ix, row] of this.rows) {
       if (room < RECEIPT_ROW_BYTES) break
@@ -156,13 +156,15 @@ class Ingress {
       room -= RECEIPT_ROW_BYTES
     }
     const released: number[] = []
-    for (const ix of this.released) {
-      // The first release also takes the u16 count ahead of them.
-      const size = released.length === 0 ? 4 : 2
-      if (room < size) break
-      released.push(ix)
-      this.released.delete(ix)
-      room -= size
+    if (this.rows.size === 0) {
+      for (const ix of this.released) {
+        // The first release also takes the u16 count ahead of them.
+        const size = released.length === 0 ? 4 : 2
+        if (room < size) break
+        released.push(ix)
+        this.released.delete(ix)
+        room -= size
+      }
     }
     if (this.rows.size === 0 && this.released.size === 0) this.owed = null
     return encode.receipt({ frontier: this.frontier >>> 0, timing, released, rows })

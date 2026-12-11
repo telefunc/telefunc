@@ -770,26 +770,38 @@ function watchRequestKinds() {
       if (response.body === null) return response
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
-      // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads.
+      // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads, and the blank
+      // line after it ends the event.
       let line = ''
-      const tracked = new ReadableStream<Uint8Array>({
-        pull: (controller) =>
-          reader.read().then(
-            ({ done, value }) => {
-              if (done) return controller.close()
-              const lines = (line + decoder.decode(value, { stream: true })).split('\n')
-              line = lines.pop() ?? ''
-              for (const event of lines) {
-                if (!event.startsWith('data: ') || event.length < 10) continue
-                const tag = atob(event.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0)
-                if (tag === 0x06) acks.push(n)
-              }
-              controller.enqueue(value)
-            },
-            (err: unknown) => controller.error(err),
-          ),
-        cancel: (reason) => reader.cancel(reason),
-      })
+      let ack = false
+      const tracked = new ReadableStream<Uint8Array>(
+        {
+          pull: (controller) =>
+            reader.read().then(
+              ({ done, value }) => {
+                if (done) return controller.close()
+                const lines = (line + decoder.decode(value, { stream: true })).split('\n')
+                line = lines.pop() ?? ''
+                let acked = false
+                for (const event of lines) {
+                  const trimmed = event.endsWith('\r') ? event.slice(0, -1) : event
+                  if (trimmed === '' && ack) {
+                    acked = true
+                    ack = false
+                  } else if (trimmed.startsWith('data: ') && trimmed.length >= 10) {
+                    ack = atob(trimmed.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0) === 0x06
+                  }
+                }
+                // The page reads each chunk as it comes (no read-ahead), so the ACK counts once its reader has run.
+                controller.enqueue(value)
+                if (acked) queueMicrotask(() => acks.push(n))
+              },
+              (err: unknown) => controller.error(err),
+            ),
+          cancel: (reason) => reader.cancel(reason),
+        },
+        { highWaterMark: 0 },
+      )
       return new Response(tracked, {
         status: response.status,
         statusText: response.statusText,
