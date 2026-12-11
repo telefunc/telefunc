@@ -103,7 +103,6 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
         return wrapProxy(revived.value as object)
       },
       allFeatures,
-      () => {},
     )
   return { parseBody, mintedChannels, mintedBroadcasts, lifecycles }
 }

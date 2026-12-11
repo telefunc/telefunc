@@ -1,7 +1,6 @@
 export { responseTypes }
 export { InlineStreamReader } from './response/InlineStreamReader.js'
 export { FrameDemuxer } from './response/FrameDemuxer.js'
-export { reviveWithDownloads } from './response/reviveWithDownloads.js'
 
 import type { FeatureResponseTypes } from './response/registry.js'
 import { asyncGeneratorReviver } from './response/asyncGenerator.js'

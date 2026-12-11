@@ -1,5 +1,5 @@
 export { ResponseValues }
-export type { FeatureResponseTypes, ResponseTag }
+export type { FeatureResponseTypes }
 
 import { parse } from '@brillout/json-serializer/parse'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
@@ -7,6 +7,7 @@ import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
+import { isPendingValue, PendingValue } from './PendingValue.js'
 import {
   SERIALIZER_PREFIX_STEM,
   SERIALIZER_PREFIX_GENERATOR,
@@ -48,8 +49,7 @@ type ClientResponseType = ReviverType<TypeContract, ClientReviverContext>
 type TagType =
   | { prefix: BuiltInPrefix; feature: Feature }
   | { prefix: string; feature?: never; extension: ClientResponseType }
-/** `nested`: the tags its metadata holds. */
-type ResponseTag = { type: TagType; metadata: unknown; nested: ResponseTag[] }
+type ResponseTag = { type: TagType; metadata: unknown }
 
 /** The serializer visits value strings, including those inside tag metadata, before any live value is created. */
 class ResponseValues {
@@ -58,15 +58,10 @@ class ResponseValues {
   private features?: Set<Feature>
 
   constructor(body: string, extensions: ClientResponseType[], streamsRideChannels: boolean) {
-    /** The `nested` tags of the metadata being parsed. */
-    let enclosing: ResponseTag[] | undefined
     this.value = parse(body, {
       reviver: (_path, wire, parseMetadata) => {
         const existing = this.tags?.get(wire)
-        if (existing) {
-          enclosing?.push(existing)
-          return { replacement: existing }
-        }
+        if (existing) return { replacement: existing }
 
         const type = responseType(wire, extensions)
         if (!type) return undefined
@@ -77,12 +72,7 @@ class ResponseValues {
           if (type.feature === 'streams' && streamsRideChannels) features.add('channels')
         }
 
-        const outer = enclosing
-        const nested: ResponseTag[] = (enclosing = [])
-        const metadata = parseMetadata(wire.slice(type.prefix.length))
-        enclosing = outer
-        const tag = { type, metadata, nested }
-        enclosing?.push(tag)
+        const tag = { type, metadata: parseMetadata(wire.slice(type.prefix.length)) }
         const tags = (this.tags ??= new Map())
         tags.set(wire, tag)
         return { replacement: tag }
@@ -99,34 +89,39 @@ class ResponseValues {
     context: ClientReviverContext,
     handOut: (revived: ReturnType<ClientResponseType['revive']>) => unknown,
     loaded: Features,
-    onResume: () => void,
   ): unknown {
     const { tags } = this
     if (!tags) return this.value
     const replacements = new Map<object, unknown>()
-    const revive = (tag: ResponseTag) => {
+    const downloading: [ResponseTag, PendingValue<unknown>][] = []
+    // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
+    for (const tag of tags.values()) {
       const { type } = tag
       const reviver = type.feature !== undefined ? builtInReviver(loaded, type.feature, type.prefix) : type.extension
       assert(reviver)
       const metadata = replaceParsedValues(tag.metadata, replacements)
       assert(isObject(metadata))
-      return handOut(reviver.revive(metadata, context))
+      const value = handOut(reviver.revive(metadata, context))
+      replacements.set(tag, value)
+      if (isPendingValue(value)) downloading.push([tag, value])
     }
-    const finish = () => {
-      assert(replacements.size === tags.size)
-      return replaceParsedValues(this.value, replacements)
-    }
-    // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
-    if (this.features?.has('streams')) {
-      // Only a file is revived while it downloads, and its tag is a streams tag.
-      assert(loaded.streams)
-      const downloading = loaded.streams.reviveWithDownloads(tags.values(), replacements, { revive, onResume, finish })
-      if (downloading) return downloading
-    } else {
-      for (const tag of tags.values()) replacements.set(tag, revive(tag))
-    }
-    return finish()
+    if (downloading.length === 0) return replaceParsedValues(this.value, replacements)
+    return new PendingValue(replaceOnceDownloaded(this.value, replacements, downloading))
   }
+}
+
+/** Substitutes the values once each file they hold downloaded. */
+async function replaceOnceDownloaded(
+  value: unknown,
+  replacements: Map<object, unknown>,
+  downloading: [ResponseTag, PendingValue<unknown>][],
+): Promise<unknown> {
+  await Promise.all(
+    downloading.map(async ([tag, file]) => {
+      replacements.set(tag, await file.promise)
+    }),
+  )
+  return replaceParsedValues(value, replacements)
 }
 
 function responseType(wire: string, extensions: ClientResponseType[]): TagType | undefined {
