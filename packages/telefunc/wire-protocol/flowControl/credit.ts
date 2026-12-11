@@ -24,7 +24,8 @@ interface CreditOwner {
   holdsEnough?(): boolean
   /** In ms, how long a grant that rides waits at most for the next frame this side sends: its wire's silence filler. */
   rideMs(): number
-  /** In ms, how long this side holds a grant that goes at once for its next batch POST; none where it goes at once. */
+  /** In ms, the heartbeat's hold on SSE batch POSTs, which the byte window covers so that its grants ride them; 0 on
+   *  other carriers, where a grant the sender would run out of bytes before goes as flow control. */
   batchHoldMs?(): number
 }
 

@@ -16,11 +16,12 @@ type ReceiveCreditOptions = {
 }
 
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
- *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; where this side holds no
- *  batch POST, one the sender would run out of bytes before goes as flow control instead. Once the sender says its
- *  credit ran out, or would run out of messages before a grant that rides reaches it, the window it ran out of grows to
- *  what this side consumes in three of the sender's rounds and the wait of this side's grant, measured from the first
- *  frame after the channel was last quiet. */
+ *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends. One the sender would run out
+ *  of bytes before goes as flow control, except on batch POSTs, whose hold the byte window covers. Once the sender says
+ *  its credit ran out, or would run out of messages before a grant that rides reaches it, the window it ran out of
+ *  grows to what this side consumes in three of the sender's rounds plus the wait of this side's grant (a ride for
+ *  messages, the batch POSTs' hold for bytes), measured from the first frame after the channel was last quiet, and its
+ *  grant goes at once. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -184,9 +185,9 @@ class ReceiveCredit {
     this.sample = { at, bytes: this.consumedBytes, messages: this.consumedMessages }
   }
 
-  /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
-   *  rounds: its demand's round and the wait of this side's grant, a ride for a message window and a batch POST's hold
-   *  for a byte window; with no round, doubles a byte window it ran out of once two thirds of it were consumed. The
+  /** Grows each window the sender ran out of to what this side consumed since the sample in three rounds, each the
+   *  sender's round at its demand plus the wait of this side's grant: a ride for messages, the batch POSTs' hold for
+   *  bytes. With no such round, doubles a byte window it ran out of once two thirds of it were consumed. The
    *  other window grows with it where two messages show it runs out within a round; a byte window that grows takes the
    *  message window to the messages it holds at the sizes consumed. Never past half the event loop's time, nor while
    *  the owner holds enough. Returns whether a window grew. A growth starts the next sample, as does a message window's
@@ -196,8 +197,7 @@ class ReceiveCredit {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
     const senderRound = Number.isFinite(this.senderRound) ? this.senderRound : 0
-    // A message window that covers a ride costs next to no memory; a byte window would hold seconds of a fast
-    // sender's data, so its grants go at once instead.
+    // A byte window that covered a ride would hold seconds of a fast sender's data.
     const byteRound = senderRound + (this.owner.batchHoldMs?.() ?? 0)
     const round = senderRound + this.owner.rideMs()
     const now = performance.now()
@@ -238,9 +238,9 @@ class ReceiveCredit {
     if (refreshes) this.refresh()
   }
 
-  /** A grant for what was consumed. One the sender waits for, or would run out of messages before it rides, goes at
-   *  once and grows the windows. One it would run out of bytes before goes as flow control, unless this side holds its
-   *  grants for a batch POST. Any other rides. */
+  /** A grant for what was consumed. One the sender demanded goes at once and grows the windows, as does one it would
+   *  run out of messages before it rides. One it would run out of bytes before goes as flow control, or rides a batch
+   *  POST, whose hold the byte window covers. Any other rides. */
   private refresh(): void {
     if (this.demanded === 0) {
       const short = this.shortBeforeRide()

@@ -93,7 +93,7 @@ interface MuxConnection {
   demand(channel: MuxChannel, axes: number): void
   /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
   rideMs(): number
-  /** In ms, how long a grant that goes at once waits for the wire's next batch POST (`ClientChannelTransport.batchHoldMs`). */
+  /** In ms, the batch POSTs' heartbeat hold that byte credit is sized to (`CreditOwner.batchHoldMs`). */
   batchHoldMs(): number
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
@@ -128,8 +128,8 @@ type ClientChannelTransport = {
   /** In ms, how long a frame that rides waits at most for the next message up: the PING that fills an interval of
    *  silence, and where frames go in batch POSTs, the heartbeat's hold. */
   readonly rideMs: number
-  /** In ms, how long a frame that goes at once waits for the next batch POST: the heartbeat's hold; on the upload, and
-   *  over a WebSocket, none. */
+  /** In ms, the heartbeat's hold on batch POSTs, which byte credit is sized to (`CreditOwner.batchHoldMs`); on the
+   *  upload, and over a WebSocket, 0. */
   readonly batchHoldMs: number
   /** The link of the wire this transport carries, or of the one it opens next. */
   readonly link: WireLink

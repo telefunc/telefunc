@@ -8,7 +8,7 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 - **Prompt mark:** a mark (index 0) whose receipt goes as the receiver's task ends: `flow-control`, or `urgent-flow-control` where it carries a demand.
 - **Riding mark:** a mark (index 1, with the sender's u32 ms) behind lossy values, whose receipt waits for whatever the receiver sends next.
 - **Rider:** the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, the channels its side let go, grant rows), built as a message forms (`Ingress.takeRider()`).
-- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for an interval, or half one when the page PINGed (`WireSender.fillSilence`). Both are bare frames. A rider waits for one at the latest (`rideMs`).
+- **Silence filler:** the page's heartbeat `PING` after a ping interval of silence, and the server's `PONG`, sent only where it sent nothing for an interval, or half one when the page PINGed (`WireSender.fillSilence`). Both are bare frames, and the rider owed normally goes in the same message: it waits for one at the latest (`rideMs`). An SSE `PING` held past its deadline while a batch POST is out goes alone.
 - **`calm` / `measuring` / `contested`:** the sender's view of its path: no queue; a push with no rate measured yet; a queue, or a lossy value held for room.
 
 ## Who buys a message
@@ -16,9 +16,9 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 A standalone control message goes only for one of four buyers. All other feedback rides as the one cumulative receipt.
 
 1. **Prompt mark at half the send-ahead:** once `WIRE_MARK_MIN_BYTES` went unmarked and half of `room() + flight` is unmarked, at most every `WIRE_MARK_GAP_MS`. Before a rate is measured, the second mark of a busy run is prompt too, once the run has `WIRE_MARK_MIN_BYTES` in flight: its receipt's delivery rate spans the run from its start. While `measuring` or `contested`, one goes each cadence: `max(round, WIRE_MARK_GAP_MS, feedbackFloor)`.
-2. **Blocked ask or demand:** data waiting for room asks for an urgent receipt, and a lossy value waiting for room gets a prompt mark. Neither goes while an ask, or a prompt mark its receiver answers at once, is still unanswered. Channels whose credit ran out are named in one `RECEIPT_REQ` per task (`Demands`). A receiver whose sender would run out before a riding grant reaches it grants at once, as for a demand.
+2. **Blocked ask or demand:** data waiting for room asks for an urgent receipt, and a lossy value waiting for room gets a prompt mark. Neither goes while an ask, or a prompt mark its receiver answers at once, is still unanswered. Channels whose credit ran out are named in one `RECEIPT_REQ` per task (`Demands`). A demand marks the receiver's grant urgent. If the sender would run out of messages before a riding grant reaches it, the window can grow and a grant goes at once; if of bytes, the grant goes as `flow-control` on unbatched carriers and rides on SSE batch POSTs.
 3. **Receiver spread alarm:** `Ingress.marked()` compares each riding mark's arrival with the last one's, against their send times. The spread is in units of `max(SPREAD_SLACK_MS, Δsent / 8)`. Past 1 twice in a row, or past 3 once, the receipt it owes is promoted to `flow-control`, so a queue the calm sender can't see is reported.
-4. **Silence filler:** `PING` / `PONG`, which carries any rider owed.
+4. **Silence filler:** `PING` / `PONG`, which normally carries any rider owed; an SSE `PING` that passes a batch POST in flight goes alone.
 
 ## Sender states
 
@@ -65,7 +65,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
   WS down       Fragments, Ingress ◀──────── messages ──  SocketSender
   SSE down      Fragments, Ingress ◀────────── events ──  StreamSender
   SSE up stream StreamSender ── upload records ────────▶  Fragments, Ingress
-  SSE up batch  outbox ── POST (≥ 300 ms cadence) ─────▶  frames in order
+  SSE up batch  outbox ── batch POSTs ─────────────────▶  frames in order
 ```
 
 ## Key invariants
@@ -73,4 +73,4 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 - **Zero-copy broadcast fan-out:** Shared `PublishBody` buffers are passed to each socket without copying (Descriptor + payload messages on WS). Runtimes whose `send()` copies (Deno, Bun) or lacks `bufferedAmount` (workerd) account copies against `maxMemory`.
 - **Single-message client WS pieces:** Client-to-server WebSocket pieces go as one message per piece (Cloudflare bills per incoming WS message).
 - **Cold start & measured floor:** Before a delivery rate is measured, `room()` starts at 64 KiB and grows by acknowledged bytes. Once measured, `room()` keeps at least 64 KiB, and `rate × max(4 × (baseRtt + ackGap), 2 × WIRE_TURN_MS)` bytes where that is more.
-- **Batch POST cadence:** Regular frames batch at `max(now + 50 ms, lastPostStart + 300 ms)`. Control and `urgent-flow-control` frames flush immediately, `flow-control` receipts go with the next batch, and `acknowledgement` grants ride on the next POST. `413` / `Retry-After` shrinks POST batches without splitting individual frames.
+- **Batch POST cadence:** By default, regular frames and `flow-control` receipts are due at `max(now + 50 ms, lastPostStart + 300 ms)`, and the heartbeat `PING` after its hold (half a ping interval). Control and `urgent-flow-control` frames are due at once, as is a whole POST's worth: a due POST goes as the task ends without waiting out the throttle, or when the POST in flight returns. `acknowledgement` grants ride on the next POST. `413` / `Retry-After` shrinks POST batches without splitting individual frames.
