@@ -230,6 +230,9 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
+  /** `RosterClient`: its page is sent no presence, so nothing waits for its roster. */
+  rosterSettled(): void {}
+
   relayControl(body: PublishBody, hiddenMember: string | null): void {
     if (hiddenMember === null) this.relayEventBody(body)
   }

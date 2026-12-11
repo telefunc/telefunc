@@ -551,7 +551,7 @@ class MemoryRoomDriver implements RoomDriver {
   }
 
   /** Delivered in turn with the commits, as a commit is. */
-  relay(roomId: string, inc: string, payload: Uint8Array): void {
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     const room = this.rooms.get(roomId)
     if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return
     const incarnation = this.incarnation(room, inc)

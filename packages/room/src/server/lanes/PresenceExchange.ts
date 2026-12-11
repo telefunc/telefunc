@@ -33,9 +33,9 @@ type PresenceExchangeOptions = {
 /** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
  *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed of the
  *  members it wants, or all of it once it caught up. A process whose presence lane stops or may miss a relay forgets
- *  what the others relayed, and asks them for all of theirs once it delivers again; a relay lost while its lane stays
- *  up shows at the member's next change. Nothing is stored: a member's presence lives in the memory of the processes
- *  that follow the room. */
+ *  what the others relayed, and asks them for all of theirs once it delivers again; a relay the backend lost after
+ *  taking it shows at the member's next change. Nothing is stored: a member's presence lives in the memory of the
+ *  processes that follow the room. */
 class PresenceExchange {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
@@ -51,6 +51,9 @@ class PresenceExchange {
   private readonly pages = new Map<PresencePage, MemberWants>()
   /** The pages owed all of it: new, or behind. */
   private readonly catchingUp = new Set<PresencePage>()
+  /** The relays that failed in a row: only the first one's tick is armed again, so a backend that stays down gets
+   *  what failed with the next change or ask, never once per tick. */
+  private failedRelays = 0
 
   constructor({ incarnation, model, instance }: PresenceExchangeOptions) {
     this.incarnation = incarnation
@@ -160,9 +163,26 @@ class PresenceExchange {
   /** What the members owned here set since the last tick. */
   private relay(): void {
     if (this.outgoing.size === 0) return
-    const relay: PresenceRelay = { instance: this.instance, entries: [...this.outgoing] }
-    getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodePresenceRelay(relay))
+    const entries = [...this.outgoing]
     this.outgoing.clear()
+    void this.relayEntries(entries)
+  }
+
+  /** A relay the backend couldn't take goes again, but for the entries a newer value replaced, so a dropped clear
+   *  doesn't leave the member's last presence showing on the other processes. */
+  private async relayEntries(entries: PresenceEntry[]): Promise<void> {
+    const relay: PresenceRelay = { instance: this.instance, entries }
+    try {
+      await getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodePresenceRelay(relay))
+      this.failedRelays = 0
+    } catch {
+      if (this.model.closed) return
+      for (const [member, presence] of entries) {
+        if (this.outgoing.has(member) || (this.owned.get(member) ?? null) !== presence) continue
+        this.outgoing.set(member, presence)
+      }
+      if (++this.failedRelays === 1) this.tick.due()
+    }
   }
 
   /** Applies what came since the last tick; returns what it changed. */
