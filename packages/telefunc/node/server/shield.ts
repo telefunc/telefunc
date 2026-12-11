@@ -32,6 +32,7 @@ import pc from '@brillout/picocolors'
 import {
   assertShieldArg,
   isStandardSchema,
+  mapMaybePromise,
   validateArguments,
   type InferInputs,
   type InferOutput,
@@ -295,10 +296,7 @@ function shieldWithSchemas(args: unknown[]): Function {
 }
 
 function wrapShieldedHandler(handler: Function, parse: ShieldWrapper['parse']): Function {
-  const validate = (args: unknown[]) => {
-    const parsed = parse(args)
-    return isPromise(parsed) ? parsed.then(unwrapParsed) : unwrapParsed(parsed)
-  }
+  const validate = (args: unknown[]) => mapMaybePromise(parse(args), unwrapParsed)
   const telefunction = callValidated(handler, validate)
   shieldWrappers.set(telefunction, { handler, parse })
   return telefunction

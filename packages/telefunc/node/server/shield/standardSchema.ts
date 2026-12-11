@@ -1,6 +1,7 @@
 export { validateArguments }
 export { assertShieldArg }
 export { isStandardSchema }
+export { mapMaybePromise }
 export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -110,7 +111,7 @@ function validateArguments(
 ): unknown[] | string | Promise<unknown[] | string> {
   if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
   const results = startAll(shieldArgs, (shieldArg, i) => validateValue(shieldArg, args[i], [i]))
-  return then(results, collectArguments)
+  return mapMaybePromise(results, collectArguments)
 }
 function collectArguments(results: Validated<unknown>[]): unknown[] | string {
   const issues = collectIssues(results)
@@ -124,7 +125,7 @@ function validateValue(
   path: PropertyKey[],
 ): Validated<unknown> | Promise<Validated<unknown>> {
   if (isStandardSchema(shieldArg)) {
-    return then(shieldArg['~standard'].validate(input), (result) => prefixIssues(result, path))
+    return mapMaybePromise(shieldArg['~standard'].validate(input), (result) => prefixIssues(result, path))
   }
   if (!isPlainObject(input)) return { issues: [{ message: 'Expected an object', path }] }
   return validateFieldMap(shieldArg, input, path)
@@ -141,7 +142,7 @@ function validateFieldMap(
   const results = startAll(fields, (field, i) =>
     validateValue(fieldMap[field]!, present[i] ? input[field] : undefined, [...path, field]),
   )
-  return then(results, (validated) => collectFieldMap(fields, present, validated))
+  return mapMaybePromise(results, (validated) => collectFieldMap(fields, present, validated))
 }
 function collectFieldMap(fields: string[], present: boolean[], results: Validated<unknown>[]): Validated<unknown> {
   const issues = collectIssues(results)
@@ -193,7 +194,7 @@ function prefixIssues(result: StandardSchemaV1.Result<unknown>, path: PropertyKe
 }
 
 // Calls `fn` right away on a value that isn't a promise, so a synchronous validation stays synchronous
-function then<T, R>(value: T | Promise<T>, fn: (value: T) => R): R | Promise<R> {
+function mapMaybePromise<T, R>(value: T | Promise<T>, fn: (value: T) => R): R | Promise<R> {
   return isPromise(value) ? (value as Promise<T>).then(fn) : fn(value as T)
 }
 
