@@ -202,7 +202,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   seal(last: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
     assert(mode.kind === 'buffered' && !this.owed)
-    if (!this.admit(last)) return
+    // Not measured: the session moved off the wire, so its channels' frames it holds would count as the wire's own.
+    if (this.state !== 'open') return
     this.state = 'sealed'
     mode.queue.seal(last)
   }
