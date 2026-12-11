@@ -4,12 +4,12 @@ import { Demands } from '../../flowControl/Demands.js'
 import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
 import type { PathEstimate } from '../../flowControl/PathEstimate.js'
 import { TaskEnd } from '../../flowControl/TaskEnd.js'
-import type { Urgency } from '../../flowControl/credit.js'
+import type { SentUrgency } from '../../flowControl/credit.js'
 
 type WireLinkOptions = {
   path: PathEstimate
   /** Hands the wire a frame of its own, owed at `urgency`. */
-  send: (frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>) => void
+  send: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
   /** What its carrier sends as the task ends, behind the demands and the receipt the task raised. */
   endTask: () => void
 }
@@ -20,7 +20,7 @@ class WireLink implements IngressOwner {
   readonly ingress = new Ingress(this)
   readonly path: PathEstimate
   readonly demands: Demands
-  private readonly send: (frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>) => void
+  private readonly send: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
   private readonly taskEnd: TaskEnd
 
   constructor({ path, send, endTask }: WireLinkOptions) {
@@ -37,7 +37,7 @@ class WireLink implements IngressOwner {
   /** What the wire's parts owe goes as this task ends. */
   readonly touchTaskEnd = (): void => this.taskEnd.touch()
 
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void {
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency): void {
     this.send(frame, urgency)
   }
 

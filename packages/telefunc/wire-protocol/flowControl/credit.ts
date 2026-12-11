@@ -1,5 +1,5 @@
 export { BYTES_AXIS, MESSAGES_AXIS, creditWindowOf }
-export type { CreditOwner, Urgency }
+export type { CreditOwner, SentUrgency, Urgency }
 
 import { CREDIT_WINDOW_MAX_BYTES } from '../constants.js'
 
@@ -11,6 +11,8 @@ const MESSAGES_AXIS = 2
  *  feedback; an `acknowledgement` rides the next frame this side sends, at the latest its silence filler. Also its page
  *  frame kind. */
 type Urgency = 'urgent-flow-control' | 'acknowledgement' | 'flow-control'
+/** The urgency of a receipt that goes in a message of its own: an `acknowledgement` only rides. */
+type SentUrgency = Exclude<Urgency, 'acknowledgement'>
 
 /** What a channel's credits act through. */
 interface CreditOwner {

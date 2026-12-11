@@ -12,7 +12,7 @@ import type { ReceivedFrame } from './pairPublishes.js'
 import type { Session } from './Session.js'
 import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
-import type { Urgency } from '../../flowControl/credit.js'
+import type { SentUrgency, Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, ChannelFrame, GrantRow, SequencedEncoder } from '../../wire/frame.js'
 import type { ReconciledPayload, Want } from '../../wire/payloads.js'
@@ -27,7 +27,7 @@ import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
-type OutboundFrameKind = 'reconcile' | 'control' | Exclude<Urgency, 'acknowledgement'> | 'ack' | 'data' | 'heartbeat'
+type OutboundFrameKind = 'reconcile' | 'control' | SentUrgency | 'ack' | 'data' | 'heartbeat'
 
 /** A frame and its kind, which it keeps through every wait. `released`: it waited (held back, for headroom, or in the
  *  replay), and goes by the sooner of its kind's deadline and the release's. */
@@ -55,8 +55,6 @@ interface MuxChannel {
   _onDemand(axes: number, round: number): void
   /** It acknowledges what arrived since its last grant, which rides. */
   _acknowledge(): void
-  /** The page answered the newest of what arrived on it. */
-  _answered(): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
@@ -255,7 +253,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
       return encode.ackRes(ix, seq, ackedSeq, error, ACK_STATUS.ERROR)
     })
-    if (sent !== null && ackedSeq === lastSeq) channel._answered()
+    if (sent !== null && ackedSeq === lastSeq) channel._attach.receiveCredit.answered()
   }
 
   abortReasonLimit(channel: MuxChannel): AbortReasonLimit {

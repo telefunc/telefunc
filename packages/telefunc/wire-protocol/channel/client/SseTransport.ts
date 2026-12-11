@@ -482,7 +482,7 @@ class SseTransport implements UpgradeSource {
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
-        rider: () => link.ingress.riderIfChanged(),
+        rider: () => link.ingress.takeRider(),
         asking,
         touchTaskEnd: link.touchTaskEnd,
         // The request read all that waited: what waits for the drain went.
@@ -737,7 +737,7 @@ class SseTransport implements UpgradeSource {
     const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
     // The RECEIPT owed rides the POST, built as it forms.
-    const rider = this.link.ingress.riderIfChanged()
+    const rider = this.link.ingress.takeRider()
     if (rider !== null) this.carried.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength
@@ -996,7 +996,7 @@ class SseTransport implements UpgradeSource {
 
   /** Every request this transport makes. Its senders differ only in what they send and what
    *  a failure means to them, so that is all they say. */
-  private post(
+  private async post(
     body: BodyInit,
     signal: AbortSignal | undefined,
     extra?: { accept?: string; duplex?: 'half'; keepalive?: true },
@@ -1007,7 +1007,7 @@ class SseTransport implements UpgradeSource {
       [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
     }
     if (extra?.accept) headers.Accept = extra.accept
-    const request = this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
+    const response = await this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
       method: 'POST',
       headers,
       body,
@@ -1017,10 +1017,8 @@ class SseTransport implements UpgradeSource {
       duplex: extra?.duplex,
     })
     // The POST left once its answer came: one stuck behind the browser's connection cap, or one that failed, sent nothing.
-    return request.then((response) => {
-      this.heartbeat?.noteSent()
-      return response
-    })
+    this.heartbeat?.noteSent()
+    return response
   }
 
   /** The answer to a POST that went on `wire`, read; null where none came. `left` where the page left that wire

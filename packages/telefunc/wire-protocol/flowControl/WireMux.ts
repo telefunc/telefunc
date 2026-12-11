@@ -1,5 +1,5 @@
 export { WireMux, CONTROL_LANE, FIN_LANE, lossyOf }
-export type { BufferedWireQueue, Handing, Turn, WireQueue }
+export type { BufferedWireQueue, Handing, Turn, WireQueue, WireQueueOwner }
 
 import { Fifo } from '../../utils/Fifo.js'
 import { assert } from '../../utils/assert.js'
@@ -36,18 +36,24 @@ interface BufferedWireQueue extends WireQueue {
   /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
   receipt(receipt: Receipt, at: number): void
   readonly copiedBytes: number
-  /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
-  whenTaken(onTaken: () => void): void
-  /** Each message it forms carries what `rider` returns then: the RECEIPT this side owes. */
-  ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void
-  /** `touchTaskEnd` has its `endTask` run as the task ends: the wire's `TaskEnd`. */
-  endsTasksOn(touchTaskEnd: () => void): void
+  /** Binds the wire's sender, once, before the transport can take anything. */
+  bind(owner: WireQueueOwner): void
   /** What this task handed goes as it ends. */
   endTask(): void
   whenLetGo(onLetGo: () => void): void
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void
+}
+
+/** What a buffered wire queue calls back on the wire's sender. */
+type WireQueueOwner = {
+  /** Runs each time the transport took all that waited for it and asks for more. */
+  onTaken: () => void
+  /** What each message it forms carries then: the RECEIPT this side owes. */
+  rider: () => Uint8Array<ArrayBuffer> | null
+  /** Has its `endTask` run as the task ends: the wire's `TaskEnd`. */
+  touchTaskEnd: () => void
 }
 
 /** What a lane did with its turn: handed a unit, had none it may hand now, or keeps the turn till it may. */

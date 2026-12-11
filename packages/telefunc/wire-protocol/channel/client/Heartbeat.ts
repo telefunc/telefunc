@@ -4,7 +4,7 @@ type HeartbeatOptions = {
   intervalMs: number
   pongTimeoutMs: number
   /** Runs at each check. */
-  tick: () => void
+  beat: () => void
   send: () => void
   onDead: () => void
 }
@@ -15,7 +15,7 @@ type HeartbeatOptions = {
 class Heartbeat {
   readonly intervalMs: number
   readonly pongTimeoutMs: number
-  private readonly tick: () => void
+  private readonly beat: () => void
   private readonly send: () => void
   private readonly onDead: () => void
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -29,10 +29,10 @@ class Heartbeat {
   /** When the peer last said it took more of what was sent on the wire, or the heartbeat started. */
   private lastConfirmedAt = 0
 
-  constructor({ intervalMs, pongTimeoutMs, tick, send, onDead }: HeartbeatOptions) {
+  constructor({ intervalMs, pongTimeoutMs, beat, send, onDead }: HeartbeatOptions) {
     this.intervalMs = intervalMs
     this.pongTimeoutMs = pongTimeoutMs
-    this.tick = tick
+    this.beat = beat
     this.send = send
     this.onDead = onDead
   }
@@ -83,7 +83,7 @@ class Heartbeat {
       this.timer = null
       return this.onDead()
     }
-    this.tick()
+    this.beat()
     if (now - Math.max(this.lastSentAt, this.pingedAt) >= this.intervalMs) {
       this.pingedAt = now
       this.send()

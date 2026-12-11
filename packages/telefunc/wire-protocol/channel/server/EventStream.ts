@@ -7,7 +7,7 @@ import type { Receipt } from '../../wire/frame.js'
 import { encodeSseEvent, sseEvent } from '../../wire/SseEvents.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
-import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
+import { lossyOf, type BufferedWireQueue, type WireQueueOwner } from '../../flowControl/WireMux.js'
 import { PathEstimate } from '../../flowControl/PathEstimate.js'
 import { eventBytes, eventFrameBytes } from '../../wire/carrierBytes.js'
 import { assert } from '../../../utils/assert.js'
@@ -37,12 +37,8 @@ class EventStream implements BufferedWireQueue {
   private readonly events: Uint8Array<ArrayBuffer>[] = []
   private offset = 0
   private eventsBytes = 0
-  /** Runs once the stream took all that waited for it. */
-  private onTaken: (() => void) | null = null
-  /** The RECEIPT the wire owes, which rides each chunk (`ridesWith`). */
-  private rider: () => Uint8Array<ArrayBuffer> | null = () => null
-  /** Has `endTask` run as the task ends (`endsTasksOn`). */
-  private touchTaskEnd: (() => void) | null = null
+  /** The wire's sender, which binds itself as the stream opens, before the stream can take anything. */
+  private owner: WireQueueOwner | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
@@ -72,18 +68,10 @@ class EventStream implements BufferedWireQueue {
       unitBytes: eventBytes,
       frameBytes: eventFrameBytes,
       pingInterval: () => pingInterval,
-      rider: () => this.rider(),
+      rider: () => this.bound().rider(),
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
-      onTaken: () => {
-        // The mux's wire sender registers it as the stream opens, before the stream can take anything.
-        assert(this.onTaken !== null)
-        this.onTaken()
-      },
-      touchTaskEnd: () => {
-        // As `onTaken`, before anything is sent on the stream.
-        assert(this.touchTaskEnd !== null)
-        this.touchTaskEnd()
-      },
+      onTaken: () => this.bound().onTaken(),
+      touchTaskEnd: () => this.bound().touchTaskEnd(),
     })
   }
 
@@ -99,17 +87,14 @@ class EventStream implements BufferedWireQueue {
     this.beforeLetGo.onLetGo = onLetGo
   }
 
-  /** `onTaken` runs each time the stream took all that waited for it and asks for more. */
-  whenTaken(onTaken: () => void): void {
-    this.onTaken = onTaken
+  bind(owner: WireQueueOwner): void {
+    assert(this.owner === null)
+    this.owner = owner
   }
 
-  ridesWith(rider: () => Uint8Array<ArrayBuffer> | null): void {
-    this.rider = rider
-  }
-
-  endsTasksOn(touchTaskEnd: () => void): void {
-    this.touchTaskEnd = touchTaskEnd
+  private bound(): WireQueueOwner {
+    assert(this.owner !== null)
+    return this.owner
   }
 
   endTask(): void {

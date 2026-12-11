@@ -1039,7 +1039,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lifecycle.connectionLost(err)
   }
 
-  /** @internal Called on each of the page's heartbeats; see `ReceiveCredit.acknowledge`. */
+  /** @internal Called each ping interval by its wire's beat; see `ReceiveCredit.acknowledge`. */
   _acknowledge(): void {
     this.receiveCredit.acknowledge()
   }

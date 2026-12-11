@@ -214,9 +214,9 @@ describe("a mark's receipt", () => {
     ingress.release(4)
     await Promise.resolve()
     expect(sendReceipt).not.toHaveBeenCalled()
-    expect(decode(ingress.riderIfChanged() ?? new Uint8Array())).toMatchObject({ released: [4], rows: [] })
+    expect(decode(ingress.takeRider() ?? new Uint8Array())).toMatchObject({ released: [4], rows: [] })
     ingress.grant(5, () => ({ ix: 5, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
-    expect(decode(ingress.riderIfChanged() ?? new Uint8Array())).toMatchObject({ released: [], rows: [{ ix: 5 }] })
+    expect(decode(ingress.takeRider() ?? new Uint8Array())).toMatchObject({ released: [], rows: [{ ix: 5 }] })
   })
 
   test('a grant that rides goes as urgent as the receipt it rides with', async () => {
@@ -245,7 +245,7 @@ describe('riding marks', () => {
       await Promise.resolve()
       sent.push(sendReceipt.mock.calls.length > before ? (sendReceipt.mock.lastCall?.[1] ?? null) : null)
     }
-    return { sent, rider: ingress.riderIfChanged() }
+    return { sent, rider: ingress.takeRider() }
   }
 
   test('owe a receipt that only rides, through jitter within the slack', async () => {

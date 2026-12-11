@@ -3,7 +3,7 @@ export type { IngressOwner }
 
 import { LOSSY_RTT_WINDOW_MS } from '../constants.js'
 import { encode, type GrantRow, type ReceiptReq } from '../wire/frame.js'
-import type { Urgency } from './credit.js'
+import type { SentUrgency, Urgency } from './credit.js'
 
 /** A riding mark that arrived this much later after the one before than it was sent, or an eighth of the time between
  *  their sends if more, spread out behind a queue. */
@@ -11,8 +11,8 @@ const SPREAD_SLACK_MS = 30
 
 /** Sends the RECEIPTs of a wire's ingress, and reads its channels' grants. */
 interface IngressOwner {
-  /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`riderIfChanged`). */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Exclude<Urgency, 'acknowledgement'>): void
+  /** Sends `frame` now, owed at `urgency`: a receipt that only rides goes as a message's rider (`takeRider`). */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency): void
   /** Has the ingress's `endTask` run as this task ends: the wire's `TaskEnd`. */
   touchTaskEnd(): void
 }
@@ -109,8 +109,8 @@ class Ingress {
     this.owner.sendReceipt(this.take(), urgency)
   }
 
-  /** The receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
-  riderIfChanged(): Uint8Array<ArrayBuffer> | null {
+  /** Takes the receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
+  takeRider(): Uint8Array<ArrayBuffer> | null {
     return this.owed === null ? null : this.take()
   }
 

@@ -101,8 +101,7 @@ function messageOf(frames: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
   return message.subarray(0, at)
 }
 
-/** What the server's channel memory holds, and the most it held since the last `openUnreadEventStream()` or
- *  `openChannelPair()`. */
+/** What the server's channel memory holds, and the most it held since the last `openChannelPair()`. */
 async function channelMemory(): Promise<ChannelMemoryPeak & { total: number }> {
   await runServerAction('channelMemory')
   return JSON.parse(defined((await serverState()).channelMemory, 'channelMemory'))

@@ -354,11 +354,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.receiveCredit.acknowledge()
   }
 
-  /** @internal */
-  _answered(): void {
-    this.receiveCredit.answered()
-  }
-
   protected onPeerMessage(data: string, bytes: number): void {
     const t0 = performance.now()
     try {

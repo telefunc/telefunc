@@ -67,7 +67,7 @@ class PathEstimate {
   sent = 0
   took = 0
   /** What the receiver had read when a busy run last began. */
-  private tookAtEmpty = 0
+  private tookAtRunStart = 0
   /** Where and when the passes since the last that ended with nothing waiting began; null before their first bytes. */
   private from: Start | null = null
   private readonly marks: Mark[] = []
@@ -168,7 +168,7 @@ class PathEstimate {
     if (this.from === null && this.markedUpTo <= this.took && this.flight < WIRE_MARK_MIN_BYTES) {
       const now = performance.now()
       this.busy = this.nextMark
-      this.tookAtEmpty = this.took
+      this.tookAtRunStart = this.took
       // The next delivery rate spans from now, and counts only the bytes handed from now.
       this.deliveredFrom = this.sent
       this.deliveredAt = now
@@ -318,7 +318,8 @@ class PathEstimate {
     const forward = arrived - mark.at
     const back = at - (arrived + hold)
     this.forwardLeast.add(forward, at)
-    // The spanned mark's own leg too: the first of a busy run rides its first bytes, onto an empty path.
+    // The spanned mark's own leg too: the first of a busy run rides its first bytes, onto a path with less than a
+    // mark's worth in flight.
     this.forwardLeast.add(forward - lag, at)
     this.backLeast.add(back, at)
     // The forward leg and the least way back: a receipt that waited on its way says nothing of the path's.
@@ -431,7 +432,7 @@ class PathEstimate {
   room(): number {
     const { flight } = this
     if (!this.measured || !Number.isFinite(this.baseRtt))
-      return WIRE_SEND_AHEAD_MIN_BYTES + this.took - this.tookAtEmpty - flight
+      return WIRE_SEND_AHEAD_MIN_BYTES + this.took - this.tookAtRunStart - flight
     const ahead = Math.max(WIRE_SEND_AHEAD_ROUND_TRIPS * (this.baseRtt + this.ackGap), 2 * WIRE_TURN_MS)
     return Math.max(WIRE_SEND_AHEAD_MIN_BYTES, this.rate * ahead) - flight
   }

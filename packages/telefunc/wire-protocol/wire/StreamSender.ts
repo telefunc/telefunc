@@ -124,7 +124,7 @@ class StreamSender {
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
     waiting.settle(CONTROL_LANE)
-    if (!this.asking) return this.endPass()
+    if (!this.asking) return this.endTask()
     const { turn, whole } = path.sizes(this.pingInterval())
     let blocked = false
     waiting.turns((lane) => {
@@ -147,7 +147,7 @@ class StreamSender {
     })
     const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
-    this.endPass()
+    this.endTask()
     // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
     path.rests(waiting.size > 0)
     if (this.asking && waiting.size === 0) this.onTaken?.()
@@ -166,13 +166,9 @@ class StreamSender {
     this.asking = this.flush()
   }
 
-  /** As the task ends, the wire's own frames it handed go to the stream. */
+  /** The stream takes what was written, the RECEIPT owed riding it: as the task ends, and as a pass over what waits
+   *  ends. */
   endTask(): void {
-    this.endPass()
-  }
-
-  /** The stream takes what the pass wrote, the RECEIPT owed riding it. */
-  private endPass(): void {
     if (!this.written) return
     const rider = this.rider()
     if (rider !== null) this.hand(rider)

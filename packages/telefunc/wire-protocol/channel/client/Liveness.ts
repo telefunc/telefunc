@@ -66,7 +66,7 @@ class Liveness {
     const heartbeat = new Heartbeat({
       intervalMs,
       pongTimeoutMs: pingDeadline(intervalMs, transport.type),
-      tick: () => this.owner.onBeat(),
+      beat: () => this.owner.onBeat(),
       send: () => transport.sendPing(),
       onDead: () => this.owner.onWireLate(transport),
     })
