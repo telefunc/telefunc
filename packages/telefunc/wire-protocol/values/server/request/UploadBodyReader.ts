@@ -3,8 +3,7 @@ export { UploadBodyReader }
 import type { Readable } from 'node:stream'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
-import { FrameReader } from '../../../wire/FrameReader.js'
-import type { StreamTruncatedError } from '../../../wire/StreamTruncatedError.js'
+import { FrameReader, type StreamTruncatedError } from '../../../wire/FrameReader.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire/protocolViolation.js'
 
 /** Reads a framed metadata envelope followed by files in their declared order. */

@@ -1,11 +1,10 @@
-export { FrameReader, OversizeFrameError, ReadableChunks }
+export { FrameReader, OversizeFrameError, ReadableChunks, StreamTruncatedError }
 export type { ChunkSource }
 
 import type { Readable } from 'node:stream'
 import { markErrorClass } from '../../shared/markErrorClass.js'
 import { assert } from '../../utils/assert.js'
 import { concatAll, decodeU32 } from './envelope.js'
-import { StreamTruncatedError } from './StreamTruncatedError.js'
 import { releaseOrCancel } from '../../workarounds/workerdReaderReleaseLock.js'
 
 /** Shared sentinel — avoids zero-length subarray views that pin large ArrayBuffers. */
@@ -30,6 +29,29 @@ class OversizeFrameError extends Error {
 }
 
 markErrorClass(OversizeFrameError, 'OversizeFrameError')
+
+/** Who stopped the request body short: its client, which left (also where a read failed and nothing says why, which a
+ *  Web runtime's body does as its client leaves); the body itself, which ended mid-frame; or the server, which answered
+ *  or let it go before reading it to its end. */
+type StoppedBy = 'client' | 'body' | 'server'
+
+const STOPPED_BY: Record<StoppedBy, string> = {
+  client: 'The client disconnected before the end of the request body',
+  body: 'The request body ended before its end',
+  server: 'The server answered before reading the request body to its end',
+}
+
+/** The request body stopped short. Typed so error sinks discriminate an expected truncation from a real server bug by
+ *  class, not message text; the message says who stopped it. */
+class StreamTruncatedError extends Error {
+  readonly by: StoppedBy
+  constructor(by: StoppedBy, options?: ErrorOptions) {
+    super(STOPPED_BY[by], options)
+    this.by = by
+  }
+}
+
+markErrorClass(StreamTruncatedError, 'StreamTruncatedError')
 
 /** `draining`: reads stopped (`stopped` says why) while the rest of the body is read and discarded, so the host can
  *  reuse the connection. `released`: the source is let go. */

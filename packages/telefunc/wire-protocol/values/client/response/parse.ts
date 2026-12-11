@@ -7,7 +7,7 @@ import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { abortable, throwIfAborted } from '../../../../client/remoteTelefunctionCall/errors.js'
+import { throwIfAborted } from '../../../../client/remoteTelefunctionCall/errors.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
@@ -57,7 +57,7 @@ async function parseResponse(
     }
 
     // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-    const body = await abortable(callContext, () => response.text())
+    const body = await response.text()
     return await reviveResponse(body, callContext, connection, null)
   } catch (err) {
     for (const close of callContext.requestCloseHandlers) void closeOnFailure(close)
