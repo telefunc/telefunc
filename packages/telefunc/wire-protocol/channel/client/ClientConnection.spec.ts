@@ -234,11 +234,8 @@ describe('SSE batch POSTs behind a size cap', () => {
       })
       expect(postBytes([grant, barrier])).toBeGreaterThan(limit)
       transport.sendFrame({ kind: 'acknowledgement', frame: grant })
-      const emitted = await transport.emitBarrier(
-        () => ({ kind: 'reconcile', frame: barrier }),
-        new AbortController().signal,
-      )
-      expect(emitted).toBe('emitted')
+      transport.seal(barrier)
+      await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
       expect(posts.filter(({ tags }) => tags.includes(TAG.BARRIER)).map(({ status }) => status)).toEqual([200])
     } finally {
       transport.dispose()

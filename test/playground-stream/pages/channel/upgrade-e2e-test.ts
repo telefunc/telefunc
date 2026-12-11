@@ -183,8 +183,9 @@ function testUpgrade(lane: LaneView) {
 
   if (!expectsUpgrade) return
 
-  // The server moves a page's publishes to the WebSocket at the barrier, and the page takes that wire over once the
-  // barrier's POST answers. Holding that answer lands a publish between the two, whole or with its body's end after.
+  // The server moves a page's publishes to the WebSocket at the barrier, and ends the old wire with a FIN; the page
+  // takes the WebSocket's frames once that FIN came. Holding the FIN lands a publish between the two, whole or with its
+  // body's end after.
   for (const { bytes, what, bodyHeld } of [
     { bytes: 1024, what: 'arrives whole', bodyHeld: false },
     { bytes: 4 * 1024 * 1024, what: 'starts arriving', bodyHeld: true },
@@ -223,25 +224,48 @@ function testUpgrade(lane: LaneView) {
   }
 }
 
-/** Routes `target`'s wires through the test: the barrier's POST is answered only by `flip()`, which then passes what it
- *  held of the page's WebSocket past `heldPast` bytes, once the page's first send after the flip shows it took the wire. */
+/** Routes `target`'s wires through the test: the old wire's FIN, the server's commit, reaches the page only by
+ *  `flip()`, which then passes what it held of the page's WebSocket past `heldPast` bytes, once the page's first send
+ *  after the commit shows it took the wire. */
 async function holdFlip(target: Page, heldPast: number) {
   const held: Buffer[] = []
   let counted = false
   let passed = 0
   let toPage: WebSocketRoute | undefined
-  let allowFlip: () => void
-  const flipAllowed = new Promise<void>((resolve) => (allowFlip = resolve))
   let tookWire: () => void
   const tookWireP = new Promise<void>((resolve) => (tookWire = resolve))
   let serverCommitted: () => void
   const committed = new Promise<void>((resolve) => (serverCommitted = resolve))
-  await target.route(/\/_telefunc/, async (route) => {
-    if (!route.request().postDataBuffer()?.includes('upgradeId')) return route.fallback()
-    const answer = await route.fetch()
-    serverCommitted()
-    await flipAllowed
-    await route.fulfill({ response: answer })
+  await target.exposeFunction('telefuncFinHeld', () => serverCommitted())
+  // The page's event streams are read through a stream that stops at the first FIN event, `data: ` and the FIN frame's
+  // base64url, until the test releases it.
+  await target.addInitScript(() => {
+    const finEvent = 'data: AwAAAAAAAA\n'
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    window.releaseTelefuncFin = release
+    let finHeld = false
+    const fetch = window.fetch
+    window.fetch = async (...args) => {
+      const response = await fetch(...args)
+      const { body } = response
+      if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
+      const decoder = new TextDecoder()
+      let tail = '\n'
+      const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
+        async transform(chunk, controller) {
+          const text = tail + decoder.decode(chunk, { stream: true })
+          tail = text.slice(-finEvent.length)
+          if (!finHeld && text.includes(`\n${finEvent}`)) {
+            finHeld = true
+            window.telefuncFinHeld?.()
+            await released
+          }
+          controller.enqueue(chunk)
+        },
+      })
+      return new Response(body.pipeThrough(holdsFin), response)
+    }
   })
   await target.routeWebSocket(/\/_telefunc/, (ws) => {
     const server = ws.connectToServer()
@@ -262,7 +286,7 @@ async function holdFlip(target: Page, heldPast: number) {
     countFromHere: () => void (counted = true),
     passedBytes: () => passed,
     flip: async () => {
-      allowFlip()
+      await target.evaluate(() => window.releaseTelefuncFin?.())
       await tookWireP
       counted = false
       if (toPage === undefined) throw new Error("the page's WebSocket wasn't routed")
@@ -277,6 +301,9 @@ declare global {
     /** The across-flip row's publish of `bytes`, and its send once the page took the new wire. */
     publishAcrossFlip?: (bytes: number) => Promise<unknown>
     sendAcrossFlip?: () => Promise<unknown>
+    /** `holdFlip`'s: the page's old wire's FIN reached it and is held, and what releases it. */
+    telefuncFinHeld?: () => void
+    releaseTelefuncFin?: () => void
   }
 }
 

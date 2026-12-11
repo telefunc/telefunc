@@ -117,6 +117,9 @@ function parseLengthPrefixed(buf: Uint8Array): Uint8Array[] {
   return out
 }
 
+/** A batch POST the scripted server read: its frames, and what it answered, `lost` where the page got no answer. */
+type Post = { frames: DecodedFrame[]; status: number | 'lost' }
+
 type Harness = {
   ix: number
   probe: FakeWebSocket
@@ -128,13 +131,24 @@ type Harness = {
   dispatched: DecodedFrame[]
   connection: ClientConnection
   channel: MuxChannel
+  /** The batch POSTs after the open, in order. */
+  posts: Post[]
+}
+
+type UpgradeOptions = {
+  holdUpload?: boolean
+  /** The server refuses the streaming upload: the page sends in batch POSTs, which a proxy refuses past `limit` bytes.
+   *  `loseBarrierAnswer`: the POST that carries the barrier reaches the server, and its answer never reaches the page. */
+  batch?: { limit?: number; retryAfterS?: number; loseBarrierAnswer?: boolean }
+  /** Runs once the wire is open, before the probe's READY. */
+  beforeReady?: (connection: ClientConnection, channel: MuxChannel) => void
 }
 
 /** Connect over SSE, reconcile, let the client probe WS, answer PREPARE with READY, and stop at
  *  the moment the barrier has been emitted — the start of the join, before either completion frame lands.
  *  `holdUpload`: the server stops reading the streaming upload partway into the record after its metadata, and sends a
  *  RECEIPT_REQ, until the barrier was emitted. */
-async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
+async function upgradeToBarrier({ holdUpload = false, batch, beforeReady }: UpgradeOptions = {}): Promise<Harness> {
   const dispatched: DecodedFrame[] = []
   const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
@@ -150,6 +164,7 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const uploadRead = holdUpload ? new Promise<void>((resolve) => (releaseUpload = resolve)) : Promise.resolve()
   const { promise: uploadEnded, resolve: uploadEnd } = createDeferred<DecodedFrame[]>()
   const uploaded: DecodedFrame[] = []
+  const posts: Post[] = []
 
   const onUpstreamFrame = (frame: DecodedFrame) => {
     if (frame.tag === TAG.BARRIER) resolveBarrier({ upgradeId: frame.payload.upgradeId })
@@ -158,14 +173,25 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   const fetchImpl = (async (_url: string, init: RequestInit) => {
     const body = init.body as unknown
     if (body instanceof Blob) {
-      const frames = parseLengthPrefixed(new Uint8Array(await body.arrayBuffer()))
+      const raw = new Uint8Array(await body.arrayBuffer())
+      const frames = parseLengthPrefixed(raw)
       const metadata = JSON.parse(new TextDecoder().decode(frames[0]!))
-      for (const raw of frames.slice(1)) {
-        const frame = decode(bytes(raw))
+      const decoded = frames.slice(1).map((frame) => decode(bytes(frame)))
+      if (!metadata.streamResponse && raw.byteLength > (batch?.limit ?? Infinity)) {
+        posts.push({ frames: decoded, status: 413 })
+        const retryAfter = batch?.retryAfterS === undefined ? undefined : { 'Retry-After': String(batch.retryAfterS) }
+        return new Response('', { status: 413, headers: retryAfter })
+      }
+      for (const frame of decoded) {
         if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
         onUpstreamFrame(frame)
       }
-      if (!metadata.streamResponse) return new Response('', { status: 200 })
+      if (!metadata.streamResponse) {
+        const lost = batch?.loseBarrierAnswer === true && decoded.some((frame) => frame.tag === TAG.BARRIER)
+        posts.push({ frames: decoded, status: lost ? 'lost' : 200 })
+        if (lost) throw new TypeError('Failed to fetch')
+        return new Response('', { status: 200 })
+      }
       downstream.open()
       downstream.push(reconciled({ ix, sessionId }))
       return new Response(downstream.stream as BodyInit, {
@@ -173,6 +199,8 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
         headers: { 'Content-Type': 'text/event-stream' },
       })
     }
+    // A server that refuses the streaming upload leaves the page in batch POSTs.
+    if (batch) return new Response('', { status: 400 })
     // Long-lived upstream POST: ack it (that is what keeps the client in duplex mode), then hold
     // the response open and read frames as the client pushes them, as the real server does.
     downstream.push(encode.streamRequestOpenAck())
@@ -226,16 +254,19 @@ async function upgradeToBarrier({ holdUpload = false } = {}): Promise<Harness> {
   }
   const probe = defined(FakeWebSocket.last)
   const prepared = defined(probe.sent.find((frame) => frame.tag === TAG.PREPARE))
+  beforeReady?.(connection, channel)
   probe.deliver(encode.ready({ upgradeId: prepared.payload.upgradeId, earlyBytes: UPGRADE_EARLY_BYTES }))
   if (holdUpload) {
     await settle()
     releaseUpload()
   }
 
-  const barrier = await Promise.race([barrierSent, settle().then(() => null)])
+  // A refusal's wait holds the barrier back as long.
+  const waited = settle().then(() => delay(1_000 * (batch?.retryAfterS ?? 0)))
+  const barrier = await Promise.race([barrierSent, waited.then(() => null)])
   expect(barrier, 'the client should have emitted its barrier').not.toBeNull()
 
-  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel }
+  return { ix, probe, barrierSent, uploadEnded, pushOld: downstream.push, dispatched, connection, channel, posts }
 }
 
 /** What the page reports as uncaught from here on: what a frame's handling throws, rethrown in a microtask. */
@@ -323,5 +354,55 @@ describe('SSE→WS handoff join', () => {
     await settle()
     expect(reported).toEqual([new ProtocolViolationError('RECONCILED of another upgrade')])
     expect(h.dispatched, 'the join must still be waiting for its own RECONCILED').toEqual([])
+  })
+})
+
+describe('SSE→WS handoff over batch POSTs', () => {
+  /** What the POSTs the server took carried, by tag and seq, in order. */
+  const taken = (posts: Post[]) =>
+    posts
+      .filter(({ status }) => status !== 413)
+      .flatMap(({ frames }) => frames)
+      .filter((frame) => frame.tag === TAG.TEXT || frame.tag === TAG.BARRIER)
+      .map((frame) => (frame.tag === TAG.TEXT ? `text ${frame.seq}` : 'barrier'))
+  /** Three data frames past what a POST under `limit` takes, queued as the probe's READY comes. Once a refusal halves
+   *  the POSTs, each goes alone, with room for the barrier beside it. */
+  const queueData = (limit: number) => (connection: ClientConnection, channel: MuxChannel) => {
+    const text = `"${'x'.repeat(limit / 3)}"`
+    for (let i = 0; i < 3; i++) connection.sendSequenced(channel, 'data', encode.text, text)
+  }
+
+  // Refused with a wait to keep, the data is held through it, and the barrier waits behind it.
+  test.each([undefined, 1])(
+    'a POST a proxy refused for its size, Retry-After %s, goes again in smaller ones, the barrier last, once',
+    async (retryAfterS) => {
+      const limit = 4 * 1024
+      const h = await upgradeToBarrier({ batch: { limit, retryAfterS }, beforeReady: queueData(limit) })
+      await settle()
+      expect(h.posts.filter(({ status }) => status === 413)).not.toHaveLength(0)
+      expect(taken(h.posts)).toEqual(['text 1', 'text 2', 'text 3', 'barrier'])
+      expect(h.posts.at(-1)?.frames.at(-1)?.tag).toBe(TAG.BARRIER)
+    },
+  )
+
+  test('a barrier whose POST got no answer goes no more, and the join completes', async () => {
+    const h = await upgradeToBarrier({ batch: { loseBarrierAnswer: true } })
+    const { upgradeId } = await h.barrierSent
+    await settle()
+    expect(h.posts.filter(({ frames }) => frames.some((frame) => frame.tag === TAG.BARRIER))).toHaveLength(1)
+
+    h.probe.deliver(encode.text(h.ix, '"new-1"', 2))
+    h.pushOld(encode.text(h.ix, '"old-1"', 1))
+    // A mark the server waits on, on the old wire after its barrier: the page answers it on no wire, as the old one
+    // sends nothing more, through a wait past the POST throttle, which a receipt would wait out.
+    h.pushOld(encode.receiptReq(2, { roundUs: 0, rows: [] }))
+    await delay(500)
+    h.probe.deliver(reconciled({ ix: h.ix, sessionId: crypto.randomUUID(), upgradeId }))
+    h.pushOld(encode.fin())
+    await settle()
+    expect(texts(h.dispatched)).toEqual(['"old-1"', '"new-1"'])
+    expect(h.probe.readyState, 'the page stays on the WebSocket').toBe(FakeWebSocket.OPEN)
+    expect(h.posts.filter(({ frames }) => frames.some((frame) => frame.tag === TAG.BARRIER))).toHaveLength(1)
+    expect(h.posts.at(-1)?.frames.at(-1)?.tag).toBe(TAG.BARRIER)
   })
 })

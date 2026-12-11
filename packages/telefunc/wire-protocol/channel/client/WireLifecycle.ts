@@ -770,7 +770,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** One attempt, then what its end leaves to the connection. However it ends, the RECONCILE a registration owes goes
    *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
-    const wire = this.wire
     const to = new WsTransport({ session: this.connectionOptions.session, owner: this })
     let end: AttemptEnd
     try {
@@ -795,14 +794,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       case 'not-ready':
         if (!this.exchange.reconcileOwed) this.drainBufferedFramesToWire()
         break
-      case 'not-emitted':
-        if (!this.exchange.reconcileOwed) this.drainBufferedFramesToWire()
-        void this.upgradeOnceDrained(from)
-        break
-      case 'stranded':
-        // Reconnect if the server may have accepted a barrier for a probe that has disappeared.
-        if (this.wire === wire) this.dropWire(from)
-        break
       case 'flipped':
         // The barrier is the WebSocket's RECONCILE: it beats from here, as any wire does from its RECONCILE, and the
         // server, which judges it from the barrier on, hears from the page while its RECONCILED is on the way.
@@ -812,12 +803,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         break
     }
     this.onReconcileDue()
-  }
-
-  /** An attempt that ended without its barrier goes again once the outbox drained. */
-  private async upgradeOnceDrained(from: UpgradeSource): Promise<void> {
-    await from.drained()
-    this.maybeUpgrade()
   }
 
   /** A completion frame of the join, applied once the connection flipped: FIN from the old wire, RECONCILED from the

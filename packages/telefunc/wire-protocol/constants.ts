@@ -103,9 +103,6 @@ export const SESSION_HOME_HEADER = 'x-telefunc-home'
 
 // ===== SSE -> WS upgrade =====
 
-/** Batch mode: the barrier's wait for the POST out; one still out then is an upload, and the upgrade waits for the drain. */
-export const UPGRADE_DRAIN_TIMEOUT_MS = 2_000
-
 /** Post-flip wait: FIN on the old wire from the flip or its last delivery if later, RECONCILED on the new one. */
 export const UPGRADE_HANDOFF_JOIN_TIMEOUT_MS = 2_000
 

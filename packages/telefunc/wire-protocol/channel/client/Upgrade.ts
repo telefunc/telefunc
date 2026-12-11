@@ -1,15 +1,5 @@
 export { Upgrade }
-export type {
-  AttemptEnd,
-  BarrierEmission,
-  JoinRelease,
-  ProbeOwner,
-  ProbeSession,
-  ProbeWire,
-  UpgradeOwner,
-  UpgradeSource,
-  UpgradeTarget,
-}
+export type { AttemptEnd, JoinRelease, ProbeOwner, ProbeSession, ProbeWire, UpgradeOwner, UpgradeSource, UpgradeTarget }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type { ClientChannelTransport, OutboundFrame } from './ClientConnection.js'
@@ -54,9 +44,6 @@ type ProbeSession = {
   probeHeartbeat: Heartbeat
 }
 
-/** Kept apart, as recovery differs: `emitted` may have reached the server, `not-emitted` leaves the wire usable. */
-type BarrierEmission = 'emitted' | 'not-emitted'
-
 /** What an attempt asks of the connection between its steps. */
 type AttemptHooks = {
   /** Settles once the RECONCILE in flight has its RECONCILED, which may name a channel the barrier lists. */
@@ -70,16 +57,14 @@ type AttemptHooks = {
 }
 
 /** How an attempt ended: `'aborted'` before its barrier, its probe gone or never opened; `'not-ready'` without a
- *  matching READY; `'not-emitted'` with its barrier never sent, so the old wire stays usable; `'stranded'` aborted
- *  after its barrier went; `'flipped'` onto the new wire, with the completion frames the probe delivered before, in
- *  order, for the connection to apply before it calls `tryComplete`. */
-type AttemptEnd =
-  | { tag: 'aborted' | 'not-ready' | 'not-emitted' | 'stranded' }
-  | { tag: 'flipped'; completion: ReceivedFrame[] }
+ *  matching READY; `'flipped'` onto the new wire, with the completion frames the probe delivered before, in order, for
+ *  the connection to apply before it calls `tryComplete`. */
+type AttemptEnd = { tag: 'aborted' | 'not-ready' } | { tag: 'flipped'; completion: ReceivedFrame[] }
 
 /** The wire an upgrade moves FROM: it has to carry the barrier as its last frame. */
 type UpgradeSource = ClientChannelTransport & {
-  emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission>
+  /** Ends the wire's uplink with `last`, behind everything it holds; it sends nothing after. */
+  seal(last: Uint8Array<ArrayBuffer>): void
   /** When the wire last delivered part of a frame and not its end. */
   readonly frameCrossingAt: number
 }
@@ -343,9 +328,7 @@ class Upgrade implements ProbeOwner {
         deferredOmitted: [],
       }
       hooks.beforeBarrier()
-      const emission = await from.emitBarrier(() => hooks.barrier(ready.session), attempt.signal)
-      if (emission === 'not-emitted') return { tag: 'not-emitted' }
-      if (attempt.signal.aborted) return { tag: 'stranded' }
+      from.seal(hooks.barrier(ready.session).frame)
       hooks.adopt(to)
       adopted = true
       return { tag: 'flipped', completion: this.flip(to) }
