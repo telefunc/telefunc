@@ -2,7 +2,15 @@ export { Ingress }
 export type { IngressOwner }
 
 import { LOSSY_RTT_WINDOW_MS } from '../constants.js'
-import { encode, type GrantRow, type ReceiptReq } from '../wire/frame.js'
+import {
+  RECEIPT_ROW_BYTES,
+  RECEIPT_SPAN_BYTES,
+  RECEIPT_TIMING_BYTES,
+  encode,
+  type GrantRow,
+  type ReceiptReq,
+} from '../wire/frame.js'
+import { HEADER } from '../wire/header.js'
 import type { SentUrgency, Urgency } from './credit.js'
 
 /** A riding mark that arrived this much later after the one before than it was sent, or an eighth of the time between
@@ -109,14 +117,24 @@ class Ingress {
     this.owner.sendReceipt(this.take(), urgency)
   }
 
-  /** Takes the receipt owed, built as a message forms so that it rides it, or null where nothing is owed. */
-  takeRider(): Uint8Array<ArrayBuffer> | null {
-    return this.owed === null ? null : this.take()
+  /** Takes the receipt owed, built as a message forms so that it rides it, or null where nothing is owed. Within
+   *  `maxBytes`, it carries the grants and releases that fit and owes the rest, or is null where none of it fits. */
+  takeRider(maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
+    if (this.owed === null || this.headBytes() > maxBytes) return null
+    return this.take(maxBytes)
   }
 
-  /** The receipt owed, as it goes now. */
-  private take(): Uint8Array<ArrayBuffer> {
+  /** The bytes of the receipt owed ahead of its releases and rows: its header, flags and timing. */
+  private headBytes(): number {
+    const { latest, prior } = this
+    if (latest === null) return HEADER + 1
+    return HEADER + 1 + RECEIPT_TIMING_BYTES + (hasSpan(prior, latest) ? RECEIPT_SPAN_BYTES : 0)
+  }
+
+  /** The receipt owed, as it goes now, in at most `maxBytes`. */
+  private take(maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> {
     const now = performance.now()
+    let room = maxBytes - this.headBytes()
     const { latest, prior } = this
     const timing =
       latest === null
@@ -125,18 +143,38 @@ class Ingress {
             mark: latest.mark,
             arrivedMs: Math.floor(latest.read.at) >>> 0,
             writtenMs: Math.floor(now) >>> 0,
-            span: prior === null || prior.read.n === latest.read.n ? null : spanOf(prior, latest),
+            span: hasSpan(prior, latest) ? spanOf(prior, latest) : null,
           }
     if (latest !== null) this.prior = latest
     this.latest = null
+    // Rows before releases, as the server applies them.
     const rows: GrantRow[] = []
-    for (const row of this.rows.values()) rows.push(row())
-    this.rows.clear()
-    const released = [...this.released]
-    this.released.clear()
-    this.owed = null
+    for (const [ix, row] of this.rows) {
+      if (room < RECEIPT_ROW_BYTES) break
+      rows.push(row())
+      this.rows.delete(ix)
+      room -= RECEIPT_ROW_BYTES
+    }
+    const released: number[] = []
+    for (const ix of this.released) {
+      // The first release also takes the u16 count ahead of them.
+      const size = released.length === 0 ? 4 : 2
+      if (room < size) break
+      released.push(ix)
+      this.released.delete(ix)
+      room -= size
+    }
+    if (this.rows.size === 0 && this.released.size === 0) this.owed = null
     return encode.receipt({ frontier: this.frontier >>> 0, timing, released, rows })
   }
+}
+
+/** Whether a receipt naming `latest` spans back to `prior`, read apart from it. */
+function hasSpan(
+  prior: { mark: number; read: Read } | null,
+  latest: { read: Read },
+): prior is { mark: number; read: Read } {
+  return prior !== null && prior.read.n !== latest.read.n
 }
 
 /** The µs between two marks' reads, as a receipt's span says it. */

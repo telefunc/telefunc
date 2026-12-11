@@ -740,6 +740,8 @@ declare global {
     requestKinds?: RequestKind[]
     /** How many requests the page had made when its network last came back. */
     onlineAt?: number
+    /** The index in `requestKinds` of each SSE open whose event stream acknowledged a streaming upload. */
+    uploadAcks?: number[]
     /** Resolves once the browser may send the upload the page is about to make. */
     beforeUpload?: () => Promise<void>
   }
@@ -748,17 +750,53 @@ declare global {
 type RequestKind = 'open' | 'upload' | 'post'
 
 /** For `addInitScript`: `window.requestKinds` gets the kind of each request the page makes, its SSE opens, streaming
- *  uploads and batch POSTs, and `window.onlineAt` how many it made before its network came back; each upload waits for
- *  `window.beforeUpload()` where the test exposes it. */
+ *  uploads and batch POSTs, `window.onlineAt` how many it made before its network came back, and `window.uploadAcks`
+ *  each open whose event stream acknowledged an upload (STREAM_REQUEST_OPEN_ACK, tag 0x06 in
+ *  packages/telefunc/wire-protocol/wire/tags.ts); each upload waits for `window.beforeUpload()` where the test exposes
+ *  it. */
 function watchRequestKinds() {
   const kinds: RequestKind[] = []
+  const acks: number[] = []
   window.requestKinds = kinds
+  window.uploadAcks = acks
   const fetchPage = window.fetch
   window.fetch = (input, init) => {
     const upload = init?.body instanceof ReadableStream
-    kinds.push(upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post')
+    const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
+    const n = kinds.push(kind) - 1
     const ready = upload && window.beforeUpload ? window.beforeUpload() : Promise.resolve()
-    return ready.then(() => fetchPage(input, init))
+    const answer = ready.then(() => fetchPage(input, init))
+    if (kind !== 'open') return answer
+    return answer.then((response) => {
+      if (response.body === null) return response
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads.
+      let line = ''
+      const tracked = new ReadableStream<Uint8Array>({
+        pull: (controller) =>
+          reader.read().then(
+            ({ done, value }) => {
+              if (done) return controller.close()
+              const lines = (line + decoder.decode(value, { stream: true })).split('\n')
+              line = lines.pop() ?? ''
+              for (const event of lines) {
+                if (!event.startsWith('data: ')) continue
+                const tag = atob(event.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0)
+                if (tag === 0x06) acks.push(n)
+              }
+              controller.enqueue(value)
+            },
+            (err: unknown) => controller.error(err),
+          ),
+        cancel: (reason) => reader.cancel(reason),
+      })
+      return new Response(tracked, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      })
+    })
   }
   addEventListener('online', () => {
     window.onlineAt = kinds.length
@@ -892,13 +930,12 @@ function testUploadAfterNetworkLoss() {
       await autoRetry(async () => {
         expect((await cardOf(own))?.kept.close).toBe('open')
       })
-      // Till the wire it reconnects on once the network is back opens its upload, whose probe then settles.
+      // Till the server acknowledges the upload of the wire it reconnects on once the network is back: its sends then
+      // take the upload.
       await autoRetry(async () => {
-        const back = await own.evaluate(() => window.requestKinds?.slice(window.onlineAt ?? Infinity) ?? [])
-        const open = back.indexOf('open')
-        expect(open !== -1 && back.slice(open).includes('upload')).toBe(true)
+        const acked = await own.evaluate(() => window.uploadAcks?.some((n) => n >= (window.onlineAt ?? Infinity)))
+        expect(acked).toBe(true)
       })
-      await sleep(500)
       const before = (await own.evaluate(() => window.requestKinds?.length)) ?? 0
       for (let i = 0; i < 10; i++) {
         await own.click('#wire-upload-refused-send-kept')

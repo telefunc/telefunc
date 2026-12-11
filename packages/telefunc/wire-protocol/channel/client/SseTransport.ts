@@ -740,9 +740,6 @@ class SseTransport implements UpgradeSource {
     }
     const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
-    // The RECEIPT owed rides the POST, built as it forms.
-    const rider = this.link.ingress.takeRider()
-    if (rider !== null) this.carried.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength
       if (!fits(size)) {
@@ -753,6 +750,9 @@ class SseTransport implements UpgradeSource {
       body += size
     }
     this.carried = waits
+    // The RECEIPT owed rides the POST, built as it forms in the room left: what doesn't fit rides the next.
+    const rider = this.link.ingress.takeRider(this.owner.ssePostLimit - body - U32_SIZE)
+    if (rider !== null) rode.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
     this.outbox = left
     this.outboxBytes = bytesOf(left)
     return { queued: taken.concat(rode, asks), rode }
