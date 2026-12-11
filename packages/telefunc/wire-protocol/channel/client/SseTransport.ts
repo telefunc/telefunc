@@ -130,6 +130,8 @@ class SseTransport implements UpgradeSource {
   /** The next POST's body, as far as `foldOutbox` built it. */
   private folded: OutboxFold | null = null
   private lastPostStartedAt = Number.NEGATIVE_INFINITY
+  /** When the latest request the server answered on this wire left: the server heard of the wire no earlier. */
+  private lastHeardAt = 0
   /** What a batch POST is sized to carry: what its bytes take `SSE_POST_TARGET_MS` to cross at the rate the last ones did. */
   private postBytes = SSE_POST_MIN_BYTES
   /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded. */
@@ -138,15 +140,13 @@ class SseTransport implements UpgradeSource {
    *  POST that takes everything else the wire holds (`takeOutboxHead`). `ended`: it went, on the upload (`last` null)
    *  or in a POST, and the wire sends nothing more, its receipts included. Till then, the receipts of what the page
    *  reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame back
-   *  (`requeue`) leaves it to go again. `pingIntervalMs`: that of the heartbeat the seal stopped, which the bare PINGs
-   *  keep while `last` waits. `lastHeardAt`: when the last request the server took left, no later than the server last
-   *  heard of the wire. */
+   *  (`requeue`) leaves it to go again. */
   private uplinkEnd:
     | { tag: 'open' }
-    | { tag: 'sealing'; last: OutboxEntry; pingIntervalMs: number; lastHeardAt: number }
-    | { tag: 'ended'; last: OutboxEntry | null; pingIntervalMs: number; lastHeardAt: number } = { tag: 'open' }
-  /** While `last` waits in `sealing`, the timer of the next bare PING, which keeps the server's ping deadline off the
-   *  wire. */
+    | { tag: 'sealing'; last: OutboxEntry }
+    | { tag: 'ended'; last: OutboxEntry | null } = { tag: 'open' }
+  /** Till the server answers the batch POST that carries `last`, the timer of the next bare PING, which keeps the
+   *  server's ping deadline off the wire. */
   private sealingPing: ReturnType<typeof setTimeout> | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
@@ -194,15 +194,14 @@ class SseTransport implements UpgradeSource {
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming upload, behind what its
    *  lanes hold; in batch POSTs, in the one that takes the last of the outbox and of the held data, as POSTs go one at a
-   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. While a
-   *  POST out or held data keeps `last` back, a bare PING each interval keeps the server from taking the wire for dead. */
+   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. While the
+   *  sealed batch uplink waits for its `BARRIER` POST to be answered, a bare PING each interval keeps the server from
+   *  taking the wire for dead. */
   seal(last: Uint8Array<ArrayBuffer>): void {
     const pingIntervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
-    // The server last heard of the wire as the last POST went.
-    const lastHeardAt = this.lastPostStartedAt
     this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
-      this.uplinkEnd = { tag: 'ended', last: null, pingIntervalMs, lastHeardAt }
+      this.uplinkEnd = { tag: 'ended', last: null }
       assert(this.flushing === false)
       assert(this.outbox.length === 0)
       const { upload } = this.streamRequest
@@ -215,35 +214,32 @@ class SseTransport implements UpgradeSource {
     // An upload not yet carrying anything goes: the outbox's frames go in batch POSTs.
     this.closeStreamRequest()
     const entry = { frame: last, deadline: performance.now() }
-    this.uplinkEnd = { tag: 'sealing', last: entry, pingIntervalMs, lastHeardAt }
+    this.uplinkEnd = { tag: 'sealing', last: entry }
     this.outbox.push(entry)
     this.outboxBytes += last.byteLength
     void this.flushOutbox()
-    if (this.uplinkEnd.tag === 'sealing') this.scheduleSealingPing(lastHeardAt)
+    // Even with the `BARRIER` POST out, as a proxy may hold it past the server's ping deadline.
+    this.scheduleSealingPing(this.lastHeardAt, pingIntervalMs)
   }
 
-  /** A bare PING an interval after `from`, then each interval, while the wire's last frame waits. */
-  private scheduleSealingPing(from: number): void {
-    this.stopSealingPing()
-    const { uplinkEnd } = this
-    assert(uplinkEnd.tag === 'sealing')
+  /** A bare PING an interval after `from`, then each interval. */
+  private scheduleSealingPing(from: number, intervalMs: number): void {
+    assert(this.uplinkEnd.tag !== 'open')
     this.sealingPing = setTimeout(
       () => {
         this.sealingPing = null
-        assert(this.uplinkEnd.tag === 'sealing')
         // A wire that ended meanwhile pings no more.
         if (this.transportAbort === null) return
         void this.sendPingAlone(encode.ping([]))
-        this.scheduleSealingPing(performance.now())
+        this.scheduleSealingPing(performance.now(), intervalMs)
       },
-      Math.max(0, from + uplinkEnd.pingIntervalMs - performance.now()),
+      Math.max(0, from + intervalMs - performance.now()),
     )
   }
 
   /** A request that left at `sentAt` reached the server, whose ping deadline runs from no earlier than then. */
   private heardFrom(sentAt: number): void {
-    const { uplinkEnd } = this
-    if (uplinkEnd.tag !== 'open') uplinkEnd.lastHeardAt = Math.max(uplinkEnd.lastHeardAt, sentAt)
+    this.lastHeardAt = Math.max(this.lastHeardAt, sentAt)
   }
 
   private stopSealingPing(): void {
@@ -377,6 +373,7 @@ class SseTransport implements UpgradeSource {
 
     const body = await this.openDownstream(ssePromise, stage, abortController)
     if (!body || this.transportAbort !== abortController) return
+    this.heardFrom(startedAt)
     this.owner.onTransportAnswered(this)
     if (this.outbox.length > 0) void this.flushOutbox()
 
@@ -751,8 +748,7 @@ class SseTransport implements UpgradeSource {
     if (uplinkEnd.tag === 'sealing' && last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
       left.pop()
       queued.push(last)
-      this.uplinkEnd = { ...uplinkEnd, tag: 'ended' }
-      this.stopSealingPing()
+      this.uplinkEnd = { tag: 'ended', last }
     }
     this.outbox = left
     this.outboxBytes = bytesOf(left)
@@ -762,11 +758,8 @@ class SseTransport implements UpgradeSource {
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
     const { uplinkEnd } = this
-    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last)) {
-      // A refused POST leaves the server's ping deadline where the last request it took left it.
-      this.uplinkEnd = { ...uplinkEnd, tag: 'sealing', last: uplinkEnd.last }
-      this.scheduleSealingPing(uplinkEnd.lastHeardAt)
-    }
+    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last))
+      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last }
     this.outbox = entries.concat(this.outbox)
     this.outboxBytes += bytesOf(entries)
   }
@@ -812,7 +805,10 @@ class SseTransport implements UpgradeSource {
     const { queued } = post
     // Its wire ended already: what the POST carried goes as that wire's outbox does (stageInitialBatch).
     if (answer === 'left') return
+    const { uplinkEnd } = this
+    const ended = uplinkEnd.tag !== 'open' && queued.at(-1) === uplinkEnd.last
     if (answer?.tag === 'expected') {
+      if (ended) this.stopSealingPing()
       this.uplinkMovedAt = performance.now()
       this.heardFrom(post.startedAt)
       this.sizePosts(post.bytes, performance.now() - post.startedAt)
@@ -831,9 +827,7 @@ class SseTransport implements UpgradeSource {
     // The POST that ends a sealed uplink may have reached the server whatever its answer, so it never goes again, nor
     // ends its wire, unless a proxy refused it for its size, which the server then never read. One that didn't arrive
     // leaves the uplink still, and no COMMITTED comes: the switch gives up once its patience is out (`Upgrade`).
-    const { uplinkEnd } = this
-    const ended = uplinkEnd.tag !== 'open' && queued.at(-1) === uplinkEnd.last
-    if (ended && !(answer?.tag === 'tooLarge' && queued.length > 1)) return
+    if (ended && !(answer?.tag === 'tooLarge' && queued.length > 1)) return this.stopSealingPing()
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)

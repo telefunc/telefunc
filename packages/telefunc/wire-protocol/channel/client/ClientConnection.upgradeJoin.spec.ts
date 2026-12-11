@@ -887,39 +887,161 @@ describe('SSE→WS handoff over batch POSTs', () => {
     }
   })
 
-  test("a barrier a proxy refused late for its size goes again before the server's ping deadline takes the old wire", async () => {
+  test.each([
+    ['forwards it', (toServer: () => Promise<Response>) => toServer()],
+    ['refuses it for its size', async () => new Response('', { status: 413, headers: { 'Retry-After': '10' } })],
+  ] as const)(
+    "the old wire's PINGs keep the server's ping deadline off it while a proxy holds the barrier's POST and %s late",
+    async (_, answer) => {
+      pingDeadlines.real = true
+      vi.useFakeTimers()
+      try {
+        const held: number[][] = []
+        const { connection, channel, received, probeAnswers, opens } = connectToServer(async (tags, toServer) => {
+          // A proxy holds the first POST with the barrier 9 s, past the server's ping deadline of 12.5 s from the PING
+          // the server last read before the barrier left.
+          if (tags.includes(TAG.BARRIER) && held.length === 0) {
+            held.push(tags)
+            await delay(9_000)
+            return answer(toServer)
+          }
+          const response = await toServer()
+          // The server reads the first POST of data at once; its answer reaches the page 14 s later.
+          if (tags.includes(TAG.TEXT) && held.length === 0) await delay(14_000)
+          return response
+        })
+        await vi.advanceTimersByTimeAsync(100)
+        connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(received).toEqual(['up-1'])
+        // The probe's READY comes while the data POST is out: the barrier waits behind the second text, and goes with it.
+        connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
+        probeAnswers.resolve()
+        await vi.advanceTimersByTimeAsync(40_000)
+        expect(held).toEqual([[TAG.TEXT, TAG.BARRIER]])
+        const probe = defined(FakeWebSocket.last)
+        expect(probe.readyState, 'the page switched to the WebSocket').toBe(FakeWebSocket.OPEN)
+        expect(opens()).toBe(1)
+        connection.sendSequenced(channel, 'data', encode.text, '"up-3"')
+        await vi.advanceTimersByTimeAsync(100)
+        expect(texts(probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-3"'])
+        expect(received).toEqual(['up-1', 'up-2', 'up-3'])
+      } finally {
+        vi.useRealTimers()
+        pingDeadlines.real = false
+      }
+    },
+  )
+
+  test("the old wire's PINGs keep the server's ping deadline off it while a proxy holds the barrier's POST that went at the seal, and stop once it is answered", async () => {
     pingDeadlines.real = true
     vi.useFakeTimers()
     try {
-      const refused: number[][] = []
+      const pingsAt: number[] = []
+      let barrierAnsweredAt = Number.POSITIVE_INFINITY
       const { connection, channel, received, probeAnswers, opens } = connectToServer(async (tags, toServer) => {
-        // A proxy refuses the first POST with the barrier for its size, an interval after it went: the server never
-        // sees it.
-        if (tags.includes(TAG.BARRIER) && refused.length === 0) {
-          refused.push(tags)
-          await delay(5_000)
-          return new Response('', { status: 413, headers: { 'Retry-After': '10' } })
+        if (tags.every((tag) => tag === TAG.PING)) pingsAt.push(performance.now())
+        // A proxy holds the barrier's POST 14 s, past the server's ping deadline of 12.5 s.
+        if (tags.includes(TAG.BARRIER)) {
+          await delay(14_000)
+          const response = await toServer()
+          barrierAnsweredAt = performance.now()
+          return response
         }
-        const answer = await toServer()
-        // The server reads the first POST of data at once; its answer reaches the page 14 s later, 4 s after the old
-        // wire's last PING.
-        if (tags.includes(TAG.TEXT) && refused.length === 0) await delay(14_000)
-        return answer
+        return toServer()
       })
       await vi.advanceTimersByTimeAsync(100)
       connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
       await vi.advanceTimersByTimeAsync(500)
       expect(received).toEqual(['up-1'])
-      // The probe's READY comes while the data POST is out: the barrier waits behind the second text, and goes with it.
-      connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
+      const sealedAt = performance.now()
       probeAnswers.resolve()
-      // The refusal comes 9 s after the old wire's last PING, 3.5 s before the server's ping deadline of 12.5 s, and
-      // asks for a wait past it.
-      await vi.advanceTimersByTimeAsync(40_000)
-      expect(refused).toEqual([[TAG.TEXT, TAG.BARRIER]])
+      await vi.advanceTimersByTimeAsync(30_000)
       const probe = defined(FakeWebSocket.last)
       expect(probe.readyState, 'the page switched to the WebSocket').toBe(FakeWebSocket.OPEN)
       expect(opens()).toBe(1)
+      expect(barrierAnsweredAt).toBeLessThan(performance.now())
+      expect(pingsAt.filter((at) => at > sealedAt && at < barrierAnsweredAt)).not.toHaveLength(0)
+      expect(pingsAt.filter((at) => at >= barrierAnsweredAt)).toEqual([])
+      connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(texts(probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-2"'])
+      expect(received).toEqual(['up-1', 'up-2'])
+    } finally {
+      vi.useRealTimers()
+      pingDeadlines.real = false
+    }
+  })
+
+  test("the old wire sends no more PINGs once its barrier's POST failed on the way", async () => {
+    pingDeadlines.real = true
+    vi.useFakeTimers()
+    try {
+      const pingsAt: number[] = []
+      let failedAt = Number.POSITIVE_INFINITY
+      const { connection, channel, probeAnswers } = connectToServer(async (tags, toServer) => {
+        if (tags.every((tag) => tag === TAG.PING)) pingsAt.push(performance.now())
+        if (tags.includes(TAG.BARRIER)) {
+          await delay(1_000)
+          failedAt = performance.now()
+          throw new TypeError('Failed to fetch')
+        }
+        return toServer()
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
+      await vi.advanceTimersByTimeAsync(500)
+      probeAnswers.resolve()
+      // Short of the server's ping deadline, which ends the old wire.
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(failedAt).toBeLessThan(performance.now())
+      expect(pingsAt.filter((at) => at > failedAt)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+      pingDeadlines.real = false
+    }
+  })
+
+  test("the old wire's first PING at the seal goes an interval after the server last answered it, though a POST that left since is out", async () => {
+    pingDeadlines.real = true
+    vi.useFakeTimers()
+    try {
+      let dataPosts = 0
+      let pingLost = false
+      const { connection, channel, received, probeAnswers, opens } = connectToServer(async (tags, toServer) => {
+        if (tags.includes(TAG.TEXT)) {
+          // The server reads the first POST of data at once; its answer reaches the page 8.25 s later.
+          if (++dataPosts === 1) {
+            const response = await toServer()
+            await delay(8_250)
+            return response
+          }
+          // A proxy holds the second 9 s.
+          if (dataPosts === 2) await delay(9_000)
+          return toServer()
+        }
+        // The heartbeat's PING that goes alone meanwhile is lost on the way.
+        if (dataPosts === 1 && !pingLost && tags.every((tag) => tag === TAG.PING)) {
+          pingLost = true
+          throw new TypeError('Failed to fetch')
+        }
+        return toServer()
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
+      await vi.advanceTimersByTimeAsync(8_500)
+      expect(received).toEqual(['up-1'])
+      expect(pingLost).toBe(true)
+      connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
+      await vi.advanceTimersByTimeAsync(100)
+      // The probe's READY comes while the second data POST is out, past an interval since the server last read the
+      // old wire: the barrier waits behind the POST, which the server would read only past its ping deadline.
+      probeAnswers.resolve()
+      await vi.advanceTimersByTimeAsync(20_000)
+      const probe = defined(FakeWebSocket.last)
+      expect(probe.readyState, 'the page switched to the WebSocket').toBe(FakeWebSocket.OPEN)
+      expect(opens()).toBe(1)
+      expect(dataPosts).toBe(2)
       connection.sendSequenced(channel, 'data', encode.text, '"up-3"')
       await vi.advanceTimersByTimeAsync(100)
       expect(texts(probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-3"'])
