@@ -152,8 +152,15 @@ type UpgradeOptions = {
   holdUpload?: boolean
   /** The server refuses the streaming upload: the page sends in batch POSTs, which a proxy refuses past `limit` bytes.
    *  `loseBarrierAnswer`: the POST that carries the barrier reaches the server, and its answer never reaches the page.
-   *  `loseBarrier`: that POST never reaches the server. */
-  batch?: { limit?: number; retryAfterS?: number; loseBarrierAnswer?: boolean; loseBarrier?: boolean }
+   *  `loseBarrier`: that POST never reaches the server. `answerDataAfterMs`: a POST of data with no barrier reaches the
+   *  server that long after it went. */
+  batch?: {
+    limit?: number
+    retryAfterS?: number
+    loseBarrierAnswer?: boolean
+    loseBarrier?: boolean
+    answerDataAfterMs?: number
+  }
   /** Runs once the wire is open, before the probe's READY. */
   beforeReady?: (connection: ClientConnection, channel: MuxChannel) => void
   /** What the probe's READY lets the page send on it before the commit. */
@@ -202,6 +209,9 @@ async function connectAndProbe({ holdUpload = false, batch }: UpgradeOptions = {
       if (batch?.loseBarrier === true && decoded.some((frame) => frame.tag === TAG.BARRIER)) {
         throw new TypeError('Failed to fetch')
       }
+      const data =
+        decoded.some((frame) => frame.tag === TAG.TEXT) && !decoded.some((frame) => frame.tag === TAG.BARRIER)
+      if (!metadata.streamResponse && data && batch?.answerDataAfterMs) await delay(batch.answerDataAfterMs)
       for (const frame of decoded) {
         if (frame.tag === TAG.RECONCILE) ix = frame.payload.open[0]?.ix ?? 0
         onUpstreamFrame(frame)
@@ -502,6 +512,33 @@ describe('SSE→WS handoff over batch POSTs', () => {
       expect(h.probe.readyState, 'the page gave the switch up').toBe(3)
       for (let at = 0; at < 10_000 && h.opens() === 1; at += 500) await vi.advanceTimersByTimeAsync(500)
       expect(h.opens(), 'the page reconnected over SSE').toBe(2)
+    } finally {
+      vi.useRealTimers()
+      patienceBounds.min = patienceBounds.max = 60_000
+    }
+  })
+
+  test('a data POST still out at the seal keeps the switch alive past its patience, and the barrier goes behind it', async () => {
+    const { harness: h } = await connectAndProbe({ batch: { answerDataAfterMs: 5_000 } })
+    const actual = await vi.importActual<typeof import('../../constants.js')>('../../constants.js')
+    patienceBounds.min = actual.UPGRADE_PATIENCE_MIN_MS
+    patienceBounds.max = actual.UPGRADE_PATIENCE_MAX_MS
+    vi.useFakeTimers()
+    try {
+      h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
+      await vi.advanceTimersByTimeAsync(500)
+      h.probe.deliver(encode.ready({ earlyBytes: 0 }))
+      // The data POST is answered some 4.5 s after the seal, past the patience of 3 s.
+      await vi.advanceTimersByTimeAsync(4_400)
+      expect(tagsOf(h.upstream)).not.toContain(TAG.BARRIER)
+      expect(h.probe.readyState, 'the page still waits for the barrier to go').toBe(FakeWebSocket.OPEN)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(taken(h.posts)).toEqual(['text 1', 'barrier'])
+      h.probe.deliver(encode.committed())
+      h.pushOld(encode.fin())
+      await vi.advanceTimersByTimeAsync(100)
+      expect(h.probe.readyState, 'the page stays on the WebSocket').toBe(FakeWebSocket.OPEN)
+      expect(h.opens()).toBe(1)
     } finally {
       vi.useRealTimers()
       patienceBounds.min = patienceBounds.max = 60_000

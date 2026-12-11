@@ -110,8 +110,8 @@ class SseTransport implements UpgradeSource {
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
   private abandonedStream: AbortController | null = null
-  /** When the wire's uplink last moved bytes, a read of its upload or a batch POST the server took, and when its
-   *  downlink did, a read of its event stream. */
+  /** When the wire's uplink last moved bytes, a read of its upload, a receipt of more of it or a batch POST the server
+   *  took, and when its downlink did, a read of its event stream. */
   private uplinkMovedAt = Number.NEGATIVE_INFINITY
   private downlinkMovedAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
@@ -237,8 +237,9 @@ class SseTransport implements UpgradeSource {
     this.settleDrained()
   }
 
+  /** Now while a batch POST is out or held data waits to go again (`hold`): each ends by a deadline of its own. */
   get uplinkActiveAt(): number {
-    return this.uplinkMovedAt
+    return this.batch !== null || this.heldWait !== null ? performance.now() : this.uplinkMovedAt
   }
 
   get downlinkActiveAt(): number {
@@ -588,7 +589,9 @@ class SseTransport implements UpgradeSource {
       return end
     }
     if (frame.tag === TAG.RECEIPT) {
-      link.path.receipt(frame, performance.now(), this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
+      const now = performance.now()
+      const tookMore = link.path.receipt(frame, now, this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
+      if (link === this.link && tookMore) this.uplinkMovedAt = now
       if (link === this.link && this.streamRequest.tag === 'active') {
         this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)

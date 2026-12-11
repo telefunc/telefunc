@@ -34,8 +34,9 @@ interface ProbeOwner {
 type UpgradeSource = ClientChannelTransport & {
   /** Ends the wire's uplink with `last`, behind everything it holds; it sends nothing after. */
   seal(last: Uint8Array<ArrayBuffer>): void
-  /** When the wire's uplink last moved bytes: its upload read some, or the server took a batch POST. Till the
-   *  COMMITTED, the switch waits on it alone: the barrier may be lost on it, whatever the downlink delivers. */
+  /** When the wire's uplink last moved bytes, or now while what it sent is out or waits to go again, each within a
+   *  deadline of its own. Till the COMMITTED, the switch waits on it alone: the barrier may be lost on it, whatever
+   *  the downlink delivers. */
   readonly uplinkActiveAt: number
   /** When the wire's downlink last delivered bytes. From the COMMITTED, the switch waits on it alone: the FIN comes
    *  behind them, and a WebSocket alive beside it says nothing of whether the FIN can still come. */
