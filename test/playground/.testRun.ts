@@ -88,7 +88,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 
   if (!isDev) {
     test('a plain call loads no more script, and reading a stream loads the streams code', async () => {
-      const streams = streamsCode('/pages/index')
+      const { streams, channels, pageScripts } = clientCode('/pages/index')
+      // Only channel code holds this text: the channels chunk has it, and none of the page's own scripts.
+      const channelCodeText = "can't be combined with `ack: true`"
+      expect(channels.some((script) => readScript(script).includes(channelCodeText))).toBe(true)
+      for (const script of pageScripts) expect(readScript(script)).not.toContain(channelCodeText)
       const requested: string[] = []
       const onRequest = (request: { url(): string }) => {
         const { pathname } = new URL(request.url())
@@ -150,8 +154,8 @@ async function makeTelefuncHttpRequest(name: string | number) {
   return resp
 }
 
-/** The streams code's chunk, and the scripts it imports that the page doesn't, by Vike's manifest of the client build. */
-function streamsCode(pageId: string) {
+/** The page's scripts, and those the streams and channels code add, by Vike's manifest of the client build. */
+function clientCode(pageId: string) {
   const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
     readFileSync(new URL('./dist/nested/assets.json', import.meta.url), 'utf8'),
   )
@@ -163,9 +167,21 @@ function streamsCode(pageId: string) {
     for (const imported of chunk.imports ?? []) closure(imported, into)
     return into
   }
-  const streams = Object.keys(manifest).find((key) => key.endsWith('/wire-protocol/values/client/streams.js'))
-  if (!streams) throw new Error('The manifest has no streams chunk')
+  const entry = (path: string) => {
+    const key = Object.keys(manifest).find((key) => key.endsWith(path))
+    if (!key) throw new Error(`The manifest has no chunk ${path}`)
+    return key
+  }
   const pageScripts = closure(`virtual:vike:page-entry:client:${pageId}`)
-  const scripts = [...closure(streams)].filter((script) => !pageScripts.has(script)).sort()
-  return { chunk: `/${manifest[streams]!.file}`, scripts }
+  const added = (key: string) => [...closure(key)].filter((script) => !pageScripts.has(script)).sort()
+  const streams = entry('/wire-protocol/values/client/streams.js')
+  return {
+    streams: { chunk: `/${manifest[streams]!.file}`, scripts: added(streams) },
+    channels: added(entry('/wire-protocol/values/client/chunks/channels.js')),
+    pageScripts,
+  }
+}
+
+function readScript(script: string): string {
+  return readFileSync(new URL(`./dist/nested/client${script}`, import.meta.url), 'utf8')
 }
