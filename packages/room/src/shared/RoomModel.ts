@@ -1,14 +1,5 @@
 export { RoomModel, departureCause }
-export type {
-  MemberEntry,
-  MemberPresence,
-  MembershipEvent,
-  ResolvedSender,
-  SenderClaim,
-  RosterRead,
-  RoomModelOwner,
-  ServerModelOwner,
-}
+export type { MemberEntry, MembershipEvent, ResolvedSender, SenderClaim, RosterRead, RoomModelOwner, ServerModelOwner }
 export type { RoomSeed }
 
 import { assert } from '../utils/assert.js'
@@ -57,12 +48,9 @@ type MemberEntry = {
   leaveCause?: LeaveCause
   /** The values packages set on the member (`defineParticipantField()`), replaced whole on each set. */
   fields: Readonly<Record<string, unknown>>
-  /** Its presence, replaced whole on each change; `null` for none. */
-  presence: MemberPresence | null
+  /** Its presence, serialized as it is sent; `null` for none. */
+  presence: string | null
 }
-
-/** A member's presence, as it is sent. */
-type MemberPresence = { readonly serialized: string }
 
 /** A message's sender: the member's entry, or the snapshot of a sender this model doesn't have. */
 type ResolvedSender = { kind: 'member'; entry: MemberEntry } | { kind: 'snapshot'; sender: Sender }
@@ -240,8 +228,8 @@ class RoomModel {
    *  this one shows at the member's next change. */
   setPresence(id: string, serialized: string | null): boolean {
     const entry = this.members.get(id)
-    if (!entry || (entry.presence?.serialized ?? null) === serialized) return false
-    entry.presence = serialized === null ? null : { serialized }
+    if (!entry || entry.presence === serialized) return false
+    entry.presence = serialized
     for (const state of [...this.states]) state.presenceChanged(entry)
     return true
   }

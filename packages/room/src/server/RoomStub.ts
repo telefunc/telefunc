@@ -185,7 +185,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
    *  refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
     for (const [id, presence] of entries) {
-      if (!this.members.has(id) || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
+      if (!this.members.has(id) || !admitsPresence(this.presenceShield, presence)) continue
       this.room.replica.presenceExchange.set(id, presence)
     }
   }

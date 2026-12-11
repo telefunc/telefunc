@@ -185,14 +185,19 @@ class PresenceExchange {
       if (!page.takesPresence()) {
         if (entries.length > 0) this.catchingUp.add(page)
       } else if (this.catchingUp.delete(page)) {
-        page.relayEventBody(wants.all ? (all ??= this.allBody(wants)) : this.allBody(wants))
+        if (wants.all) {
+          all ??= this.allBody(wants)
+          page.relayEventBody(all)
+        } else {
+          page.relayEventBody(this.allBody(wants))
+        }
       } else if (entries.length > 0) {
-        const shared = entries.length === changed.length
-        page.relayEventBody(
-          shared
-            ? (delta ??= presenceBody({ __r: 'presence', entries: changed }))
-            : presenceBody({ __r: 'presence', entries }),
-        )
+        if (entries.length === changed.length) {
+          delta ??= presenceBody({ __r: 'presence', entries: changed })
+          page.relayEventBody(delta)
+        } else {
+          page.relayEventBody(presenceBody({ __r: 'presence', entries }))
+        }
       }
     }
   }
@@ -201,7 +206,7 @@ class PresenceExchange {
   private allBody(wants: MemberWants): PublishBody {
     const entries: PresenceEntry[] = []
     for (const { id, presence } of this.model.entries()) {
-      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence.serialized])
+      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence])
     }
     return presenceBody({ __r: 'presence', entries, all: true })
   }

@@ -88,10 +88,9 @@ class ServerBroadcastEnd extends ServerChannel {
     return this.peer !== null
   }
 
-  /** Whether a lossy publish of `stream` waits for its page: for its path, or for its first attach. */
+  /** Whether a lossy publish of `stream` waits for its page's path. */
   holdsLossy(stream: string): boolean {
-    if ((this.lossyStreams.get(stream)?.held ?? null) !== null) return true
-    return this.beforeAttach.some((body) => body.lossy && body.stream === stream)
+    return (this.lossyStreams.get(stream)?.held ?? null) !== null
   }
 
   /** Ends its page's wire, as a frame that breaks the protocol does. */

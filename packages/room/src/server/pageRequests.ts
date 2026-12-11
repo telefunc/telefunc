@@ -72,8 +72,10 @@ function assertPublishShield(validate: ShieldValidator | undefined, data: unknow
   if (result !== true) throw new ShieldValidationError(result)
 }
 
-/** Whether the presence shield admits a page's presence; one no client library sends ends the page's wire. */
-function admitsPresence(validate: ShieldValidator | undefined, presence: string): boolean {
+/** Whether the presence shield admits a page's presence, `null` for none; one no client library sends ends the page's
+ *  wire. */
+function admitsPresence(validate: ShieldValidator | undefined, presence: string | null): boolean {
+  if (presence === null) return true
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
   return validate === undefined || validate(state) === true

@@ -120,7 +120,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     const { id } = this.participant
     if (this.left || this.room.model.memberHidden(id) !== false) return
     for (const [of, presence] of entries) {
-      if (of !== id || (presence !== null && !admitsPresence(this.presenceShield, presence))) continue
+      if (of !== id || !admitsPresence(this.presenceShield, presence)) continue
       this.room.replica.presenceExchange.set(id, presence)
     }
   }

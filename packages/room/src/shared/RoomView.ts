@@ -5,7 +5,7 @@ import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
-import type { MemberEntry, MemberPresence, ResolvedSender } from './RoomModel.js'
+import type { MemberEntry, ResolvedSender } from './RoomModel.js'
 import { freezeMeta } from './freezeMeta.js'
 import { metaOf } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
@@ -75,7 +75,7 @@ class RoomRemotes {
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
   /** Each member's entry of `presence()`, with the presence it shows, which is read once. */
-  private readonly presences = new WeakMap<MemberEntry, { presence: MemberPresence; value: ParticipantPresence }>()
+  private readonly presences = new WeakMap<MemberEntry, { serialized: string; value: ParticipantPresence }>()
   /** What `presence()` returned last, which it returns again while its entries are the same. */
   private lastPresence: readonly ParticipantPresence[] = Object.freeze([])
 
@@ -152,14 +152,14 @@ class RoomRemotes {
   }
 
   /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
-  private presenceOf(entry: MemberEntry, presence: MemberPresence): ParticipantPresence {
+  private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
-    const same = shown?.presence === presence
+    const same = shown?.serialized === serialized
     if (same && shown.value.participant === participant) return shown.value
-    const state = same ? shown.value.state : freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
+    const state = same ? shown.value.state : freezeMeta(metaOf(parse(serialized), 'A presence'))
     const value: ParticipantPresence = Object.freeze({ participant, state })
-    this.presences.set(entry, { presence, value })
+    this.presences.set(entry, { serialized, value })
     return value
   }
 
@@ -203,7 +203,10 @@ class RoomRemotes {
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
       onPresence: (cb, opts) => {
-        const deliver = deliverChanges(() => entry.presence && this.presenceOf(entry, entry.presence).state, cb)
+        const deliver = deliverChanges(
+          () => (entry.presence === null ? null : this.presenceOf(entry, entry.presence).state),
+          cb,
+        )
         return this.holding(state.onMemberPresence(entry, deliver, opts, adder))
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
