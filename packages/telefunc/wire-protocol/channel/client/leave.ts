@@ -1,6 +1,6 @@
 export { postLeave }
 
-import { encodeFramedJson } from '../../wire/envelope.js'
+import { encodeRequestEnvelope } from '../../wire/envelope.js'
 import type { LeavePayload } from '../../wire/payloads.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 
@@ -17,7 +17,7 @@ function postLeave({ url, fetchImpl, headers, leave }: PostLeaveOptions): void {
   void fetchImpl(url, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/octet-stream', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
-    body: encodeFramedJson(leave),
+    body: encodeRequestEnvelope(JSON.stringify(leave), []),
     keepalive: true,
   }).catch(() => {})
 }

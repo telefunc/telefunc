@@ -11,7 +11,6 @@ export {
   encodeRequestEnvelope,
   encodeSseRequest,
   encodeSseRequestMetadata,
-  encodeFramedJson,
   encodeLengthPrefixedBlob,
   parseSseRequestMetadata,
   textEncoder,
@@ -118,7 +117,7 @@ function splitOwned(
   return [bytes, EMPTY]
 }
 
-/** Shared by Telefunc binary uploads and SSE requests: [u32 metadata length][metadata UTF-8][parts...] */
+/** Shared by Telefunc binary uploads and the page's leave: [u32 metadata length][metadata UTF-8][parts...] */
 function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelopePart[]): Blob {
   const metadataBytes = textEncoder.encode(metadataSerialized)
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
@@ -155,12 +154,7 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  return encodeFramedJson(metadata)
-}
-
-/** `[u32 length][UTF-8 JSON]`: `value` as one frame, as a `FrameReader` reads it (`readFrame`). */
-function encodeFramedJson(value: unknown): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(JSON.stringify(value))
+  const bytes = textEncoder.encode(JSON.stringify(metadata))
   const out = new Uint8Array(U32_SIZE + bytes.byteLength)
   writeU32(out, 0, bytes.byteLength)
   out.set(bytes, U32_SIZE)
