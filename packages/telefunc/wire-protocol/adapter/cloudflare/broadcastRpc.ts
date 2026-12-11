@@ -1,41 +1,17 @@
 /// <reference types="@cloudflare/workers-types" />
 export type {
-  BroadcastForwardRequest,
   BroadcastHoldRequest,
   BroadcastLeaseRequest,
   BroadcastNamespace,
-  BroadcastPublishRequest,
   BroadcastReleaseRequest,
-  DeliveryLoss,
-  ForwardLoss,
   MemberPlacement,
-  PublishAnswer,
-  TelefuncBroadcastStub,
   BroadcastLeaseMethods,
 }
 
 import type { LocationBucket } from './routing.js'
-import type { LinkStub } from './Links.js'
-import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
-import type { BroadcastDelivery, TelefuncExtensionStub } from './extensions.js'
+import type { BroadcastRoute } from '../../backend/driver.js'
+import type { TelefuncBroadcastStub } from './linkProtocol.js'
 import type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed } from './leases.js'
-import type { CarriedError } from './transientRetry.js'
-
-type BroadcastPublishRequest = {
-  key: string
-  kind: BroadcastRoute['kind']
-  payload: BroadcastPayload
-}
-
-/** A delivery to a bucket's member DOs by id. With `settled`, the relay answers once the member calls settle. */
-type BroadcastForwardRequest = BroadcastDelivery & { members: string[]; settled?: true }
-/** What a bucket relay lost of a forward: how many member DOs failed to take it, with the routes an owed one had
- *  no receiver for, and why: the first failure's error, else what had no receiver. */
-type ForwardLoss = { lost: number; reason: CarriedError }
-/** What a delivery lost, of its `total` member DOs, by the time it is answered to its sender. */
-type DeliveryLoss = ForwardLoss & { total: number }
-/** A key's authority's answer to a publish: its `seq`, or what its delivery lost, which `publish()` rejects with. */
-type PublishAnswer = { kind: 'published'; info: PublishResult } | ({ kind: 'lost' } & DeliveryLoss)
 
 /** A member DO, by id, and the bucket its session was placed in, as it was stored or sent: `forward()` checks each
  *  bucket once. */
@@ -46,8 +22,6 @@ type BroadcastLeaseRequest = { key: string; kind: BroadcastRoute['kind']; member
 /** Records the presence, in the bucket its member DO was placed in. */
 type BroadcastHoldRequest = BroadcastLeaseRequest & { bucket: LocationBucket; order: LeaseOrder }
 type BroadcastReleaseRequest = BroadcastLeaseRequest & { order: LeaseOrder }
-
-type TelefuncBroadcastStub = TelefuncExtensionStub & { telefuncLink(): LinkStub }
 
 type BroadcastLeaseMethods = {
   /** A new grant for the member DO, for its writes of presence at this key's authority (`leases.ts`). */

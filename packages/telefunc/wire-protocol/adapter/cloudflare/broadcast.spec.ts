@@ -11,20 +11,23 @@ import {
 import { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 import { CloudflareBroadcast, BROADCAST_LEASE_EXTENSION } from './CloudflareBroadcast.js'
 import type {
-  BroadcastForwardRequest,
-  BroadcastPublishRequest,
   BroadcastLeaseMethods,
-  PublishAnswer,
   BroadcastHoldRequest,
   BroadcastLeaseRequest,
   BroadcastNamespace,
   BroadcastReleaseRequest,
-  ForwardLoss,
 } from './broadcastRpc.js'
+import type {
+  BroadcastDelivery,
+  BroadcastForwardRequest,
+  BroadcastPublishRequest,
+  ForwardLoss,
+  PublishAnswer,
+} from './linkProtocol.js'
 import { LEASE_TTL_MS } from './leases.js'
 import { integerColumn } from './sqlStorage.js'
 import { LinkEnd } from './LinkEnd.js'
-import type { BroadcastDelivery, TelefuncExtensionNamespace } from './extensions.js'
+import type { TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
