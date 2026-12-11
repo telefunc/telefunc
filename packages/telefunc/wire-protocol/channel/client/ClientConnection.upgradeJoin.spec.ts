@@ -33,6 +33,7 @@ import { createDeferred } from '../../../utils/createDeferred.js'
 import { handleSseChannelRequest } from '../server/sse.js'
 import { getTelefuncChannelOptions } from '../server/ws.js'
 import { ServerChannel } from '../server/ServerChannel.js'
+import { WireSender } from '../server/WireSender.js'
 import { getChannelMux } from '../server/ChannelMux.js'
 
 // The orderings below are pinned apart from the deadlines: a loaded runner must not reach one between steps. The
@@ -954,19 +955,30 @@ describe('SSE→WS handoff over batch POSTs', () => {
         }
         return toServer()
       })
+      // The server holds the old wire's FIN, so that its PINGs stop on the answer alone, the wire still up.
+      const fin = createDeferred<void>()
+      const seal = WireSender.prototype.seal
+      const sealing = vi.spyOn(WireSender.prototype, 'seal').mockImplementation(function (this: WireSender, last) {
+        void fin.promise.then(() => seal.call(this, last))
+      })
       await vi.advanceTimersByTimeAsync(100)
       connection.sendSequenced(channel, 'data', encode.text, '"up-1"')
       await vi.advanceTimersByTimeAsync(500)
       expect(received).toEqual(['up-1'])
       const sealedAt = performance.now()
       probeAnswers.resolve()
-      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(barrierAnsweredAt).toBeLessThan(performance.now())
+      // Two of the old wire's ping intervals past the answer.
+      await vi.advanceTimersByTimeAsync(barrierAnsweredAt + 10_000 - performance.now())
+      expect(pingsAt.filter((at) => at > sealedAt && at < barrierAnsweredAt)).not.toHaveLength(0)
+      expect(pingsAt.filter((at) => at >= barrierAnsweredAt)).toEqual([])
+      expect(sealing, 'the server committed the switch, its FIN held').toHaveBeenCalledOnce()
+      fin.resolve()
+      await vi.advanceTimersByTimeAsync(5_000)
       const probe = defined(FakeWebSocket.last)
       expect(probe.readyState, 'the page switched to the WebSocket').toBe(FakeWebSocket.OPEN)
       expect(opens()).toBe(1)
-      expect(barrierAnsweredAt).toBeLessThan(performance.now())
-      expect(pingsAt.filter((at) => at > sealedAt && at < barrierAnsweredAt)).not.toHaveLength(0)
-      expect(pingsAt.filter((at) => at >= barrierAnsweredAt)).toEqual([])
       connection.sendSequenced(channel, 'data', encode.text, '"up-2"')
       await vi.advanceTimersByTimeAsync(100)
       expect(texts(probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-2"'])

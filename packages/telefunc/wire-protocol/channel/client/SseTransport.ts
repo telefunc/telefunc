@@ -138,15 +138,16 @@ class SseTransport implements UpgradeSource {
   private batch: { bytes: number } | null = null
   /** `sealing`: the frame `seal` ended the uplink with, in batch POSTs, waits at the end of the outbox, and goes in the
    *  POST that takes everything else the wire holds (`takeOutboxHead`). `ended`: it went, on the upload (`last` null)
-   *  or in a POST, and the wire sends nothing more, its receipts included. Till then, the receipts of what the page
-   *  reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame back
-   *  (`requeue`) leaves it to go again. */
+   *  or in a POST, and the wire sends no more data or receipts; after a POST, only the bare PINGs of `sealingPing` go,
+   *  till that POST settles without going again for its size or the wire ends. Till then, the receipts of what the
+   *  page reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame
+   *  back (`requeue`) leaves it to go again. */
   private uplinkEnd:
     | { tag: 'open' }
     | { tag: 'sealing'; last: OutboxEntry }
     | { tag: 'ended'; last: OutboxEntry | null } = { tag: 'open' }
-  /** Till the server answers the batch POST that carries `last`, the timer of the next bare PING, which keeps the
-   *  server's ping deadline off the wire. */
+  /** Till the batch POST that carries `last` settles, answered or failed, the timer of the next bare PING, which keeps
+   *  the server's ping deadline off the wire. */
   private sealingPing: ReturnType<typeof setTimeout> | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
