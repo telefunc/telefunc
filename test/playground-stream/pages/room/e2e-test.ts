@@ -2305,9 +2305,9 @@ function testRoomPresence(lane: LaneView) {
       })
     },
   )
-  testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterLeave' | 'mineAfterLeave', unknown>>(
+  testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterUnfollow' | 'afterLeave' | 'mineAfterLeave', unknown>>(
     'presence-self',
-    "room: presence reaches every view, the own view of a selfDelivery: false participant and a participant's returned alone too; a leave takes it",
+    "room: presence reaches every view, the own view of a selfDelivery: false participant and a participant's returned alone too; the page keeps its own when it stops following another; a leave takes it",
     (r) => {
       expect(r).deep.equal({
         watcher: [
@@ -2319,6 +2319,13 @@ function testRoomPresence(lane: LaneView) {
           ['Lone', { at: 2 }],
         ],
         mine: { at: 1 },
+        afterUnfollow: {
+          own: [
+            ['Quiet', { at: 1 }],
+            ['Lone', { at: 2 }],
+          ],
+          mine: { at: 1 },
+        },
         afterLeave: [['Lone', { at: 2 }]],
         mineAfterLeave: null,
       })

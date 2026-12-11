@@ -801,9 +801,15 @@ function Room() {
           lone.setPresence({ at: 2 })
           await pollUntil(() => ({ done: watched.length === 2 && own.length === 2 }))
           const before = { watcher: named(watched), own: named(own), mine: me.presence }
+          // Following Lone and stopping turns a presence want off, as the task ends: the page keeps its own presence.
+          room.getParticipant(lone.id)?.onPresence(() => {})()
+          await new Promise((next) => setTimeout(next))
+          const afterUnfollow = { own: named(own), mine: me.presence }
           await me.leave()
           await pollUntil(() => ({ done: watched.length === 1 }))
-          setResult(JSON.stringify({ ...before, afterLeave: named(watched), mineAfterLeave: me.presence }))
+          setResult(
+            JSON.stringify({ ...before, afterUnfollow, afterLeave: named(watched), mineAfterLeave: me.presence }),
+          )
         },
       )}
 

@@ -265,7 +265,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private forgetUnwantedPresence(): void {
     const model = this.mirror.model
     for (const { id, presence } of model.entries()) {
-      if (presence !== null && !this.takesPresenceOf(id)) model.setPresence(id, null)
+      if (presence !== null && !this.localParticipants.has(id) && !this.takesPresenceOf(id)) model.setPresence(id, null)
     }
   }
 
