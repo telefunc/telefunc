@@ -480,6 +480,44 @@ describe('SSE→WS switch', () => {
     expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
   })
 
+  test("held frames whose listeners finish after the old wire's FIN don't grow the windows, the frames after them do", async () => {
+    const h = await upgradeToBarrier()
+    const credit = h.channel._attach.receiveCredit
+    // The channel's listener returns a promise: each frame is consumed once it settles.
+    const listening: (() => void)[] = []
+    h.channel._dispatchFrame = (frame) => {
+      if (frame.tag !== TAG.TEXT) return
+      credit.onReceived(frame.bytes)
+      listening.push(() => credit.onConsumed(frame.bytes))
+    }
+    h.channel._onDemand = (axes, round) => credit.onDemand(axes, round)
+    let seq = 0
+    const deliver = (n: number) => {
+      for (let i = 0; i < n; i++) h.probe.deliver(encode.text(h.ix, '"new"', ++seq))
+    }
+    const demand = (mark: number) =>
+      h.probe.deliver(encode.receiptReq(mark, { roundUs: 50_000, rows: [{ ix: h.ix, axes: MESSAGES_AXIS }] }))
+    const settleListeners = (n: number) => {
+      for (const done of listening.splice(0, n)) done()
+    }
+
+    deliver(10)
+    h.probe.deliver(encode.committed())
+    h.pushOld(encode.fin())
+    await settle()
+    // A frame comes as it arrives, then the held frames' listeners settle, within the sender's round.
+    deliver(1)
+    settleListeners(10)
+    demand(1)
+    expect(credit.msgWindow).toBe(CREDIT_MSG_WINDOW_INITIAL)
+
+    settleListeners(1)
+    deliver(10)
+    settleListeners(10)
+    demand(2)
+    expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
+  })
+
   test('a streaming upload the server stopped reading still carries its RECEIPT, then the barrier, before its end', async () => {
     const h = await upgradeToBarrier({ holdUpload: true })
     const uploaded = await h.uploadEnded

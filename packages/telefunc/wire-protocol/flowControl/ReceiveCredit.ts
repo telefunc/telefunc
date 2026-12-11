@@ -41,8 +41,9 @@ class ReceiveCredit {
   /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
   /** What was consumed, and when, as the first frame after a quiet spell arrived or the last sample ended (see
-   *  `grow`); null while quiet, `paused` while frames that waited arrive at once (`pauseSampling`). */
-  private sample: { at: number; bytes: number; messages: number } | 'paused' | null = null
+   *  `grow`); null while quiet, `paused` while frames that waited arrive at once (`pauseSampling`), and after that the
+   *  messages received by then, till as many were consumed. */
+  private sample: { at: number; bytes: number; messages: number } | 'paused' | number | null = null
   /** The axes the sender said its credit ran out on, each till a grant past what it had then goes; 0 while it didn't. */
   private demanded = 0
   /** The limits granted when the sender last said so. */
@@ -136,7 +137,7 @@ class ReceiveCredit {
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
   attach(): void {
-    if (this.sample !== 'paused') this.sample = null
+    if (this.sample !== 'paused' && typeof this.sample !== 'number') this.sample = null
     if (!this.wired) {
       this.wired = true
       if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) this.advertise('flow-control')
@@ -150,9 +151,10 @@ class ReceiveCredit {
     this.sample = 'paused'
   }
 
-  /** Frames arrive as they come again: the next one starts a sample. */
+  /** Frames arrive as they come again: the next one starts a sample, once the listeners of those that waited are done
+   *  with them. */
   resumeSampling(): void {
-    this.sample = null
+    this.sample = this.consumedMessages < this.receivedMessages ? this.receivedMessages : null
   }
 
   /** The largest byte window its peer's replay allows, advertised with the next limit. */
@@ -202,8 +204,8 @@ class ReceiveCredit {
    *  since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
     if (
+      typeof this.sample !== 'object' ||
       this.sample === null ||
-      this.sample === 'paused' ||
       this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD ||
       this.owner.holdsEnough?.()
     )
@@ -239,6 +241,10 @@ class ReceiveCredit {
   private consume(bytes: number, messages: number): void {
     this.consumedBytes += bytes
     this.consumedMessages += messages
+    if (typeof this.sample === 'number' && this.consumedMessages >= this.sample) {
+      if (this.consumedMessages < this.receivedMessages) this.takeSample(performance.now())
+      else this.sample = null
+    }
     // Until growth is advertised, refresh within the window the sender has.
     const byteWindow = Math.min(this.byteWindowNow, this.grantedBytes - this.advertisedBytes)
     const refreshes =
