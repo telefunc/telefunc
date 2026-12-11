@@ -472,7 +472,7 @@ class PathEstimate {
   }
 
   /** Whether a lossy value of `bytes` goes now: on a path neither contested nor on a prior, alone or where there is
-   *  room; else alone, or within two round trips' worth of room once its pace let the last go, so newer values wait here,
+   *  room; else alone, or within a round trip's worth of room once its pace let the last go, so newer values wait here,
    *  where they can take its place, rather than behind it on the path. One that goes holds the pace for its time at the
    *  round's gain on the rate (`GAIN_CYCLE`), less while a queue stands; while less than a round trip's worth is in
    *  flight, the pace yields but to drain a queue, so the path is kept full. */
@@ -493,8 +493,8 @@ class PathEstimate {
     // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
     const ahead = now < this.lossyAt - CLOCK_MS
     const paced = ahead && (gain < 1 || flight >= this.capacity * this.baseRtt)
-    // Two round trips' worth, and what goes while the receipts of a cadence gather.
-    const allowance = this.capacity * (2 * this.baseRtt + cadence + this.feedbackGap)
+    // A round trip's worth, and what goes while the receipts of a cadence gather.
+    const allowance = this.capacity * (this.baseRtt + cadence + this.feedbackGap)
     if (flight > 0 && (paced || allowance <= flight)) return this.holdsLossy(now)
     // One that goes ahead of the pace, on an empty path or one not yet full, owes it nothing: the pace runs on from now.
     this.lossyAt = (ahead ? now : Math.max(this.lossyAt, now)) + bytes / rate

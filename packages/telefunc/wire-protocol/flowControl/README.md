@@ -41,7 +41,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 - **ProbeBW gain cycle (`GAIN_CYCLE = [1.25, 0.75, 1, 1, 1, 1, 1, 1]`):** one round per cadence, on the rate: the capacity, less a quarter while a queue stands. A path that turns contested enters at 0.75×, which drains only while a queue stands (else 1×).
   - The 1.25× probe round repeats while no queue stands and it held a value back or raised the capacity, so a faster path is climbed round by round.
   - **Pipe-fill guard:** at a gain of 1× or more, the pace yields while less than `capacity × baseRtt` is in flight. A value that goes ahead of the pace leaves no debt: the pace runs on from it.
-  - **Flight cap:** `capacity × (2 × baseRtt + cadence + feedbackGap)`.
+  - **Flight cap:** `capacity × (baseRtt + cadence + feedbackGap)`.
 
 ## Components
 
