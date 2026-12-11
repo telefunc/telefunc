@@ -4,7 +4,6 @@ import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '
 import { restoreContext, type Context } from '../context/context.js'
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assertWarning } from '../../../utils/assert.js'
-import { stringify } from '@brillout/json-serializer/stringify'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
@@ -77,11 +76,11 @@ function logArgumentsError(runContext: ApplyShieldContext, wrongType: string) {
   )
 }
 
-// Arguments such as functions and circular objects aren't serializable
+// Arguments such as BigInt and circular objects can't be passed to bare JSON.stringify
 function formatArgumentsForLog(args: unknown[]): string {
   try {
-    return stringify(args)
+    return JSON.stringify(args, (_key, value) => (typeof value === 'bigint' ? `${value}n` : value))
   } catch {
-    return String(args)
+    return '[unserializable arguments]'
   }
 }
