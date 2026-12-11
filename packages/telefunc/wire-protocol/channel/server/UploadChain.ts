@@ -110,13 +110,7 @@ class UploadChain {
       state.nextAdmissible++
       if (index !== state.turn) return await this.park(state, upload, clientGone)
       this.activate(state, upload)
-      try {
-        if (state.tag === 'active') this.owner.acknowledgeUpload(index)
-      } catch (err) {
-        state.active = null
-        this.uploadLost()
-        throw err
-      }
+      if (state.tag === 'active') this.owner.acknowledgeUpload(index)
       return await this.pump(upload)
     } finally {
       reader.letGo()
@@ -189,12 +183,7 @@ class UploadChain {
     else {
       clientGone?.addEventListener('abort', cancel, { once: true })
       if (state.tag === 'pre-fin') this.preFinTimer.arm(performance.now() + this.preFinTimeoutMs, cancel)
-      try {
-        if (state.tag !== 'draining') this.owner.acknowledgeUpload(upload.index)
-      } catch (error) {
-        cancel()
-        throw error
-      }
+      if (state.tag !== 'draining') this.owner.acknowledgeUpload(upload.index)
     }
     const outcome = await ready.promise
     return outcome === 'active' ? await this.pump(parked) : outcome
@@ -272,12 +261,7 @@ class UploadChain {
         await reader.discardRest('server')
         return 'no-wire'
       }
-      if (!(error instanceof StreamTruncatedError)) {
-        const state = this.state
-        if ((state.tag === 'active' || state.tag === 'draining') && state.active?.index === index) state.active = null
-        this.uploadLost()
-        throw error
-      }
+      if (!(error instanceof StreamTruncatedError)) throw error
       this.uploadLost()
       return 'truncated'
     } finally {
