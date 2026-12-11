@@ -17,7 +17,7 @@ type UploadReadOutcome = 'ok' | 'no-wire' | 'truncated'
 
 /** The faults of `ChannelMux` a chain reports, which its owner ends the wire with. */
 type UploadFault =
-  | { scope: 'loss'; fromUpload?: true }
+  | { scope: 'loss' }
   | { scope: 'session'; cause: 'unreadable' }
   | { scope: 'channel'; ix: number | undefined; cause: 'frameOverLimit'; wire: 'loss' }
 
@@ -26,6 +26,7 @@ interface UploadChainOwner {
   recvTail(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
+  onUploadLost(): void
   endFault(fault: UploadFault): void
   acknowledgeUpload(index: number): void
 }
@@ -271,8 +272,6 @@ class UploadChain {
     immediate.add(work)
     try {
       await work
-    } catch {
-      // The mux handles the fault.
     } finally {
       immediate.delete(work)
     }
@@ -280,7 +279,7 @@ class UploadChain {
 
   private uploadLost(): void {
     const state = this.state
-    if (state.tag === 'active') this.owner.endFault({ scope: 'loss', fromUpload: true })
+    if (state.tag === 'active') this.owner.onUploadLost()
     else if (state.tag === 'draining') state.done.resolve()
   }
 

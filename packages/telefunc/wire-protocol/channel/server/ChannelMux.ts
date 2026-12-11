@@ -95,7 +95,7 @@ type Fault =
   /** A terminal fault for all channels in the session. */
   | { scope: 'session'; cause: SessionCause }
   /** The wire is lost: its channels wait `reconnectTimeout` for their page. */
-  | { scope: 'loss'; fromUpload?: true }
+  | { scope: 'loss' }
 
 /** The result used to send RECONCILED after a RECONCILE or BARRIER. */
 type ReconcileOutcome = {
@@ -366,6 +366,10 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
           recvTail: () => entry.state.recvChain,
           canReply: () => entry.sender.isOpen,
           onWireBytes: () => this.onWireBytes(wire),
+          onUploadLost: () => {
+            entry.sender.close('dropped')
+            this.closeWire(entry, { how: 'transient', refusal: null, fromUpload: true })
+          },
           endFault: (fault) => this.endFault(wire, fault),
           acknowledgeUpload: (index) => entry.sender.send(encode.streamRequestOpenAck(index)),
         },
@@ -725,11 +729,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     // wire before its first RECONCILE, a staged probe, one whose session another wire took.
     if (session === null || fault.scope === 'loss') {
       entry.sender.close('dropped')
-      return this.closeWire(entry, {
-        how: 'transient',
-        refusal: null,
-        fromUpload: fault.scope === 'loss' ? fault.fromUpload : undefined,
-      })
+      return this.closeWire(entry, { how: 'transient', refusal: null })
     }
     // The instant a session's end, where this is one, is kept until: counted from the decision, before its teardown.
     const keptUntil = performance.now() + keptEndWindowOf(this.options.pingInterval, this.options.reconnectTimeout)

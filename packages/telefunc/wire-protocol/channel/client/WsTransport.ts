@@ -42,7 +42,6 @@ type ReadFrames = { frame: ReceivedFrame; bytes: number }[]
 class PageSocket {
   readonly sender: SocketSender
   readonly link: WireLink
-  readonly wsUrl: string
   private readonly ws: WebSocket
   /** Set once: a socket whose uploads failed to open keeps its uplink. */
   private uploads: UploadChain | null = null
@@ -51,9 +50,8 @@ class PageSocket {
   /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
   private bodyPiece: PieceFrame | null = null
 
-  constructor(ws: WebSocket, wsUrl: string, pingInterval: number, onRoom: () => void) {
+  constructor(ws: WebSocket, pingInterval: number, onRoom: () => void) {
     this.ws = ws
-    this.wsUrl = wsUrl
     // A closing socket would discard the message with a console error: the replay resends what the page sent.
     const send = (message: Uint8Array<ArrayBuffer>) => {
       if (this.uploads?.switched) this.uploads.send(message)
@@ -271,15 +269,13 @@ class WsTransport implements UpgradeTarget {
   async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
     if (signal.aborted) return null
     let ws: WebSocket
-    let url: string
     try {
-      url = this.wsUrl()
-      ws = new WebSocket(url)
+      ws = new WebSocket(this.wsUrl())
     } catch {
       return null
     }
     ws.binaryType = 'arraybuffer'
-    const probe = new PendingProbe(ws, this.pageSocket(ws, url), owner, (ended) => {
+    const probe = new PendingProbe(ws, this.pageSocket(ws), owner, (ended) => {
       if (this.probed === ended) this.probed = null
     })
     this.probed = probe
@@ -307,16 +303,14 @@ class WsTransport implements UpgradeTarget {
   start(): void {
     assert(this.socket.tag === 'idle')
     let ws: WebSocket
-    let url: string
     try {
-      url = this.wsUrl()
-      ws = new WebSocket(url)
+      ws = new WebSocket(this.wsUrl())
     } catch {
       this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
       return
     }
     ws.binaryType = 'arraybuffer'
-    const socket: Connecting = { tag: 'connecting', ws, socket: this.pageSocket(ws, url), startedAt: performance.now() }
+    const socket: Connecting = { tag: 'connecting', ws, socket: this.pageSocket(ws), startedAt: performance.now() }
     this.socket = socket
     ws.onopen = () => this.adopt(socket)
     onUnopenedEnd(ws, () => this.connectFailed(socket))
@@ -384,8 +378,8 @@ class WsTransport implements UpgradeTarget {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  private pageSocket(ws: WebSocket, wsUrl: string): PageSocket {
-    const socket: PageSocket = new PageSocket(ws, wsUrl, this.pingInterval, () => this.onRoom(socket))
+  private pageSocket(ws: WebSocket): PageSocket {
+    const socket: PageSocket = new PageSocket(ws, this.pingInterval, () => this.onRoom(socket))
     return socket
   }
 
@@ -525,7 +519,7 @@ class WsTransport implements UpgradeTarget {
     const requests = this.uploadRequests
     if (state.tag !== 'open' || requests === null || this.uploadsRefused) return
     const { socket } = state
-    const url = pinnedUploadUrl(socket.wsUrl, home)
+    const url = pinnedUploadUrl(state.ws.url, home)
     socket.startUploads({
       id,
       requests: { ...requests, url: () => url },
