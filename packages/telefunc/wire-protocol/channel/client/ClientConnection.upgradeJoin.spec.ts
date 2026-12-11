@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
+import type { ReceivedFrame } from './pairPublishes.js'
+import { Upgrade, type ProbeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { Session } from './Session.js'
 import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
@@ -20,12 +22,17 @@ import { UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.j
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 
-// This spec pins the upgrade's order, not its deadlines: a loaded runner must not reach one between steps.
+// The orderings below are pinned apart from the deadlines: a loaded runner must not reach one between steps. The
+// deadlines have their own tests, on the real bounds.
+const patienceBounds = vi.hoisted(() => ({ min: 60_000, max: 60_000 }))
 vi.mock('../../constants.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../constants.js')>()),
-  WS_PROBE_TIMEOUT_MS: 60_000,
-  UPGRADE_ATTEMPT_TIMEOUT_MS: 60_000,
-  UPGRADE_HANDOFF_JOIN_TIMEOUT_MS: 60_000,
+  get UPGRADE_PATIENCE_MIN_MS() {
+    return patienceBounds.min
+  },
+  get UPGRADE_PATIENCE_MAX_MS() {
+    return patienceBounds.max
+  },
   RECONCILE_TIMEOUT_MS: 60_000,
 }))
 vi.mock('../../wire/pingDeadline.js', async (importOriginal) => ({
@@ -468,5 +475,135 @@ describe('SSE→WS handoff over batch POSTs', () => {
     expect(h.probe.readyState, 'the page stays on the WebSocket').toBe(FakeWebSocket.OPEN)
     expect(h.posts.filter(({ frames }) => frames.some((frame) => frame.tag === TAG.BARRIER))).toHaveLength(1)
     expect(h.posts.at(-1)?.frames.at(-1)?.tag).toBe(TAG.BARRIER)
+  })
+})
+
+describe('SSE→WS deadlines at a 2000 ms round trip', () => {
+  const ROUND = 2_000
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('../../constants.js')>('../../constants.js')
+    patienceBounds.min = actual.UPGRADE_PATIENCE_MIN_MS
+    patienceBounds.max = actual.UPGRADE_PATIENCE_MAX_MS
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    patienceBounds.min = patienceBounds.max = 60_000
+  })
+
+  /** An upgrade between fakes, the old wire's round trip `ROUND`: the probe opens on `open()`, READY comes on `ready()`. */
+  function fakeUpgrade() {
+    const events: string[] = []
+    let activeAt = Number.NEGATIVE_INFINITY
+    let probeOwner: ProbeOwner | null = null
+    let opening: { resolve: () => void; signal: AbortSignal } | null = null
+    const from = {
+      seal: () => void events.push('seal'),
+      get activeAt() {
+        return activeAt
+      },
+      detachHeartbeat() {},
+      abandonActiveTransport() {},
+      dispose() {},
+    } as unknown as UpgradeSource
+    const to = {
+      probe: (owner: ProbeOwner, signal: AbortSignal) =>
+        new Promise((resolve) => {
+          probeOwner = owner
+          const probe = { ping() {}, send() {} }
+          opening = { resolve: () => resolve(signal.aborted ? null : probe), signal }
+          signal.addEventListener('abort', () => resolve(null), { once: true })
+        }),
+      adoptProbe() {},
+      dispose() {},
+    } as unknown as UpgradeTarget
+    const upgrade = new Upgrade({
+      owner: {
+        swap: () => void events.push('swap'),
+        switched: () => void events.push('switched'),
+        lost: () => {
+          events.push('lost')
+          upgrade.stop()
+        },
+        maybeUpgrade: () => void events.push('retry due'),
+      },
+    })
+    const start = () =>
+      void upgrade.start(from, to, { sessionId: 'session', attempt: 2, pingInterval: 1_000, oldRound: ROUND })
+    return {
+      events,
+      upgrade,
+      start,
+      to,
+      aborted: () => defined(opening).signal.aborted,
+      open: () => defined(opening).resolve(),
+      ready: () => defined(probeOwner).onProbeFrame(decode(encode.ready({ earlyBytes: 0 })) as ReceivedFrame),
+      oldWireMoves: () => (activeAt = performance.now()),
+    }
+  }
+
+  test('the probe gets four round trips, three times over, to open', async () => {
+    const u = fakeUpgrade()
+    u.start()
+    await vi.advanceTimersByTimeAsync(4 * 3 * ROUND - 100)
+    expect(u.aborted()).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(u.aborted()).toBe(true)
+  })
+
+  test('READY gets one round trip, three times over, of the larger of the old wire and the probe', async () => {
+    const u = fakeUpgrade()
+    u.start()
+    // An open of 9 s says the probe's round trip is 3 s, longer than the old wire's.
+    await vi.advanceTimersByTimeAsync(9_000)
+    u.open()
+    await vi.advanceTimersByTimeAsync(3 * 3_000 - 100)
+    expect(u.aborted()).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(u.aborted()).toBe(true)
+  })
+
+  test('the switch gives up once the old wire moved nothing for its patience, whatever the new wire delivers', async () => {
+    const u = fakeUpgrade()
+    u.start()
+    await vi.advanceTimersByTimeAsync(0)
+    u.open()
+    await vi.advanceTimersByTimeAsync(1_000)
+    u.ready()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(u.events).toEqual(['seal', 'swap'])
+    const patience = 3 * ROUND
+    // The new wire delivers all along: its frames wait for the FIN, and say nothing of the old wire.
+    const newWireDelivers = async (ms: number) => {
+      for (let at = 0; at < ms; at += 500) {
+        u.upgrade.takes(decode(encode.text(0, '"new"', 1)) as ReceivedFrame, u.to)
+        await vi.advanceTimersByTimeAsync(500)
+      }
+    }
+    await newWireDelivers(3_000)
+    // The old wire moved: the quiet runs from then.
+    u.oldWireMoves()
+    await newWireDelivers(patience - 500)
+    expect(u.events).toEqual(['seal', 'swap'])
+    await newWireDelivers(1_000)
+    expect(u.events).toEqual(['seal', 'swap', 'lost'])
+  })
+
+  test('a failed attempt is tried again after its patience, twice as long for each failure in a row', async () => {
+    const u = fakeUpgrade()
+    const patience = 3 * ROUND
+    for (const wait of [patience, 2 * patience, 4 * patience]) {
+      u.start()
+      await vi.advanceTimersByTimeAsync(0)
+      // The probe closes before its READY.
+      u.upgrade.onProbeClosed()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(u.upgrade.canStart).toBe(false)
+      await vi.advanceTimersByTimeAsync(wait - 100)
+      expect(u.events.filter((event) => event === 'retry due')).toHaveLength(Math.log2(wait / patience))
+      await vi.advanceTimersByTimeAsync(200)
+      expect(u.upgrade.canStart).toBe(true)
+    }
   })
 })

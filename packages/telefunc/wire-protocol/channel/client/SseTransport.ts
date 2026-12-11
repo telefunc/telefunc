@@ -110,8 +110,8 @@ class SseTransport implements UpgradeSource {
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
   private abandonedStream: AbortController | null = null
-  /** When a read of the wire's event stream last ended inside an event: a frame was crossing. */
-  private partwayAt = Number.NEGATIVE_INFINITY
+  /** When the wire last moved bytes either way: a read of its event stream, a batch POST's answer, a read of its upload. */
+  private movedAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
   /** The frames that ride the next POST, causing none: feedback nobody waits on (`acknowledgement`). */
@@ -235,9 +235,8 @@ class SseTransport implements UpgradeSource {
     this.settleDrained()
   }
 
-  /** When the wire last delivered part of a frame and not its end: a frame was still crossing. */
-  get frameCrossingAt(): number {
-    return this.partwayAt
+  get activeAt(): number {
+    return this.movedAt
   }
 
   hasWire(): boolean {
@@ -333,14 +332,14 @@ class SseTransport implements UpgradeSource {
     const reader = createSseEventStreamReader(
       body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
       abortController,
-      (partway) => {
+      () => {
         const now = performance.now()
         link.ingress.arrived(now)
         // Once the page left this wire, its stream says nothing of the wire in use. A sealed wire, its heartbeat
-        // stopped, still says a frame is crossing: its FIN may come behind it.
+        // stopped, still says it moves: its FIN comes behind what it delivers.
         if (this.transportAbort !== abortController) return
         this.heartbeat?.noteReceived(now)
-        if (partway) this.partwayAt = now
+        this.movedAt = now
       },
     )
     void this.readEvents(reader, link, abortController, () => {
@@ -434,6 +433,7 @@ class SseTransport implements UpgradeSource {
 
   /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
   private onUploadRead(upload: StreamUpload): void {
+    this.movedAt = performance.now()
     // A read that took a record's length asks before the rest of the record is in.
     if (upload.body.bufferedAmount > 0) return
     upload.sender.asks()
@@ -737,6 +737,7 @@ class SseTransport implements UpgradeSource {
       const reconcile = queued.some(({ frame }) => frame[0] === TAG.RECONCILE)
       if (reconcile) this.owner.onTransportReconcileSent(this, body.size)
       const answer = await this.answerOn(this.postWithDeadline(body, wire.signal), wire)
+      this.movedAt = performance.now()
       this.settlePost(answer, { queued, rode, bytes: body.size, startedAt: now, reconcile })
     } finally {
       this.batch = null
@@ -1183,11 +1184,11 @@ function frameOf({ frame }: { frame: Uint8Array<ArrayBuffer> }): Uint8Array<Arra
 }
 
 /** `onChunk`: each read that carried any of an event, so an event taking longer than the pong deadline to arrive shows
- *  the wire alive meanwhile; `partway` where the read ended inside one. */
+ *  the wire alive meanwhile. */
 function createSseEventStreamReader(
   reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
   abortController: AbortController,
-  onChunk: (partway: boolean) => void,
+  onChunk: () => void,
 ): {
   cancel: () => void
   readNextEntry: () => Promise<Uint8Array<ArrayBuffer> | null>
@@ -1213,7 +1214,7 @@ function createSseEventStreamReader(
       if (event !== undefined) return event
       const { done, value } = await reader.read()
       if (done) return null
-      if (sse.push(value, onEvent)) onChunk(sse.partway)
+      if (sse.push(value, onEvent)) onChunk()
     }
   }
 

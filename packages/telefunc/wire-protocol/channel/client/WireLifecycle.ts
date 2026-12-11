@@ -461,7 +461,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         const lastSeq = frame.lastSeq === null ? null : this.channels.sentThrough(frame.index, frame.lastSeq)
         if (!this.exchange.handleAttachResult(frame.index, lastSeq)) return
         this.startTtlIfIdle()
-        this.maybeUpgrade()
         return
       }
       case TAG.RECEIPT:
@@ -719,7 +718,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** Starts an upgrade where one may: on an open SSE wire, the only kind that can end with a barrier, with no
    *  RECONCILE in flight, when both the page and the server take WebSockets and no attempt is under way. */
-  private maybeUpgrade(): void {
+  maybeUpgrade(): void {
     if (!this.connected || !this.upgrade.canStart) return
     // Wait for the current RECONCILE to settle before upgrading.
     if (this.exchange.reconciling) return
@@ -732,7 +731,14 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
     const to = new WsTransport({ session: this.connectionOptions.session, owner: this })
-    const options = { sessionId, attempt: this.exchange.nextAttempt(), pingInterval: this.liveness.pingInterval }
+    const { baseRtt } = from.link.path
+    const options = {
+      sessionId,
+      attempt: this.exchange.nextAttempt(),
+      pingInterval: this.liveness.pingInterval,
+      // Till the wire's receipts measured its round trip, its open's took at least one.
+      oldRound: Number.isFinite(baseRtt) ? baseRtt : (this.handshakeMs ?? 0),
+    }
     try {
       await this.upgrade.start(from, to, options)
     } catch (err) {
@@ -767,7 +773,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  server replay what the page lacks. */
   lost(): void {
     if (this.closed) return
-    this.upgrade.disable()
+    this.upgrade.stop()
     this.transport.detachHeartbeat()
     this.transport.abandonActiveTransport()
     this.transport.dispose()
@@ -946,7 +952,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
-    this.upgrade.disable()
+    this.upgrade.dispose()
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()

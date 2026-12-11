@@ -3,7 +3,12 @@ export type { ProbeOwner, ProbeWire, UpgradeOwner, UpgradeSource, UpgradeTarget 
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type { ClientChannelTransport } from './ClientConnection.js'
-import { UPGRADE_ATTEMPT_TIMEOUT_MS, UPGRADE_HANDOFF_JOIN_TIMEOUT_MS, CHANNEL_TRANSPORT } from '../../constants.js'
+import {
+  CHANNEL_TRANSPORT,
+  UPGRADE_PATIENCE_MAX_MS,
+  UPGRADE_PATIENCE_MIN_MS,
+  UPGRADE_RETRY_MAX_MS,
+} from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
@@ -29,8 +34,9 @@ interface ProbeOwner {
 type UpgradeSource = ClientChannelTransport & {
   /** Ends the wire's uplink with `last`, behind everything it holds; it sends nothing after. */
   seal(last: Uint8Array<ArrayBuffer>): void
-  /** When the wire last delivered part of a frame and not its end. */
-  readonly frameCrossingAt: number
+  /** When the wire last moved bytes either way. The switch waits on it alone: a WebSocket alive beside it says nothing of
+   *  whether its FIN can still come. */
+  readonly activeAt: number
 }
 
 /** The wire an upgrade moves TO: it has to be openable without becoming the transport, and adoptable at the seal. */
@@ -50,14 +56,18 @@ interface UpgradeOwner {
   switched(held: ReceivedFrame[]): void
   /** The switch failed after the seal: the connection lost both wires. */
   lost(): void
+  /** The wait after a failed attempt is out: another may start. */
+  maybeUpgrade(): void
 }
 
 type UpgradeOptions = {
   owner: UpgradeOwner
 }
 
+type AttemptOptions = { sessionId: string; attempt: number; pingInterval: number; oldRound: number }
+
 type UpgradeState =
-  | { tag: 'idle'; allowed: boolean }
+  | { tag: 'idle' }
   | {
       tag: 'probing'
       abort: AbortController
@@ -72,26 +82,37 @@ type UpgradeState =
       to: UpgradeTarget
       /** What `to` delivered, held till `from`'s FIN. */
       held: ReceivedFrame[]
-      /** When `from` last delivered a frame. */
-      fromAt: number
+      sealedAt: number
+      /** How long `from` may move nothing before the switch is given up. */
+      patienceMs: number
       quietTimer: ReturnType<typeof setTimeout>
     }
 
 /** The SSE→WS upgrade. It probes: a WebSocket opens beside the SSE wire, and PREPARE/READY stage it at the server for
  *  the session. It seals: the SSE wire's uplink ends with the BARRIER, and the WebSocket is the transport from then on.
- *  It switches: the SSE wire's frames go to their channels as they come, the WebSocket's wait for its FIN. */
+ *  It switches: the SSE wire's frames go to their channels as they come, the WebSocket's wait for its FIN. Each step
+ *  waits as many round trips as it takes (`patience`), and an attempt that fails is tried again later, later each time
+ *  in a row. */
 class Upgrade implements ProbeOwner {
   private readonly owner: UpgradeOwner
   /** Only while the connection is open: it goes with the open state it was in (see `stop`). */
-  private state: UpgradeState = { tag: 'idle', allowed: true }
+  private state: UpgradeState = { tag: 'idle' }
+  /** In ms, the round trip of the old wire as measured, and of the new one: 0 till its probe opened, a third of its
+   *  open then, from READY on the PREPARE's. The steps wait on the larger, RFC 9000 §8.2.4's rule for two paths. */
+  private oldRound = 0
+  private newRound = 0
+  /** The attempts that failed in a row. */
+  private failures = 0
+  /** While the wait after a failed attempt runs. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor({ owner }: UpgradeOptions) {
     this.owner = owner
   }
 
-  /** No attempt is in flight, and none gave the upgrade up for good. */
+  /** No attempt is in flight, and no wait after a failed one runs. */
   get canStart(): boolean {
-    return this.state.tag === 'idle' && this.state.allowed
+    return this.state.tag === 'idle' && this.retryTimer === null
   }
 
   /** From the seal to the old wire's FIN. */
@@ -99,29 +120,35 @@ class Upgrade implements ProbeOwner {
     return this.state.tag === 'switching'
   }
 
-  /** Runs one attempt from `from` to `to`, `attempt` the number of its probe: it ends probing, or switching. */
-  async start(
-    from: UpgradeSource,
-    to: UpgradeTarget,
-    { sessionId, attempt, pingInterval }: { sessionId: string; attempt: number; pingInterval: number },
-  ): Promise<void> {
+  /** Runs one attempt from `from`, whose round trip is `oldRound`, to `to`, `attempt` the number of its probe: it ends
+   *  probing, or switching. */
+  async start(from: UpgradeSource, to: UpgradeTarget, options: AttemptOptions): Promise<void> {
     assert(this.canStart)
+    this.oldRound = options.oldRound
+    this.newRound = 0
     const abort = new AbortController()
     const ready = createDeferred<number | null>()
     this.state = { tag: 'probing', abort, settleReady: ready.resolve, heartbeat: null }
     abort.signal.addEventListener('abort', () => ready.resolve(null), { once: true })
     let earlyBytes: number | null = null
     try {
-      earlyBytes = await this.prepare(to, abort, ready.promise, { sessionId, attempt, pingInterval })
+      earlyBytes = await this.prepare(to, abort, ready.promise, options)
     } finally {
       // The attempt's one exit short of the seal: its probe goes with `to`, and the old wire was never touched.
       if (earlyBytes === null) {
         abort.abort()
         to.dispose()
-        if (this.probes(abort)) this.state = { tag: 'idle', allowed: true }
+        if (this.probes(abort)) this.fail()
       }
     }
-    if (earlyBytes !== null) this.seal(from, to, attempt, earlyBytes)
+    if (earlyBytes !== null) this.seal(from, to, options.attempt, earlyBytes)
+  }
+
+  /** How long a step of `n` round trips waits: three times as long, the loss margin of RFC 9000 §8.2.4, within
+   *  `UPGRADE_PATIENCE_MIN_MS` and `UPGRADE_PATIENCE_MAX_MS`. */
+  private patience(n: number): number {
+    const round = Math.max(this.oldRound, this.newRound)
+    return Math.min(UPGRADE_PATIENCE_MAX_MS, Math.max(UPGRADE_PATIENCE_MIN_MS, n * 3 * round))
   }
 
   /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on it: the early bytes its READY
@@ -130,11 +157,16 @@ class Upgrade implements ProbeOwner {
     to: UpgradeTarget,
     abort: AbortController,
     ready: Promise<number | null>,
-    { sessionId, attempt, pingInterval }: { sessionId: string; attempt: number; pingInterval: number },
+    { sessionId, attempt, pingInterval }: AttemptOptions,
   ): Promise<number | null> {
+    // TCP, TLS and the HTTP upgrade: TLS 1.2 adds one.
+    const openDeadline = setTimeout(() => abort.abort(), this.patience(4))
+    const openStartedAt = performance.now()
     const probe = await to.probe(this, abort.signal)
+    clearTimeout(openDeadline)
     if (probe === null || !this.probes(abort)) return null
     assert(this.state.tag === 'probing')
+    this.newRound = (performance.now() - openStartedAt) / 3
     const heartbeat = new Heartbeat({
       intervalMs: pingInterval,
       // The probe is a WebSocket.
@@ -144,12 +176,15 @@ class Upgrade implements ProbeOwner {
     })
     this.state.heartbeat = heartbeat
     heartbeat.start(false)
-    const deadline = setTimeout(() => abort.abort(), UPGRADE_ATTEMPT_TIMEOUT_MS)
+    const readyDeadline = setTimeout(() => abort.abort(), this.patience(1))
+    const preparedAt = performance.now()
     probe.send(encode.prepare({ sessionId, attempt }))
     const earlyBytes = await ready
-    clearTimeout(deadline)
+    clearTimeout(readyDeadline)
     heartbeat.stop()
-    return this.probes(abort) ? earlyBytes : null
+    if (!this.probes(abort)) return null
+    this.newRound = performance.now() - preparedAt
+    return earlyBytes
   }
 
   /** The attempt under `abort` is the one probing. */
@@ -161,13 +196,15 @@ class Upgrade implements ProbeOwner {
   private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, earlyBytes: number): void {
     from.seal(encode.barrier(attempt))
     to.adoptProbe(earlyBytes)
+    const patienceMs = this.patience(1)
     this.state = {
       tag: 'switching',
       from,
       to,
       held: [],
-      fromAt: performance.now(),
-      quietTimer: setTimeout(() => this.onQuiet(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS),
+      sealedAt: performance.now(),
+      patienceMs,
+      quietTimer: setTimeout(() => this.onQuiet(), patienceMs),
     }
     this.owner.swap(to)
   }
@@ -182,10 +219,9 @@ class Upgrade implements ProbeOwner {
       u.held.push(frame)
       return true
     }
-    if (source !== u.from) return false
-    u.fromAt = performance.now()
-    if (frame.tag !== TAG.FIN) return false
+    if (source !== u.from || frame.tag !== TAG.FIN) return false
     this.endSwitch(u)
+    this.failures = 0
     this.owner.switched(u.held)
     return true
   }
@@ -196,25 +232,40 @@ class Upgrade implements ProbeOwner {
     if (u.tag === 'switching' && transport === u.from) this.owner.lost()
   }
 
-  /** The connection left its open state, or lost its wire: the attempt ends, or the switch, the old wire with it, and
+  /** The connection left its open state, or lost its wire: the attempt fails, or the switch, the old wire with it, and
    *  what the new wire delivered goes unread. */
   stop(): void {
     const u = this.state
     if (u.tag === 'probing') {
       u.abort.abort()
-      this.state = { tag: 'idle', allowed: true }
-    } else if (u.tag === 'switching') this.endSwitch(u)
+      this.fail()
+    } else if (u.tag === 'switching') {
+      this.endSwitch(u)
+      this.fail()
+    }
   }
 
-  /** As `stop`, and no attempt starts again. */
-  disable(): void {
+  /** As `stop`, and no attempt is tried again: the connection closed. */
+  dispose(): void {
     this.stop()
-    this.state = { tag: 'idle', allowed: false }
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer)
+  }
+
+  /** An attempt ended short of the old wire's FIN: the next may start once `patience(1)` doubled for each failure in a
+   *  row went by, at most `UPGRADE_RETRY_MAX_MS`. */
+  private fail(): void {
+    this.state = { tag: 'idle' }
+    this.failures++
+    const wait = Math.min(this.patience(1) * 2 ** (this.failures - 1), UPGRADE_RETRY_MAX_MS)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.owner.maybeUpgrade()
+    }, wait)
   }
 
   private endSwitch(u: Extract<UpgradeState, { tag: 'switching' }>): void {
     clearTimeout(u.quietTimer)
-    this.state = { tag: 'idle', allowed: true }
+    this.state = { tag: 'idle' }
     u.from.detachHeartbeat()
     u.from.abandonActiveTransport()
     u.from.dispose()
@@ -239,10 +290,10 @@ class Upgrade implements ProbeOwner {
   private onQuiet(): void {
     const u = this.state
     assert(u.tag === 'switching')
-    // Wait for a full quiet interval on the old wire before giving up on its FIN.
-    const quiet = performance.now() - Math.max(u.fromAt, u.from.frameCrossingAt)
-    if (quiet < UPGRADE_HANDOFF_JOIN_TIMEOUT_MS) {
-      u.quietTimer = setTimeout(() => this.onQuiet(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS - quiet)
+    // The switch gives up on the old wire's FIN once that wire moved nothing for a full patience.
+    const quiet = performance.now() - Math.max(u.sealedAt, u.from.activeAt)
+    if (quiet < u.patienceMs) {
+      u.quietTimer = setTimeout(() => this.onQuiet(), u.patienceMs - quiet)
       return
     }
     this.owner.lost()

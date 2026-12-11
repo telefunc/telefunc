@@ -1,4 +1,4 @@
-import { assert, assertUsage } from '../utils/assert.js'
+import { assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
@@ -79,9 +79,6 @@ export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
 export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** How long to wait for the probe WebSocket to open. */
-export const WS_PROBE_TIMEOUT_MS = 3_000
-
 /** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
  *  with 1001, as a browser does for a page that unloads, and the page will come back. */
 export const WS_CLOSE_PAGE_LEFT = 4000
@@ -103,14 +100,17 @@ export const SESSION_HOME_HEADER = 'x-telefunc-home'
 
 // ===== SSE -> WS upgrade =====
 
-/** From the seal: how long the old wire may deliver nothing, its FIN not yet come, before the switch is given up. */
-export const UPGRADE_HANDOFF_JOIN_TIMEOUT_MS = 2_000
+/** The least and most an upgrade's step waits (`Upgrade`'s patience): a step of `n` round trips waits three times as
+ *  many, the loss margin of RFC 9000 §8.2.4, within these. */
+export const UPGRADE_PATIENCE_MIN_MS = 3_000
+export const UPGRADE_PATIENCE_MAX_MS = 30_000
 
-/** Wall-clock bound on one attempt, PREPARE to flip (see the assertion below). */
-export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
+/** The longest wait before an upgrade is tried again after a failed one: each failure in a row doubles it. */
+export const UPGRADE_RETRY_MAX_MS = 300_000
 
-/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped. */
-export const UPGRADE_STAGE_TTL_MS = 10_000
+/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped: twice the longest step the
+ *  page waits, so the page's own patience runs out first. */
+export const UPGRADE_STAGE_TTL_MS = 60_000
 
 /** The most upgrades staged at once, one per session: each holds a probe WebSocket no session vouches for yet. */
 export const UPGRADE_MAX_STAGES = 1_024
@@ -145,9 +145,6 @@ export const RECONCILE_TIMEOUT_MS = 10_000
 
 /** The slowest link a page's reconnect is kept working on, Slow 3G's 400 kbit/s, in bytes per ms. */
 export const RECONCILE_FLOOR_BYTES_PER_MS = 50
-
-// An attempt outliving the reconcile watchdog would let the watchdog drop the wire mid-commit.
-assert(UPGRADE_ATTEMPT_TIMEOUT_MS <= RECONCILE_TIMEOUT_MS)
 
 // ===== Multiplexed SSE transport =====
 

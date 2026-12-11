@@ -8,7 +8,6 @@ import {
   WS_CLOSE_PAGE_LEFT,
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
-  WS_PROBE_TIMEOUT_MS,
 } from '../../constants.js'
 import { countsFrontier } from '../../flowControl/PathEstimate.js'
 import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
@@ -481,7 +480,6 @@ class WsTransport implements UpgradeTarget {
 class PendingProbe implements ProbeWire {
   private phase: 'opening' | 'reporting' | 'adopted' | 'ended' = 'opening'
   private readonly openResult: Deferred<boolean>
-  private readonly timer: ReturnType<typeof setTimeout>
   private readonly ws: WebSocket
   private readonly socket: PageSocket
   private readonly owner: ProbeOwner
@@ -493,7 +491,6 @@ class PendingProbe implements ProbeWire {
     this.owner = owner
     this.onEnded = onEnded
     this.openResult = createDeferred<boolean>()
-    this.timer = setTimeout(() => this.openResult.resolve(false), WS_PROBE_TIMEOUT_MS)
     ws.onmessage = ({ data }: MessageEvent) => {
       if (!socket.read(new Uint8Array(data as ArrayBuffer), performance.now(), this.take)) ws.close()
     }
@@ -509,10 +506,9 @@ class PendingProbe implements ProbeWire {
     }
   }
 
-  /** Whether the socket opened in time. READY proves the wire before the barrier goes. */
+  /** Whether the socket opened before it ended. READY proves the wire before the barrier goes. */
   async opened(): Promise<boolean> {
     const opened = await this.openResult.promise
-    clearTimeout(this.timer)
     // The socket may have closed since the open event.
     if (opened === false || this.phase === 'ended') {
       this.end()
@@ -572,7 +568,6 @@ class PendingProbe implements ProbeWire {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
-    clearTimeout(this.timer)
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)
