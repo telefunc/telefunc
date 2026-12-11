@@ -154,6 +154,8 @@ type WireEntry = {
   /** The wire this one took its session from at an upgrade, its stream draining to its FIN. The page sends nothing on
    *  it, so no ping deadline tells whether it reads it: it ends with this wire, through which the page goes on. */
   drains: WireEntry | null
+  /** The wire whose `drains` this one is, till either closes. */
+  drainedBy: WireEntry | null
 }
 
 function getChannelMux(): ChannelMux {
@@ -297,6 +299,7 @@ class ChannelMux implements UpgradeStagesOwner {
       holds: null,
       closed: null,
       drains: null,
+      drainedBy: null,
     }
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
@@ -380,7 +383,16 @@ class ChannelMux implements UpgradeStagesOwner {
     entry.state.awaited.stop()
     entry.sender.close()
     this.stages.drop(wire)
-    if (entry.drains !== null) this.endFault(entry.drains.wire, { scope: 'loss' })
+    if (entry.drainedBy !== null) {
+      entry.drainedBy.drains = null
+      entry.drainedBy = null
+    }
+    const { drains } = entry
+    if (drains !== null) {
+      entry.drains = null
+      drains.drainedBy = null
+      this.endFault(drains.wire, { scope: 'loss' })
+    }
     // A wire that holds no session speaks for no channel: its page's channels are another wire's, or none.
     const session = entry.holds
     if (session === null) return
@@ -872,6 +884,7 @@ class ChannelMux implements UpgradeStagesOwner {
     retired.state.awaited.handOver(probe.state.awaited, probe)
     retired.state.pingTimer.disarm()
     probe.drains = retired
+    retired.drainedBy = probe
     retired.holds = null
     session.holder = probe
     session.high = attempt
