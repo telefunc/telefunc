@@ -11,6 +11,7 @@ import type { Message, Peer } from 'crossws'
 import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
+import { ClientChannel } from './ClientChannel.js'
 import type { ReceivedFrame } from './pairPublishes.js'
 import { Upgrade, type ProbeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { Session } from './Session.js'
@@ -19,8 +20,14 @@ import { TAG } from '../../wire/tags.js'
 import type { DecodedFrame } from '../../wire/frame.js'
 import { decodeU32 } from '../../wire/envelope.js'
 import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { CREDIT_MSG_WINDOW_INITIAL, UPGRADE_EARLY_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
-import { MESSAGES_AXIS } from '../../flowControl/credit.js'
+import {
+  CREDIT_MSG_WINDOW_INITIAL,
+  CREDIT_WINDOW_INITIAL_BYTES,
+  CREDIT_WINDOW_MAX_BYTES,
+  UPGRADE_EARLY_BYTES,
+  WIRE_MAX_RAW_FRAME_BYTES,
+} from '../../constants.js'
+import { BYTES_AXIS, MESSAGES_AXIS } from '../../flowControl/credit.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { handleSseChannelRequest } from '../server/sse.js'
@@ -93,7 +100,7 @@ class FakeWebSocket {
   }
 }
 
-function reconciled(extra: { ix: number; sessionId: string; pingInterval?: number }) {
+function reconciled(extra: { ix: number; sessionId: string; pingInterval?: number; creditWindow?: number }) {
   return encode.reconciled({
     sessionId: extra.sessionId,
     open: [{ ix: extra.ix, lastSeq: 0 }],
@@ -101,7 +108,7 @@ function reconciled(extra: { ix: number; sessionId: string; pingInterval?: numbe
     idleTimeout: 60_000,
     pingInterval: extra.pingInterval ?? 100_000,
     maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
-    creditWindow: 1_000_000,
+    creditWindow: extra.creditWindow ?? 1_000_000,
     sseFlushThrottle: 300,
     ssePostIdleFlushDelay: 50,
     transports: ['sse', 'ws'],
@@ -179,12 +186,21 @@ type UpgradeOptions = {
   earlyBytes?: number
   /** The ping interval the server's RECONCILED sets. */
   pingInterval?: number
+  /** The credit window the server's RECONCILED sets. */
+  creditWindow?: number
+  /** The page's channel is a `ClientChannel`, not a fake. */
+  clientChannel?: boolean
 }
 
 /** Connect over SSE, reconcile, and let the client probe WS: stops once the probe sent its PREPARE. */
-async function connectAndProbe({ holdUpload = false, batch, pingInterval }: UpgradeOptions = {}) {
+async function connectAndProbe({
+  holdUpload = false,
+  batch,
+  pingInterval,
+  creditWindow,
+  clientChannel = false,
+}: UpgradeOptions = {}) {
   const dispatched: DecodedFrame[] = []
-  const channel = fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
   const sessionId = crypto.randomUUID()
   let ix = 0
   // The first event stream's, which its upload's ack may reach before its open is answered; each reopen gets its own.
@@ -239,7 +255,7 @@ async function connectAndProbe({ holdUpload = false, batch, pingInterval }: Upgr
       if (opened++ > 0) downstreams.push(makeDownstream())
       const downstream = defined(downstreams.at(-1))
       downstream.open()
-      downstream.push(reconciled({ ix, sessionId, pingInterval }))
+      downstream.push(reconciled({ ix, sessionId, pingInterval, creditWindow }))
       return new Response(downstream.stream as BodyInit, {
         status: 200,
         headers: { 'Content-Type': 'text/event-stream' },
@@ -291,7 +307,16 @@ async function connectAndProbe({ holdUpload = false, batch, pingInterval }: Upgr
     session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
     connectionKey: crypto.randomUUID(),
   }
-  const connection = ClientConnection.getOrCreate(channel, { ...options, transports: [...options.transports] })
+  const channel = clientChannel
+    ? new ClientChannel({
+        channelId: crypto.randomUUID(),
+        connection: { ...options, transports: [...options.transports] },
+      })
+    : fakeMuxChannel({ _dispatchFrame: (frame) => dispatched.push(frame) })
+  // A `ClientChannel` registers itself on the session's connection.
+  const connection = clientChannel
+    ? defined(options.session.connections.values().next().value)
+    : ClientConnection.getOrCreate(channel, { ...options, transports: [...options.transports] })
 
   await settle()
   const old = defined(downstreams[0])
@@ -467,8 +492,7 @@ describe('SSE→WS switch', () => {
     const credit = h.channel._attach.receiveCredit
     h.channel._dispatchFrame = (frame) => {
       if (frame.tag !== TAG.TEXT) return
-      credit.onReceived(frame.bytes)
-      credit.onConsumed(frame.bytes)
+      credit.onConsumed(frame.bytes, credit.onReceived(frame.bytes))
     }
     h.channel._onDemand = (axes, round) => credit.onDemand(axes, round)
     let seq = 0
@@ -497,8 +521,8 @@ describe('SSE→WS switch', () => {
     const listening: (() => void)[] = []
     h.channel._dispatchFrame = (frame) => {
       if (frame.tag !== TAG.TEXT) return
-      credit.onReceived(frame.bytes)
-      listening.push(() => credit.onConsumed(frame.bytes))
+      const sampled = credit.onReceived(frame.bytes)
+      listening.push(() => credit.onConsumed(frame.bytes, sampled))
     }
     h.channel._onDemand = (axes, round) => credit.onDemand(axes, round)
     let seq = 0
@@ -525,6 +549,38 @@ describe('SSE→WS switch', () => {
     deliver(10)
     settleListeners(10)
     demand(2)
+    expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
+  })
+
+  test("a held frame whose listener finishes after newer frames' doesn't grow the byte window, though it takes credit", async () => {
+    const h = await upgradeToBarrier({ clientChannel: true, creditWindow: CREDIT_WINDOW_MAX_BYTES })
+    const credit = h.channel._attach.receiveCredit
+    // Each frame is consumed once its listener's promise settles, `settles[i]` that of the i-th to arrive.
+    const settles: (() => void)[] = []
+    ;(h.channel as ClientChannel).listen(() => new Promise<void>((resolve) => settles.push(resolve)))
+    let seq = 0
+    const deliver = (text: string) => h.probe.deliver(encode.text(h.ix, text, ++seq))
+    const demand = (mark: number, axes: number) =>
+      h.probe.deliver(encode.receiptReq(mark, { roundUs: 50_000, rows: [{ ix: h.ix, axes }] }))
+
+    deliver(`"${'x'.repeat(1024 * 1024)}"`)
+    h.probe.deliver(encode.committed())
+    h.pushOld(encode.fin())
+    await settle()
+    deliver('"new-1"')
+    deliver('"new-2"')
+    // The frames that came as they arrived are done first, the held one after them.
+    for (const i of [1, 2, 0]) defined(settles[i])()
+    // Their consumption, within the sender's round.
+    await delay(0)
+    demand(1, BYTES_AXIS)
+    expect(credit.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
+    expect(credit.limits().msgLimit, 'the held message was consumed').toBe(3 + CREDIT_MSG_WINDOW_INITIAL)
+
+    for (let i = 0; i < 10; i++) deliver('"new"')
+    for (const done of settles.slice(3)) done()
+    await delay(0)
+    demand(2, MESSAGES_AXIS)
     expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
   })
 
