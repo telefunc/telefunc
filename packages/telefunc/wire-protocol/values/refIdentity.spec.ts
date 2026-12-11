@@ -95,7 +95,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     },
   }
   const parseBody = (body: string) =>
-    new ResponseValues(body, extensionTypes, false).revive(
+    new ResponseValues(body, extensionTypes).revive(
       context,
       (revived) => {
         lifecycles.push(revived)

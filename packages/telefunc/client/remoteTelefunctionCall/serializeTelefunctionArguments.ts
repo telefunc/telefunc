@@ -11,7 +11,7 @@ import { loadFeatures, loadedFeatures, loadedFeature } from '../../wire-protocol
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { makeAbortError, throwIfAborted } from './errors.js'
+import { makeAbortError } from './errors.js'
 import type { CallAbort } from './CallAbort.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
@@ -128,8 +128,7 @@ function channelsPreparation(
     try {
       // Read at the call's invocation; a throwing header getter fails the call as a failed load does.
       const headers = callContext.headers && { ...callContext.headers }
-      await loadFeatures(['channels'], callContext)
-      throwIfAborted(callContext)
+      await loadFeatures(['channels'], callContext.abort)
       const { channels } = loadedFeatures()
       assert(channels)
       for (const { value, claim } of claimed) {

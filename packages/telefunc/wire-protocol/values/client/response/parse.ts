@@ -7,7 +7,6 @@ import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { throwIfAborted } from '../../../../client/remoteTelefunctionCall/errors.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
@@ -75,10 +74,8 @@ async function parseStreamedResponse(
 ): Promise<unknown> {
   let streamReader: InlineStreamReader | undefined
   try {
-    const streams = loadedFeatures().streams ?? (await loadFeatures(['streams'], callContext)).streams
+    const streams = loadedFeatures().streams ?? (await loadFeatures(['streams'], callContext.abort)).streams
     assert(streams)
-    // The reader cancels the body on the call's abort from here on.
-    throwIfAborted(callContext)
     streamReader = new streams.InlineStreamReader(body.getReader(), callContext, isSse)
     const metaText = textDecoder.decode(await streamReader.readMetadata())
     return await reviveResponse(metaText, callContext, connection, streamReader)
@@ -160,15 +157,11 @@ async function reviveResponse(
 
   let parsed: unknown
   try {
-    const values = new ResponseValues(body, callContext.extensionResponseTypes, !bodyStreamReader)
+    const values = new ResponseValues(body, callContext.extensionResponseTypes)
     const needed = values.missingFeatures(loadedFeatures())
-    const loaded = needed?.length ? await loadFeatures(needed, callContext) : loadedFeatures()
-    throwIfAborted(callContext)
+    const loaded = needed.length ? await loadFeatures(needed, callContext.abort) : loadedFeatures()
     parsed = values.revive(context, handOut, loaded)
-    if (isPendingValue(parsed)) {
-      parsed = await parsed.promise
-      throwIfAborted(callContext)
-    }
+    if (isPendingValue(parsed)) parsed = await parsed.promise
     demuxer?.valuesHandedOut()
   } catch (err) {
     for (const close of responseCloseHandlers) void closeOnFailure(close)

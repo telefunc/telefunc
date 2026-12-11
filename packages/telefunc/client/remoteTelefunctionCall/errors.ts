@@ -1,6 +1,5 @@
-export { throwAbortError, throwIfAborted, abortable, makeAbortError, throwBugError, makeBugError }
+export { throwAbortError, makeAbortError, throwBugError, makeBugError }
 
-import { settledOrAborted } from '../../utils/settledOrAborted.js'
 import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import { createAbortError } from '../../shared/Abort.js'
 import { callOnAbortListeners } from './onAbort.js'
@@ -14,24 +13,6 @@ function throwAbortError(telefunctionName: string, telefuncFilePath: string | un
   const err = makeAbortError(abortValue, { telefunctionName, telefuncFilePath })
   callOnAbortListeners(err)
   throw err
-}
-
-/** Where a call resumes after an `await`: an abort in between ends it there, before it starts anything more. */
-function throwIfAborted(call: TelefuncId & { abort: { signal: AbortSignal } }) {
-  if (call.abort.signal.aborted) throwAbortError(call.telefunctionName, call.telefuncFilePath, undefined)
-}
-
-/** Waits for what `start()` returns unless the call is aborted: an abort rejects at once, and an aborted call starts
- *  nothing. */
-async function abortable<T>(
-  call: TelefuncId & { abort: { signal: AbortSignal } },
-  start: () => Promise<T>,
-): Promise<T> {
-  throwIfAborted(call)
-  const started = start()
-  await settledOrAborted(started, call.abort.signal)
-  throwIfAborted(call)
-  return started
 }
 
 function getAbortMessage(messageOrContext?: string | TelefuncId) {

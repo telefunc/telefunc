@@ -2,7 +2,6 @@ export { remoteTelefunctionCall, callTelefunction }
 export type { Call }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
-import { throwIfAborted } from './remoteTelefunctionCall/errors.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
@@ -95,6 +94,5 @@ async function sendOnceChannelsPrepared(
   callContext: Parameters<typeof makeHttpRequest>[0],
 ) {
   const headers = await prepareChannels()
-  throwIfAborted(callContext)
   return makeHttpRequest({ ...callContext, headers })
 }

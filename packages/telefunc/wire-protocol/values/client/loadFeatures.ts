@@ -3,10 +3,8 @@ export type { Feature, Features }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
-import { abortable } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ConnectionError } from '../../../client/ConnectionError.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
-import type { TelefuncId } from '../../../shared/TelefuncId.js'
 
 /** The client code a call needs only for the values it carries, each loaded by the first call that carries one, unless
  *  an extension registered its capability with the page. */
@@ -30,8 +28,8 @@ function loadedFeatures(): Features {
 
 /** Loads `features` for a call, each once per page: an abort rejects at once, as during the call's `fetch()`, and a load
  *  that fails rejects with `ConnectionError` and is retried on the next call that needs it. */
-async function loadFeatures(features: Feature[], call: WaitingCall): Promise<Features> {
-  await abortable(call, async () => {
+async function loadFeatures(features: Feature[], abort: CallAbort): Promise<Features> {
+  await abort.unlessAborted(async () => {
     try {
       await Promise.all(features.map((feature) => (globalObject.loading[feature] ??= importFeature(feature))))
     } catch (err) {
@@ -61,8 +59,6 @@ function loadedWithExtensions(features: {
 }): void {
   Object.assign(globalObject.loaded, features)
 }
-
-type WaitingCall = TelefuncId & { abort: CallAbort }
 
 const IMPORT = {
   streams: () => import('./streams.js'),

@@ -5,6 +5,7 @@ import { parse } from '@brillout/json-serializer/parse'
 import type { ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
+import { hasProp } from '../../../../utils/hasProp.js'
 import type { Feature, Features } from '../loadFeatures.js'
 import { replaceParsedValues } from './replaceParsedValues.js'
 import { isPendingValue, PendingValue } from './PendingValue.js'
@@ -54,34 +55,32 @@ type ResponseTag = { type: TagType; metadata: unknown }
 /** The serializer visits value strings, including those inside tag metadata, before any live value is created. */
 class ResponseValues {
   private readonly value: unknown
-  private tags?: Map<string, ResponseTag>
-  private features?: Set<Feature>
+  private readonly tags = new Map<string, ResponseTag>()
+  private readonly features = new Set<Feature>()
 
-  constructor(body: string, extensions: ClientResponseType[], streamsRideChannels: boolean) {
+  constructor(body: string, extensions: ClientResponseType[]) {
     this.value = parse(body, {
       reviver: (_path, wire, parseMetadata) => {
-        const existing = this.tags?.get(wire)
+        const existing = this.tags.get(wire)
         if (existing) return { replacement: existing }
 
         const type = responseType(wire, extensions)
         if (!type) return undefined
+        const metadata = parseMetadata(wire.slice(type.prefix.length))
         // An extension's value creates what its own client code loaded.
-        if (type.feature !== undefined) {
-          const features = (this.features ??= new Set())
-          features.add(type.feature)
-          if (type.feature === 'streams' && streamsRideChannels) features.add('channels')
-        }
+        if (type.feature !== undefined) this.features.add(type.feature)
+        // A stream that rides a channel of its own needs channels' code too.
+        if (type.feature === 'streams' && hasProp(metadata, 'channelId')) this.features.add('channels')
 
-        const tag = { type, metadata: parseMetadata(wire.slice(type.prefix.length)) }
-        const tags = (this.tags ??= new Map())
-        tags.set(wire, tag)
+        const tag = { type, metadata }
+        this.tags.set(wire, tag)
         return { replacement: tag }
       },
     })
   }
 
-  missingFeatures(loaded: Features): Feature[] | undefined {
-    return this.features && [...this.features].filter((feature) => !loaded[feature])
+  missingFeatures(loaded: Features): Feature[] {
+    return [...this.features].filter((feature) => !loaded[feature])
   }
 
   /** The values as the app gets them, or a `PendingValue` of them while files they hold download. */
@@ -91,7 +90,7 @@ class ResponseValues {
     loaded: Features,
   ): unknown {
     const { tags } = this
-    if (!tags) return this.value
+    if (tags.size === 0) return this.value
     const replacements = new Map<object, unknown>()
     const downloading: [ResponseTag, PendingValue<unknown>][] = []
     // A tag is stored after its metadata, so nested values revive first and repeated wire tags share one value.
