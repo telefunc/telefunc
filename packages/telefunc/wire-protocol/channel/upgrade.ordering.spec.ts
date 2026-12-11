@@ -2,7 +2,15 @@ import { expect, test } from 'vitest'
 import { defined } from '../defined.fixture.js'
 import { ChannelMux, type ServerTransport } from './server/ChannelMux.js'
 import { ServerChannel } from './server/ServerChannel.js'
-import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../wire/frame.js'
+import {
+  decode,
+  encode,
+  isOneFrame,
+  lengthBytes,
+  messageFrames,
+  writeMessageFrame,
+  type DecodedFrame,
+} from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import {
   CHANNEL_TRANSPORT,
@@ -272,4 +280,35 @@ test("a stage past the early-byte pool is granted what the pool has left, down t
   const next = h.wire()
   await next.deliver(encode.prepare({ attempt: 2, sessionId }))
   expect(earlyBytesOf(next.sent)).toBe(UPGRADE_EARLY_BYTES)
+})
+
+/** `frames` in one WebSocket message, as a page's sender joins them. */
+function oneMessage(...frames: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
+  let bytes = 0
+  for (const [i, frame] of frames.entries())
+    bytes += frame.byteLength + (i < frames.length - 1 ? lengthBytes(defined(frame[0])) : 0)
+  const message = new Uint8Array(bytes)
+  let at = 0
+  for (const [i, frame] of frames.entries()) at = writeMessageFrame(message, at, frame, i < frames.length - 1)
+  return message
+}
+
+test("a second PREPARE on a staged probe ends it, and the stage it had goes with it, a newer attempt's probe taking its place", async () => {
+  const h = createHarness()
+  const a = await openSession(h)
+  const b = await openSession(h)
+  const doubled = h.wire('ws')
+  await doubled.deliver(
+    oneMessage(encode.prepare({ attempt: 2, sessionId: a }), encode.prepare({ attempt: 2, sessionId: b })),
+  )
+  await settle()
+  expect(doubled.terminated()).toBe(true)
+
+  const probe = h.wire('ws')
+  await probe.deliver(encode.prepare({ attempt: 2, sessionId: a }))
+  expect(earlyBytesOf(probe.sent)).toBe(UPGRADE_EARLY_BYTES)
+  const newer = h.wire('ws')
+  await newer.deliver(encode.prepare({ attempt: 3, sessionId: a }))
+  expect(probe.terminated()).toBe(true)
+  expect(earlyBytesOf(newer.sent)).toBe(UPGRADE_EARLY_BYTES)
 })

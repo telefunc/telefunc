@@ -60,6 +60,7 @@ class UpgradeStages {
    *  has left. Null, staging nothing, where the session's stage is an attempt as new or newer. A page stages one attempt
    *  at a time, so a newer PREPARE replaces what an earlier attempt left staged. */
   stage(probe: Wire, { sessionId, attempt }: PreparePayload): Stage | null {
+    assertProtocol(!this.byProbe.has(probe), 'PREPARE on an already-staged probe')
     const staged = this.bySession.get(sessionId)
     if (staged !== undefined && attempt <= staged.attempt) return null
     // The stage this one replaces counts as gone, and is checked before it goes: a PREPARE refused leaves it staged.
