@@ -157,7 +157,7 @@ class WsTransport implements UpgradeTarget {
   private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
   private drainCallbacks: Array<() => void> = []
   private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
-  /** The server's, once a RECONCILED said it. */
+  /** The server's, once a RECONCILED said it, on this wire or on the one an upgrade moves the session from. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
 
   private readonly session: Session
@@ -191,8 +191,9 @@ class WsTransport implements UpgradeTarget {
     this.probed?.pageLeft()
   }
 
-  async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
+  async probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null> {
     if (signal.aborted) return null
+    this.pingInterval = pingInterval
     let ws: WebSocket
     try {
       ws = new WebSocket(this.wsUrl())

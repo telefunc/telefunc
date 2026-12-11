@@ -45,8 +45,8 @@ type UpgradeSource = ClientChannelTransport & {
 
 /** The wire an upgrade moves TO: it has to be openable without becoming the transport, and adoptable at the seal. */
 type UpgradeTarget = ClientChannelTransport & {
-  /** Opens a probe, or none once `signal` aborts: one still opening closes. */
-  probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null>
+  /** Opens a probe that sends by the session's `pingInterval`, or none once `signal` aborts: one still opening closes. */
+  probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null>
   /** The probe becomes the transport. Till the server's COMMITTED, it sends `earlyBytes` of what the server holds for
    *  the commit, and holds the rest. */
   adoptProbe(earlyBytes: number): void
@@ -168,7 +168,7 @@ class Upgrade implements ProbeOwner {
     // TCP, TLS and the HTTP upgrade: TLS 1.2 adds one.
     const openDeadline = setTimeout(() => abort.abort(), this.patience(4))
     const openStartedAt = performance.now()
-    const probe = await to.probe(this, abort.signal)
+    const probe = await to.probe(this, abort.signal, pingInterval)
     clearTimeout(openDeadline)
     if (probe === null || !this.probes(abort)) return null
     assert(this.state.tag === 'probing')

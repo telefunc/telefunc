@@ -379,6 +379,18 @@ describe('SSE→WS switch', () => {
     expect(texts(granted.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
   })
 
+  test("the WebSocket cuts the page's sends by the ping interval the old wire's RECONCILED set", async () => {
+    const h = await upgradeToBarrier()
+    h.probe.deliver(encode.committed())
+    h.pushOld(encode.fin())
+    await settle()
+    // Past a piece at the least ping interval, 1 s, within one at the 5 s or more the RECONCILED set.
+    h.connection.sendSequenced(h.channel, 'data', encode.text, `"${'x'.repeat(60 * 1024)}"`)
+    await settle()
+    expect(tagsOf(h.probe.sent)).toContain(TAG.TEXT)
+    expect(tagsOf(h.probe.sent)).not.toContain(TAG.PIECE)
+  })
+
   test("a channel registered while the page switches sends its RECONCILE once the old wire's FIN came", async () => {
     const h = await upgradeToBarrier()
     h.register(fakeMuxChannel())
