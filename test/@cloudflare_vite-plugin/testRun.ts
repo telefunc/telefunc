@@ -605,18 +605,18 @@ function testKilledSession(setKilling: (active: boolean) => void) {
     setKilling(true)
     try {
       expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
+      // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
+      regions.sessions[0] = await regions.open('p1', 'LAX')
+      await autoRetry(
+        async () => {
+          expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
+          for (const got of await received()) expect(got).toContain('after')
+        },
+        { timeout: 10_000 },
+      )
     } finally {
       setKilling(false)
     }
-    // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
-    regions.sessions[0] = await regions.open('p1', 'LAX')
-    await autoRetry(
-      async () => {
-        expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
-        for (const got of await received()) expect(got).toContain('after')
-      },
-      { timeout: 10_000 },
-    )
     await regions.close()
   })
 }
