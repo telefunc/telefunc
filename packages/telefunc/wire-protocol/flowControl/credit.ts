@@ -24,6 +24,8 @@ interface CreditOwner {
   holdsEnough?(): boolean
   /** In ms, how long a grant that rides waits at most for the next frame this side sends: its wire's silence filler. */
   rideMs(): number
+  /** In ms, how long this side holds a grant that goes at once for its next batch POST; none where it goes at once. */
+  batchHoldMs?(): number
 }
 
 /** The largest credit window, each way, of a server whose channels hold `maxMemory` together and `maxChannelMemory`

@@ -18,7 +18,8 @@ type ReceiveCreditOptions = {
 /** What a channel lets its peer send: the byte and message windows it grants as cumulative limits, in the grant rows
  *  of its wire's RECEIPTs. A grant nobody asked for rides the next frame this side sends; once the sender says its
  *  credit ran out, or would before a grant that rides reaches it, the window it ran out of grows to what this side
- *  consumes in three of the sender's rounds and a ride, measured from the first frame after the channel was last quiet. */
+ *  consumes in three of the sender's rounds and the wait of this side's grant, measured from the first frame after the
+ *  channel was last quiet. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
   private readonly selfTime: SelfTime
@@ -183,33 +184,39 @@ class ReceiveCredit {
   }
 
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
-   *  rounds, its demand's round and the wait of a grant that rides. The other window grows with it where two messages
-   *  show it runs out next within a round; a byte window that grows takes the message window to the messages it holds
-   *  at the sizes consumed. Never past half the event loop's time, nor while the owner holds enough. Returns whether a
-   *  window grew. A growth starts the next sample, as does a round past it once every frame that arrived was consumed:
-   *  a quiet gap since never thins the rate, and a backlog keeps it. */
+   *  rounds: its demand's round and the wait of this side's grant, a ride for a message window and a batch POST's hold
+   *  for a byte window; with no round, doubles a byte window it consumed two thirds of. The other window grows with it
+   *  where two messages show it runs out next: within a round, or with no round, two thirds consumed; a byte window that
+   *  grows takes the message window to the messages it holds at the sizes consumed. Never past half the event loop's
+   *  time, nor while the owner holds enough. Returns whether a window grew. A growth starts the next sample, as does a
+   *  message window's round past it once every frame that arrived was consumed: a quiet gap since never thins the rate,
+   *  and a backlog keeps it. */
   private grow(): boolean {
     if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
       return false
-    const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + this.owner.rideMs()
+    const senderRound = Number.isFinite(this.senderRound) ? this.senderRound : 0
+    // A message window that covers a ride costs next to no memory; a byte window would hold seconds of a fast
+    // sender's data, so its grants go at once instead.
+    const byteRound = senderRound + (this.owner.batchHoldMs?.() ?? 0)
+    const round = senderRound + this.owner.rideMs()
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
-    const rounds = round / elapsed
     const messages = this.consumedMessages - this.sample.messages
-    const grown = (window: number, cap: number, consumed: number, axis: number): number => {
+    const grown = (window: number, cap: number, consumed: number, axis: number, round: number): number => {
       const ranOut = (this.demanded & axis) !== 0
       if (!ranOut && messages < 2) return window
-      const ahead = Math.ceil(3 * consumed * rounds)
+      if (round === 0) return axis === BYTES_AXIS && consumed * 3 >= window * 2 ? Math.min(cap, 2 * window) : window
+      const ahead = Math.ceil((3 * consumed * round) / elapsed)
       if (ranOut) return Math.min(cap, Math.max(window, ahead))
       return ahead > 3 * window ? Math.min(cap, ahead) : window
     }
     const consumedBytes = this.consumedBytes - this.sample.bytes
-    const bytes = grown(this.byteWindowNow, this.byteWindowCap, consumedBytes, BYTES_AXIS)
+    const bytes = grown(this.byteWindowNow, this.byteWindowCap, consumedBytes, BYTES_AXIS, byteRound)
     const grew = bytes > this.byteWindowNow && messages >= 2
     const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
-    const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS))
+    const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS, round))
     if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) {
-      if (elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
+      if (round > 0 && elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
       return false
     }
     this.byteWindowNow = bytes

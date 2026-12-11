@@ -109,8 +109,10 @@ class SseTransport implements UpgradeSource {
   link = this.newLink()
   /** How long a frame that rides waits at most: an interval for the PING, and on batch POSTs, the heartbeat's hold. */
   get rideMs(): number {
-    const intervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
-    return this.streamRequest.tag === 'active' ? intervalMs : intervalMs + this.heartbeatFlushDelayMs
+    return (this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS) + this.batchHoldMs
+  }
+  get batchHoldMs(): number {
+    return this.streamRequest.tag === 'active' ? 0 : this.heartbeatFlushDelayMs
   }
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE

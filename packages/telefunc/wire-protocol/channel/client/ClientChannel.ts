@@ -141,6 +141,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       },
       demand: (axes) => this.connection.demand(this, axes),
       rideMs: () => this.connection.rideMs(),
+      batchHoldMs: () => this.connection.batchHoldMs(),
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })

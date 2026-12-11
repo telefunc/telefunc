@@ -169,6 +169,7 @@ class WsTransport implements UpgradeTarget {
   get rideMs(): number {
     return this.pingInterval
   }
+  readonly batchHoldMs = 0
 
   private readonly session: Session
   private readonly owner: TransportOwner
