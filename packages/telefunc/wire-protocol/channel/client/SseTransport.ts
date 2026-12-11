@@ -707,9 +707,7 @@ class SseTransport implements UpgradeSource {
     this.carried = waits
     const queued = taken.concat(rode, asks)
     const last = left.length === 1 && waits.length === 0 && this.held.length === 0 ? left[0] : undefined
-    // Unlike `fits`, the riders count: a POST they fill leaves the last frame to the next one, alone.
-    const fitsLast = (entry: OutboxEntry) => body + U32_SIZE + entry.frame.byteLength <= this.owner.ssePostLimit
-    if (last === sealing && (queued.length === 0 || fitsLast(last))) {
+    if (last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
       left.pop()
       queued.push(last)
       this.uplinkEnd = { tag: 'ended', last }
