@@ -12,8 +12,7 @@ import { readableStreamType } from './readableStream.js'
 
 type ClientReplacerType = ReplacerType<TypeContract, ClientReplacerContext>
 
-/** A built-in value carried over a channel of its own. The call claims it at its invocation, with the page's eager
- *  code, and opens its channel with channels' code: at once on a page that has it. */
+/** A built-in value with a channel of its own: claimed at invocation, its channel opened with channels' code. */
 type ChannelCarriedType<C extends TypeContract = TypeContract> = {
   prefix: string
   detect(value: unknown): value is C['value']
@@ -21,7 +20,7 @@ type ChannelCarriedType<C extends TypeContract = TypeContract> = {
 }
 type Claim = {
   metadata: { channelId: string }
-  /** Opens the value's channel, then takes the value: a connection that refuses the channel leaves the value to the app. */
+  /** Opens the value's channel, then takes the value: a refused channel leaves it to the app. */
   open(channels: NonNullable<Features['channels']>, connection: ConnectionOptions): Omit<Replaced, 'value'>
 }
 /** A value whose tag is written and whose resources are live: the call ties them to its own end. */

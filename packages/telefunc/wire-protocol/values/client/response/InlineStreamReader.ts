@@ -5,10 +5,11 @@ import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
 import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
+import { assert } from '../../../../utils/assert.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 
 const EMPTY = new Uint8Array(0)
-/** What a read returns once the reader was let go. */
+/** What a read returns once the reader was cancelled. */
 const CANCELLED = Symbol.for('telefunc.inlineStreamCancelled')
 type OrCancelled<T> = T | typeof CANCELLED
 
@@ -20,7 +21,7 @@ type CallContext = {
 
 /** Reads length-prefixed inline response frames on demand, decoding SSE events where the response uses SSE. */
 class InlineStreamReader {
-  private released = false
+  private cancelled = false
   private buffer: Uint8Array<ArrayBuffer> = EMPTY
   private readonly sse: SseEvents | null
 
@@ -31,32 +32,19 @@ class InlineStreamReader {
   ) {
     this.sse = isSse ? new SseEvents() : null
     // Cancel the reader on fetch abort so Chromium doesn't reject an unobserved body read.
-    callContext.abort.signal.addEventListener('abort', this.onAbort, { once: true })
+    callContext.abort.signal.addEventListener('abort', () => reader.cancel().catch(() => {}), { once: true })
   }
-
-  private readonly onAbort = () => this.cancel()
 
   cancel(): void {
-    if (this.released) return
+    this.cancelled = true
     // An errored body rejects its cancel; that error already reached the reads.
     this.reader.cancel().catch(() => {})
-    this.release()
   }
 
-  release(): void {
-    if (this.released) return
-    this.released = true
-    this.buffer = EMPTY
-    this.callContext.abort.signal.removeEventListener('abort', this.onAbort)
-    this.reader.releaseLock()
-  }
-
-  /** The response's metadata, which comes first: only the call's abort cancels the reader before it. */
+  /** The response's metadata, which comes first, before anything may cancel the reader. */
   async readMetadata(): Promise<Uint8Array<ArrayBuffer>> {
     const metadata = await this.readSized()
-    if (metadata === CANCELLED) {
-      throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
-    }
+    assert(metadata !== CANCELLED)
     return metadata
   }
 
@@ -103,7 +91,7 @@ class InlineStreamReader {
         })
       }
     }
-    if (this.released) return CANCELLED
+    if (this.cancelled) return CANCELLED
     if (parts) {
       const [result, rest] = splitOwned(parts, n)
       this.buffer = rest
@@ -126,7 +114,7 @@ class InlineStreamReader {
     if (this.callContext.abort.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
-    if (this.released) return CANCELLED
+    if (this.cancelled) return CANCELLED
     throw (
       readError ??
       new Error(

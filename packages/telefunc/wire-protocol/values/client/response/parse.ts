@@ -64,8 +64,7 @@ async function parseResponse(
   }
 }
 
-/** Until its values are handed out, the call owns the body: an abort or a failed load cancels it, so that the server
- *  stops sending it. */
+/** The call owns the body until its values are handed out: an abort or a failed load cancels it. */
 async function parseStreamedResponse(
   body: ReadableStream<Uint8Array<ArrayBuffer>>,
   isSse: boolean,
@@ -141,8 +140,7 @@ async function reviveResponse(
 
     if (isPendingValue(value)) {
       const forgetAbort = callContext.abort.onAbort(abort)
-      // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
-      //  `parse()` throws before the pending values are awaited.)
+      // Settled, it has nothing left to abort; handling its rejection also silences it when a later reviver throws.
       value.promise.then(forgetAbort, forgetAbort)
       return value
     }

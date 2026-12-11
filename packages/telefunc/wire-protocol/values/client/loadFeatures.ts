@@ -1,4 +1,4 @@
-export { loadFeatures, loadedFeatures, loadedFeature, loadedWithExtensions }
+export { loadFeatures, loadedFeatures, loadedFeature, registerFeatures }
 export type { Feature, Features }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -6,10 +6,9 @@ import { assertUsage } from '../../../utils/assert.js'
 import { ConnectionError } from '../../../client/ConnectionError.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 
-/** The client code a call needs only for the values it carries, each loaded by the first call that carries one, unless
- *  an extension registered its capability with the page. */
+/** Client code only calls carrying such values need, loaded by the first one unless an extension registered it. */
 type Features = {
-  /** Streams, files and promises a response's own body carries. */
+  /** Streams, files and promises a response carries. */
   streams?: typeof import('./streams.js')
   /** Channels with their transports: what a returned channel or function, and a stream that rides a channel, need. */
   channels?: typeof import('./channels.js')
@@ -26,17 +25,13 @@ function loadedFeatures(): Features {
   return globalObject.loaded
 }
 
-/** Loads `features` for a call, each once per page: an abort rejects at once, as during the call's `fetch()`, and a load
- *  that fails rejects with `ConnectionError` and is retried on the next call that needs it. */
+/** Loads `features` once per page: an abort rejects at once, and a failed load is retried by the next call. */
 async function loadFeatures(features: Feature[], abort: CallAbort): Promise<Features> {
   await abort.unlessAborted(async () => {
     try {
       await Promise.all(features.map((feature) => (globalObject.loading[feature] ??= importFeature(feature))))
     } catch (err) {
-      throw new ConnectionError(
-        `Failed to load Telefunc client module (${features.join(', ')}). Retry the call or reload the page.`,
-        { cause: err },
-      )
+      throw new ConnectionError("Failed to load Telefunc's client code for this call: reload the page.", { cause: err })
     }
   })
   return globalObject.loaded
@@ -52,8 +47,8 @@ function loadedFeature<F extends 'channels' | 'broadcasts'>(feature: F): NonNull
   return loaded
 }
 
-/** The code that an entry of `telefunc/__internal` imports statically, for the extensions that import it. */
-function loadedWithExtensions(features: {
+/** Registers the code an entry of `telefunc/__internal` imports statically, for the extensions that import it. */
+function registerFeatures(features: {
   channels?: Features['channels']
   broadcasts?: Features['broadcasts']
 }): void {
@@ -71,7 +66,7 @@ async function importFeature(feature: Feature): Promise<void> {
   try {
     Object.assign(globalObject.loaded, { [feature]: await IMPORT[feature]() })
   } catch (err) {
-    // The next call that needs it calls import() again, which loads the chunk in browsers that retry a failed module fetch (whatwg/html#10327).
+    // The next call that needs it imports it again (whatwg/html#10327).
     delete globalObject.loading[feature]
     throw err
   }

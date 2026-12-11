@@ -40,8 +40,7 @@ type CallContext = {
   session: Session
 }
 
-/** The call's request, serialized at its invocation. `channelsOpened`: what its POST waits for while the page loads
- *  channels' code for the values it carries over channels of their own. */
+/** The call's serialized request; its POST first waits for `channelsOpened` while the page loads channels' code. */
 type CallRequest = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
@@ -49,8 +48,7 @@ type CallRequest = {
 }
 type Claimed = { value: unknown; claim: Claim }
 
-/** Serializes the call's arguments, once, at its invocation, into the body its request sends. `telefunctionArgs` stay
- *  out of `callContext`, which what the call returns may keep long after the call. */
+/** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
 function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): CallRequest {
   const dataMain: Record<string, unknown> = {
     name: callContext.telefunctionName,
@@ -143,8 +141,7 @@ async function openClaimedOnceLoaded(
   openClaimed(claimed, channels, request, connection, callContext)
 }
 
-/** Ties a value whose resources are live to its call: the call's abort aborts them, its end closes them, and so does
- *  the app dropping the value. */
+/** Ties a value's live resources to its call: its abort aborts them; its end or the value's GC closes them. */
 function attach(request: CallRequest, callContext: CallContext, { value, close, abort }: Replaced): void {
   request.requestCloseHandlers.push(close)
 

@@ -29,7 +29,7 @@ const STALL_WARNING_MS = 5_000
  *
  *  Cancellation follows .tee() semantics: cancelling one consumer marks its index
  *  as cancelled and drops future frames for it. Other consumers continue normally.
- *  Once every consumer is terminal, the upstream reader is cancelled if one cancelled, else released. */
+ *  The upstream reader is cancelled once every consumer is terminal and at least one cancelled. */
 class FrameDemuxer {
   private static readonly MAX_BUFFER_BYTES_PER_INDEX = 1024 * 1024 // 1 MB
   private streamReader: InlineStreamReader
@@ -78,16 +78,16 @@ class FrameDemuxer {
       // With no one left waiting, no warning is due.
       if (this.indexWaiters.size === 0) this.clearStallTimer()
     }
-    this.endUpstreamIfAllTerminal()
+    this.cancelUpstreamIfAllTerminal()
     // Reading may have stopped on this index's buffer, with another consumer waiting behind it.
     this.resumeIfUnblocked(index)
     this.ensureReading()
   }
 
-  private endUpstreamIfAllTerminal(): void {
-    if (this.cancelledIndices.size + this.doneIndices.size < this.totalConsumers) return
-    if (this.cancelledIndices.size > 0) this.streamReader.cancel()
-    else this.streamReader.release()
+  private cancelUpstreamIfAllTerminal(): void {
+    if (this.cancelledIndices.size > 0 && this.cancelledIndices.size + this.doneIndices.size >= this.totalConsumers) {
+      this.streamReader.cancel()
+    }
   }
 
   async readNextChunkForIndex(index: number): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -157,7 +157,6 @@ class FrameDemuxer {
         if (this.dispatch(frame)) return this.warnIfStillStalledLater()
       }
     } catch (err) {
-      this.streamReader.cancel()
       this.failWaiters(err)
     } finally {
       this.reading = false
@@ -168,7 +167,6 @@ class FrameDemuxer {
   private endAll(): void {
     this.ended = true
     this.parts.clear()
-    this.streamReader.release()
     for (const [, w] of this.indexWaiters) w.resolve(null)
     this.indexWaiters.clear()
   }
@@ -190,7 +188,7 @@ class FrameDemuxer {
     const waiter = this.indexWaiters.get(index)
     if (tag === PUMP_TAG.END) {
       this.doneIndices.add(index)
-      this.endUpstreamIfAllTerminal()
+      this.cancelUpstreamIfAllTerminal()
       if (waiter) {
         this.indexWaiters.delete(index)
         waiter.resolve(null)

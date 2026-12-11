@@ -23,8 +23,7 @@ import {
   SERIALIZER_PREFIX_BROADCAST,
 } from '../../../constants.js'
 
-/** The feature of each built-in tag: a feature's module revives each of its tags, and no other
- *  (`FeatureResponseTypes`). */
+/** Each built-in tag's feature, whose module revives it. */
 const FEATURE_OF_PREFIX = {
   [SERIALIZER_PREFIX_GENERATOR]: 'streams',
   [SERIALIZER_PREFIX_STREAM]: 'streams',

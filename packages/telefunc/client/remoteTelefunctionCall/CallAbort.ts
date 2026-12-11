@@ -39,8 +39,7 @@ class CallAbort {
     if (this.signal.aborted) throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)
   }
 
-  /** Waits for what `start()` returns unless the call aborts: an abort rejects at once, and an aborted call starts
-   *  nothing. */
+  /** `start()`'s result unless the call aborts first: an abort rejects at once, and an aborted call starts nothing. */
   async unlessAborted<T>(start: () => Promise<T>): Promise<T> {
     this.throwIfAborted()
     const started = start()
