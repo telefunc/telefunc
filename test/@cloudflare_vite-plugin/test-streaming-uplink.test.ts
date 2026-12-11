@@ -1,5 +1,5 @@
 import { autoRetry, expect, getServerUrl, page, run, test } from '@brillout/test-e2e'
-import { fieldOf, numberAt, textListOf } from '../checked'
+import { fieldOf, listOf, numberAt, textListOf } from '../checked'
 import { clickRoomCard } from './testRun'
 
 run('pnpm run preview:uplink', {
@@ -23,9 +23,8 @@ test('Cloudflare channels opened before and after the upload handoff receive eve
   expect(await clickRoomCard(page, 'uplink-publish')).toBe('published')
   const expected = Array.from({ length: 1000 }, (_, i) => `publisher:${i + 1}`)
   await autoRetry(async () => {
-    const received = textListOf(fieldOf(await clickRoomCard(page, 'order-received'), 'broadcast'))
-    expect(received.filter((text, i) => received.indexOf(text) === i)).deep.equal(expected)
-    expect(received.filter((text, i) => received.indexOf(text) !== i)).deep.equal(expected)
+    const subs = listOf(fieldOf(await clickRoomCard(page, 'order-received'), 'broadcastBySub')).map(textListOf)
+    expect(subs).deep.equal([expected, expected])
   })
   const wsMessagesAfter = numberAt(await clickRoomCard(page, 'uplink-counts'), 'messages')
   expect(wsMessagesAfter - wsMessagesBefore).toBe(0)

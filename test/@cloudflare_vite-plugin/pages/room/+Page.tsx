@@ -42,7 +42,11 @@ function Page() {
   const [cardResult, setCardResult] = useState('')
   const [hydrated, setHydrated] = useState(false)
   const channels = useRef<Channels | null>(null)
-  const order = useRef<{ broadcast: string[]; room: string[] }>({ broadcast: [], room: [] })
+  const order = useRef<{ broadcast: string[]; broadcastBySub: string[][]; room: string[] }>({
+    broadcast: [],
+    broadcastBySub: [],
+    room: [],
+  })
   // The length of the value a size card's call takes.
   const length = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -79,7 +83,12 @@ function Page() {
       {card('order-subscribe', async () => {
         const { channel, room } = await onOrderChannels(param('id'))
         channels.current = { channel, room }
-        channel.subscribe(({ from, n }) => order.current.broadcast.push(`${from}:${n}`))
+        const sub: string[] = []
+        order.current.broadcastBySub.push(sub)
+        channel.subscribe(({ from, n }) => {
+          order.current.broadcast.push(`${from}:${n}`)
+          sub.push(`${from}:${n}`)
+        })
         room.subscribe(({ from, n }) => order.current.room.push(`${from}:${n}`))
         return 'subscribed'
       })}
