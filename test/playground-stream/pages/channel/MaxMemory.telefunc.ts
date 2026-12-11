@@ -1,4 +1,4 @@
-export { onBroadcastKeys, onUnreadSends, onUnreadEventStream, onChannelPair }
+export { onBroadcastKeys, onUnreadSends, onChannelPair }
 
 import { Channel, BroadcastChannel } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -58,16 +58,6 @@ function sendToUnread() {
         (err: Error) => count(err.name),
       )
   }
-}
-
-/** A channel for a page of the test's own, which reads nothing of its event stream. How it ends goes in
- *  `cleanupState.unreadEventStream_<id>`. */
-async function onUnreadEventStream() {
-  const channel = new Channel<never, never>()
-  const id = channel.id
-  watchChannelMemoryAction()
-  channel.onClose((err) => void (cleanupState[`unreadEventStream_${id}`] = err ? err.name : 'clean'))
-  return { channel: channel.client, channelId: id }
 }
 
 /** The test's `channelMemory` action puts what channel memory holds, and its peak since now, in `cleanupState`. */
