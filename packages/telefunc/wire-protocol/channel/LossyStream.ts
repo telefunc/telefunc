@@ -31,7 +31,7 @@ interface LossyHost<U> {
   dropReplaceable(): void
   /** Its page granted no more credit for what it sends. */
   outOfCredit(): boolean
-  /** The bytes `unit` holds. */
+  /** The bytes of `unit`'s frame, which its path carries. */
   bytes(unit: U): number
 }
 
@@ -42,7 +42,7 @@ interface LossyHost<U> {
  *  place; once its first bytes went, it goes whole. */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
-  /** Its values, oldest first, and the bytes each holds. */
+  /** Its values, oldest first, and their frames' bytes. */
   private readonly mailbox = new Fifo<{ unit: U; bytes: number }>()
   private mailboxBytes = 0
   /** Since when the mailbox has held a value without emptying; null while it is empty. */
@@ -57,9 +57,9 @@ class LossyStream<U> {
     return this.mailbox.at(this.mailbox.length - 1)?.unit ?? null
   }
 
-  /** The bytes the sends waiting in the mailbox hold. */
-  get waitingBytes(): number {
-    return this.mailboxBytes
+  /** The sends waiting in the mailbox, oldest first. */
+  *waiting(): Iterable<U> {
+    for (const { unit } of this.mailbox) yield unit
   }
 
   /** Whether a send made now takes the place of those waiting: its page is away, granted no more credit, or those
@@ -67,7 +67,7 @@ class LossyStream<U> {
   replaces(now = performance.now()): boolean {
     const path = this.host.path()
     if (path === null || this.host.outOfCredit()) return true
-    return this.busySince !== null && path.fallsBehind(this.waitingBytes, this.busySince, now)
+    return this.busySince !== null && path.fallsBehind(this.mailboxBytes, this.busySince, now)
   }
 
   /** With no path, while the page has no wire or its sends are held back, `unit` goes as the replay's newest. */

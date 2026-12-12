@@ -12,7 +12,7 @@ import type { ReceivedFrame } from './pairPublishes.js'
 import type { Session } from './Session.js'
 import { assert } from '../../../utils/assert.js'
 import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
-import type { Urgency } from '../../flowControl/credit.js'
+import type { SentUrgency, Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, ChannelFrame, GrantRow, SequencedEncoder } from '../../wire/frame.js'
 import type { ReconciledPayload, Want } from '../../wire/payloads.js'
@@ -27,7 +27,7 @@ import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
 import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
 
-type OutboundFrameKind = 'reconcile' | 'control' | Urgency | 'ack' | 'data' | 'heartbeat'
+type OutboundFrameKind = 'reconcile' | 'control' | SentUrgency | 'ack' | 'data' | 'heartbeat'
 
 /** A frame and its kind, which it keeps through every wait. `released`: it waited (held back, for headroom, or in the
  *  replay), and goes by the sooner of its kind's deadline and the release's. */
@@ -53,6 +53,8 @@ interface MuxChannel {
   _onGrant(row: GrantRow): void
   /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
   _onDemand(axes: number, round: number): void
+  /** It acknowledges what arrived since its last grant, which rides. */
+  _acknowledge(): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
@@ -91,6 +93,8 @@ interface MuxConnection {
   demand(channel: MuxChannel, axes: number): void
   /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
   rideMs(): number
+  /** In ms, the batch POSTs' heartbeat hold that byte credit is sized to (`CreditOwner.batchHoldMs`). */
+  batchHoldMs(): number
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
   sendWant(channel: MuxChannel, want: Want): void
@@ -121,9 +125,12 @@ type ClientChannelTransport = {
   /** True if the request that opens the wire carries the RECONCILE and the frames buffered behind it. If false, the
    *  RECONCILE goes once the wire is open, and the buffered frames after its RECONCILED. */
   readonly carriesReconcileInOpen: boolean
-  /** In ms, how long a frame that rides waits for the next request up: the heartbeat's hold where frames go in batch
-   *  POSTs, 0 where each goes as it is written. */
+  /** In ms, how long a frame that rides waits at most for the next message up: the PING that fills an interval of
+   *  silence, and where frames go in batch POSTs, the heartbeat's hold. */
   readonly rideMs: number
+  /** In ms, the heartbeat's hold on batch POSTs, which byte credit is sized to (`CreditOwner.batchHoldMs`); on the
+   *  upload, and over a WebSocket, 0. */
+  readonly batchHoldMs: number
   /** The link of the wire this transport carries, or of the one it opens next. */
   readonly link: WireLink
   start(): void
@@ -132,9 +139,8 @@ type ClientChannelTransport = {
   cancelAttempt(): void
   hasWire(): boolean
   isConnecting(): boolean
-  /** Send a wire-level ping on this wire. Heartbeat's send callback calls this; `now` sends it without the heartbeat's
-   *  hold. */
-  sendPing(frame: Uint8Array<ArrayBuffer>, now?: boolean): void
+  /** Sends a PING on this wire, as the heartbeat's send. */
+  sendPing(): void
   sendFrame(frame: OutboundFrame): void
   /** Whether it takes channel `ix`'s next data frame now, after `ahead` bytes of data frames taken out to go with it.
    *  Other frames go at once. */
@@ -304,6 +310,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   rideMs(): number {
     return this.transport.rideMs
+  }
+
+  batchHoldMs(): number {
+    return this.transport.batchHoldMs
   }
 
   bufferedAmount(): number {

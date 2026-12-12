@@ -9,7 +9,7 @@ import {
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
 } from '../../constants.js'
-import { countsFrontier } from '../../flowControl/PathEstimate.js'
+import { countsFrontier } from '../../wire/carrierBytes.js'
 import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
@@ -25,12 +25,21 @@ import type { Heartbeat } from './Heartbeat.js'
 import type { Session } from './Session.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
+import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
 /** The frames a message completes. */
 type ReadFrames = ReceivedFrame[]
+
+type PageSocketOptions = {
+  ws: WebSocket
+  pingInterval: number
+  onRoom: () => void
+  /** Runs each time a message goes to the socket. */
+  onSent: () => void
+}
 
 /** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
  *  read and grants, and the frames that come in pieces. */
@@ -42,15 +51,20 @@ class PageSocket {
   /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
   private bodyPiece: PieceFrame | null = null
 
-  constructor(ws: WebSocket, pingInterval: number, onRoom: () => void) {
+  constructor({ ws, pingInterval, onRoom, onSent }: PageSocketOptions) {
     // A closing socket would discard the message with a console error: the replay resends what the page sent.
     const send = (message: Uint8Array<ArrayBuffer>) => {
-      if (ws.readyState <= WebSocket.OPEN) ws.send(message)
+      if (ws.readyState > WebSocket.OPEN) return
+      ws.send(message)
+      onSent()
     }
-    this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
-    this.link = new WireLink(this.sender.path, (frame, urgency) => {
-      if (urgency === 'acknowledgement') this.sender.carry(() => frame)
-      else this.sender.send(frame)
+    const owner = { onRoom, rider: () => this.link.ingress.takeRider() }
+    const touchTaskEnd = () => this.link.touchTaskEnd()
+    this.sender = new SocketSender({ socket: { send }, owner, pingInterval, touchTaskEnd })
+    this.link = new WireLink({
+      path: this.sender.path,
+      send: (frame) => this.sender.send(frame),
+      endTask: () => this.sender.endTask(),
     })
   }
 
@@ -88,11 +102,7 @@ class PageSocket {
       }
     } catch (err) {
       // A malformed frame of the server's closes the wire, and is also reported as uncaught.
-      if (err instanceof ProtocolViolationError) {
-        queueMicrotask(() => {
-          throw err
-        })
-      }
+      if (err instanceof ProtocolViolationError) reportUncaught(err)
       return false
     }
     for (const frame of read) take(frame)
@@ -119,9 +129,9 @@ class PageSocket {
     if (frame.tag === TAG.READY && frame.payload === null) this.sender.liftEarly()
     else if (frame.tag === TAG.RECEIPT) {
       this.sender.receipt(frame, at)
-      if (frame.rows.length === 0) return
+      if (frame.rows.length === 0 && frame.released.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {
-      this.link.ingress.marked(frame.mark, frame.demand !== null)
+      this.link.ingress.marked(frame)
       if (frame.demand === null) return
     }
     const paired = this.pair(frame, head)
@@ -147,7 +157,6 @@ type WsTransportOptions = {
 class WsTransport implements UpgradeTarget {
   readonly type = CHANNEL_TRANSPORT.WS
   readonly carriesReconcileInOpen = false
-  readonly rideMs = 0
   heartbeat: Heartbeat | null = null
   /** The transport tracks the probe from opening until it ends or is adopted. The server counts every frame on the
    *  same socket, so adoption keeps its `PageSocket`. */
@@ -156,9 +165,13 @@ class WsTransport implements UpgradeTarget {
   /** The wire the page left, still read until the next takes over; its sender's timers may still send. */
   private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
   private drainCallbacks: Array<() => void> = []
-  private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it, on this wire or on the one an upgrade moves the session from. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
+
+  get rideMs(): number {
+    return this.pingInterval
+  }
+  readonly batchHoldMs = 0
 
   private readonly session: Session
   private readonly owner: TransportOwner
@@ -285,14 +298,11 @@ class WsTransport implements UpgradeTarget {
 
   attachHeartbeat(heartbeat: Heartbeat): void {
     this.heartbeat = heartbeat
-    this.firstPing = 'waiting'
   }
 
   detachHeartbeat(): void {
     this.heartbeat?.stop()
     this.heartbeat = null
-    if (this.firstPing && this.firstPing !== 'waiting') clearTimeout(this.firstPing.timer)
-    this.firstPing = null
   }
 
   drained(): Promise<void> {
@@ -306,7 +316,12 @@ class WsTransport implements UpgradeTarget {
   }
 
   private pageSocket(ws: WebSocket): PageSocket {
-    const socket: PageSocket = new PageSocket(ws, this.pingInterval, () => this.onRoom(socket))
+    const socket: PageSocket = new PageSocket({
+      ws,
+      pingInterval: this.pingInterval,
+      onRoom: () => this.onRoom(socket),
+      onSent: () => this.heartbeatOf(ws)?.noteSent(),
+    })
     return socket
   }
 
@@ -314,8 +329,7 @@ class WsTransport implements UpgradeTarget {
     this.socket = { tag: 'open', ws, socket }
     const take = (frame: ReceivedFrame): void => {
       if (frame.tag === TAG.PONG) {
-        this.heartbeatOf(ws)?.resetPong()
-        this.owner.onTransportPong(frame.ended)
+        this.owner.onTransportPong()
       } else {
         this.owner.onTransportFrame(frame, this, ws === this.abandoned?.ws)
       }
@@ -361,13 +375,10 @@ class WsTransport implements UpgradeTarget {
     return this.socket.tag === 'connecting'
   }
 
-  sendFrame({ kind, frame }: OutboundFrame): void {
+  sendFrame({ frame }: OutboundFrame): void {
     const socket = this.socket
     assert(socket.tag === 'open')
-    const { sender } = socket.socket
-    if (kind === 'acknowledgement') sender.carry(() => frame)
-    else sender.send(frame)
-    if (this.firstPing && this.firstPing !== 'waiting') this.flushFirstPing()
+    socket.socket.sender.send(frame)
   }
 
   takes(ix: number, ahead = 0): boolean {
@@ -436,25 +447,10 @@ class WsTransport implements UpgradeTarget {
     this.probed?.setPingInterval(this.pingInterval)
   }
 
-  sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
-    if (now) this.flushFirstPing()
-    if (now || this.firstPing !== 'waiting') return this.sendPingFrame(frame)
-    // The first heartbeat can share the controls queued with the first downlink frames.
-    this.firstPing = { frame, timer: setTimeout(this.flushFirstPing) }
-  }
-
-  private readonly flushFirstPing = (): void => {
-    const first = this.firstPing
-    if (first === null || first === 'waiting') return
-    clearTimeout(first.timer)
-    this.firstPing = null
-    this.sendPingFrame(first.frame)
-  }
-
-  private sendPingFrame(frame: Uint8Array<ArrayBuffer>): void {
+  sendPing(): void {
     const socket = this.socket
     if (socket.tag !== 'open' || socket.ws.readyState !== WebSocket.OPEN) return
-    socket.socket.sender.send(frame)
+    socket.socket.sender.send(encode.ping())
   }
 
   dispose(): void {

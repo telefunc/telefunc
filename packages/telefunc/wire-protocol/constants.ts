@@ -86,7 +86,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 8
+export const WIRE_VERSION = 9
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -178,9 +178,9 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
 // ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
 
-/** The most bytes of the small frames one task sends that go in one WebSocket message, which holds at most one data
- *  frame on a page: a frame this size or larger goes alone. On a page's upload, the bytes at which a pass stops writing
- *  records into its chunk, the record that reaches them the last. */
+/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame this size or larger
+ *  goes alone. On a page's upload, the bytes at which a pass stops writing records into its chunk, the record that
+ *  reaches them the last. */
 export const WIRE_GATHER_BYTES = 16 * 1024
 /** The most a PIECE carries: what crosses well inside a WebSocket's 10 s ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`
  *  (5.24 s at 400 kbit/s), so that a large frame on the slowest link a wire is kept on still delivers before the
@@ -191,11 +191,12 @@ export const WIRE_PIECE_MIN_BYTES = 1024
 /** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
  *  longer behind it. */
 export const WIRE_TURN_MS = 20
-/** A sender marks its data for a receipt once this much went unmarked... */
+/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and this much at least... */
 export const WIRE_MARK_MIN_BYTES = 16 * 1024
-/** ...at most this often where a receipt costs nothing, but for the second mark of a busy run still under way and once a
- *  quarter of a measured send-ahead went unmarked. */
+/** ...at most this often, but for the second mark of a busy run before a rate is measured. */
 export const WIRE_MARK_GAP_MS = 50
+/** How soon a sender looks again while its data waits for copy room another wire frees. */
+export const WIRE_COPY_RETRY_MS = 50
 /** The least data a sender with a measured path keeps in flight. */
 export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
 /** A sender keeps in flight what the path drains in this many base round trips, or in two `WIRE_TURN_MS` turns where

@@ -6,7 +6,7 @@ export { HEADER, SEQ_OFFSET, SEQ_SPAN, writeHeader, writeU16, writeU32, writeU64
 //   [u8 tag][u16 LE index][u32 LE seq][payload...]
 //
 // `tag` discriminates the frame variant (data, wire ctrl, per-channel ctrl).
-// `index` is the channel ix for per-channel frames; 0 for wire-level frames.
+// `index` is the channel ix for per-channel frames; 0 for wire-level frames, but 1 for a RECEIPT_REQ that rides.
 // `seq` is the replay sequence number of a sequenced frame: a data frame, or a CLOSE, CLOSE_ACK, CLOSE_DONE, ABORT or ERROR. Other
 // ctrl frames carry 0, but a PIECE, the seq of the frame it carries a piece of (0 for a wire's own frame), a LENGTH, a
 // RECEIPT and a RECEIPT_REQ, which say a count there, and a BARRIER, its upgrade's attempt. Seqs count on past 32 bits,

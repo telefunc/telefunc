@@ -105,7 +105,7 @@ type PreparePayload = {
 }
 
 type ReadyPayload = {
-  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
+  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsEarly`). */
   earlyBytes: number
 }
 
