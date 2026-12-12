@@ -17,18 +17,18 @@ import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
 import { carriedError, restoredError, type CarriedError } from './transientRetry.js'
-import type { BroadcastDelivery, CloudflareRegions, TelefuncExtensionStub } from './extensions.js'
+import type { CloudflareRegions } from './extensions.js'
 import type {
+  BroadcastDelivery,
   BroadcastPublishRequest,
   BroadcastForwardRequest,
   ForwardLoss,
   DeliveryLoss,
   PublishAnswer,
-  MemberPlacement,
   TelefuncBroadcastStub,
-  BroadcastLeaseMethods,
-  BroadcastNamespace,
-} from './broadcastRpc.js'
+  TelefuncExtensionStub,
+} from './linkProtocol.js'
+import type { MemberPlacement, BroadcastLeaseMethods, BroadcastNamespace } from './broadcastRpc.js'
 import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import type { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 
@@ -89,7 +89,7 @@ class CloudflareBroadcast {
         assert(outcome.answer.kind === 'published')
         return outcome.answer.info
       }
-      const answer = await links.send(authority, frame, { settled: 'publish', barrier: slot })
+      const answer = await links.send(authority, frame, { settled: true, barrier: slot })
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {
@@ -121,10 +121,8 @@ class CloudflareBroadcast {
     request: BroadcastPublishRequest,
   ): Promise<PublishAnswer> {
     const { key, kind, payload } = request
-    const info = authorityState.sequences.next(key, Date.now())
     const route = { key, kind }
-    const routeKey = broadcastRouteKey(route)
-    const presence = authorityState.livePresence(routeKey, info.timestamp)
+    const { info, presence } = authorityState.sequencedPresence(route, Date.now())
     const lossy = isLossy(payload)
     const forwarding = this.forward(
       links,
@@ -177,7 +175,7 @@ class CloudflareBroadcast {
           loss =
             delivery.lossy !== true
               ? await links.send(relay, frame, {
-                  settled: settled ? 'forward' : undefined,
+                  settled: settled ? true : undefined,
                   payloadKey: delivery,
                   barrier: slot,
                 })
@@ -216,10 +214,10 @@ class CloudflareBroadcast {
   }
 
   links(keepAlive?: (task: Promise<void>) => void): Links {
-    return new Links(
-      ({ name, hint, byId }) => (byId === true ? this.stubById(name) : this.stubByName(name, hint ?? null)),
+    return new Links({
+      peer: ({ name, hint, byId }) => (byId === true ? this.stubById(name) : this.stubByName(name, hint ?? null)),
       keepAlive,
-    )
+    })
   }
 
   authorityName(key: string): string {

@@ -3,13 +3,9 @@ import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-<Warning>This is a beta feature.</Warning>
+<Warning>`config.telefuncFiles` is deprecated. Pass `telefunctions` to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> (or <Link href="/serve">`serve({ telefunctions })`</Link>) and call them with `createClient()`. See <Link href="/install#without-transformer" />.</Warning>
 
-If you serve `.telefunc.js` files without Telefunc's transformer on your server-side (see <Link href="/transformer" />) then you need to provide the list of your `.telefunc.js` files to Telefunc.
-
-You do so by using:
- - `config.telefuncFiles`
- - <Link href="/root">`config.root`</Link>
+If you still use `config.telefuncFiles` (without a server-side <Link href="/transformer">transformer</Link>), pass the list of your `.telefunc.js` files (and <Link href="/root">`config.root`</Link> when your client root differs from the current working directory):
 
 ```ts
 // Environment: server

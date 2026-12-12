@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { Links, type Frame } from './Links.js'
+import { Links } from './Links.js'
+import type { Frame } from './linkProtocol.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
 const mocks = vi.hoisted(() => {
@@ -23,8 +24,10 @@ const mocks = vi.hoisted(() => {
     readonly options: unknown
     readonly publishToSubscribers = vi.fn()
     readonly links = () =>
-      new Links(() => {
-        throw new Error('Unexpected outgoing link')
+      new Links({
+        peer: () => {
+          throw new Error('Unexpected outgoing link')
+        },
       })
     readonly members: Array<{ id: string; locate: Mock; deliver: Mock }> = []
     readonly member = vi.fn((id: string) => {
