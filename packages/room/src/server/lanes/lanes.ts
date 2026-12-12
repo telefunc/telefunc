@@ -1,6 +1,7 @@
 export {
   CONTROL_LANE,
   DEMAND_LANE,
+  PRESENCE_LANE,
   SEMANTIC_LANE,
   acceptedOrThrow,
   commitFitsBeforeWriting,
@@ -11,6 +12,7 @@ export {
   readOpenConfig,
   configFromHead,
   decodeDemandPage,
+  decodePresenceRelay,
   decodeCtrlEnvelope,
   decodeDataEnvelope,
   decodeInboxEnvelope,
@@ -20,6 +22,7 @@ export {
   departureCauseOf,
   decodeRoomText,
   encodeDemandPage,
+  encodePresenceRelay,
   encodeRoomRecord,
   handoffLost,
   lostReason,
@@ -40,6 +43,7 @@ import type {
   CommitOptions,
   CommitTarget,
   LaneId,
+  PresenceLane,
   RoomHead,
   StaleIncarnation,
 } from '../../backend/contract.js'
@@ -62,6 +66,7 @@ import type {
   WhoEntry,
   RoomConfigRecord,
   RoomDataEnvelope,
+  PresenceRelay,
   RoomDemandPage,
   RoomDmAckEnvelope,
   RoomIncarnation,
@@ -78,6 +83,7 @@ const roomTextDecoder = new TextDecoder()
 const SEMANTIC_LANE = { kind: 'semantic' } as const satisfies LaneId
 const CONTROL_LANE = { kind: 'control' } as const satisfies LaneId
 const DEMAND_LANE = { kind: 'demand' } as const satisfies LaneId
+const PRESENCE_LANE = { kind: 'presence' } as const satisfies PresenceLane
 
 function decodeRoomText(value: Uint8Array): string {
   return roomTextDecoder.decode(value)
@@ -105,6 +111,16 @@ function decodeDemandPage(serialized: string): RoomDemandPage {
     page: numberOf(page.page, "A demand page's number"),
     wants: wants.map(demandWantOf),
   }
+}
+
+/** A presence relay is plain data only servers read, so it skips the room record encoding. */
+function encodePresenceRelay(relay: PresenceRelay): Uint8Array {
+  return roomTextEncoder.encode(JSON.stringify(relay))
+}
+
+/** A presence relay as `encodePresenceRelay()` wrote it. */
+function decodePresenceRelay(payload: Uint8Array): PresenceRelay {
+  return JSON.parse(decodeRoomText(payload))
 }
 
 function demandWantOf(value: unknown): RoomDemandPage['wants'][number] {

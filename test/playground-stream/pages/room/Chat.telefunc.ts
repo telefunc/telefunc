@@ -10,8 +10,9 @@ async function onGetChat(chatId: string) {
   return anyoneCanJoin(await getChat(chatId))
 }
 
+/** Each member's presence is the message it is typing. */
 async function getChat(chatId: string) {
-  return await Room.getOrCreate<Record<string, never>, { name: string }>(chatId)
+  return await Room.getOrCreate<Record<string, never>, { name: string }, unknown, { draft?: string }>(chatId)
 }
 
 /** A members-only chat: each join waits for the membership service to say the name is a member, then to welcome it. */

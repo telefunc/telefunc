@@ -4,6 +4,7 @@ import type {
   JoinOptions,
   ParticipantMeta,
   ParticipantRef,
+  PresenceState,
   Room as RoomInstance,
   RoomGetOptions,
   RoomMeta,
@@ -15,11 +16,12 @@ import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
 import { ROOM_GUARD_USAGE } from './constants.js'
 
-type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = RoomInstance<
-  M,
-  P,
-  Pub
->
+type Room<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = RoomInstance<M, P, Pub, Pres>
 
 /** Calls Room's server code: at once where it is loaded, else once it is. */
 function withServer<T>(call: (server: RoomServer) => Promise<T>): Promise<T> {
@@ -41,26 +43,35 @@ function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSe
 /** Room's statics, each loading Room's server code on its first call; `guard`, which only a room that code made can
  *  reach, finds it loaded. */
 const Room: RoomStatic = {
-  create<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M>,
-  ) {
-    return withStatics((statics) => statics.create<M, P, Pub>(id, options))
+  create<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomOptions<M>) {
+    return withStatics((statics) => statics.create<M, P, Pub, Pres>(id, options))
   },
-  get<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomGetOptions,
-  ) {
-    return withStatics((statics) => statics.get<M, P, Pub>(id, options))
+  get<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomGetOptions) {
+    return withStatics((statics) => statics.get<M, P, Pub, Pres>(id, options))
   },
-  getOrCreate<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M> & RoomGetOptions,
-  ) {
-    return withStatics((statics) => statics.getOrCreate<M, P, Pub>(id, options))
+  getOrCreate<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomOptions<M> & RoomGetOptions) {
+    return withStatics((statics) => statics.getOrCreate<M, P, Pub, Pres>(id, options))
   },
-  join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(id: string, options?: JoinOptions<P>) {
-    return withStatics((statics) => statics.join<P, Pub>(id, options))
+  join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
+    id: string,
+    options?: JoinOptions<P>,
+  ) {
+    return withStatics((statics) => statics.join<P, Pub, Pres>(id, options))
   },
   list<M extends RoomMeta = RoomMeta>(options?: { prefix?: string }) {
     return withStatics((statics) => statics.list<M>(options))

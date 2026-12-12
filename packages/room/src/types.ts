@@ -7,6 +7,8 @@ export type {
   JoinOptions,
   PublishOptions,
   ParticipantMeta,
+  PresenceState,
+  ParticipantPresence,
   ReadonlyMeta,
   LocalParticipant,
   RemoteParticipant,
@@ -30,10 +32,11 @@ export type {
 
 import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only publish shield, generated from `Pub` and enforced at server ingress. */
-type RoomShield<Pub> = {
+/** Type-only shields, generated from `Pub` and `Pres` and enforced at server ingress. */
+type RoomShield<Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
     data: Pub
+    presence: Pres
   }
 }
 
@@ -43,6 +46,9 @@ type RoomMeta = Record<string, unknown>
 /** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands it to you: build a new value
  *  to change any of it. */
 type ParticipantMeta = Record<string, unknown>
+/** A participant's presence (e.g. its cursor, selection or typing status): fast-changing state everyone in the room
+ *  sees, which Room keeps in memory only. Must be serializable. */
+type PresenceState = Record<string, unknown>
 /** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are frozen, the methods that
  *  change a `Map`, `Set` or `Date` in it throw, and each read of a typed array in it gets a copy of its own. */
 type ReadonlyMeta<T> = T extends Map<infer K, infer V>
@@ -144,19 +150,35 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   selfDelivery?: boolean
   /** Trusted app identity, immutable for this membership. Server-only. */
   identity?: string
-  /** Exclude this full participant from presence. Server-only. */
+  /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
 }
 
 /** Immutable and reference-stable until the room changes. */
-type RoomSnapshotView<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type RoomSnapshotView<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   readonly id: string
   readonly meta: ReadonlyMeta<M>
   readonly count: number
   readonly isClosed: boolean
   /** Each participant as of the snapshot: its methods, and its fields as they were. A participant that changed since
    *  the last snapshot is a new object, every other one the same. */
-  readonly participants: readonly RemoteParticipant<P, Pub>[]
+  readonly participants: readonly RemoteParticipant<P, Pub, Pres>[]
+}
+
+/** One participant's presence, as `room.onPresence()` lists it. */
+type ParticipantPresence<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
+  /** The participant as `snapshot()` lists it. */
+  readonly participant: RemoteParticipant<P, Pub, Pres>
+  readonly state: ReadonlyMeta<Pres>
 }
 
 /** Lightweight room snapshot returned by `Room.list()`. */
@@ -221,10 +243,15 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
   info: MessageInfo<Sender<P>> & BinaryFrameInfo,
 ) => unknown
 
-/** A returnable multi-party room with presence, membership, and events. Its reads answer at once: a page's room is
+/** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
  *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
  *  listen to it or have joined it. */
-type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type Room<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   /** The ID the room was created with. */
   readonly id: string
   readonly meta: ReadonlyMeta<M>
@@ -233,12 +260,12 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   readonly isClosed: boolean
 
   /** Join the room, optionally with your participant `meta`. Returns your own participant handle. */
-  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub>>
+  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
-  getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub>[]
+  getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
   /** One participant, or `null`. */
-  getParticipant(id: string): RemoteParticipant<P, Pub> | null
+  getParticipant(id: string): RemoteParticipant<P, Pub, Pres> | null
 
   /** Receive the messages published on `track`. Returns an unsubscribe function. */
   subscribe(
@@ -257,10 +284,10 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<RoomMessage<Pub, P>>
 
   /** A participant joined. */
-  onJoin(callback: (member: RemoteParticipant<P, Pub>) => void, options?: { signal?: AbortSignal }): () => void
+  onJoin(callback: (member: RemoteParticipant<P, Pub, Pres>) => void, options?: { signal?: AbortSignal }): () => void
   /** A participant left, and why. */
   onLeave(
-    callback: (member: RemoteParticipant<P, Pub>, cause: LeaveCause) => void,
+    callback: (member: RemoteParticipant<P, Pub, Pres>, cause: LeaveCause) => void,
     options?: { signal?: AbortSignal },
   ): () => void
   /** The last participant left. */
@@ -272,14 +299,30 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
 
   /** Anything `snapshot()` shows changed: someone joined or left, a participant's `meta`, connection or a field a
-   *  package adds, the room's `meta`, or the room closed. Pairs with `snapshot()`. */
-  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
+   *  package adds, the room's `meta`, or the room closed. Gets the new `snapshot()`. */
+  onChange(
+    callback: (snapshot: RoomSnapshotView<M, P, Pub, Pres>) => void,
+    options?: { signal?: AbortSignal },
+  ): () => void
   /** Immutable whole-room view, reference-stable until the next change. */
-  snapshot(): RoomSnapshotView<M, P, Pub>
-} & RoomShield<Pub>
+  snapshot(): RoomSnapshotView<M, P, Pub, Pres>
+
+  /** The presence of each participant that has one, in the order `snapshot()` lists them: once right after you add the
+   *  listener, then each time it changes, each participant's at most about 30 times a second. The list is immutable,
+   *  and an entry that didn't change is the same object. A participant keeps its presence while it is disconnected
+   *  (`participant.isConnected` is `false`), until it leaves. */
+  onPresence(
+    callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
+    options?: { signal?: AbortSignal },
+  ): () => void
+} & RoomShield<Pub, Pres>
 
 /** Your returnable participant handle, returned by `join()`. */
-type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type LocalParticipant<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -307,7 +350,7 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   ): () => void
 
   /** Your tracks that someone receives now, by track name in code-unit order (as `sort()` orders strings). */
-  readonly demand: readonly TrackDemand<P, Pub>[]
+  readonly demand: readonly TrackDemand<P, Pub, Pres>[]
   /** What you show changed: your `meta`, whether you are connected, or `demand`. Changes made in one task call it
    *  once. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
@@ -317,6 +360,15 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   /** Merge metadata per key; `undefined` deletes a key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
 
+  /** Your presence as you last set it, or `null`. */
+  readonly presence: ReadonlyMeta<Pres> | null
+  /** Share fast-changing state, such as your cursor or selection, with everyone in the room; `null` clears it. Call it
+   *  as often as you like: the room sends the newest at most about 30 times a second, keeps it in memory only, and
+   *  removes it when you leave. */
+  setPresence(presence: ReadonlyMeta<Pres> | null): void
+  /** Merge presence per key; `undefined` deletes a key. */
+  updatePresence(presence: Partial<ReadonlyMeta<Pres>>): void
+
   leave(): Promise<void>
   /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the kick's `reason`), `'closed'` (the
    *  room), `'disconnected'` (the connection died, or the server couldn't hold what it had to send you). */
@@ -325,21 +377,29 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
-} & RoomShield<Pub>
+} & RoomShield<Pub, Pres>
 
 /** Who receives some of your tracks: each person, and each page or server-side room with nobody to name, once. */
-type TracksWatchers<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
-  readonly watchers: RemoteParticipant<P, Pub>[]
+type TracksWatchers<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
+  readonly watchers: RemoteParticipant<P, Pub, Pres>[]
   readonly watcherCount: number
 }
 
 /** One of your tracks that someone receives now. */
-type TrackDemand<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+type TrackDemand<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = {
   /** The track; `'main'` for what you publish without one. The entry goes when the last one stops receiving it. */
   readonly track: string
   /** The people at the pages and server-side rooms receiving it, in the order your room lists its participants: never
    *  you, never a hidden participant. */
-  readonly watchers: readonly RemoteParticipant<P, Pub>[]
+  readonly watchers: readonly RemoteParticipant<P, Pub, Pres>[]
   /** Everyone receiving it: the people in `watchers`, plus one for each page or server-side room that receives it and
    *  has nobody to list. At least 1, at least `watchers.length`. */
   readonly watcherCount: number
@@ -347,7 +407,11 @@ type TrackDemand<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
 
 /** A returnable view of another room member, bound to its room's live state. An interface, so a package can add the
  *  fields it defines. */
-interface RemoteParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> {
+interface RemoteParticipant<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity stamped at join, or `null`. */
@@ -372,6 +436,9 @@ interface RemoteParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = u
 
   /** What this member shows changed: its `meta`, whether it is connected, or a field a package adds. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** This member's presence, or `null` for none: once right after you add the listener, then each time it changes, at
+   *  most about 30 times a second, until the member leaves (`onLeave()` tells when). */
+  onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member left the room. `cause` as on `Room`'s `onLeave`. */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page can't be reached. The room keeps it until it's back, or it leaves with `'disconnected'`. */

@@ -21,6 +21,9 @@ type CrossInstanceRoomFixture = {
   /** `join:<name>`, `leave:<name>:<cause>` and `close` as this instance's view saw them, `demand:<track>:<wanted>` as
    *  a track of its member starts or stops being received. */
   events: string[]
+  /** Latest presence observed via `room.onPresence()`, by member name. */
+  presence: Record<string, Record<string, unknown>>
+  stopPresence: (() => void) | null
   unsubscribe(): void
   /** Removes this instance's room listeners, or adds its event listeners again: its view stops or starts watching. */
   listen(on: boolean): void
@@ -197,7 +200,18 @@ function mountBackendControl(
       for (const remove of removers) remove()
       removers = on ? listeners() : []
     }
-    crossInstanceRooms.set(roomId, { room, participant, others: [], received, frames: [], events, unsubscribe, listen })
+    crossInstanceRooms.set(roomId, {
+      room,
+      participant,
+      others: [],
+      received,
+      frames: [],
+      events,
+      presence: {},
+      stopPresence: null,
+      unsubscribe,
+      listen,
+    })
     return c.json({ ok: true, instance: INST })
   })
 
@@ -304,6 +318,24 @@ function mountBackendControl(
     return c.json({ ok: true, instance: INST })
   })
 
+  app.post('/api/room-cross-instance/presence', async (c) => {
+    const roomId = c.req.query('roomId')
+    const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
+    if (!fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    fixture.participant.setPresence(await c.req.json())
+    return c.json({ ok: true, instance: INST })
+  })
+
+  app.get('/api/room-cross-instance/presence', (c) => {
+    const roomId = c.req.query('roomId')
+    const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
+    if (!fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    fixture.stopPresence ??= fixture.room.onPresence((list) => {
+      fixture.presence = Object.fromEntries(list.map(({ participant, state }) => [nameOf(participant), state]))
+    })
+    return c.json({ ok: true, instance: INST, presence: fixture.presence })
+  })
+
   app.get('/api/room-cross-instance/received', (c) => {
     const roomId = c.req.query('roomId')
     const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
@@ -338,6 +370,7 @@ function mountBackendControl(
     const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
     if (!roomId || !fixture) return c.json({ ok: true, instance: INST })
     crossInstanceRooms.delete(roomId)
+    fixture.stopPresence?.()
     fixture.unsubscribe()
     await Promise.all([fixture.participant, ...fixture.others].map((participant) => participant.leave()))
     return c.json({ ok: true, instance: INST })

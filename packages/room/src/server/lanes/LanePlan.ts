@@ -10,6 +10,7 @@ import { ROOM_MEMBER_NAMED_LANES_MAX } from '../constants.js'
 import { EVERY_TRACK, type BinaryWantChange, type EveryTrack, type TrackKey } from '../../shared/binary.js'
 import type { DemandReport } from './DemandReport.js'
 import type { DemandExchange } from './DemandExchange.js'
+import type { PresenceExchange } from './PresenceExchange.js'
 import type { PageIndex } from './PageIndex.js'
 import type { RoomIncarnation } from '../protocol.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
@@ -21,10 +22,11 @@ import { Slice } from '../../shared/Slice.js'
 import type { LaneHolder } from '../lifecycle/replay.js'
 import { WantsIndex, type WantsIndexOwner } from './WantsIndex.js'
 import { runAll, toggle, toggleEntry } from '../../utils/sets.js'
-import { CONTROL_LANE, DEMAND_LANE, SEMANTIC_LANE, decodeRoomText } from './lanes.js'
+import { CONTROL_LANE, DEMAND_LANE, PRESENCE_LANE, SEMANTIC_LANE, decodeRoomText } from './lanes.js'
 assertIsNotBrowser()
 
-/** What a lane but the demand lane carries: the text of a control, semantic or inbox frame, or a framed binary one. */
+/** What a lane but the demand and presence lanes carries: the text of a control, semantic or inbox frame, or a framed
+ *  binary one. */
 type LaneDelivery = { kind: 'control' | 'semantic' | 'inbox'; text: string } | { kind: 'binary'; framed: Uint8Array }
 
 /** What the lanes ask of the view: its roster read again, a catch-up with the authority once a lane dropped
@@ -40,11 +42,13 @@ interface LanePlanOwner {
 }
 
 /** What this process's handles are to the room, which decides the lanes it subscribes: data the replica keeps
- *  current. Whether a handle observes the room (a client stub, a participant or a listener), has a listener, or holds a
- *  tail, which ingests all text; and the members it owns, each pending admission's included, as it owns its inbox. */
+ *  current. Whether a handle observes the room (a client stub, a participant or a listener), has a listener, has an
+ *  `onPresence()` listener, or holds a tail, which ingests all text; and the members it owns, each pending admission's
+ *  included, as it owns its inbox. */
 type LaneRoles = {
   readonly observed: boolean
   readonly listened: boolean
+  readonly presenceListened: boolean
   readonly tailHeld: boolean
   readonly owned: ReadonlyMap<string, unknown>
 }
@@ -60,6 +64,8 @@ type LanePlanOptions = {
   outgoingDemand: DemandReport
   /** Where the demand lane delivers, and hears when it delivers and when it stops. */
   demandExchange: DemandExchange
+  /** Where the presence lane delivers, and hears when it delivers; the pages that want presence run the lane. */
+  presenceExchange: PresenceExchange
   /** Who is at each page here, which the plan tells with the demand. */
   pages: PageIndex
 }
@@ -81,6 +87,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly semantic = new LaneSubscription({ owner: this, address: SEMANTIC_LANE })
   /** While this process owns a member: only an owner reads demand. */
   private readonly demandLane = new LaneSubscription({ owner: this, address: DEMAND_LANE })
+  /** While a page or a listener here wants presence. */
+  private readonly presenceLane = new LaneSubscription({ owner: this, address: PRESENCE_LANE })
 
   private readonly lanes: BinaryLanes
   /** Whether the tracks wanted of every member come on the members' every-track lanes instead: on once those tracks
@@ -109,15 +117,26 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly model: RoomModel
   private readonly outgoingDemand: DemandReport
   private readonly demandExchange: DemandExchange
+  private readonly presenceExchange: PresenceExchange
   private readonly pages: PageIndex
 
-  constructor({ owner, roles, incarnation, model, outgoingDemand, demandExchange, pages }: LanePlanOptions) {
+  constructor({
+    owner,
+    roles,
+    incarnation,
+    model,
+    outgoingDemand,
+    demandExchange,
+    presenceExchange,
+    pages,
+  }: LanePlanOptions) {
     this.owner = owner
     this.roles = roles
     this.incarnation = incarnation
     this.model = model
     this.outgoingDemand = outgoingDemand
     this.demandExchange = demandExchange
+    this.presenceExchange = presenceExchange
     this.pages = pages
     this.lanes = new BinaryLanes({ laneOwner: this, model })
   }
@@ -263,8 +282,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     await this.lanes.allReady()
   }
 
-  /** What the room-wide lanes depend on changed (observers, listeners, the tail, the text wants): they follow it, and
-   *  the demand lane and the heartbeat after them. */
+  /** What the room-wide lanes depend on changed (observers, listeners, the tail, the text and presence wants): they
+   *  follow it, and the demand lane and the heartbeat after them. */
   syncLanes(): void {
     const model = this.model
     const open = !model.closed
@@ -275,6 +294,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this._observing = observing
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
+    this.syncPresenceLane()
     const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
     if ((becomesObserved && model.rosterKnown) || (open && !model.rosterKnown && needsRoster)) {
       this.owner.laneEvent('roster-needed')
@@ -592,6 +612,17 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.demandExchange.forget()
   }
 
+  private syncPresenceLane(): void {
+    const lane = this.presenceLane
+    if (!this.model.closed && (this.roles.presenceListened || this.presenceExchange.wanted)) {
+      lane.start()
+      return
+    }
+    if (!lane.wanted) return
+    lane.stop()
+    this.presenceExchange.forgetRelayed()
+  }
+
   /** `LaneSubscriptionOwner`: a lane of this incarnation. */
   get roomId(): string {
     return this.incarnation.id
@@ -605,7 +636,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return getRoomPlane().subscribeLane(this.incarnation.id, this.incarnation.inc, address, listener, registeredBy)
   }
 
-  /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the demand lane's to the exchange. */
+  /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the demand and presence lanes' to their
+   *  exchanges. */
   onLaneDelivery(lane: LaneSubscription, payload: Uint8Array, info: OrderingInfo): void {
     const { kind } = lane.address
     switch (kind) {
@@ -615,6 +647,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         return this.owner.laneDelivered({ kind, text: decodeRoomText(payload) }, info)
       case 'demand':
         return this.demandExchange.onPage(decodeRoomText(payload))
+      case 'presence':
+        return this.presenceExchange.onRelay(payload)
       case 'binary':
       case 'binary-all':
       case 'binary-track':
@@ -630,12 +664,18 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.owner.laneEvent('deliveries-lost')
   }
 
-  /** When the demand lane delivers, the plan asks for demand. What a binary lane carries counts as demand once it
-   *  delivers, so its readiness replans what it serves. */
+  /** When the demand or presence lane delivers, the plan asks for demand or presence. What a binary lane carries
+   *  counts as demand once it delivers, so its readiness replans what it serves. */
   onLanePending(lane: LaneSubscription, pending: boolean): void {
     const address = lane.address
     if (address.kind === 'demand') {
       if (!pending && lane.wanted) this.demandExchange.ask()
+      return
+    }
+    if (address.kind === 'presence') {
+      // A lane that goes pending may miss a relay; forgotten now, not once ready, as one may come while it is lost.
+      if (pending) this.presenceExchange.forgetRelayed()
+      else if (lane.wanted) this.presenceExchange.ask()
       return
     }
     if (address.kind === 'control') {

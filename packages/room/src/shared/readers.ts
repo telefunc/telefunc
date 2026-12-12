@@ -164,6 +164,8 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
       const of = optionalText(fields.of, "A demand ask's instance asked")
       return of === undefined ? { __r: tag, instance } : { __r: tag, instance, of }
     }
+    case 'presence-ask':
+      return { __r: tag, instance: textOf(fields.instance, "A presence ask's instance") }
     case 'closed':
       return { __r: tag, ...leaveCauseOf(fields) }
   }

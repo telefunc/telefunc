@@ -59,9 +59,10 @@ function reportDeliveryLost(roomId: string, reason: string): void {
   console.error(`Room delivery handoff of '${roomId}' lost: ${reason}`)
 }
 
-/** Tells the app of what a lane lost. Demand is what the servers tell each other, and its gaps are asked for again. */
+/** Tells the app of what a lane lost. Demand and presence are what the servers tell each other, and their gaps are
+ *  asked for again. */
 function reportLaneLost(roomId: string, lane: RoomSubscriptionSource['lane'], reason: string): void {
-  if (lane.kind !== 'demand') reportDeliveryLost(roomId, reason)
+  if (lane.kind !== 'demand' && lane.kind !== 'presence') reportDeliveryLost(roomId, reason)
 }
 
 /** Milliseconds a timer can wait, or `Infinity` for never. */
