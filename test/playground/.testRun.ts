@@ -2,6 +2,7 @@ export { testRun }
 
 import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
 import { testCounter } from '../utils'
+import { readFileSync } from 'node:fs'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   run(cmd, {
@@ -86,6 +87,39 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   })
 
   if (!isDev) {
+    test('a plain call loads no more script, and reading a stream loads the streams code', async () => {
+      const { streams, channels, pageScripts } = clientCode('/pages/index')
+      // Only channel code holds this text: the channels chunk has it, and none of the page's own scripts.
+      const channelCodeText = "can't be combined with `ack: true`"
+      expect(channels.some((script) => readScript(script).includes(channelCodeText))).toBe(true)
+      for (const script of pageScripts) expect(readScript(script)).not.toContain(channelCodeText)
+      const requested: string[] = []
+      const onRequest = (request: { url(): string }) => {
+        const { pathname } = new URL(request.url())
+        if (pathname.endsWith('.js') || pathname === '/_telefunc') requested.push(pathname)
+      }
+      page.on('request', onRequest)
+      try {
+        // The page makes a plain call as it hydrates.
+        await page.goto(`${getServerUrl()}/`)
+        await autoRetry(async () => {
+          expect(await page.textContent('body')).toContain('Welcome Eva')
+        })
+        expect(requested.slice(requested.indexOf('/_telefunc')).join(' ')).toBe('/_telefunc')
+
+        requested.length = 0
+        await page.getByRole('button', { name: 'Read stream' }).click()
+        await autoRetry(async () => {
+          expect(await page.textContent('output')).toBe('hello stream')
+        })
+        const scripts = [...new Set(requested.filter((path) => path.endsWith('.js')))].sort()
+        expect(scripts).toContain(streams.chunk)
+        expect(scripts).deep.equal(streams.scripts)
+      } finally {
+        page.off('request', onRequest)
+      }
+    })
+
     test('shield() generation', async () => {
       {
         const resp = await makeTelefuncHttpRequest('Jon')
@@ -118,4 +152,36 @@ async function makeTelefuncHttpRequest(name: string | number) {
     }),
   })
   return resp
+}
+
+/** The page's scripts, and those the streams and channels code add, by Vike's manifest of the client build. */
+function clientCode(pageId: string) {
+  const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
+    readFileSync(new URL('./dist/nested/assets.json', import.meta.url), 'utf8'),
+  )
+  const closure = (key: string, into = new Set<string>()) => {
+    const chunk = manifest[key]
+    if (!chunk) throw new Error(`The manifest has no chunk ${key}`)
+    if (into.has(`/${chunk.file}`)) return into
+    into.add(`/${chunk.file}`)
+    for (const imported of chunk.imports ?? []) closure(imported, into)
+    return into
+  }
+  const entry = (path: string) => {
+    const key = Object.keys(manifest).find((key) => key.endsWith(path))
+    if (!key) throw new Error(`The manifest has no chunk ${path}`)
+    return key
+  }
+  const pageScripts = closure(`virtual:vike:page-entry:client:${pageId}`)
+  const added = (key: string) => [...closure(key)].filter((script) => !pageScripts.has(script)).sort()
+  const streams = entry('/wire-protocol/values/client/streams.js')
+  return {
+    streams: { chunk: `/${manifest[streams]!.file}`, scripts: added(streams) },
+    channels: added(entry('/wire-protocol/values/client/chunks/channels.js')),
+    pageScripts,
+  }
+}
+
+function readScript(script: string): string {
+  return readFileSync(new URL(`./dist/nested/client${script}`, import.meta.url), 'utf8')
 }

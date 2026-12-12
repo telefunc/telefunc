@@ -81,6 +81,15 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
-  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })
+  // The arguments are serialized at the call's invocation, where a serialization error throws.
+  const { httpRequestBody, requestCloseHandlers, channelsOpened } = serializeTelefunctionArguments(callContext, args)
+  const request = { ...callContext, httpRequestBody, requestCloseHandlers }
+  return channelsOpened ? sendOnceChannelsOpened(channelsOpened, request) : makeHttpRequest(request)
+}
+
+async function sendOnceChannelsOpened(channelsOpened: Promise<void>, request: Parameters<typeof makeHttpRequest>[0]) {
+  // The headers of the call's invocation: the app may change the config's headers object meanwhile.
+  const headers = request.headers && { ...request.headers }
+  await channelsOpened
+  return makeHttpRequest({ ...request, headers })
 }

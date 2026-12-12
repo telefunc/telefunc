@@ -3,6 +3,7 @@ export { CallAbort }
 import type { TelefuncId } from '../../shared/TelefuncId.js'
 import type { AbortError } from '../../shared/Abort.js'
 import { makeAbortError, throwAbortError } from './errors.js'
+import { settledOrAborted } from '../../utils/settledOrAborted.js'
 
 /** A call's abort: by the caller's `signal`, or by `abort(call)`. */
 class CallAbort {
@@ -31,6 +32,20 @@ class CallAbort {
     }
     signal.addEventListener('abort', onAbort, { once: true })
     return () => signal.removeEventListener('abort', onAbort)
+  }
+
+  /** Fails the call if it aborted. */
+  private throwIfAborted(): void {
+    if (this.signal.aborted) throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)
+  }
+
+  /** `start()`'s result unless the call aborts first: an abort rejects at once, and an aborted call starts nothing. */
+  async unlessAborted<T>(start: () => Promise<T>): Promise<T> {
+    this.throwIfAborted()
+    const started = start()
+    await settledOrAborted(started, this.signal)
+    this.throwIfAborted()
+    return started
   }
 
   /** `value`, or the call's Abort error if the call aborts first. */

@@ -98,6 +98,14 @@
       "types": "./dist/serve/cloudflare.d.ts",
       "default": "./dist/serve/cloudflare.js"
     },
+    "./__internal/channels": {
+      "types": "./dist/client/__internal/channels.d.ts",
+      "default": "./dist/client/__internal/channels.js"
+    },
+    "./__internal/broadcasts": {
+      "types": "./dist/client/__internal/broadcasts.d.ts",
+      "default": "./dist/client/__internal/broadcasts.js"
+    },
     "./__internal": {
       "types": "./dist/node/server/__internal.d.ts",
       "default": "./dist/node/server/__internal.js"

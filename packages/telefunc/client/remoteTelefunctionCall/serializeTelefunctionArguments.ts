@@ -5,11 +5,16 @@ import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
+import { createRequestReplacer, type Claim, type Replaced } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
-import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
-import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
+import {
+  loadFeatures,
+  loadedFeatures,
+  loadedFeature,
+  type Features,
+} from '../../wire-protocol/values/client/loadFeatures.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
+import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
 import type { CallAbort } from './CallAbort.js'
@@ -19,7 +24,6 @@ import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wi
 import { CloseHandler } from '../close.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
-import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
   telefuncFilePath?: string
@@ -36,15 +40,16 @@ type CallContext = {
   session: Session
 }
 
-type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
-
-type SerializeResult = {
+/** The call's serialized request; its POST first waits for `channelsOpened` while the page loads channels' code. */
+type CallRequest = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  channelsOpened?: Promise<void>
 }
+type Claimed = { value: unknown; claim: Claim }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
-function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
+function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): CallRequest {
   const dataMain: Record<string, unknown> = {
     name: callContext.telefunctionName,
     args: telefunctionArgs,
@@ -69,26 +74,26 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
-  const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
+  const claimed: Claimed[] = []
 
-  const replacer = createRequestReplacer(
-    {
-      registerFile(body) {
-        const index = files.length
-        files.push(body)
-        return index
-      },
+  const replacer = createRequestReplacer({
+    context: {
+      registerFile: (body) => files.push(body) - 1,
       createChannel(opts) {
+        const { ClientChannel } = loadedFeature('channels')
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        const { ClientChannel, pumpClientProducerToChannel } = loadedFeature('channels')
+        // Open the channel first so a full connection rejects before locking the stream.
+        return pumpClientProducerToChannel(createProducer, new ClientChannel({ channelId: randomUuid(), connection }))
       },
     },
-    (replaced) => replacedValues.push(replaced),
-    callContext.extensionRequestTypes,
-  )
+    onReplaced: (replaced) => replacedValues.push(replaced),
+    onClaimed: (value, claim) => claimed.push({ value, claim }),
+    extensionTypes: callContext.extensionRequestTypes,
+  })
   let dataMainSerialized: string
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
@@ -97,16 +102,52 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
-  for (const { value, close, abort } of replacedValues) {
-    // Track the user's actual value — when they drop all references to it, close.
-    // (Unlike the response side, we don't create a value here; the user already
-    //  holds the original, so it serves as its own GC anchor.)
-    assert(isObjectOrFunction(value))
-    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
-    requestCloseHandlers.push(close)
+  const request: CallRequest = {
+    httpRequestBody: files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized,
+    requestCloseHandlers: [],
   }
-  const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  for (const replaced of replacedValues) attach(request, callContext, replaced)
+  const { channels } = loadedFeatures()
+  if (channels) openClaimed(claimed, channels, request, connection, callContext)
+  else if (claimed.length > 0) request.channelsOpened = openClaimedOnceLoaded(claimed, request, connection, callContext)
+  return request
+}
+
+/** Opens the channels of the values the call claimed. */
+function openClaimed(
+  claimed: Claimed[],
+  channels: NonNullable<Features['channels']>,
+  request: CallRequest,
+  connection: ConnectionOptions,
+  callContext: CallContext,
+): void {
+  try {
+    for (const { value, claim } of claimed) attach(request, callContext, { value, ...claim.open(channels, connection) })
+  } catch (err) {
+    // The call won't be sent: its abort ends what it opened.
+    callContext.abort.controller.abort()
+    throw err
+  }
+}
+
+async function openClaimedOnceLoaded(
+  claimed: Claimed[],
+  request: CallRequest,
+  connection: ConnectionOptions,
+  callContext: CallContext,
+): Promise<void> {
+  const { channels } = await loadFeatures(['channels'], callContext.abort)
+  assert(channels)
+  openClaimed(claimed, channels, request, connection, callContext)
+}
+
+/** Ties a value's live resources to its call: its abort aborts them; its end or the value's GC closes them. */
+function attach(request: CallRequest, callContext: CallContext, { value, close, abort }: Replaced): void {
+  request.requestCloseHandlers.push(close)
+
+  // The app's original value is the GC anchor.
+  assert(isObjectOrFunction(value))
+  ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
