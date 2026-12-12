@@ -178,7 +178,7 @@ describe('shield', () => {
     }
     await expect(answer(1 as never).next()).rejects.toThrow(ShieldValidationError)
 
-    // R6.1: a later throw or return cannot overtake the first read
+    // A later throw or return cannot overtake the first read
     const throwCatch = shield(length, async function* (n) {
       try {
         yield n

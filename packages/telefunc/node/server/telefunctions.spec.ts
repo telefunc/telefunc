@@ -281,18 +281,21 @@ describe('new Telefunc({ telefunctions, client })', () => {
       const unhandled: unknown[] = []
       const onUnhandled = (reason: unknown) => unhandled.push(reason)
       process.on('unhandledRejection', onUnhandled)
-      const heldClose = await client.batchHeld()
-      const closeLoop = (async () => {
-        const out: number[] = []
-        for await (const tick of heldClose.later) out.push(tick)
-        return out
-      })()
-      expect(await heldClose.ready).toBe(22)
-      await close(heldClose)
-      expect(await closeLoop).toEqual([])
-      release()
-      await new Promise((resolve) => setTimeout(resolve, 10))
-      process.off('unhandledRejection', onUnhandled)
+      try {
+        const heldClose = await client.batchHeld()
+        const closeLoop = (async () => {
+          const out: number[] = []
+          for await (const tick of heldClose.later) out.push(tick)
+          return out
+        })()
+        expect(await heldClose.ready).toBe(22)
+        await close(heldClose)
+        expect(await closeLoop).toEqual([])
+        release()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
       expect(unhandled).toEqual([])
     }
   })
@@ -320,13 +323,13 @@ describe('new Telefunc({ telefunctions, client })', () => {
       const gen = shield(schema, async function* (n) {
         yield n
       })
-      const telefunctions = { gen: (s: string) => gen(s) }
+      const telefunctions = { gen }
       const client = createClient<typeof telefunctions>()
       new Telefunc({ telefunctions, client })
       const p = client.gen('x')
-      await new Promise((resolve) => setImmediate(resolve))
+      const next = p.next()
       await close(p)
-      await expect(p.next()).rejects.toThrow(ShieldValidationError)
+      await expect(next).rejects.toThrow(ShieldValidationError)
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     expect(unhandled).toEqual([])
