@@ -95,6 +95,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
   private suppressed: ReadonlySet<string> = new Set()
+  /** All members any end of its page holds (`PageIndex`), whose presence the page applies locally. */
+  private pageHeld: ReadonlySet<string> = new Set()
   /** Hidden members its response handed the client: their events are relayed to it alone. */
   private readonly grantedHidden: ReadonlySet<string>
   private readonly dmReplies = new PendingDmReplies()
@@ -243,6 +245,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return this.members.has(id)
   }
 
+  holdsOnPage(id: string): boolean {
+    return this.pageHeld.has(id) || this.members.has(id)
+  }
+
   heldMembers(): IterableIterator<string> {
     return this.members.keys()
   }
@@ -255,8 +261,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return this.members.get(member) === false
   }
 
-  atPage(suppressed: ReadonlySet<string>): void {
+  atPage(suppressed: ReadonlySet<string>, held: ReadonlySet<string>): void {
     this.suppressed = suppressed
+    this.pageHeld = held
   }
 
   /** The view closes with the removal's cause, and relays nothing from now on. */
