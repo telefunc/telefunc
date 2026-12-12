@@ -40,9 +40,12 @@ class ReceiveCredit {
   private receivedMessages = 0
   /** Bytes of the frames credit doesn't count that arrived since the limits last went out. */
   private uncountedBytes = 0
-  /** What was consumed, and when, as the first frame after a quiet spell arrived or the last sample ended (see
-   *  `grow`); null while quiet. */
-  private sample: { at: number; bytes: number; messages: number } | null = null
+  /** What of the sampled frames was consumed, and when, as the first frame after a quiet spell arrived or the last
+   *  sample ended (see `grow`); null while quiet, `paused` while frames that waited arrive at once (`pauseSampling`). */
+  private sample: { at: number; bytes: number; messages: number } | 'paused' | null = null
+  /** What was consumed of the frames that arrived while sampling wasn't paused: the rate the windows grow to. */
+  private sampledBytes = 0
+  private sampledMessages = 0
   /** The axes the sender said its credit ran out on, each till a grant past what it had then goes; 0 while it didn't. */
   private demanded = 0
   /** The limits granted when the sender last said so. */
@@ -83,18 +86,21 @@ class ReceiveCredit {
     if (!this.wired && this.receivedBytes === 0) this.grantedBytes = Math.min(this.grantedBytes, window)
   }
 
-  /** Counts a frame that arrived. */
-  onReceived(bytes: number): void {
+  /** Counts a frame that arrived. Returns whether its consumption counts in the rate the windows grow to, which
+   *  `onConsumed` takes. */
+  onReceived(bytes: number): boolean {
     if (this.sample === null) this.takeSample(performance.now())
     this.arrived = true
     this.arrivedThisBeat = true
     this.receivedBytes += bytes
     this.receivedMessages++
+    return this.sample !== 'paused'
   }
 
-  /** Counts a frame of `bytes` as consumed: its listeners are done with it, or it was dropped. */
-  onConsumed(bytes: number): void {
-    this.consume(bytes, 1)
+  /** Counts a frame of `bytes` as consumed: its listeners are done with it, or it was dropped. `sampled`: what
+   *  `onReceived` returned for it. */
+  onConsumed(bytes: number, sampled = true): void {
+    this.consume(bytes, 1, sampled)
   }
 
   /** A frame credit doesn't count, an ack request or its answer, arrived; a grant acknowledges it. */
@@ -110,7 +116,8 @@ class ReceiveCredit {
   acknowledge(): void {
     if (this.withheld) this.advertise('flow-control')
     else if (this.arrived) this.advertise('acknowledgement')
-    if (!this.arrivedThisBeat && this.receivedMessages === this.consumedMessages) this.sample = null
+    if (!this.arrivedThisBeat && this.receivedMessages === this.consumedMessages && this.sample !== 'paused')
+      this.sample = null
     this.arrivedThisBeat = false
   }
 
@@ -135,13 +142,23 @@ class ReceiveCredit {
 
   /** Attach on another wire than the last, or the first: the limits go out again, which repairs what the prior lost. */
   attach(): void {
-    this.sample = null
+    if (this.sample !== 'paused') this.sample = null
     if (!this.wired) {
       this.wired = true
       if (this.arrived || this.consumedBytes + this.byteWindow > this.grantedBytes) this.advertise('flow-control')
       return
     }
     this.advertise('flow-control')
+  }
+
+  /** Frames that waited arrive at once: they take credit, but the windows don't grow on them. */
+  pauseSampling(): void {
+    this.sample = 'paused'
+  }
+
+  /** Frames arrive as they come again: the next one starts a sample. */
+  resumeSampling(): void {
+    this.sample = null
   }
 
   /** The largest byte window its peer's replay allows, advertised with the next limit. */
@@ -156,9 +173,9 @@ class ReceiveCredit {
     this.arrivedThisBeat = true
   }
 
-  /** A publish of `bytes` was consumed, which takes no message credit. */
+  /** A publish of `bytes` was consumed, which takes no message credit. Its listeners run as it arrives. */
   onPublishConsumed(bytes: number): void {
-    this.consume(bytes, 0)
+    this.consume(bytes, 0, this.sample !== 'paused')
   }
 
   /** The limits to grant now, as a grant row carries them (mod 2^32), counting them as advertised. */
@@ -179,7 +196,7 @@ class ReceiveCredit {
   }
 
   private takeSample(at: number): void {
-    this.sample = { at, bytes: this.consumedBytes, messages: this.consumedMessages }
+    this.sample = { at, bytes: this.sampledBytes, messages: this.sampledMessages }
   }
 
   /** Grows each window the sender ran out of to what this side consumed since the sample in three of the sender's
@@ -190,13 +207,18 @@ class ReceiveCredit {
    *  A growth starts the next sample, as does a round past it once every frame that arrived was consumed: a quiet gap
    *  since never thins the rate, and a backlog keeps it. */
   private grow(): boolean {
-    if (this.sample === null || this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD || this.owner.holdsEnough?.())
+    if (
+      this.sample === null ||
+      this.sample === 'paused' ||
+      this.selfTime.utilisation() > FC_SELF_UTIL_THRESHOLD ||
+      this.owner.holdsEnough?.()
+    )
       return false
     const round = (Number.isFinite(this.senderRound) ? this.senderRound : 0) + (this.owner.rideMs?.() ?? 0)
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const rounds = round / elapsed
-    const messages = this.consumedMessages - this.sample.messages
+    const messages = this.sampledMessages - this.sample.messages
     const grown = (window: number, cap: number, consumed: number, axis: number): number => {
       const ranOut = (this.demanded & axis) !== 0
       if (!ranOut && messages < 2) return window
@@ -205,7 +227,7 @@ class ReceiveCredit {
       if (ranOut) return Math.min(cap, Math.max(window, ahead))
       return ahead > 3 * window ? Math.min(cap, ahead) : window
     }
-    const consumedBytes = this.consumedBytes - this.sample.bytes
+    const consumedBytes = this.sampledBytes - this.sample.bytes
     const bytes = grown(this.byteWindowNow, this.byteWindowCap, consumedBytes, BYTES_AXIS)
     const grew = bytes > this.byteWindowNow && messages >= 2
     const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
@@ -220,9 +242,13 @@ class ReceiveCredit {
     return true
   }
 
-  private consume(bytes: number, messages: number): void {
+  private consume(bytes: number, messages: number, sampled: boolean): void {
     this.consumedBytes += bytes
     this.consumedMessages += messages
+    if (sampled) {
+      this.sampledBytes += bytes
+      this.sampledMessages += messages
+    }
     // Until growth is advertised, refresh within the window the sender has.
     const byteWindow = Math.min(this.byteWindowNow, this.grantedBytes - this.advertisedBytes)
     const refreshes =

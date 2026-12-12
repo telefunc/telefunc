@@ -58,6 +58,18 @@ class AwaitedChannels {
   add(awaited: AwaitedChannel, held: HeldFrame[] = NOTHING_HELD): void {
     for (const { frame, bytes } of held) this.hold(awaited, frame, bytes)
     this.byIx.set(awaited.open.ix, awaited)
+    if (awaited.status.tag === 'attached') this.attachedCount++
+  }
+
+  /** An upgrade moved the session to `entry`'s wire: each channel this wire awaits, with what it holds, is its to await. */
+  handOver(to: AwaitedChannels, entry: WireEntry): void {
+    for (const awaited of this.byIx.values()) {
+      const held = this.drainHeld(awaited)
+      awaited.entry = entry
+      to.add(awaited, held)
+    }
+    this.byIx.clear()
+    this.attachedCount = 0
   }
 
   /** Keeps the entry until its queued frames can be dispatched. */

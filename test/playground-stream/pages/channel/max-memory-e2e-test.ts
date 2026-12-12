@@ -12,6 +12,7 @@ import {
   CHANNEL_TRANSPORT,
   CREDIT_MSG_WINDOW_MAX,
   MAX_CHANNELS_PER_CONNECTION,
+  UPGRADE_EARLY_BYTES,
   WIRE_RECV_BACKLOG_BASE_FRAMES,
   WIRE_VERSION,
   WS_CLOSE_PAGE_LEFT,
@@ -96,8 +97,8 @@ function closeWebSockets() {
   webSockets.clear()
 }
 
-/** A WebSocket of a page of the test's own, through `origin`: the texts it receives, the upgrades it is READY for, and
- *  the indexes each RECONCILED attaches. */
+/** A WebSocket of a page of the test's own, through `origin`: the texts it receives, the early bytes of each READY, the
+ *  upgrades committed onto it, and the indexes each RECONCILED attaches. */
 async function openWebSocket(origin = getServerUrl()) {
   const url = new URL(`/_telefunc?_telefunc=ws&wire=${WIRE_VERSION}`, origin)
   url.protocol = 'ws:'
@@ -105,13 +106,17 @@ async function openWebSocket(origin = getServerUrl()) {
   webSockets.add(ws)
   ws.binaryType = 'arraybuffer'
   const texts: unknown[] = []
-  const ready: string[] = []
+  const ready: number[] = []
+  let committed = 0
   const attached: number[][] = []
   ws.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
     for (const raw of messageFrames(new Uint8Array(data))) {
       const frame = decode(raw)
       if (frame.tag === TAG.TEXT) texts.push(JSON.parse(frame.text))
-      if (frame.tag === TAG.READY) ready.push(frame.payload.upgradeId)
+      if (frame.tag === TAG.READY) {
+        if (frame.payload === null) committed++
+        else ready.push(frame.payload.earlyBytes)
+      }
       if (frame.tag === TAG.RECONCILED) attached.push(frame.payload.open.map(({ ix }) => ix))
     }
   }
@@ -124,6 +129,7 @@ async function openWebSocket(origin = getServerUrl()) {
     ws,
     texts,
     ready,
+    committed: () => committed,
     attached,
     closed,
     send: (frames: Uint8Array<ArrayBuffer>[]) => ws.send(messageOf(frames)),
@@ -499,21 +505,19 @@ function testMaxMemory(lane: LaneView) {
       }
     })
 
-    test("channel: a BARRIER that names another session than its WebSocket's ends that WebSocket, and the other session's staged upgrade isn't committed and its channel goes on", async () => {
+    test("channel: a BARRIER on a WebSocket ends that WebSocket, and another session's staged upgrade isn't committed and its channel goes on", async () => {
       try {
         const a = await openChannelPair()
         const b = await openChannelPair()
         const probe = await openWebSocket()
-        const upgradeId = crypto.randomUUID()
-        probe.send([encode.prepare({ upgradeId, sessionId: b.sessionId, attempt: 2 })])
-        await autoRetry(() => expect(probe.ready).deep.equal([upgradeId]))
+        probe.send([encode.prepare({ sessionId: b.sessionId, attempt: 2 })])
+        await autoRetry(() => expect(probe.ready).deep.equal([UPGRADE_EARLY_BYTES]))
 
-        const open = b.ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
-        a.first.send([encode.barrier({ sessionId: b.sessionId, upgradeId, open })])
+        a.first.send([encode.barrier(2)])
         await a.first.closed
         b.first.send([encode.text(0, JSON.stringify('still-open'), 1)])
         await autoRetry(() => expect(b.first.texts).deep.equal(['back: still-open']))
-        expect(probe.attached).deep.equal([])
+        expect(probe.committed()).toBe(0)
         const state = await serverState()
         expect(b.ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
       } finally {

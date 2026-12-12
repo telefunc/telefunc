@@ -54,7 +54,7 @@ class SseEvents {
   }
 
   /** An event is partly read: the last read ended inside it. */
-  get partway(): boolean {
+  private get partway(): boolean {
     if (this.data !== '') return true
     const line = this.partial[0]
     return line !== undefined && !line.startsWith(':')
