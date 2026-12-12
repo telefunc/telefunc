@@ -10,7 +10,7 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import { navigate, getResult } from '../../e2e-utils'
+import { navigate, getResult, holdTelefuncFin } from '../../e2e-utils'
 import { serverState, resetServerState, dropNextWebSocket, swallowNextWebSocketAnswer } from '../../control'
 import type { LaneView } from '../../lane'
 import type { ChannelState } from './Channel'
@@ -183,8 +183,9 @@ function testUpgrade(lane: LaneView) {
 
   if (!expectsUpgrade) return
 
-  // The server moves a page's publishes to the WebSocket at the barrier, and the page takes that wire over once the
-  // barrier's POST answers. Holding that answer lands a publish between the two, whole or with its body's end after.
+  // The server moves a page's publishes to the WebSocket at the barrier, and ends the old wire with a FIN; the page
+  // takes the WebSocket's frames once that FIN came. Holding the FIN lands a publish between the two, whole or with its
+  // body's end after.
   for (const { bytes, what, bodyHeld } of [
     { bytes: 1024, what: 'arrives whole', bodyHeld: false },
     { bytes: 4 * 1024 * 1024, what: 'starts arriving', bodyHeld: true },
@@ -214,6 +215,12 @@ function testUpgrade(lane: LaneView) {
           return window.sendAcrossFlip()
         })
         await autoRetry(() => expect(gate.passedBytes()).greaterThan(bytes / 2))
+        if (!bodyHeld) {
+          // The whole publish reached the page, which holds it till the FIN.
+          await autoRetry(() => expect(gate.passedBytes()).greaterThanOrEqual(bytes))
+          await routed.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)))
+          expect(await acrossFlip()).deep.equal({ received: [] })
+        }
         expect((await gate.flip()) > 0).toBe(bodyHeld)
         await autoRetry(async () => expect(await acrossFlip()).deep.equal({ received: [bytes] }))
       } finally {
@@ -223,26 +230,20 @@ function testUpgrade(lane: LaneView) {
   }
 }
 
-/** Routes `target`'s wires through the test: the barrier's POST is answered only by `flip()`, which then passes what it
- *  held of the page's WebSocket past `heldPast` bytes, once the page's first send after the flip shows it took the wire. */
+/** Routes `target`'s wires through the test: the old wire's FIN, the server's commit, reaches the page only by
+ *  `flip()`, which then passes what it held of the page's WebSocket past `heldPast` bytes, once the page's first send
+ *  after the commit shows it took the wire. */
 async function holdFlip(target: Page, heldPast: number) {
   const held: Buffer[] = []
   let counted = false
   let passed = 0
   let toPage: WebSocketRoute | undefined
-  let allowFlip: () => void
-  const flipAllowed = new Promise<void>((resolve) => (allowFlip = resolve))
   let tookWire: () => void
   const tookWireP = new Promise<void>((resolve) => (tookWire = resolve))
   let serverCommitted: () => void
   const committed = new Promise<void>((resolve) => (serverCommitted = resolve))
-  await target.route(/\/_telefunc/, async (route) => {
-    if (!route.request().postDataBuffer()?.includes('upgradeId')) return route.fallback()
-    const answer = await route.fetch()
-    serverCommitted()
-    await flipAllowed
-    await route.fulfill({ response: answer })
-  })
+  await target.exposeFunction('telefuncFinHeld', () => serverCommitted())
+  await target.addInitScript(holdTelefuncFin)
   await target.routeWebSocket(/\/_telefunc/, (ws) => {
     const server = ws.connectToServer()
     toPage = ws
@@ -262,7 +263,7 @@ async function holdFlip(target: Page, heldPast: number) {
     countFromHere: () => void (counted = true),
     passedBytes: () => passed,
     flip: async () => {
-      allowFlip()
+      await target.evaluate(() => window.releaseTelefuncFin?.())
       await tookWireP
       counted = false
       if (toPage === undefined) throw new Error("the page's WebSocket wasn't routed")
