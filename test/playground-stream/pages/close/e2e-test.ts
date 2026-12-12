@@ -2,15 +2,19 @@ export { testClose }
 
 import { page, test, expect, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { WebSocket } from 'playwright-chromium'
-import { navigate, getResult, expectServerError } from '../../e2e-utils'
+import { navigate, getResult, expectServerError, holdTelefuncFin } from '../../e2e-utils'
 import { resetServerState, serverState, forceServerGc } from '../../control'
 import type { LaneView } from '../../lane'
-import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
-/** Whether a WebSocket message carries a RECONCILED, alone or among the frames of a message of several. */
-function carriesReconciled(message: Buffer): boolean {
-  return Array.from(messageFrames(new Uint8Array(message)), (frame) => frame[0]).includes(TAG.RECONCILED)
+/** Whether a WebSocket message carries a COMMITTED, a bare READY, alone or among the frames of a message of several. */
+function carriesCommitted(message: Buffer): boolean {
+  for (const raw of messageFrames(new Uint8Array(message))) {
+    const frame = decode(raw)
+    if (frame.tag === TAG.READY && frame.payload === null) return true
+  }
+  return false
 }
 
 function testClose(lane: LaneView) {
@@ -171,28 +175,20 @@ function testClose(lane: LaneView) {
     test('close: a page that reloads while its connection moves to a WebSocket ends its open channel on the server at once, with ChannelPageLeftError', async () => {
       await navigate(`${getServerUrl()}/close`)
       await resetServerState()
-      // Its POSTs are answered a second late, as on a slow network: the server moves the channel to the WebSocket
-      // before the page hears that it did.
-      await page.evaluate(() => {
-        const fetch = globalThis.fetch
-        globalThis.fetch = async (input, init) => {
-          const response = await fetch(input, init)
-          if ((init?.headers as Record<string, string> | undefined)?.Accept !== 'text/event-stream') {
-            await new Promise((resolve) => setTimeout(resolve, 1_000))
-          }
-          return response
-        }
-      })
+      // The page's event stream stops at the old wire's FIN, `data: ` and the FIN frame's base64url: the server moved
+      // the channel to the WebSocket, and the page is still switching.
+      await page.evaluate(holdTelefuncFin)
       let onMoved!: () => void
       const moved = new Promise<void>((resolve) => (onMoved = resolve))
       const onWebSocket = (ws: WebSocket) => {
-        // RECONCILED: the server moved the page's channels to this WebSocket.
-        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && carriesReconciled(payload) && onMoved())
+        // COMMITTED: the server moved the page's channels to this WebSocket.
+        ws.on('framereceived', ({ payload }) => typeof payload !== 'string' && carriesCommitted(payload) && onMoved())
       }
       page.on('websocket', onWebSocket)
       try {
         await page.click('#test-keep-channel')
         await moved
+        await page.waitForFunction(() => window.holdsTelefuncFin === true)
       } finally {
         page.off('websocket', onWebSocket)
       }

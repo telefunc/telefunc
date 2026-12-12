@@ -56,9 +56,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
   /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the wire: it hands nothing more.
-   *  `'closed'`: the wire closed: it takes no new sends and holds nothing but the channels' ends kept in `lastEnds`,
-   *  which go to the socket ahead of its close. */
-  private state: 'open' | 'pastBacklog' | 'closed' = 'open'
+   *  `'sealed'`: its last frame went behind what it held (`seal`): it hands nothing more. `'closed'`: the wire closed:
+   *  it takes no new sends and holds nothing but the channels' ends kept in `lastEnds`, which go to the socket ahead of
+   *  its close. */
+  private state: 'open' | 'pastBacklog' | 'sealed' | 'closed' = 'open'
   /** What may be written before the backlog is measured again (`measureBacklogRoom`). */
   private backlogRoom = 0
   /** What the wire holds for its page that none of its channels holds, held in the ledger as of its last measure. */
@@ -194,6 +195,18 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.owed = true
     // What is held is measured from its first frame, on every host.
     this.backlogRoom = 0
+  }
+
+  /** The wire's last frame, `last`, goes behind all its stream holds, which goes without the path's room: nothing goes
+   *  after it. Only an HTTP wire ends so, as a page moves off SSE alone. */
+  seal(last: Uint8Array<ArrayBuffer>): void {
+    const { mode } = this
+    assert(mode.kind === 'buffered')
+    assert(!this.owed)
+    // Not measured: the session moved off the wire, so its channels' frames it holds would count as the wire's own.
+    if (this.state !== 'open') return
+    this.state = 'sealed'
+    mode.queue.seal(last)
   }
 
   /** The RECONCILED goes ahead of what was held, and that follows, in order. */
