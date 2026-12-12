@@ -1,8 +1,7 @@
 export { readAnswer, asksLater, endOfWire, telefuncEndOf }
-export type { HttpAnswer }
+export type { HttpAnswer, TransportEnd }
 
 import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
-import type { TransportEnd } from './WireLifecycle.js'
 
 /** A MIME type's `type/subtype`, each an HTTP token, with the whitespace around it, up to its parameters. */
 const MIME_ESSENCE = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/
@@ -29,15 +28,31 @@ type HttpAnswer =
   /** Anything else: `answer` names its status and type, `retryAfterMs` is the wait its `Retry-After` asks for. */
   | { tag: 'refused'; status: number; answer: string; retryAfterMs: number }
 
-/** Every request of the SSE transport reads its answer here, so that a status means one thing wherever it comes: its
- *  open expects a 200 event stream, as a browser's EventSource does (HTML, "the EventSource interface"), and a POST an
- *  answer that is ok. */
-function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAnswer {
+/** Why a transport's wire closed. */
+type TransportEnd =
+  /** The wire was lost; `reason` is Telefunc's own (`retry`). `unopened`: a WebSocket that ended before it opened. */
+  | { kind: 'lost'; reason?: string; unopened?: boolean }
+  /** The server answered the wire's opening with something that isn't a wire. */
+  | { kind: 'open-refused'; reason: string; retryAfterMs: number }
+  /** A request carrying what the page sent was refused with `answer` (see `onTransportRefused`). */
+  | { kind: 'payload-refused'; answer: string; retryAfterMs: number }
+  /** Telefunc ended `channel` for `cause`: that channel ends with the cause's error, and the wire is lost. */
+  | { kind: 'frame-refused'; channel: number; cause: number }
+  /** Telefunc ended the page's session for `cause`: every channel ends with the cause's error. */
+  | { kind: 'session-ended'; cause: number }
+  /** The server runs another `WIRE_VERSION`. */
+  | { kind: 'wrong-wire-version' }
+  /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
+  | { kind: 'sse-routed-away'; reason: string }
+
+/** `'event-stream'` requires HTTP 200 with an event stream body, `'ok'` accepts any 2xx, and `'200'` verifies an uplink receipt. */
+function readAnswer(response: Response, expects: 'event-stream' | 'ok' | '200'): HttpAnswer {
   const type = mimeTypeOf(response)
   const expected =
     expects === 'ok'
       ? response.ok
-      : response.status === 200 && type?.essence === 'text/event-stream' && response.body !== null
+      : response.status === 200 &&
+        (expects === '200' || (type?.essence === 'text/event-stream' && response.body !== null))
   if (expected) return { tag: 'expected' }
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
   const { status } = response

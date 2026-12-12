@@ -1,4 +1,4 @@
-import { assertUsage } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
@@ -86,7 +86,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 8
+export const WIRE_VERSION = 9
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -301,3 +301,25 @@ export const FC_PAGE_YIELD_BYTES = 64 * 1024
  *  hogging the loop doesn't affect this value, so we don't falsely throttle
  *  telefunc when the choke is elsewhere. */
 export const FC_SELF_UTIL_THRESHOLD = 0.5
+
+// ===== Cloudflare streaming upload chain =====
+
+/** Start the next POST at 56 MiB, leaving 36 MiB for messages during the handoff. */
+export const UPLOAD_ROTATE_BYTES = 56 * 1024 * 1024
+/** 92 MiB (56 + 36) stays below Cloudflare Workers' 100 MB request body limit on Free and Pro. */
+export const UPLOAD_MAX_BODY_BYTES = 92 * 1024 * 1024
+/** Hold up to 36 MiB during handoff, enough for a 32 MiB Durable Object WebSocket message plus framing and smaller messages. */
+export const UPLOAD_HANDOFF_MAX_BYTES = 36 * 1024 * 1024
+/** Let four retiring POSTs await their receipts so rotation can keep sending while responses catch up. */
+export const MAX_RETIRING_UPLOADS = 4
+/** Give a departing page's WebSocket close up to 2 seconds to arrive after its upload fails. */
+export const UPLOAD_LOSS_CLOSE_GRACE_MS = 2_000
+/** Start the next POST after 40,000 messages. A POST is one Durable Object invocation, whose CPU time (30 seconds by
+ *  default, https://developers.cloudflare.com/durable-objects/platform/limits/) every message it carries shares: small
+ *  messages can use it up before they fill the byte budget. */
+export const UPLOAD_ROTATE_MESSAGES = 40_000
+/** Cap each POST at 50,000 messages, allowing 10,000 more while the next POST opens. */
+export const UPLOAD_MAX_MESSAGES = 50_000
+
+assert(UPLOAD_ROTATE_BYTES + UPLOAD_HANDOFF_MAX_BYTES <= UPLOAD_MAX_BODY_BYTES)
+assert(UPLOAD_ROTATE_MESSAGES <= UPLOAD_MAX_MESSAGES)

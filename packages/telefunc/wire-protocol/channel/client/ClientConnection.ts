@@ -163,7 +163,10 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
+  /** The connection goes on without this transport: its server keeps the session. */
   dispose(): void
+  /** The connection ends for good: so does its wire. */
+  leave(): void
 }
 
 /** A channel whose want changed in this task, which it declares once. */

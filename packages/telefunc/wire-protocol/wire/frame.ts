@@ -182,7 +182,7 @@ type WireCtrlFrame =
   | { tag: typeof TAG.RECONCILE; payload: ReconcilePayload }
   | { tag: typeof TAG.BARRIER; attempt: number }
   | { tag: typeof TAG.RECONCILED; payload: ReconciledPayload }
-  | { tag: typeof TAG.STREAM_REQUEST_OPEN_ACK }
+  | { tag: typeof TAG.STREAM_REQUEST_OPEN_ACK; uploadIndex: number }
   | { tag: typeof TAG.RECONCILE_TAKEN }
   | { tag: typeof TAG.PREPARE; payload: PreparePayload }
   /** `payload` null: the bare READY that says the upgrade committed. */
@@ -315,7 +315,7 @@ const encode = {
   /** Wire: [header seq=attempt]. */
   barrier: (attempt: number) => encodeBareFrame(TAG.BARRIER, 0, attempt),
   reconciled: (payload: ReconciledPayload) => encodeJsonFrame(TAG.RECONCILED, payload),
-  streamRequestOpenAck: () => encodeBareFrame(TAG.STREAM_REQUEST_OPEN_ACK),
+  streamRequestOpenAck: (uploadIndex = 0) => encodeBareFrame(TAG.STREAM_REQUEST_OPEN_ACK, 0, uploadIndex),
   reconcileTaken: () => encodeBareFrame(TAG.RECONCILE_TAKEN),
   prepare: (payload: PreparePayload) => encodeJsonFrame(TAG.PREPARE, payload),
   ready: (payload: ReadyPayload) => encodeJsonFrame(TAG.READY, payload),
@@ -590,7 +590,7 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.RECONCILED:
       return { tag: TAG.RECONCILED, payload: parseJsonPayload(payload) as ReconciledPayload }
     case TAG.STREAM_REQUEST_OPEN_ACK:
-      return { tag: TAG.STREAM_REQUEST_OPEN_ACK }
+      return { tag: TAG.STREAM_REQUEST_OPEN_ACK, uploadIndex: readU32(frame, SEQ_OFFSET) }
     case TAG.RECONCILE_TAKEN:
       return { tag: TAG.RECONCILE_TAKEN }
     case TAG.PREPARE:

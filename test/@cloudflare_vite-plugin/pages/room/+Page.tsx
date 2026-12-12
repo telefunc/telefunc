@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onRoomRoundTrip,
   onOrderChannels,
+  onUplinkCounts,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -41,7 +42,11 @@ function Page() {
   const [cardResult, setCardResult] = useState('')
   const [hydrated, setHydrated] = useState(false)
   const channels = useRef<Channels | null>(null)
-  const order = useRef<{ broadcast: string[]; room: string[] }>({ broadcast: [], room: [] })
+  const order = useRef<{ broadcast: string[]; broadcastBySub: string[][]; room: string[] }>({
+    broadcast: [],
+    broadcastBySub: [],
+    room: [],
+  })
   // The length of the value a size card's call takes.
   const length = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -78,7 +83,12 @@ function Page() {
       {card('order-subscribe', async () => {
         const { channel, room } = await onOrderChannels(param('id'))
         channels.current = { channel, room }
-        channel.subscribe(({ from, n }) => order.current.broadcast.push(`${from}:${n}`))
+        const sub: string[] = []
+        order.current.broadcastBySub.push(sub)
+        channel.subscribe(({ from, n }) => {
+          order.current.broadcast.push(`${from}:${n}`)
+          sub.push(`${from}:${n}`)
+        })
         room.subscribe(({ from, n }) => order.current.room.push(`${from}:${n}`))
         return 'subscribed'
       })}
@@ -94,6 +104,15 @@ function Page() {
         return 'published'
       })}
       {card('order-received', async () => order.current)}
+      {card('uplink-counts', () => onUplinkCounts())}
+      {card('uplink-publish', async () => {
+        if (channels.current === null) throw new Error('Test: order-subscribe comes first')
+        const { channel } = channels.current
+        const from = param('page')
+        for (let n = 1; n < 1000; n++) void channel.publish({ from, n })
+        await channel.publish({ from, n: 1000 })
+        return 'published'
+      })}
       {card('join', () => onJoinRoom(param('id')))}
       {card('subscribe-then-publish', () => onSubscribeThenPublish())}
       {card('listen', () => onListen(param('id'), param('page')))}

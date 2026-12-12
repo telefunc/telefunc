@@ -15,7 +15,8 @@ export type { ReplayKind, WireErrorCode }
 import { assert } from '../../utils/assert.js'
 
 // Tag layout — sparse ranges so range checks classify:
-//   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH, a PIECE, a RECEIPT, a RECEIPT_REQ and a BARRIER)
+//   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH, a PIECE, a RECEIPT, a RECEIPT_REQ, a BARRIER and a
+//              STREAM_REQUEST_OPEN_ACK)
 //   0x10–0x2f  data plane (carries seq, payload varies)
 //   0x30–      per-channel control (carries ix; seq 0 except on the four closing frames)
 
@@ -29,16 +30,15 @@ const TAG = {
   PING: 0x01 as const,
   /** Server → client heartbeat: a `PongEntry` per channel the PING names. */
   PONG: 0x02 as const,
-  /** Server → page on the wire an upgrade moved the session off, its last frame: everything the server sent on it is
-   *  ahead of it, and everything it sends on the new wire behind it. */
+  /** The last frame on a wire. Server → page on the wire an upgrade moved the session off: everything the server sent
+   *  on it is ahead of it, and everything it sends on the new wire behind it. Page → server on a WebSocket switching its
+   *  uplink to streaming uploads. */
   FIN: 0x03 as const,
   /** Client → server on every (re)connect, and as channels open. JSON payload (`ReconcilePayload`). */
   RECONCILE: 0x04 as const,
   /** Server → client after reconcile. JSON payload (`ReconciledPayload`). */
   RECONCILED: 0x05 as const,
-  /** Server → client wire-probe ack. Sent over the SSE downstream after the long-lived
-   *  client→server stream-request POST's metadata has been parsed: what the page writes on that POST from then on
-   *  reaches the server as it is sent. Until it comes, the page sends in batch POSTs. */
+  /** Server → client: an upload's metadata arrived. Its seq is the WebSocket upload index, or 0 on SSE. */
   STREAM_REQUEST_OPEN_ACK: 0x06 as const,
   /** Page → server on a probe WebSocket, its first frame: stage it to take over a session. JSON payload
    *  (`PreparePayload`). */

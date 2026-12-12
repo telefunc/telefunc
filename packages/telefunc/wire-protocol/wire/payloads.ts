@@ -19,6 +19,7 @@ export type {
   PreparePayload,
   ReadyPayload,
   ReconciledPayload,
+  UploadChainOffer,
 }
 
 import { MAX_CHANNELS_PER_CONNECTION, MAX_CHANNEL_ID_BYTES, type ChannelTransports } from '../constants.js'
@@ -113,7 +114,13 @@ type PreparePayload = {
 type ReadyPayload = {
   /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
   earlyBytes: number
+  /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's `uploadChain`. */
+  uploadChain?: UploadChainOffer
 }
+
+/** The streaming POSTs a WebSocket's uplink can move to, where the server offers them: the chain's ID and the home they
+ *  go to. */
+type UploadChainOffer = { id: string; home?: string }
 
 /** Per-channel acknowledgment: the server confirms each `ix` it attached and tells the
  *  client which `lastSeq` it has on file, so the client can replay frames after that. */
@@ -130,6 +137,7 @@ type ReconciledPayload = {
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
   transports: ChannelTransports
+  uploadChain?: UploadChainOffer
 }
 
 function parseJsonPayload(payload: Uint8Array): unknown {
