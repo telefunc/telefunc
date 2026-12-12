@@ -1,5 +1,6 @@
 import { __applyShield, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
 import type { StandardSchemaV1 } from './standardSchema.js'
+import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { expect, expectTypeOf, describe, it } from 'vitest'
 
 // A Standard Schema V1, as Zod, Valibot or ArkType make one
@@ -58,6 +59,41 @@ describe('shield', () => {
       throw new Error('Sync')
     })
     await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Sync')
+  })
+
+  it('shield - async generator', async () => {
+    // Like `z.string().transform(async (s) => s.length)`
+    const length = schema<string, number>(async (value) =>
+      typeof value === 'string' ? { value: value.length } : { issues: [{ message: 'Expected a string' }] },
+    )
+    let ended = false
+    // What TypeScript compiles `async function*` to for ES2017: a function that returns an async generator
+    const count = shield(length, (n) =>
+      (async function* () {
+        try {
+          for (let i = 0; i < n; i++) yield i
+        } finally {
+          ended = true
+        }
+      })(),
+    )
+    const ticks: number[] = []
+    for await (const tick of count('abc')) ticks.push(tick)
+    expect(ticks).toEqual([0, 1, 2])
+    const counting = count('abcd')
+    expect(await counting.next()).toEqual({ value: 0, done: false })
+    ended = false
+    expect(await counting.return(undefined)).toEqual({ value: undefined, done: true })
+    expect(ended).toBe(true)
+    await expect(count(1 as never)).rejects.toThrow(ShieldValidationError)
+    await expect(count(1 as never).next()).rejects.toThrow(ShieldValidationError)
+    const syncCount = shield(shield.type.number, (n) =>
+      (async function* () {
+        yield n
+      })(),
+    )
+    await expect(syncCount('a' as never).next()).rejects.toThrow(ShieldValidationError)
+    expect(await shield(length, async (n) => n)('ab')).toBe(2)
   })
 
   it('shield - human readable', () => {

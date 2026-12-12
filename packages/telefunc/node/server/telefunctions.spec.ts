@@ -11,6 +11,8 @@ import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
+import type { StandardSchemaV1 } from './shield/standardSchema.js'
+import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -153,6 +155,50 @@ describe('new Telefunc({ telefunctions, client })', () => {
     expect(ticks).toEqual(['bob:0', 'bob:1'])
     expect(ended).toBe(true)
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("validates a generator's arguments when called, as over HTTP", async () => {
+    let validations = 0
+    const number: StandardSchemaV1<number> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate(value) {
+          validations++
+          return typeof value === 'number' ? { value } : { issues: [{ message: 'Expected a number' }] }
+        },
+      },
+    }
+    const telefunctions = {
+      count: shield(number, async function* (n) {
+        for (let i = 0; i < n; i++) yield i
+      }),
+      // What TypeScript compiles `async function*` to for ES2017: a function that returns an async generator
+      countCompiled: shield(number, (n) =>
+        (async function* () {
+          for (let i = 0; i < n; i++) yield i
+        })(),
+      ),
+    }
+    const server = new Telefunc({ telefunctions })
+    const http = createClient<typeof telefunctions>({
+      fetch: async (input, init) =>
+        (await server.serve({ request: new Request(new URL(String(input), 'http://localhost'), init) }))!,
+    })
+    const bound = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client: bound })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    for (const client of [http, bound]) {
+      for (const count of [client.count, client.countCompiled]) {
+        validations = 0
+        const ticks = await count(2)
+        expect(validations).toBe(1)
+        expect(await ticks.next()).toEqual({ value: 0, done: false })
+        expect(await ticks.return(undefined)).toEqual({ value: undefined, done: true })
+        await expect(count('x' as never)).rejects.toThrow(ShieldValidationError)
+      }
+    }
   })
 
   it('aborts a call by its signal', async () => {

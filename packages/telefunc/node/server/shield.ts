@@ -15,6 +15,7 @@ export type { BuiltinShield }
 
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
+import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
@@ -112,7 +113,6 @@ const shieldKey = '__telefunc_shield'
 const isVerifierKey = '__telefunc_isVerifier'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
-const AsyncGeneratorFunction = async function* () {}.constructor
 
 type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true }
 type UnwrapBuiltin<T> = T extends BuiltinShield<infer Value>
@@ -176,24 +176,41 @@ function unwrapParsed(parsed: unknown[] | string): unknown[] {
 
 /** Validates a call from the server. `runTelefunc()` validates a call from a client with `parse()`, then calls the handler itself. */
 function callValidated(handler: Function, validate: (args: unknown[]) => unknown[] | Promise<unknown[]>): Function {
-  if (handler instanceof AsyncGeneratorFunction) {
-    return async function* (...telefunctionArgs: unknown[]) {
-      const context = getRawContext()
-      const generator: AsyncGenerator<unknown> = handler.apply(null, await validate(telefunctionArgs))
-      return yield* withContextOnFirstPull(generator, context)
-    }
-  }
   return function (...telefunctionArgs: unknown[]) {
+    let parsedArgs: unknown[] | Promise<unknown[]>
     try {
-      const parsedArgs = validate(telefunctionArgs)
-      if (isPromise(parsedArgs)) return callAfterValidation(handler, parsedArgs, getRawContext())
+      parsedArgs = validate(telefunctionArgs)
+    } catch (err) {
+      return withAsyncGeneratorMethods(Promise.reject(err))
+    }
+    if (isPromise(parsedArgs)) {
+      return withAsyncGeneratorMethods(callAfterValidation(handler, parsedArgs, getRawContext()))
+    }
+    try {
       const result = handler.apply(null, parsedArgs)
-      // A function that returns an async generator keeps returning it when validation passes synchronously
+      // A telefunction that returns an async generator keeps returning it when validation passes synchronously
       return isAsyncGenerator(result) ? result : Promise.resolve(result)
     } catch (err) {
       return Promise.reject(err)
     }
   }
+}
+async function callAfterValidation(handler: Function, parsedArgs: Promise<unknown[]>, context: Context | null) {
+  const args = await parsedArgs
+  // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
+  const result = restoreContext(context, () => handler.apply(null, args))
+  return isAsyncGenerator(result) ? withContextOnFirstPull(result, context) : result
+}
+// Until validation ends, the result is a promise: it gets the methods of the async generator it may resolve to
+function withAsyncGeneratorMethods(result: Promise<unknown>): Promise<unknown> {
+  const generator = result.then((value) => {
+    assertUsage(isAsyncGenerator(value), '`for await...of` can only be used for an async generator telefunction')
+    return value
+  })
+  // A rejection still reaches `.next()`, `.return()` and `.throw()`, which await `generator`
+  generator.catch(() => {})
+  addAsyncGeneratorMethods(result, generator)
+  return result
 }
 // Deno's synchronous context store (denoland/deno#37184) is empty after `await validate()`, so the first pull restores the caller's context
 function withContextOnFirstPull(
@@ -213,17 +230,6 @@ function withContextOnFirstPull(
     throw: (err?: unknown) => generator.throw(err),
     return: (value?: unknown) => generator.return(value),
   }
-}
-async function callAfterValidation(handler: Function, parsedArgs: Promise<unknown[]>, context: Context | null) {
-  const args = await parsedArgs
-  // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-  const result = restoreContext(context, () => handler.apply(null, args))
-  // This function returns a promise, which can't be the async generator the telefunction's type says it returns
-  assertUsage(
-    !isAsyncGenerator(result),
-    `[shield()] A telefunction that returns an async generator should be defined as ${pc.code('async function*')}. See https://telefunc.com/shield`,
-  )
-  return result
 }
 
 type ShieldWrapper = {

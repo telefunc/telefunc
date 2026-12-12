@@ -1,8 +1,8 @@
 export { addAsyncGeneratorInterface }
 
+import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
-import { objectAssign } from '../../utils/objectAssign.js'
 import { setAbortController } from '../abort.js'
 import { setCloseHandlers } from '../close.js'
 
@@ -29,19 +29,5 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   })
   setCloseHandlers(promise, closeHandlers)
 
-  // Thin iteration shell — only used by .next(). Termination methods bypass
-  // this and go directly to resolvedGen so cancelIndex always fires.
-  const iter = (async function* () {
-    yield* await resolvedGen
-  })()
-
-  objectAssign(promise, {
-    next: (...args: [] | [unknown]) => iter.next(...args),
-    return: async (value?: unknown) => (await resolvedGen).return(value),
-    throw: async (e?: unknown) => (await resolvedGen).throw(e),
-    [Symbol.asyncDispose]: async () => {
-      await (await resolvedGen).return(undefined)
-    },
-    [Symbol.asyncIterator]: () => promise,
-  })
+  addAsyncGeneratorMethods(promise, resolvedGen)
 }
