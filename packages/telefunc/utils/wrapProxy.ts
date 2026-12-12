@@ -1,5 +1,6 @@
-export { wrapProxy, untether, tetherTo }
+export { wrapProxy, untether, tetherTo, tetherResolved }
 
+import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { isObjectOrFunction } from './isObjectOrFunction.js'
 
 /** Keeps the wrapper reachable as long as any object derived from it (e.g. a
@@ -90,4 +91,18 @@ function tetherTo(derived: object, target: object): void {
 function untether(derived: object): void {
   untethered.add(derived)
   keepWrapperAlive.delete(derived)
+}
+
+/** Pin `wrapper` to live as long as the async generator `promise` may resolve to, which `await` hands out without the
+ *  wrapper. */
+function tetherResolved(promise: Promise<unknown>, wrapper: object): void {
+  // Held weakly till then: a promise nobody awaits lets its wrapper go
+  const wrapperRef = new WeakRef(wrapper)
+  promise.then(
+    (value) => {
+      const liveWrapper = wrapperRef.deref()
+      if (liveWrapper && isAsyncGenerator(value)) tether(value, liveWrapper)
+    },
+    () => {},
+  )
 }

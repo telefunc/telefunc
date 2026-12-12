@@ -12,11 +12,10 @@ export { download } from '../../wire-protocol/values/download.js'
 export type { FileDownload, BlobDownload, DownloadProgress } from '../../wire-protocol/values/types.js'
 export { ShieldValidationError, isShieldValidationError } from '../../shared/ShieldValidationError.js'
 export { shield } from './shield.js'
-export type { ShieldValidator, ShieldValidators, BuiltinShield, BuiltinTuple } from './shield.js'
+export type { ShieldValidator, ShieldValidators, BuiltinShield } from './shield.js'
 export { onBug } from './runTelefunc/onBug.js'
 export { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 export { Broadcast, BroadcastChannel } from '../../wire-protocol/channel/server/ServerBroadcast.js'
-export type { BroadcastTransport } from '../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
 export {
   ChannelClosedError,
   ChannelOverflowError,
@@ -24,9 +23,9 @@ export {
   ChannelPageLeftError,
 } from '../../wire-protocol/channel/channelErrors.js'
 export { NetworkError } from '../../shared/NetworkError.js'
-export { BackendError } from '../../wire-protocol/backend/BackendError.js'
-export type { BackendErrorCode, BackendCallOutcome } from '../../wire-protocol/backend/BackendError.js'
 export type { ChannelBase, ClientChannel, Unsubscribe } from '../../wire-protocol/channel/channel.js'
+export { DefaultBroadcastAdapter } from '../../wire-protocol/broadcast/broadcastAdapter.js'
+export type { BroadcastAdapter, BroadcastTransport } from '../../wire-protocol/broadcast/broadcastAdapter.js'
 export type { TelefuncServerExtension } from './extensions.js'
 export type {
   TypeContract,

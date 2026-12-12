@@ -103,7 +103,7 @@ Telefunctions can also be used to mutate data:
 import { shield } from 'telefunc'
 
 // We'll explain shield() later
-export const onNewTodo = shield([shield.type.string], async (text) => {
+export const onNewTodo = shield(shield.type.string, async (text) => {
   // ORM
   const todoItem = new Task({ text })
   await todoItem.save()
@@ -364,7 +364,7 @@ For more convenience, you can use `shield()` instead:
 import { shield } from 'telefunc'
 const t = shield.type
 
-export const onNewTodo = shield([t.string], async (text) => {
+export const onNewTodo = shield(t.string, async (text) => {
   // ...
 })
 ```
@@ -376,16 +376,16 @@ export const onNewTodo = shield([t.string], async (text) => {
 import { shield } from 'telefunc'
 const t = shield.type
 
-export const onNewTodo = shield([{ text: t.string, isCompleted: t.boolean }], async ({ text, isCompleted }) => {
+export const onNewTodo = shield({ text: t.string, isCompleted: t.boolean }, async ({ text, isCompleted }) => {
   // ...
 })
 ```
 
-Invalid arguments raise a `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
+Invalid arguments throw `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
 
-> You can also write the schemas of the arguments with a [Standard Schema](https://standardschema.dev) library such as Zod, Valibot or ArkType, see <Link href="/shield" />.
+> You can also use a [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, etc.), see <Link href="/shield" />.
 
-<Link href="/shield#typescript-automatic">When using TypeScript, Telefunc can automatically generate `shield()` for each telefunction.</Link>
+<Link href="/shield#typescript-automatic">When using TypeScript with Telefunc's Vite or Webpack plugin, Telefunc can automatically generate `shield()` for each telefunction.</Link>
 
 
 ## Random telefunction calls
@@ -422,7 +422,7 @@ But you still need to use `throw Abort()` in order to protect the telefunction a
 
 import { getContext, Abort, shield } from 'telefunc'
 
-export const onDelete = shield([shield.type.number], async (id) => {
+export const onDelete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
 
   // onDelete() is public and anyone can call it without being an admin.
@@ -447,7 +447,7 @@ For example, the following doesn't send a single byte of superfluous information
 
 import { getContext, shield } from 'telefunc'
 
-export const onTodoComplete = shield([shield.type.number], async (id) => {
+export const onTodoComplete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
   await Task.update({ completed: true }).where({ id, author: user.id })
   // No data is returned: the HTTP response status code 200 is enough information for the client

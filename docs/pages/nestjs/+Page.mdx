@@ -22,9 +22,7 @@ import type { OrdersService } from './orders.service'
 export function createApi(orders: OrdersService) {
   return {
     listOrders: async () => orders.list(),
-    createOrder: shield([shield.type.string, shield.type.number], async (sku: string, quantity: number) =>
-      orders.create(sku, quantity)
-    )
+    createOrder: shield(shield.type.string, shield.type.number, async (sku, quantity) => orders.create(sku, quantity))
   }
 }
 

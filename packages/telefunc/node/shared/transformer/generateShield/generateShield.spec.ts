@@ -89,14 +89,6 @@ export function onWithTypedCallback(cb: (n: number) => Promise<number>) {}
     `)
   })
 
-  it('generates the callback return shield from an annotated handler parameter', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-export const getQuote = shield([shield.type.any], async (cb: () => Promise<number>) => cb())`
-    expect(await testGenerateShield(code)).toContain(
-      '__applyArgumentShields(getQuote, { "0": { return: [__telefunc_t.number] } });',
-    )
-  })
-
   it('shielded-marker entries: every type (void, never, unknown) yields a concrete runtime shield', async () => {
     const code = `
 import type { TELEFUNC_SHIELDS } from './shieldKey.js'
@@ -342,25 +334,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     `)
   })
 
-  it('callback in a shield() field map → compound path key "0.cb", as for the plain nested parameter', async () => {
-    const code = `import { shield } from '../../../server/shield.js'
-import type { StandardSchemaV1 } from '../../../server/shield/standardSchema.js'
-type Callback = (s: string) => Promise<number>
-declare const cb: StandardSchemaV1<Callback>
-export const onShielded = shield({ cb }, async ({ cb }) => cb('a'))
-export async function onPlain({ cb }: { cb: Callback }) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onShielded, [{ cb: __telefunc_t.function }]);
-      __applyArgumentShields(onShielded, { "0.cb": { return: [__telefunc_t.number] } });
-      __applyShield(onPlain, [{ cb: __telefunc_t.function }]);
-      __applyArgumentShields(onPlain, { "0.cb": { return: [__telefunc_t.number] } });
-      "
-    `)
-  })
-
-  it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous objects descend)', async () => {
+  it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous and mapped objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
@@ -444,6 +418,36 @@ export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable'
       __applyReturnShields(onShared, { "a.cb": { args: [] }, "b.cb": { args: [] } });
       "
     `)
+  })
+
+  it('emits object keys that are not identifiers as valid JavaScript', async () => {
+    const code = String.raw`export function onKeys(value: { 'full-name': string; 'a"b\\c': number; 'line\nbreak': boolean; __proto__: string; plain: string }) {}
+export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
+    const generated = await testGenerateShield(code)
+    const calls: Record<string, unknown[]> = {}
+    const record = (name: string) => (fn: string, shields: unknown) => void (calls[`${name}(${fn})`] = [shields])
+    new Function(
+      '__applyShield',
+      '__applyReturnShields',
+      '__applyArgumentShields',
+      '__telefunc_shield',
+      'onKeys',
+      'onMapped',
+      generated.replace(/^import .*$/m, ''),
+    )(
+      record('__applyShield'),
+      record('__applyReturnShields'),
+      record('__applyArgumentShields'),
+      { type: new Proxy({}, { get: (_, type) => type }) },
+      'onKeys',
+      'onMapped',
+    )
+    const [[onKeysArg]] = calls['__applyShield(onKeys)'] as [[object]]
+    expect(Object.getOwnPropertyNames(onKeysArg).sort()).toEqual(
+      ['full-name', 'a"b\\c', 'line\nbreak', '__proto__', 'plain'].sort(),
+    )
+    expect(Object.getPrototypeOf(onKeysArg)).toBe(Object.prototype)
+    expect(calls['__applyReturnShields(onMapped)']).toEqual([{ cb: { args: [{ 'full-name': 'string' }] } }])
   })
 })
 

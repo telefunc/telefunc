@@ -17,6 +17,7 @@ import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunction
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
 import { applyShield } from './runTelefunc/applyShield.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { resolveReturnShields } from './shield.js'
@@ -336,8 +337,8 @@ async function runTelefunc_(
       const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
       return { ...malformedRequest, contentType }
     }
-    if (parsed.isChannelRequest) {
-      return parsed.channelResponse
+    if (parsed.isSseRequest) {
+      return parsed.sseResponse
     }
     const { telefuncFilePath, telefunctionName } = parsed
     objectAssign(runContext, {
@@ -368,7 +369,8 @@ async function runTelefunc_(
   }
 
   {
-    const shielded = await applyShield(runContext)
+    const shieldedOrPromise = applyShield(runContext)
+    const shielded = isPromise(shieldedOrPromise) ? await shieldedOrPromise : shieldedOrPromise
     objectAssign(runContext, { isValidRequest: shielded.isValidRequest })
     if (!shielded.isValidRequest) {
       objectAssign(runContext, {
@@ -377,7 +379,7 @@ async function runTelefunc_(
       })
       return { ...shieldValidationError }
     }
-    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs })
+    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs, handler: shielded.handler })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
