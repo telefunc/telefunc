@@ -29,7 +29,12 @@ import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
-import { REQUEST_KIND, getRequestKind, namesWireVersion } from '../wire-protocol/wire/requestKind.js'
+import {
+  REQUEST_KIND,
+  getRequestKind,
+  isChannelRequestKind,
+  namesWireVersion,
+} from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
@@ -196,7 +201,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           headers: { 'Content-Type': refusalContentType(REQUEST_KIND_REFUSAL) },
         })
       }
-      if (requestKind === REQUEST_KIND.SSE && !namesWireVersion(request)) {
+      if (requestKind !== null && isChannelRequestKind(requestKind) && !namesWireVersion(request)) {
         return new Response(WIRE_VERSION_REFUSAL.reason, {
           status: STATUS_CODE_WIRE_VERSION,
           headers: { 'Content-Type': refusalContentType(WIRE_VERSION_REFUSAL) },

@@ -4,7 +4,13 @@ export type { AttachExchangeOwner, ReconcileBatch }
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame } from './ClientConnection.js'
 import type { SendQueue } from './SendQueue.js'
-import { MAX_U32, type ReconcileOpenEntry, type ReconcilePayload, type ReconciledPayload } from '../../wire/payloads.js'
+import {
+  MAX_U32,
+  type LeavePayload,
+  type ReconcileOpenEntry,
+  type ReconcilePayload,
+  type ReconciledPayload,
+} from '../../wire/payloads.js'
 import { CHANNEL_TRANSPORT, RECONCILE_FLOOR_BYTES_PER_MS, RECONCILE_TIMEOUT_MS } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
 import { readU16 } from '../../wire/header.js'
@@ -90,8 +96,8 @@ class AttachExchange {
   /** The session the last RECONCILED named, the wire it came on, and whether what it released is still on its way to
    *  the transport (`batchHanded`). */
   private attached: { sessionId: string; wire: number; draining: boolean } | null = null
-  /** The id the page names its session by until a RECONCILED gives it the server's: the page makes it, so that the
-   *  server keeps the session's end under it even when its first RECONCILED never reaches the page. */
+  /** The id the page names its session by, which the server keeps: the page makes it, so that the server keeps the
+   *  session's end under it even when its first RECONCILED never reaches the page. */
   private readonly ownId = randomUuid()
   /** The wires the connection opened, probes included: each one's first RECONCILE or PREPARE carries its number, which
    *  orders the page's attempts at the server. */
@@ -114,6 +120,12 @@ class AttachExchange {
   /** The server's, from the last RECONCILED. */
   get sessionId(): string | null {
     return this.attached?.sessionId ?? null
+  }
+
+  /** The page's session and its last attempt, which its leave names. Null before its first attempt, when the server has
+   *  nothing of it. */
+  get lastAttempt(): LeavePayload | null {
+    return this.attempts === 0 ? null : { sessionId: this.ownId, attempt: this.attempts }
   }
 
   /** While a RECONCILE is out, the wire takes new frames of the channels its session has: it has had a RECONCILED, and
@@ -441,7 +453,7 @@ class AttachExchange {
     const records = changes ? this.channels.changed() : this.channels.values()
     const open = this.declareOpenEntries(records, inFlight)
     const released = this.channels.takeReleased()
-    const reconcile: ReconcilePayload = { sessionId: this.attached?.sessionId ?? this.ownId, open }
+    const reconcile: ReconcilePayload = { sessionId: this.ownId, open }
     // What changed goes on the wire that holds the session; a wire's first RECONCILE numbers it.
     if (changes) reconcile.released = released
     else reconcile.attempt = this.nextAttempt()
