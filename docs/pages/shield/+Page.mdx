@@ -19,7 +19,7 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 })
 ```
 
-> If you use TypeScript, then Telefunc automatically defines `shield()`, see <Link href="#typescript-automatic" />.
+> If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()`, see <Link href="#typescript-automatic" />.
 
 
 ## Built-in types
@@ -33,7 +33,7 @@ Without a schema library, use `shield.type`:
 import { shield } from 'telefunc'
 const t = shield.type
 
-export const onNewTodo = shield([t.string], async (text) => {
+export const onNewTodo = shield(t.string, async (text) => {
   // `text` is guaranteed to be a `string`
 })
 ```
@@ -60,7 +60,7 @@ export const onNewTodo = shield(Todo, async (todo) => {
 
 ## TypeScript - Automatic
 
-If you use TypeScript, then Telefunc automatically generates `shield()` for each telefunction.
+If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()` for each telefunction.
 
 In other words: telefunction argument types are automatically validated at runtime:
 
@@ -69,7 +69,7 @@ In other words: telefunction argument types are automatically validated at runti
 
 // No need to define a shield() when using TypeScript: Telefunc automatically generates
 // it. For example here, Telefunc automatically aborts the telefunction call if the
-// argument is `hello({ name: 42 })` and throws an error that `name` should be a `number`.
+// argument is `hello({ name: 42 })` and throws an error that `name` should be a `string`.
 export async function hello({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
@@ -83,9 +83,9 @@ With Telefunc, not only can you seamlessly re-use types across your frontend and
 > Telefunc only generates `shield()` upon building your app for production.
 > You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
 
-> Telefunc's automatic `shield()` generation only works for stacks that transpile server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
+> Telefunc's automatic `shield()` generation only works when Telefunc's Vite or Webpack plugin transpiles your server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
 >
-> For stacks that don't transpile server-side code (e.g. React Native and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
+> Without it (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
 
 
 ## TypeScript - Manual
@@ -115,22 +115,22 @@ Examples showcasing the most common built-in types:
 import { shield } from 'telefunc'
 const t = shield.type
 
-export const onTextChange = shield([t.number, t.string], async (id, text) => {
+export const onTextChange = shield(t.number, t.string, async (id, text) => {
   // typeof id === 'number'
   // typeof text === 'string'
 })
 
-export const onCompletedToggle = shield([{ id: t.number, isCompleted: t.boolean }], async ({ id, isCompleted }) => {
+export const onCompletedToggle = shield({ id: t.number, isCompleted: t.boolean }, async ({ id, isCompleted }) => {
   // typeof id === 'number'
   // typeof isCompleted === 'boolean'
 })
 
-export const onTagListChange = shield([t.array(t.string)], async (tagList) => {
+export const onTagListChange = shield(t.array(t.string), async (tagList) => {
   // tagList.every(tagName => typeof tagName === 'string')
 })
 
 export const onNewMilestone = shield(
-  [{ name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) }],
+  { name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) },
   async ({ name, deadline, ownerId }) => {
     // typeof name === 'string'
     // deadline === null || deadline.constructor === Date
@@ -138,12 +138,9 @@ export const onNewMilestone = shield(
   }
 )
 
-export const onStatusChange = shield(
-  [t.or(t.const('DONE'), t.const('PROGRESS'), t.const('POSTPONED'))],
-  async (status) => {
-    // status === 'DONE' || status === 'PROGRESS' || status === 'POSTPONED'
-  }
-)
+export const onStatusChange = shield(t.or(t.const('DONE'), t.const('PROGRESS'), t.const('POSTPONED')), async (status) => {
+  // status === 'DONE' || status === 'PROGRESS' || status === 'POSTPONED'
+})
 ```
 
 

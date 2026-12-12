@@ -11,10 +11,10 @@ export { logShieldError }
 export { buildShieldValidators }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
-export type { BuiltinShield, BuiltinTuple }
+export type { BuiltinShield }
 
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
-import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
@@ -110,65 +110,24 @@ type ShieldMap = Record<string, unknown[]>
 
 const shieldKey = '__telefunc_shield'
 const isVerifierKey = '__telefunc_isVerifier'
-const isVerifierTupleKey = '__telefunc_isVerifierTuple'
 const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
 const AsyncGeneratorFunction = async function* () {}.constructor
 
-// An always-successful schema can validate any legacy argument slot.
-type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true } & (0 extends 1 & T
-    ? { '~standard': { validate: (value: unknown) => StandardSchemaV1.SuccessResult<T> } }
-    : [T] extends [null | undefined]
-      ? unknown
-      : T)
-type BuiltinTuple<Legacy extends unknown[], Parsed extends unknown[] = Legacy> = StandardSchemaV1<Parsed, Parsed> & {
-  [isVerifierKey]: true
-  [isVerifierTupleKey]: true
-} & Legacy
-// An explicitly typed slot accepts a shield only if the shield's type matches the slot
-type LegacyShieldArgs<Args extends unknown[]> = [
-  ...{
-    [I in keyof Args]: Args[I] extends { [isVerifierKey]: true }
-      ? Args[I]
-      :
-          | (Args[I] & ({ [isVerifierKey]?: never; '~standard'?: never } | null | undefined))
-          | BuiltinShield<NoInfer<Args[I]>>
-          | BuiltinShield<any>
-  },
-] & { '~standard'?: never }
-// `OptionalFields` lets an object omit a field whose type accepts `undefined`, as the built-in schemas do
-type UnwrapBuiltin<T, OptionalFields = false> = 0 extends 1 & T
-  ? T
-  : T extends BuiltinTuple<infer Legacy, infer Parsed>
-    ? OptionalFields extends true
-      ? Parsed
-      : Legacy
-    : T extends StandardSchemaV1<infer Value, unknown> & { [isVerifierKey]: true }
-      ? Value
-      : T extends readonly unknown[]
-        ? { [K in keyof T]: UnwrapBuiltin<T[K], OptionalFields> }
-        : T extends Record<string, unknown>
-          ? OptionalFields extends true
-            ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K], true> }>
-            : { -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }
-          : T
+type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true }
+type UnwrapBuiltin<T> = T extends BuiltinShield<infer Value>
+  ? Value
+  : T extends readonly unknown[]
+    ? { [K in keyof T]: UnwrapBuiltin<T[K]> }
+    : T extends Record<string, unknown>
+      ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }>
+      : T
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
 type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, infer N>
   ? AsyncGenerator<Y, R, N>
   : Promise<Awaited<Return>>
-// The telefunction's own type when the returned telefunction has the same signature, which keeps its overloads and generics
-type ShieldedTelefunction<Telefunction extends (...args: any[]) => unknown> = [
-  keyof Telefunction,
-  ReturnType<Telefunction>,
-  ShieldedReturn<ReturnType<Telefunction>>,
-] extends [never, TelefunctionReturn, ReturnType<Telefunction>]
-  ? Telefunction
-  : (
-      this: ThisParameterType<Telefunction>,
-      ...args: Parameters<Telefunction>
-    ) => ShieldedReturn<ReturnType<Telefunction>>
 
 /**
  * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
@@ -183,103 +142,9 @@ function shield<
   Return extends TelefunctionReturn,
   This = unknown,
 >(
-  ...args: [
-    ...shieldArgs: ShieldArgs,
-    // A lone `shield.type.tuple()` is the list of arguments, as with the array below
-    handler: ShieldArgs extends readonly [{ [isVerifierTupleKey]: true }]
-      ? never
-      : (this: This, ...args: InferOutputs<ShieldArgs>) => Return,
-  ]
+  ...args: [...shieldArgs: ShieldArgs, handler: (this: This, ...args: InferOutputs<ShieldArgs>) => Return]
 ): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
-/** @deprecated Pass the types first, and export the telefunction that `shield()` returns: `export const onNewTodo = shield([shield.type.string], async (text) => {})` */
-// `A` keeps the three type arguments that callers pass explicitly.
-function shield<
-  A extends unknown[],
-  const TelefunctionArguments extends [...A],
-  Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
->(
-  telefunction: Telefunction,
-  telefunctionShield: LegacyShieldArgs<TelefunctionArguments> | BuiltinTuple<TelefunctionArguments, unknown[]>,
-): Telefunction
-function shield<
-  A extends unknown[],
-  const TelefunctionArguments extends [...A],
-  Telefunction extends (...args: UnwrapBuiltin<TelefunctionArguments>) => unknown,
->(
-  telefunctionShield: LegacyShieldArgs<TelefunctionArguments> | BuiltinTuple<TelefunctionArguments, unknown[]>,
-  telefunction: Telefunction,
-): ShieldedTelefunction<Telefunction>
 function shield(...args: unknown[]): Function {
-  const [arg1, arg2] = args
-  if (args.length === 2 && isTelefunction(arg1)) return shieldTelefunctionFirst(arg1, arg2)
-  if (args.length === 2 && (Array.isArray(arg1) || isVerifierTuple(arg1)) && isTelefunction(arg2)) {
-    return shieldWithTypes(arg2, arg1)
-  }
-  return shieldWithSchemas(args)
-}
-
-namespace shield {
-  /** The validated TypeScript type of a schema, a `shield.type.*` validator, or a `{ field: schema }` map. */
-  export type infer<T extends ShieldArg> = InferOutput<T>
-}
-
-/** The deprecated `shield(telefunction, [...])`: it installs the shield on the telefunction and returns it. */
-function shieldTelefunctionFirst(telefunction: Telefunction, telefunctionShield: unknown): Function {
-  assertUsage(
-    !isStandardSchema(telefunctionShield) || isVerifier(telefunctionShield),
-    `[shield(telefunction, schema)] Pass the schemas before the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
-  )
-  assertUsage(
-    Array.isArray(telefunctionShield) || isVerifierTuple(telefunctionShield),
-    `[shield(telefunction, args)] ${pc.code('args')} should be an array. Example of correct usage: ${pc.code('shield(telefunction, [shield.type.string])')}. Example of wrong usage: ${pc.code('shield(telefunction, shield.type.string)')}.`,
-  )
-  assertNotShielded(telefunction)
-  // Deprecated because it returns the telefunction itself, so the server's own calls of it skip validation
-  assertWarning(
-    false,
-    `[shield(telefunction, [...])] Deprecated: pass the types first, and export the telefunction that shield() returns, for example ${pc.code('export const onNewTodo = shield([shield.type.string], async (text) => {})')}. See https://telefunc.com/migration/shield`,
-    { onlyOnce: true },
-  )
-  installShield(
-    telefunction,
-    Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield,
-  )
-  return telefunction
-}
-
-function isTelefunction(thing: unknown): thing is Telefunction {
-  return isCallable(thing) && !isVerifier(thing) && !isStandardSchema(thing)
-}
-
-function installShield(telefunction: Telefunction, telefunctionShield: TelefunctionShield) {
-  ;(telefunction as any)[shieldKey] = telefunctionShield
-}
-
-function assertNotShielded(handler: Function) {
-  assertUsage(
-    !shieldWrappers.has(handler),
-    '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
-  )
-}
-
-function shieldWithTypes(handler: Telefunction, telefunctionShield: TelefunctionShield): Function {
-  assertNotShielded(handler)
-  assertUsage(
-    !Array.isArray(telefunctionShield) ||
-      !telefunctionShield.some((item) => isStandardSchema(item) && !isVerifier(item)),
-    `[shield([...], telefunction)] Pass Standard Schemas without the array, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
-  )
-  // Built once, as `verifyOuter()` would build the tuple of an array on each call
-  const verifier = Array.isArray(telefunctionShield) ? shieldType.tuple(...telefunctionShield) : telefunctionShield
-  // A telefunction exported as it is, with `shield([...], telefunction)` as a statement of its own, keeps its shield
-  installShield(handler, verifier)
-  return wrapShieldedHandler(handler, (args) => {
-    const verified = verifyOuter(verifier, args)
-    return verified === true ? args : verified
-  })
-}
-
-function shieldWithSchemas(args: unknown[]): Function {
   const handler = args.pop()
   assertUsage(
     isCallable(handler) && !isStandardSchema(handler),
@@ -289,18 +154,25 @@ function shieldWithSchemas(args: unknown[]): Function {
     args.length > 0,
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
-  assertNotShielded(handler)
+  assertUsage(
+    !shieldWrappers.has(handler),
+    '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
+  )
   for (let i = 0; i < args.length; i++) assertShieldArg(args[i], `argument ${i}`)
   const shieldArgs = args as ShieldArg[]
-  return wrapShieldedHandler(handler, (telefunctionArgs) => validateArguments(shieldArgs, telefunctionArgs))
-}
-
-function wrapShieldedHandler(handler: Function, parse: ShieldWrapper['parse']): Function {
-  const validate = (args: unknown[]) => mapMaybePromise(parse(args), unwrapParsed)
-  const telefunction = callValidated(handler, validate)
+  const parse = (telefunctionArgs: unknown[]) => validateArguments(shieldArgs, telefunctionArgs)
+  const telefunction = callValidated(handler, (telefunctionArgs) =>
+    mapMaybePromise(parse(telefunctionArgs), unwrapParsed),
+  )
   shieldWrappers.set(telefunction, { handler, parse })
   return telefunction
 }
+
+namespace shield {
+  /** The validated TypeScript type of a schema, a `shield.type.*` validator, or a `{ field: schema }` map. */
+  export type infer<T extends ShieldArg> = InferOutput<T>
+}
+
 function unwrapParsed(parsed: unknown[] | string): unknown[] {
   if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
   return parsed
@@ -373,8 +245,8 @@ function getShieldWrapper(telefunction: Telefunction): ShieldWrapper | undefined
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
 function __applyShield(telefunction: Telefunction, telefunctionShield: unknown[]) {
   // The user's shield() validates the arguments
-  if (shieldWrappers.has(telefunction) || getTelefunctionShield(telefunction)) return
-  installShield(telefunction, telefunctionShield)
+  if (shieldWrappers.has(telefunction)) return
+  ;(telefunction as any)[shieldKey] = telefunctionShield
 }
 
 type Telefunction = Function
@@ -390,7 +262,7 @@ function shieldApply(telefunction: Telefunction, args: unknown[]): true | string
   return verifyOuter(telefunctionShield, args)
 }
 
-type TelefunctionShield = unknown[] | Verifier
+type TelefunctionShield = unknown[]
 function getTelefunctionShield(telefunction: Telefunction): TelefunctionShield | null {
   return (telefunction as any)[shieldKey] || null
 }
@@ -419,16 +291,8 @@ function StringBetter(thing: unknown): string {
   return String(thing)
 }
 
-function verifyOuter(verifier: unknown, args: unknown): true | string {
-  assert(Array.isArray(args))
-  if (Array.isArray(verifier)) {
-    verifier = shieldType.tuple(...verifier)
-    assert(isVerifierTuple(verifier))
-  }
-  if (isVerifierTuple(verifier)) {
-    return verifyRecursive(verifier, args, '[root]')
-  }
-  assert(false)
+function verifyOuter(verifier: unknown[], args: unknown[]): true | string {
+  return verifyRecursive(shieldType.tuple(...verifier), args, '[root]')
 }
 function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
   assert(breadcrumbs.startsWith('[root]'))
@@ -480,7 +344,7 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
 }
 
 const shieldType = (() => {
-  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number], true>> => {
+  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
       if (typeTargets.includes(true)) {
@@ -492,7 +356,7 @@ const shieldType = (() => {
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
-  const tuple = <T extends unknown[]>(...elements: T): BuiltinTuple<UnwrapBuiltin<T>, UnwrapBuiltin<T, true>> => {
+  const tuple = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
@@ -512,11 +376,10 @@ const shieldType = (() => {
       return errorMessages[0]!
     }
     markVerifier(verifier)
-    markVerifierTuple(verifier)
     verifier.toString = () => StringBetter(elements)
     return verifier as any
   }
-  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T, true>[]> => {
+  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'array')
@@ -540,7 +403,7 @@ const shieldType = (() => {
     }
     return verifier as any
   }
-  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T, true>>> => {
+  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (typeof input !== 'object' || input === null || input.constructor !== Object) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
@@ -686,7 +549,6 @@ function errorMessage(breadcrumbs: string, is: string, should: string) {
 
 type Verifier = ((input: unknown, breadcrumbs: string) => true | string) & {
   [isVerifierKey]?: true
-  [isVerifierTupleKey]?: true
   '~standard'?: StandardSchemaV1.Props
 }
 
@@ -704,13 +566,6 @@ function markVerifier(verifier: Verifier) {
       return result === true ? { value } : { issues: [{ message: result }] }
     },
   }
-}
-
-function isVerifierTuple(thing: unknown): thing is Verifier {
-  return isVerifier(thing) && thing[isVerifierTupleKey] === true
-}
-function markVerifierTuple(verifier: Verifier) {
-  verifier[isVerifierTupleKey] = true
 }
 
 function getTypeName(thing: unknown): string {

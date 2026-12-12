@@ -27,9 +27,9 @@ const call = (body: unknown, telefunctions?: Telefunctions) =>
 describe('serve({ telefunctions })', () => {
   const telefunctions = {
     getTime: async () => 12345,
-    repeat: shield([shield.type.string, shield.type.number], async (text: string, times: number) => text.repeat(times)),
-    count: shield([{ a: shield.type.number }], async ({ a }: { a: number }) => a),
-    named: shield([{ constructor: shield.type.string }], async (named: { constructor: string }) => named.constructor),
+    repeat: shield(shield.type.string, shield.type.number, async (text, times) => text.repeat(times)),
+    count: shield({ a: shield.type.number }, async (counter) => counter),
+    named: shield({ constructor: shield.type.string }, async (named) => named.constructor),
   }
 
   it('validates arguments with shield(), and refuses them without', async () => {
@@ -37,11 +37,14 @@ describe('serve({ telefunctions })', () => {
     expect(await (await call({ name: 'named', args: [{ constructor: 'x' }] }, telefunctions)).getBody()).toContain(
       '"x"',
     )
+    // Undeclared fields are dropped
+    expect(await (await call({ name: 'count', args: [{ a: 1, constructor: 'x' }] }, telefunctions)).getBody()).toBe(
+      await (await call({ name: 'count', args: [{ a: 1 }] }, telefunctions)).getBody(),
+    )
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ name: 'repeat', args: [2, 3] }, telefunctions)).statusCode).toBe(422)
     expect((await call({ name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
-    expect((await call({ name: 'count', args: [{ a: 1, constructor: 'x' }] }, telefunctions)).statusCode).toBe(422)
   })
 
   it('answers 400 to what it was not passed', async () => {
@@ -62,7 +65,7 @@ describe('serve({ telefunctions })', () => {
 
 describe('createClient()', () => {
   const telefunctions = {
-    greet: shield([shield.type.string], async (name: string) => `Hello ${name}`),
+    greet: shield(shield.type.string, async (name) => `Hello ${name}`),
   }
   const server = new Telefunc({ telefunctions })
   // A custom fetch that hands each request to `server`, and records what it was given.

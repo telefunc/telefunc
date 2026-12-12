@@ -366,10 +366,6 @@ function migrations() {
         title: '`provideTelefuncContext()` Migration',
         url: '/migration/provideTelefuncContext',
       },
-      {
-        title: '`shield()` Migration',
-        url: '/migration/shield',
-      },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
 }
