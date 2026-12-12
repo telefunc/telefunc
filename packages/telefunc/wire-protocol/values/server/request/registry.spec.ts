@@ -1,38 +1,27 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { config as clientConfig } from '../../../../client/clientConfig.js'
-import { remoteTelefunctionCall } from '../../../../client/remoteTelefunctionCall.js'
+import { createClient } from '../../../../client/createClient.js'
 import { Telefunc } from '../../../../serve/node.js'
 import { serve } from '../../../../node/server/telefunc.js'
 import { shield } from '../../../../node/server/shield.js'
-import { registerTelefunction } from '../../../../node/server/runTelefunc/loadTelefuncFilesUsingRegistration.js'
+import type { Telefunctions } from '../../../../node/server/runTelefunc/telefunctions.js'
 import { get } from '../../../../utils/get.js'
 import { set } from '../../../../utils/set.js'
 import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
 import { createRequestReplacer } from '../../client/request/registry.js'
 import { resolveDeferredRevivals, type DeferredRevival } from './registry.js'
-import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
+import type { ClientReplacerContext, ReplacerType, ServerReviverContext, TypeContract } from '../../types.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
-type Telefunctions = Record<string, (...args: any[]) => Promise<unknown>>
-
-const file = '/spec/registry.telefunc.ts'
-
-/** Registers `telefunctions` as the exports of `file`, the way the Vite plugin does for a `.telefunc.ts` file. */
-const registerTelefunctions = (telefunctions: Telefunctions) => {
-  for (const [name, telefunction] of Object.entries(telefunctions)) registerTelefunction(telefunction, name, file)
-}
-
-const sendRawRequest = (body: string, telefunctions: Telefunctions) => {
-  registerTelefunctions(telefunctions)
-  return serve({
+const sendRawRequest = (body: string, telefunctions: Telefunctions) =>
+  serve({
     url: '/_telefunc',
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body,
+    telefunctions,
   })
-}
 
 describe('request decoder prototype-pollution protection', () => {
   it('blocks pre-auth Object.prototype pollution via nested wire-type metadata before shield() rejects', async () => {
@@ -40,7 +29,7 @@ describe('request decoder prototype-pollution protection', () => {
     onTestFinished(() => consoleError.mockRestore())
 
     const telefunctions = {
-      onProtected: shield([shield.type.string], async (name) => `hello ${name}`),
+      protectedFn: shield(shield.type.string, async (name) => `hello ${name}`),
     }
 
     const propA = '__telefunc_proto_polluted_arg0__'
@@ -53,10 +42,7 @@ describe('request decoder prototype-pollution protection', () => {
         channelId: 'outer-a',
         args: { '0': { ['__proto__']: { [propA]: innerA } } },
       })}`
-      const resA = await sendRawRequest(
-        JSON.stringify({ file, name: 'onProtected', args: [{}, outerA] }),
-        telefunctions,
-      )
+      const resA = await sendRawRequest(JSON.stringify({ name: 'protectedFn', args: [{}, outerA] }), telefunctions)
       expect([400, 422]).toContain(resA.statusCode)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
       expect(({} as Record<string, unknown>)[propA]).toBeUndefined()
@@ -67,41 +53,32 @@ describe('request decoder prototype-pollution protection', () => {
         channelId: 'outer-b',
         args: { ['__proto__']: { ['__proto__']: { [propB]: innerB } } },
       })}`
-      const resB = await sendRawRequest(
-        JSON.stringify({ file, name: 'onProtected', args: ['ok', outerB] }),
-        telefunctions,
-      )
+      const resB = await sendRawRequest(JSON.stringify({ name: 'protectedFn', args: ['ok', outerB] }), telefunctions)
       expect([400, 422]).toContain(resB.statusCode)
       expect(Object.hasOwn(Object.prototype, propB)).toBe(false)
       expect(({} as Record<string, unknown>)[propB]).toBeUndefined()
 
-      // Variant 3: outer wire-type metadata lacks a valid channelId (rejected without polluting)
+      // Variant 3: outer wire-type metadata lacks a valid channelId (returns 400 without polluting)
       const innerC = `!TelefuncFunction:${JSON.stringify({ channelId: 'inner-c' })}`
       const outerC = `!TelefuncFunction:${JSON.stringify({
         args: { '0': { ['__proto__']: { [propA]: innerC } } },
       })}`
-      const resC = await sendRawRequest(
-        JSON.stringify({ file, name: 'onProtected', args: [{}, outerC] }),
-        telefunctions,
-      )
-      expect([400, 422]).toContain(resC.statusCode)
+      const resC = await sendRawRequest(JSON.stringify({ name: 'protectedFn', args: [{}, outerC] }), telefunctions)
+      expect(resC.statusCode).toBe(400)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
 
       // Variant 4: !Map: re-entry attempt in args
       const mapSmuggle = `!Map:${JSON.stringify({
         args: { '0': { ['__proto__']: { [propA]: `!TelefuncFunction:${JSON.stringify({ channelId: 'inner-d' })}` } } },
       })}`
-      const resD = await sendRawRequest(
-        JSON.stringify({ file, name: 'onProtected', args: [{}, mapSmuggle] }),
-        telefunctions,
-      )
+      const resD = await sendRawRequest(JSON.stringify({ name: 'protectedFn', args: [{}, mapSmuggle] }), telefunctions)
       expect(resD.statusCode).toBe(400)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
 
       // Variant 5: own-property __proto__ / constructor wire paths never mutate Object.prototype
       const fnWire = `!TelefuncFunction:${JSON.stringify({ channelId: 'own-proto-key' })}`
       const resE = await sendRawRequest(
-        `{"file":${JSON.stringify(file)},"name":"onProtected","args":[{"__proto__":{${JSON.stringify(propA)}:${JSON.stringify(fnWire)}}}]}`,
+        `{"name":"protectedFn","args":[{"__proto__":{${JSON.stringify(propA)}:${JSON.stringify(fnWire)}}}]}`,
         telefunctions,
       )
       expect(resE.statusCode).toBe(422)
@@ -117,7 +94,7 @@ describe('request decoder prototype-pollution protection', () => {
     onTestFinished(() => consoleError.mockRestore())
 
     const telefunctions = {
-      onProtected: shield([shield.type.string], async (name) => name.trim()),
+      protectedFn: shield(shield.type.string, async (name) => name.trim()),
     }
 
     const originalTrim = Object.getOwnPropertyDescriptor(String.prototype, 'trim')!
@@ -128,7 +105,7 @@ describe('request decoder prototype-pollution protection', () => {
         args: { '0': { ['__proto__']: { trim: inner } } },
       })}`
       const res = await sendRawRequest(
-        JSON.stringify({ file, name: 'onProtected', args: ['  hello  ', outer] }),
+        JSON.stringify({ name: 'protectedFn', args: ['  hello  ', outer] }),
         telefunctions,
       )
       expect([400, 422]).toContain(res.statusCode)
@@ -140,39 +117,30 @@ describe('request decoder prototype-pollution protection', () => {
   })
 
   it('preserves real uploads under fields named prototype/constructor and bang-prefixed filenames', async () => {
-    registerTelefunctions({
-      // `shield.type.any`: shield() can't describe an object that has an own `constructor` key.
-      onUpload: shield(
-        [shield.type.any],
-        async ({
-          prototype,
-          constructor,
-          nested,
-        }: { prototype: File; constructor: Blob; nested: { note: string } }) => ({
+    const t = shield.type
+    const telefunctions = {
+      upload: shield(
+        { prototype: t.file, constructor: t.blob, nested: { note: t.string } },
+        async ({ prototype, constructor, nested }) => ({
           name: prototype.name,
           fileText: await prototype.text(),
           blobText: await constructor.text(),
           note: nested.note,
         }),
       ),
-    })
-    const server = new Telefunc()
-    clientConfig.fetch = async (input, init) =>
-      (await server.serve({ request: new Request(new URL(String(input), 'http://localhost'), init) }))!
-    // The Telefunc Client only runs in the browser.
-    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' } })
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
+    }
+    const server = new Telefunc({ telefunctions })
+    const client = createClient<typeof telefunctions>({
+      fetch: async (input, init) =>
+        (await server.serve({ request: new Request(new URL(String(input), 'http://localhost'), init) }))!,
     })
 
     const trickyName = '!TelefuncFunction:{"channelId":"not-a-function"}'
-    const result = await remoteTelefunctionCall(file, 'onUpload', [
-      {
-        prototype: new File(['sketch-bytes'], trickyName, { type: 'text/plain', lastModified: 42 }),
-        constructor: new Blob(['blob-bytes'], { type: 'application/octet-stream' }),
-        nested: { note: 'ok' },
-      },
-    ])
+    const result = await client.upload({
+      prototype: new File(['sketch-bytes'], trickyName, { type: 'text/plain', lastModified: 42 }),
+      constructor: new Blob(['blob-bytes'], { type: 'application/octet-stream' }),
+      nested: { note: 'ok' },
+    })
     expect(result).toMatchObject({
       name: trickyName,
       fileText: 'sketch-bytes',
@@ -191,9 +159,16 @@ describe('resolveDeferredRevivals placeholder validation', () => {
       path: ['args', '0', 'target'],
     }
     const args: unknown[] = [{ target: 'not-the-placeholder' }]
-    const getContext = (): never => {
-      throw new Error('unexpected')
-    }
+    const getContext = (): ServerReviverContext => ({
+      registerFile: () => () => new ReadableStream(),
+      createChannel: () => {
+        throw new Error('unexpected')
+      },
+      receiveStream: () => {
+        throw new Error('unexpected')
+      },
+      validators: new Map(),
+    })
 
     expect(() => resolveDeferredRevivals(args, [forgedEntry], getContext, ({ value }) => value)).toThrow(
       ProtocolViolationError,

@@ -100,20 +100,17 @@ Telefunctions can also be used to mutate data:
 // CreateTodo.telefunc.js
 // Environment: server
 
-export { onNewTodo }
-
 import { shield } from 'telefunc'
 
 // We'll explain shield() later
-shield(onNewTodo, [shield.type.string])
-async function onNewTodo(text) {
+export const onNewTodo = shield(shield.type.string, async (text) => {
   // ORM
   const todoItem = new Task({ text })
   await todoItem.save()
 
   // SQL
   await execute('INSERT INTO todo_items VALUES (:text)', { text })
-}
+})
 ```
 
 ```jsx
@@ -367,10 +364,9 @@ For more convenience, you can use `shield()` instead:
 import { shield } from 'telefunc'
 const t = shield.type
 
-shield(onNewTodo, [t.string])
-export async function onNewTodo(text) {
+export const onNewTodo = shield(t.string, async (text) => {
   // ...
-}
+})
 ```
 
 ```js
@@ -380,15 +376,16 @@ export async function onNewTodo(text) {
 import { shield } from 'telefunc'
 const t = shield.type
 
-shield(onNewTodo, [{ text: t.string, isCompleted: t.boolean }])
-export async function onNewTodo({ text, isCompleted }) {
+export const onNewTodo = shield({ text: t.string, isCompleted: t.boolean }, async ({ text, isCompleted }) => {
   // ...
-}
+})
 ```
 
-Not only does `shield()` call `throw Abort()` on your behalf, but it also infers the type of the arguments for TypeScript and IntelliSense.
+Invalid arguments throw `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
 
-<Link href="/shield#typescript-automatic">When using TypeScript, Telefunc can automatically generate `shield()` for each telefunction.</Link>
+> You can also use a [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, etc.), see <Link href="/shield" />.
+
+<Link href="/shield#typescript-automatic">When using TypeScript with Telefunc's Vite or Webpack plugin, Telefunc can automatically generate `shield()` for each telefunction.</Link>
 
 
 ## Random telefunction calls
@@ -425,8 +422,7 @@ But you still need to use `throw Abort()` in order to protect the telefunction a
 
 import { getContext, Abort, shield } from 'telefunc'
 
-shield(onDelete, [shield.type.number])
-export async function onDelete(id) {
+export const onDelete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
 
   // onDelete() is public and anyone can call it without being an admin.
@@ -434,7 +430,7 @@ export async function onDelete(id) {
   if (!user.isAdmin) throw Abort()
 
   // ...
-}
+})
 ```
 
 ## Performance
@@ -449,14 +445,13 @@ For example, the following doesn't send a single byte of superfluous information
 // TodoList.telefunc.js
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { getContext, shield } from 'telefunc'
 
-shield(onTodoComplete, [shield.type.number])
-export async function onTodoComplete(id) {
+export const onTodoComplete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
   await Task.update({ completed: true }).where({ id, author: user.id })
   // No data is returned: the HTTP response status code 200 is enough information for the client
-}
+})
 ```
 
 > With REST, because API endpoints are generic you often end up returning superfluous data.

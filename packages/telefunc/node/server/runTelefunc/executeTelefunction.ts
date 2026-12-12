@@ -5,7 +5,6 @@ import { Abort } from '../Abort.js'
 import { restoreContext } from '../context/context.js'
 import type { Context } from '../context/context.js'
 import { createRequestContext } from '../context/requestContext.js'
-import type { Telefunction } from '../types.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
@@ -13,7 +12,7 @@ import { validateTelefunctionError } from './validateTelefunctionError.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
 async function executeTelefunction(runContext: {
-  telefunction: Telefunction
+  handler: Function
   telefunctionName: string
   telefuncFilePath?: string
   telefunctionArgs: unknown[]
@@ -23,7 +22,7 @@ async function executeTelefunction(runContext: {
   requestExtensions: Record<string, Record<string, unknown>>
   serverConfig: ConfigResolved
 }) {
-  const { telefunction, telefunctionArgs, requestExtensions } = runContext
+  const { handler, telefunctionArgs, requestExtensions } = runContext
   const { extensions } = runContext.serverConfig
 
   /** Restore unified context before executing `fn`. */
@@ -47,7 +46,7 @@ async function executeTelefunction(runContext: {
 
   let resultSync: unknown
   try {
-    resultSync = withContext(() => telefunction.apply(null, telefunctionArgs))
+    resultSync = withContext(() => handler.apply(null, telefunctionArgs))
   } catch (err: unknown) {
     onTopLevelError(err)
   }
