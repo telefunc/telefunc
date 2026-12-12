@@ -8,7 +8,6 @@ import {
   WS_CLOSE_PAGE_LEFT,
   WS_CLOSE_REFUSED,
   WS_CLOSE_WIRE_VERSION,
-  WS_PROBE_TIMEOUT_MS,
 } from '../../constants.js'
 import { countsFrontier } from '../../flowControl/PathEstimate.js'
 import { PIECE_KIND, decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
@@ -18,7 +17,7 @@ import { SocketSender } from '../../wire/SocketSender.js'
 import { TAG, isPublishBody } from '../../wire/tags.js'
 import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
 import { WireLink } from './WireLink.js'
-import type { ReconciledPayload } from '../../wire/payloads.js'
+import type { ReadyPayload, ReconciledPayload, UploadChainOffer } from '../../wire/payloads.js'
 import type { OutboundFrame } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
@@ -33,8 +32,8 @@ import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
-/** The frames a message completes, each with its bytes. */
-type ReadFrames = { frame: ReceivedFrame; bytes: number }[]
+/** The frames a message completes. */
+type ReadFrames = ReceivedFrame[]
 
 /** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
  *  read and grants, and the frames that come in pieces. Once its uploads carry its uplink, its sender's messages go on
@@ -70,8 +69,9 @@ class PageSocket {
   }
 
   /** Reads a message that arrived at `at`, handing `take` the frames it completes; false where the wire closes. The
-   *  RECEIPTs and RECEIPT_REQs of the path go to the link here; `take` gets them for their channels' rows. */
-  read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame, bytes: number) => void): boolean {
+   *  RECEIPTs and RECEIPT_REQs of the path go to the link here, and the server's COMMITTED to the sender; `take` gets
+   *  the RECEIPTs and RECEIPT_REQs for their channels' rows. */
+  read(raw: Uint8Array<ArrayBuffer>, at: number, take: (frame: ReceivedFrame) => void): boolean {
     const { ingress } = this.link
     ingress.arrived(at)
     const read: ReadFrames = []
@@ -86,7 +86,7 @@ class PageSocket {
         for (const [i, each] of frames.entries()) {
           if (countsFrontier(each)) ingress.counted(each.byteLength)
           const frame = decode(each)
-          if (frame.tag !== TAG.PIECE) this.readFrame(frame, each.byteLength, at, read)
+          if (frame.tag !== TAG.PIECE) this.readFrame(frame, at, read)
           else if (frame.piece.byteLength > 0) this.addPiece(frame, frame.piece, at, read)
           else {
             // A descriptor: the body's own bytes are the next message.
@@ -104,7 +104,7 @@ class PageSocket {
       }
       return false
     }
-    for (const { frame, bytes } of read) take(frame, bytes)
+    for (const frame of read) take(frame)
     return true
   }
 
@@ -114,17 +114,19 @@ class PageSocket {
     if (assembled === null) return
     const frame = decode(assembled.frame)
     assertProtocol(assembled.head !== null || !isPublishBody(frame.tag), 'publish body in pieces with no route')
-    this.readFrame(frame, assembled.frame.byteLength, at, read, assembled.head)
+    this.readFrame(frame, at, read, assembled.head)
   }
 
   private readFrame(
     frame: DecodedFrame,
-    bytes: number,
     at: number,
     read: ReadFrames,
     head: { index: number; seq: number } | null = null,
   ) {
-    if (frame.tag === TAG.RECEIPT) {
+    // A bare READY: the server committed the upgrade onto this socket, which sends all it holds from here. The upgrade
+    // takes it too (`Upgrade.takes`).
+    if (frame.tag === TAG.READY && frame.payload === null) this.sender.liftEarly()
+    else if (frame.tag === TAG.RECEIPT) {
       this.sender.receipt(frame, at)
       if (frame.rows.length === 0) return
     } else if (frame.tag === TAG.RECEIPT_REQ) {
@@ -132,7 +134,7 @@ class PageSocket {
       if (frame.demand === null) return
     }
     const paired = this.pair(frame, head)
-    if (paired !== null) read.push({ frame: paired, bytes })
+    if (paired !== null) read.push(paired)
   }
 
   /** The streaming POSTs its uplink moves to, once the server offered them. */
@@ -215,8 +217,10 @@ class WsTransport implements UpgradeTarget {
   private abandoned: { ws: WebSocket; socket: PageSocket; usedUploads: boolean } | null = null
   private drainCallbacks: Array<() => void> = []
   private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
-  /** The server's, once a RECONCILED said it. */
+  /** The server's, once a RECONCILED said it, on this wire or on the one an upgrade moves the session from. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
+  /** The uploads an adopted probe's READY offered, which its uplink moves to once the upgrade commits. */
+  private uploadsAtCommit: UploadChainOffer | null = null
 
   private readonly session: Session
   private readonly uploadRequests: WireFetch | null
@@ -253,8 +257,9 @@ class WsTransport implements UpgradeTarget {
     this.abandonedPageLeft()
   }
 
-  async probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null> {
+  async probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null> {
     if (signal.aborted) return null
+    this.pingInterval = pingInterval
     let ws: WebSocket
     try {
       ws = new WebSocket(this.wsUrl())
@@ -279,11 +284,13 @@ class WsTransport implements UpgradeTarget {
     return probe
   }
 
-  adoptProbe(): void {
+  adoptProbe({ earlyBytes, uploadChain }: ReadyPayload): void {
     const probed = this.probed
     assert(probed !== null)
     this.probed = null
     const { ws, socket } = probed.handOver()
+    socket.sender.limitEarly(earlyBytes)
+    this.uploadsAtCommit = uploadChain ?? null
     this.setupHandlers(ws, socket)
   }
 
@@ -372,14 +379,16 @@ class WsTransport implements UpgradeTarget {
 
   private setupHandlers(ws: WebSocket, socket: PageSocket): void {
     this.socket = { tag: 'open', ws, socket }
-    const take = (frame: ReceivedFrame, byteLength: number): void => {
+    const take = (frame: ReceivedFrame): void => {
       if (frame.tag === TAG.PONG) {
         this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
       } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
         socket.uploads?.acknowledged(frame.uploadIndex)
       } else {
-        this.owner.onTransportFrame(frame, this, byteLength, ws === this.abandoned?.ws)
+        // A bare READY: the upgrade committed, so this socket holds the session from here.
+        if (frame.tag === TAG.READY) this.startOfferedUploads()
+        this.owner.onTransportFrame(frame, this, ws === this.abandoned?.ws)
       }
     }
     ws.onmessage = ({ data }: MessageEvent) => {
@@ -501,7 +510,13 @@ class WsTransport implements UpgradeTarget {
     if (ctrl.uploadChain !== undefined) this.startUploads(ctrl.uploadChain)
   }
 
-  private startUploads({ id, home }: NonNullable<ReconciledPayload['uploadChain']>): void {
+  private startOfferedUploads(): void {
+    const offer = this.uploadsAtCommit
+    this.uploadsAtCommit = null
+    if (offer !== null) this.startUploads(offer)
+  }
+
+  private startUploads({ id, home }: UploadChainOffer): void {
     const state = this.socket
     const requests = this.uploadRequests
     if (state.tag !== 'open' || requests === null || this.uploadsRefused) return
@@ -589,7 +604,6 @@ async function closeAfterUploads(ws: WebSocket, uploads: UploadChain, timeoutMs:
 class PendingProbe implements ProbeWire {
   private phase: 'opening' | 'reporting' | 'adopted' | 'ended' = 'opening'
   private readonly openResult: Deferred<boolean>
-  private readonly timer: ReturnType<typeof setTimeout>
   private readonly ws: WebSocket
   private readonly socket: PageSocket
   private readonly owner: ProbeOwner
@@ -601,7 +615,6 @@ class PendingProbe implements ProbeWire {
     this.owner = owner
     this.onEnded = onEnded
     this.openResult = createDeferred<boolean>()
-    this.timer = setTimeout(() => this.openResult.resolve(false), WS_PROBE_TIMEOUT_MS)
     ws.onmessage = ({ data }: MessageEvent) => {
       if (!socket.read(new Uint8Array(data as ArrayBuffer), performance.now(), this.take)) ws.close()
     }
@@ -617,10 +630,9 @@ class PendingProbe implements ProbeWire {
     }
   }
 
-  /** Whether the socket opened in time. READY proves the wire before the barrier goes. */
+  /** Whether the socket opened before it ended. READY proves the wire before the barrier goes. */
   async opened(): Promise<boolean> {
     const opened = await this.openResult.promise
-    clearTimeout(this.timer)
     // The socket may have closed since the open event.
     if (opened === false || this.phase === 'ended') {
       this.end()
@@ -642,11 +654,7 @@ class PendingProbe implements ProbeWire {
   }
 
   send(frame: Uint8Array<ArrayBuffer>): void {
-    try {
-      this.socket.sender.send(frame)
-    } catch {
-      // Socket died between the open event and this send — `onProbeClosed` aborts the attempt.
-    }
+    this.socket.sender.send(frame)
   }
 
   close(): void {
@@ -673,10 +681,10 @@ class PendingProbe implements ProbeWire {
     this.end()
   }
 
-  private readonly take = (frame: ReceivedFrame, byteLength: number): void => {
+  private readonly take = (frame: ReceivedFrame): void => {
     if (this.phase !== 'reporting') return
     if (frame.tag === TAG.PONG) this.owner.onProbePong()
-    else this.owner.onProbeFrame(frame, byteLength)
+    else this.owner.onProbeFrame(frame)
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
@@ -684,7 +692,6 @@ class PendingProbe implements ProbeWire {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
-    clearTimeout(this.timer)
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)

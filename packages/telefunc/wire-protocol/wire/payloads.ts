@@ -2,10 +2,10 @@ export {
   parseJsonPayload,
   parsePreparePayload,
   parseReconcilePayload,
-  parseBarrierPayload,
   isCallWant,
   isChannelId,
   MAX_U32,
+  PREPARE_MAX_FRAME_BYTES,
   WIRE_MAX_CTRL_FRAME_BYTES,
 }
 export type {
@@ -16,13 +16,13 @@ export type {
   Want,
   CallWant,
   ReconcilePayload,
-  BarrierPayload,
   PreparePayload,
   ReadyPayload,
   ReconciledPayload,
+  UploadChainOffer,
 }
 
-import { MAX_CHANNELS_PER_CONNECTION, UPGRADE_MAX_ID_BYTES, type ChannelTransports } from '../constants.js'
+import { MAX_CHANNELS_PER_CONNECTION, MAX_CHANNEL_ID_BYTES, type ChannelTransports } from '../constants.js'
 import { ProtocolViolationError, assertProtocol } from './protocolViolation.js'
 import { textDecoder } from './envelope.js'
 import { HEADER } from './header.js'
@@ -62,7 +62,7 @@ type AttachState = Pick<ReconcileOpenEntry, 'want'>
 const MAX_LAST_SEQ = Number.MAX_SAFE_INTEGER
 /** The largest want version an entry may carry. */
 const MAX_U32 = 0xffffffff
-/** The longest id Telefunc issues, a session's or an upgrade's: `crypto.randomUUID()`'s. */
+/** The longest id Telefunc issues, a session's: `crypto.randomUUID()`'s. */
 const ISSUED_ID_BYTES = 36
 
 /** The widest entry the checks admit, its id aside: each key at its widest value. It has every key the type has, so
@@ -75,20 +75,22 @@ const WIDEST_ENTRY: Required<ReconcileOpenEntry> = {
   want: { version: MAX_U32, text: false, binary: false },
 }
 
-/** An entry at its widest with its id at `UPGRADE_MAX_ID_BYTES`, and the separator after it. */
-const WIDEST_ENTRY_BYTES = JSON.stringify(WIDEST_ENTRY).length + UPGRADE_MAX_ID_BYTES + 1
+/** An entry at its widest with its id at `MAX_CHANNEL_ID_BYTES`, and the separator after it. */
+const WIDEST_ENTRY_BYTES = JSON.stringify(WIDEST_ENTRY).length + MAX_CHANNEL_ID_BYTES + 1
 const WIDEST_ISSUED_ID = 'x'.repeat(ISSUED_ID_BYTES)
-/** What a RECONCILE or a barrier carries besides its entries: its ids at their widest, and every index released. */
-const WIDEST_HEAD_BYTES = Math.max(
+/** What a RECONCILE carries besides its entries: its ids at their widest, and every index released. */
+const WIDEST_HEAD_BYTES =
   JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32, open: [], released: [] }).length +
-    MAX_CHANNELS_PER_CONNECTION * (String(0xffff).length + 1),
-  JSON.stringify({ sessionId: WIDEST_ISSUED_ID, upgradeId: WIDEST_ISSUED_ID, open: [] }).length,
-)
+  MAX_CHANNELS_PER_CONNECTION * (String(0xffff).length + 1)
 
 /** Largest wire control frame the server will decode, checked on the raw bytes. Derived from what the checks admit,
- *  never picked: the widest RECONCILE or barrier lists every channel a connection may hold, each entry at its widest.
+ *  never picked: the widest RECONCILE lists every channel a connection may hold, each entry at its widest.
  *  A cap that refuses a legal frame is worse than no cap. */
 const WIRE_MAX_CTRL_FRAME_BYTES = HEADER + MAX_CHANNELS_PER_CONNECTION * WIDEST_ENTRY_BYTES + WIDEST_HEAD_BYTES
+
+/** Largest PREPARE the server reads, checked on its raw bytes. A PREPARE holds an id and a number, so only padding
+ *  could make one larger. */
+const PREPARE_MAX_FRAME_BYTES = 256
 
 /** On a new wire it names every channel the page holds; on the wire of the session it names, with `released`, it names
  *  only the channels no RECONCILE named there yet, and `released` the ones the page let go since its last. */
@@ -102,24 +104,23 @@ type ReconcilePayload = {
   released?: number[]
 }
 
-/** A barrier names the session it retires and the upgrade it commits; a reconcile has neither. Both are required:
- *  `parseBarrierPayload` refuses a barrier without them. */
-type BarrierPayload = {
-  sessionId: string
-  upgradeId: string
-  open: ReconcileOpenEntry[]
-}
-
 type PreparePayload = {
-  upgradeId: string
+  /** The session the probe is to take over. */
   sessionId: string
   /** The page's number for the probe, as a RECONCILE's `attempt` numbers its wire. */
   attempt: number
 }
 
 type ReadyPayload = {
-  upgradeId: string
+  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
+  earlyBytes: number
+  /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's `uploadChain`. */
+  uploadChain?: UploadChainOffer
 }
+
+/** The streaming POSTs a WebSocket's uplink can move to, where the server offers them: the chain's ID and the home they
+ *  go to. */
+type UploadChainOffer = { id: string; home?: string }
 
 /** Per-channel acknowledgment: the server confirms each `ix` it attached and tells the
  *  client which `lastSeq` it has on file, so the client can replay frames after that. */
@@ -136,8 +137,7 @@ type ReconciledPayload = {
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
   transports: ChannelTransports
-  upgradeId?: string
-  uploadChain?: { id: string; home?: string }
+  uploadChain?: UploadChainOffer
 }
 
 function parseJsonPayload(payload: Uint8Array): unknown {
@@ -162,22 +162,21 @@ function jsonBytes(value: string): number {
   return utf8ByteLength(JSON.stringify(value)) - 2
 }
 
-/** A channel id of at most `UPGRADE_MAX_ID_BYTES` bytes. */
+/** A channel id of at most `MAX_CHANNEL_ID_BYTES` bytes. */
 function isChannelId(value: unknown): value is string {
-  return typeof value === 'string' && jsonBytes(value) <= UPGRADE_MAX_ID_BYTES
+  return typeof value === 'string' && jsonBytes(value) <= MAX_CHANNEL_ID_BYTES
 }
 
-/** An id Telefunc issues, a session's or an upgrade's, at most the length the cap counts it at. */
+/** An id Telefunc issues, a session's, at most the length the cap counts it at. */
 function isIssuedId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && jsonBytes(value) <= ISSUED_ID_BYTES
 }
 
 function parsePreparePayload(value: unknown): PreparePayload {
-  const { upgradeId, sessionId, attempt } = asObject(value)
-  assertProtocol(isIssuedId(upgradeId), 'PREPARE upgradeId')
+  const { sessionId, attempt } = asObject(value)
   assertProtocol(isIssuedId(sessionId), 'PREPARE sessionId')
   assertProtocol(isUint(attempt, MAX_U32), 'PREPARE attempt')
-  return { upgradeId, sessionId, attempt }
+  return { sessionId, attempt }
 }
 
 /** Checks the open list JSON.parse built, where it stands: no entry is copied. */
@@ -189,7 +188,7 @@ function assertOpenList(open: unknown): asserts open is ReconcileOpenEntry[] {
   for (const rawEntry of open) {
     const entry = asObject(rawEntry)
     // A page holds one end of a channel, at one index.
-    assertProtocol(typeof entry.id === 'string' && !ids.has(entry.id), 'open entry id')
+    assertProtocol(isChannelId(entry.id) && !ids.has(entry.id), 'open entry id')
     ids.add(entry.id)
     // `ix` is truncated to u16 by the header writer, so a wider one would alias onto another channel.
     assertProtocol(isUint(entry.ix, 0xffff) && !indexes.has(entry.ix), 'open entry ix')
@@ -216,8 +215,6 @@ function isWant(value: unknown): value is Want {
 function assertReconcilePayload(value: unknown): asserts value is ReconcilePayload {
   const payload = asObject(value)
   assertOpenList(payload.open)
-  // A barrier's ids are checked as it is admitted, so that one over the cap ends its probe alone.
-  for (const { id } of payload.open) assertProtocol(isChannelId(id), 'open entry id over the cap')
   assertProtocol(isIssuedId(payload.sessionId), 'RECONCILE sessionId')
   assertProtocol(payload.attempt === undefined || isUint(payload.attempt, MAX_U32), 'RECONCILE attempt')
   if (payload.released === undefined) return
@@ -229,20 +226,5 @@ function assertReconcilePayload(value: unknown): asserts value is ReconcilePaylo
 /** The RECONCILE JSON.parse built, checked where it stands. */
 function parseReconcilePayload(value: unknown): ReconcilePayload {
   assertReconcilePayload(value)
-  return value
-}
-
-function assertBarrierPayload(value: unknown): asserts value is BarrierPayload {
-  const payload = asObject(value)
-  assertOpenList(payload.open)
-  // Both ids are mandatory: a barrier that cannot name its session and its upgrade has no claim
-  // on either, and there is no ordinary-reconcile leg left for it to fall through to.
-  assertProtocol(isIssuedId(payload.sessionId), 'barrier sessionId')
-  assertProtocol(isIssuedId(payload.upgradeId), 'barrier upgradeId')
-}
-
-/** The BARRIER JSON.parse built, checked where it stands. */
-function parseBarrierPayload(value: unknown): BarrierPayload {
-  assertBarrierPayload(value)
   return value
 }

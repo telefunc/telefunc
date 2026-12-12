@@ -10,6 +10,7 @@ export {
   defined,
   withRoute,
   goAwayForGood,
+  holdTelefuncFin,
 }
 
 import { page, getServerUrl, expectLog, sleep, autoRetry } from '@brillout/test-e2e'
@@ -21,6 +22,15 @@ import { startFaultyLink, type FaultyLink } from './faulty-link'
 import { cutWire } from './control'
 
 const playgroundDir = dirname(fileURLToPath(import.meta.url))
+
+declare global {
+  interface Window {
+    /** `holdTelefuncFin()`'s: the page's old wire's FIN reached it and is held, and what releases it. */
+    holdsTelefuncFin?: boolean
+    telefuncFinHeld?: () => void
+    releaseTelefuncFin?: () => void
+  }
+}
 
 /** Fails a card of a subscription Redis should refuse (`refuseChannels()`) where Redis took it instead. */
 const REDIS_TOOK_REFUSED_KEY =
@@ -215,4 +225,36 @@ function countConnections() {
 async function goAwayForGood() {
   await page.context().setOffline(true)
   await cutWire()
+}
+
+/** Run in the page: its event streams are read through a stream that stops at the first FIN event, `data: ` and the FIN
+ *  frame's base64url, until `window.releaseTelefuncFin()`. Self-contained, as Playwright sends it to the page as source. */
+function holdTelefuncFin() {
+  const finEvent = 'data: AwAAAAAAAA\n'
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  window.releaseTelefuncFin = release
+  let finHeld = false
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const response = await fetch(input, init)
+    const { body } = response
+    if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
+    const decoder = new TextDecoder()
+    let tail = '\n'
+    const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
+      async transform(chunk, controller) {
+        const text = tail + decoder.decode(chunk, { stream: true })
+        tail = text.slice(-finEvent.length)
+        if (!finHeld && text.includes(`\n${finEvent}`)) {
+          finHeld = true
+          window.holdsTelefuncFin = true
+          window.telefuncFinHeld?.()
+          await released
+        }
+        controller.enqueue(chunk)
+      },
+    })
+    return new Response(body.pipeThrough(holdsFin), response)
+  }
 }

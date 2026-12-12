@@ -438,6 +438,14 @@ class ServerBroadcastEnd extends ServerChannel {
     this.owner._onPageAttach?.()
   }
 
+  /** @internal Its publishes go on the wire an upgrade moved its page to, and what waited for the old wire goes there. */
+  override _movePeer(peer: IndexedPeer): void {
+    super._movePeer(peer)
+    if (this.peer !== peer) return
+    this.lastPeer = peer
+    this.eachLossy((lossy) => lossy.mayGo())
+  }
+
   override _acknowledge(): void {
     super._acknowledge()
     this.endOverflowed()

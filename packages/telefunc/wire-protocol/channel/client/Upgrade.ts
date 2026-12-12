@@ -1,465 +1,318 @@
 export { Upgrade }
-export type {
-  AttemptEnd,
-  BarrierEmission,
-  JoinRelease,
-  ProbeOwner,
-  ProbeSession,
-  ProbeWire,
-  UpgradeOwner,
-  UpgradeSource,
-  UpgradeTarget,
-}
+export type { ProbeOwner, ProbeWire, UpgradeOwner, UpgradeSource, UpgradeTarget }
 
 import type { ReceivedFrame } from './pairPublishes.js'
-import type { ClientChannelTransport, OutboundFrame } from './ClientConnection.js'
-import type { ReadyPayload, ReconciledPayload } from '../../wire/payloads.js'
+import type { ClientChannelTransport } from './ClientConnection.js'
 import {
-  UPGRADE_ATTEMPT_TIMEOUT_MS,
-  UPGRADE_HANDOFF_BUFFER_BYTES,
-  UPGRADE_HANDOFF_BUFFER_FRAMES,
-  UPGRADE_HANDOFF_JOIN_TIMEOUT_MS,
   CHANNEL_TRANSPORT,
+  UPGRADE_PATIENCE_MAX_MS,
+  UPGRADE_PATIENCE_MIN_MS,
+  UPGRADE_RETRY_MAX_MS,
 } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
+import type { ReadyPayload } from '../../wire/payloads.js'
 import { TAG } from '../../wire/tags.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
-import { assertProtocol } from '../../wire/protocolViolation.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
-import { randomUuid } from '../../../utils/randomUuid.js'
 import { Heartbeat } from './Heartbeat.js'
 
-/** The probe wire `WsTransport.probe` returns. Until the swap commits, its caller keeps it alive: `Upgrade` does so
- *  with a Heartbeat of its own. */
+/** The probe wire `WsTransport.probe` returns. Until the seal, `Upgrade` keeps it alive with a heartbeat of its own. */
 type ProbeWire = {
   ping: () => void
-  /** Exchanges PREPARE/READY without the probe becoming the transport — adopting it early would put a sessionless
-   *  wire in the connection's `transport`. */
+  /** Sends on the probe, which isn't the connection's transport yet. */
   send: (frame: Uint8Array<ArrayBuffer>) => void
-  /** Closes it; it tells its owner nothing more. */
-  close: () => void
 }
 
 /** What the open probe tells the upgrade until it closes or is adopted. */
 interface ProbeOwner {
   onProbePong(): void
-  onProbeFrame(frame: ReceivedFrame, byteLength: number): void
+  onProbeFrame(frame: ReceivedFrame): void
   onProbeClosed(): void
 }
 
-type ProbeSession = {
-  upgradeId: string
-  sessionId: string
-  probeHeartbeat: Heartbeat
-}
-
-/** Kept apart, as recovery differs: `emitted` may have reached the server, `not-emitted` leaves the wire usable. */
-type BarrierEmission = 'emitted' | 'not-emitted'
-
-/** What an attempt asks of the connection between its steps. */
-type AttemptHooks = {
-  /** Settles once the RECONCILE in flight has its RECONCILED, which may name a channel the barrier lists. */
-  reconcileSettled: (signal: AbortSignal) => Promise<void>
-  /** Runs once the old wire stops taking sends to emit the barrier. */
-  beforeBarrier: () => void
-  /** The barrier's frame, built as the old wire sends it. */
-  barrier: (session: ProbeSession) => OutboundFrame
-  /** `to` becomes the connection's transport. */
-  adopt: (to: UpgradeTarget) => void
-}
-
-/** How an attempt ended: `'aborted'` before its barrier, its probe gone or never opened; `'not-ready'` without a
- *  matching READY; `'not-emitted'` with its barrier never sent, so the old wire stays usable; `'stranded'` aborted
- *  after its barrier went; `'flipped'` onto the new wire, with the completion frames the probe delivered before, in
- *  order, for the connection to apply before it calls `tryComplete`. */
-type AttemptEnd =
-  | { tag: 'aborted' | 'not-ready' | 'not-emitted' | 'stranded' }
-  | { tag: 'flipped'; completion: ReceivedFrame[] }
-
 /** The wire an upgrade moves FROM: it has to carry the barrier as its last frame. */
 type UpgradeSource = ClientChannelTransport & {
-  emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission>
-  /** When the wire last delivered part of a frame and not its end. */
-  readonly frameCrossingAt: number
+  /** Ends the wire's uplink with `last`, behind everything it holds; it sends nothing after. */
+  seal(last: Uint8Array<ArrayBuffer>): void
+  /** When the wire's uplink last moved bytes, or now while what it sent is out or waits to go again, each within a
+   *  deadline of its own. Till the COMMITTED, the switch waits on it alone: the barrier may be lost on it, whatever
+   *  the downlink delivers. */
+  readonly uplinkActiveAt: number
+  /** When the wire's downlink last delivered bytes. From the COMMITTED, the switch waits on it alone: the FIN comes
+   *  behind them, and a WebSocket alive beside it says nothing of whether the FIN can still come. */
+  readonly downlinkActiveAt: number
 }
 
-/** The wire an upgrade moves TO: it has to be openable without becoming the transport, and
- *  adoptable once the barrier commits. */
+/** The wire an upgrade moves TO: it has to be openable without becoming the transport, and adoptable at the seal. */
 type UpgradeTarget = ClientChannelTransport & {
-  /** Opens a probe, or none once `signal` aborts: one still opening closes. */
-  probe(owner: ProbeOwner, signal: AbortSignal): Promise<ProbeWire | null>
-  adoptProbe(): void
+  /** Opens a probe that sends by the session's `pingInterval`, or none once `signal` aborts: one still opening closes. */
+  probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null>
+  /** The probe becomes the transport. Till the server's COMMITTED, it sends the READY's `earlyBytes` of what the server
+   *  holds for the commit, and holds the rest. */
+  adoptProbe(ready: ReadyPayload): void
 }
-
-type PreparedAttempt = {
-  attempt: AbortController
-  deadline: ReturnType<typeof setTimeout>
-  session: ProbeSession
-}
-
-type ReadyUpgrade = PreparedAttempt & { tag: 'ready' }
-
-type Handoff = {
-  from: UpgradeSource
-  finReceived: boolean
-  committed: boolean
-  bufferedBytes: number
-  bufferedFrames: number
-  deferredOmitted: number[]
-}
-
-type JoiningUpgrade = Handoff & {
-  tag: 'joining'
-  upgradeId: string
-  buffer: { old: ReceivedFrame[]; new: ReceivedFrame[] }
-  joinTimer: ReturnType<typeof setTimeout>
-  oldDeliveredAt: number
-}
-
-type UpgradeState =
-  | { tag: 'idle'; allowed: boolean }
-  | { tag: 'probing'; attempt: AbortController }
-  | (PreparedAttempt & { tag: 'preparing'; settleReady: (payload: ReadyPayload | null) => void })
-  | ReadyUpgrade
-  | (PreparedAttempt & Handoff & { tag: 'pre-flip'; held: ReceivedFrame[] })
-  | JoiningUpgrade
-
-/** The upgrade hands the connection off, before its flip or after. */
-function inHandoff(u: UpgradeState): u is Extract<UpgradeState, { tag: 'pre-flip' | 'joining' }> {
-  return u.tag === 'pre-flip' || u.tag === 'joining'
-}
-
-/** FIN (old wire) and RECONCILED (new wire) complete the join; everything else is payload. */
-function isUpgradeCompletionFrame(frame: ReceivedFrame): boolean {
-  return frame.tag === TAG.FIN || frame.tag === TAG.RECONCILED
-}
-
-/** What a frame a wire delivers is to the connection: `'dispatch'` it outside a flipped handoff; inside one, `'held'`
- *  for the join, `'complete'` to apply as one of the join's completion frames, or `'fallback'` once the handoff's buffer
- *  went past its budget. */
-type HandoffFrame = 'dispatch' | 'held' | 'complete' | 'fallback'
-
-/** What a join releases, in the order the server wrote it: the old wire's frames, then the new wire's. The channels its
- *  RECONCILED left out close unacknowledged between them. */
-type JoinRelease = { old: ReceivedFrame[]; deferredOmitted: number[]; new: ReceivedFrame[] }
 
 /** The connection an upgrade moves from its SSE wire to a WebSocket. */
 interface UpgradeOwner {
-  /** The join didn't complete in time: the connection goes back to SSE. */
-  onHandoffFailed(): void
+  /** The page sealed its SSE wire's uplink: `to` is the transport from here. */
+  swap(to: UpgradeTarget): void
+  /** The SSE wire's FIN came, its last frame: what the WebSocket delivered meanwhile goes, in order. */
+  switched(held: ReceivedFrame[]): void
+  /** The switch failed after the seal: the connection lost both wires. */
+  lost(): void
+  /** The wait after a failed attempt is out: another may start. */
+  maybeUpgrade(): void
 }
 
 type UpgradeOptions = {
   owner: UpgradeOwner
 }
 
-/** The SSE→WS upgrade: a WebSocket probe staged beside the SSE wire, the barrier that ends the old wire, and the join
- *  of both wires' frames once the connection flipped to the new one. The connection runs an attempt with `run`. */
+type AttemptOptions = { sessionId: string; attempt: number; pingInterval: number; oldRound: number }
+
+type UpgradeState =
+  | { tag: 'idle' }
+  | {
+      tag: 'probing'
+      abort: AbortController
+      /** The READY, or null where the attempt ended first. */
+      settleReady: (ready: ReadyPayload | null) => void
+      /** Keeps the probe alive once it opened. */
+      heartbeat: Heartbeat | null
+    }
+  | {
+      tag: 'switching'
+      from: UpgradeSource
+      to: UpgradeTarget
+      /** What `to` delivered, held till `from`'s FIN. */
+      held: ReceivedFrame[]
+      sealedAt: number
+      /** When `to` delivered the server's COMMITTED: null till then. */
+      committedAt: number | null
+      /** How long `from` may move nothing before the switch is given up. */
+      patienceMs: number
+      quietTimer: ReturnType<typeof setTimeout>
+    }
+
+/** The SSE→WS upgrade. It probes: a WebSocket opens beside the SSE wire, and PREPARE/READY stage it at the server for
+ *  the session. It seals: the SSE wire's uplink ends with the BARRIER, and the WebSocket is the transport from then on.
+ *  It switches: the SSE wire's frames go to their channels as they come, the WebSocket's wait for its FIN. Each step
+ *  waits as many round trips as it takes (`patience`), and an attempt that fails is tried again later, later each time
+ *  in a row. */
 class Upgrade implements ProbeOwner {
   private readonly owner: UpgradeOwner
-  /** Only while the connection is open: it goes with the open state it was in (see `forget`). */
-  private state: UpgradeState = { tag: 'idle', allowed: true }
+  /** Only while the connection is open: it goes with the open state it was in (see `stop`). */
+  private state: UpgradeState = { tag: 'idle' }
+  /** In ms, the round trip of the old wire as measured, and of the new one: 0 till its probe opened, a third of its
+   *  open then, from READY on the PREPARE's. The steps wait on the larger, RFC 9000 §8.2.4's rule for two paths. */
+  private oldRound = 0
+  private newRound = 0
+  /** The attempts that failed in a row. */
+  private failures = 0
+  /** While the wait after a failed attempt runs. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor({ owner }: UpgradeOptions) {
     this.owner = owner
   }
 
-  get flipped(): boolean {
-    return this.state.tag === 'joining'
-  }
-
-  /** Hold sends from the barrier until its RECONCILED arrives. */
-  get gatesSends(): boolean {
-    const u = this.state
-    return inHandoff(u) && !u.committed
-  }
-
-  get ready(): boolean {
-    return this.state.tag === 'ready'
-  }
-
-  /** From READY until the join ends, only the upgrade may send a RECONCILE. */
-  get holdsReconcile(): boolean {
-    return this.ready || this.handingOff
-  }
-
-  get handingOff(): boolean {
-    return inHandoff(this.state)
-  }
-
-  /** Close channels omitted by the handoff's RECONCILED when the join ends. */
-  deferOmitted(ixes: number[]): void {
-    const u = this.state
-    if (!inHandoff(u)) return
-    for (const ix of ixes) u.deferredOmitted.push(ix)
-  }
-
-  isLeftWire(transport: ClientChannelTransport): boolean {
-    const u = this.state
-    return u.tag === 'joining' && transport === u.from
-  }
-
-  takeHandoffFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number): HandoffFrame {
-    const u = this.state
-    if (u.tag !== 'joining') return 'dispatch'
-    if (isUpgradeCompletionFrame(frame)) return 'complete'
-    if (source === u.from) {
-      u.oldDeliveredAt = performance.now()
-      u.buffer.old.push(frame)
-    } else {
-      u.buffer.new.push(frame)
-    }
-    // Keep the frame that exceeds the budget in case fallback needs to deliver it.
-    return this.countBufferedFrame(u, byteLength) ? 'held' : 'fallback'
-  }
-
-  /** No attempt is in flight, and none gave the upgrade up for good. */
+  /** No attempt is in flight, and no wait after a failed one runs. */
   get canStart(): boolean {
-    return this.state.tag === 'idle' && this.state.allowed
+    return this.state.tag === 'idle' && this.retryTimer === null
   }
 
-  /** Whether a RECONCILED applies: in a handoff, only the one of its upgrade. */
-  onReconciled(ctrl: ReconciledPayload): boolean {
+  /** From the seal to the old wire's FIN. */
+  get switching(): boolean {
+    return this.state.tag === 'switching'
+  }
+
+  /** Runs one attempt from `from`, whose round trip is `oldRound`, to `to`, `attempt` the number of its probe: it ends
+   *  probing, or switching. */
+  async start(from: UpgradeSource, to: UpgradeTarget, options: AttemptOptions): Promise<void> {
+    assert(this.canStart)
+    this.oldRound = options.oldRound
+    this.newRound = 0
+    const abort = new AbortController()
+    const ready = createDeferred<ReadyPayload | null>()
+    this.state = { tag: 'probing', abort, settleReady: ready.resolve, heartbeat: null }
+    abort.signal.addEventListener('abort', () => ready.resolve(null), { once: true })
+    let payload: ReadyPayload | null = null
+    try {
+      payload = await this.prepare(to, abort, ready.promise, options)
+    } finally {
+      // The attempt's one exit short of the seal: its probe goes with `to`, and the old wire was never touched.
+      if (payload === null) {
+        abort.abort()
+        to.dispose()
+        if (this.probes(abort)) this.fail()
+      }
+    }
+    if (payload !== null) this.seal(from, to, options.attempt, payload)
+  }
+
+  /** How long a step of `n` round trips waits: three times as long, the loss margin of RFC 9000 §8.2.4, within
+   *  `UPGRADE_PATIENCE_MIN_MS` and `UPGRADE_PATIENCE_MAX_MS`. */
+  private patience(n: number): number {
+    const round = Math.max(this.oldRound, this.newRound)
+    return Math.min(UPGRADE_PATIENCE_MAX_MS, Math.max(UPGRADE_PATIENCE_MIN_MS, n * 3 * round))
+  }
+
+  /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on it: its READY, or null where
+   *  the attempt ended first. */
+  private async prepare(
+    to: UpgradeTarget,
+    abort: AbortController,
+    ready: Promise<ReadyPayload | null>,
+    { sessionId, attempt, pingInterval }: AttemptOptions,
+  ): Promise<ReadyPayload | null> {
+    // TCP, TLS and the HTTP upgrade: TLS 1.2 adds one.
+    const openDeadline = setTimeout(() => abort.abort(), this.patience(4))
+    const openStartedAt = performance.now()
+    const probe = await to.probe(this, abort.signal, pingInterval)
+    clearTimeout(openDeadline)
+    if (probe === null || !this.probes(abort)) return null
+    assert(this.state.tag === 'probing')
+    this.newRound = (performance.now() - openStartedAt) / 3
+    const heartbeat = new Heartbeat({
+      intervalMs: pingInterval,
+      // The probe is a WebSocket.
+      pongTimeoutMs: pingDeadline(pingInterval, CHANNEL_TRANSPORT.WS),
+      send: () => probe.ping(),
+      onDead: () => abort.abort(),
+    })
+    this.state.heartbeat = heartbeat
+    heartbeat.start(false)
+    const readyDeadline = setTimeout(() => abort.abort(), this.patience(1))
+    const preparedAt = performance.now()
+    probe.send(encode.prepare({ sessionId, attempt }))
+    const payload = await ready
+    clearTimeout(readyDeadline)
+    heartbeat.stop()
+    if (!this.probes(abort)) return null
+    this.newRound = performance.now() - preparedAt
+    return payload
+  }
+
+  /** The attempt under `abort` is the one probing. */
+  private probes(abort: AbortController): boolean {
+    return this.state.tag === 'probing' && this.state.abort === abort
+  }
+
+  /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport. */
+  private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, ready: ReadyPayload): void {
+    from.seal(encode.barrier(attempt))
+    to.adoptProbe(ready)
+    const patienceMs = this.patience(1)
+    this.state = {
+      tag: 'switching',
+      from,
+      to,
+      held: [],
+      sealedAt: performance.now(),
+      committedAt: null,
+      patienceMs,
+      quietTimer: setTimeout(() => this.onQuiet(), patienceMs),
+    }
+    this.owner.swap(to)
+  }
+
+  /** Whether the switch takes a frame `source` delivered: the new wire's COMMITTED, which its sender acted on already and
+   *  which may come behind the FIN; one of the new wire's, held till the old wire's FIN; and that FIN, which ends the
+   *  switch. The old wire's other frames go to their channels as they come: the server wrote them all before any of the
+   *  new wire's. */
+  takes(frame: ReceivedFrame, source: ClientChannelTransport): boolean {
     const u = this.state
-    if (!inHandoff(u)) return true
-    // The old wire's, to a RECONCILE settled before the barrier that a batch POST carried again (`SseTransport.hold`).
-    if (ctrl.upgradeId === undefined) return false
-    const upgradeId = u.tag === 'pre-flip' ? u.session.upgradeId : u.upgradeId
-    assertProtocol(ctrl.upgradeId === upgradeId, 'RECONCILED of another upgrade')
-    assertProtocol(!u.committed, 'a second RECONCILED of the upgrade')
-    u.committed = true
+    if (frame.tag === TAG.READY) {
+      if (u.tag === 'switching' && source === u.to) u.committedAt = performance.now()
+      return true
+    }
+    if (u.tag !== 'switching') return false
+    if (source === u.to) {
+      u.held.push(frame)
+      return true
+    }
+    if (source !== u.from || frame.tag !== TAG.FIN) return false
+    this.endSwitch(u)
+    this.failures = 0
+    this.owner.switched(u.held)
     return true
   }
 
-  abortAttempt(): void {
+  /** A wire closed: the old one, before its FIN, loses the switch. */
+  onTransportClosed(transport: ClientChannelTransport): void {
     const u = this.state
-    if (u.tag !== 'idle' && u.tag !== 'joining') u.attempt.abort()
+    if (u.tag === 'switching' && transport === u.from) this.owner.lost()
   }
 
-  /** The connection left its open state: ends the attempt or the join, and returns the join it ended. */
-  forget(): JoiningUpgrade | null {
+  /** The connection left its open state, or lost its wire: the attempt fails, or the switch, the old wire with it, and
+   *  what the new wire delivered goes unread. */
+  stop(): void {
     const u = this.state
-    if (u.tag === 'idle') return null
-    if (u.tag === 'joining') {
-      this.endJoin(u)
-      return u
+    if (u.tag === 'probing') {
+      u.abort.abort()
+      this.fail()
+    } else if (u.tag === 'switching') {
+      this.endSwitch(u)
+      this.fail()
     }
-    u.attempt.abort()
-    this.endAttempt(u.attempt)
-    return null
   }
 
-  /** Disable future upgrades and return any undelivered frames from the old wire. */
-  abandon(): Omit<JoinRelease, 'new'> | null {
-    const abandoned = this.forget()
-    this.state = { tag: 'idle', allowed: false }
-    if (abandoned === null) return null
-    return { old: abandoned.buffer.old, deferredOmitted: abandoned.deferredOmitted }
+  /** As `stop`, and no attempt is tried again: the connection closed. */
+  dispose(): void {
+    this.stop()
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer)
   }
 
-  /** Counts a frame into the handoff's buffer; false once the buffer is past its budget. */
-  private countBufferedFrame(u: Handoff, byteLength: number): boolean {
-    u.bufferedFrames += 1
-    u.bufferedBytes += byteLength
-    return u.bufferedFrames <= UPGRADE_HANDOFF_BUFFER_FRAMES && u.bufferedBytes <= UPGRADE_HANDOFF_BUFFER_BYTES
+  /** An attempt ended short of the old wire's FIN: the next may start once `patience(1)` doubled for each failure in a
+   *  row went by, at most `UPGRADE_RETRY_MAX_MS`. */
+  private fail(): void {
+    this.state = { tag: 'idle' }
+    this.failures++
+    const wait = Math.min(this.patience(1) * 2 ** (this.failures - 1), UPGRADE_RETRY_MAX_MS)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.owner.maybeUpgrade()
+    }, wait)
+  }
+
+  private endSwitch(u: Extract<UpgradeState, { tag: 'switching' }>): void {
+    clearTimeout(u.quietTimer)
+    this.state = { tag: 'idle' }
+    u.from.detachHeartbeat()
+    u.from.abandonActiveTransport()
+    u.from.dispose()
   }
 
   onProbePong(): void {
     const u = this.state
-    if (u.tag === 'preparing' || u.tag === 'ready' || u.tag === 'pre-flip') u.session.probeHeartbeat.resetPong()
+    if (u.tag === 'probing') u.heartbeat?.resetPong()
   }
 
-  onProbeFrame(frame: ReceivedFrame, byteLength: number): void {
+  onProbeFrame(frame: ReceivedFrame): void {
     const u = this.state
-    if (frame.tag === TAG.READY) {
-      if (u.tag === 'preparing') u.settleReady(frame.payload)
-      return
-    }
-    if (u.tag !== 'pre-flip') return
-    // Apply completion frames only after the probe becomes the active transport.
-    u.held.push(frame)
-    if (!this.countBufferedFrame(u, byteLength)) u.attempt.abort()
+    if (u.tag === 'probing' && frame.tag === TAG.READY && frame.payload !== null) u.settleReady(frame.payload)
   }
 
   onProbeClosed(): void {
-    this.abortAttempt()
-  }
-
-  handleFin(): JoinRelease | null {
     const u = this.state
-    if (!inHandoff(u)) return null
-    u.finReceived = true
-    return this.tryComplete()
+    if (u.tag === 'probing') u.abort.abort()
   }
 
-  tryComplete(): JoinRelease | null {
+  private onQuiet(): void {
     const u = this.state
-    if (u.tag !== 'joining' || !u.finReceived || !u.committed) return null
-    this.endJoin(u)
-    return { old: u.buffer.old, deferredOmitted: u.deferredOmitted, new: u.buffer.new }
-  }
-
-  private endAttempt(attempt: AbortController): void {
-    const u = this.state
-    if (u.tag === 'idle' || u.tag === 'joining' || u.attempt !== attempt) return
-    if (u.tag !== 'probing') clearTimeout(u.deadline)
-    this.state = { tag: 'idle', allowed: true }
-  }
-
-  private endJoin(u: JoiningUpgrade): void {
-    clearTimeout(u.joinTimer)
-    this.state = { tag: 'idle', allowed: true }
-    retireOldWire(u.from)
-  }
-
-  /** Runs one attempt from `from` to `to`, its steps in order: the probe staged, the RECONCILE in flight settled, the
-   *  barrier emitted, then the flip. A `to` it didn't hand to `adopt` it disposes. */
-  async run(
-    from: UpgradeSource,
-    to: UpgradeTarget,
-    { sessionId, pingInterval, attempt: probeAttempt }: { sessionId: string; pingInterval: number; attempt: number },
-    hooks: AttemptHooks,
-  ): Promise<AttemptEnd> {
-    assert(this.state.tag === 'idle')
-    const attempt = new AbortController()
-    this.state = { tag: 'probing', attempt }
-    let adopted = false
-    try {
-      const ready = await this.stage(to, { sessionId, attempt: probeAttempt }, pingInterval, attempt)
-      if (ready === 'no-probe') return { tag: 'aborted' }
-      if (ready === 'not-ready') return { tag: 'not-ready' }
-      await hooks.reconcileSettled(attempt.signal)
-      if (attempt.signal.aborted) return { tag: 'aborted' }
-      this.state = {
-        ...ready,
-        tag: 'pre-flip',
-        from,
-        finReceived: false,
-        committed: false,
-        held: [],
-        bufferedBytes: 0,
-        bufferedFrames: 0,
-        deferredOmitted: [],
-      }
-      hooks.beforeBarrier()
-      const emission = await from.emitBarrier(() => hooks.barrier(ready.session), attempt.signal)
-      if (emission === 'not-emitted') return { tag: 'not-emitted' }
-      if (attempt.signal.aborted) return { tag: 'stranded' }
-      hooks.adopt(to)
-      adopted = true
-      return { tag: 'flipped', completion: this.flip(to) }
-    } finally {
-      // A target it didn't adopt goes with it: its probe closes with the attempt, then its page listener.
-      if (!adopted) {
-        attempt.abort()
-        to.dispose()
-      }
-      this.endAttempt(attempt)
-    }
-  }
-
-  /** Opens `to`'s probe and exchanges PREPARE/READY on it: the session its barrier commits, or why not.
-   *  `'no-probe'`: no probe opened, or the attempt aborted meanwhile; `'not-ready'`: no matching READY came, and the
-   *  attempt is aborted. */
-  private async stage(
-    to: UpgradeTarget,
-    { sessionId, attempt: probeAttempt }: { sessionId: string; attempt: number },
-    pingInterval: number,
-    attempt: AbortController,
-  ): Promise<ReadyUpgrade | 'no-probe' | 'not-ready'> {
-    const probe = await to.probe(this, attempt.signal)
-    if (attempt.signal.aborted || !probe) {
-      probe?.close()
-      return 'no-probe'
-    }
-    assert(this.state.tag === 'probing' && this.state.attempt === attempt)
-    const probeHeartbeat = this.keepProbeAlive(probe, attempt, pingInterval)
-    const upgradeId = randomUuid()
-    const session = { upgradeId, sessionId, probeHeartbeat }
-    const ready = createDeferred<ReadyPayload | null>()
-    const onAbort = () => ready.resolve(null)
-    attempt.signal.addEventListener('abort', onAbort, { once: true })
-    const deadline = setTimeout(() => attempt.abort(), UPGRADE_ATTEMPT_TIMEOUT_MS)
-    this.state = { tag: 'preparing', attempt, deadline, session, settleReady: ready.resolve }
-    try {
-      probe.send(encode.prepare({ upgradeId, sessionId, attempt: probeAttempt }))
-      const answer = await ready.promise
-      if (!answer || attempt.signal.aborted) {
-        attempt.abort()
-        return 'not-ready'
-      }
-      assertProtocol(answer.upgradeId === upgradeId, 'READY of another upgrade')
-    } finally {
-      attempt.signal.removeEventListener('abort', onAbort)
-    }
-    const prepared: ReadyUpgrade = { tag: 'ready', attempt, deadline, session }
-    this.state = prepared
-    return prepared
-  }
-
-  /** The probe is nobody's transport yet, so it has no heartbeat of its own: this one keeps it
-   *  alive until the flip adopts it, and any death — its own or the attempt's — closes both. */
-  private keepProbeAlive(probe: ProbeWire, attempt: AbortController, intervalMs: number): Heartbeat {
-    const heartbeat = new Heartbeat({
-      intervalMs,
-      // The probe is a WebSocket.
-      pongTimeoutMs: pingDeadline(intervalMs, CHANNEL_TRANSPORT.WS),
-      send: () => probe.ping(),
-      onDead: () => attempt.abort(),
-    })
-    heartbeat.start(false)
-    attempt.signal.addEventListener(
-      'abort',
-      () => {
-        heartbeat.stop()
-        probe.close()
-      },
-      { once: true },
-    )
-    return heartbeat
-  }
-
-  /** Adopt the probe and buffer its payload frames before handing off any completion frames. */
-  private flip(to: UpgradeTarget): ReceivedFrame[] {
-    const u = this.state
-    assert(u.tag === 'pre-flip')
-    const { tag, attempt, deadline, session, held, ...handoff } = u
-    clearTimeout(deadline)
-    session.probeHeartbeat.stop()
-    const buffer: JoiningUpgrade['buffer'] = { old: [], new: [] }
-    const completion: ReceivedFrame[] = []
-    for (const frame of held) {
-      if (isUpgradeCompletionFrame(frame)) completion.push(frame)
-      else buffer.new.push(frame)
-    }
-    this.state = {
-      ...handoff,
-      tag: 'joining',
-      upgradeId: session.upgradeId,
-      buffer,
-      oldDeliveredAt: performance.now(),
-      joinTimer: setTimeout(() => this.onJoinTimeout(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS),
-    }
-    to.adoptProbe()
-    return completion
-  }
-
-  private onJoinTimeout(): void {
-    const u = this.state
-    assert(u.tag === 'joining')
-    // Wait for a full quiet interval on the old wire, excluding PONGs, before giving up on its FIN.
-    const quiet = u.finReceived ? Infinity : performance.now() - Math.max(u.oldDeliveredAt, u.from.frameCrossingAt)
-    if (quiet < UPGRADE_HANDOFF_JOIN_TIMEOUT_MS) {
-      u.joinTimer = setTimeout(() => this.onJoinTimeout(), UPGRADE_HANDOFF_JOIN_TIMEOUT_MS - quiet)
+    assert(u.tag === 'switching')
+    // The switch gives up once the old wire moved nothing for a full patience: its uplink, which carries the barrier,
+    // till the COMMITTED; its downlink, which carries the FIN, from then.
+    const movedAt =
+      u.committedAt === null
+        ? Math.max(u.sealedAt, u.from.uplinkActiveAt)
+        : Math.max(u.committedAt, u.from.downlinkActiveAt)
+    const quiet = performance.now() - movedAt
+    if (quiet < u.patienceMs) {
+      u.quietTimer = setTimeout(() => this.onQuiet(), u.patienceMs - quiet)
       return
     }
-    this.owner.onHandoffFailed()
+    this.owner.lost()
   }
-}
-
-function retireOldWire(transport: ClientChannelTransport): void {
-  transport.detachHeartbeat()
-  transport.abandonActiveTransport()
-  transport.dispose()
 }

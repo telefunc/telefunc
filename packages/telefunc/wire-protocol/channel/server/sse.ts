@@ -256,7 +256,7 @@ class SseServerTransport {
     if (!wire) return refuse(REFUSED.noWire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
     const drain = this.drain(wire, reader, (outcome) => {
-      if (shouldSendReconciled(outcome, wire)) this.mux.sendReconciled(outcome)
+      if (!wire.closed) this.mux.sendReconciled(wire, outcome)
     })
     wire.pendingDispatches.add(drain)
     try {
@@ -298,9 +298,10 @@ class SseServerTransport {
   private async runStreamResponse(wire: SseWire, reader: FrameReader): Promise<void> {
     try {
       await this.drain(wire, reader, async (outcome) => {
-        if (!shouldSendReconciled(outcome, wire)) return
+        // A closed wire has nothing to say.
+        if (wire.closed) return
         await this.settlePendingDispatches(wire)
-        this.mux.sendReconciled(outcome)
+        this.mux.sendReconciled(wire, outcome)
       })
     } catch (err) {
       // The body ended mid-frame; this promise is fire-and-forget, so a rethrow would be unhandled.
@@ -490,12 +491,6 @@ function faultOf(err: unknown): Fault | null {
 function reportDispatchBug(err: unknown): void {
   if (err instanceof OversizeFrameError || err instanceof StreamTruncatedError) return
   handleCallbackBug(err)
-}
-
-/** A closed SSE wire has nothing to say — except on a barrier commit, where the RECONCILED is
- *  bound for the WS and this wire's own retirement is exactly what the upgrade just did. */
-function shouldSendReconciled(outcome: ReconcileOutcome, wire: SseWire): boolean {
-  return outcome.deliverTo !== wire || !wire.closed
 }
 
 /** Each refusal of the page's requests, by what the page does about it (`RefusalKind`). */
