@@ -79,8 +79,9 @@ export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
 export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
- *  with 1001, as a browser does for a page that unloads, and the page will come back. */
+/** The close code of a WebSocket its page closes for good, sent with the leave request, which Firefox drops as a tab
+ *  closes. Not 1000 or 1001: a proxy that restarts closes its sockets with 1001, as a browser does for a page that
+ *  unloads, and the page will come back. */
 export const WS_CLOSE_PAGE_LEFT = 4000
 
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses

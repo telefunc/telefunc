@@ -5,8 +5,8 @@ export type { Refusal, RefusalContentType }
 import { STATUS_BODY_MALFORMED_REQUEST } from '../shared/constants.js'
 import { END_CAUSE, refusalCauseOf, type RefusalCause } from './channel/endCause.js'
 
-/** The media type of Telefunc's own refusals of the page's SSE requests, so that the page tells them from an answer of
- *  anything in front of the server, at the headers, from any origin (`Content-Type` is a CORS-safelisted response
+/** The media type of Telefunc's own refusals of the page's channel requests, so that the page tells them from an answer
+ *  of anything in front of the server, at the headers, from any origin (`Content-Type` is a CORS-safelisted response
  *  header). Used unregistered until its owner registers it (RFC 6838 section 3.2, the vendor tree); a registration
  *  states UTF-8 text, the parameter `kind` and its four values, `channel`, `cause` and `reason`. */
 const REFUSAL_MEDIA_TYPE = 'text/vnd.telefunc.refusal'
@@ -28,7 +28,8 @@ const WIRE_END_PARAMETERS = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/
  *  - `retry`: the server no longer has the request's wire, a loss; the frames go again on the next wire.
  *  - `frames`: the server ended a channel, named by `channel`, or the page's session, named by none. Only a wire's own
  *    end carries it (`wireEnd`), never a request's answer.
- *  - `route`: the server doesn't serve the page's SSE requests so; the page leaves SSE for this connection.
+ *  - `route`: the server doesn't serve or can't read the page's channel request; on SSE, the page leaves SSE for this
+ *    connection.
  *  - `reload`: the server runs another wire version. */
 type RefusalKind = 'retry' | 'frames' | 'route' | 'reload'
 

@@ -26,7 +26,9 @@ import {
 } from '../../../wire-protocol/constants.js'
 import { isCallWant, isChannelId, type CallWant } from '../../../wire-protocol/wire/payloads.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
-import { handleSseChannelRequest, type SseChannelHttpResponse } from '../../../wire-protocol/channel/server/sse.js'
+import { handleSseChannelRequest } from '../../../wire-protocol/channel/server/sse.js'
+import { handleChannelLeaveRequest } from '../../../wire-protocol/channel/server/leave.js'
+import type { ChannelHttpResponse } from '../../../wire-protocol/channel/server/channelHttpResponse.js'
 import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
 import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from '../shield.js'
 import { toPathKey } from '../../../utils/pathKey.js'
@@ -71,10 +73,10 @@ type ParseResult =
       /** The wants of the page's broadcasts the server hasn't confirmed to it, where there are any. */
       wants: CallWant[] | undefined
       resolveRequest: (telefunction: Telefunction) => ResolvedRequest
-      isSseRequest: false
+      isChannelRequest: false
       isMalformedRequest: false
     }
-  | { isMalformedRequest: false; isSseRequest: true; sseResponse: SseChannelHttpResponse }
+  | { isMalformedRequest: false; isChannelRequest: true; channelResponse: ChannelHttpResponse }
   /** `refusal`: Telefunc's own, which the answer marks. */
   | { isMalformedRequest: true; refusal?: Refusal }
 
@@ -92,8 +94,12 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
     return { isMalformedRequest: true, refusal: REQUEST_KIND_REFUSAL }
   }
   if (requestKind === REQUEST_KIND.SSE) {
-    const sseResponse = await handleSseChannelRequest(request, readable)
-    return { isMalformedRequest: false, isSseRequest: true, sseResponse }
+    const channelResponse = await handleSseChannelRequest(request, readable)
+    return { isMalformedRequest: false, isChannelRequest: true, channelResponse }
+  }
+  if (requestKind === REQUEST_KIND.LEAVE) {
+    const channelResponse = await handleChannelLeaveRequest(request, readable)
+    return { isMalformedRequest: false, isChannelRequest: true, channelResponse }
   }
 
   // Body + base reviver context (file handling differs between binary and text; channels are the same).
@@ -128,7 +134,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
     telefuncFilePath: envelope.telefuncFilePath,
     telefunctionName: envelope.telefunctionName,
     wants: parsedWants.wants,
-    isSseRequest: false,
+    isChannelRequest: false,
     isMalformedRequest: false,
     resolveRequest(telefunction) {
       const { requestTypes } = getServerExtensionTypes()

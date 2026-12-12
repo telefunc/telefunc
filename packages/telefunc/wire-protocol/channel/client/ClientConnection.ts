@@ -158,7 +158,8 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  dispose(): void
+  /** `pageLeft`: the page left for good, which a WebSocket says in its close code. */
+  dispose(reason?: 'pageLeft'): void
 }
 
 /** What a session's channels send through, one connection per set of transports: it encodes each channel's frames and
