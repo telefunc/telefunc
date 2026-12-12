@@ -7,7 +7,14 @@ import { textDecoder } from '../../../wire/envelope.js'
 import { SERIALIZER_PREFIX_PROMISE } from '../../../constants.js'
 import { readGenerator } from './asyncGenerator.js'
 
-const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
+type PromiseRevived = ReturnType<ReviverType<PromiseContract, ClientReviverContext>['revive']> & {
+  /** Guarded explicit close for `closeHandlers` only; `close` stays source-only so GC never retains `value`. */
+  closeCall?: () => void
+}
+
+const promiseReviver: Omit<ReviverType<PromiseContract, ClientReviverContext>, 'revive'> & {
+  revive: (metadata: PromiseContract['metadata'], context: ClientReviverContext) => PromiseRevived
+} = {
   prefix: SERIALIZER_PREFIX_PROMISE,
   revive: (metadata, context) => {
     const source = context.receiveStream(metadata)
@@ -27,10 +34,11 @@ const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
     })
     // Suppress unhandled-rejection noise for multiplexed promises a caller never awaits.
     promise.catch(() => {})
-    if (metadata.call) addAsyncGeneratorMethods(promise, { stop: cancel })
+    const closeCall = metadata.call ? addAsyncGeneratorMethods(promise, { stop: cancel }) : undefined
     return {
       value: promise,
       close: cancel,
+      closeCall,
       abort,
       onEnd: (callback: () => void) => {
         onGeneratorEnd = callback
