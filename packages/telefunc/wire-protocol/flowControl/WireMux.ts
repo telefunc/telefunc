@@ -6,7 +6,7 @@ import { assert } from '../../utils/assert.js'
 import { WIRE_PIECE_MIN_BYTES } from '../constants.js'
 import type { Receipt } from '../wire/frame.js'
 import type { PathEstimate } from './PathEstimate.js'
-import { readU16 } from '../wire/header.js'
+import { SEQ_OFFSET, SEQ_SPAN, readU16, readU32 } from '../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag } from '../wire/tags.js'
 import { PIECE_HEADER_BYTES, sliceBytes } from '../wire/fragments.js'
 
@@ -17,9 +17,8 @@ const CONTROL_LANE = -2
 interface WireQueue {
   /** How many of channel `ix`'s publishes wait here, counted by their heads: its newest ones. */
   waitingPublishes(ix: number): number
-  /** Drops channel `ix`'s publishes that wait here, but its oldest `keep`; with `upTo`, only those among its oldest
-   *  `upTo`. */
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void
+  /** Drops channel `ix`'s publishes at `seqs` that wait here, each head with its body. */
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void
   /** Drops what of channel `ix` waits here, receipts too: from its oldest publish on, or from the start. */
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void
   /** For an aborted channel: drops channel `ix`'s lossy sends and publishes of which the socket has been given no byte,
@@ -239,9 +238,10 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return count
   }
 
-  /** Drops channel `ix`'s publishes that wait, but its oldest `keep`; with `upTo`, only those among its oldest `upTo`. */
-  dropPublishes(ix: number, keep: number, upTo = Number.POSITIVE_INFINITY): void {
-    let heads = 0
+  /** Drops channel `ix`'s publishes at `seqs` that wait, each head with its body. A head carries its seq's low 32 bits,
+   *  which no two publishes a lane holds share. */
+  dropPublishes(ix: number, seqs: readonly number[]): void {
+    const dropping = new Set(seqs.map((seq) => seq % SEQ_SPAN))
     let bodyNext = false
     this.removeIn(ix, (frame) => {
       if (bodyNext) {
@@ -249,9 +249,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
         return true
       }
       if (frame[0] !== TAG.PUBLISH_TO) return false
-      bodyNext = heads >= keep && heads < upTo
-      heads++
-      return bodyNext
+      return (bodyNext = dropping.has(readU32(frame, SEQ_OFFSET)))
     })
   }
 

@@ -1,10 +1,12 @@
-export { ChannelMux, getChannelMux }
+export { CHANNEL_MUX, ChannelMux, getChannelMux, hostLocal }
 export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, SessionHold, Wire, WireClose }
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
+import { getRawContext } from '../../../node/server/context/context.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
   MAX_CHANNELS_PER_CONNECTION,
@@ -38,7 +40,7 @@ import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { countsFrontier } from '../../flowControl/PathEstimate.js'
 import { Fragments } from '../../wire/fragments.js'
 import { creditWindowOf } from '../../flowControl/credit.js'
-import { WireSender } from './WireSender.js'
+import { WireSender, type WireSenderOwner } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
 import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
@@ -143,8 +145,6 @@ type WireEntry = {
   transport: ServerTransport<unknown>
   /** One per wire: the peers of every reconcile on this wire share it. */
   sender: WireSender
-  /** The request that opened the wire, where one did. */
-  request: Request | undefined
   /** The session this wire can act for, or null before it claims one or after it loses ownership. */
   holds: Session | null
   /** Close reason, or null while open. Queued receives check it before dispatch. */
@@ -156,12 +156,30 @@ type WireEntry = {
   drainedBy: WireEntry | null
 }
 
+/** The context key of a server that hosts its own channels: a Cloudflare session DO's end with it. */
+const CHANNEL_MUX = Symbol.for('telefunc.channelMux')
+
 function getChannelMux(): ChannelMux {
-  return getGlobals().mux
+  // A context's keys are symbols each adapter types itself: `Context` types every value `unknown`.
+  return (getRawContext()?.[CHANNEL_MUX] as ChannelMux | undefined) ?? getGlobals().mux
 }
 
-/** Owns channels, sessions, and wire state across the server's transports. */
-class ChannelMux implements UpgradeStagesOwner {
+/** One value per host: one per process on Node/Bun/Deno, one per session Durable Object on Cloudflare. */
+function hostLocal<T>(key: symbol, init: (host: { id: string | null }) => T): T {
+  const mux = getChannelMux()
+  // `hostLocals` holds each value under its own key, a type a `Map` can't tie to its key.
+  return getOrCreate(mux.hostLocals, key, () => init({ id: mux.hostId })) as T
+}
+
+type ChannelMuxOptions = { hostId?: string }
+
+/** The server's channel kernel: it owns the channels, the sessions and each wire's state. Transports report a wire
+ *  through `onWireOpen` and name it by identity from then on; a deployment with several instances relies on sticky
+ *  sessions at its load balancer. */
+class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
+  /** Its session Durable Object's id on Cloudflare, else null. */
+  readonly hostId: string | null
+  readonly hostLocals = new Map<symbol, unknown>()
   /** Only calls from the session that carried a channel can change what its page wants. */
   private readonly channels = new Map<string, { channel: ServerChannel; session?: string }>()
   /** The channels a reconcile named before they registered, which `registerChannel` attaches. */
@@ -186,6 +204,10 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Resolved lazily so the mux can be constructed at module-load (the globalObject factory
    *  runs before `serverConfig` is initialized). */
   private resolvedOptions: MuxServerOptions | null = null
+
+  constructor({ hostId }: ChannelMuxOptions = {}) {
+    this.hostId = hostId ?? null
+  }
 
   private get options(): MuxServerOptions {
     return (this.resolvedOptions ??= resolveMuxServerOptions())
@@ -267,7 +289,7 @@ class ChannelMux implements UpgradeStagesOwner {
 
   // ── Wire lifecycle (transport-facing) ───────────────────────────────
 
-  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>, request?: Request): void {
+  onWireOpen<TWire>(wire: TWire, transport: ServerTransport<TWire>): void {
     const recvBacklog = new RecvBacklog()
     const attaching = new Set<ServerChannel>()
     const entry: WireEntry = {
@@ -286,6 +308,7 @@ class ChannelMux implements UpgradeStagesOwner {
       },
       transport: transport as ServerTransport<unknown>,
       sender: new WireSender({
+        owner: this,
         wire,
         transport: transport as ServerTransport<unknown>,
         pingInterval: this.options.pingInterval,
@@ -293,7 +316,6 @@ class ChannelMux implements UpgradeStagesOwner {
         attaching,
         onPastBacklog: () => this.endFault(wire, { scope: 'loss' }),
       }),
-      request,
       holds: null,
       closed: null,
       drains: null,
@@ -585,6 +607,10 @@ class ChannelMux implements UpgradeStagesOwner {
     } finally {
       entry.state.recvBacklog.add(channelOf(rawFrame), -byteLength, -1)
     }
+  }
+
+  terminateWire(wire: Wire): void {
+    this.endFault(wire, { scope: 'session', cause: 'unreadable' })
   }
 
   /** Ends the affected channel or session and closes the wire when the fault requires it. */
@@ -892,7 +918,7 @@ class ChannelMux implements UpgradeStagesOwner {
     for (const handle of session.channels.values()) {
       const replay = handle.channel._replayBuffer
       if (replay === null) continue
-      handle.peer = new IndexedPeer({ sender: probe.sender, index: handle.ix, replay, request: probe.request })
+      handle.peer = new IndexedPeer({ sender: probe.sender, index: handle.ix, replay })
       handle.channel._movePeer(handle.peer)
     }
     retired.sender.seal(encode.fin())
@@ -1078,13 +1104,13 @@ class ChannelMux implements UpgradeStagesOwner {
   private attachChannel(
     channel: ServerChannel,
     open: ReconcileOpenEntry,
-    { sender, request }: WireEntry,
+    { sender }: WireEntry,
     replay: boolean,
   ): ChannelHandle | null {
     const buffer = channel._replayBuffer
     if (buffer === null) return null
     const endMissing = channel._onPageAttach(buffer, open.lastSeq)
-    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer, request })
+    const peer = new IndexedPeer({ sender, index: open.ix, replay: buffer })
     if (replay) for (const frame of buffer.getAfter(open.lastSeq)) sender.send(frame)
     channel._attachPeer(peer, open, endMissing)
     if (this.ended.has(channel)) this.ended.keep(channel, null)

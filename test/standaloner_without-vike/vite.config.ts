@@ -11,5 +11,5 @@ export default defineConfig({
   plugins: [telefunc(), standaloner()],
   // Only the SSR build uses server.ts as an entry.
   optimizeDeps: { entries: [] },
-  build: { ssr: true, outDir: 'dist/server', rollupOptions: { input: { index: 'server.ts' } } },
+  build: { ssr: true, outDir: 'dist/server', rolldownOptions: { input: { index: 'server.ts' } } },
 })

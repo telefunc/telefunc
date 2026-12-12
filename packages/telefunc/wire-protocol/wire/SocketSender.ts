@@ -394,8 +394,8 @@ class SocketSender implements WireQueue {
     return this.mux.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    this.mux.dropPublishes(ix, keep, upTo)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.mux.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {

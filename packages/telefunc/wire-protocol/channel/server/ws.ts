@@ -30,7 +30,6 @@ function getTelefuncChannelOptions({
   bufferedAmount?: (peer: Peer) => number | undefined
   copiesOnSend?: boolean
 } = {}) {
-  const mux = getChannelMux()
   enableWebSocket()
   const transport: ServerTransport<Peer> = {
     /** Persistent bidirectional WebSocket: no out-of-band POSTs to route, so no need for a
@@ -53,6 +52,7 @@ function getTelefuncChannelOptions({
   // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as a loss, through the mux's one
   // close, so that it can't cut an end already going. The upgrade hook has no guard: neither `readableHost()` nor
   // `upgradeRefusal()` throws, and the adapters' own `upgrade` builds the peer's context.
+  // Each Cloudflare session Durable Object has its own mux. These hooks serve every session in the isolate.
   const hooks = defineHooks<Omit<Hooks, 'ping' | 'pong'>>({
     upgrade: (request) => {
       const host = readableHost(request)
@@ -64,29 +64,28 @@ function getTelefuncChannelOptions({
     // A throw in `open` comes before the mux has the peer, where nothing else would close it.
     open: guardCrosswsHook(
       (peer) => {
-        const request = peer.request
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
-        if (!namesWireVersion(request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
-        mux.onWireOpen(peer, transport, request)
+        if (!namesWireVersion(peer.request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
+        getChannelMux().onWireOpen(peer, transport)
       },
       terminate,
       handleError,
     ),
     message: guardCrosswsHook(
-      (peer, message: Message) => mux.onWireMessage(peer, message.uint8Array() as Uint8Array<ArrayBuffer>),
-      (peer) => mux.endFault(peer, { scope: 'loss' }),
+      (peer, message: Message) => getChannelMux().onWireMessage(peer, message.uint8Array() as Uint8Array<ArrayBuffer>),
+      (peer) => getChannelMux().endFault(peer, { scope: 'loss' }),
       handleError,
     ),
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
       (peer, details: Parameters<Hooks['close']>[1]) =>
-        mux.onWireClosed(peer, details.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
+        getChannelMux().onWireClosed(peer, details.code === WS_CLOSE_PAGE_LEFT ? 'pageLeft' : 'transient'),
       null,
       handleError,
     ),
-    error: guardCrosswsHook((peer) => mux.onWireClosed(peer, 'transient'), null, handleError),
-    drain: guardCrosswsHook((peer) => mux.onWireDrain(peer), null, handleError),
+    error: guardCrosswsHook((peer) => getChannelMux().onWireClosed(peer, 'transient'), null, handleError),
+    drain: guardCrosswsHook((peer) => getChannelMux().onWireDrain(peer), null, handleError),
   })
   return {
     hooks,

@@ -36,6 +36,30 @@ describe('prepare()', () => {
         },
         {
           "groups": null,
+          "jobCmd": "pnpm run test:released-api",
+          "jobName": "Released API",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": null,
+        },
+        {
+          "groups": null,
+          "jobCmd": "pnpm run test:redis-stores",
+          "jobName": "Redis stores",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": null,
+        },
+        {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Vite",
           "jobSetups": [
@@ -87,6 +111,22 @@ describe('prepare()', () => {
                   "job": "Vite",
                 },
               },
+              "testFilePath": "examples/room/.test-dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Vite",
+                },
+              },
+              "testFilePath": "examples/room/.test-preview.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Vite",
+                },
+              },
               "testFilePath": "examples/vike/.test-dev.test.ts",
             },
             {
@@ -127,6 +167,22 @@ describe('prepare()', () => {
                   "job": "Vite",
                 },
               },
+              "testFilePath": "test/standaloner_without-vike/test-preview-http.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Vite",
+                },
+              },
+              "testFilePath": "test/standaloner_without-vike/test-preview-manual.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Vite",
+                },
+              },
               "testFilePath": "test/standaloner_without-vike/test-preview.test.ts",
             },
           ],
@@ -136,6 +192,8 @@ describe('prepare()', () => {
             "Bun and Deno": [
               ".test-preview.channel.bun.test.ts",
               ".test-preview.channel.deno.test.ts",
+              ".test-preview.room.bun.test.ts",
+              ".test-preview.room.deno.test.ts",
             ],
             "Cloudflare, SSE": [
               ".test-preview.binary-inline.sse.cloudflare.test.ts",
@@ -149,6 +207,15 @@ describe('prepare()', () => {
             "Docker": [
               ".test-docker.binary-inline.sse.test.ts",
               ".test-docker.binary-inline.ws.test.ts",
+            ],
+            "Docker, Redis": [
+              ".test-docker.redis-room.test.ts",
+              ".test-docker.redis-cluster.test.ts",
+            ],
+            "Room and publish": [
+              ".test-preview.room-redis.ws.test.ts",
+              ".test-preview.room-timeouts.ws.test.ts",
+              ".test-preview.publish.ws.test.ts",
             ],
             "binary-inline, SSE and Node adapters": [
               ".test-preview.binary-inline.sse.test.ts",
@@ -259,6 +326,22 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-docker.binary-inline.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-docker.redis-cluster.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-docker.redis-room.test.ts",
             },
             {
               "localConfig": {
@@ -410,6 +493,46 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
+              "testFilePath": "test/playground-stream/.test-preview.publish.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room-redis.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room-timeouts.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room.bun.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room.deno.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
               "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.test.ts",
             },
             {
@@ -505,6 +628,14 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/@cloudflare_vite-plugin_without-vike/test-preview.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Cloudflare",
+                },
+              },
+              "testFilePath": "test/cloudflare-serve/test-dev.test.ts",
             },
           ],
         },

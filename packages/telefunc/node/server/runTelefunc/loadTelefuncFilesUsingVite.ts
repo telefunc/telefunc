@@ -1,4 +1,4 @@
-export { loadTelefuncFilesUsingVite, applyViteBuildConfig }
+export { loadTelefuncFilesUsingVite, applyViteBuildConfig, preloadBundledEntry }
 
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -10,6 +10,7 @@ import { applyManifest, loadTelefuncFilesWithImportBuild } from './loadTelefuncF
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
 import { config } from '../serverConfig.js'
+import { handleError } from './handleError.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
 
@@ -106,6 +107,16 @@ async function importProductionEntry(): Promise<void> {
 // `true` only where Vite bundles Telefunc: neither Node nor another bundler sees this import (pluginBundledEntry.ts)
 async function importBundledEntry() {
   if (globalThis.__TELEFUNC__IS_BUNDLED) await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:bundled-entry')
+}
+
+/** For an adapter that runs the bundled entry at start, in dev too as the extensions' server entries
+ *  (pluginBundledEntry.ts). A failed load is logged here once and doesn't reject; a telefunction call still answers 500. */
+async function preloadBundledEntry(): Promise<void> {
+  try {
+    await importBundledEntry()
+  } catch (err) {
+    handleError(err)
+  }
 }
 
 function assertViteEntry(moduleExports: unknown, viteProvider: string): ViteEntry {

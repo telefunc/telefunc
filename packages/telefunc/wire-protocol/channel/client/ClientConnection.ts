@@ -2,6 +2,7 @@ export { ClientConnection }
 export type {
   ClientChannelTransport,
   ClientConnectionOptions,
+  DueWant,
   MuxChannel,
   MuxConnection,
   OutboundFrame,
@@ -54,6 +55,8 @@ interface MuxChannel {
   /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
   _onDemand(axes: number, round: number): void
   _onEnded(err?: Error): void
+  /** The channel's wire went away, and the connection reconnects. */
+  _onTransportDisconnect(): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
   /** What it declares each time it attaches: its credits and, for a broadcast, its want. */
@@ -94,6 +97,8 @@ interface MuxConnection {
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
   sendWant(channel: MuxChannel, want: Want): void
+  /** `channel` declares its want as this task ends, or before the page sends a channel's frame or calls the server. */
+  wantDue(channel: DueWant): void
   /** The server confirmed every want `channel` sent: a call carries none of it. */
   wantSettled(channel: MuxChannel): void
   unregister(channel: MuxChannel): void
@@ -161,6 +166,9 @@ type ClientChannelTransport = {
   dispose(): void
 }
 
+/** A channel whose want changed in this task, which it declares once. */
+type DueWant = { _declareWant(): void }
+
 /** What a session's channels send through, one connection per set of transports: it encodes each channel's frames and
  *  hands them to its send queue; the wire lifecycle carries them. */
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
@@ -227,6 +235,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     data: T,
     onQueued?: (seq: number) => void,
   ): { seq: number; byteLength: number } | null {
+    this.session.declareWantsDue()
     return this.sendQueue.sendSequenced(channel, kind, ({ ix }, seq) => encodeFrame(ix, data, seq), onQueued)
   }
 
@@ -313,6 +322,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   sendWant(channel: MuxChannel, want: Want): void {
     this.sendQueue.sendUnsequenced(channel, 'control', ({ ix }) => encode.want(ix, want))
     this.session.wanting.add(channel)
+  }
+
+  wantDue(channel: DueWant): void {
+    this.session.wantDue(channel)
   }
 
   wantSettled(channel: MuxChannel): void {

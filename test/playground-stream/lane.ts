@@ -17,7 +17,7 @@ import { testFunction } from './pages/function/e2e-test'
 import { testStreamToServer } from './pages/stream-to-server/e2e-test'
 import { testLiveQuery } from './pages/live-query/e2e-test'
 import { testRxjs } from './pages/rxjs/e2e-test'
-import { testPublish } from './pages/publish/e2e-test'
+import { testPublish, testPublishFailingBackend } from './pages/publish/e2e-test'
 import { testRedisReconnect } from './pages/publish/redis-e2e-test'
 import { testRefIdentity } from './pages/ref-identity/e2e-test'
 import { testGc } from './pages/gc/e2e-test'
@@ -41,6 +41,14 @@ type Lane = {
   channel: 'sse' | 'ws' | 'upgrade'
   /** The server's `config.channel` settings: they can't change once a channel exists, hence a lane of their own. */
   channelConfig?: Partial<typeof config.channel>
+  /** Preview on Node only: the server uses the Redis of compose.redis.yaml's stack (`pnpm preview:redis`). */
+  redisStack?: boolean
+  /** Docker only: the compose stack, compose.yaml's by default. */
+  compose?: 'redis-cluster'
+  /** How much longer than test-e2e's default the server may take to serve, and each test to run. Default: 40 s outside
+   *  Docker, where a test waits out a 60 s timeout (a room's acknowledgement timeout, the `reconnectTimeout` a closed
+   *  tab gets on SSE, or a stream's pause lapsing); 0 under Docker. */
+  additionalTimeout?: number
   /** Default: `[fullSuite]`. */
   suites?: ((lane: LaneView) => void)[]
 }
@@ -72,7 +80,8 @@ type LaneView = Readonly<
 
 function runLane(lane: Lane): void {
   const runtime = lane.runtime ?? 'node'
-  const redis = lane.server === 'docker' || (runtime !== 'cloudflare' && Boolean(process.env.REDIS_URL))
+  const redis =
+    lane.server === 'docker' || lane.redisStack === true || (runtime !== 'cloudflare' && Boolean(process.env.REDIS_URL))
   const view: LaneView = {
     ...lane,
     isDev: lane.server === 'dev',
@@ -100,7 +109,8 @@ function runLane(lane: Lane): void {
   }
 
   if (view.inDocker) {
-    if (!runDocker()) return
+    const command = view.compose === 'redis-cluster' ? 'pnpm test:docker:redis-cluster' : 'pnpm test:docker'
+    if (!runDocker({ command, additionalTimeout: view.additionalTimeout })) return
   } else {
     runServer(view)
   }
@@ -108,8 +118,10 @@ function runLane(lane: Lane): void {
 }
 
 function runServer(lane: LaneView) {
-  const cmd = lane.isDev ? 'pnpm dev' : lane.runtime === 'node' ? 'pnpm preview' : `pnpm preview:${lane.runtime}`
+  const preview = lane.redisStack ? 'pnpm preview:redis' : 'pnpm preview'
+  const cmd = lane.isDev ? 'pnpm dev' : lane.runtime === 'node' ? preview : `pnpm preview:${lane.runtime}`
   run(cmd, {
+    additionalTimeout: lane.additionalTimeout ?? 40_000,
     // `pnpm preview` runs srvx (prints `Listening on:`); `pnpm dev` is `vike dev` on vite
     // (prints `Local:` + `http://localhost:3000`). Neither matches test-e2e's default
     // "Server running at" / "Accepting connections at" matcher, so the framework times
@@ -121,11 +133,20 @@ function runServer(lane: LaneView) {
     tolerateError(log) {
       return (
         log.logText.includes('File arguments are being consumed out of order') ||
+        // A test drops every connection to Redis, and an earlier test's room may read Redis in that moment.
+        log.logText.includes("Telefunc's Redis backend can't reach Redis") ||
         log.logText.includes('multiple streaming values') ||
         log.logText.includes('the server responded with a status of 500') ||
         log.logText.includes('the server responded with a status of 422') ||
         log.logText.includes('[telefunc:channel-error]') ||
         log.logText.includes('Error: server-listener-bug') ||
+        log.logText.includes('room-listener-bug') ||
+        log.logText.includes('broadcast-listener-bug') ||
+        log.logText.includes('A Telefunc onBug listener failed, and its error could not be logged') ||
+        // The failing backend's failures, which the server reports (failing-backend.ts).
+        log.logText.includes('failing-backend:') ||
+        log.logText.includes('startup messages exceeded the channel memory limit') ||
+        (log.logText.includes('Backend subscription closed:') && log.logText.includes('hiccup')) ||
         log.logText.includes('TypeError: Converting circular structure to JSON') ||
         // Bun's wording of the same error.
         log.logText.includes('TypeError: JSON.stringify cannot serialize cyclic structures') ||
@@ -235,6 +256,8 @@ function fullSuite(lane: LaneView) {
 
   testPublish(lane)
   if (lane.redis) testRedisReconnect()
+  // The server's failing backend is the in-memory one (failing-backend.ts).
+  if (lane.inMemoryBroadcast) testPublishFailingBackend()
 
   testRefIdentity()
 

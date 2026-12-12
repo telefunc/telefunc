@@ -169,32 +169,9 @@ export default {
 
 > On Cloudflare the `context` is set in a separate function from the request handler. (Because the `context` function runs in a Durable Object, whereas the request handler doesn't.)
 
-> On Cloudflare `new Telefunc` also takes `bindingName`, `kvBindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
+> On Cloudflare `new Telefunc` also takes `bindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
 
-Add to your `wrangler.jsonc`:
-
-{/* spellcheck-ignore:on */}
-
-```jsonc
-{
-  "compatibility_date": "2026-11-17",
-  // Required on compatibility_date before 2026-08-04
-  "compatibility_flags": ["nodejs_als"],
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
-  },
-  "kv_namespaces": [
-    { "binding": "TelefuncKV", "id": "your-kv-namespace-id" }
-  ],
-  "migrations": [
-    { "tag": "v1", "new_classes": ["TelefuncDurableObject"] }
-  ]
-}
-```
-
-{/* spellcheck-ignore:off */}
+In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See the <Link href="/stream/cloudflare#setup">Cloudflare setup</Link>.
 
 > See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
 

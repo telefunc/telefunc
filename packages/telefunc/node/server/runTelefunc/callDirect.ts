@@ -16,6 +16,7 @@ import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
+import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
 import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
@@ -64,7 +65,7 @@ async function runDirect(
  *  is copied only if something in it is, and a value met twice is owned once. */
 function ownLiveValues(value: unknown, call: DirectCall, owned: WeakMap<object, unknown>): unknown {
   assertUsage(
-    !ServerChannel.isServerChannel(value),
+    !ServerChannel.isServerChannel(value) && !ServerBroadcast.isServerBroadcast(value),
     `The telefunction ${formatTelefuncId(call.abort.id)} returned a channel, which a call in the server's own process can't open: call it over HTTP, with a full \`url\` or a custom \`fetch\` passed to \`createClient()\`.`,
   )
   if (!isObjectOrFunction(value)) return value

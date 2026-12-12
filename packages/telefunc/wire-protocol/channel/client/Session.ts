@@ -8,7 +8,7 @@ import { randomUuid } from '../../../utils/randomUuid.js'
 import { WIRE_VERSION } from '../../constants.js'
 import { REQUEST_KIND, REQUEST_KIND_PARAM, type RequestKind } from '../../wire/requestKind.js'
 import type { CallWant } from '../../wire/payloads.js'
-import type { ClientConnection, MuxChannel } from './ClientConnection.js'
+import type { ClientConnection, DueWant, MuxChannel } from './ClientConnection.js'
 
 /** A client's session on a server: its token, named before its first request so that concurrent calls and their
  *  channels reach one session, and its home, once the server named it. A query parameter adds no header for a
@@ -19,6 +19,8 @@ class Session {
   readonly url: string
   /** Its channels with a want the server hasn't confirmed. */
   readonly wanting = new Set<MuxChannel>()
+  /** Its channels whose want changed in this task and isn't declared yet. */
+  private wantsDue = new Set<DueWant>()
   readonly connections = new Map<string, ClientConnection>()
   /** A call's own session closes its connection with its last channel. */
   readonly idleTimeout: 0 | undefined
@@ -48,6 +50,7 @@ class Session {
   /** The wants a call carries, so that its server applies them before the telefunction runs. Undefined where there are
    *  none. */
   unconfirmedWants(): CallWant[] | undefined {
+    this.declareWantsDue()
     const wants: CallWant[] = []
     for (const channel of this.wanting) {
       const want = channel.isClosed ? null : channel._attach.unconfirmedWant
@@ -55,6 +58,20 @@ class Session {
     }
     // A broadcast closing before its want was confirmed stays here until it sends nothing more.
     return wants.length === 0 ? undefined : wants
+  }
+
+  /** `channel` declares its want as this task ends, or before the session sends a channel's frame or calls the server. */
+  wantDue(channel: DueWant): void {
+    if (this.wantsDue.size === 0) queueMicrotask(() => this.declareWantsDue())
+    this.wantsDue.add(channel)
+  }
+
+  /** Declares the wants that changed in this task. */
+  declareWantsDue(): void {
+    const due = this.wantsDue
+    if (due.size === 0) return
+    this.wantsDue = new Set()
+    for (const channel of due) channel._declareWant()
   }
 }
 
