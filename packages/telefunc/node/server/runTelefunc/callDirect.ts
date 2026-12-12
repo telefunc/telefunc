@@ -53,8 +53,8 @@ async function runDirect(
   const wrapper = getShieldWrapper(telefunction)
   let result: unknown
   if (wrapper) {
-    // As over HTTP, a shield() validates the arguments before the call returns, and its handler gets what they parsed
-    const parsed = await restoreContext(context, () => wrapper.parse(args))
+    const parsedOrPromise = restoreContext(context, () => wrapper.parse(args))
+    const parsed = isPromise(parsedOrPromise) ? await parsedOrPromise : parsedOrPromise
     if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
     result = restoreContext(context, () => wrapper.handler.apply(null, parsed))
   } else {

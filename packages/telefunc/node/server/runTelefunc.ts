@@ -17,6 +17,7 @@ import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunction
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
 import { applyShield } from './runTelefunc/applyShield.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { resolveReturnShields } from './shield.js'
@@ -368,7 +369,8 @@ async function runTelefunc_(
   }
 
   {
-    const shielded = await applyShield(runContext)
+    const shieldedOrPromise = applyShield(runContext)
+    const shielded = isPromise(shieldedOrPromise) ? await shieldedOrPromise : shieldedOrPromise
     objectAssign(runContext, { isValidRequest: shielded.isValidRequest })
     if (!shielded.isValidRequest) {
       objectAssign(runContext, {

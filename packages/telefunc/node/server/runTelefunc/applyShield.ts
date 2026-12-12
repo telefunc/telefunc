@@ -1,12 +1,15 @@
 export { applyShield }
 
 import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { mapMaybePromise } from '../shield/standardSchema.js'
 import { restoreContext, type Context } from '../context/context.js'
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import { assertWarning } from '../../../utils/assert.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import type { Telefunction } from '../types.js'
 import type { ConfigResolved } from '../serverConfig.js'
+
+type ApplyShieldResult = { isValidRequest: true; parsedArgs: unknown[]; handler: Function } | { isValidRequest: false }
 
 type ApplyShieldContext = {
   telefunction: Telefunction
@@ -17,21 +20,19 @@ type ApplyShieldContext = {
   serverConfig: Pick<ConfigResolved, 'log'>
 }
 
-async function applyShield(
-  runContext: ApplyShieldContext,
-): Promise<{ isValidRequest: true; parsedArgs: unknown[]; handler: Function } | { isValidRequest: false }> {
+function applyShield(runContext: ApplyShieldContext): ApplyShieldResult | Promise<ApplyShieldResult> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
   const wrapper = getShieldWrapper(telefunction)
   if (wrapper) {
-    // Validators can read getContext(), as the telefunction can
-    const parsed = await restoreContext(runContext.context, () => wrapper.parse(telefunctionArgs))
-    if (typeof parsed === 'string') {
-      logArgumentsError(runContext, parsed)
-      return { isValidRequest: false }
-    }
-    // A shield() already validated the arguments: its handler runs without validating them again
-    return { isValidRequest: true, parsedArgs: parsed, handler: wrapper.handler }
+    const parsed = restoreContext(runContext.context, () => wrapper.parse(telefunctionArgs))
+    return mapMaybePromise(parsed, (p): ApplyShieldResult => {
+      if (typeof p === 'string') {
+        logArgumentsError(runContext, p)
+        return { isValidRequest: false }
+      }
+      return { isValidRequest: true, parsedArgs: p, handler: wrapper.handler }
+    })
   }
 
   const hasShield = !shieldIsMissing(telefunction)
