@@ -175,6 +175,20 @@ describe('marks', () => {
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     expect(reqOf(path.takeDueMark(1, 'data')).demand).toEqual({ roundUs: 0, rows: [] })
   })
+
+  test('a waiting lossy stream on a batched uplink sends one prompt mark until answered, while blocked data still asks', () => {
+    const path = new PathEstimate(50)
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    const lossyMark = reqOf(path.takeDueMark(0, 'lossy'))
+    expect(lossyMark.demand).toBe(null)
+    expect(lossyMark.sentMs).toBe(null)
+    expect(path.takeDueMark(1, 'lossy')).toBe(null)
+    expect(reqOf(path.takeDueMark(2, 'data')).demand).toEqual({ roundUs: 0, rows: [] })
+    expect(path.takeDueMark(3, 'data')).toBe(null)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, lossyMark.mark, 10), 20)
+    path.handed(100)
+    expect(reqOf(path.takeDueMark(20, 'lossy')).demand).toBe(null)
+  })
 })
 
 describe("a mark's receipt", () => {
