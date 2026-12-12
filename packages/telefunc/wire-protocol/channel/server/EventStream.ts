@@ -123,6 +123,10 @@ class EventStream implements BufferedWireQueue {
     this.sender.waitsForRoom()
   }
 
+  seal(last: Uint8Array<ArrayBuffer>): void {
+    this.sender.seal(last)
+  }
+
   /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
   receipt(receipt: Receipt, at: number): void {
     this.path.receipt(receipt, at)

@@ -1,5 +1,6 @@
 export { StreamSender }
 
+import { assert } from '../../utils/assert.js'
 import { CONTROL_LANE, WireMux } from '../flowControl/WireMux.js'
 import type { PathEstimate } from '../flowControl/PathEstimate.js'
 import { countsFrontier } from './carrierBytes.js'
@@ -31,6 +32,13 @@ type StreamSenderOptions = {
   touchTaskEnd: () => void
 }
 
+/** `sealing`: `last` goes once all that waits went (`seal`); `closed`: it went, or the stream ended (`close`), and
+ *  nothing goes after it: a send, an ask or a task end queued before writes nothing to it. */
+type SendState =
+  | { tag: 'open' }
+  | { tag: 'sealing'; last: Uint8Array<ArrayBuffer>; onSealed: (() => void) | undefined }
+  | { tag: 'closed' }
+
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
  *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
  *  taking turns a unit at a time; a frame that doesn't fit the room, the largest that goes whole or, while another lane
@@ -50,8 +58,7 @@ class StreamSender {
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
-  /** The stream ended (`close`, `finish`): a send, an ask or a task end queued before writes nothing to it. */
-  private closed = false
+  private state: SendState = { tag: 'open' }
 
   constructor({
     path,
@@ -84,7 +91,8 @@ class StreamSender {
   /** Sends `frame`: the wire's own as the stream asks, in the chunk of this task's frames, data as its lane, the stream
    *  and the path's room allow. A publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
-    if (this.closed) return
+    if (this.state.tag === 'closed') return
+    assert(this.state.tag === 'open')
     const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) {
       this.hand(frame)
@@ -109,32 +117,35 @@ class StreamSender {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
-    if (this.closed) return
+    if (this.state.tag !== 'open') return
     const mark = this.path.takeDueMark(performance.now(), 'lossy')
     if (mark !== null) this.send(mark)
   }
 
   /** The stream asks for more. */
   asks(): void {
-    if (this.closed) return
+    if (this.state.tag === 'closed') return
     this.asking = true
     this.release()
   }
 
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
-   *  each channel's lane in turn, a publish's body right behind its head. */
+   *  each channel's lane in turn, a publish's body right behind its head. Once sealing, the room no longer counts, and
+   *  the last frame goes once nothing else waits. */
   release(): void {
-    if (this.closed || !this.asking) return
-    const { path, waiting } = this
+    if (this.state.tag === 'closed' || !this.asking) return
+    const { path, waiting, state } = this
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
     waiting.settle(CONTROL_LANE)
     if (!this.asking) return this.endTask()
     const { turn, whole } = path.sizes(this.pingInterval())
+    // A sealed wire sends nothing after what waits: pacing it keeps nothing from waiting behind it.
+    const room = state.tag === 'open' ? () => path.room() : () => Number.POSITIVE_INFINITY
     let blocked = false
     waiting.turns((lane) => {
       if (!this.asking) return 'held'
-      const handing = waiting.take(lane, () => path.room(), { turn, whole, pieces: true })
+      const handing = waiting.take(lane, room, { turn, whole, pieces: true })
       if (handing === null) {
         blocked ||= waiting.lane(lane) !== undefined
         return 'passed'
@@ -150,6 +161,7 @@ class StreamSender {
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, handing.unit.byteLength), slice)
       return 'went'
     })
+    if (state.tag === 'sealing') return this.endSealing(state)
     const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
     this.endTask()
@@ -158,25 +170,31 @@ class StreamSender {
     if (this.asking && waiting.size === 0) this.onTaken?.()
   }
 
-  /** Writes the wire's own frames that wait and the RECEIPT owed, then `last`, whether the stream asks or not, as the
-   *  stream ends behind them: nothing else that waits goes. */
-  finish(last: Uint8Array<ArrayBuffer>): void {
-    if (this.closed) return
-    for (let frame = this.waiting.shift(CONTROL_LANE); frame !== undefined; frame = this.waiting.shift(CONTROL_LANE))
-      this.hand(frame)
-    this.waiting.clear()
+  /** Sends all that waits, every lane in turn as the stream asks, then the RECEIPT owed and `last`, then runs
+   *  `onSealed`: nothing is sent after it. */
+  seal(last: Uint8Array<ArrayBuffer>, onSealed?: () => void): void {
+    assert(this.state.tag === 'open')
+    this.state = { tag: 'sealing', last, onSealed }
+    this.release()
+  }
+
+  /** The pass of a sealing sender ends with its last frame where the stream still asks. */
+  private endSealing({ last, onSealed }: Extract<SendState, { tag: 'sealing' }>): void {
+    if (!this.asking) return this.endTask()
+    // With no room to wait for, a pass the stream asks through hands all that waits.
+    assert(this.waiting.size === 0)
     const rider = this.rider()
     if (rider !== null) this.hand(rider)
     this.hand(last)
     this.written = false
     this.flush()
-    this.closed = true
-    this.asking = false
+    this.close()
+    onSealed?.()
   }
 
   /** The stream ends: nothing goes to it anymore. Returns what waited. */
   close(): Uint8Array<ArrayBuffer>[] {
-    this.closed = true
+    this.state = { tag: 'closed' }
     this.written = false
     this.asking = false
     return this.waiting.clear()
@@ -185,7 +203,7 @@ class StreamSender {
   /** The stream takes what was written, the RECEIPT owed riding it: as the task ends, and as a pass over what waits
    *  ends. */
   endTask(): void {
-    if (this.closed || !this.written) return
+    if (this.state.tag === 'closed' || !this.written) return
     const rider = this.rider()
     if (rider !== null) this.hand(rider)
     this.written = false

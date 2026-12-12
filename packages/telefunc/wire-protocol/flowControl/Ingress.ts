@@ -109,6 +109,11 @@ class Ingress {
     if (urgency !== 'acknowledgement') this.owner.touchTaskEnd()
   }
 
+  /** A receipt is owed: none went since, or a `takeRider` had too few bytes for all of it. */
+  get owes(): boolean {
+    return this.owed !== null
+  }
+
   /** As the task ends, a receipt owed past riding goes. */
   endTask(): void {
     const urgency = this.owed

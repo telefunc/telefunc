@@ -1,7 +1,7 @@
-export { countsFrontier, eventBytes, eventFrameBytes, recordBytes }
+export { countsEarly, countsFrontier, eventBytes, eventFrameBytes, recordBytes }
 
-import { COUNTS_FRONTIER } from './tags.js'
-import { readTag } from './header.js'
+import { COUNTS_FRONTIER, TAG } from './tags.js'
+import { HEADER, readTag } from './header.js'
 
 // Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
 // says what arrived, which would otherwise count itself forever. A WebSocket record costs its frame's bytes, without
@@ -10,6 +10,13 @@ import { readTag } from './header.js'
 /** Whether `frame` counts toward the bytes a receipt says were read (`COUNTS_FRONTIER`). */
 function countsFrontier(frame: Uint8Array): boolean {
   return COUNTS_FRONTIER[readTag(frame)] ?? true
+}
+
+/** Whether a probe's `frame` counts against the bytes its READY lets it send before the commit, which the server holds
+ *  till then: one that counts toward a receipt, or a RECEIPT that names channels its sender let go (flag bit 2). */
+function countsEarly(frame: Uint8Array): boolean {
+  if (readTag(frame) !== TAG.RECEIPT) return countsFrontier(frame)
+  return ((frame[HEADER] ?? 0) & 4) !== 0
 }
 
 /** An SSE event's bytes for a record of `bytes`, base64url unpadded. */

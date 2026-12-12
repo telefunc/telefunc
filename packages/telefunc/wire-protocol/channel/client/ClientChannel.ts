@@ -358,8 +358,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected onPeerMessage(data: string, bytes: number): void {
     const t0 = performance.now()
     try {
-      this.receiveCredit.onReceived(bytes)
-      this.callListeners(this.listeners, parse(data) as ChannelData<ServerToClient>, bytes)
+      const sampled = this.receiveCredit.onReceived(bytes)
+      this.callListeners(this.listeners, parse(data) as ChannelData<ServerToClient>, bytes, sampled)
     } finally {
       this.selfTime.recordSince(t0)
     }
@@ -376,16 +376,21 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected onPeerBinaryMessage(data: Uint8Array<ArrayBuffer>, bytes: number): void {
     const t0 = performance.now()
     try {
-      this.receiveCredit.onReceived(bytes)
-      this.callListeners(this.binaryListeners, data, bytes)
+      const sampled = this.receiveCredit.onReceived(bytes)
+      this.callListeners(this.binaryListeners, data, bytes, sampled)
     } finally {
       this.selfTime.recordSince(t0)
     }
   }
 
-  /** Calls each of `listeners` with `value`; its `bytes` are consumed once the promises they return settle. A listener
-   *  that throws `Abort` stops the rest. */
-  private callListeners<T>(listeners: Listeners<(value: T) => unknown>, value: T, bytes: number): void {
+  /** Calls each of `listeners` with `value`; its `bytes` are consumed once the promises they return settle, `sampled` as
+   *  `onReceived` said. A listener that throws `Abort` stops the rest. */
+  private callListeners<T>(
+    listeners: Listeners<(value: T) => unknown>,
+    value: T,
+    bytes: number,
+    sampled: boolean,
+  ): void {
     const pending: Promise<unknown>[] = []
     const list = listeners.list()
     for (const [i, { listener }] of list.entries()) {
@@ -400,9 +405,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       }
     }
     if (pending.length > 0) {
-      Promise.all(pending).finally(() => this.receiveCredit.onConsumed(bytes))
+      Promise.all(pending).finally(() => this.receiveCredit.onConsumed(bytes, sampled))
     } else {
-      this.receiveCredit.onConsumed(bytes)
+      this.receiveCredit.onConsumed(bytes, sampled)
     }
   }
 

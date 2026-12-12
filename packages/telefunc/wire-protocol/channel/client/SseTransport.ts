@@ -13,7 +13,6 @@ import {
   SSE_POST_MIN_BYTES_PER_S,
   SSE_POST_TARGET_MS,
   SSE_RECONCILE_DEADLINE_MS,
-  UPGRADE_DRAIN_TIMEOUT_MS,
   WIRE_GATHER_BYTES,
 } from '../../constants.js'
 import { heartbeatHold } from '../../wire/pingDeadline.js'
@@ -42,11 +41,10 @@ import { DeadlineScheduler } from './DeadlineScheduler.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
-import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
-import type { BarrierEmission, UpgradeSource } from './Upgrade.js'
+import type { UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
 
@@ -117,8 +115,10 @@ class SseTransport implements UpgradeSource {
   heartbeat: Heartbeat | null = null
   private openState: OpenState = IDLE
   private abandonedStream: AbortController | null = null
-  /** When a read of the wire's event stream last ended inside an event: a frame was crossing. */
-  private partwayAt = Number.NEGATIVE_INFINITY
+  /** When the wire's uplink last moved bytes, a read of its upload, a receipt of more of it or a batch POST the server
+   *  took, and when its downlink did, a read of its event stream. */
+  private uplinkMovedAt = Number.NEGATIVE_INFINITY
+  private downlinkMovedAt = Number.NEGATIVE_INFINITY
   private readonly abandonedControllers = new WeakSet<AbortController>()
   private outbox: OutboxEntry[] = []
   /** The RECEIPTs that ride the next POST, causing none: feedback nobody waits on. */
@@ -141,11 +141,25 @@ class SseTransport implements UpgradeSource {
   /** The next POST's body, as far as `foldOutbox` built it. */
   private folded: OutboxFold | null = null
   private lastPostStartedAt = Number.NEGATIVE_INFINITY
+  /** When the latest request the server answered on this wire left: the server heard of the wire no earlier. */
+  private lastHeardAt = 0
   /** What a batch POST is sized to carry: what its bytes take `SSE_POST_TARGET_MS` to cross at the rate the last ones did. */
   private postBytes = SSE_POST_MIN_BYTES
-  /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded, and the barrier waiting for it,
-   *  which goes next with the outbox. */
-  private batch: { bytes: number; resumeBarrier: (() => void) | null } | null = null
+  /** The batch POST out, null with none out: its body's bytes, 0 till it is encoded. */
+  private batch: { bytes: number } | null = null
+  /** `sealing`: the frame `seal` ended the uplink with, in batch POSTs, waits at the end of the outbox, and goes in the
+   *  POST that takes everything else the wire holds (`takeOutboxHead`). `ended`: it went, on the upload (`last` null)
+   *  or in a POST, and the wire sends no more data or receipts; after a POST, only the bare PINGs of `sealingPing` go,
+   *  till that POST settles without going again for its size or the wire ends. Till then, the receipts of what the
+   *  page reads go ahead of it, so that the server's room for the wire goes on freeing; a POST that gives the frame
+   *  back (`requeue`) leaves it to go again. */
+  private uplinkEnd:
+    | { tag: 'open' }
+    | { tag: 'sealing'; last: OutboxEntry }
+    | { tag: 'ended'; last: OutboxEntry | null } = { tag: 'open' }
+  /** Till the batch POST that carries `last` settles, answered or failed, the timer of the next bare PING, which keeps
+   *  the server's ping deadline off the wire. */
+  private sealingPing: ReturnType<typeof setTimeout> | null = null
   /** A batch POST is out. */
   private get flushing(): boolean {
     return this.batch !== null
@@ -189,69 +203,60 @@ class SseTransport implements UpgradeSource {
     )
   }
 
-  async emitBarrier(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
+  /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming upload, behind what its
+   *  lanes hold; in batch POSTs, in the one that takes the last of the outbox and of the held data, as POSTs go one at a
+   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. While the
+   *  sealed batch uplink waits for its `BARRIER` POST to be answered, a bare PING each interval keeps the server from
+   *  taking the wire for dead. */
+  seal(last: Uint8Array<ArrayBuffer>): void {
+    const pingIntervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
+    this.detachHeartbeat()
     if (this.streamRequest.tag === 'active') {
-      assert(this.flushing === false && this.outbox.length === 0)
-      this.streamRequest.upload.sender.finish(buildFrame().frame)
-      this.closeStreamRequest()
-      return 'emitted'
+      this.uplinkEnd = { tag: 'ended', last: null }
+      assert(this.flushing === false)
+      assert(this.outbox.length === 0)
+      const { upload } = this.streamRequest
+      this.streamRequest = { tag: 'idle' }
+      // The body ends once the last frame went behind all the upload holds.
+      upload.sender.seal(last, () => upload.body.close())
+      this.settleDrained()
+      return
     }
-    // The page leaves this wire: an upload not yet carrying anything goes with it.
+    // An upload not yet carrying anything goes: the outbox's frames go in batch POSTs.
     this.closeStreamRequest()
-    return this.emitBarrierBatch(buildFrame, signal)
+    const entry = { frame: last, deadline: performance.now() }
+    this.uplinkEnd = { tag: 'sealing', last: entry }
+    this.outbox.push(entry)
+    this.outboxBytes += last.byteLength
+    void this.flushOutbox()
+    // Even with the `BARRIER` POST out, as a proxy may hold it past the server's ping deadline.
+    this.scheduleSealingPing(this.lastHeardAt, pingIntervalMs)
   }
 
-  /** The barrier goes last in a POST of its own with the outbox, whatever its answer (see `sendStandalonePost`). Past a
-   *  size the page learned, the outbox's data goes ahead in POSTs of its own, under the same byte rule and with the
-   *  answers every POST has (`flushOutbox`). It ends: sends are held from the barrier's emission (`gatesSends`). */
-  private async emitBarrierBatch(buildFrame: () => OutboundFrame, signal: AbortSignal): Promise<BarrierEmission> {
-    // The outbox goes with the barrier, so it waits only for the POST out, whose frames the server must take first.
-    if (!(await this.takeTurn())) return 'not-emitted'
-    while (this.owner.ssePostLimit < Infinity && this.outbox.some(isSequenced) && this.hasWire() && !signal.aborted) {
-      void this.flushOutbox()
-      if (!this.flushing) break
-      if (!(await this.takeTurn())) return 'not-emitted'
-    }
-    if (!this.hasWire() || signal.aborted) {
-      // The turn the POST's end handed it held the outbox back: it goes on as that end would have sent it.
-      this.flushNextOrDrain()
-      return 'not-emitted'
-    }
-    this.flushScheduler.cancel()
-    const queued = this.takeOutbox().map(frameOf)
-    const carried = this.carried.splice(0)
-    const rider = this.link.ingress.takeRider()
-    if (rider !== null) carried.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
-    this.dropHeld()
-    const barrier = buildFrame().frame
-    let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength + U32_SIZE + barrier.byteLength
-    for (const frame of queued) body += U32_SIZE + frame.byteLength
-    // A grant that rides goes where the POST has room: each channel's attach on the next wire sends its limits again.
-    for (const { frame } of carried) {
-      const size = U32_SIZE + frame.byteLength
-      if (body + size > this.owner.ssePostLimit) continue
-      queued.push(frame)
-      body += size
-    }
-    queued.push(barrier)
-    // The barrier may reach the server even if the POST fails, so it must never be replayed.
-    await settledOrAborted(this.sendStandalonePost(queued), signal)
-    return 'emitted'
+  /** A bare PING an interval after `from`, then each interval. */
+  private scheduleSealingPing(from: number, intervalMs: number): void {
+    assert(this.uplinkEnd.tag !== 'open')
+    this.sealingPing = setTimeout(
+      () => {
+        this.sealingPing = null
+        // A wire that ended meanwhile pings no more.
+        if (this.transportAbort === null) return
+        void this.sendPingAlone(encode.ping())
+        this.scheduleSealingPing(performance.now(), intervalMs)
+      },
+      Math.max(0, from + intervalMs - performance.now()),
+    )
   }
 
-  /** Give the barrier the next POST if the current POST finishes within the drain deadline. */
-  private async takeTurn(): Promise<boolean> {
-    const { batch } = this
-    if (batch !== null) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await new Promise<void>((resolve) => {
-        batch.resumeBarrier = resolve
-        timer = setTimeout(resolve, UPGRADE_DRAIN_TIMEOUT_MS)
-      })
-      clearTimeout(timer)
-      batch.resumeBarrier = null
-    }
-    return !this.flushing
+  /** A request that left at `sentAt` reached the server, whose ping deadline runs from no earlier than then. */
+  private heardFrom(sentAt: number): void {
+    this.lastHeardAt = Math.max(this.lastHeardAt, sentAt)
+  }
+
+  private stopSealingPing(): void {
+    if (this.sealingPing === null) return
+    clearTimeout(this.sealingPing)
+    this.sealingPing = null
   }
 
   start(): void {
@@ -283,9 +288,13 @@ class SseTransport implements UpgradeSource {
     this.settleDrained()
   }
 
-  /** When the wire last delivered part of a frame and not its end: a frame was still crossing. */
-  get frameCrossingAt(): number {
-    return this.partwayAt
+  /** Now while a batch POST is out or held data waits to go again (`hold`): each ends by a deadline of its own. */
+  get uplinkActiveAt(): number {
+    return this.batch !== null || this.heldWait !== null ? performance.now() : this.uplinkMovedAt
+  }
+
+  get downlinkActiveAt(): number {
+    return this.downlinkMovedAt
   }
 
   hasWire(): boolean {
@@ -334,7 +343,7 @@ class SseTransport implements UpgradeSource {
     const link: WireLink = new WireLink({
       path: new PathEstimate(this.flushThrottleMs),
       send: (frame, kind) => {
-        if (this.link === link) this.sendFrame({ kind, frame })
+        if (this.link === link && this.uplinkEnd.tag !== 'ended') this.sendFrame({ kind, frame })
       },
       endTask: () => {
         if (this.link === link) this.endTask()
@@ -391,20 +400,21 @@ class SseTransport implements UpgradeSource {
 
     const body = await this.openDownstream(ssePromise, stage, abortController)
     if (!body || this.transportAbort !== abortController) return
+    this.heardFrom(startedAt)
     this.owner.onTransportAnswered(this)
     if (this.outbox.length > 0) void this.flushOutbox()
 
     const reader = createSseEventStreamReader(
       body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
       abortController,
-      (partway) => {
+      () => {
         const now = performance.now()
         link.ingress.arrived(now)
-        // Once the page left this wire, its stream says nothing of the wire in use.
-        const heartbeat = this.transportAbort === abortController ? this.heartbeat : null
-        if (heartbeat === null) return
-        heartbeat.noteReceived(now)
-        if (partway) this.partwayAt = now
+        // Once the page left this wire, its stream says nothing of the wire in use. A sealed wire, its heartbeat
+        // stopped, still says it moves: its FIN comes behind what it delivers.
+        if (this.transportAbort !== abortController) return
+        this.heartbeat?.noteReceived(now)
+        this.downlinkMovedAt = now
       },
     )
     void this.readEvents(reader, link, abortController, () => {
@@ -502,6 +512,7 @@ class SseTransport implements UpgradeSource {
 
   /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
   private onUploadRead(upload: StreamUpload): void {
+    this.uplinkMovedAt = performance.now()
     // A read that took a record's length asks before the rest of the record is in.
     if (upload.body.bufferedAmount > 0) return
     upload.sender.asks()
@@ -647,7 +658,9 @@ class SseTransport implements UpgradeSource {
       return end
     }
     if (frame.tag === TAG.RECEIPT) {
-      link.path.receipt(frame, performance.now())
+      const now = performance.now()
+      const tookMore = link.path.receipt(frame, now)
+      if (link === this.link && tookMore) this.uplinkMovedAt = now
       if (link === this.link && this.streamRequest.tag === 'active') {
         this.streamRequest.upload.sender.release()
         this.owner.onTransportHeadroom(this)
@@ -664,8 +677,7 @@ class SseTransport implements UpgradeSource {
       this.owner.onTransportPong()
     } else {
       const paired = pair(frame, routed)
-      if (paired)
-        this.owner.onTransportFrame(paired, this, bytes.byteLength, this.abandonedControllers.has(abortController))
+      if (paired) this.owner.onTransportFrame(paired, this, this.abandonedControllers.has(abortController))
     }
     return null
   }
@@ -709,7 +721,9 @@ class SseTransport implements UpgradeSource {
    *  `postBytes`, which one frame may pass, and every control frame wherever it waits, so that none waits a POST behind
    *  data, within the connection's `ssePostLimit`, which only a first entry larger alone passes. The data of a channel
    *  the server hasn't confirmed since a loss goes in POSTs of its own, so that a refusal or a cut of it takes no other
-   *  channel's data with it. Riders go in one run ahead of the demands; one past the limit rides the next. */
+   *  channel's data with it. Riders go in one run ahead of the demands; one past the limit rides the next. The frame
+   *  that ends a sealed uplink goes last, in the POST that leaves nothing behind it: in the outbox, held, or of the
+   *  receipt owed. */
   private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
     const taken: OutboxEntry[] = []
     const left: OutboxEntry[] = []
@@ -717,8 +731,16 @@ class SseTransport implements UpgradeSource {
     let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
     let carries: number | 'others' | null = null
     let dataEnded = false
-    const fits = (size: number) => taken.length + asks.length === 0 || body + size <= this.owner.ssePostLimit
+    const rode: OutboxEntry[] = []
+    const fits = (size: number) =>
+      taken.length + asks.length + rode.length === 0 || body + size <= this.owner.ssePostLimit
+    const { uplinkEnd } = this
+    const sealing = uplinkEnd.tag === 'sealing' ? uplinkEnd.last : null
     for (const entry of this.outbox) {
+      if (entry === sealing) {
+        left.push(entry)
+        continue
+      }
       const size = U32_SIZE + entry.frame.byteLength
       const count = taken.length + asks.length
       const fit = fits(size)
@@ -738,7 +760,6 @@ class SseTransport implements UpgradeSource {
       else taken.push(entry)
       body += size
     }
-    const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength
@@ -752,14 +773,28 @@ class SseTransport implements UpgradeSource {
     this.carried = waits
     // The RECEIPT owed rides the POST, built as it forms in the room left: what doesn't fit rides the next.
     const rider = this.link.ingress.takeRider(this.owner.ssePostLimit - body - U32_SIZE)
-    if (rider !== null) rode.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
+    if (rider !== null) {
+      rode.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
+      body += U32_SIZE + rider.byteLength
+    }
+    const queued = taken.concat(rode, asks)
+    const leftBehind = waits.length > 0 || this.held.length > 0 || this.link.ingress.owes
+    const last = left.length === 1 && !leftBehind ? left[0] : undefined
+    if (uplinkEnd.tag === 'sealing' && last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
+      left.pop()
+      queued.push(last)
+      this.uplinkEnd = { tag: 'ended', last }
+    }
     this.outbox = left
     this.outboxBytes = bytesOf(left)
-    return { queued: taken.concat(rode, asks), rode }
+    return { queued, rode }
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
   private requeue(entries: OutboxEntry[]): void {
+    const { uplinkEnd } = this
+    if (uplinkEnd.tag === 'ended' && uplinkEnd.last !== null && entries.includes(uplinkEnd.last))
+      this.uplinkEnd = { tag: 'sealing', last: uplinkEnd.last }
     this.outbox = entries.concat(this.outbox)
     this.outboxBytes += bytesOf(entries)
   }
@@ -770,12 +805,14 @@ class SseTransport implements UpgradeSource {
     // Leave a browser connection free for the unanswered open request.
     if (this.openState.tag === 'awaiting-headers') return
     this.flushScheduler.cancel()
-    this.batch = { bytes: 0, resumeBarrier: null }
-    const { batch } = this
+    const { queued, rode } = this.takeOutboxHead()
+    // A sealed uplink's last frame alone, behind held data: it goes once that data went.
+    if (queued.length === 0) return
+    const batch = { bytes: 0 }
+    this.batch = batch
     const now = performance.now()
     // Every POST starts the throttle, whatever made it go: the next waits for it.
     this.lastPostStartedAt = now
-    const { queued, rode } = this.takeOutboxHead()
     const head = this.foldHeading(queued)
     this.folded = null
     try {
@@ -791,11 +828,10 @@ class SseTransport implements UpgradeSource {
       this.settlePost(answer, { queued, rode, bytes: body.size, startedAt: now, reconcile })
     } finally {
       this.batch = null
-      if (batch.resumeBarrier) batch.resumeBarrier()
-      else this.moveToUpload()
+      this.moveToUpload()
       // What waited for the room joins the outbox before the next POST takes it.
       this.owner.onTransportHeadroom(this)
-      if (batch.resumeBarrier === null) this.flushNextOrDrain()
+      this.flushNextOrDrain()
     }
   }
 
@@ -804,7 +840,12 @@ class SseTransport implements UpgradeSource {
     const { queued } = post
     // Its wire ended already: what the POST carried goes as that wire's outbox does (stageInitialBatch).
     if (answer === 'left') return
+    const { uplinkEnd } = this
+    const ended = uplinkEnd.tag !== 'open' && queued.at(-1) === uplinkEnd.last
     if (answer?.tag === 'expected') {
+      if (ended) this.stopSealingPing()
+      this.uplinkMovedAt = performance.now()
+      this.heardFrom(post.startedAt)
       this.sizePosts(post.bytes, performance.now() - post.startedAt)
       if (post.reconcile) this.owner.onTransportAnswered(this)
       return
@@ -818,6 +859,10 @@ class SseTransport implements UpgradeSource {
       this.owner.onTransportClosed(this, refusedBy)
       return
     }
+    // The POST that ends a sealed uplink may have reached the server whatever its answer, so it never goes again, nor
+    // ends its wire, unless a proxy refused it for its size, which the server then never read. One that didn't arrive
+    // leaves the uplink still, and no COMMITTED comes: the switch gives up once its patience is out (`Upgrade`).
+    if (ended && !(answer?.tag === 'tooLarge' && queued.length > 1)) return this.stopSealingPing()
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)
@@ -914,8 +959,7 @@ class SseTransport implements UpgradeSource {
     else this.flushNextOrDrain()
   }
 
-  /** The held data goes with its wire, as the next one opens, or with the barrier that leaves it: the next wire's replay
-   *  sends what the server lacks. */
+  /** The held data goes with its wire, as the next one opens: the next wire's replay sends what the server lacks. */
   private dropHeld(): void {
     this.stopHeldWait()
     this.held = []
@@ -1043,37 +1087,24 @@ class SseTransport implements UpgradeSource {
   }
 
   /** A PING that passes the POST out, alone. Its answer goes to the decision every POST's goes to: a refusal is counted
-   *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on; a network failure
-   *  is the heartbeat's deadline to notice. */
+   *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on, till its last frame
+   *  went: from then, the wire's FIN tells whether it still delivers. A network failure is the heartbeat's deadline to
+   *  notice. */
   private async sendPingAlone(frame: Uint8Array<ArrayBuffer>): Promise<void> {
     const wire = this.transportAbort
     if (wire === null) return
+    const sentAt = performance.now()
     const answer = await this.answerOn(
       this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
     )
-    if (answer === 'left' || answer === null || answer.tag === 'expected') return
+    if (answer === 'left' || answer === null) return
+    if (answer.tag === 'expected') return this.heardFrom(sentAt)
+    if (this.uplinkEnd.tag === 'ended') return
     const counted = countedAnswer(answer)
     if (counted !== null && !this.owner.onTransportRefused([frame], counted)) return
     this.abandonActiveTransport()
     this.owner.onTransportClosed(this, endOf(answer))
-  }
-
-  /** For the barrier, which cannot wait for the next flush and is delivered either way: it is neither split nor sent
-   *  again. Telefunc's own answer ends the wire as a batch POST's does; any other, or none, is swallowed, since the
-   *  barrier may have arrived. */
-  private async sendStandalonePost(frames: Uint8Array<ArrayBuffer>[]): Promise<void> {
-    if (!this.hasWire()) return
-    const wire = this.transportAbort
-    assert(wire)
-    const answer = await this.answerOn(
-      this.postAndRead(encodeSseRequest({ connId: this.connId }, frames), wire.signal),
-      wire,
-    )
-    const refusedBy = telefuncEndOf(answer)
-    if (!refusedBy) return
-    this.abandonActiveTransport()
-    this.owner.onTransportClosed(this, refusedBy)
   }
 
   /** Not the control frames waiting for the next POST: a channel out of credit with only those waiting was starved. */
@@ -1123,6 +1154,7 @@ class SseTransport implements UpgradeSource {
     const abortController = this.transportAbort
     if (!abortController) return
     this.openState = IDLE
+    this.stopSealingPing()
     // The abandoned controller still owns the upload and aborts it when the next wire takes over.
     if (this.streamRequest.tag !== 'failed') this.streamRequest = { tag: 'idle' }
     this.setFeedbackFloor()
@@ -1192,6 +1224,7 @@ class SseTransport implements UpgradeSource {
     this.flushScheduler.cancel()
     for (const timer of this.pingHolds) clearTimeout(timer)
     this.pingHolds.clear()
+    this.stopSealingPing()
     this.takeOutbox()
     this.dropHeld()
     this.folded = null
@@ -1266,11 +1299,11 @@ function frameOf({ frame }: { frame: Uint8Array<ArrayBuffer> }): Uint8Array<Arra
 }
 
 /** `onChunk`: each read that carried any of an event, so an event taking longer than the pong deadline to arrive shows
- *  the wire alive meanwhile; `partway` where the read ended inside one. */
+ *  the wire alive meanwhile. */
 function createSseEventStreamReader(
   reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
   abortController: AbortController,
-  onChunk: (partway: boolean) => void,
+  onChunk: () => void,
 ): {
   cancel: () => void
   readNextEntry: () => Promise<Uint8Array<ArrayBuffer> | null>
@@ -1296,7 +1329,7 @@ function createSseEventStreamReader(
       if (event !== undefined) return event
       const { done, value } = await reader.read()
       if (done) return null
-      if (sse.push(value, onEvent)) onChunk(sse.partway)
+      if (sse.push(value, onEvent)) onChunk()
     }
   }
 
