@@ -19,6 +19,8 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 })
 ```
 
+The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
+
 > If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()`, see <Link href="#typescript-automatic" />.
 
 
@@ -55,6 +57,8 @@ export const onNewTodo = shield(Todo, async (todo) => {
 })
 ```
 
+Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy, and automatic TypeScript shields reject undeclared fields.
+
 > Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
 
 
@@ -62,14 +66,12 @@ export const onNewTodo = shield(Todo, async (todo) => {
 
 If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()` for each telefunction.
 
-In other words: telefunction argument types are automatically validated at runtime:
-
 ```ts ts-only
 // hello.telefunc.ts
 
 // No need to define a shield() when using TypeScript: Telefunc automatically generates
-// it. For example here, Telefunc automatically aborts the telefunction call if the
-// argument is `hello({ name: 42 })` and throws an error that `name` should be a `string`.
+// it. For example here, Telefunc rejects `hello({ name: 42 })` before `hello` runs
+// (the client receives `ShieldValidationError`; field details appear in server logs).
 export async function hello({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
