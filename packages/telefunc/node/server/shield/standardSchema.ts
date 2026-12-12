@@ -2,6 +2,7 @@ export { validateArguments }
 export { assertShieldArg }
 export { isStandardSchema }
 export { mapMaybePromise }
+export { pickFields }
 export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -158,17 +159,23 @@ function validateFieldMap(
 function collectFieldMap(fields: string[], present: boolean[], results: Validated<unknown>[]): Validated<unknown> {
   const issues = collectIssues(results)
   if (issues.length > 0) return { issues }
+  const values = results.map((result) => result.value)
+  return { value: pickFields(fields, present, values) }
+}
+
+/** A new object with only `fields`, set to `values`; a field absent from the input stays absent if its value is `undefined` */
+function pickFields(fields: string[], present: boolean[], values: unknown[]): Record<string, unknown> {
   const output: Record<string, unknown> = {}
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]!
-    const value = results[i]!.value
+    const value = values[i]
     // An omitted field named like an `Object.prototype` property (e.g. `constructor`) is `undefined`, not the inherited value
     if (value !== undefined || present[i] || field in output) {
       // Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
       Object.defineProperty(output, field, { value, enumerable: true, writable: true, configurable: true })
     }
   }
-  return { value: output }
+  return output
 }
 
 function collectIssues(results: Validated<unknown>[]): Issue[] {

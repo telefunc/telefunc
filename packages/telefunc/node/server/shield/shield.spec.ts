@@ -62,6 +62,23 @@ describe('shield', () => {
       xs.map((x) => typeof x.constructor),
     )
     expect(await constructorTypes(JSON.parse('[{}, { "constructor": "a" }]'))).toEqual(['undefined', 'string'])
+
+    // Fields the shield doesn't declare are dropped, at any depth
+    const S = { name: t.string }
+    const cases = [
+      [S, { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.optional(S), { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.nullable(S), { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.array(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
+      [t.or(S, t.number), { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.tuple(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
+      [t.object(S), { k: { name: 'a', extra: 1 } }, { k: { name: 'a' } }],
+    ] as const
+    for (const [shieldArg, input, parsed] of cases) {
+      const inputCopy = structuredClone(input)
+      expect(await shield(shieldArg, async (x) => x)(input as never)).toStrictEqual(parsed)
+      expect(input).toStrictEqual(inputCopy)
+    }
   })
 
   it('shield - Standard Schema', async () => {
@@ -233,6 +250,13 @@ describe('shield', () => {
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
+      )
+    }
+    {
+      const telefunction = (_a: unknown) => {}
+      __applyShield(telefunction, [t.optional(t.array({ name: t.string }))])
+      expect(shieldApply(telefunction, [[{ name: 'a', extra: 1 }]])).toBe(
+        '[root] > [tuple: element 0] is of wrong type',
       )
     }
   })
