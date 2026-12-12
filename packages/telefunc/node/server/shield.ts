@@ -204,25 +204,21 @@ async function callAfterValidation(handler: Function, parsedArgs: Promise<unknow
   const args = await parsedArgs
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
   const result = restoreContext(context, () => handler.apply(null, args))
-  return isAsyncGenerator(result) ? withContextOnFirstPull(result, context) : result
+  return isAsyncGenerator(result) ? readInCallerContext(result, context) : result
 }
-// The generator's body starts on its first pull, which comes after validation: it starts in the caller's context
-function withContextOnFirstPull(
-  generator: AsyncGenerator<unknown>,
-  context: Context | null,
-): AsyncIterableIterator<unknown> {
-  let isFirstPull = true
+// The generator's body runs on its pulls, which come after validation: each of them runs in the caller's context
+function readInCallerContext(generator: AsyncGenerator<unknown>, context: Context | null): AsyncGenerator<unknown> {
+  const inContext = <T>(fn: () => T): T => restoreContext(context, fn)
   return {
     [Symbol.asyncIterator]() {
       return this
     },
-    next(sent?: unknown) {
-      if (!isFirstPull) return generator.next(sent)
-      isFirstPull = false
-      return restoreContext(context, () => generator.next(sent))
+    next: (sent?: unknown) => inContext(() => generator.next(sent)),
+    throw: (err?: unknown) => inContext(() => generator.throw(err)),
+    return: (value?: unknown) => inContext(() => generator.return(value)),
+    async [Symbol.asyncDispose]() {
+      await this.return(undefined)
     },
-    throw: (err?: unknown) => generator.throw(err),
-    return: (value?: unknown) => generator.return(value),
   }
 }
 

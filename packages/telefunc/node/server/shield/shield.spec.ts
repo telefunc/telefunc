@@ -1,6 +1,7 @@
 import { __applyShield, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
 import type { StandardSchemaV1 } from './standardSchema.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { expect, expectTypeOf, describe, it, onTestFinished } from 'vitest'
 
 // A Standard Schema V1, as Zod, Valibot or ArkType make one
@@ -139,6 +140,17 @@ describe('shield', () => {
     ended = false
     expect(await counting.return(undefined)).toEqual({ value: undefined, done: true })
     expect(ended).toBe(true)
+    // Each pull reads the context of the call, also once the caller is in another one
+    const users = shield(length, async function* () {
+      yield getContext<{ user: string }>().user
+      yield getContext<{ user: string }>().user
+    })
+    const reading = provideTelefuncContext({ user: 'inner' }, () => users('a'))
+    const read: string[] = []
+    await provideTelefuncContext({ user: 'outer' }, async () => {
+      for await (const user of reading) read.push(user)
+    })
+    expect(read).toEqual(['inner', 'inner'])
     await expect(count(1 as never)).rejects.toThrow(ShieldValidationError)
     await expect(count(1 as never).next()).rejects.toThrow(ShieldValidationError)
     const syncCount = shield(shield.type.number, (n) =>
