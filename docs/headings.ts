@@ -351,8 +351,8 @@ const headings = [
     sectionTitles: [
       'Create and join a room',
       "Show who's in the room",
-      'Show cursors and selections',
       'Send a message to everyone',
+      'Show cursors and selections',
       'Send a private message',
       'Control who can join and post',
       'Stream audio or video',

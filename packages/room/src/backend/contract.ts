@@ -361,8 +361,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is open, keeping it only as a copy: it
    *  writes nothing, keeps no order between senders, and may lose it: the `seq` its subscribers get tells neither a loss
-   *  nor an order. */
-  relay(roomId: string, inc: string, payload: Uint8Array): void
+   *  nor an order. Rejects when it couldn't hand `payload` on, which the caller sends again. */
+  relay(roomId: string, inc: string, payload: Uint8Array): Promise<void>
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names rejects with, and returns
    *  otherwise: the store's size rule for that write, for a call that must know it before it writes anything else. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void

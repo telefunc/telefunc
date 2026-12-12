@@ -318,10 +318,9 @@ class RedisRoomDriver implements RoomDriver {
   }
 
   /** A plain PUBLISH on the presence lane's channel: no script, no key. */
-  relay(roomId: string, inc: string, payload: Uint8Array): void {
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     const channel = channelKey(this.connection.prefix, roomId, inc, this.kit.encodeLaneKey({ kind: 'presence' }))
-    // A failed PUBLISH is dropped until the member's next change, or an ask from a process whose presence lane restarts.
-    void this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload)).catch(() => {})
+    await this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload))
   }
 
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
@@ -339,7 +338,8 @@ class RedisRoomDriver implements RoomDriver {
         lanesEndWithMembers: fanIn || kind === 'inbox' || kind === 'binary',
       },
       laneChannel: fanIn ? (laneKey) => channelKey(prefix, roomId, inc, laneKey) : null,
-      readStarts: kind === 'presence' ? null : (on) => this.readStarts(source, on),
+      ordering:
+        kind === 'presence' ? { kind: 'relay' } : { kind: 'lane', readStarts: (on) => this.readStarts(source, on) },
       receiver,
       reportMissed: (count) =>
         this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),

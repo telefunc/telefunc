@@ -128,14 +128,10 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   /** Through the session's link as a commit goes, so a member's presence follows its join. */
-  relay(roomId: string, inc: string, payload: Uint8Array): void {
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     const relay = (stub: CloudflareRoomAuthorityStub) => stub.relayPresence(inc, payload)
     const session = currentRoomSessionSubscriptions()
-    const relayed = session
-      ? session.callAuthority(roomId, relay, { bytes: payload.byteLength })
-      : relay(this.stub(roomId))
-    // A failed relay is dropped until the member's next change, or an ask from a process whose presence lane restarts.
-    void relayed.catch(() => {})
+    await (session ? session.callAuthority(roomId, relay, { bytes: payload.byteLength }) : relay(this.stub(roomId)))
   }
 
   /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB where it is retained, so the

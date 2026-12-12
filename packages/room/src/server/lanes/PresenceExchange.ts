@@ -17,8 +17,6 @@ type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
 
 /** A page's view of the room, as the exchange sends it presence. */
 interface PresencePage {
-  /** Whether its page's wire is attached. */
-  readonly isAttached: boolean
   /** Whether its page takes a body now: it is attached, took the last one, and names every member a body names. */
   takesPresence(): boolean
   relayEventBody(body: PublishBody): void
@@ -35,9 +33,9 @@ type PresenceExchangeOptions = {
 /** A room's presence between processes and to its pages, once per tick: what the members this process owns set is
  *  relayed, what every process relayed applies to the model, and each page that wants presence gets what changed of the
  *  members it wants, or all of it once it caught up. A process whose presence lane stops or may miss a relay forgets
- *  what the others relayed, and asks them for all of theirs once it delivers again; a relay lost while its lane stays
- *  up shows at the member's next change. Nothing is stored: a member's presence lives in the memory of the processes
- *  that follow the room. */
+ *  what the others relayed, and asks them for all of theirs once it delivers again; a relay the backend lost after
+ *  taking it shows at the member's next change. Nothing is stored: a member's presence lives in the memory of the
+ *  processes that follow the room. */
 class PresenceExchange {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
@@ -53,6 +51,9 @@ class PresenceExchange {
   private readonly pages = new Map<PresencePage, MemberWants>()
   /** The pages owed all of it: new, or behind. */
   private readonly catchingUp = new Set<PresencePage>()
+  /** The relays that failed in a row: only the first one's tick is armed again, so a backend that stays down gets
+   *  what failed with the next change or ask, never once per tick. */
+  private failedRelays = 0
 
   constructor({ incarnation, model, instance }: PresenceExchangeOptions) {
     this.incarnation = incarnation
@@ -139,6 +140,12 @@ class PresenceExchange {
     this.tick.due()
   }
 
+  /** A page's wire caught up: it took the body it held, or got every member. One catching up is sent all of what it
+   *  wants. */
+  caughtUp(page: PresencePage): void {
+    if (this.catchingUp.has(page)) this.tick.due()
+  }
+
   close(): void {
     this.tick.stop()
     this.pages.clear()
@@ -151,21 +158,31 @@ class PresenceExchange {
   private flush(): void {
     this.relay()
     this.send(this.apply())
-    // An attached page catches up once it took what it holds; a detached one once it attaches.
-    for (const page of this.catchingUp) {
-      if (page.isAttached) {
-        this.tick.due()
-        break
-      }
-    }
   }
 
   /** What the members owned here set since the last tick. */
   private relay(): void {
     if (this.outgoing.size === 0) return
-    const relay: PresenceRelay = { instance: this.instance, entries: [...this.outgoing] }
-    getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodePresenceRelay(relay))
+    const entries = [...this.outgoing]
     this.outgoing.clear()
+    void this.relayEntries(entries)
+  }
+
+  /** A relay the backend couldn't take goes again, but for the entries a newer value replaced, so a dropped clear
+   *  doesn't leave the member's last presence showing on the other processes. */
+  private async relayEntries(entries: PresenceEntry[]): Promise<void> {
+    const relay: PresenceRelay = { instance: this.instance, entries }
+    try {
+      await getRoomPlane().relay(this.incarnation.id, this.incarnation.inc, encodePresenceRelay(relay))
+      this.failedRelays = 0
+    } catch {
+      if (this.model.closed) return
+      for (const [member, presence] of entries) {
+        if (this.outgoing.has(member) || (this.owned.get(member) ?? null) !== presence) continue
+        this.outgoing.set(member, presence)
+      }
+      if (++this.failedRelays === 1) this.tick.due()
+    }
   }
 
   /** Applies what came since the last tick; returns what it changed. */
@@ -188,14 +205,19 @@ class PresenceExchange {
       if (!page.takesPresence()) {
         if (entries.length > 0) this.catchingUp.add(page)
       } else if (this.catchingUp.delete(page)) {
-        page.relayEventBody(wants.all ? (all ??= this.allBody(wants)) : this.allBody(wants))
+        if (wants.all) {
+          all ??= this.allBody(wants)
+          page.relayEventBody(all)
+        } else {
+          page.relayEventBody(this.allBody(wants))
+        }
       } else if (entries.length > 0) {
-        const shared = entries.length === changed.length
-        page.relayEventBody(
-          shared
-            ? (delta ??= presenceBody({ __r: 'presence', entries: changed }))
-            : presenceBody({ __r: 'presence', entries }),
-        )
+        if (entries.length === changed.length) {
+          delta ??= presenceBody({ __r: 'presence', entries: changed })
+          page.relayEventBody(delta)
+        } else {
+          page.relayEventBody(presenceBody({ __r: 'presence', entries }))
+        }
       }
     }
   }
@@ -204,7 +226,7 @@ class PresenceExchange {
   private allBody(wants: MemberWants): PublishBody {
     const entries: PresenceEntry[] = []
     for (const { id, presence } of this.model.entries()) {
-      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence.serialized])
+      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence])
     }
     return presenceBody({ __r: 'presence', entries, all: true })
   }

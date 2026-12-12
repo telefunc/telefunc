@@ -5,7 +5,7 @@ import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
-import type { MemberEntry, MemberPresence, ResolvedSender } from './RoomModel.js'
+import type { MemberEntry, ResolvedSender } from './RoomModel.js'
 import { freezeMeta } from './freezeMeta.js'
 import { metaOf } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
@@ -47,8 +47,6 @@ type RemoteBacking = { state: RoomState; entry: MemberEntry }
 function createGlobalObject() {
   return {
     remoteBackings: new WeakMap<object, RemoteBacking>(),
-    /** Each presence as the views show it, read once by whichever view shows it first. */
-    parsedPresence: new WeakMap<MemberPresence, PresenceState>(),
   }
 }
 declare module '../utils/getGlobalObject.js' {
@@ -56,7 +54,7 @@ declare module '../utils/getGlobalObject.js' {
     'shared/RoomView.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { remoteBackings, parsedPresence } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
+const { remoteBackings } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
 
 /** The state and entry behind a minted `RemoteParticipant` (`null` for anything else). */
 function remoteBacking(value: unknown): RemoteBacking | null {
@@ -76,8 +74,8 @@ class RoomRemotes {
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
-  /** Each member's entry `presence()` lists, with the presence it shows. */
-  private readonly presences = new WeakMap<MemberEntry, { presence: MemberPresence; value: ParticipantPresence }>()
+  /** Each member's entry of `presence()`, with the presence it shows, which is read once. */
+  private readonly presences = new WeakMap<MemberEntry, { serialized: string; value: ParticipantPresence }>()
   /** What `presence()` returned last, which it returns again while its entries are the same. */
   private lastPresence: readonly ParticipantPresence[] = Object.freeze([])
 
@@ -154,12 +152,14 @@ class RoomRemotes {
   }
 
   /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
-  private presenceOf(entry: MemberEntry, presence: MemberPresence): ParticipantPresence {
+  private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
-    if (shown?.presence === presence && shown.value.participant === participant) return shown.value
-    const value: ParticipantPresence = Object.freeze({ participant, state: shownPresence(presence) })
-    this.presences.set(entry, { presence, value })
+    const same = shown?.serialized === serialized
+    if (same && shown.value.participant === participant) return shown.value
+    const state = same ? shown.value.state : freezeMeta(metaOf(parse(serialized), 'A presence'))
+    const value: ParticipantPresence = Object.freeze({ participant, state })
+    this.presences.set(entry, { serialized, value })
     return value
   }
 
@@ -203,7 +203,10 @@ class RoomRemotes {
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
       onPresence: (cb, opts) => {
-        const deliver = deliverChanges(() => entry.presence && shownPresence(entry.presence), cb)
+        const deliver = deliverChanges(
+          () => (entry.presence === null ? null : this.presenceOf(entry, entry.presence).state),
+          cb,
+        )
         return this.holding(state.onMemberPresence(entry, deliver, opts, adder))
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
@@ -358,16 +361,6 @@ function deliverChanges<T>(read: () => T, callback: (value: T) => unknown): () =
     delivered = value
     return callback(value)
   }
-}
-
-/** A presence as the views show it, the same object for each view. */
-function shownPresence(presence: MemberPresence): PresenceState {
-  let state = parsedPresence.get(presence)
-  if (state === undefined) {
-    state = freezeMeta(metaOf(parse(presence.serialized), 'A presence'))
-    parsedPresence.set(presence, state)
-  }
-  return state
 }
 
 /** A snapshot participant's value: its own, so it shadows the remote's getter. */
