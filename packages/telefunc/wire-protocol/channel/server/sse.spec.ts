@@ -208,19 +208,17 @@ test('a request that opens no stream lets go of its body once answered', async (
   ])
 })
 
-test('lossy sends on SSE keep sequence order behind held reliable frames during reconciliation and drain bursts without receipts', async () => {
-  await loadStreamNodeModuleOnce()
-  const mux = getChannelMux()
-  for (const viaNode of [false, true]) {
+test.each(['web', 'node'] as const)(
+  'lossy sends on %s SSE keep sequence order behind held reliable frames during reconciliation and drain bursts without receipts',
+  async (kind) => {
     const channel = new ServerChannel<string, string>()
     channel.onOpen(() => {
       void channel.send('one')
       void channel.send('two')
       void channel.send('three', { lossy: true })
     })
-    mux.registerChannel(channel)
-    const connId = crypto.randomUUID()
-    const body = opening(connId, [{ id: channel.id, ix: 1, lastSeq: 0 }])
+    getChannelMux().registerChannel(channel)
+    const body = opening(crypto.randomUUID(), [{ id: channel.id, ix: 1, lastSeq: 0 }])
     const seqs: number[] = []
     const decoder = new SseEvents()
     const takeChunk = (chunk: Uint8Array) => {
@@ -232,42 +230,41 @@ test('lossy sends on SSE keep sequence order behind held reliable frames during 
       })
     }
 
-    if (viaNode) {
-      const node = new PassThrough()
-      node.end(new Uint8Array(await body.arrayBuffer()))
-      const { statusCode, body: stream } = await handleSseChannelRequest(postRequest(), node)
-      expect(statusCode).toBe(200)
-      assert(stream && typeof stream !== 'string' && !(stream instanceof ReadableStream))
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`timed out with seqs ${JSON.stringify(seqs)}`)), 2_000)
-        stream.on('data', (chunk: Buffer) => {
-          takeChunk(chunk)
-          if (seqs.length >= 3) {
-            clearTimeout(timer)
-            stream.destroy()
-            resolve()
+    try {
+      if (kind === 'node') {
+        await loadStreamNodeModuleOnce()
+        const node = new PassThrough()
+        node.end(new Uint8Array(await body.arrayBuffer()))
+        const { statusCode, body: stream } = await handleSseChannelRequest(postRequest(), node)
+        expect(statusCode).toBe(200)
+        assert(stream && typeof stream !== 'string' && !(stream instanceof ReadableStream))
+        for await (const chunk of stream) {
+          takeChunk(chunk as Uint8Array)
+          if (seqs.length >= 3) break
+        }
+        expect(seqs.slice(0, 3)).toEqual([1, 2, 3])
+      } else {
+        const reader = (await openWire(body)).getReader()
+        try {
+          while (seqs.length < 3) {
+            const { done, value } = await reader.read()
+            expect(done).toBe(false)
+            if (value) takeChunk(value)
           }
-        })
-      })
-    } else {
-      const stream = await openWire(body)
-      const reader = stream.getReader()
-      while (seqs.length < 3) {
-        const { done, value } = await reader.read()
-        expect(done).toBe(false)
-        if (value) takeChunk(value)
+          // Burst 32 consecutive lossy values with no receipts: the SSE drain wakes them all in order.
+          for (let i = 0; i < 32; i++) void channel.send(`burst-${i}`, { lossy: true })
+          while (seqs.length < 35) {
+            const { done, value } = await reader.read()
+            expect(done).toBe(false)
+            if (value) takeChunk(value)
+          }
+        } finally {
+          await reader.cancel()
+        }
+        expect(seqs).toEqual(Array.from({ length: 35 }, (_, i) => i + 1))
       }
-      // Burst 32 consecutive lossy values with no receipts: the SSE drain wakes them all in order.
-      for (let i = 0; i < 32; i++) void channel.send(`burst-${i}`, { lossy: true })
-      while (seqs.length < 35) {
-        const { done, value } = await reader.read()
-        expect(done).toBe(false)
-        if (value) takeChunk(value)
-      }
-      await reader.cancel()
+    } finally {
+      channel.close()
     }
-    expect(seqs.slice(0, 3)).toEqual([1, 2, 3])
-    if (!viaNode) expect(seqs).toEqual(Array.from({ length: 35 }, (_, i) => i + 1))
-    channel.close()
-  }
-})
+  },
+)

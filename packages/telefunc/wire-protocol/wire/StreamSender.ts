@@ -99,7 +99,7 @@ class StreamSender {
       return this.touchTaskEnd()
     }
     this.waiting.push(frame, lane)
-    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release(false)
+    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.drain()
   }
 
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
@@ -129,10 +129,17 @@ class StreamSender {
     this.release()
   }
 
+  /** Hands the stream what waits, as far as it asks and the path's room allows, then tells `onTaken` when an open
+   *  stream took all that waited and still asks for more. */
+  release(): void {
+    this.drain()
+    if (this.state.tag === 'open' && this.asking && this.waiting.size === 0) this.onTaken?.()
+  }
+
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
    *  each channel's lane in turn, a publish's body right behind its head. Once sealing, the room no longer counts, and
    *  the last frame goes once nothing else waits. */
-  release(notifyTaken = true): void {
+  private drain(): void {
     if (this.state.tag === 'closed' || !this.asking) return
     const { path, waiting, state } = this
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
@@ -167,7 +174,6 @@ class StreamSender {
     this.endTask()
     // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
     path.rests(waiting.size > 0)
-    if (notifyTaken && this.asking && waiting.size === 0) this.onTaken?.()
   }
 
   /** Sends all that waits, every lane in turn as the stream asks, then the RECEIPT owed and `last`, then runs
@@ -175,7 +181,7 @@ class StreamSender {
   seal(last: Uint8Array<ArrayBuffer>, onSealed?: () => void): void {
     assert(this.state.tag === 'open')
     this.state = { tag: 'sealing', last, onSealed }
-    this.release()
+    this.drain()
   }
 
   /** The pass of a sealing sender ends with its last frame where the stream still asks. */
