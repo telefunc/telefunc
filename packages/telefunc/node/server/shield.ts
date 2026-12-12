@@ -16,7 +16,6 @@ import { isCallable } from '../../utils/isCallable.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
-import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
@@ -37,8 +36,8 @@ type ShieldErrorDetail = {
   subject: string
   /** The raw verifier output (human-readable breadcrumb). */
   wrongType: string
-  /** Optional extra sentence appended before `wrongType` (e.g. JSON of arguments). */
-  extra?: string
+  /** The telefunction's arguments, listed before `wrongType` in development logs. */
+  args?: unknown[]
 }
 
 /** Write a shield-error message to the server log, gated by `config.log.shieldErrors`.
@@ -48,7 +47,14 @@ function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig
   const parts = [
     `Shield Validation Error: ${detail.subject} on telefunction ${formatTelefuncId(detail)} has the wrong type.`,
   ]
-  if (detail.extra) parts.push(detail.extra)
+  // Arguments can hold secrets such as passwords, so production logs leave them out
+  if (detail.args && !isProduction()) {
+    try {
+      parts.push(`Arguments: \`${JSON.stringify(detail.args)}\`.`)
+    } catch {
+      // Not JSON-serializable, e.g. a BigInt
+    }
+  }
   parts.push(`Wrong type: ${detail.wrongType}`)
   console.error(parts.join(' '))
 }
@@ -251,15 +257,17 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
-  for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const res = verifyRecursive(
-      Object.hasOwn(obj, key) ? obj[key] : undefined,
-      Object.hasOwn(arg, key) ? arg[key] : undefined,
-      `${breadcrumbs} > [object: value of key \`${key}\`]`,
-    )
+  for (const key of Object.keys(obj)) {
+    const val = Object.hasOwn(arg, key) ? arg[key] : undefined
+    const res = verifyRecursive(obj[key], val, `${breadcrumbs} > [object: value of key \`${key}\`]`)
     if (res !== true) {
       return res
     }
+  }
+  for (const key of Object.keys(arg)) {
+    if (Object.hasOwn(obj, key)) continue
+    const res = verifyRecursive(undefined, arg[key], `${breadcrumbs} > ${keyBreadcrumb(key, isProduction())}`)
+    if (res !== true) return res
   }
   return true
 }
@@ -327,16 +335,15 @@ const type = (() => {
   }
   const object = <T>(objectType: T): Record<string, T> => {
     const verifier = (input: unknown, breadcrumbs: string) => {
-      if (typeof input !== 'object' || input === null || input.constructor !== Object) {
+      if (!isPlainObject(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
       }
-      const errorMessages = Object.entries(input)
-        .map(([key, val]) => verifyRecursive(objectType, val, `${breadcrumbs} > [object: value of key \`${key}\`]`))
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
+      const prod = isProduction()
+      for (const key of Object.keys(input)) {
+        const res = verifyRecursive(objectType, input[key], `${breadcrumbs} > ${keyBreadcrumb(key, prod)}`)
+        if (res !== true) return res
       }
-      return errorMessages[0]!
+      return true
     }
     markVerifier(verifier)
     verifier.toString = () => {
@@ -351,8 +358,12 @@ const type = (() => {
   }
 
   const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(val: T): T => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      input === val ? true : errorMessage(breadcrumbs, String(input), String(val))
+    const verifier = (input: unknown, breadcrumbs: string) => {
+      if (input === val) return true
+      // `String()` throws on a sent object whose `toString` isn't a function
+      const is = isProduction() || isObjectOrFunction(input) ? getTypeName(input) : String(input)
+      return errorMessage(breadcrumbs, is, String(val))
+    }
     markVerifier(verifier)
     verifier.toString = () => StringBetter(val)
     return verifier as any
@@ -461,6 +472,11 @@ function registerShieldType(name: string, verify: (input: unknown) => boolean) {
   verifier.toString = () => name
   const typeBag: Record<string, unknown> = type
   typeBag[name] = verifier
+}
+
+// Keys sent by the client can hold secrets such as passwords, so production messages leave them out
+function keyBreadcrumb(key: string, prod: boolean): string {
+  return prod ? '[object: value of a key]' : `[object: value of key \`${key}\`]`
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {
