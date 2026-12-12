@@ -117,7 +117,7 @@ function splitOwned(
   return [bytes, EMPTY]
 }
 
-/** Shared by Telefunc binary uploads and SSE requests: [u32 metadata length][metadata UTF-8][parts...] */
+/** Shared by Telefunc binary uploads and the page's leave: [u32 metadata length][metadata UTF-8][parts...] */
 function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelopePart[]): Blob {
   const metadataBytes = textEncoder.encode(metadataSerialized)
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
@@ -131,18 +131,17 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *    accurate `lastSeq` numbers.
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
- *    server emits `reconciled` inline instead of deferring.
- *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would. */
+ *    server emits `reconciled` inline instead of deferring. */
 type SseRequestMetadata = {
   connId: string
-  kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
+  kind: 'batch' | 'streamResponse' | 'streamRequest'
 }
 
 /** A page's connId is a UUID: anything far longer is no page's. */
 const CONN_ID_MAX_LENGTH = 128
 
 /** On the wire, a kind other than `batch` is its name set to `true`. */
-const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
+const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
 /** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, else its kind set to `true`. */
 type WireSseRequestMetadata =

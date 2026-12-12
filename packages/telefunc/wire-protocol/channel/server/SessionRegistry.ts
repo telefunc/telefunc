@@ -86,6 +86,18 @@ class SessionRegistry {
     return this.bySession.get(sessionId)
   }
 
+  /** Raises the session's highest attempt to `attempt`, live or kept, and returns the session if it is live. */
+  advanceAttempt(sessionId: string, attempt: number): Session | undefined {
+    const session = this.bySession.get(sessionId)
+    if (session !== undefined) {
+      session.high = Math.max(session.high, attempt)
+      return session
+    }
+    const kept = this.keptOf(sessionId)
+    if (kept !== undefined) kept.high = Math.max(kept.high, attempt)
+    return undefined
+  }
+
   /** A new session under `sessionId`, which no wire holds yet. */
   create(sessionId: string): Session {
     const session: Session = { id: sessionId, channels: new Map(), holder: null, high: 0 }
@@ -131,7 +143,7 @@ class SessionRegistry {
 
   /** Removes a detached session and returns its channels so the mux can close them. */
   removeSession(session: Session): Map<number, ChannelHandle> {
-    if (this.bySession.get(session.id) === session) this.leave(session)
+    if (this.bySession.get(session.id) === session) this.retire(session)
     const channels = new Map(session.channels)
     for (const handle of channels.values()) this.unbind(session.id, handle)
     session.channels.clear()
@@ -158,12 +170,12 @@ class SessionRegistry {
 
   dropIfEmpty(session: Session): void {
     if (session.channels.size === 0 && session.holder === null && this.bySession.get(session.id) === session) {
-      this.leave(session)
+      this.retire(session)
     }
   }
 
   /** Records a session as retired unless a terminal result is already present. */
-  private leave(session: Session): void {
+  private retire(session: Session): void {
     this.bySession.delete(session.id)
     this.keepEnd(session.id, 'retired', session.high, this.retiredLeavesAt())
   }
