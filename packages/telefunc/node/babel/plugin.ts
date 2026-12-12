@@ -49,12 +49,9 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
         // export const fnName = function() {}
         // export var fnName = function() {}
         // export let fnName = function() {}
-        const declarator = subNode.declaration.declarations[0]!
-        if (
-          'name' in declarator.id &&
-          (types.isFunctionExpression(declarator.init) || types.isArrowFunctionExpression(declarator.init))
-        ) {
-          exported.push(declarator.id.name) // Function must have ID if it's part of a named export
+        // export const fnName = shield(schema, async () => {})
+        for (const declarator of subNode.declaration.declarations) {
+          if (types.isIdentifier(declarator.id)) exported.push(declarator.id.name)
         }
       }
     }

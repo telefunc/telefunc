@@ -246,7 +246,8 @@ type ReadableStreamRequestContract = TypeContract<
   ReadableStream<Uint8Array<ArrayBuffer>>,
   { channelId: string }
 >
-type PromiseContract = TypeContract<Promise<unknown>, Promise<unknown>, StreamingMetadata>
+/** `call`: the promise of a call, which may resolve to an async generator. */
+type PromiseContract = TypeContract<Promise<unknown>, Promise<unknown>, StreamingMetadata & { call?: true }>
 type FileRequestContract = TypeContract<File, File, FileMetadata>
 type BlobRequestContract = TypeContract<Blob, Blob, BlobMetadata>
 type FileResponseContract = TypeContract<File, PendingValue<File>, FileResponseMetadata>
