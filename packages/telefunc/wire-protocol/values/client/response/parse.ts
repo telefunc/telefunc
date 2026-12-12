@@ -133,14 +133,22 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
-      // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
-      if (isPendingCall(value)) tetherResolved(value, wrapper)
+      // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected.
+      // Explicit `close(result)` stops a pending call's iterator gracefully; GC and parse cleanup stay on the
+      // source's `close` so neither retains `wrapper` or `value`.
+      if (isPendingCall(value)) {
+        tetherResolved(value, wrapper)
+        closeHandlers.set(wrapper, () => {
+          void value.return(undefined).catch(() => {})
+        })
+      } else {
+        closeHandlers.set(wrapper, close)
+      }
       ownValue(
         wrapper,
         { close, abort, onEnd },
         { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
       )
-      closeHandlers.set(wrapper, close)
       // This is what the user gets
       return wrapper
     },
