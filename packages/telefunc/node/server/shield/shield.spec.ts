@@ -67,7 +67,7 @@ describe('shield', () => {
     const S = { name: t.string }
     const cases = [
       [S, { name: 'a', extra: 1 }, { name: 'a' }],
-      [t.optional(S), { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.optional(S), { name: 'a', toString: 'x' }, { name: 'a' }],
       [t.nullable(S), { name: 'a', extra: 1 }, { name: 'a' }],
       [t.array(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
       [t.or(S, t.number), { name: 'a', extra: 1 }, { name: 'a' }],
@@ -79,6 +79,8 @@ describe('shield', () => {
       expect(await shield(shieldArg, async (x) => x)(input as never)).toStrictEqual(parsed)
       expect(input).toStrictEqual(inputCopy)
     }
+    const record = shield(t.object(S), async (x) => x.constructor)
+    expect(await record({ constructor: { name: 'a', extra: 1 } } as never)).toStrictEqual({ name: 'a' })
   })
 
   it('shield - Standard Schema', async () => {
@@ -253,6 +255,9 @@ describe('shield', () => {
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
         '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
+      )
+      expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: undefined } } }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `undefined` but should be missing.',
       )
     }
     {

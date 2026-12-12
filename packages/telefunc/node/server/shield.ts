@@ -16,6 +16,7 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isCallable } from '../../utils/isCallable.js'
+import { isObject } from '../../utils/isObject.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
@@ -33,6 +34,7 @@ import {
   isStandardSchema,
   mapMaybePromise,
   pickFields,
+  setField,
   validateArguments,
   type InferInputs,
   type InferOutput,
@@ -352,10 +354,14 @@ function verifyObject(
   }
   const keys = stripUnknown ? Object.keys(obj) : unique([...Object.keys(obj), ...Object.keys(arg)])
   for (const key of keys) {
+    const keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
+    const isDeclared = Object.hasOwn(obj, key)
+    // A key that the verifier doesn't declare is refused, also if its value is `undefined`
+    if (!isDeclared && arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
     const res = verifyRecursive(
-      Object.hasOwn(obj, key) ? obj[key] : undefined,
+      isDeclared ? obj[key] : undefined,
       Object.hasOwn(arg, key) ? arg[key] : undefined,
-      `${breadcrumbs} > [object: value of key \`${key}\`]`,
+      keyBreadcrumbs,
       stripUnknown,
     )
     if (res !== true) {
@@ -444,7 +450,7 @@ const shieldType = (() => {
   const object = <T extends BuiltinArg>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
     assertBuiltinArg(objectType, 'object', 'argument')
     const verifier = (input: unknown, breadcrumbs: string, stripUnknown: boolean) => {
-      if (typeof input !== 'object' || input === null || input.constructor !== Object) {
+      if (!isPlainObject(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
       }
       const errorMessages = Object.entries(input)
@@ -459,11 +465,11 @@ const shieldType = (() => {
     }
     markVerifier(verifier)
     ;(verifier as Verifier).parse = (input) => {
-      const record = input as Record<string, unknown>
-      const keys = Object.keys(record)
-      const present = keys.map(() => true)
-      const values = keys.map((key) => parseRecursive(objectType, record[key]))
-      return pickFields(keys, present, values)
+      const output: Record<string, unknown> = {}
+      for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+        setField(output, key, parseRecursive(objectType, value))
+      }
+      return output
     }
     verifier.toString = () => {
       let s = StringBetter(objectType)
@@ -480,7 +486,9 @@ const shieldType = (() => {
     val: T,
   ): BuiltinShield<T> => {
     const verifier = (input: unknown, breadcrumbs: string) =>
-      input === val ? true : errorMessage(breadcrumbs, String(input), String(val))
+      input === val
+        ? true
+        : errorMessage(breadcrumbs, isObject(input) ? getTypeName(input) : String(input), String(val))
     markVerifier(verifier)
     verifier.toString = () => StringBetter(val)
     return verifier as any

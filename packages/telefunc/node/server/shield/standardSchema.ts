@@ -3,6 +3,7 @@ export { assertShieldArg }
 export { isStandardSchema }
 export { mapMaybePromise }
 export { pickFields }
+export { setField }
 export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
 
 import { assertUsage } from '../../../utils/assert.js'
@@ -163,19 +164,20 @@ function collectFieldMap(fields: string[], present: boolean[], results: Validate
   return { value: pickFields(fields, present, values) }
 }
 
-/** A new object with only `fields`, set to `values`; a field absent from the input stays absent if its value is `undefined` */
+/** A new object with only `fields`, set to `values`; a field the input lacks is set only if it has a value or hides an inherited one */
 function pickFields(fields: string[], present: boolean[], values: unknown[]): Record<string, unknown> {
   const output: Record<string, unknown> = {}
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]!
     const value = values[i]
     // An omitted field named like an `Object.prototype` property (e.g. `constructor`) is `undefined`, not the inherited value
-    if (value !== undefined || present[i] || field in output) {
-      // Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
-      Object.defineProperty(output, field, { value, enumerable: true, writable: true, configurable: true })
-    }
+    if (value !== undefined || present[i] || field in output) setField(output, field, value)
   }
   return output
+}
+// Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
+function setField(output: Record<string, unknown>, field: string, value: unknown): void {
+  Object.defineProperty(output, field, { value, enumerable: true, writable: true, configurable: true })
 }
 
 function collectIssues(results: Validated<unknown>[]): Issue[] {
