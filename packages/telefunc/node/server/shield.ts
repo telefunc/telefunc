@@ -5,8 +5,6 @@ export { shieldIsMissing }
 export { shieldApply }
 export { shieldToHumandReadable }
 export { registerShieldType }
-export { verifyOuter }
-export { shieldKey }
 export { logShieldError }
 export { buildShieldValidators }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
@@ -115,13 +113,15 @@ const returnShieldsKey = '__telefunc_returnShields'
 const argumentShieldsKey = '__telefunc_argumentShields'
 
 type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true }
+/** What `shield.type`'s combinators take: `shield.type.*` validators, and plain `{ field: validator }` objects of them. */
+type BuiltinArg = BuiltinShield<any> | { readonly [field: string]: BuiltinArg }
 type UnwrapBuiltin<T> = T extends BuiltinShield<infer Value>
   ? Value
   : T extends readonly unknown[]
     ? { [K in keyof T]: UnwrapBuiltin<T[K]> }
     : T extends Record<string, unknown>
       ? OptionalUndefined<{ -readonly [K in keyof T]: UnwrapBuiltin<T[K]> }>
-      : T
+      : never
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, any, any>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
@@ -295,7 +295,7 @@ function StringBetter(thing: unknown): string {
 }
 
 function verifyOuter(verifier: unknown[], args: unknown[]): true | string {
-  return verifyRecursive(shieldType.tuple(...verifier), args, '[root]')
+  return verifyRecursive(tupleVerifier(verifier), args, '[root]')
 }
 function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
   assert(breadcrumbs.startsWith('[root]'))
@@ -346,8 +346,33 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
   return true
 }
 
+function tupleVerifier(elements: unknown[]): Verifier {
+  const verifier = (input: unknown, breadcrumbs: string) => {
+    if (!Array.isArray(input)) {
+      return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
+    }
+    const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
+      .map((i) =>
+        verifyRecursive(
+          i > elements.length - 1 ? shieldType.const(undefined) : elements[i],
+          input[i],
+          `${breadcrumbs} > [tuple: element ${i}]`,
+        ),
+      )
+      .filter((res) => res !== true)
+    if (errorMessages.length === 0) {
+      return true
+    }
+    return errorMessages[0]!
+  }
+  markVerifier(verifier)
+  verifier.toString = () => StringBetter(elements)
+  return verifier
+}
+
 const shieldType = (() => {
-  const or = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
+  const or = <T extends BuiltinArg[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
+    elements.forEach((el, i) => assertBuiltinArg(el, 'or', `argument ${i}`))
     const verifier = (input: unknown, breadcrumbs: string) => {
       const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
       if (typeTargets.includes(true)) {
@@ -359,30 +384,12 @@ const shieldType = (() => {
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
-  const tuple = <T extends unknown[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T>> => {
-    const verifier = (input: unknown, breadcrumbs: string) => {
-      if (!Array.isArray(input)) {
-        return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
-      }
-      const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
-        .map((i) =>
-          verifyRecursive(
-            i > elements.length - 1 ? shieldType.const(undefined) : elements[i],
-            input[i],
-            `${breadcrumbs} > [tuple: element ${i}]`,
-          ),
-        )
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
-      }
-      return errorMessages[0]!
-    }
-    markVerifier(verifier)
-    verifier.toString = () => StringBetter(elements)
-    return verifier as any
+  const tuple = <T extends BuiltinArg[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T>> => {
+    elements.forEach((el, i) => assertBuiltinArg(el, 'tuple', `argument ${i}`))
+    return tupleVerifier(elements) as any
   }
-  const array = <T>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
+  const array = <T extends BuiltinArg>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
+    assertBuiltinArg(arrayType, 'array', 'argument')
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'array')
@@ -406,7 +413,8 @@ const shieldType = (() => {
     }
     return verifier as any
   }
-  const object = <T>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
+  const object = <T extends BuiltinArg>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
+    assertBuiltinArg(objectType, 'object', 'argument')
     const verifier = (input: unknown, breadcrumbs: string) => {
       if (typeof input !== 'object' || input === null || input.constructor !== Object) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
@@ -529,8 +537,14 @@ const shieldType = (() => {
     or,
     tuple,
     const: const_,
-    optional: <T>(param: T) => or(param, const_(undefined)),
-    nullable: <T>(param: T) => or(param, const_(null)),
+    optional: <T extends BuiltinArg>(param: T) => {
+      assertBuiltinArg(param, 'optional', 'argument')
+      return or(param, const_(undefined))
+    },
+    nullable: <T extends BuiltinArg>(param: T) => {
+      assertBuiltinArg(param, 'nullable', 'argument')
+      return or(param, const_(null))
+    },
     any,
     never: never_,
   }
@@ -544,6 +558,16 @@ function registerShieldType(name: string, verify: (input: unknown) => boolean) {
   verifier.toString = () => name
   const typeBag: Record<string, unknown> = shieldType
   typeBag[name] = verifier
+}
+
+// What `verifyRecursive()` accepts; a schema of another library can be used in a `{ field: schema }` object passed to shield()
+function assertBuiltinArg(arg: unknown, combinator: string, path: string): void {
+  if (isVerifier(arg) || arg === undefined) return
+  assertUsage(
+    isPlainObject(arg),
+    `[shield.type.${combinator}()] The ${path} should be a ${pc.code('shield.type.*')} validator or a plain ${pc.code('{ field: validator }')} object of them. See https://telefunc.com/shield`,
+  )
+  for (const field of Object.keys(arg)) assertBuiltinArg(arg[field], combinator, `${path}.${field}`)
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {

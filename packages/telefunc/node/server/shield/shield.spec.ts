@@ -44,6 +44,9 @@ describe('shield', () => {
     expect(await onPair(['a', 1])).toStrictEqual(['a', 1])
     // @ts-expect-error The tuple is one argument
     await expect(onPair('a', 1)).rejects.toThrow('Expected at most 1 argument, got 2')
+
+    expect(() => t.array(string as never)).toThrow('[shield.type.array()]')
+    expect(() => t.optional({ title: string } as never)).toThrow('[shield.type.optional()]')
   })
 
   it('shield - Standard Schema', async () => {
@@ -224,6 +227,8 @@ describe('shield', () => {
     })
     // @ts-expect-error A telefunction is called without `this`
     shield(t.string, async function (this: { x: number }, _s) {})
+    // @ts-expect-error A schema of another library goes in a `{ field: schema }` object passed to shield()
+    t.array(string)
 
     function myTelefunction(
       _a: { a: number },
