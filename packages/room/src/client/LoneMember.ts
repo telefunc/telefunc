@@ -16,7 +16,7 @@ import { RoomRemotes } from '../shared/RoomView.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
 import { deliverDm, request } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
-import { roomsOf } from './page.js'
+import { heldPresenceChanged, ownMember, roomsOf } from './page.js'
 import { PresenceTick } from '../shared/PresenceTick.js'
 import type { Sender } from '../types.js'
 
@@ -39,6 +39,7 @@ class LoneMember implements PageLink {
     const rewinds = this.room.mirror.model.metaRewinds
     this.participant = new ClientParticipant({ link: this, participant: metadata, rewinds })
     const { participant } = this
+    ownMember(participant)
 
     end._subscribeLocal('text', (notice) => this.onNotice(notice))
     end.onClose(() => participant._onLeft({ type: 'disconnected' }))
@@ -87,6 +88,7 @@ class LoneMember implements PageLink {
   private sendPresence(): void {
     if (this.end.isClosed) return
     const { id, _presenceSerialized } = this.participant
+    heldPresenceChanged(this.room.id, id, _presenceSerialized)
     this.end.send({ __r: 'presence', entries: [[id, _presenceSerialized]] } satisfies PresenceDeclaration, {
       lossy: true,
     })

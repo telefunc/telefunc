@@ -19,8 +19,8 @@ type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
 interface PresencePage {
   /** Whether its page takes a body now: it is attached, took the last one, and names every member a body names. */
   takesPresence(): boolean
-  /** Whether its page joined `member`, whose presence it already applies locally. */
-  holds(member: string): boolean
+  /** Whether any end of its page holds `member`, whose presence the page already applies locally. */
+  holdsOnPage(member: string): boolean
   relayEventBody(body: PublishBody): void
 }
 
@@ -235,11 +235,12 @@ class PresenceExchange {
   }
 }
 
-/** The entries in `source` that `page` wants and doesn't hold itself; returns `source` itself when every entry stays. */
+/** The entries in `source` that `page` wants and doesn't hold on its page; returns `source` itself for a room-wide
+ *  subscription when every entry stays. */
 function forPage(source: PresenceEntry[], wants: MemberWants, page: PresencePage): PresenceEntry[] {
   if (source.length === 0) return source
-  if (wants.all && !source.some(([id]) => page.holds(id))) return source
-  return source.filter(([id]) => (wants.all || wants.members.has(id)) && !page.holds(id))
+  if (wants.all && !source.some(([id]) => page.holdsOnPage(id))) return source
+  return source.filter(([id]) => (wants.all || wants.members.has(id)) && !page.holdsOnPage(id))
 }
 
 /** Whether `wants` names a member whose presence `before` didn't. */

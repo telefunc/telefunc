@@ -31,7 +31,7 @@ import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
 import { deliverDm, request } from './stubChannel.js'
-import { addRoom } from './page.js'
+import { addRoom, heldPresenceChanged, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
@@ -177,7 +177,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     const entries: PresenceEntry[] = []
     for (const local of this.localParticipants.values()) {
       const presence = local._presenceSerialized
-      this.mirror.model.setPresence(local.id, presence)
+      heldPresenceChanged(this.id, local.id, presence)
       entries.push([local.id, presence])
     }
     if (entries.length > 0) this.end.send({ __r: 'presence', entries } satisfies PresenceDeclaration, { lossy: true })
@@ -189,6 +189,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
 
   heldConnectionChanged(id: string, wasConnected: boolean | null): void {
     this.mirror.model.heldConnectionChanged(id, wasConnected)
+  }
+
+  heldPresenceChanged(id: string, presence: string | null): void {
+    this.mirror.model.setPresence(id, presence)
   }
 
   resolveSender(id: string): Sender | null {
@@ -265,13 +269,13 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private forgetUnwantedPresence(): void {
     const model = this.mirror.model
     for (const { id, presence } of model.entries()) {
-      if (presence !== null && !this.localParticipants.has(id) && !this.takesPresenceOf(id)) model.setPresence(id, null)
+      if (presence !== null && !holdsMember(id) && !this.takesPresenceOf(id)) model.setPresence(id, null)
     }
   }
 
   /** Whether the page shows `member`'s presence as the server tells it: one it wants, and not one of its own. */
   private takesPresenceOf(member: string): boolean {
-    return (this.wantsPresenceAll || this.presenceMembers.has(member)) && !this.localParticipants.has(member)
+    return (this.wantsPresenceAll || this.presenceMembers.has(member)) && !holdsMember(member)
   }
 
   private declareParts(): void {

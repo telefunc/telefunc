@@ -2363,7 +2363,7 @@ function testRoomPresence(lane: LaneView) {
     try {
       await bob.tab.fill('#chat-draft', 'hello')
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: hello']))
-      carol = await openChat(chatId, 'Carol', 'join')
+      carol = await openChat(chatId, 'Carol', 'sign-in')
       await autoRetry(async () => expect(await present(carol, 'Carol').typing()).deep.equal(['Bob: hello']))
       await bob.tab.fill('#chat-draft', '')
       await autoRetry(async () => expect(await alice.typing()).deep.equal([]))
@@ -2373,11 +2373,29 @@ function testRoomPresence(lane: LaneView) {
       await autoRetry(async () => {
         expect(await alice.typing()).deep.equal([])
         expect(await alice.activity('bye')).deep.equal(['bye'])
+        expect(await present(carol, 'Carol').typing()).deep.equal([])
       })
       if (lane.transports[0] === 'ws') {
         expect(alice.presenceFrames()).greaterThan(0)
         // Bob's own typing updates apply locally and never echo back over the wire.
         expect(bob.presenceFrames()).toBe(0)
+      }
+      // Carol joined on the server (`{ chat, me }`): her typing applies locally to her room without echoing back.
+      const carolFramesBefore = carol.presenceFrames()
+      const aliceFramesBefore = alice.presenceFrames()
+      await carol.tab.fill('#chat-draft', 'hi')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal(['Carol: hi'])
+        expect(await present(carol, 'Carol').typing()).deep.equal(['Carol: hi'])
+      })
+      await carol.tab.fill('#chat-draft', '')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal([])
+        expect(await present(carol, 'Carol').typing()).deep.equal([])
+      })
+      if (lane.transports[0] === 'ws') {
+        expect(alice.presenceFrames()).greaterThan(aliceFramesBefore)
+        expect(carol.presenceFrames()).toBe(carolFramesBefore)
       }
       if (!lane.canCutWire) return
       await bob.tab.fill('#chat-draft', 'back soon')

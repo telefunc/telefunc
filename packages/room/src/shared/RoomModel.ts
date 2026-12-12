@@ -93,6 +93,8 @@ interface RoomModelOwner {
   /** This side's own connection to a member it holds, shown in place of the room's record of it; `null` for one it
    *  doesn't hold. */
   heldConnection?(id: string): boolean | null
+  /** This side's own presence for a member it holds, seeded when the member enters the model; `null` for none. */
+  heldPresence?(id: string): string | null
   /** A known member's meta update applied, from an event, an accepted write, a stamp or a roster: the side hands it to
    *  the participant it holds of that member. */
   onMemberMeta(id: string, update: MemberMetaUpdate): void
@@ -526,6 +528,7 @@ class RoomModel {
 
   private createEntry(entrySeed: MemberSnapshot): MemberEntry {
     const entry = newEntry(entrySeed, this.metaRewinds)
+    entry.presence = this.owner.heldPresence?.(entry.id) ?? null
     this.members.set(entry.id, entry)
     if (entry.hidden) this.hiddenMembers++
     return entry

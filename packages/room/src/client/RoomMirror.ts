@@ -12,7 +12,7 @@ import {
 } from '../shared/protocol.js'
 import { RoomModel, type RoomModelOwner, type SenderClaim } from '../shared/RoomModel.js'
 import { RosterIntake } from './RosterIntake.js'
-import { heldConnection } from './page.js'
+import { heldConnection, heldPresence } from './page.js'
 import type { LeaveCause, Sender } from '../types.js'
 
 /** The events that change who is in the room and its meta, which a mirror applies as they arrive. */
@@ -92,5 +92,9 @@ class RoomMirror implements RoomModelOwner {
 
   heldConnection(id: string): boolean | null {
     return heldConnection(id)
+  }
+
+  heldPresence(id: string): string | null {
+    return heldPresence(id)
   }
 }
