@@ -19,6 +19,8 @@ type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
 interface PresencePage {
   /** Whether its page takes a body now: it is attached, took the last one, and names every member a body names. */
   takesPresence(): boolean
+  /** Whether its page joined `member`, whose presence it already applies locally. */
+  holds(member: string): boolean
   relayEventBody(body: PublishBody): void
 }
 
@@ -193,23 +195,26 @@ class PresenceExchange {
     return changed
   }
 
-  /** Each page gets one body at a time of the members it wants: what changed, or, once it took one it held while more
-   *  changed, all of it. A body never takes the place of one its page didn't take, so a page that falls behind loses
-   *  nothing. The pages that want every member that changed share one body of the changes, and those that want every
-   *  member's share one of all of it. */
+  /** Each page gets one body at a time of the other members it wants (never members it holds, which it applies locally):
+   *  what changed, or, once it took one it held while more changed, all of it. A body never takes the place of one its
+   *  page didn't take, so a page that falls behind loses nothing. The pages that want every member that changed share one
+   *  body of the changes, and those that want every member's share one of all of it. */
   private send(changed: PresenceEntry[]): void {
     let delta: PublishBody | null = null
     let all: PublishBody | null = null
+    let allEntries: PresenceEntry[] | null = null
     for (const [page, wants] of this.pages) {
-      const entries = wants.all ? changed : changed.filter(([id]) => wants.members.has(id))
+      const entries = forPage(changed, wants, page)
       if (!page.takesPresence()) {
         if (entries.length > 0) this.catchingUp.add(page)
       } else if (this.catchingUp.delete(page)) {
-        if (wants.all) {
-          all ??= this.allBody(wants)
+        allEntries ??= this.allEntries()
+        const kept = forPage(allEntries, wants, page)
+        if (kept.length === allEntries.length) {
+          all ??= presenceBody({ __r: 'presence', entries: allEntries, all: true })
           page.relayEventBody(all)
         } else {
-          page.relayEventBody(this.allBody(wants))
+          page.relayEventBody(presenceBody({ __r: 'presence', entries: kept, all: true }))
         }
       } else if (entries.length > 0) {
         if (entries.length === changed.length) {
@@ -222,14 +227,19 @@ class PresenceExchange {
     }
   }
 
-  /** The presence of every member `wants` names that has one. */
-  private allBody(wants: MemberWants): PublishBody {
+  /** Every member in the model that currently has a presence. */
+  private allEntries(): PresenceEntry[] {
     const entries: PresenceEntry[] = []
-    for (const { id, presence } of this.model.entries()) {
-      if (presence !== null && (wants.all || wants.members.has(id))) entries.push([id, presence])
-    }
-    return presenceBody({ __r: 'presence', entries, all: true })
+    for (const { id, presence } of this.model.entries()) if (presence !== null) entries.push([id, presence])
+    return entries
   }
+}
+
+/** The entries in `source` that `page` wants and doesn't hold itself; returns `source` itself when every entry stays. */
+function forPage(source: PresenceEntry[], wants: MemberWants, page: PresencePage): PresenceEntry[] {
+  if (source.length === 0) return source
+  if (wants.all && !source.some(([id]) => page.holds(id))) return source
+  return source.filter(([id]) => (wants.all || wants.members.has(id)) && !page.holds(id))
 }
 
 /** Whether `wants` names a member whose presence `before` didn't. */
