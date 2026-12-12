@@ -33,7 +33,6 @@ import {
   assertShieldArg,
   isStandardSchema,
   mapMaybePromise,
-  pickFields,
   setField,
   validateArguments,
   type InferInputs,
@@ -308,23 +307,22 @@ function StringBetter(thing: unknown): string {
 }
 
 function verifyOuter(verifier: unknown[], args: unknown[]): true | string {
-  return verifyRecursive(tupleVerifier(verifier), args, '[root]', false)
+  return verifyRecursive(tupleVerifier(verifier), args, '[root]')
 }
-/** With `stripUnknown`, an object may have fields its verifier doesn't declare: `parseRecursive()` drops them */
-function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string, stripUnknown: boolean): true | string {
+function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
   assert(breadcrumbs.startsWith('[root]'))
 
   if (isVerifier(verifier)) {
-    return verifier(arg, breadcrumbs, stripUnknown)
+    return verifier(arg, breadcrumbs)
   }
 
   if (isPlainObject(verifier)) {
     const obj = verifier
-    return verifyObject(obj, arg, breadcrumbs, stripUnknown)
+    return verifyObject(obj, arg, breadcrumbs)
   }
 
   if (verifier === undefined) {
-    return (shieldType.const(undefined) as any as Verifier)(arg, breadcrumbs, stripUnknown)
+    return (shieldType.const(undefined) as any as Verifier)(arg, breadcrumbs)
   }
 
   const errorPrefix = `[shield()] Bad shield definition: ${breadcrumbs}`
@@ -343,17 +341,11 @@ function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string, s
   )
 }
 
-function verifyObject(
-  obj: Record<string, unknown>,
-  arg: unknown,
-  breadcrumbs: string,
-  stripUnknown: boolean,
-): true | string {
+function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: string): true | string {
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
-  const keys = stripUnknown ? Object.keys(obj) : unique([...Object.keys(obj), ...Object.keys(arg)])
-  for (const key of keys) {
+  for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
     const keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
     const isDeclared = Object.hasOwn(obj, key)
     // A key that the verifier doesn't declare is refused, also if its value is `undefined`
@@ -362,7 +354,6 @@ function verifyObject(
       isDeclared ? obj[key] : undefined,
       Object.hasOwn(arg, key) ? arg[key] : undefined,
       keyBreadcrumbs,
-      stripUnknown,
     )
     if (res !== true) {
       return res
@@ -371,8 +362,41 @@ function verifyObject(
   return true
 }
 
+/** Why the input is invalid, `true` to pass the input itself, or the value to pass and whether it lacks an input field */
+type Parsed = string | true | { value: unknown; exact: boolean }
+function parseRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): Parsed {
+  if (isVerifier(verifier)) return verifier.parse ? verifier.parse(arg, breadcrumbs) : verifier(arg, breadcrumbs)
+  if (!isPlainObject(verifier)) return verifyRecursive(verifier, arg, breadcrumbs)
+  if (!isPlainObject(arg)) return errorMessage(breadcrumbs, getTypeName(arg), 'object')
+  const output: Record<string, unknown> = {}
+  let exact = true
+  for (const key of Object.keys(verifier)) {
+    const isPresent = Object.hasOwn(arg, key)
+    const value = isPresent ? arg[key] : undefined
+    const parsed = parseRecursive(verifier[key], value, `${breadcrumbs} > [object: value of key \`${key}\`]`)
+    if (typeof parsed === 'string') return parsed
+    if (parsed !== true) exact &&= parsed.exact
+    setField(output, key, isPresent, parsed === true ? value : parsed.value)
+  }
+  exact &&= Object.keys(arg).every((key) => Object.hasOwn(verifier, key))
+  return { value: output, exact }
+}
+/** `items` parsed by `parseItem()`; a copy only if an item changes */
+function parseItems(items: unknown[], length: number, parseItem: (item: unknown, i: number) => Parsed): Parsed {
+  let copy: unknown[] | null = null
+  let exact = true
+  for (let i = 0; i < length; i++) {
+    const parsed = parseItem(items[i], i)
+    if (typeof parsed === 'string') return parsed
+    if (parsed === true) continue
+    exact &&= parsed.exact
+    if (parsed.value !== items[i]) (copy ??= items.slice())[i] = parsed.value
+  }
+  return copy === null && exact ? true : { value: copy ?? items, exact }
+}
+
 function tupleVerifier(elements: unknown[]): Verifier {
-  const verifier = (input: unknown, breadcrumbs: string, stripUnknown: boolean) => {
+  const verifier = (input: unknown, breadcrumbs: string) => {
     if (!Array.isArray(input)) {
       return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
     }
@@ -382,7 +406,6 @@ function tupleVerifier(elements: unknown[]): Verifier {
           i > elements.length - 1 ? shieldType.const(undefined) : elements[i],
           input[i],
           `${breadcrumbs} > [tuple: element ${i}]`,
-          stripUnknown,
         ),
       )
       .filter((res) => res !== true)
@@ -392,8 +415,12 @@ function tupleVerifier(elements: unknown[]): Verifier {
     return errorMessages[0]!
   }
   markVerifier(verifier)
-  ;(verifier as Verifier).parse = (input) =>
-    parseItems(input as unknown[], (item, i) => parseRecursive(elements[i], item))
+  ;(verifier as Verifier).parse = (input, breadcrumbs) => {
+    if (!Array.isArray(input)) return verifier(input, breadcrumbs)
+    return parseItems(input, Math.max(input.length, elements.length), (item, i) =>
+      parseRecursive(elements[i], item, `${breadcrumbs} > [tuple: element ${i}]`),
+    )
+  }
   verifier.toString = () => StringBetter(elements)
   return verifier
 }
@@ -401,19 +428,25 @@ function tupleVerifier(elements: unknown[]): Verifier {
 const shieldType = (() => {
   const or = <T extends BuiltinArg[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
     elements.forEach((el, i) => assertBuiltinArg(el, 'or', `argument ${i}`))
-    const verifier = (input: unknown, breadcrumbs: string, stripUnknown: boolean) => {
-      const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`, stripUnknown))
+    const verifier = (input: unknown, breadcrumbs: string) => {
+      const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
       if (typeTargets.includes(true)) {
         return true
       }
       return `${breadcrumbs} is of wrong type`
     }
     markVerifier(verifier)
-    ;(verifier as Verifier).parse = (input) =>
-      parseRecursive(
-        elements.find((el) => verifyRecursive(el, input, '[root]', true) === true),
-        input,
-      )
+    // The first branch that keeps every field of the input, else the first that accepts it
+    ;(verifier as Verifier).parse = (input, breadcrumbs) => {
+      let lossy: Parsed | undefined
+      for (const el of elements) {
+        const parsed = parseRecursive(el, input, breadcrumbs)
+        if (typeof parsed === 'string') continue
+        if (parsed === true || parsed.exact) return parsed
+        lossy ??= parsed
+      }
+      return lossy ?? `${breadcrumbs} is of wrong type`
+    }
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
@@ -423,12 +456,12 @@ const shieldType = (() => {
   }
   const array = <T extends BuiltinArg>(arrayType: T): BuiltinShield<UnwrapBuiltin<T>[]> => {
     assertBuiltinArg(arrayType, 'array', 'argument')
-    const verifier = (input: unknown, breadcrumbs: string, stripUnknown: boolean) => {
+    const verifier = (input: unknown, breadcrumbs: string) => {
       if (!Array.isArray(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'array')
       }
       const errorMessages = input
-        .map((_, i) => verifyRecursive(arrayType, input[i], `${breadcrumbs} > [array element ${i}]`, stripUnknown))
+        .map((_, i) => verifyRecursive(arrayType, input[i], `${breadcrumbs} > [array element ${i}]`))
         .filter((res) => res !== true)
       if (errorMessages.length === 0) {
         return true
@@ -436,7 +469,13 @@ const shieldType = (() => {
       return errorMessages[0]!
     }
     markVerifier(verifier)
-    ;(verifier as Verifier).parse = (input) => parseItems(input as unknown[], (item) => parseRecursive(arrayType, item))
+    ;(verifier as Verifier).parse = (input, breadcrumbs) => {
+      if (!Array.isArray(input)) return verifier(input, breadcrumbs)
+      // A hole of a sparse array is skipped, as `verifier()` skips it
+      return parseItems(input, input.length, (item, i) =>
+        i in input ? parseRecursive(arrayType, item, `${breadcrumbs} > [array element ${i}]`) : true,
+      )
+    }
     verifier.toString = () => {
       let s = StringBetter(arrayType)
       if (s.includes(',')) {
@@ -449,14 +488,12 @@ const shieldType = (() => {
   }
   const object = <T extends BuiltinArg>(objectType: T): BuiltinShield<Record<string, UnwrapBuiltin<T>>> => {
     assertBuiltinArg(objectType, 'object', 'argument')
-    const verifier = (input: unknown, breadcrumbs: string, stripUnknown: boolean) => {
+    const verifier = (input: unknown, breadcrumbs: string) => {
       if (!isPlainObject(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
       }
       const errorMessages = Object.entries(input)
-        .map(([key, val]) =>
-          verifyRecursive(objectType, val, `${breadcrumbs} > [object: value of key \`${key}\`]`, stripUnknown),
-        )
+        .map(([key, val]) => verifyRecursive(objectType, val, `${breadcrumbs} > [object: value of key \`${key}\`]`))
         .filter((res) => res !== true)
       if (errorMessages.length === 0) {
         return true
@@ -464,12 +501,17 @@ const shieldType = (() => {
       return errorMessages[0]!
     }
     markVerifier(verifier)
-    ;(verifier as Verifier).parse = (input) => {
+    ;(verifier as Verifier).parse = (input, breadcrumbs) => {
+      if (!isPlainObject(input)) return verifier(input, breadcrumbs)
       const output: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-        setField(output, key, parseRecursive(objectType, value))
+      let exact = true
+      for (const [key, value] of Object.entries(input)) {
+        const parsed = parseRecursive(objectType, value, `${breadcrumbs} > [object: value of key \`${key}\`]`)
+        if (typeof parsed === 'string') return parsed
+        if (parsed !== true) exact &&= parsed.exact
+        setField(output, key, true, parsed === true ? value : parsed.value)
       }
-      return output
+      return { value: output, exact }
     }
     verifier.toString = () => {
       let s = StringBetter(objectType)
@@ -619,31 +661,14 @@ function assertBuiltinArg(arg: unknown, combinator: string, path: string): void 
   for (const field of Object.keys(arg)) assertBuiltinArg(arg[field], combinator, `${path}.${field}`)
 }
 
-/** `arg`, which `verifier` accepts, with only the fields it declares; a copy of an array only if an item changes */
-function parseRecursive(verifier: unknown, arg: unknown): unknown {
-  if (isVerifier(verifier)) return verifier.parse ? verifier.parse(arg) : arg
-  if (!isPlainObject(verifier) || !isPlainObject(arg)) return arg
-  const fields = Object.keys(verifier)
-  const present = fields.map((field) => Object.hasOwn(arg, field))
-  return pickFields(
-    fields,
-    present,
-    fields.map((field, i) => parseRecursive(verifier[field], present[i] ? arg[field] : undefined)),
-  )
-}
-function parseItems(items: unknown[], parseItem: (item: unknown, i: number) => unknown): unknown[] {
-  const parsed = items.map(parseItem)
-  return parsed.some((item, i) => item !== items[i]) ? parsed : items
-}
-
 function errorMessage(breadcrumbs: string, is: string, should: string) {
   return `${breadcrumbs} is \`${is}\` but should be \`${should}\`.`
 }
 
-type Verifier = ((input: unknown, breadcrumbs: string, stripUnknown: boolean) => true | string) & {
+type Verifier = ((input: unknown, breadcrumbs: string) => true | string) & {
   [isVerifierKey]?: true
-  /** What `shield()` passes to the telefunction, from an input the verifier accepts */
-  parse?: (input: unknown) => unknown
+  /** Unlike the verifier, drops the fields of objects that the verifier doesn't declare */
+  parse?: (input: unknown, breadcrumbs: string) => Parsed
   '~standard'?: StandardSchemaV1.Props
 }
 
@@ -657,8 +682,9 @@ function markVerifier(verifier: Verifier) {
     version: 1,
     vendor: 'telefunc',
     validate(value) {
-      const result = verifier(value, '[root]', true)
-      return result === true ? { value: parseRecursive(verifier, value) } : { issues: [{ message: result }] }
+      const parsed = parseRecursive(verifier, value, '[root]')
+      if (typeof parsed === 'string') return { issues: [{ message: parsed }] }
+      return { value: parsed === true ? value : parsed.value }
     },
   }
 }

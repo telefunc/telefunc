@@ -81,6 +81,12 @@ describe('shield', () => {
     }
     const record = shield(t.object(S), async (x) => x.constructor)
     expect(await record({ constructor: { name: 'a', extra: 1 } } as never)).toStrictEqual({ name: 'a' })
+    // A union takes the first branch that keeps every field, else the first that accepts the input
+    const contact = shield(t.or({ email: t.optional(t.string) }, { phone: t.string }), async (x) => x)
+    expect(await contact({ phone: '123' })).toStrictEqual({ phone: '123' })
+    const update = shield(t.or({ id: t.number }, { id: t.number, title: t.string }), async (x) => x)
+    expect(await update({ id: 1, title: 'x' })).toStrictEqual({ id: 1, title: 'x' })
+    expect(await update({ id: 1, title: 'x', extra: 1 } as never)).toStrictEqual({ id: 1 })
   })
 
   it('shield - Standard Schema', async () => {

@@ -2,7 +2,6 @@ export { validateArguments }
 export { assertShieldArg }
 export { isStandardSchema }
 export { mapMaybePromise }
-export { pickFields }
 export { setField }
 export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
 
@@ -160,23 +159,16 @@ function validateFieldMap(
 function collectFieldMap(fields: string[], present: boolean[], results: Validated<unknown>[]): Validated<unknown> {
   const issues = collectIssues(results)
   if (issues.length > 0) return { issues }
-  const values = results.map((result) => result.value)
-  return { value: pickFields(fields, present, values) }
+  const output: Record<string, unknown> = {}
+  for (let i = 0; i < fields.length; i++) setField(output, fields[i]!, present[i]!, results[i]!.value)
+  return { value: output }
 }
 
-/** A new object with only `fields`, set to `values`; a field the input lacks is set only if it has a value or hides an inherited one */
-function pickFields(fields: string[], present: boolean[], values: unknown[]): Record<string, unknown> {
-  const output: Record<string, unknown> = {}
-  for (let i = 0; i < fields.length; i++) {
-    const field = fields[i]!
-    const value = values[i]
-    // An omitted field named like an `Object.prototype` property (e.g. `constructor`) is `undefined`, not the inherited value
-    if (value !== undefined || present[i] || field in output) setField(output, field, value)
-  }
-  return output
-}
-// Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
-function setField(output: Record<string, unknown>, field: string, value: unknown): void {
+/** Sets `field` of a new object to its parsed `value`; a field the input lacks is set only if it has a value or hides an inherited one */
+function setField(output: Record<string, unknown>, field: string, isPresent: boolean, value: unknown): void {
+  // An omitted field named like an `Object.prototype` property (e.g. `constructor`) is `undefined`, not the inherited value
+  if (value === undefined && !isPresent && !(field in output)) return
+  // Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
   Object.defineProperty(output, field, { value, enumerable: true, writable: true, configurable: true })
 }
 
