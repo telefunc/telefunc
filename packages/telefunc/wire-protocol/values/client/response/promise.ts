@@ -12,9 +12,15 @@ const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
   revive: (metadata, context) => {
     const source = context.receiveStream(metadata)
     const { readNextChunk, cancel, abort } = source
+    // Set by its owner, which forgets the call once the generator it resolves to ends
+    let onGeneratorEnd = () => {}
     const promise = readNextChunk().then((chunk) => {
       // The call resolved to an async generator, whose chunks follow
-      if (metadata.call && chunk?.byteLength === 0) return readGenerator(source).value
+      if (metadata.call && chunk?.byteLength === 0) {
+        const generator = readGenerator(source)
+        generator.onEnd(() => onGeneratorEnd())
+        return generator.value
+      }
       cancel()
       if (!chunk) throw new Error('Stream ended before promise resolved')
       return parse(textDecoder.decode(chunk))
@@ -26,6 +32,9 @@ const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
       value: promise,
       close: cancel,
       abort,
+      onEnd: (callback: () => void) => {
+        onGeneratorEnd = callback
+      },
     }
   },
 }
