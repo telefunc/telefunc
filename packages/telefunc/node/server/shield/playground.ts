@@ -1,22 +1,22 @@
 // Run this with `tsm` (https://www.npmjs.com/package/tsm)
 
-import { shield, getShieldWrapper, shieldToHumandReadable } from '../shield.js'
+import { shield, shieldWrappers, shieldToHumandReadable } from '../shield.js'
 
 const t = shield.type
 
 {
   const telefunction = shield(t.string, async (_a) => {})
-  console.log(getShieldWrapper(telefunction)!.parse(['a']))
+  console.log(shieldWrappers.get(telefunction)!.parse(['a']))
 }
 
 {
   const telefunction = shield(t.string, t.optional(t.number), async (_a, _b) => {})
-  console.log(getShieldWrapper(telefunction)!.parse(['a', 42]))
+  console.log(shieldWrappers.get(telefunction)!.parse(['a', 42]))
 }
 
 {
   const telefunction = shield({ a: { b: { c: t.const(42) } } }, async (_a) => {})
-  console.log(getShieldWrapper(telefunction)!.parse([{ a: { b: { c: 42 } } }]))
+  console.log(shieldWrappers.get(telefunction)!.parse([{ a: { b: { c: 42 } } }]))
 }
 
 {

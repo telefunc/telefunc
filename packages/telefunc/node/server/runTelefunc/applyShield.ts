@@ -1,6 +1,6 @@
 export { applyShield }
 
-import { getShieldWrapper, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
+import { shieldWrappers, shieldApply, shieldIsMissing, logShieldError } from '../shield.js'
 import { mapMaybePromise } from '../shield/standardSchema.js'
 import { restoreContext, type Context } from '../context/context.js'
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
@@ -23,7 +23,7 @@ type ApplyShieldContext = {
 function applyShield(runContext: ApplyShieldContext): ApplyShieldResult | Promise<ApplyShieldResult> {
   const { telefunction, telefunctionArgs, telefunctionName, telefuncFilePath } = runContext
 
-  const wrapper = getShieldWrapper(telefunction)
+  const wrapper = shieldWrappers.get(telefunction)
   if (wrapper) {
     const parsed = restoreContext(runContext.context, () => wrapper.parse(telefunctionArgs))
     return mapMaybePromise(parsed, (p): ApplyShieldResult => {

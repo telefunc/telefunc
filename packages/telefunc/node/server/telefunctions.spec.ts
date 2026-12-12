@@ -292,7 +292,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
         await close(heldClose)
         expect(await closeLoop).toEqual([])
         release()
-        await new Promise((resolve) => setTimeout(resolve, 10))
+        await new Promise((resolve) => setImmediate(resolve))
       } finally {
         process.off('unhandledRejection', onUnhandled)
       }
@@ -330,7 +330,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
       const next = p.next()
       await close(p)
       await expect(next).rejects.toThrow(ShieldValidationError)
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await new Promise((resolve) => setImmediate(resolve))
     }
     expect(unhandled).toEqual([])
   })

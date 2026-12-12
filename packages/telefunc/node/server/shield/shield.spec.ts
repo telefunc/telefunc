@@ -213,7 +213,7 @@ describe('shield', () => {
     await new Promise((resolve) => setImmediate(resolve))
     await expect(failed.next()).rejects.toThrow('bad')
     await expect(invalid.next()).rejects.toThrow(ShieldValidationError)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await new Promise((resolve) => setImmediate(resolve))
     expect(unhandled).toEqual([])
   })
 

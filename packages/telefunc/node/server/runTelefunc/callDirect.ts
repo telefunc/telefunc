@@ -21,7 +21,7 @@ import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChann
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
 import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
-import { getShieldWrapper } from '../shield.js'
+import { shieldWrappers } from '../shield.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './telefunctions.js'
 
@@ -50,7 +50,7 @@ async function runDirect(
   abort: CallAbort,
   context: Context | null,
 ): Promise<unknown> {
-  const wrapper = getShieldWrapper(telefunction)
+  const wrapper = shieldWrappers.get(telefunction)
   let result: unknown
   if (wrapper) {
     const parsedOrPromise = restoreContext(context, () => wrapper.parse(args))
