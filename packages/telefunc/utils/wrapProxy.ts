@@ -1,4 +1,5 @@
 export { wrapProxy }
+export { tetherResolved }
 
 import { isObjectOrFunction } from './isObjectOrFunction.js'
 
@@ -64,4 +65,17 @@ function wrapProxy<T extends object>(target: T): T {
 /** Pin `wrapper` to live as long as `derived` does (via WeakMap). */
 function tether(derived: unknown, wrapper: unknown): void {
   if (isObjectOrFunction(derived)) keepWrapperAlive.set(derived, wrapper)
+}
+
+/** Pin `wrapper` to live as long as what `promise` resolves to, which `await` hands out without the wrapper. */
+function tetherResolved(promise: Promise<unknown>, wrapper: object): void {
+  // Held weakly till then: a promise nobody awaits lets its wrapper go
+  const wrapperRef = new WeakRef(wrapper)
+  promise.then(
+    (value) => {
+      const liveWrapper = wrapperRef.deref()
+      if (liveWrapper) tether(value, liveWrapper)
+    },
+    () => {},
+  )
 }

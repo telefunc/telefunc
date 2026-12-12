@@ -2,20 +2,26 @@ export { promiseReviver }
 
 import type { ReviverType, PromiseContract, ClientReviverContext } from '../../types.js'
 import { parse } from '@brillout/json-serializer/parse'
+import { addAsyncGeneratorMethods } from '../../../../utils/addAsyncGeneratorMethods.js'
 import { textDecoder } from '../../../wire/envelope.js'
 import { SERIALIZER_PREFIX_PROMISE } from '../../../constants.js'
+import { readGenerator } from './asyncGenerator.js'
 
 const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_PROMISE,
   revive: (metadata, context) => {
-    const { readNextChunk, cancel, abort } = context.receiveStream(metadata)
+    const source = context.receiveStream(metadata)
+    const { readNextChunk, cancel, abort } = source
     const promise = readNextChunk().then((chunk) => {
+      // The call resolved to an async generator, whose chunks follow
+      if (metadata.call && chunk?.byteLength === 0) return readGenerator(source).value
       cancel()
       if (!chunk) throw new Error('Stream ended before promise resolved')
       return parse(textDecoder.decode(chunk))
     })
     // Suppress unhandled-rejection noise for multiplexed promises a caller never awaits.
     promise.catch(() => {})
+    if (metadata.call) addAsyncGeneratorMethods(promise)
     return {
       value: promise,
       close: cancel,

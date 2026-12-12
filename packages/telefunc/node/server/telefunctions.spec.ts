@@ -215,10 +215,26 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const generator = shield(length, async function* (n) {
       yield n
     })
+    // What TypeScript compiles `async function*` to for ES2017: a function that returns an async generator
+    const factory = shield(length, (n) =>
+      (async function* () {
+        yield n
+      })(),
+    )
+    const upstreamTelefunctions = {
+      async *ticks() {
+        yield 42
+      },
+      num: async () => 9,
+    }
+    const upstream = createClient<typeof upstreamTelefunctions>()
+    new Telefunc({ telefunctions: upstreamTelefunctions, client: upstream })
     const telefunctions = {
       pass: () => scalar('word'),
       batch: async () => ({ later: scalar('word') }),
       batchGenerator: async () => ({ later: generator('word') }),
+      batchFactory: async () => ({ later: factory('word') }),
+      forwarded: async () => ({ ticks: upstream.ticks(), num: upstream.num() }),
     }
     const server = new Telefunc({ telefunctions })
     const http = createClient<typeof telefunctions>({
@@ -230,9 +246,12 @@ describe('new Telefunc({ telefunctions, client })', () => {
     for (const client of [http, bound]) {
       expect(await client.pass()).toBe(4)
       expect(await (await client.batch()).later).toBe(4)
+      const forwarded = await client.forwarded()
+      expect(await forwarded.num).toBe(9)
+      const laters = [(await client.batchGenerator()).later, (await client.batchFactory()).later, forwarded.ticks]
       const ticks: number[] = []
-      for await (const tick of (await client.batchGenerator()).later) ticks.push(tick)
-      expect(ticks).toEqual([4])
+      for (const later of laters) for await (const tick of later) ticks.push(tick)
+      expect(ticks).toEqual([4, 4, 42])
     }
   })
 
