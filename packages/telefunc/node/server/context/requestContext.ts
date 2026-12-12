@@ -8,6 +8,7 @@ import { handleCallbackBug } from '../runTelefunc/validateTelefunctionError.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { assert } from '../../../utils/assert.js'
+import { restoreContext } from './context.js'
 
 const REQUEST_CONTEXT: unique symbol = Symbol.for('telefunc.requestContext')
 
@@ -53,7 +54,8 @@ function createRequestContext(request: Request): RequestContext {
   const fireClose = () => {
     if (closed) return
     closed = true
-    closeController?.abort()
+    // `signal` listeners never run in the context of the request that closes this one.
+    restoreContext(null, () => closeController?.abort())
     for (const cb of closeCallbacks) invokeCloseCallback(cb)
     closeCallbacks.length = 0
   }

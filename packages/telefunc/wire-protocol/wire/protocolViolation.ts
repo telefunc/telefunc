@@ -6,21 +6,13 @@ import { markErrorClass } from '../../shared/markErrorClass.js'
 
 /** Raised for every malformed-bytes path. Never `assert`: that one tells the user they found a
  *  telefunc bug, and these bytes are the peer's. */
-class ProtocolViolationError extends Error {
-  constructor(
-    debugInfo?: string,
-    readonly target?: unknown,
-  ) {
-    super(debugInfo)
-  }
-}
+class ProtocolViolationError extends Error {}
 
 markErrorClass(ProtocolViolationError, 'ProtocolViolationError')
 
-/** `assert` for peer input, `debugInfo` and all. `target` names the wire to terminate when it
- *  isn't the sender. */
-function assertProtocol(condition: unknown, debugInfo: string, target?: unknown): asserts condition {
-  if (!condition) throw new ProtocolViolationError(debugInfo, target)
+/** `assert` for peer input, `debugInfo` and all. */
+function assertProtocol(condition: unknown, debugInfo: string): asserts condition {
+  if (!condition) throw new ProtocolViolationError(debugInfo)
 }
 
 /** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
