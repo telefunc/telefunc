@@ -26,7 +26,7 @@ type StreamSenderOptions = {
   rider: () => Uint8Array<ArrayBuffer> | null
   /** Whether the stream asks for more as the sender starts. */
   asking: boolean
-  /** Runs each time the stream took all that waited and asks for more. */
+  /** Runs each time an ask or receipt drains all that waited and the stream asks for more. */
   onTaken?: () => void
   /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
   touchTaskEnd: () => void
@@ -99,7 +99,7 @@ class StreamSender {
       return this.touchTaskEnd()
     }
     this.waiting.push(frame, lane)
-    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release()
+    if (lane !== CONTROL_LANE && frame[0] !== TAG.PUBLISH_TO) this.release(false)
   }
 
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
@@ -132,7 +132,7 @@ class StreamSender {
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
    *  each channel's lane in turn, a publish's body right behind its head. Once sealing, the room no longer counts, and
    *  the last frame goes once nothing else waits. */
-  release(): void {
+  release(notifyTaken = true): void {
     if (this.state.tag === 'closed' || !this.asking) return
     const { path, waiting, state } = this
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
@@ -167,7 +167,7 @@ class StreamSender {
     this.endTask()
     // Data that waits goes once the receipt the ask asks for frees room, or the stream asks for more.
     path.rests(waiting.size > 0)
-    if (this.asking && waiting.size === 0) this.onTaken?.()
+    if (notifyTaken && this.asking && waiting.size === 0) this.onTaken?.()
   }
 
   /** Sends all that waits, every lane in turn as the stream asks, then the RECEIPT owed and `last`, then runs

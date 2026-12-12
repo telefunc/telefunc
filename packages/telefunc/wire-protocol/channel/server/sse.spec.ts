@@ -2,13 +2,16 @@ import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
+import { loadStreamNodeModuleOnce } from '../../../utils/loadStreamNodeModule.js'
 import { WIRE_VERSION } from '../../constants.js'
 import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
-import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
+import { encode, decode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
 import { config } from '../../../node/server/serverConfig.js'
 import type { ReconcileOpenEntry } from '../../wire/payloads.js'
+import { getChannelMux } from './ChannelMux.js'
+import { ServerChannel } from './ServerChannel.js'
 import { handleSseChannelRequest } from './sse.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
@@ -203,4 +206,68 @@ test('a request that opens no stream lets go of its body once answered', async (
     { statusCode: 400, ...node },
     { statusCode: 400, ...node },
   ])
+})
+
+test('lossy sends on SSE keep sequence order behind held reliable frames during reconciliation and drain bursts without receipts', async () => {
+  await loadStreamNodeModuleOnce()
+  const mux = getChannelMux()
+  for (const viaNode of [false, true]) {
+    const channel = new ServerChannel<string, string>()
+    channel.onOpen(() => {
+      void channel.send('one')
+      void channel.send('two')
+      void channel.send('three', { lossy: true })
+    })
+    mux.registerChannel(channel)
+    const connId = crypto.randomUUID()
+    const body = opening(connId, [{ id: channel.id, ix: 1, lastSeq: 0 }])
+    const seqs: number[] = []
+    const decoder = new SseEvents()
+    const takeChunk = (chunk: Uint8Array) => {
+      decoder.push(chunk, (event) => {
+        for (const raw of isOneFrame(event) ? [event] : messageFrames(event)) {
+          const frame = decode(raw)
+          if (frame.tag === TAG.TEXT && frame.index === 1) seqs.push(frame.seq)
+        }
+      })
+    }
+
+    if (viaNode) {
+      const node = new PassThrough()
+      node.end(new Uint8Array(await body.arrayBuffer()))
+      const { statusCode, body: stream } = await handleSseChannelRequest(postRequest(), node)
+      expect(statusCode).toBe(200)
+      assert(stream && typeof stream !== 'string' && !(stream instanceof ReadableStream))
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timed out with seqs ${JSON.stringify(seqs)}`)), 2_000)
+        stream.on('data', (chunk: Buffer) => {
+          takeChunk(chunk)
+          if (seqs.length >= 3) {
+            clearTimeout(timer)
+            stream.destroy()
+            resolve()
+          }
+        })
+      })
+    } else {
+      const stream = await openWire(body)
+      const reader = stream.getReader()
+      while (seqs.length < 3) {
+        const { done, value } = await reader.read()
+        expect(done).toBe(false)
+        if (value) takeChunk(value)
+      }
+      // Burst 32 consecutive lossy values with no receipts: the SSE drain wakes them all in order.
+      for (let i = 0; i < 32; i++) void channel.send(`burst-${i}`, { lossy: true })
+      while (seqs.length < 35) {
+        const { done, value } = await reader.read()
+        expect(done).toBe(false)
+        if (value) takeChunk(value)
+      }
+      await reader.cancel()
+    }
+    expect(seqs.slice(0, 3)).toEqual([1, 2, 3])
+    if (!viaNode) expect(seqs).toEqual(Array.from({ length: 35 }, (_, i) => i + 1))
+    channel.close()
+  }
 })
