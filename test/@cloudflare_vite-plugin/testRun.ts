@@ -3,7 +3,6 @@ export { testCloudflareBindings }
 
 import { autoRetry, expect, expectLog, getServerUrl, page, test } from '@brillout/test-e2e'
 import type { Page, WebSocket } from 'playwright-chromium'
-import { LEASE_CALL_DEADLINE_MS, LEASE_RENEW_EVERY_MS } from 'telefunc/__internal'
 import {
   sendRefusedWarning,
   sessionEndedByUnreadable,
@@ -14,8 +13,8 @@ import {
   withNetworkConditions,
   type SessionEndPage,
 } from '../../test/utils'
-import { LAPSED_PRESENCE_REFUSED_FOR_MS } from './pages/lapsed-presence/presenceRecords'
-import { fieldOf, listOf, numberAt, present, recordOf, textAt, textListOf, textOf } from '../checked'
+import { LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS } from './pages/lapsed-presence/presenceRecords'
+import { fieldOf, listOf, numberAt, numberOf, present, recordOf, textAt, textListOf, textOf } from '../checked'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   const isDev = cmd === 'pnpm run dev'
@@ -25,6 +24,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   // Before any page loads a .telefunc file, which would register Room.
   testRoomRoleFromWorker()
   testCloudflareBindings()
+  let killingSession = false
   testRunClassic(cmd, {
     // testLapsedPresence() waits as long as its presence may take to be recorded again, longer than testResubscribe()
     // waits out a presence's TTL.
@@ -45,8 +45,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.logText.includes("Cloudflare Broadcast presence for 'lapsed-presence:") ||
       // testRoomStorage()'s server listener throws, as a test of what Room does then.
       log.logText.includes('Test: a listener throws') ||
-      // testRefusedDelivery()'s session refuses a delivery, which its coordinator reports.
-      log.logText.includes('Test: the session refused the delivery'),
+      // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
+      log.logText.includes('Test: the session refused the delivery') ||
+      // testKilledSession()'s session dies taking a delivery, which workerd and its relay report.
+      log.logText.includes('Test: the session was killed') ||
+      (killingSession && log.logText.includes('NOSENTRY reporting trace with exception outcome')),
   })
   testTodolist()
   testChannel()
@@ -59,6 +62,10 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testResubscribe()
   testRefusedPresence()
   testRefusedDelivery()
+  testKilledSession((active) => {
+    killingSession = active
+  })
+  testLossyBurst()
   if (!isDev) testLapsedPresence()
   testColdPublish()
   testPublishOrder()
@@ -495,15 +502,6 @@ function testRefusedPresence() {
   })
 }
 
-/** The latest a `lapsed-presence:` subscriber's presence is recorded again, from when its subscription is up. Its
- *  session's refresh timer starts then and ticks every `LEASE_RENEW_EVERY_MS`. The first tick once the authority's
- *  refusals end renews, by a call waited on for `LEASE_RENEW_EVERY_MS`, finds the presence lapsed, and holds it again,
- *  by a call waited on for `LEASE_CALL_DEADLINE_MS`. */
-const LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS =
-  Math.ceil(LAPSED_PRESENCE_REFUSED_FOR_MS / LEASE_RENEW_EVERY_MS) * LEASE_RENEW_EVERY_MS +
-  LEASE_RENEW_EVERY_MS +
-  LEASE_CALL_DEADLINE_MS
-
 function testLapsedPresence() {
   test("Broadcast: a session whose presence lapsed misses what is published and is told, then either gets what follows once it's recorded again or, evicted, ended its subscription with its object, and a fresh one gets it", async () => {
     await page.goto(getServerUrl() + '/lapsed-presence')
@@ -516,7 +514,7 @@ function testLapsedPresence() {
       expect((await state()).received).deep.equal(['before'])
     })
     // The presence's first hold, which starts the refresh timer once answered, went to the authority ahead of the publish
-    // of 'before', through the same ordered stub.
+    // of 'before', through the same link.
     const recordedAgainBy = Date.now() + LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
     // A presence lasts 90 s unless refreshed (`LEASE_TTL_MS`), and the authority refuses refreshes until 100 s in.
     await page.waitForTimeout(95_000)
@@ -564,63 +562,158 @@ function testLapsedPresence() {
 function testRefusedDelivery() {
   test('Broadcast: a publish a session Durable Object refuses to take rejects, the other session still gets it, and the next publish reaches both', async () => {
     const key = `refused-delivery:${Math.random()}`
-    const browser = present(page.context().browser(), 'the browser')
-    const pages: Page[] = []
-    // Two regions, so each session takes its deliveries in a Durable Object of its own (LAX is wnam, FRA is weur).
-    // One after the other: in `vite dev`, a second first request to a page can get its half-evaluated entry and fail.
-    for (const [name, colo] of Object.entries({ p1: 'LAX', p2: 'FRA' })) {
-      const context = await browser.newContext()
-      await context.addCookies([{ name: 'test-colo', value: colo, url: getServerUrl() }])
-      const session = await context.newPage()
-      await session.goto(`${getServerUrl()}/refused-delivery?key=${key}&page=${name}`)
-      await autoRetry(async () => {
-        expect(await session.locator('#hydrated').count()).toBe(1)
-      })
-      await session.click('#subscribe')
-      await autoRetry(async () => {
-        expect(fieldOf(await shownJson(session, '#refused-delivery-state'), 'subscribed')).toBe(true)
-      })
-      pages.push(session)
-    }
-    const publish = async (message: string) => {
-      const query = new URLSearchParams({ key, message })
-      const response = await fetch(`${getServerUrl()}/__refused-delivery-publish?${query}`)
-      const answer = await jsonOf(response)
-      return {
-        rejected: fieldOf(answer, 'rejected'),
-        cause: fieldOf(answer, 'cause'),
-        causeRemote: fieldOf(answer, 'causeRemote'),
-      }
-    }
-    const received = async () =>
-      await Promise.all(
-        pages.map(async (session) => {
-          await session.click('#read')
-          return textListOf(fieldOf(await shownJson(session, '#refused-delivery-state'), 'received'))
-        }),
-      )
+    const regions = await sessionsInTwoRegions('/refused-delivery', key)
+    const received = async () => (await regions.received()).map(textListOf)
     // Each try publishes again until both presences are recorded.
     await autoRetry(
       async () => {
-        await publish('ready')
+        await publishFromWorker(key, 'ready')
         for (const got of await received()) expect(got).toContain('ready')
       },
       { timeout: 10_000 },
     )
-    const refused = await publish('refused')
+    const refused = await publishFromWorker(key, 'refused')
     expect(refused.rejected).toContain('lost to 1/2 Durable Objects')
-    // And why: the refusing session's own error, as its coordinator caught it, marks included.
+    // And why: the refusing session's own error, as its relay caught it, marks included.
     expect(refused.cause).toBe('Error: Test: the session refused the delivery')
     expect(refused.causeRemote).toBe(true)
     await autoRetry(async () => {
       expect((await received()).map((got) => got.includes('refused')).sort()).deep.equal([false, true])
     })
-    expect(await publish('after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
+    expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
     await autoRetry(async () => {
       for (const got of await received()) expect(got).toContain('after')
     })
-    for (const session of pages) await session.context().close()
+    await regions.close()
   })
+}
+
+function testKilledSession(setKilling: (active: boolean) => void) {
+  test('Broadcast: a publish whose session Durable Object dies taking it rejects, and once that session subscribes again the next publish reaches both', async () => {
+    const key = `killed-session:${Math.random()}`
+    const regions = await sessionsInTwoRegions('/refused-delivery', key)
+    const received = async () => (await regions.received()).map(textListOf)
+    await autoRetry(
+      async () => {
+        await publishFromWorker(key, 'ready')
+        for (const got of await received()) expect(got).toContain('ready')
+      },
+      { timeout: 10_000 },
+    )
+    // Its page leaves first, so that the Durable Object dies with no request of the page open.
+    await regions.sessions[0]!.context().close()
+    setKilling(true)
+    try {
+      expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
+      // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
+      regions.sessions[0] = await regions.open('p1', 'LAX')
+      await autoRetry(
+        async () => {
+          expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
+          for (const got of await received()) expect(got).toContain('after')
+        },
+        { timeout: 10_000 },
+      )
+    } finally {
+      setKilling(false)
+    }
+    await regions.close()
+  })
+}
+
+function testLossyBurst() {
+  test('Broadcast: of a lossy burst, a session that keeps up gets the newest while another takes none, which then skips to the newest', async () => {
+    const key = `lossy-burst:${Math.random()}`
+    const regions = await sessionsInTwoRegions('/lossy-burst', key)
+    const received = async () => (await regions.received()).map((got) => listOf(got).map(numberOf))
+    const burst = async (from: number, to: number) => {
+      const query = new URLSearchParams({ key, from: String(from), to: String(to) })
+      expect((await fetch(`${getServerUrl()}/__lossy-burst?${query}`)).status).toBe(204)
+    }
+    // Each try publishes again until both presences are recorded.
+    await autoRetry(
+      async () => {
+        await burst(0, 1)
+        for (const got of await received()) expect(got).toContain(0)
+      },
+      { timeout: 10_000 },
+    )
+    const slowPage = regions.sessions[0]!
+    const holds = async (held: boolean) => {
+      await slowPage.click(held ? '#hold' : '#release')
+      await autoRetry(async () => {
+        expect(fieldOf(await shownJson(slowPage, '#lossy-burst-state'), 'held')).toBe(held)
+      })
+    }
+    await holds(true)
+    const count = 100
+    await burst(1, count)
+    const ofBurst = (got: number[]) => got.filter((index) => index > 0)
+    await autoRetry(async () => {
+      const [slow, healthy] = (await received()).map(ofBurst)
+      expect(slow).deep.equal([])
+      expect(healthy!.at(-1)).toBe(count - 1)
+      expect(healthy).deep.equal(healthy!.toSorted((a, b) => a - b))
+    })
+    await holds(false)
+    const slow = await autoRetry(async () => {
+      const [slow] = (await received()).map(ofBurst)
+      expect(slow!.at(-1)).toBe(count - 1)
+      return slow!
+    })
+    expect(slow).deep.equal(slow.toSorted((a, b) => a - b))
+    expect(slow.length).lessThan(count - 1)
+    await regions.close()
+  })
+}
+
+/** A session in wnam (LAX) and one in weur (FRA), so that each takes its deliveries in a Durable Object of its own, each
+ *  subscribed on `key` by the page at `pathname`; `received()` reads what each one's subscriber got, wnam's first, and
+ *  `open()` opens another page. */
+async function sessionsInTwoRegions(pathname: string, key: string) {
+  const browser = present(page.context().browser(), 'the browser')
+  const state = `#${pathname.slice(1)}-state`
+  const open = async (name: string, colo: string) => {
+    const context = await browser.newContext()
+    await context.addCookies([{ name: 'test-colo', value: colo, url: getServerUrl() }])
+    const session = await context.newPage()
+    await session.goto(`${getServerUrl()}${pathname}?key=${key}&page=${name}`)
+    await autoRetry(async () => {
+      expect(await session.locator('#hydrated').count()).toBe(1)
+    })
+    await session.click('#subscribe')
+    await autoRetry(async () => {
+      expect(fieldOf(await shownJson(session, state), 'subscribed')).toBe(true)
+    })
+    return session
+  }
+  // One after the other: in `vite dev`, a second first request to a page can get its half-evaluated entry and fail.
+  const sessions = [await open('p1', 'LAX'), await open('p2', 'FRA')]
+  return {
+    sessions,
+    open,
+    received: async () =>
+      await Promise.all(
+        sessions.map(async (session) => {
+          await session.click('#read')
+          return fieldOf(await shownJson(session, state), 'received')
+        }),
+      ),
+    close: async () => {
+      for (const session of sessions) await session.context().close()
+    },
+  }
+}
+
+/** Publishes `message` to `key` from the Worker: whether publish() rejected, with what and why. */
+async function publishFromWorker(key: string, message: string) {
+  const query = new URLSearchParams({ key, message })
+  const answer = await jsonOf(await fetch(`${getServerUrl()}/__refused-delivery-publish?${query}`))
+  return {
+    rejected: fieldOf(answer, 'rejected'),
+    cause: fieldOf(answer, 'cause'),
+    causeRemote: fieldOf(answer, 'causeRemote'),
+  }
 }
 
 function testRoom() {

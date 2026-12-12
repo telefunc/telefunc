@@ -114,6 +114,8 @@ room.subscribe((position, { from }) => drawCursor(from.id, position), { track: '
 onCursorMove((position) => me.publish(position, { track: 'cursor', lossy: true }))
 ```
 
+> A lossy publish that a newer one replaced resolves with the newer one's receipt, or rejects if the newer one fails. On Cloudflare, a queued lossy publish dropped before commit rejects with `RoomError` (`PUBLISH_DROPPED`).
+
 ## Check the message type
 
 Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`:
@@ -528,6 +530,7 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 | `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
 | `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
 | `MESSAGE_LOST` | A private message couldn't reach its recipient. |
+| `PUBLISH_DROPPED` | A lossy publish was dropped before the room could commit it. |
 | `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
 | `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
 | `DM_NO_LISTENER` | The recipient stopped listening. |

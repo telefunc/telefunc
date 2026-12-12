@@ -1,8 +1,10 @@
-export { laneRoute, routeLease, routeScope, incarnationScopes }
+export { laneRoute, laneSlot, routeLease, routeScope, incarnationScopes }
 export type { RouteInstallation }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
 import { ROOM_CLOUDFLARE_PREFIX } from '../server/constants.js'
+import { encodeLaneKey } from '../backend/laneKey.js'
+import type { CommitOptions, LaneId } from '../backend/contract.js'
 
 // A session's subscription to a lane is its lease on the lane's scope at the room's authority (core's `leases.ts`),
 // held by its session DO. Scopes are an incarnation's, so a recreated room fences off surviving old subscriptions.
@@ -13,7 +15,7 @@ type RouteInstallation = {
   laneKey: string
   sessionDoId: string
   leaseId: string
-  /** The bucket its session DO was placed in, where Broadcast's coordinators hand it the lane's frames. */
+  /** The bucket its session DO was placed in, where Broadcast delivers the lane's frames. */
   bucket: string
 }
 
@@ -34,4 +36,14 @@ function routeLease({ inc, laneKey, sessionDoId, leaseId, bucket }: RouteInstall
  *  it names the lane across rooms. */
 function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
   return { key: ROOM_CLOUDFLARE_PREFIX + JSON.stringify([inc, laneKey]), kind: 'binary' }
+}
+
+/** A binary lane's commits keep their order on the links: only a non-retained lossy one is its lane's `slot`, which can
+ *  replace an older one; any other is its `barrier`, which passes none. */
+type LaneSlot = { slot?: string; barrier?: string }
+
+function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
+  if (lane.kind !== 'binary') return {}
+  const key = laneRoute(inc, encodeLaneKey(lane)).key
+  return opts?.lossy === true && opts.retain !== true ? { slot: key } : { barrier: key }
 }

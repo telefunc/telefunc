@@ -1,5 +1,6 @@
 export {
   initSchema,
+  clampCellLapses,
   listWithHead,
   readListedEntry,
   readUnsentListing,
@@ -18,11 +19,8 @@ export {
   writeExpiringCell,
   deleteExpiredCells,
   readCellPage,
-  readOrder,
   compareExchangeCells,
   dropCellPrefix,
-  advanceOrder,
-  dropLaneOrderRows,
   dropIncarnationRows,
   keyRange,
   storeHandoff,
@@ -32,15 +30,18 @@ export {
   readStoredAnswer,
   recordAnswerLoss,
   deleteExpiredAnswers,
+  sequencePrefix,
+  sequenceKey,
 }
 
-export type { CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
+export type { CellStore, TransactionChanges, CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
 
-// Room-DO `transactionSync` makes head exchanges, cell batches, and order advance atomic under authority time.
+// Room-DO `transactionSync` makes head exchanges and cell batches atomic under authority time.
 
 import {
   CELL_PAGE_SIZE,
   type CellCounter,
+  type CellMutation,
   type CellsExchange,
   type CellsExchangeResult,
   type HeadExpectation,
@@ -55,18 +56,15 @@ import {
 } from '../backend/contract.js'
 import {
   blobColumn,
-  dropLeaseScopes,
-  initLeaseSchema,
   integerColumn,
-  nextLeaseSweep,
   nullableIntegerColumn,
   nullableTextColumn,
   textColumn,
   type LeaseOrder,
+  type SequenceBlocks,
   type SqlRow,
   type SqlStore,
 } from 'telefunc/__internal'
-import { incarnationScopes } from './routes.js'
 import {
   countCell,
   encodeCellCounter,
@@ -75,32 +73,41 @@ import {
   headExpectationHolds,
   isOpenIncarnation,
   materializeHead,
-  nextOrdering,
   type StoredHead,
 } from '../backend/semantics.js'
-import type { OrderingInfo } from 'telefunc/__internal'
-import { binaryLaneKeyPrefix, encodeLaneKey } from '../backend/laneKey.js'
 import { assert } from '../utils/assert.js'
 
 /** A head exchange's result, with the stored head: the authority hands out its public view. */
 type HeadExchangeOutcome = { kind: 'committed'; head: StoredHead } | { kind: 'conflict'; current: StoredHead | null }
 
+/** Exact cell lapses in this run, by incarnation and key. SQLite stores a checkpointed upper bound. */
+type CellLapses = Map<string, Map<string, number>>
+/** A room's cells: their rows, and their exact lapses in this run. */
+type CellStore = { sql: SqlStore; lapses: CellLapses }
+/** What a transaction undoes in memory where it throws, and the sequences it takes numbers of. */
+type TransactionChanges = { undo: (() => void)[]; sequences: SequenceBlocks }
+type CellsExchangeOutcome = CellsExchangeResult | { kind: 'extended' }
+
+const LAPSE_HORIZON_MS = 60 * 60_000
+
+/** A restart can only shorten a persisted bound, to at most one lapse length from this run's start. */
+function clampCellLapses(sql: SqlStore, now: number): void {
+  sql.exec('UPDATE cell SET lapses_at = ? + lapse_ms WHERE lapses_at > ? + lapse_ms', now, now)
+}
+
 function initSchema(sql: SqlStore): void {
-  // The DO is the room: `head` is one row or absent; `gen` is each installed incarnation's last cell version. `listing`
-  // is the room's listing, one row or none.
   sql.exec(`
     CREATE TABLE IF NOT EXISTS head
       (id INTEGER PRIMARY KEY CHECK (id = 1), rev TEXT NOT NULL, inc TEXT, state TEXT NOT NULL, config BLOB NOT NULL,
        lease_id TEXT, lease_until INTEGER, expires_at INTEGER);
-    CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS cell
-      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL, lapses_at INTEGER,
+      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
+       lapse_ms INTEGER, lapses_at INTEGER,
        PRIMARY KEY (inc, key));
     CREATE TABLE IF NOT EXISTS expiring_cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
-    CREATE TABLE IF NOT EXISTS ord
-      (inc TEXT NOT NULL, domain TEXT NOT NULL, seq INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (inc, domain));
     CREATE TABLE IF NOT EXISTS rt_manifest
       (inc TEXT NOT NULL, lane_key TEXT NOT NULL, track TEXT, size INTEGER NOT NULL, seq INTEGER NOT NULL,
        ts INTEGER NOT NULL, owner TEXT, PRIMARY KEY (inc, lane_key));
@@ -120,7 +127,6 @@ function initSchema(sql: SqlStore): void {
       (id INTEGER PRIMARY KEY CHECK (id = 1), room_id TEXT NOT NULL, inc_tag TEXT, bucket TEXT NOT NULL,
        version INTEGER NOT NULL, due_at INTEGER);
   `)
-  initLeaseSchema(sql)
 }
 
 /** The room's listing, as its region's directory is to show it: the incarnation its head lists, or none. `version`
@@ -259,14 +265,13 @@ function listOrphanIncarnations(sql: SqlStore, currentInc: string | null): strin
     .map((row) => textColumn(row, 'inc'))
 }
 
-/** Whether `inc`'s incarnation is stored: `dropIncarnationRows` deletes it with its routes. */
+/** Whether this authority still stores `inc`. */
 function hasIncarnation(sql: SqlStore, inc: string): boolean {
   return sql.exec('SELECT 1 FROM gen WHERE inc = ?', inc).toArray().length > 0
 }
 
 /** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else the first lapse of a head, a
- *  close lease, an expiring cell or a stored answer, the listing's next send, or when a route's session DO may be
- *  dropped, or null for none. */
+ *  close lease, an expiring cell or a stored answer, or the listing's next send. */
 function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
   if (listOrphanIncarnations(sql, readLiveHead(sql, now)?.currentInc ?? null).length > 0) return now
   // Cloudflare's SQLite caps a compound SELECT at five terms.
@@ -282,7 +287,7 @@ function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
         (SELECT MIN(kept_until) FROM stored_answer) AS answer_exp
     `)
     .one()
-  let next = nextLeaseSweep(sql)
+  let next: number | null = null
   for (const column of Object.keys(deadlines)) {
     const deadline = nullableIntegerColumn(deadlines, column)
     if (deadline !== null && (next === null || deadline < next)) next = deadline
@@ -292,17 +297,19 @@ function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
 
 /** Called inside `transactionSync`; a lost race returns the current head. */
 function compareExchangeHead(
-  sql: SqlStore,
+  cells: CellStore,
+  changes: TransactionChanges,
   expected: HeadExpectation,
   next: HeadNext,
   now: number,
 ): HeadExchangeOutcome {
-  const current = readLiveHead(sql, now)
+  const current = readLiveHead(cells.sql, now)
   if (!headExpectationHolds(expected, current, now)) return { kind: 'conflict', current }
-  return { kind: 'committed', head: storeHead(sql, next, now) }
+  return { kind: 'committed', head: storeHead(cells, changes, next, now) }
 }
 
-function storeHead(sql: SqlStore, next: HeadNext, now: number): StoredHead {
+function storeHead(cells: CellStore, changes: TransactionChanges, next: HeadNext, now: number): StoredHead {
+  const { sql } = cells
   const head = materializeHead(next, now)
   sql.exec(
     'INSERT OR REPLACE INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) ' +
@@ -317,10 +324,11 @@ function storeHead(sql: SqlStore, next: HeadNext, now: number): StoredHead {
   )
   // A new incarnation is registered inside the exchange that names it, and counted there.
   if (head.currentInc !== null) {
-    sql.exec('INSERT OR IGNORE INTO gen (inc, revision) VALUES (?, 0)', head.currentInc)
+    sql.exec('INSERT OR IGNORE INTO gen (inc) VALUES (?)', head.currentInc)
     if (next.counts !== undefined) {
       const counted = compareExchangeCells(
-        sql,
+        cells,
+        changes,
         head.currentInc,
         { expect: [], mutations: [], counts: next.counts },
         now,
@@ -332,16 +340,28 @@ function storeHead(sql: SqlStore, next: HeadNext, now: number): StoredHead {
 }
 
 /** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at. */
-type CellRow = { key: string; bytes: ArrayBuffer; version: number; lapsesAt: number | null }
+type CellRow = {
+  key: string
+  bytes: ArrayBuffer
+  version: number
+  lapseMs: number | null
+  bound: number | null
+  lapsesAt: number | null
+}
 
-const CELL_COLUMNS = 'key, bytes, version, lapses_at'
+const CELL_COLUMNS = 'key, bytes, version, lapse_ms, lapses_at'
 
-function cellRecord(row: SqlRow): CellRow {
+function cellRecord(lapses: CellLapses, inc: string, row: SqlRow): CellRow {
+  const key = textColumn(row, 'key')
+  const lapseMs = nullableIntegerColumn(row, 'lapse_ms')
+  const bound = nullableIntegerColumn(row, 'lapses_at')
   return {
-    key: textColumn(row, 'key'),
+    key,
     bytes: blobColumn(row, 'bytes'),
     version: integerColumn(row, 'version'),
-    lapsesAt: nullableIntegerColumn(row, 'lapses_at'),
+    lapseMs,
+    bound,
+    lapsesAt: lapseMs === null ? null : (lapses.get(inc)?.get(key) ?? bound),
   }
 }
 
@@ -349,7 +369,7 @@ function cellRecord(row: SqlRow): CellRow {
 type CellPage = (Extract<CellsRead, { kind: 'read' }> & { cursor?: string }) | StaleIncarnation
 
 function cellPage(
-  sql: SqlStore,
+  cells: CellStore,
   inc: string,
   rows: CellRow[],
   now: number,
@@ -362,14 +382,14 @@ function cellPage(
     now,
     lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
   }
-  if (beside !== undefined) page.beside = cellsBeside(sql, inc, rows, beside, now)
+  if (beside !== undefined) page.beside = cellsBeside(cells, inc, rows, beside, now)
   return page
 }
 
 /** By the key of each row under `beside.of` whose reference is there, the cell it names, `null` where it is absent or
  *  lapsed. */
 function cellsBeside(
-  sql: SqlStore,
+  cells: CellStore,
   inc: string,
   rows: CellRow[],
   beside: CellsBeside,
@@ -378,9 +398,9 @@ function cellsBeside(
   const besides = new Map<string, Uint8Array | null>()
   for (const { key } of rows) {
     if (!key.startsWith(beside.of)) continue
-    const reference = cellRow(sql, inc, beside.reference + key.slice(beside.of.length))
+    const reference = cellRow(cells, inc, beside.reference + key.slice(beside.of.length))
     if (reference === undefined) continue
-    const target = cellRow(sql, inc, beside.target + referenceDecoder.decode(reference.bytes))
+    const target = cellRow(cells, inc, beside.target + referenceDecoder.decode(reference.bytes))
     besides.set(key, target === undefined || rowLapsed(target, now) ? null : new Uint8Array(target.bytes))
   }
   return besides
@@ -392,31 +412,37 @@ function rowLapsed(row: CellRow, now: number): boolean {
   return hasLapsed(row.lapsesAt ?? undefined, now)
 }
 
-function cellRow(sql: SqlStore, inc: string, key: string): CellRow | undefined {
+function cellRow({ sql, lapses }: CellStore, inc: string, key: string): CellRow | undefined {
   const row = sql.exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND key = ?`, inc, key).toArray()[0]
-  return row === undefined ? undefined : cellRecord(row)
+  return row === undefined ? undefined : cellRecord(lapses, inc, row)
 }
 
 /** The cell `key` as a commit's check of its required cells finds it (`unheldRequiredCell()`). */
-function heldCell(sql: SqlStore, inc: string, key: string, now: number): HeldCell | undefined {
-  const row = cellRow(sql, inc, key)
-  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now) }
+function heldCell(
+  cells: CellStore,
+  inc: string,
+  key: string,
+  now: number,
+): (HeldCell & { lapsesAt: number | null }) | undefined {
+  const row = cellRow(cells, inc, key)
+  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
 }
 
-function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
-  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
+function selectCellRows(cells: CellStore, inc: string, sel: CellSelection): CellRow[] {
+  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(cells, inc, key) ?? [])
   const range = keyRange('key', sel.prefix)
+  const { sql, lapses } = cells
   return sql
     .exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
     .toArray()
-    .map(cellRecord)
+    .map((row) => cellRecord(lapses, inc, row))
 }
 
 /** Reads stay available while closing; a stale incarnation is one the head is absent for or doesn't name. */
-function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
-  const head = readLiveHead(sql, now)
+function readCells(cells: CellStore, inc: string, sel: CellSelection, now: number): CellsRead {
+  const head = readLiveHead(cells.sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
-  return cellPage(sql, inc, selectCellRows(sql, inc, sel), now, sel.beside)
+  return cellPage(cells, inc, selectCellRows(cells, inc, sel), now, sel.beside)
 }
 
 /** The expiring cells of `keys` that haven't expired; the alarm deletes the others. */
@@ -448,13 +474,14 @@ function deleteExpiredCells(sql: SqlStore, now: number): void {
 }
 
 function readCellPage(
-  sql: SqlStore,
+  cells: CellStore,
   inc: string,
   prefix: string,
   cursor: string | undefined,
   now: number,
   beside?: CellsBeside,
 ): CellPage {
+  const { sql, lapses } = cells
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   const range = keyRange('key', prefix, cursor)
@@ -466,106 +493,151 @@ function readCellPage(
       CELL_PAGE_SIZE,
     )
     .toArray()
-    .map(cellRecord)
-  const page = cellPage(sql, inc, rows, now, beside)
+    .map((row) => cellRecord(lapses, inc, row))
+  const page = cellPage(cells, inc, rows, now, beside)
   const last = rows[CELL_PAGE_SIZE - 1]
   if (last !== undefined) page.cursor = last.key
   return page
 }
 
-function readRevision(sql: SqlStore, inc: string): number {
-  const row = sql.exec('SELECT revision FROM gen WHERE inc = ?', inc).toArray()[0]
-  return row === undefined ? 0 : integerColumn(row, 'revision')
-}
-
-function cellVersion(sql: SqlStore, inc: string, key: string): string | null {
-  const row = sql.exec('SELECT version FROM cell WHERE inc = ? AND key = ?', inc, key).toArray()[0]
-  return row === undefined ? null : String(integerColumn(row, 'version'))
-}
-
-/** `lapsesAt`: null for a cell that never lapses. */
-function writeCell(
-  sql: SqlStore,
+function setCellLapse(
+  { lapses }: CellStore,
+  { undo }: TransactionChanges,
   inc: string,
   key: string,
-  bytes: Uint8Array | null,
-  version: number,
-  lapsesAt: number | null,
+  until: number | null,
 ): void {
-  if (bytes === null) sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
-  else {
-    sql.exec(
-      'INSERT OR REPLACE INTO cell (inc, key, bytes, version, lapses_at) VALUES (?, ?, ?, ?, ?)',
-      inc,
-      key,
-      bytes,
-      version,
-      lapsesAt,
-    )
+  let cells = lapses.get(inc)
+  if (cells === undefined) {
+    if (until === null) return
+    cells = new Map()
+    lapses.set(inc, cells)
+    undo.push(() => lapses.delete(inc))
   }
+  const previous = cells.get(key)
+  if (previous === undefined && until === null) return
+  const entries = cells
+  undo.push(() => {
+    if (previous === undefined) entries.delete(key)
+    else entries.set(key, previous)
+  })
+  if (until === null) cells.delete(key)
+  else cells.set(key, until)
+}
+
+function writeCell(
+  cells: CellStore,
+  changes: TransactionChanges,
+  inc: string,
+  { key, bytes, lapsesInMs }: CellMutation,
+  version: number,
+  now: number,
+): void {
+  const { sql } = cells
+  if (bytes === null) {
+    sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
+    setCellLapse(cells, changes, inc, key, null)
+    return
+  }
+  const until = lapsesInMs === undefined ? null : now + lapsesInMs
+  sql.exec(
+    'INSERT INTO cell (inc, key, bytes, version, lapse_ms, lapses_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (inc, key) DO UPDATE SET bytes = excluded.bytes, version = excluded.version, ' +
+      'lapse_ms = excluded.lapse_ms, lapses_at = excluded.lapses_at',
+    inc,
+    key,
+    bytes,
+    version,
+    lapsesInMs ?? null,
+    until === null ? null : until + LAPSE_HORIZON_MS,
+  )
+  setCellLapse(cells, changes, inc, key, until)
+}
+
+function extendLapse(
+  cells: CellStore,
+  changes: TransactionChanges,
+  inc: string,
+  { key, bytes, lapsesInMs }: CellMutation,
+  now: number,
+): boolean {
+  if (bytes === null || lapsesInMs === undefined) return false
+  const row = cellRow(cells, inc, key)
+  if (row === undefined || row.lapseMs !== lapsesInMs || rowLapsed(row, now)) return false
+  const stored = new Uint8Array(row.bytes)
+  if (stored.length !== bytes.length || !stored.every((byte, index) => byte === bytes[index])) return false
+  assert(row.bound !== null)
+  const until = now + lapsesInMs
+  if (row.bound - until <= LAPSE_HORIZON_MS / 2) {
+    cells.sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', until + LAPSE_HORIZON_MS, inc, key)
+  }
+  setCellLapse(cells, changes, inc, key, until)
+  return true
 }
 
 /** Deletes the incarnation's cells under `prefix`. */
-function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
+function dropCellPrefix(cells: CellStore, changes: TransactionChanges, inc: string, prefix: string): void {
   const range = keyRange('key', prefix)
-  sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
+  cells.sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
+  for (const key of cells.lapses.get(inc)?.keys() ?? []) {
+    if (key.startsWith(prefix)) setCellLapse(cells, changes, inc, key, null)
+  }
 }
 
 /** Cell writes are all-or-nothing while every expected cell is at its version, and require an open head. */
-function compareExchangeCells(sql: SqlStore, inc: string, exchange: CellsExchange, now: number): CellsExchangeResult {
-  const head = readLiveHead(sql, now)
+function compareExchangeCells(
+  cells: CellStore,
+  changes: TransactionChanges,
+  inc: string,
+  exchange: CellsExchange,
+  now: number,
+): CellsExchangeOutcome {
+  const head = readLiveHead(cells.sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-  if (exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)) return { kind: 'conflict' }
-  sql.exec('UPDATE gen SET revision = revision + 1 WHERE inc = ?', inc)
-  const version = readRevision(sql, inc)
-  for (const { key, bytes, lapsesInMs } of exchange.mutations) {
-    writeCell(sql, inc, key, bytes, version, lapsesInMs === undefined ? null : now + lapsesInMs)
+  const { sequences, undo } = changes
+  for (const { key, version } of exchange.expect) {
+    const row = cellRow(cells, inc, key)
+    if ((row === undefined ? null : String(row.version)) !== version) return { kind: 'conflict' }
   }
+  const versionKey = sequenceKey(inc, 'ver')
+  let version: number | undefined
+  for (const mutation of exchange.mutations) {
+    if (extendLapse(cells, changes, inc, mutation, now)) continue
+    version ??= sequences.next(versionKey, now, { undo }).seq
+    writeCell(cells, changes, inc, mutation, version, now)
+  }
+  if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
-    const current = cellRow(sql, inc, count.key)
-    const counted = countCell(current === undefined ? undefined : new Uint8Array(current.bytes), count, now)
+    const current = cellRow(cells, inc, count.key)
+    const counted = countCell(current && new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
-    if (counted.written) writeCell(sql, inc, count.key, encodeCellCounter(counted.counter), version, null)
+    if (counted.written) {
+      version ??= sequences.next(versionKey, now, { undo }).seq
+      writeCell(cells, changes, inc, { key: count.key, bytes: encodeCellCounter(counted.counter) }, version, now)
+    }
     counters.set(count.key, counted.counter)
   }
   return { kind: 'committed', counters }
 }
 
-function readOrder(sql: SqlStore, inc: string, domain: string): OrderingInfo | null {
-  const row = sql.exec('SELECT seq, ts FROM ord WHERE inc = ? AND domain = ?', inc, domain).toArray()[0]
-  return row === undefined ? null : { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
-}
-
-/** `seq` strictly increases for the lifetime of a domain instance. */
-function advanceOrder(sql: SqlStore, inc: string, domain: string, now: number): OrderingInfo {
-  const mark = nextOrdering(readOrder(sql, inc, domain) ?? undefined, now)
-  sql.exec(
-    'INSERT OR REPLACE INTO ord (inc, domain, seq, ts) VALUES (?, ?, ?, ?)',
-    inc,
-    domain,
-    mark.seq,
-    mark.timestamp,
-  )
-  return mark
-}
-
-/** A member's binary lanes are a primary-key range: their keys share its prefix. */
-function dropLaneOrderRows(sql: SqlStore, inc: string, member: string): void {
-  const range = keyRange('domain', binaryLaneKeyPrefix(member))
-  sql.exec(
-    `DELETE FROM ord WHERE inc = ? AND (domain = ? OR (${range.where}))`,
-    inc,
-    encodeLaneKey({ kind: 'inbox', member }),
-    ...range.args,
-  )
-}
-
-function dropIncarnationRows(sql: SqlStore, inc: string): void {
-  for (const table of ['cell', 'expiring_cell', 'ord', 'rt_manifest', 'rt_chunk', 'gen', 'handoff']) {
+function dropIncarnationRows({ sql, lapses }: CellStore, { undo }: TransactionChanges, inc: string): void {
+  for (const table of ['cell', 'expiring_cell', 'rt_manifest', 'rt_chunk', 'gen', 'handoff']) {
     sql.exec(`DELETE FROM ${table} WHERE inc = ?`, inc)
   }
-  dropLeaseScopes(sql, incarnationScopes(inc))
+  const cells = lapses.get(inc)
+  if (cells === undefined) return
+  lapses.delete(inc)
+  undo.push(() => lapses.set(inc, cells))
+}
+
+/** The keys of an incarnation's sequences start with it: its lanes' orders, and its cells' versions under `ver`. */
+function sequencePrefix(inc: string): string {
+  return JSON.stringify(inc) + ':'
+}
+
+function sequenceKey(inc: string, laneKey: string): string {
+  return sequencePrefix(inc) + laneKey + ':'
 }
 
 /** A commit stored with its transaction until it was handed on, so a restart in between hands it on still. */
