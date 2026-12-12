@@ -1,5 +1,4 @@
 export { handleSseChannelRequest }
-export type { SseChannelHttpResponse }
 
 import type { Readable } from 'node:stream'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -9,29 +8,17 @@ import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTele
 import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
-import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
+import { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
+import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
-import {
-  WIRE_VERSION_REFUSAL,
-  refusalContentType,
-  wireEnd,
-  type Refusal,
-  type RefusalContentType,
-} from '../../refusal.js'
+import { WIRE_VERSION_REFUSAL, wireEnd, type Refusal } from '../../refusal.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
-
-type SseChannelHttpResponse = {
-  statusCode: 200 | 400 | 409
-  contentType: 'text/plain' | 'text/event-stream' | RefusalContentType
-  headers: [string, string][]
-  body: string | Readable | ReadableStream<Uint8Array<ArrayBuffer>>
-}
+import { okResponse, refuse, type ChannelHttpResponse } from './channelHttpResponse.js'
 
 type SseWire = {
   connId: string
@@ -58,9 +45,9 @@ class SseServerTransport {
    *  wire — covers the same-instance race where the long-lived stream-request POST
    *  lands before the stream-response POST. */
   private readonly pendingWires = new Map<string, Set<(wire: SseWire | null) => void>>()
-  /** Each closed wire's session, for `connectTtl` from its close, for the page's close POST: a page never reuses a
-   *  connId, so meanwhile a POST for one is refused `retry` at once, as is a second open of it. */
-  private readonly closedWires = new Map<string, SessionHold | null>()
+  /** Each closed wire's connId, for `connectTtl` from its close: a page never reuses a connId, so meanwhile a POST for
+   *  one is refused `retry` at once, as is a second open of it. */
+  private readonly closedWires = new Set<string>()
   /** Per use: a Cloudflare session DO hosts its own channels, and this transport serves every one in the isolate. */
   private get mux(): ChannelMux {
     return getChannelMux()
@@ -73,10 +60,10 @@ class SseServerTransport {
     // Events carry frames in base64 plus framing, so three quarters of what waits is at least the frames it carries.
     bufferedAmount: (wire) => Math.floor((wire.events.heldBytes * 3) / 4),
     queueOf: (wire) => wire.events,
-    close: (wire, { refusal }, held) => this.endStream(wire, refusal, held),
+    close: (wire, { refusal }) => this.endStream(wire, refusal),
   }
 
-  async handleRequest(request: Request, readable: Readable | undefined): Promise<SseChannelHttpResponse> {
+  async handleRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
     if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
@@ -114,25 +101,25 @@ class SseServerTransport {
   }
 
   private async dispatch(
-    { connId, kind }: SseRequestMetadata,
+    metadata: SseRequestMetadata,
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
+    const { connId } = metadata
     try {
-      switch (kind) {
+      switch (metadata.kind) {
         case 'streamResponse':
           return await this.handleStreamResponsePost(connId, reader, useNodeStream)
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader, request.signal)
-        case 'close':
-          return this.handleClosePost(connId)
         case 'batch':
           return await this.handleBatchPost(connId, reader, request.signal)
+        case 'uplink':
+          return await this.handleUplinkPost(connId, metadata.index, reader, request.signal)
       }
     } catch (err) {
-      // A body that ends mid-frame is the client's: refused, quietly. Anything else is our bug — rethrow so the request
-      // pipeline (`runTelefunc`) logs it and masks it as a 500.
+      // Refuse a body that ends mid-frame and let the caller report any unexpected error as a 500.
       if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
       throw err
     }
@@ -144,14 +131,14 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     useNodeStream: boolean,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
     // The stream is this wire's alone: its cancel closes this wire, not the one its connId names by then.
     // The page's receipts ride its batch POSTs till its streaming upload opens.
     const feedbackFloor = this.mux.batchedFeedbackFloor
     const { pingInterval } = this.mux
-    const onCancel = () => this.onWireGone(wire, 'transient')
+    const onCancel = () => this.onWireGone(wire)
     const events = new EventStream({ useNodeStream, onCancel, feedbackFloor, pingInterval })
 
     const { promise: ready, resolve: resolveReady } = createDeferred()
@@ -185,7 +172,7 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     signal: AbortSignal,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     // The open-ack is the client's duplex probe (ACK ⇒ its upload bytes reached the server) and must
@@ -199,28 +186,38 @@ class SseServerTransport {
   }
 
   /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what the page writes is read
-   *  off and not run, until the server lets go of the body (`endStream`). */
+   *  off and not run, until the server lets go of the body (`endStream`). The page's receipts ride it meanwhile, each
+   *  as it is written. */
   private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
+    wire.events.path.setFeedbackFloor(0)
     try {
       await this.drain(wire, reader, null)
     } finally {
+      wire.events.path.setFeedbackFloor(this.mux.batchedFeedbackFloor)
       await this.settlePendingDispatches(wire)
     }
   }
 
-  /** The page left for good: its wire closes as a WebSocket's does when its page leaves. One its page lost first has
-   *  left its session's channels waiting for a reconnect, which end now. */
-  private handleClosePost(connId: string): SseChannelHttpResponse {
-    const wire = this.mux.getWireByConnId<SseWire>(connId)
-    if (wire) {
-      this.onWireGone(wire, 'pageLeft')
-      return okResponse()
+  private async handleUplinkPost(
+    connId: string,
+    index: number,
+    reader: FrameReader,
+    signal: AbortSignal,
+  ): Promise<ChannelHttpResponse> {
+    const chain = this.mux.uploadChain(connId)
+    if (chain === undefined) {
+      reader.letGo()
+      return refuse(REFUSED.noWire)
     }
-    const hold = this.closedWires.get(connId)
-    if (hold) this.mux.endSession(hold)
-    return okResponse()
+    switch (await chain.read(index, reader, signal)) {
+      case 'ok':
+        return okResponse()
+      case 'truncated':
+        return refuse(REFUSED.truncated)
+      case 'no-wire':
+        return refuse(REFUSED.noWire)
+    }
   }
-
   /** Short-lived outbox batch POST. A RECONCILE's RECONCILED goes as it is answered, ahead of what the frames behind it
    *  send: those are what the page carries with it, which it doesn't replay. Tracked in `pendingDispatches` so
    *  `runStreamResponse` won't send its own reconciled mid-batch. */
@@ -228,7 +225,7 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     signal: AbortSignal,
-  ): Promise<SseChannelHttpResponse> {
+  ): Promise<ChannelHttpResponse> {
     const wire = await this.resolveWire(connId, signal)
     if (!wire) return refuse(REFUSED.noWire)
     if (!(await this.waitReady(wire))) return refuse(REFUSED.notReady)
@@ -249,11 +246,7 @@ class SseServerTransport {
    *  a frame the server was reading as the wire ended. A cut on a wire still open is `handleRequest`'s, the same
    *  `retry`. A frame over the limit is `wire`'s fault, whatever wire its connId names by then: the mux decides what it
    *  ends, and the rest of the body is read off, as after any end. */
-  private async answerAfterBody(
-    wire: SseWire,
-    reader: FrameReader,
-    read: Promise<void>,
-  ): Promise<SseChannelHttpResponse> {
+  private async answerAfterBody(wire: SseWire, reader: FrameReader, read: Promise<void>): Promise<ChannelHttpResponse> {
     wire.bodies.add(reader)
     try {
       await read
@@ -287,7 +280,7 @@ class SseServerTransport {
       reportDispatchBug(err)
       const fault = faultOf(err)
       if (fault !== null) this.mux.endFault(wire, fault)
-      else this.onWireGone(wire, 'transient')
+      else this.onWireGone(wire)
     } finally {
       wire.bodies.delete(reader)
       // Every path releases the gate here — the parked POSTs then see whatever state we left.
@@ -356,8 +349,8 @@ class SseServerTransport {
     return await this.waitForWire(connId, signal)
   }
 
-  private rememberClosed({ connId }: SseWire, hold: SessionHold | null): void {
-    this.closedWires.set(connId, hold)
+  private rememberClosed({ connId }: SseWire): void {
+    this.closedWires.add(connId)
     unrefTimer(setTimeout(() => this.closedWires.delete(connId), this.mux.connectTtl))
   }
 
@@ -413,19 +406,18 @@ class SseServerTransport {
     })
   }
 
-  /** The page's side of the wire went (its stream cancelled, its close POST, its body cut): the mux forgets the wire,
-   *  then its stream ends, also where the mux throws, as from the close of a WebSocket the page was moving to. */
-  private onWireGone(wire: SseWire, how: WireClose): void {
+  /** The page's side of the wire went (its stream cancelled, its body cut): the mux forgets the wire, then its stream
+   *  ends, also where the mux throws, as from the close of a WebSocket the page was moving to. */
+  private onWireGone(wire: SseWire): void {
     if (wire.closed) return
-    let held: SessionHold | null = null
     try {
-      held = this.mux.onWireClosed(wire, how) ?? null
+      this.mux.onWireClosed(wire, 'transient')
     } finally {
-      this.endStream(wire, null, held)
+      this.endStream(wire, null)
     }
   }
 
-  /** The wire's stream ends, and the server keeps the session it held for the page's close POST (`held`). `refused`:
+  /** The wire's stream ends. `refused`:
    *  the end the server decided and told the channels, which the stream sends as its last event after what it holds.
    *  The bodies the server reads for the wire are read off for one ping deadline at most, the frame each was reading
    *  let go of at once: a page that lives ends each by then, as it reads the end or takes the wire for lost. Past it, the
@@ -433,24 +425,15 @@ class SseServerTransport {
    *  was answered at its open), and of what its event stream holds that the page didn't take (`EventStream.close`): the
    *  host ends the connection in its own time. It cancels none, since cancelling a body can close the connection under
    *  the answer, and reads none on, since that never ends for a sender that writes on. */
-  private endStream(wire: SseWire, refused: Refusal | null, held: SessionHold | null): void {
+  private endStream(wire: SseWire, refused: Refusal | null): void {
     if (wire.closed) return
     wire.closed = true
-    this.rememberClosed(wire, held)
+    this.rememberClosed(wire)
     // Unblock any data POST awaiting `ready` — its dispatch sees the closed wire and bails.
     wire.resolveReady()
     const readOff = pingDeadline(this.mux.pingInterval, CHANNEL_TRANSPORT.SSE)
     wire.events.close(refused === null ? null : encode.end(wireEnd(refused)), readOff)
-    const { bodies } = wire
-    // Each request's own read awaits the same read-off, and takes its failure.
-    for (const body of bodies) body.discardRest('server').catch(() => {})
-    // Also with no body under read: a request that found the wire just before its end may yet start reading one. The
-    // timer holds the bodies alone, not the closed wire.
-    unrefTimer(
-      setTimeout(() => {
-        for (const body of bodies) body.letGo()
-      }, readOff),
-    )
+    letGoAfter(wire.bodies, readOff)
   }
 }
 
@@ -490,19 +473,7 @@ const REFUSED = {
   truncated: { kind: 'retry', reason: 'The request ended in the middle of a frame.' },
 } as const satisfies Record<string, Refusal>
 
-/** Telefunc's own refusal, which says so in its media type (`refusal.ts`); the body repeats its reason for a person. */
-function refuse(refusal: Refusal, statusCode: 400 | 409 = 400): SseChannelHttpResponse {
-  return { statusCode, contentType: refusalContentType(refusal), headers: [], body: refusal.reason }
-}
-
-function okResponse(): SseChannelHttpResponse {
-  return { statusCode: 200, contentType: 'text/plain', headers: [], body: '' }
-}
-
-async function handleSseChannelRequest(
-  request: Request,
-  readable: Readable | undefined,
-): Promise<SseChannelHttpResponse> {
+async function handleSseChannelRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
   globalObject.sseTransport ??= new SseServerTransport()
   return globalObject.sseTransport.handleRequest(request, readable)
 }

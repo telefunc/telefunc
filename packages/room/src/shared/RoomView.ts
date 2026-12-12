@@ -2,9 +2,12 @@ export { RoomView, RoomRemotes, remoteBacking }
 
 import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
+import { parse } from '@brillout/json-serializer/parse'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
 import type { MemberEntry, ResolvedSender } from './RoomModel.js'
+import { freezeMeta } from './freezeMeta.js'
+import { metaOf } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
 import { roomMessages } from './messages.js'
@@ -13,6 +16,8 @@ import type {
   BinaryFrameInfo,
   LeaveCause,
   ParticipantMeta,
+  ParticipantPresence,
+  PresenceState,
   RemoteParticipant,
   RoomMessage,
   RoomMeta,
@@ -69,6 +74,10 @@ class RoomRemotes {
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
+  /** Each member's entry of `presence()`, with the presence it shows, which is read once. */
+  private readonly presences = new WeakMap<MemberEntry, { serialized: string; value: ParticipantPresence }>()
+  /** What `presence()` returned last, which it returns again while its entries are the same. */
+  private lastPresence: readonly ParticipantPresence[] = Object.freeze([])
 
   constructor({ state, adder }: RoomRemotesOptions) {
     this.state = state
@@ -104,7 +113,7 @@ class RoomRemotes {
     return this.state.model.visibleEntries().map((entry) => this.of(entry))
   }
 
-  /** `join({ hidden: true })` members: routable, excluded from every presence read. */
+  /** `join({ hidden: true })` members: routable, excluded from every roster read. */
   hidden(): RemoteParticipant[] {
     return [...this.state.model.entries()].filter((entry) => entry.hidden).map((entry) => this.of(entry))
   }
@@ -126,6 +135,31 @@ class RoomRemotes {
     })
     untether(value) // holding a snapshot must not keep the room's wrapper alive
     this.latestSnapshot = { version: model.version, value: new WeakRef(value) }
+    return value
+  }
+
+  /** The presence of each member `snapshot()` lists that has one, the same array while its entries are the same. */
+  presence(): readonly ParticipantPresence[] {
+    const entries: ParticipantPresence[] = []
+    for (const entry of this.state.model.visibleEntries()) {
+      const { presence } = entry
+      if (presence !== null) entries.push(this.presenceOf(entry, presence))
+    }
+    const last = this.lastPresence
+    if (last.length === entries.length && entries.every((each, i) => each === last[i])) return last
+    this.lastPresence = Object.freeze(entries)
+    return this.lastPresence
+  }
+
+  /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
+  private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
+    const participant = this.shownParticipant(entry)
+    const shown = this.presences.get(entry)
+    const same = shown?.serialized === serialized
+    if (same && shown.value.participant === participant) return shown.value
+    const state = same ? shown.value.state : freezeMeta(metaOf(parse(serialized), 'A presence'))
+    const value: ParticipantPresence = Object.freeze({ participant, state })
+    this.presences.set(entry, { serialized, value })
     return value
   }
 
@@ -168,6 +202,13 @@ class RoomRemotes {
         this.holding(state.subscribeMember(entry, this.taking(cb), opts, adder)),
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
+      onPresence: (cb, opts) => {
+        const deliver = deliverChanges(
+          () => (entry.presence === null ? null : this.presenceOf(entry, entry.presence).state),
+          cb,
+        )
+        return this.holding(state.onMemberPresence(entry, deliver, opts, adder))
+      },
       onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
       onReconnect: (cb, opts) => this.holding(state.onMember(entry, 'reconnect', cb, opts, adder)),
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
@@ -219,7 +260,7 @@ class RoomRemotes {
  *  lifecycle. */
 class RoomView {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown }
+  declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }
   protected readonly _remotes: RoomRemotes
 
   constructor(remotes: RoomRemotes) {
@@ -295,8 +336,30 @@ class RoomView {
     return this._remotes.state.onClose(callback, options, this._remotes.adder)
   }
 
-  onChange(callback: () => void, options?: ListenerOptions): () => void {
-    return this._remotes.state.onChange(callback, options, this._remotes.adder)
+  onChange(callback: (snapshot: RoomSnapshotView) => void, options?: ListenerOptions): () => void {
+    const remotes = this._remotes
+    return remotes.state.onChange(() => callback(remotes.snapshot()), options, remotes.adder)
+  }
+
+  onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
+    const remotes = this._remotes
+    return remotes.state.onPresence(
+      deliverChanges(() => remotes.presence(), callback),
+      options,
+      remotes.adder,
+    )
+  }
+}
+
+/** A presence listener as the state calls it, on any change that may change what `read()` returns: `callback` gets
+ *  each value it didn't get yet, never `undefined`. */
+function deliverChanges<T>(read: () => T, callback: (value: T) => unknown): () => unknown {
+  let delivered: T | undefined
+  return () => {
+    const value = read()
+    if (value === delivered) return
+    delivered = value
+    return callback(value)
   }
 }
 

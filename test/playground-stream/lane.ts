@@ -190,7 +190,12 @@ function runServer(lane: LaneView) {
         (lane.isDev &&
           log.logSource === 'stderr' &&
           log.logText.includes('[vite][Unhandled error] SyntaxError:') &&
-          log.logText.includes('ClientChannel.onPeerAckRes'))
+          log.logText.includes('ClientChannel.onPeerAckRes')) ||
+        // Rolldown warns on Emscripten's direct `eval` inside @electric-sql/pglite when bundling the Cloudflare Worker.
+        (lane.runtime === 'cloudflare' &&
+          log.logSource === 'stderr' &&
+          log.logText.includes('[EVAL]') &&
+          log.logText.includes('@electric-sql/pglite'))
       )
     },
   })

@@ -25,6 +25,7 @@ import type {
   JoinOptions,
   LocalParticipant,
   ParticipantMeta,
+  PresenceState,
   ParticipantRef,
   PublishGuard,
   RemoteParticipant,
@@ -41,7 +42,7 @@ import { tryCreateRoom } from './lifecycle/create.js'
 import { allSettledOrThrow, eachInFlight } from './store/inFlight.js'
 import { evictMember, leaveCommits } from './store/members.js'
 import {
-  reapAndCountPresence,
+  reapAndCountRoster,
   reapAndReadMembersById,
   reapAndReadRoster,
   reapAndResolveIdentity,
@@ -83,26 +84,32 @@ type ParticipantInfo<P extends ParticipantMeta = ParticipantMeta> = Pick<
 >
 
 type RoomStatic = {
-  create<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M>,
-  ): Promise<Room<M, P, Pub>>
-  get<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomGetOptions,
-  ): Promise<Room<M, P, Pub>>
-  getOrCreate<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M> & RoomGetOptions,
-  ): Promise<Room<M, P, Pub>>
-  guard<M extends RoomMeta, P extends ParticipantMeta, Pub = unknown>(
-    room: Room<M, P, Pub>,
+  create<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomOptions<M>): Promise<Room<M, P, Pub, Pres>>
+  get<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
+  getOrCreate<
+    M extends RoomMeta = RoomMeta,
+    P extends ParticipantMeta = ParticipantMeta,
+    Pub = unknown,
+    Pres extends PresenceState = PresenceState,
+  >(id: string, options?: RoomOptions<M> & RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
+  guard<M extends RoomMeta, P extends ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
+    room: Room<M, P, Pub, Pres>,
     guards: RoomGuards<P>,
   ): void
-  join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
+  join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
     id: string,
     options?: JoinOptions<P>,
-  ): Promise<LocalParticipant<P, Pub>>
+  ): Promise<LocalParticipant<P, Pub, Pres>>
   list<M extends RoomMeta = RoomMeta>(options?: { prefix?: string }): Promise<RoomInfo<M>[]>
   setMeta(id: string, meta: RoomMeta): Promise<void>
   updateMeta(id: string, meta: RoomMeta): Promise<void>
@@ -157,10 +164,12 @@ function roomNotFoundError(id: string): RoomError {
   return new RoomError('ROOM_NOT_FOUND', `Room not found: ${id}`)
 }
 
-function createRoom<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomOptions<M>,
-): Promise<Room<M, P, Pub>>
+function createRoom<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomOptions<M>): Promise<Room<M, P, Pub, Pres>>
 async function createRoom(id: string, options?: RoomOptions): Promise<Room> {
   assertRoomId(id)
   const result = await getRoomPlane().call((store) => tryCreateRoom(store, id, options))
@@ -169,10 +178,12 @@ async function createRoom(id: string, options?: RoomOptions): Promise<Room> {
   return result.room
 }
 
-function getRoom<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomGetOptions,
-): Promise<Room<M, P, Pub>>
+function getRoom<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
 async function getRoom(id: string, options?: RoomGetOptions): Promise<Room> {
   assertKnownOptions(options, ['tail'], 'Room.get()')
   // One account of the call's writes: the reap of a lapsed lease that opening the room may do.
@@ -208,10 +219,12 @@ async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigR
   return stored
 }
 
-function getOrCreateRoom<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomOptions<M> & RoomGetOptions,
-): Promise<Room<M, P, Pub>>
+function getOrCreateRoom<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomOptions<M> & RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
 async function getOrCreateRoom(id: string, options?: RoomOptions & RoomGetOptions): Promise<Room> {
   assertRoomId(id)
   const { tail, ...roomOptions } = options ?? {}
@@ -272,10 +285,11 @@ function guardRoom(room: Room, guards: RoomGuards): void {
   handleOf(room).setGuards({ ...hooks, anyoneCanJoin: anyoneCanJoin === true })
 }
 
-function joinRoom<P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: JoinOptions<P>,
-): Promise<LocalParticipant<P, Pub>>
+function joinRoom<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 async function joinRoom(id: string, options?: JoinOptions): Promise<LocalParticipant> {
   // One call: the room's reads, then the join's, its guard among them.
   const { handle, joining } = await getRoomPlane().call(async (store) => {
@@ -339,7 +353,7 @@ async function openRoomInfo(store: RoomStore, roomId: string, head: RoomHead | n
 /** Null once the room began closing after its head read, as it is then no longer listed. */
 async function countListedRoom(store: RoomStore, roomId: string, config: RoomConfigRecord): Promise<number | null> {
   try {
-    return await reapAndCountPresence(store, { id: roomId, ...config })
+    return await reapAndCountRoster(store, { id: roomId, ...config })
   } catch (error) {
     if (isRoomError(error) && openConfig(await store.reads.readHead(roomId), config.inc) === null) return null
     throw error

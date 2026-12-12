@@ -1,4 +1,4 @@
-export { Session, getSession }
+export { Session, getSession, pinnedUploadUrl }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { type GcRegistry, getGcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
@@ -6,7 +6,7 @@ import { isBrowser } from '../../../utils/isBrowser.js'
 import { isReactNative } from '../../../utils/isReactNative.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { REQUEST_KIND, REQUEST_KIND_PARAM, type RequestKind } from '../../wire/requestKind.js'
+import { REQUEST_KIND, REQUEST_KIND_PARAM, isChannelRequestKind, type RequestKind } from '../../wire/requestKind.js'
 import type { CallWant } from '../../wire/payloads.js'
 import type { ClientConnection, DueWant, MuxChannel } from './ClientConnection.js'
 
@@ -43,7 +43,7 @@ class Session {
   requestUrl(kind: RequestKind): string {
     const params: Record<string, string> = { [REQUEST_KIND_PARAM]: kind, session: this.token }
     if (this.home !== null) params.home = this.home
-    if (kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS) params.wire = String(WIRE_VERSION)
+    if (isChannelRequestKind(kind)) params.wire = String(WIRE_VERSION)
     return withParams(this.url, params)
   }
 
@@ -85,6 +85,16 @@ function getSession(url: string, client: { sessions: Map<string, Session> } | nu
   let session = sessions.get(url)
   if (!session) sessions.set(url, (session = new Session({ url, perCall: false })))
   return session
+}
+
+/** The URL of the streaming POSTs that carry a WebSocket's uploads: the socket's own, as an SSE request, at the home
+ *  the server named for them. */
+function pinnedUploadUrl(wsUrl: string, serverHome: string | undefined): string {
+  const url = new URL(wsUrl)
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+  const params: Record<string, string> = { [REQUEST_KIND_PARAM]: REQUEST_KIND.SSE }
+  if (serverHome !== undefined) params.home = serverHome
+  return withParams(url.href, params)
 }
 
 /** `url` with `params` set in its query, ahead of a fragment, which a request never sends. */

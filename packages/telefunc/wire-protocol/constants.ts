@@ -1,4 +1,4 @@
-import { assertUsage } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
@@ -79,14 +79,15 @@ export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
 export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
- *  with 1001, as a browser does for a page that unloads, and the page will come back. */
+/** The close code of a WebSocket its page closes for good, sent with the leave request, which Firefox drops as a tab
+ *  closes. Not 1000 or 1001: a proxy that restarts closes its sockets with 1001, as a browser does for a page that
+ *  unloads, and the page will come back. */
 export const WS_CLOSE_PAGE_LEFT = 4000
 
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 8
+export const WIRE_VERSION = 9
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -178,9 +179,9 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
 // ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
 
-/** The most bytes of the small frames one task sends that go in one WebSocket message, which holds at most one data
- *  frame on a page: a frame this size or larger goes alone. On a page's upload, the bytes at which a pass stops writing
- *  records into its chunk, the record that reaches them the last. */
+/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame this size or larger
+ *  goes alone. On a page's upload, the bytes at which a pass stops writing records into its chunk, the record that
+ *  reaches them the last. */
 export const WIRE_GATHER_BYTES = 16 * 1024
 /** The most a PIECE carries: what crosses well inside a WebSocket's 10 s ping deadline at `RECONCILE_FLOOR_BYTES_PER_MS`
  *  (5.24 s at 400 kbit/s), so that a large frame on the slowest link a wire is kept on still delivers before the
@@ -191,11 +192,12 @@ export const WIRE_PIECE_MIN_BYTES = 1024
 /** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
  *  longer behind it. */
 export const WIRE_TURN_MS = 20
-/** A sender marks its data for a receipt once this much went unmarked... */
+/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and this much at least... */
 export const WIRE_MARK_MIN_BYTES = 16 * 1024
-/** ...at most this often where a receipt costs nothing, but for the second mark of a busy run still under way and once a
- *  quarter of a measured send-ahead went unmarked. */
+/** ...at most this often, but for the second mark of a busy run before a rate is measured. */
 export const WIRE_MARK_GAP_MS = 50
+/** How soon a sender looks again while its data waits for copy room another wire frees. */
+export const WIRE_COPY_RETRY_MS = 50
 /** The least data a sender with a measured path keeps in flight. */
 export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
 /** A sender keeps in flight what the path drains in this many base round trips, or in two `WIRE_TURN_MS` turns where
@@ -301,3 +303,25 @@ export const FC_PAGE_YIELD_BYTES = 64 * 1024
  *  hogging the loop doesn't affect this value, so we don't falsely throttle
  *  telefunc when the choke is elsewhere. */
 export const FC_SELF_UTIL_THRESHOLD = 0.5
+
+// ===== Cloudflare streaming upload chain =====
+
+/** Start the next POST at 56 MiB, leaving 36 MiB for messages during the handoff. */
+export const UPLOAD_ROTATE_BYTES = 56 * 1024 * 1024
+/** 92 MiB (56 + 36) stays below Cloudflare Workers' 100 MB request body limit on Free and Pro. */
+export const UPLOAD_MAX_BODY_BYTES = 92 * 1024 * 1024
+/** Hold up to 36 MiB during handoff, enough for a 32 MiB Durable Object WebSocket message plus framing and smaller messages. */
+export const UPLOAD_HANDOFF_MAX_BYTES = 36 * 1024 * 1024
+/** Let four retiring POSTs await their receipts so rotation can keep sending while responses catch up. */
+export const MAX_RETIRING_UPLOADS = 4
+/** Give a departing page's WebSocket close up to 2 seconds to arrive after its upload fails. */
+export const UPLOAD_LOSS_CLOSE_GRACE_MS = 2_000
+/** Start the next POST after 40,000 messages. A POST is one Durable Object invocation, whose CPU time (30 seconds by
+ *  default, https://developers.cloudflare.com/durable-objects/platform/limits/) every message it carries shares: small
+ *  messages can use it up before they fill the byte budget. */
+export const UPLOAD_ROTATE_MESSAGES = 40_000
+/** Cap each POST at 50,000 messages, allowing 10,000 more while the next POST opens. */
+export const UPLOAD_MAX_MESSAGES = 50_000
+
+assert(UPLOAD_ROTATE_BYTES + UPLOAD_HANDOFF_MAX_BYTES <= UPLOAD_MAX_BODY_BYTES)
+assert(UPLOAD_ROTATE_MESSAGES <= UPLOAD_MAX_MESSAGES)

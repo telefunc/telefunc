@@ -34,7 +34,10 @@ test("a sealed sender hands every lane's frames past the path's room, as the str
     unitBytes: (bytes) => bytes,
     frameBytes: (size) => size,
     pingInterval: () => 5_000,
+    rider: () => null,
     asking: true,
+    // The task ends as soon as the frame went: the stream takes it.
+    touchTaskEnd: () => sender.endTask(),
   })
   const text = (ix: number, seq: number) => encode.text(ix, `"${'x'.repeat(WIRE_SEND_AHEAD_MIN_BYTES / 8)}"`, seq)
   // Two channels' frames, five times what the unmeasured path lets go before a receipt: the rest waits for room.

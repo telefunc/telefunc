@@ -1,11 +1,14 @@
 export {
   onRoomRoundTrip,
   onOrderChannels,
+  onUplinkCounts,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
   onPublishFrom,
   onReceived,
+  onSetPresence,
+  onPresence,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -34,6 +37,7 @@ import { Room, type LeaveCause } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
+import { webSocketUplinkCounts } from './webSocketUplinkCounts'
 
 async function onRoomRoundTrip() {
   const id = `telefunction-${crypto.randomUUID()}`
@@ -56,6 +60,10 @@ async function onOrderChannels(id: string) {
   return { channel: new BroadcastChannel<Numbered>({ key: `order:${id}` }), room }
 }
 
+async function onUplinkCounts() {
+  return { ...webSocketUplinkCounts }
+}
+
 async function onJoinRoom(id: string) {
   const room = await Room.getOrCreate(`join:${id}`)
   await room.join()
@@ -72,15 +80,20 @@ async function onSubscribeThenPublish() {
   return received
 }
 
-// What each page's own listeners got, and the room view they listen on, by `<id>:<page>`.
-const listeners = new Map<string, { got: string[]; room: Room }>()
+// What each page's own listeners got, and the presence its room last showed, by `<id>:<page>`.
+const listeners = new Map<string, { got: string[]; presence: unknown[] }>()
 
-/** The page's session listens to a room and a Broadcast key, each listener recording under the page's name. */
+/** The page's session listens to a room's messages and presence and to a Broadcast key, each listener recording
+ *  under the page's name. */
 async function onListen(id: string, page: string) {
-  const got: string[] = []
+  const heard = { got: [] as string[], presence: [] as unknown[] }
+  const { got } = heard
   const room = await Room.getOrCreate(`sessions:${id}`)
-  listeners.set(`${id}:${page}`, { got, room })
+  listeners.set(`${id}:${page}`, heard)
   room.subscribe((data) => got.push(`room:${data}`))
+  room.onPresence((presence) => {
+    heard.presence = presence.map(({ state }) => state)
+  })
   Broadcast.subscribe<string>(`sessions:${id}`, (message) => got.push(`broadcast:${message}`))
   // Each subscription is live once its session's own publish reaches it.
   await Broadcast.publish(`sessions:${id}`, `ready:${page}`)
@@ -95,6 +108,17 @@ async function onPublishFrom(id: string, message: string) {
 
 async function onReceived(id: string, page: string) {
   return entryOf(listeners, `${id}:${page}`).got.filter((message) => !message.includes('ready:'))
+}
+
+/** A participant of the page's session shows the page's name as its presence. */
+async function onSetPresence(id: string, page: string) {
+  const room = await Room.get(`sessions:${id}`)
+  ;(await room.join()).setPresence({ page })
+}
+
+/** The presence the page's session's room shows. */
+async function onPresence(id: string, page: string) {
+  return entryOf(listeners, `${id}:${page}`).presence
 }
 
 /** Rooms whose ids differ in their last character, listed by prefix. */

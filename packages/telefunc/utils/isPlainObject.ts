@@ -15,6 +15,7 @@ function isPlainObject(value: unknown): value is PlainObject {
     /* Doesn't work in Cloudlfare Pages workers
     value.constructor === Object
     */
+    // Read on the prototype: the object's own `constructor` property, e.g. a telefunction's, doesn't hide it
     proto.constructor?.name === 'Object'
   )
 }

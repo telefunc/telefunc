@@ -20,7 +20,8 @@ import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
 import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
-import { wrapProxy } from '../../../../utils/wrapProxy.js'
+import { tetherResolved, wrapProxy } from '../../../../utils/wrapProxy.js'
+import { isPendingCall } from '../../../../utils/isAsyncGenerator.js'
 import { ChannelStreamSource } from '../../ChannelStreamSource.js'
 import { createReadableChunkStream } from '../../createReadableChunkStream.js'
 import { readChunksToBytes } from '../../readChunksToBytes.js'
@@ -133,7 +134,7 @@ async function reviveResponse(
   const reviver = createStreamingReviver(
     context,
     function handOut(revived) {
-      const { value, abort, close, onEnd } = revived
+      const { value, abort, close, closeCall, onEnd } = revived
       // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
       if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
       allCloseHandlers.push(close)
@@ -149,12 +150,14 @@ async function reviveResponse(
 
       assert(isObjectOrFunction(value))
       const wrapper = wrapProxy(value)
+      // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
+      if (isPendingCall(value)) tetherResolved(value, wrapper)
       ownValue(
         wrapper,
         { close, abort, onEnd },
         { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
       )
-      closeHandlers.set(wrapper, close)
+      closeHandlers.set(wrapper, closeCall ?? close)
       // This is what the user gets
       return wrapper
     },

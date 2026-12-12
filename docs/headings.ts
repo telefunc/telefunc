@@ -166,6 +166,11 @@ const headings = [
   },
   {
     level: 2,
+    title: '`@telefunc/live`',
+    url: '/live',
+  },
+  {
+    level: 2,
     title: '`@telefunc/rxjs`',
     url: '/rxjs',
   },
@@ -347,6 +352,7 @@ const headings = [
       'Create and join a room',
       "Show who's in the room",
       'Send a message to everyone',
+      'Show cursors and selections',
       'Send a private message',
       'Control who can join and post',
       'Stream audio or video',

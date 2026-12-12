@@ -59,7 +59,16 @@ import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneK
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { incarnationScopes, laneRoute, laneSlot, routeLease, routeScope, type RouteInstallation } from './routes.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
+import {
+  encodeRelays,
+  incarnationScopes,
+  laneRoute,
+  laneSlot,
+  routeLease,
+  routeScope,
+  type RouteInstallation,
+} from './routes.js'
 import {
   clampCellLapses,
   compareExchangeCells,
@@ -186,6 +195,7 @@ const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
+const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 type CommitSnapshot = {
   head: NonNullable<ReturnType<typeof readLiveHead>>
@@ -214,6 +224,11 @@ class RoomAuthority {
   private readonly cells: CellStore
   private readonly leases: Leases<RouteHolder>
   private readonly sequences: SequenceBlocks
+  /** The presence each incarnation's sessions relayed since the last tick, which forwards it as one batch. */
+  private relays = new Map<string, Uint8Array[]>()
+  private readonly relayTick = new PresenceTick(() => this.forwardRelays())
+  /** The batches forwarded, which number them. */
+  private relayBatches = 0
 
   constructor(ctx: RoomAuthority['ctx'], { regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
@@ -340,6 +355,29 @@ class RoomAuthority {
         return cell
       }),
     )
+  }
+
+  /** Hands `payload` on to the sessions subscribed to the presence of `inc`, in the next tick's batch: it writes
+   *  nothing, so an eviction loses what waits. */
+  async relayPresence(inc: string, payload: Uint8Array): Promise<void> {
+    if (!isOpenIncarnation(this.commitSnapshot(Date.now())?.head ?? null, inc)) return
+    getOrCreate(this.relays, inc, () => []).push(payload)
+    this.relayTick.due()
+  }
+
+  /** One batch per incarnation still open, to the sessions subscribed to its presence now. */
+  private forwardRelays(): void {
+    const relays = this.relays
+    this.relays = new Map()
+    const now = Date.now()
+    const head = this.commitSnapshot(now)?.head ?? null
+    for (const [inc, payloads] of relays) {
+      if (!isOpenIncarnation(head, inc)) continue
+      const routes = this.leases.live([routeScope(inc, PRESENCE_LANE_KEY)], now, routeHolder)
+      const info = { seq: ++this.relayBatches, timestamp: now }
+      // Presence is at most once: a session that missed a relay shows the member's next one.
+      void this.forward(inc, [PRESENCE_LANE_KEY], routes, encodeRelays(payloads), info, false).catch(() => {})
+    }
   }
 
   /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit

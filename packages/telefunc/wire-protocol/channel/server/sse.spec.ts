@@ -2,14 +2,19 @@ import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
+import { loadStreamNodeModuleOnce } from '../../../utils/loadStreamNodeModule.js'
 import { WIRE_VERSION } from '../../constants.js'
-import { encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
-import { encode, isOneFrame, messageFrames } from '../../wire/frame.js'
+import { encodeRequestEnvelope, encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
+import { decode, encode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
 import { config } from '../../../node/server/serverConfig.js'
-import type { ReconcileOpenEntry } from '../../wire/payloads.js'
+import { LEAVE_MAX_BYTES, type ReconcileOpenEntry } from '../../wire/payloads.js'
 import { handleSseChannelRequest } from './sse.js'
+import { handleChannelLeaveRequest } from './leave.js'
+import { getChannelMux } from './ChannelMux.js'
+import { ChannelPageLeftError } from '../channelErrors.js'
+import { ServerChannel } from './ServerChannel.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
@@ -25,10 +30,15 @@ function post(body: BodyInit) {
   return handleSseChannelRequest(postRequest(body), undefined)
 }
 
-function opening(connId: string, open: ReconcileOpenEntry[] = []) {
-  return encodeSseRequest({ connId, streamResponse: true }, [
-    encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open }),
-  ])
+function opening(
+  connId: string,
+  {
+    open = [],
+    sessionId = crypto.randomUUID(),
+    attempt = 1,
+  }: { open?: ReconcileOpenEntry[]; sessionId?: string; attempt?: number } = {},
+) {
+  return encodeSseRequest({ connId, streamResponse: true }, [encode.reconcile({ sessionId, attempt, open })])
 }
 
 /** The event stream an open POST was answered with. */
@@ -53,7 +63,7 @@ test('a page whose upload POST is read only after server code held the event loo
   // The page sent its upload POST meanwhile; the server reads it some turns after letting go of the event loop. Its
   // 200 ms are armed in the first timers phase after the hold, which reads the clock again: a timer armed during the
   // hold counts from the loop's time read before it, so it would already be due.
-  const ping = encode.ping([])
+  const ping = encode.ping()
   const upload = post(
     new ReadableStream<Uint8Array>({
       start: (controller) => {
@@ -80,7 +90,7 @@ test('a page that held its PING for a POST, then stalled for most of an interval
 
   // Its PING goes an interval on, held half an interval for a POST, and the page stalls 0.8 interval more.
   await new Promise((resolve) => setTimeout(resolve, 2_300))
-  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  expect((await post(encodeSseRequest({ connId }, [encode.ping()]))).statusCode).toBe(200)
 })
 
 test("a page whose open's RECONCILE crosses for longer than the ping deadline, its bytes arriving all along, gets its RECONCILED before its wire ends", async () => {
@@ -89,7 +99,7 @@ test("a page whose open's RECONCILE crosses for longer than the ping deadline, i
     const connId = crypto.randomUUID()
     // 64 channels' entries, 512 bytes every 500 ms: about 4.5 s, past the deadline of 2.5 s.
     const open = Array.from({ length: 64 }, (_, ix) => ({ id: crypto.randomUUID(), ix, lastSeq: 0 }))
-    const bytes = new Uint8Array(await opening(connId, open).arrayBuffer())
+    const bytes = new Uint8Array(await opening(connId, { open }).arrayBuffer())
     let sent = 0
     const body = new ReadableStream<Uint8Array>(
       {
@@ -163,7 +173,7 @@ test('an open with the connId of an open wire is refused, lets go of its body, a
     webLocked: false,
     nodeListeners: before,
   })
-  expect((await post(encodeSseRequest({ connId }, [encode.ping([])]))).statusCode).toBe(200)
+  expect((await post(encodeSseRequest({ connId }, [encode.ping()]))).statusCode).toBe(200)
   await opened.cancel()
 })
 
@@ -171,23 +181,25 @@ test('a request that opens no stream lets go of its body once answered', async (
   const answers: object[] = []
   for (const viaNode of [false, true]) {
     const connId = crypto.randomUUID()
-    const opened = (await openWire(opening(connId))).getReader()
-    expect((await opened.read()).done).toBe(false)
-    for (const body of [
-      encodeSseRequest({ connId, close: true }),
-      // A batch for the wire the close just ended.
-      encodeSseRequest({ connId }, [encode.ping([])]),
-      new Blob([encodeU32(2), '{}']),
-    ]) {
+    const sessionId = crypto.randomUUID()
+    const opened = (await openWire(opening(connId, { sessionId }))).getReader()
+    expect(await readUntilReconciled(opened)).toBe(true)
+    for (const [handle, body] of [
+      [handleChannelLeaveRequest, leaveBody(sessionId, 1)],
+      [handleChannelLeaveRequest, new Blob([encodeU32(LEAVE_MAX_BYTES + 1)])],
+      // A batch for the wire the leave just ended.
+      [handleSseChannelRequest, encodeSseRequest({ connId }, [encode.ping()])],
+      [handleSseChannelRequest, new Blob([encodeU32(2), '{}'])],
+    ] as const) {
       const bytes = new Uint8Array(await body.arrayBuffer())
       if (viaNode) {
         const node = new PassThrough()
         node.write(bytes)
-        const { statusCode } = await handleSseChannelRequest(postRequest(), node)
+        const { statusCode } = await handle(postRequest(), node)
         answers.push({ statusCode, readable: node.listenerCount('readable'), end: node.listenerCount('end') })
       } else {
         const web = postRequest(bytes)
-        const { statusCode } = await handleSseChannelRequest(web, undefined)
+        const { statusCode } = await handle(web, undefined)
         answers.push({ statusCode, locked: web.body?.locked })
       }
     }
@@ -199,8 +211,114 @@ test('a request that opens no stream lets go of its body once answered', async (
     { statusCode: 200, ...web },
     { statusCode: 400, ...web },
     { statusCode: 400, ...web },
+    { statusCode: 400, ...web },
     { statusCode: 200, ...node },
+    { statusCode: 400, ...node },
     { statusCode: 400, ...node },
     { statusCode: 400, ...node },
   ])
 })
+
+/** Reads the event stream up to its RECONCILED: true once it came, false where the stream ended first. */
+async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Array>): Promise<boolean> {
+  const decoder = new SseEvents()
+  let reconciled = false
+  while (!reconciled) {
+    const { done, value } = await events.read()
+    if (done) return false
+    decoder.push(value as Uint8Array<ArrayBuffer>, (event) => {
+      for (const frame of isOneFrame(event) ? [event] : messageFrames(event)) reconciled ||= frame[0] === TAG.RECONCILED
+    })
+  }
+  return true
+}
+
+function leaveBody(sessionId: string, attempt: number) {
+  return encodeRequestEnvelope(JSON.stringify({ sessionId, attempt }), [])
+}
+
+test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {
+  const reconciled: boolean[] = []
+  const closeErrors: (Error | null)[] = []
+  for (const withChannel of [true, false]) {
+    const channel = withChannel ? new ServerChannel() : undefined
+    if (channel) {
+      getChannelMux().registerChannel(channel)
+      channel.onClose((err) => {
+        closeErrors.push(err)
+      })
+    }
+    const sessionId = crypto.randomUUID()
+    const open: ReconcileOpenEntry[] = channel ? [{ id: channel.id, ix: 0, lastSeq: 0, initial: true }] : []
+    const events = (await openWire(opening(crypto.randomUUID(), { sessionId, open }))).getReader()
+    expect(await readUntilReconciled(events)).toBe(true)
+    // The page's second attempt was under way as it left: the server reads it after the leave.
+    await events.cancel()
+    await handleChannelLeaveRequest(postRequest(leaveBody(sessionId, 2)), undefined)
+    const late = (await openWire(opening(crypto.randomUUID(), { sessionId, attempt: 2 }))).getReader()
+    reconciled.push(await readUntilReconciled(late))
+  }
+  expect(reconciled).toEqual([false, false])
+  expect(closeErrors).toEqual([expect.any(ChannelPageLeftError)])
+})
+
+test.each(['web', 'node'] as const)(
+  'lossy sends on %s SSE keep sequence order behind held reliable frames during reconciliation and drain bursts without receipts',
+  async (kind) => {
+    const channel = new ServerChannel<string, string>()
+    channel.onOpen(() => {
+      void channel.send('one')
+      void channel.send('two')
+      void channel.send('three', { lossy: true })
+    })
+    getChannelMux().registerChannel(channel)
+    const body = opening(crypto.randomUUID(), { open: [{ id: channel.id, ix: 1, lastSeq: 0, initial: true }] })
+    const seqs: number[] = []
+    const decoder = new SseEvents()
+    const takeChunk = (chunk: Uint8Array) => {
+      decoder.push(chunk, (event) => {
+        for (const raw of isOneFrame(event) ? [event] : messageFrames(event)) {
+          const frame = decode(raw)
+          if (frame.tag === TAG.TEXT && frame.index === 1) seqs.push(frame.seq)
+        }
+      })
+    }
+
+    try {
+      if (kind === 'node') {
+        await loadStreamNodeModuleOnce()
+        const node = new PassThrough()
+        node.end(new Uint8Array(await body.arrayBuffer()))
+        const { statusCode, body: stream } = await handleSseChannelRequest(postRequest(), node)
+        expect(statusCode).toBe(200)
+        assert(stream && typeof stream !== 'string' && !(stream instanceof ReadableStream))
+        for await (const chunk of stream) {
+          takeChunk(chunk as Uint8Array)
+          if (seqs.length >= 3) break
+        }
+        expect(seqs.slice(0, 3)).toEqual([1, 2, 3])
+      } else {
+        const reader = (await openWire(body)).getReader()
+        try {
+          while (seqs.length < 3) {
+            const { done, value } = await reader.read()
+            expect(done).toBe(false)
+            if (value) takeChunk(value)
+          }
+          // Burst 32 consecutive lossy values with no receipts: the SSE drain wakes them all in order.
+          for (let i = 0; i < 32; i++) void channel.send(`burst-${i}`, { lossy: true })
+          while (seqs.length < 35) {
+            const { done, value } = await reader.read()
+            expect(done).toBe(false)
+            if (value) takeChunk(value)
+          }
+        } finally {
+          await reader.cancel()
+        }
+        expect(seqs).toEqual(Array.from({ length: 35 }, (_, i) => i + 1))
+      }
+    } finally {
+      channel.close()
+    }
+  },
+)

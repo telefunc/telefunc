@@ -107,6 +107,7 @@ class ServerLocalParticipant extends ParticipantBase {
   _openStub({
     end,
     publishShield,
+    presenceShield,
     page,
   }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
     // A LocalParticipant has one holder; rebinding would overwrite its inbox forwarder and let either close drop it.
@@ -116,7 +117,7 @@ class ServerLocalParticipant extends ParticipantBase {
         'single member: give each client its own join(), or share a getParticipants() view (which is read-only) ' +
         'instead.',
     )
-    this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield })
+    this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield, presenceShield })
     // It is at the holder's page from now on, not at its server-side room's.
     this.room.replica.placeAtPage(this.holder, page)
     this.room.replica.pageEndChanged(this.room.local, this.id)

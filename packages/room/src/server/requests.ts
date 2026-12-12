@@ -8,12 +8,11 @@ export {
   pageFrameMessage,
   decodeParticipantRequest,
   decodeParticipantFrame,
-  decodeParticipantDeclaration,
 }
 export type { RoomRequest, RoomDeclaration }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { ProtocolViolationError } from 'telefunc/__internal'
+import { ProtocolViolationError, utf8ByteLength } from 'telefunc/__internal'
 import {
   EVERY_MEMBER,
   EVERY_TRACK,
@@ -25,8 +24,11 @@ import {
   type BinaryWantChange,
 } from '../shared/binary.js'
 import { isRecord } from '../shared/arguments.js'
+import { ROOM_PRESENCE_MAX_BYTES } from '../shared/constants.js'
 import { isRoomErrorCode } from '../shared/RoomError.js'
 import type {
+  MemberWants,
+  PresenceEntry,
   RoomResult,
   MemberMutationRequest,
   ParticipantStubRequest,
@@ -119,14 +121,33 @@ function decodeRoomDeclaration(value: unknown): RoomDeclaration {
   switch (decl.__r) {
     case 'dm-reply':
       return decodeDmReplyDeclaration(decl)
+    case 'presence':
+      return { __r: 'presence', entries: presenceEntries(decl.entries) }
   }
   return malformed('declaration')
 }
 
-/** A page's `RoomWantParts`, none before its first member or track want: the members, and the pairs as wants to turn
- *  on. */
-function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: BinaryWantChange[] } {
-  if (value === undefined) return { members: new Set(), tracks: [] }
+/** The client library sends no presence over `ROOM_PRESENCE_MAX_BYTES`. */
+function presenceEntries(value: unknown): PresenceEntry[] {
+  if (!Array.isArray(value)) malformed('presence')
+  return value.map((entry: unknown): PresenceEntry => {
+    if (!Array.isArray(entry) || entry.length !== 2) malformed('presence')
+    const [id, presence] = entry
+    if (presence !== null && (typeof presence !== 'string' || utf8ByteLength(presence) > ROOM_PRESENCE_MAX_BYTES)) {
+      malformed('presence')
+    }
+    return [memberId(id, 'presence'), presence]
+  })
+}
+
+/** A page's `RoomWantParts`, none before its first member, track or presence want: the members, the pairs as wants to
+ *  turn on, and whose presence it wants, `null` for none. */
+function decodeRoomWantParts(value: unknown): {
+  members: Set<string>
+  tracks: BinaryWantChange[]
+  presence: MemberWants | null
+} {
+  if (value === undefined) return { members: new Set(), tracks: [], presence: null }
   const parts = record(value, 'want parts')
   if (!Array.isArray(parts.members) || !Array.isArray(parts.tracks)) malformed('want parts')
   const members = new Set<string>()
@@ -138,13 +159,15 @@ function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: Bi
     if (track !== null && !isRoomTrack(track)) malformed('want parts')
     return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK, on: true }
   })
-  return { members, tracks }
+  return { members, tracks, presence: decodePresenceWants(parts.presence) }
 }
 
-function decodeParticipantDeclaration(value: unknown): Extract<RoomDeclaration, { __r: 'dm-reply' }> {
-  const decl = record(value, 'declaration')
-  if (decl.__r !== 'dm-reply') malformed('declaration')
-  return decodeDmReplyDeclaration(decl)
+/** The client library names presence members only while it wants some. */
+function decodePresenceWants(value: unknown): MemberWants | null {
+  if (value === undefined) return null
+  if (value === true) return { all: true, members: new Set() }
+  if (!Array.isArray(value) || value.length === 0) malformed('want parts')
+  return { all: false, members: new Set(value.map((id: unknown) => memberId(id, 'want parts'))) }
 }
 
 function decodeDmReplyDeclaration(decl: Record<string, unknown>): Extract<RoomDeclaration, { __r: 'dm-reply' }> {

@@ -7,6 +7,7 @@ import { present } from '../../../checked'
 type ChatRoom = Awaited<ReturnType<typeof onGetChat>>
 type Me = Awaited<ReturnType<ChatRoom['join']>>
 type Profile = Awaited<ReturnType<typeof onGetChatMember>>
+type Presence = Parameters<Parameters<ChatRoom['onPresence']>[0]>[0]
 
 /** A chat at `?chat=<id>&as=<name>`: join as a guest, join as a member, sign in, or watch unseen. */
 function Chat() {
@@ -46,6 +47,8 @@ function Chat() {
 
 function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
   const { participants, count } = useSyncExternalStore(chat.onChange, chat.snapshot)
+  const [typing, setTyping] = useState<Presence>([])
+  const [draft, setDraft] = useState('')
   const [isConnected, setIsConnected] = useState(me.isConnected)
   const [activity, setActivity] = useState<string[]>([])
   const [online, setOnline] = useState<string[] | null>(null)
@@ -56,6 +59,7 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
       me.onDisconnect(() => setIsConnected(me.isConnected)),
       me.onReconnect(() => setIsConnected(me.isConnected)),
       chat.subscribe((text) => log(String(text))),
+      chat.onPresence(setTyping),
       chat.onLeave((member) => log(`${member.meta.name} left`)),
     ]
     return () => unlisten.forEach((off) => off())
@@ -90,6 +94,32 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
           <li key={i}>{line}</li>
         ))}
       </ul>
+      <ul id="chat-typing">
+        {typing.map(({ participant, state }) =>
+          state.draft ? (
+            <li key={participant.id}>
+              {`${participant.meta.name}: ${state.draft}${participant.isConnected ? '' : ' (reconnecting…)'}`}
+            </li>
+          ) : null,
+        )}
+      </ul>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void me.publish(draft)
+          me.setPresence(null)
+          setDraft('')
+        }}
+      >
+        <input
+          id="chat-draft"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            me.updatePresence({ draft: event.target.value || undefined })
+          }}
+        />
+      </form>
     </div>
   )
 }

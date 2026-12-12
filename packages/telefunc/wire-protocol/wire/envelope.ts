@@ -17,7 +17,7 @@ export {
   textDecoder,
   decodeTextChunks,
 }
-export type { SseRequestMetadata }
+export type { SseRequestMetadata, WireSseRequestMetadata }
 
 import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
@@ -117,7 +117,7 @@ function splitOwned(
   return [bytes, EMPTY]
 }
 
-/** Shared by Telefunc binary uploads and SSE requests: [u32 metadata length][metadata UTF-8][parts...] */
+/** Shared by Telefunc binary uploads and the page's leave: [u32 metadata length][metadata UTF-8][parts...] */
 function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelopePart[]): Blob {
   const metadataBytes = textEncoder.encode(metadataSerialized)
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
@@ -132,28 +132,26 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
- *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would. */
-type SseRequestMetadata = {
-  connId: string
-  kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close'
-}
+ *  - `uplink`: an indexed streaming upload for a Cloudflare WebSocket, with the upload chain ID in `connId`. */
+type SseRequestMetadata =
+  | { connId: string; kind: 'batch' | 'streamResponse' | 'streamRequest' }
+  | { connId: string; kind: 'uplink'; index: number }
 
 /** A page's connId is a UUID: anything far longer is no page's. */
 const CONN_ID_MAX_LENGTH = 128
 
-/** On the wire, a kind other than `batch` is its name set to `true`. */
-const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
+/** The metadata kinds encoded as boolean flags. */
+const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
-/** The metadata as the page builds it, in its wire shape: `{ connId }` for a `batch`, else its kind set to `true`. */
+/** The metadata as sent: `{ connId }` for `batch`, `{ connId, uplink }` for an indexed upload, or a kind flag. */
 type WireSseRequestMetadata =
   | { connId: string }
+  | { connId: string; uplink: number }
   | {
       [Kind in (typeof SSE_REQUEST_FLAGS)[number]]: { connId: string } & Record<Kind, true>
     }[(typeof SSE_REQUEST_FLAGS)[number]]
 
-/** `[u32 length][metadata UTF-8]` — the wire header, shared by every POST kind. The
- *  streaming stream-request POST pushes this onto its body directly (its body can't be a
- *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
+/** `[u32 length][metadata UTF-8]`: streamed directly on uploads or prefixed to a Blob by `encodeSseRequest`. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
   const bytes = textEncoder.encode(JSON.stringify(metadata))
   const out = new Uint8Array(U32_SIZE + bytes.byteLength)
@@ -186,18 +184,24 @@ function encodeLengthPrefixedBlob(frames: Uint8Array<ArrayBuffer>[], head?: Blob
 
 function parseSseRequestMetadata(value: unknown): SseRequestMetadata {
   assertProtocol(isObject(value), 'SSE request metadata is not an object')
-  const { connId } = value
+  const { connId, uplink } = value
   assertProtocol(
     typeof connId === 'string' && connId.length > 0 && connId.length <= CONN_ID_MAX_LENGTH,
     'SSE request connId',
   )
-  let kind: SseRequestMetadata['kind'] = 'batch'
+  let kind: Exclude<SseRequestMetadata['kind'], 'uplink'> = 'batch'
   for (const flag of SSE_REQUEST_FLAGS) {
     if (value[flag] !== true) continue
     assertProtocol(kind === 'batch', 'SSE request of two kinds')
     kind = flag
   }
-  return { connId, kind }
+  if (uplink === undefined) return { connId, kind }
+  assertProtocol(kind === 'batch', 'SSE request of two kinds')
+  assertProtocol(
+    typeof uplink === 'number' && Number.isInteger(uplink) && uplink >= 0 && uplink <= 0xffffffff,
+    'SSE uplink index',
+  )
+  return { connId, kind: 'uplink', index: uplink }
 }
 
 // ===== Indexed frame (streaming multiplexing) =====

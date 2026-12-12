@@ -1,12 +1,14 @@
 export {
   parseJsonPayload,
   parsePreparePayload,
+  parseLeavePayload,
   parseReconcilePayload,
   isCallWant,
   isChannelId,
   MAX_U32,
   PREPARE_MAX_FRAME_BYTES,
   WIRE_MAX_CTRL_FRAME_BYTES,
+  LEAVE_MAX_BYTES,
 }
 export type {
   ReconcileOpenEntry,
@@ -17,8 +19,10 @@ export type {
   CallWant,
   ReconcilePayload,
   PreparePayload,
+  LeavePayload,
   ReadyPayload,
   ReconciledPayload,
+  UploadChainOffer,
 }
 
 import { MAX_CHANNELS_PER_CONNECTION, MAX_CHANNEL_ID_BYTES, type ChannelTransports } from '../constants.js'
@@ -110,10 +114,26 @@ type PreparePayload = {
   attempt: number
 }
 
-type ReadyPayload = {
-  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
-  earlyBytes: number
+/** The page left for good: its session, and its last attempt, which none of its attempts may take the session back
+ *  from. */
+type LeavePayload = {
+  sessionId: string
+  attempt: number
 }
+
+/** Largest leave the server will read: the widest one the checks admit. */
+const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32 } satisfies LeavePayload).length
+
+type ReadyPayload = {
+  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsEarly`). */
+  earlyBytes: number
+  /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's `uploadChain`. */
+  uploadChain?: UploadChainOffer
+}
+
+/** The streaming POSTs a WebSocket's uplink can move to, where the server offers them: the chain's ID and the home they
+ *  go to. */
+type UploadChainOffer = { id: string; home?: string }
 
 /** Per-channel acknowledgment: the server confirms each `ix` it attached and tells the
  *  client which `lastSeq` it has on file, so the client can replay frames after that. */
@@ -130,6 +150,7 @@ type ReconciledPayload = {
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
   transports: ChannelTransports
+  uploadChain?: UploadChainOffer
 }
 
 function parseJsonPayload(payload: Uint8Array): unknown {
@@ -168,6 +189,13 @@ function parsePreparePayload(value: unknown): PreparePayload {
   const { sessionId, attempt } = asObject(value)
   assertProtocol(isIssuedId(sessionId), 'PREPARE sessionId')
   assertProtocol(isUint(attempt, MAX_U32), 'PREPARE attempt')
+  return { sessionId, attempt }
+}
+
+function parseLeavePayload(value: unknown): LeavePayload {
+  const { sessionId, attempt } = asObject(value)
+  assertProtocol(isIssuedId(sessionId), 'leave sessionId')
+  assertProtocol(isUint(attempt, MAX_U32), 'leave attempt')
   return { sessionId, attempt }
 }
 

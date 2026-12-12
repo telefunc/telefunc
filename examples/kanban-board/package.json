@@ -1,0 +1,36 @@
+{
+  "name": "example-kanban-board",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply DB --local -y && vite dev --port 3000",
+    "build": "vite build",
+    "preview": "wrangler d1 migrations apply DB --local -y && vite build && wrangler dev --port 3000",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local -y",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@tanstack/react-query": "^5.95.2",
+    "@telefunc/live": "workspace:*",
+    "@telefunc/room": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "telefunc": "workspace:*",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.67.0",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.0.16",
+    "wrangler": "^4.157.0"
+  }
+}

@@ -1,4 +1,4 @@
-export { testRun }
+export { clickRoomCard, testRun }
 export { testCloudflareBindings }
 
 import { autoRetry, expect, expectLog, getServerUrl, page, test } from '@brillout/test-e2e'
@@ -808,6 +808,22 @@ function testRoomAcrossSessions() {
       }
     })
     for (const page of pages) await page.context().close()
+  })
+
+  test("Room: a participant's presence in one session reaches another session's room, and a session that listens later at once", async () => {
+    const id = crypto.randomUUID()
+    const pages = await openSessions(id, ['p1', 'p2'])
+    for (const page of pages) await clickRoomCard(page, 'listen')
+    await clickRoomCard(present(pages[0], 'p1'), 'set-presence')
+    await autoRetry(async () =>
+      expect(await clickRoomCard(present(pages[1], 'p2'), 'presence')).deep.equal([{ page: 'p1' }]),
+    )
+    const late = await openSessions(id, ['p3'])
+    for (const page of late) await clickRoomCard(page, 'listen')
+    await autoRetry(async () =>
+      expect(await clickRoomCard(present(late[0], 'p3'), 'presence')).deep.equal([{ page: 'p1' }]),
+    )
+    for (const page of [...pages, ...late]) await page.context().close()
   })
 
   test('Broadcast: a publish right after a subscribe reaches it', async () => {
