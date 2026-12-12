@@ -29,5 +29,5 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   })
   setCloseHandlers(promise, closeHandlers)
 
-  addAsyncGeneratorMethods(promise, resolvedGen)
+  addAsyncGeneratorMethods(promise, () => resolvedGen)
 }

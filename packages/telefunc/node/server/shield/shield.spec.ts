@@ -1,7 +1,7 @@
 import { __applyShield, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
 import type { StandardSchemaV1 } from './standardSchema.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import { expect, expectTypeOf, describe, it } from 'vitest'
+import { expect, expectTypeOf, describe, it, onTestFinished } from 'vitest'
 
 // A Standard Schema V1, as Zod, Valibot or ArkType make one
 const schema = <Input, Output = Input>(
@@ -108,6 +108,38 @@ describe('shield', () => {
     )
     await expect(syncCount('a' as never).next()).rejects.toThrow(ShieldValidationError)
     expect(await shield(length, async (n) => n)('ab')).toBe(2)
+
+    // The value it returns, and the value sent to `.next()`
+    const answer = shield(length, async function* (n): AsyncGenerator<number, string, number> {
+      const sent = yield n
+      return `answer ${sent}`
+    })
+    const answerCompiled = shield(length, (n) =>
+      (async function* (): AsyncGenerator<number, string, number> {
+        const sent = yield n
+        return `answer ${sent}`
+      })(),
+    )
+    for (const answering of [answer('word'), answerCompiled('word')]) {
+      expect(await answering.next()).toEqual({ value: 4, done: false })
+      expect(await answering.next(7)).toEqual({ value: 'answer 7', done: true })
+    }
+    await expect(answer(1 as never).next()).rejects.toThrow(ShieldValidationError)
+
+    // A generator factory that throws fails the first pull, and nothing else
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    onTestFinished(() => void process.off('unhandledRejection', onUnhandled))
+    const factory = shield(shield.type.string, (s): AsyncGenerator<number> => {
+      if (s === 'bad') throw new Error('bad')
+      return (async function* () {
+        yield s.length
+      })()
+    })
+    await expect(factory('bad').next()).rejects.toThrow('bad')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(unhandled).toEqual([])
   })
 
   it('shield - human readable', () => {

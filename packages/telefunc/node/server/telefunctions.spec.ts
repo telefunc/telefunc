@@ -201,6 +201,41 @@ describe('new Telefunc({ telefunctions, client })', () => {
     }
   })
 
+  it('returns what a shielded call returns, a pending one in an object too, as over HTTP', async () => {
+    // Like `z.string().transform(async (s) => s.length)`
+    const length: StandardSchemaV1<string, number> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: async (value) =>
+          typeof value === 'string' ? { value: value.length } : { issues: [{ message: 'Expected a string' }] },
+      },
+    }
+    const scalar = shield(length, async (n) => n)
+    const generator = shield(length, async function* (n) {
+      yield n
+    })
+    const telefunctions = {
+      pass: () => scalar('word'),
+      batch: async () => ({ later: scalar('word') }),
+      batchGenerator: async () => ({ later: generator('word') }),
+    }
+    const server = new Telefunc({ telefunctions })
+    const http = createClient<typeof telefunctions>({
+      fetch: async (input, init) =>
+        (await server.serve({ request: new Request(new URL(String(input), 'http://localhost'), init) }))!,
+    })
+    const bound = createClient<typeof telefunctions>()
+    new Telefunc({ telefunctions, client: bound })
+    for (const client of [http, bound]) {
+      expect(await client.pass()).toBe(4)
+      expect(await (await client.batch()).later).toBe(4)
+      const ticks: number[] = []
+      for await (const tick of (await client.batchGenerator()).later) ticks.push(tick)
+      expect(ticks).toEqual([4])
+    }
+  })
+
   it('aborts a call by its signal', async () => {
     const telefunctions = { slow: () => new Promise<string>(() => {}) }
     const client = createClient<typeof telefunctions>()

@@ -5,6 +5,8 @@ export function isAsyncGenerator(value: unknown): value is AsyncGenerator<unknow
     typeof obj.next === 'function' &&
     typeof obj.return === 'function' &&
     typeof obj.throw === 'function' &&
-    typeof obj[Symbol.asyncIterator] === 'function'
+    typeof obj[Symbol.asyncIterator] === 'function' &&
+    // A promise given the methods of the generator it may resolve to (`addAsyncGeneratorMethods()`) is a promise
+    typeof obj.then !== 'function'
   )
 }
