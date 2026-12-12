@@ -36,7 +36,7 @@ const clientTypes = [
  *  already-revived object, and server-side `===` holds on the client too. */
 function createStreamingReviver(
   context: ClientReviverContext,
-  handOut: (revived: ReturnType<ReviverType['revive']>) => unknown,
+  handOut: (revived: ReturnType<ReviverType['revive']> & { closeCall?: () => void }) => unknown,
   extensionTypes: ReviverType<TypeContract, ClientReviverContext>[],
 ) {
   const allTypes = [...clientTypes, ...extensionTypes]
