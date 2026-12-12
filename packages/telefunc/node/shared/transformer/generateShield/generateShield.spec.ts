@@ -334,7 +334,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     `)
   })
 
-  it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous objects descend)', async () => {
+  it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous and mapped objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
@@ -418,6 +418,36 @@ export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable'
       __applyReturnShields(onShared, { "a.cb": { args: [] }, "b.cb": { args: [] } });
       "
     `)
+  })
+
+  it('emits object keys that are not identifiers as valid JavaScript', async () => {
+    const code = String.raw`export function onKeys(value: { 'full-name': string; 'a"b\\c': number; 'line\nbreak': boolean; __proto__: string; plain: string }) {}
+export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
+    const generated = await testGenerateShield(code)
+    const calls: Record<string, unknown[]> = {}
+    const record = (name: string) => (fn: string, shields: unknown) => void (calls[`${name}(${fn})`] = [shields])
+    new Function(
+      '__applyShield',
+      '__applyReturnShields',
+      '__applyArgumentShields',
+      '__telefunc_shield',
+      'onKeys',
+      'onMapped',
+      generated.replace(/^import .*$/m, ''),
+    )(
+      record('__applyShield'),
+      record('__applyReturnShields'),
+      record('__applyArgumentShields'),
+      { type: new Proxy({}, { get: (_, type) => type }) },
+      'onKeys',
+      'onMapped',
+    )
+    const [[onKeysArg]] = calls['__applyShield(onKeys)'] as [[object]]
+    expect(Object.getOwnPropertyNames(onKeysArg).sort()).toEqual(
+      ['full-name', 'a"b\\c', 'line\nbreak', '__proto__', 'plain'].sort(),
+    )
+    expect(Object.getPrototypeOf(onKeysArg)).toBe(Object.prototype)
+    expect(calls['__applyReturnShields(onMapped)']).toEqual([{ cb: { args: [{ 'full-name': 'string' }] } }])
   })
 })
 
