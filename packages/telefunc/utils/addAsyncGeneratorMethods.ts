@@ -16,6 +16,10 @@ function addAsyncGeneratorMethods(
 ) {
   let isSettled = false
   let isStopped = false
+  let wakeStop: (() => void) | undefined
+  const stopped = new Promise<null>((resolve) => {
+    wakeStop = () => resolve(null)
+  })
   promise.then(
     (value) => {
       isSettled = true
@@ -27,21 +31,28 @@ function addAsyncGeneratorMethods(
   )
   // Only `.next()` goes through it: `.return()` and `.throw()` go to the generator, which ends even if never pulled
   const iter = (async function* () {
-    const generator = await getGenerator()
-    if (isStopped) return undefined
+    const generator = await Promise.race([
+      getGenerator().catch((err) => {
+        if (isStopped) return null
+        throw err
+      }),
+      stopped,
+    ])
+    if (generator === null || isStopped) return undefined
     return yield* generator
   })()
   const end = async (value?: unknown): Promise<IteratorResult<unknown>> => {
+    if (isStopped) return iter.return(value)
     if (isSettled) return (await getGenerator()).return(value)
     isStopped = true
+    wakeStop?.()
     stop()
-    void iter.return(undefined)
-    return { value, done: true }
+    return iter.return(value)
   }
   objectAssign(promise, {
     next: (...args: [] | [unknown]) => iter.next(...args),
     return: end,
-    throw: async (e?: unknown) => (await getGenerator()).throw(e),
+    throw: async (e?: unknown) => (isStopped ? iter.throw(e) : (await getGenerator()).throw(e)),
     [Symbol.asyncDispose]: async () => {
       await end(undefined)
     },

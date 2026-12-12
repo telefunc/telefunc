@@ -265,10 +265,17 @@ describe('new Telefunc({ telefunctions, client })', () => {
       const ticks: number[] = []
       for (const later of laters) for await (const tick of later) ticks.push(tick)
       expect(ticks).toEqual([4, 4, 42])
-      // A field's return() ends it before its validation does, and leaves the other fields readable
+      // A field's return() ends it (and a loop already reading it) before its validation does, and leaves siblings readable
       const held = await client.batchHeld()
-      expect(await held.later.return(undefined)).toEqual({ value: undefined, done: true })
+      const loop = (async () => {
+        const out: number[] = []
+        for await (const tick of held.later) out.push(tick)
+        return out
+      })()
       expect(await held.ready).toBe(22)
+      expect(await held.later.return(Promise.resolve('stop' as never))).toEqual({ value: 'stop', done: true })
+      expect(await loop).toEqual([])
+      expect(await held.later.return(undefined)).toEqual({ value: undefined, done: true })
       release()
     }
   })
