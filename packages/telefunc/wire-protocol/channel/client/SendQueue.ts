@@ -1,5 +1,5 @@
 export { SendQueue }
-export type { FrameAt, SendQueueOwner }
+export type { FrameAt, SendQueueOwner, WireSends }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
@@ -22,14 +22,15 @@ type QueuedLast = { record: ChannelRecord; entry: BufferedFrame; forHeadroom: bo
 /** Encode a frame with its channel index and sequence number. */
 type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
 
+/** What the wire takes of the channels' new frames: all of them; while a RECONCILE is out, those of the channels it
+ *  has (`live`); or none. */
+type WireSends = 'all' | 'live' | 'none'
+
 /** The connection and transport that own the send queue. */
 interface SendQueueOwner {
-  /** False while a RECONCILE or an upgrade holds sends back. */
-  readonly sendsOpen: boolean
-  /** While RECONCILE is in flight, the wire can still accept frames for some attached channels. */
-  readonly liveWire: boolean
-  /** Whether the wire can accept this channel's frames during RECONCILE. */
-  takesLive(record: ChannelRecord): boolean
+  readonly sends: WireSends
+  /** Where `record`'s new frames go now, as `sends` says: to the wire, or held. */
+  sendRoute(record: ChannelRecord): 'wire' | 'hold'
   /** The connection is between reconnect attempts. */
   readonly reconnecting: boolean
   readonly transport: ClientChannelTransport
@@ -317,9 +318,10 @@ class SendQueue {
     return !transport.hasWire() || transport.link.path.fallsBehind(frame.byteLength, waitingSince, performance.now())
   }
 
+  /** A live wire takes a channel's frame past only the awaited channels' frames held ahead of it. */
   private canSendImmediately(record: ChannelRecord): boolean {
-    if (this.owner.sendsOpen) return !record.awaited
-    return this.owner.takesLive(record) && !this.scanAwaitedPrefix()
+    if (this.owner.sendRoute(record) === 'hold') return false
+    return this.owner.sends === 'all' || !this.scanAwaitedPrefix()
   }
 
   /** Moves past the awaited channels' frames at the head of the buffer, which block no other channel's; true where
@@ -337,11 +339,7 @@ class SendQueue {
   private readonly isSendable = (ix: number): boolean => !this.recordOf(ix).awaited
 
   /** Whether channel `ix` can send a queued frame. */
-  private readonly isRunnable = (ix: number): boolean => {
-    const record = this.recordOf(ix)
-    if (record.awaited) return false
-    return this.owner.sendsOpen || this.owner.takesLive(record)
-  }
+  private readonly isRunnable = (ix: number): boolean => this.owner.sendRoute(this.recordOf(ix)) === 'wire'
 
   /** The record of channel `ix`, which has frames queued: releasing a channel drops what it queued. */
   private recordOf(ix: number): ChannelRecord {
@@ -353,7 +351,7 @@ class SendQueue {
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once
    *  headroom returns. */
   sendRunnable(): void {
-    if (this.idle || (!this.owner.sendsOpen && !this.owner.liveWire)) return
+    if (this.idle || this.owner.sends === 'none') return
     this.sendWaiting()
     const { transport } = this.owner
     for (const frame of this.drain(this.isRunnable)) transport.sendFrame(frame)
@@ -365,9 +363,9 @@ class SendQueue {
 
   /** Whether a frame blocks later frames during RECONCILE on an active wire. */
   private holdsBack(ix: number): boolean {
-    if (this.owner.sendsOpen || !this.owner.liveWire) return false
+    if (this.owner.sends !== 'live') return false
     const record = this.channels.get(ix)
-    return record !== undefined && !record.awaited && !this.owner.takesLive(record)
+    return record !== undefined && !record.awaited && this.owner.sendRoute(record) === 'hold'
   }
 
   /** Moves what waits for the transport back to the front of the buffer, each channel's in order. The lossy values

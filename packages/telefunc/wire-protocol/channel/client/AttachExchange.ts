@@ -4,7 +4,6 @@ export type { AttachExchangeOwner, ReconcileBatch }
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame } from './ClientConnection.js'
 import type { SendQueue } from './SendQueue.js'
-import type { ProbeSession } from './Upgrade.js'
 import {
   MAX_U32,
   type LeavePayload,
@@ -18,7 +17,6 @@ import { readU16 } from '../../wire/header.js'
 import { WIRE_ERROR_CODE, isSequencedTag } from '../../wire/tags.js'
 import { END_CAUSE } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
-import { settledOrAborted } from '../../../utils/settledOrAborted.js'
 import { assert } from '../../../utils/assert.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
@@ -26,8 +24,6 @@ import { randomUuid } from '../../../utils/randomUuid.js'
 type ReconcileOutcome = {
   frames: OutboundFrame[]
   channelsToOpen: MuxChannel[]
-  /** With `deferOmitted`, the channels the RECONCILED left out, for the caller to close unacknowledged; else none. */
-  omitted: number[]
   reconcileComplete: boolean
 }
 
@@ -35,7 +31,7 @@ type ReconcileOutcome = {
 type ReconciledWait = {
   /** On a WebSocket, a RECONCILE's deadline runs from its receipt, the server's RECONCILE_TAKEN: `'awaited'` till it
    *  comes, while the deadline runs from the last time the server took more of the page's bytes, then `'taken'`.
-   *  `'none'` for a RECONCILE on SSE and a BARRIER, whose deadline runs from the start. */
+   *  `'none'` for a RECONCILE on SSE, whose deadline runs from the start. */
   receipt: 'none' | 'awaited' | 'taken'
   /** The deadline, from its start or the answer to the request that carried it. */
   timeoutMs: number
@@ -70,6 +66,8 @@ interface AttachExchangeOwner {
   readonly transport: ClientChannelTransport
   /** Advances each time the connection moves to another wire: what went out on the one before may not have arrived. */
   readonly wire: number
+  /** The wire can't take a RECONCILE now: the follow-up a RECONCILED would send stays owed. */
+  readonly reconcileHeld: boolean
   /** A registration owes a RECONCILE, the task that registered it over: it goes now if the wire can take one. */
   onReconcileDue(): void
   /** The RECONCILED didn't come by the deadline, and the wire delivered nothing meanwhile. */
@@ -92,14 +90,12 @@ class AttachExchange {
    *  POST's body carries the first RECONCILE. Only `enterReconciling` and `exitReconciling` write it, so its deadline
    *  never outlives it. */
   private reconciledWait: ReconciledWait | null = null
-  /** Resolved once no RECONCILE is in flight. */
-  private reconcileSettledWaiters: (() => void)[] = []
   /** A channel registered since the last RECONCILE, which owes the server one naming it. */
   private isReconcileOwed = false
   private registerReconcileTimer: ReturnType<typeof setTimeout> | null = null
   /** The session the last RECONCILED named, the wire it came on, and whether what it released is still on its way to
    *  the transport (`batchHanded`). */
-  private attached: { sessionId: string; wire: number; committing: boolean } | null = null
+  private attached: { sessionId: string; wire: number; draining: boolean } | null = null
   /** The id the page names its session by, which the server keeps: the page makes it, so that the server keeps the
    *  session's end under it even when its first RECONCILED never reaches the page. */
   private readonly ownId = randomUuid()
@@ -136,7 +132,7 @@ class AttachExchange {
    *  what that released went. */
   get liveWire(): boolean {
     const { attached } = this
-    return attached?.wire === this.owner.wire && !attached.committing
+    return attached?.wire === this.owner.wire && !attached.draining
   }
 
   /** Whether `liveWire` takes `record`'s new frames: the server has its channel, and no RECONCILE out names it. */
@@ -153,7 +149,7 @@ class AttachExchange {
 
   /** What the RECONCILED released went to the transport: new frames may go past what waits. */
   batchHanded(): void {
-    if (this.attached !== null) this.attached.committing = false
+    if (this.attached !== null) this.attached.draining = false
   }
 
   /** The number of a wire the connection opens now. Every wire is an attempt the reconnect delay paces, so it can't
@@ -194,11 +190,6 @@ class AttachExchange {
     this.registerReconcileTimer = null
   }
 
-  reconcileSettled(signal: AbortSignal): Promise<void> {
-    if (this.reconciledWait === null) return Promise.resolve()
-    return settledOrAborted(new Promise<void>((resolve) => this.reconcileSettledWaiters.push(resolve)), signal)
-  }
-
   /** The server stops awaiting channels as their wire goes, and the next wire's RECONCILE lists them again. */
   forgetWire(): void {
     this.channels.stopAwaiting()
@@ -226,25 +217,8 @@ class AttachExchange {
     for (const frame of reconcileBatch.movedBufferedFrames) transport.sendFrame(frame)
   }
 
-  /** The old wire's last frame; a channel no RECONCILE named yet is left out, to reconcile after the handoff. */
-  buildBarrierFrame({ sessionId, upgradeId }: ProbeSession): OutboundFrame {
-    const inFlight = reconcileInFlight()
-    this.enterReconciling('none', inFlight)
-    // Its entries attach on the WebSocket, the wire after this one.
-    const open = this.declareOpenEntries(this.channels.values(), inFlight, true)
-    // A new wire's RECONCILE releases what it leaves out.
-    this.channels.takeReleased()
-    return { kind: 'reconcile', frame: encode.barrier({ sessionId, upgradeId, open }) }
-  }
-
-  /** `deferOmitted`: in an upgrade's handoff, the channels the RECONCILED left out close once its join ends, so they are
-   *  returned, not closed; `holdsReconcile`: an upgrade is between its READY and its join's end, so a follow-up waits
-   *  for that end, as a receipt the join holds back would be taken for the follow-up's. */
-  applyReconciled(
-    ctrl: ReconciledPayload,
-    { deferOmitted, holdsReconcile }: { deferOmitted: boolean; holdsReconcile: boolean },
-  ): ReconcileOutcome {
-    this.attached = { sessionId: ctrl.sessionId, wire: this.owner.wire, committing: true }
+  applyReconciled(ctrl: ReconciledPayload): ReconcileOutcome {
+    this.attached = { sessionId: ctrl.sessionId, wire: this.owner.wire, draining: true }
     // From here on no RECONCILE out names its channels: what `closeUnacknowledged` sends goes as the wire takes it.
     const inFlight = this.takeInFlight() ?? reconcileInFlight()
     const serverHas = this.settleAnswers(ctrl, inFlight)
@@ -252,7 +226,7 @@ class AttachExchange {
     const hasNewChannels = this.channels.hasUndeclared
     const { frames: replays, channelsToOpen, omitted } = this.attachNamed(inFlight, serverHas)
     // Before the drain: what their close sends queues behind the replays.
-    if (!deferOmitted) this.closeUnacknowledged(omitted)
+    this.closeUnacknowledged(omitted)
 
     // What the server has: the channels this RECONCILE named that it attached, and those the ones before named.
     const attached = (ix: number): boolean => {
@@ -269,17 +243,13 @@ class AttachExchange {
       .sort((a, b) => latestFirst(a.datedAt, b.datedAt))
       .map(({ frame }) => frame)
 
-    if (hasNewChannels && !holdsReconcile) {
+    if (hasNewChannels && !this.owner.reconcileHeld) {
       const { reconcileFrame, movedBufferedFrames } = this.stageReconcileBatch()
       frames.push(reconcileFrame)
       for (const frame of movedBufferedFrames) frames.push(frame)
-    } else {
-      this.exitReconciling()
-      // The barrier leaves out what the follow-up would name.
-      if (hasNewChannels) this.scheduleRegisterReconcile()
-    }
+    } else this.exitReconciling()
 
-    return { frames, channelsToOpen, omitted: deferOmitted ? omitted : [], reconcileComplete: !hasNewChannels }
+    return { frames, channelsToOpen, reconcileComplete: !hasNewChannels }
   }
 
   /** Since when the server hasn't confirmed the data of `frame`'s channel, `Infinity` where it has it all or `frame` is
@@ -361,7 +331,7 @@ class AttachExchange {
     return true
   }
 
-  closeUnacknowledged(ixes: number[]): void {
+  private closeUnacknowledged(ixes: number[]): void {
     for (const ix of ixes) {
       const record = this.channels.get(ix)
       if (!record) continue
@@ -439,7 +409,6 @@ class AttachExchange {
       clearTimeout(this.reconciledWait.timer)
       this.reconciledWait = null
     }
-    for (const resolve of this.reconcileSettledWaiters.splice(0)) resolve()
   }
 
   /** The RECONCILED didn't come by the deadline. Unless, awaiting its receipt, the server took more of the page's bytes,
@@ -482,7 +451,7 @@ class AttachExchange {
     // The wire that has the session holds what the RECONCILEs before named: one there names what changed since.
     const changes = this.attached?.wire === this.owner.wire
     const records = changes ? this.channels.changed() : this.channels.values()
-    const open = this.declareOpenEntries(records, inFlight, false)
+    const open = this.declareOpenEntries(records, inFlight)
     const released = this.channels.takeReleased()
     const reconcile: ReconcilePayload = { sessionId: this.ownId, open }
     // What changed goes on the wire that holds the session; a wire's first RECONCILE numbers it.
@@ -497,11 +466,7 @@ class AttachExchange {
     return { kind: 'reconcile', frame }
   }
 
-  private declareOpenEntries(
-    records: Iterable<ChannelRecord>,
-    inFlight: ReconcileInFlight,
-    skipUndeclared: boolean,
-  ): ReconcileOpenEntry[] {
+  private declareOpenEntries(records: Iterable<ChannelRecord>, inFlight: ReconcileInFlight): ReconcileOpenEntry[] {
     const open: ReconcileOpenEntry[] = []
     const wanting = new Set<number>()
     for (const record of records) {
@@ -512,7 +477,6 @@ class AttachExchange {
         continue
       }
       const isInitial = this.channels.isInitial(record)
-      if (skipUndeclared && isInitial && !record.awaited) continue
       this.channels.markDeclared(record)
       inFlight.ixes.set(ix, isInitial)
       const state = record.channel._attach.state()

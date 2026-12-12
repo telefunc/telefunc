@@ -1,12 +1,12 @@
 # Flow control
 
-Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION = 7`).
+Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION = 8`).
 
 ## Components
 
 | Name | File | Responsibility |
 |---|---|---|
-| `WireMux` | `flowControl/WireMux.ts` | Round-robin per-channel outbound lanes (`FIN` last); control frames bypass it. |
+| `WireMux` | `flowControl/WireMux.ts` | Round-robin per-channel outbound lanes; control frames bypass it (`StreamSender.seal` drains lanes before its last frame). |
 | `PathEstimate` | `flowControl/PathEstimate.ts` | Sender-side flight tracking, base RTT, delivery rate, piece sizing, and lossy pacing (`room()`, `sizes()`, `takesLossy()`, `fallsBehind()`, `takeDueMark()`). |
 | `Ingress` | `flowControl/PathEstimate.ts` | Receiver-side byte frontier, mark timestamps, and batched `RECEIPT` emission. |
 | `Demands` | `flowControl/PathEstimate.ts` | Batches credit-starved channel IDs into one `RECEIPT_REQ`. |

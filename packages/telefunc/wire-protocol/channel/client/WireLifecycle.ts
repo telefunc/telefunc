@@ -28,16 +28,9 @@ import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
-import { SendQueue, type SendQueueOwner } from './SendQueue.js'
+import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
-import {
-  Upgrade,
-  type AttemptEnd,
-  type JoinRelease,
-  type UpgradeOwner,
-  type UpgradeSource,
-  type UpgradeTarget,
-} from './Upgrade.js'
+import { Upgrade, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
 
 import { reconnectWindowOf } from '../../wire/pingDeadline.js'
@@ -81,7 +74,7 @@ interface TransportOwner {
    *  batch POST that carried a later RECONCILE. */
   onTransportAnswered(transport: ClientChannelTransport): void
   onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
-  onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void
+  onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, abandoned: boolean): void
   onTransportPong(ended: PongEntry[]): void
   /** A piece of a RECONCILED came on a WebSocket, the RECONCILED not yet whole. */
   onTransportReconciledPiece(transport: ClientChannelTransport): void
@@ -247,7 +240,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     const timer = delay === null ? null : setTimeout(() => this.startWire(), delay)
     this.state = { tag: 'reconnecting', timer }
-    this.upgrade.forget()
+    this.upgrade.stop()
   }
 
   private clearReconnectTimer(): void {
@@ -321,34 +314,28 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return this.state.tag === 'reconnecting'
   }
 
-  get sendsOpen(): boolean {
-    return (
-      this.connected &&
-      this.transport.hasWire() &&
-      !this.exchange.reconciling &&
-      !this.upgrade.gatesSends &&
-      !this.exchange.reconcileOwed
-    )
+  get sends(): WireSends {
+    if (!this.connected || !this.transport.hasWire()) return 'none'
+    if (!this.exchange.reconciling && !this.exchange.reconcileOwed) return 'all'
+    return this.exchange.liveWire ? 'live' : 'none'
   }
 
-  get liveWire(): boolean {
-    return this.connected && this.transport.hasWire() && !this.upgrade.gatesSends && this.exchange.liveWire
+  sendRoute(record: ChannelRecord): 'wire' | 'hold' {
+    const { sends } = this
+    if (record.awaited || sends === 'none') return 'hold'
+    return sends === 'all' || this.exchange.takesLive(record) ? 'wire' : 'hold'
   }
 
-  takesLive(record: ChannelRecord): boolean {
-    return this.liveWire && this.exchange.takesLive(record)
-  }
-
-  /** The wire can't take a RECONCILE now: it isn't open, or an upgrade is between its READY and its handoff. */
-  private get reconcileHeld(): boolean {
-    return !this.connected || this.upgrade.holdsReconcile
+  /** The wire can't take a RECONCILE now: it isn't open, or an upgrade switches it, whose new wire delivers nothing
+   *  before the old one's FIN, a RECONCILE's answers included. */
+  get reconcileHeld(): boolean {
+    return !this.connected || this.upgrade.switching
   }
 
   /** Sends the RECONCILE a registration owes, where the wire takes one; no-op when none is owed. While the wire can't
-   *  (connecting, awaiting a RECONCILED, from an upgrade's READY until its handoff) it stays owed: `reconcileOwed` keeps
-   *  `sendsOpen` false, so data frames buffer behind it, and the wire's open, an upgrade attempt's end and its join's end
-   *  call this again. A RECONCILED names what registered meanwhile in its follow-up, but the handoff's leaves that to the
-   *  join's end. */
+   *  (connecting, awaiting a RECONCILED, switching) it stays owed: `reconcileOwed` keeps `sends` short of `all`, so data
+   *  frames buffer behind it, and the wire's open and the switch's end call this again. A RECONCILED names what
+   *  registered meanwhile in its follow-up. */
   onReconcileDue(): void {
     if (!this.exchange.reconcileOwed || this.reconcileHeld || this.exchange.reconciling) return
     this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
@@ -389,7 +376,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   onTransportHeadroom(transport: ClientChannelTransport): void {
     if (transport !== this.transport) return
     this.sendQueue.wakeLossy()
-    if (!this.sendsOpen && !this.liveWire) return
+    if (this.sends === 'none') return
     this.sendQueue.sendRunnable()
     this.startTtlIfIdle()
   }
@@ -440,21 +427,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.maybeUpgrade()
   }
 
-  onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, byteLength: number, abandoned: boolean): void {
+  onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, abandoned: boolean): void {
     // An abandoned wire can still deliver data. Its reconciliation responses are stale.
     this.readAt = performance.now()
     if (abandoned && ANSWERS_RECONCILE.has(frame.tag)) return
-    switch (this.upgrade.takeHandoffFrame(frame, source, byteLength)) {
-      case 'dispatch':
-        this.dispatchFrame(frame)
-        return
-      case 'complete':
-        this.applyCompletionFrame(frame)
-        return
-      case 'fallback':
-        this.fallbackToSse()
-        return
-    }
+    if (!this.upgrade.takes(frame, source)) this.dispatchFrame(frame)
   }
 
   /** What handling `frame` throws, a bug or a malformed frame of the server's, is thrown on its own: the page reports it
@@ -480,8 +457,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (frame.tag === TAG.ACK_RES) this.channels.serverHasThrough(frame.index, frame.ackedSeq)
     // ATTACH_RESULT and the wire-level and closing ctrls need connection bookkeeping; the rest is per-channel.
     switch (frame.tag) {
+      // Only a wire an upgrade switches from ends with one, and the switch takes it (`Upgrade.takes`).
       case TAG.FIN:
-        this.releaseJoin(this.upgrade.handleFin())
         return
       case TAG.RECONCILED:
         this.handleReconciled(frame.payload)
@@ -493,7 +470,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
         const lastSeq = frame.lastSeq === null ? null : this.channels.sentThrough(frame.index, frame.lastSeq)
         if (!this.exchange.handleAttachResult(frame.index, lastSeq)) return
         this.startTtlIfIdle()
-        this.maybeUpgrade()
         return
       }
       case TAG.RECEIPT:
@@ -593,9 +569,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       return
     }
     if (end.kind === 'frame-refused') this.endRefusedChannel(end)
-    // Ignore transport failures on retired wires, except during an unfinished handoff.
+    // Ignore transport failures on retired wires, except the old wire of a switch before its FIN.
     if (transport !== this.transport) {
-      if (this.upgrade.isLeftWire(transport)) this.fallbackToSse()
+      this.upgrade.onTransportClosed(transport)
       return
     }
     // No reconnect reaches a server that speaks another wire version.
@@ -610,7 +586,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       return
     }
     this.stopCut()
-    this.upgrade.abortAttempt()
     switch (end.kind) {
       case 'lost':
         if (end.unopened === true) this.countUnopenedWebSocket()
@@ -728,24 +703,18 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   private handleReconciled(ctrl: ReconciledPayload): void {
-    if (!this.upgrade.onReconciled(ctrl)) return
     const attempt = this.endAttempt()
     this.endRecovery()
     if (attempt !== null) this.handshakeMs = performance.now() - attempt.openStartedAt
     this.transport.applyReconciledSettings(ctrl)
     this.takeServerSettings(ctrl)
     this.sendQueue.requeueWaiting()
-    const outcome = this.exchange.applyReconciled(ctrl, {
-      deferOmitted: this.upgrade.handingOff,
-      holdsReconcile: this.upgrade.holdsReconcile,
-    })
-    this.upgrade.deferOmitted(outcome.omitted)
+    const outcome = this.exchange.applyReconciled(ctrl)
     this.liveness.install(this.transport, ctrl.pingInterval)
     this.transport.closeAbandonedTransport()
     for (const frame of outcome.frames) this.transport.sendFrame(frame)
     this.exchange.batchHanded()
     for (const channel of outcome.channelsToOpen) channel._onTransportOpen()
-    this.releaseJoin(this.upgrade.tryComplete())
     if (outcome.reconcileComplete) {
       this.serverTransports = ctrl.transports
       this.startTtlIfIdle()
@@ -753,18 +722,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     }
   }
 
-  private adoptTransport(transport: UpgradeTarget): void {
-    this.unopenedInARow = 0
-    this.transport = transport
-    this.wire++
-    this.sendQueue.requeueWaiting()
-  }
-
-  // ── The SSE→WS upgrade: when one starts, and an attempt's steps ──
+  // ── The SSE→WS upgrade: when one starts, and what its seal and its end change ──
 
   /** Starts an upgrade where one may: on an open SSE wire, the only kind that can end with a barrier, with no
    *  RECONCILE in flight, when both the page and the server take WebSockets and no attempt is under way. */
-  private maybeUpgrade(): void {
+  maybeUpgrade(): void {
     if (!this.connected || !this.upgrade.canStart) return
     // Wait for the current RECONCILE to settle before upgrading.
     if (this.exchange.reconciling) return
@@ -775,95 +737,61 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     void this.runUpgrade(this.transport as UpgradeSource, sessionId)
   }
 
-  /** One attempt, then what its end leaves to the connection. However it ends, the RECONCILE a registration owes goes
-   *  after it. */
   private async runUpgrade(from: UpgradeSource, sessionId: string): Promise<void> {
-    const wire = this.wire
     const to = new WsTransport({ session: this.connectionOptions.session, owner: this })
-    let end: AttemptEnd
+    const { baseRtt } = from.link.path
+    const options = {
+      sessionId,
+      attempt: this.exchange.nextAttempt(),
+      pingInterval: this.liveness.pingInterval,
+      // Till the wire's receipts measured its round trip, its open's took at least one.
+      oldRound: Number.isFinite(baseRtt) ? baseRtt : (this.handshakeMs ?? 0),
+    }
     try {
-      end = await this.upgrade.run(
-        from,
-        to,
-        { sessionId, pingInterval: this.liveness.pingInterval, attempt: this.exchange.nextAttempt() },
-        {
-          reconcileSettled: (signal) => this.exchange.reconcileSettled(signal),
-          beforeBarrier: () => this.sendQueue.requeueWaiting(),
-          barrier: (session) => this.exchange.buildBarrierFrame(session),
-          adopt: (target) => this.adoptTransport(target),
-        },
-      )
+      await this.upgrade.start(from, to, options)
     } catch (err) {
       // A bug or a malformed READY of the server's, reported as `dispatchFrame` reports a frame's: the attempt ended,
-      // its probe closed, and the wire goes on as after one not ready.
+      // its probe closed, and the wire goes on.
       reportUncaught(err)
-      end = { tag: 'not-ready' }
     }
-    switch (end.tag) {
-      case 'not-ready':
-        if (!this.exchange.reconcileOwed) this.drainBufferedFramesToWire()
-        break
-      case 'not-emitted':
-        if (!this.exchange.reconcileOwed) this.drainBufferedFramesToWire()
-        void this.upgradeOnceDrained(from)
-        break
-      case 'stranded':
-        // Reconnect if the server may have accepted a barrier for a probe that has disappeared.
-        if (this.wire === wire) this.dropWire(from)
-        break
-      case 'flipped':
-        // The barrier is the WebSocket's RECONCILE: it beats from here, as any wire does from its RECONCILE, and the
-        // server, which judges it from the barrier on, hears from the page while its RECONCILED is on the way.
-        this.liveness.beatFromReconcile(this.transport, this.exchange.sessionId)
-        for (const frame of end.completion) this.applyCompletionFrame(frame)
-        this.releaseJoin(this.upgrade.tryComplete())
-        break
-    }
-    this.onReconcileDue()
   }
 
-  /** An attempt that ended without its barrier goes again once the outbox drained. */
-  private async upgradeOnceDrained(from: UpgradeSource): Promise<void> {
-    await from.drained()
-    this.maybeUpgrade()
+  /** The page sealed its SSE wire: the probe is the transport, without a new wire's loss, as nothing was lost. What
+   *  waited for the old wire's room goes on the new one, as do the heartbeat and each channel's grant, which the old
+   *  wire sends no more. */
+  swap(to: UpgradeTarget): void {
+    this.unopenedInARow = 0
+    this.transport = to
+    this.sendQueue.requeueWaiting()
+    this.liveness.install(to, this.liveness.pingInterval)
+    for (const { channel, state } of this.channels.values())
+      if (state.tag === 'open') channel._attach.receiveCredit.attach()
+    this.sendQueue.sendRunnable()
   }
 
-  /** A completion frame of the join, applied once the connection flipped: FIN from the old wire, RECONCILED from the
-   *  new. */
-  private applyCompletionFrame(frame: ReceivedFrame): void {
+  /** The switch ended with the old wire's FIN: what the new wire delivered meanwhile goes, then a RECONCILE owed since
+   *  the seal. */
+  switched(held: ReceivedFrame[]): void {
+    // The held frames arrive at once from memory, which is no rate the windows may grow to.
+    for (const { channel } of this.channels.values()) channel._attach.receiveCredit.pauseSampling()
     try {
-      if (frame.tag === TAG.FIN) this.releaseJoin(this.upgrade.handleFin())
-      else if (frame.tag === TAG.RECONCILED) this.handleReconciled(frame.payload)
-    } catch (err) {
-      reportUncaught(err)
+      for (const frame of held) this.dispatchFrame(frame)
+    } finally {
+      for (const { channel } of this.channels.values()) channel._attach.receiveCredit.resumeSampling()
     }
-  }
-
-  /** Deliver the old wire's frames, close omitted channels, then deliver the new wire's frames and finish the handoff. */
-  private releaseJoin(release: JoinRelease | null): void {
-    if (release === null) return
-    for (const frame of release.old) this.dispatchFrame(frame)
-    this.exchange.closeUnacknowledged(release.deferredOmitted)
-    for (const frame of release.new) this.dispatchFrame(frame)
     this.startTtlIfIdle()
     this.onReconcileDue()
   }
 
-  onHandoffFailed(): void {
-    this.fallbackToSse()
-  }
-
-  private fallbackToSse(): void {
+  /** The switch failed after its seal: both wires go, and the connection reconnects over SSE, whose RECONCILE has the
+   *  server replay what the page lacks. */
+  lost(): void {
     if (this.closed) return
-    const abandoned = this.upgrade.abandon()
+    this.upgrade.stop()
     this.transport.detachHeartbeat()
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
-    if (abandoned === null) return
-    // Deliver the old wire's buffered frames after disconnecting so any replies wait for the new wire.
-    for (const frame of abandoned.old) this.dispatchFrame(frame)
-    this.exchange.closeUnacknowledged(abandoned.deferredOmitted)
   }
 
   private drainBufferedFramesToWire(): void {
@@ -874,10 +802,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Recover from transport loss or a failed connection attempt, honoring the server's retry delay. */
   private handleTransportLoss(lost: Error | null, rejected = false, retryAfterMs = 0): void {
     if (this.closed) return
-    if (this.upgrade.flipped) {
-      this.fallbackToSse()
-      return
-    }
+    if (this.upgrade.switching) return this.lost()
     this.wire++
     // Cancel the queued RECONCILE because reconnecting will declare every channel.
     this.exchange.cancelRegisterReconcile()
@@ -1051,7 +976,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.clearReconnectTimer()
     this.stopCut()
     this.endRecovery()
-    this.upgrade.abandon(reason)
+    this.upgrade.dispose()
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
