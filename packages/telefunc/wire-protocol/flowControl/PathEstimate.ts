@@ -207,7 +207,7 @@ class PathEstimate {
    *  after the last. */
   takeDueMark(now: number, blocked: 'data' | 'lossy' | null): Uint8Array<ArrayBuffer> | null {
     if (blocked !== null) {
-      if (this.flight === 0 || this.answering) return null
+      if (this.flight === 0 || this.answering(blocked)) return null
       return this.mark(now, blocked === 'data' ? { roundUs: this.roundUs, rows: [] } : null)
     }
     const unmarked = this.sent - this.markedUpTo
@@ -231,10 +231,12 @@ class PathEstimate {
     return unmarked >= WIRE_MARK_MIN_BYTES && since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight
   }
 
-  /** Whether a mark its receiver answers at once is unanswered: an ask, or where receipts go as they are written, any
-   *  mark that doesn't ride. */
-  private get answering(): boolean {
-    return this.marks.some((mark) => mark.end > this.took && !mark.rides && (mark.asks || this.feedbackFloor === 0))
+  /** Whether a mark as urgent as `blocked` calls for is unanswered: an ask where data waits on a batched uplink, else
+   *  any mark that doesn't ride. */
+  private answering(blocked: 'data' | 'lossy'): boolean {
+    return this.marks.some(
+      (mark) => mark.end > this.took && !mark.rides && (blocked === 'lossy' || mark.asks || this.feedbackFloor === 0),
+    )
   }
 
   /** A RECEIPT_REQ to hand now, at `now`, behind what was handed, with the `demand` of credit or room run out if any. */
