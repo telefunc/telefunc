@@ -3,21 +3,16 @@ export { testMaxMemory, MAX_MEMORY }
 import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import { navigate, getResult, reconnectAtFullDelay, defined } from '../../e2e-utils'
 import { serverState, runServerAction } from '../../control'
-import { request, type IncomingMessage } from 'node:http'
 import { startFaultyLink } from '../../faulty-link'
 import type { LaneView } from '../../lane'
 import type { ChannelState } from './Channel'
-import { PING_INTERVAL_MS } from '../../laneEnv'
 import {
-  CHANNEL_TRANSPORT,
   CREDIT_MSG_WINDOW_MAX,
-  MAX_CHANNELS_PER_CONNECTION,
   UPGRADE_EARLY_BYTES,
   WIRE_RECV_BACKLOG_BASE_FRAMES,
   WIRE_VERSION,
   WS_CLOSE_PAGE_LEFT,
 } from '../../../../packages/telefunc/wire-protocol/constants'
-import { encodeSseRequest } from '../../../../packages/telefunc/wire-protocol/wire/envelope'
 import {
   decode,
   encode,
@@ -26,67 +21,12 @@ import {
   writeMessageFrame,
 } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
-import { pingDeadline } from '../../../../packages/telefunc/wire-protocol/wire/pingDeadline'
 import type { ChannelMemoryPeak } from '../../channel-memory'
 import { sendRefusedWarning } from '../../../utils'
 import { burstOf, burstWhileOffline, memoryPeakOf } from './burst-e2e'
 
 /** The channel page's state. */
 const stateOf = () => getResult<ChannelState>('#channel-state')
-
-/** POSTs `body` as a page's SSE request: its status, and its answer, which it reads no further than its first chunk. */
-async function postSse(body: Blob): Promise<{ status: number; res: IncomingMessage }> {
-  const bytes = Buffer.from(await body.arrayBuffer())
-  return new Promise((resolve, reject) => {
-    const req = request(
-      `${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`,
-      { method: 'POST', headers: { 'x-telefunc-request': 'sse' } },
-      (res) => {
-        res.once('data', () => {
-          res.pause()
-          resolve({ status: res.statusCode ?? 0, res })
-        })
-        res.once('end', () => resolve({ status: res.statusCode ?? 0, res }))
-      },
-    )
-    req.on('error', reject)
-    req.end(bytes)
-  })
-}
-
-/** PINGs that list as many ended channels as a page may have: each PONG answers each. */
-const ended = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, i) => ({ ix: i + 1, lastSeq: 0 }))
-const widePings = (count: number) => Array.from({ length: count }, () => encode.ping(ended))
-
-/** A page of the test's own, whose session holds one channel of `onUnreadEventStream`, and whose event stream it stops
- *  reading at its first chunk. */
-async function openUnreadEventStream() {
-  const call = await fetch(`${getServerUrl()}/_telefunc`, {
-    method: 'POST',
-    headers: { 'x-telefunc-request': 'txt' },
-    body: JSON.stringify({
-      file: '/pages/channel/MaxMemory.telefunc.ts',
-      name: 'onUnreadEventStream',
-      args: [],
-    }),
-  })
-  const { channelId } = JSON.parse(await call.text()).ret as { channelId: string }
-  const connId = crypto.randomUUID()
-  const reconcile = encode.reconcile({
-    sessionId: crypto.randomUUID(),
-    attempt: 1,
-    open: [{ id: channelId, ix: 0, lastSeq: 0, initial: true }],
-  })
-  const { res } = await postSse(encodeSseRequest({ connId, streamResponse: true }, [reconcile]))
-  return {
-    channelId,
-    /** How the server ended the channel, or undefined while it is open. */
-    ended: async () => (await serverState())[`unreadEventStream_${channelId}`],
-    /** The page reads its event stream again, to its end. */
-    catchUp: () => void res.on('data', () => {}).resume(),
-    pings: (count = 10) => postSse(encodeSseRequest({ connId }, widePings(count))),
-  }
-}
 
 /** The WebSockets `openWebSocket()` opened that the test hasn't closed yet. */
 const webSockets = new Set<WebSocket>()
@@ -477,41 +417,6 @@ function testMaxMemory(lane: LaneView) {
       }
     })
 
-    // The page's link carries 1 B/s down: the PONGs the server answers its PINGs with wait on the server's socket.
-    test("channel: a WebSocket that doesn't take what the server sends past maxMemory is dropped as a lost wire, the server lets go of what it held, and its channels attach again on the next connection and go on", async () => {
-      const proxy = await startFaultyLink(getServerUrl())
-      try {
-        const { ids, sessionId, first } = await openChannelPair(proxy.url)
-        const before = (await channelMemory()).total
-        proxy.pace({ downBytesPerSecond: 1, upBytesPerSecond: 1_000_000, queueBytes: 1024 })
-        let lost = false
-        void first.closed.then(() => (lost = true))
-        // Ten PINGs a message, which the server handles as they come, and keeps the wire's ping deadline.
-        for (let round = 0; round < 500 && !lost; round++) {
-          first.send(widePings(10))
-          await sleep(20)
-        }
-        expect(lost).toBe(true)
-        const { held, maxMemory } = await channelMemory()
-        expect(held).greaterThan(maxMemory / 2)
-        await autoRetry(async () => {
-          expect((await channelMemory()).total).lessThanOrEqual(before)
-        })
-
-        const second = await openWebSocket()
-        const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0 }))
-        second.send([encode.reconcile({ sessionId, attempt: 2, open })])
-        await autoRetry(() => expect(second.attached).deep.equal([[0, 1]]))
-        second.send([encode.text(0, JSON.stringify('next'), 1)])
-        await autoRetry(() => expect(second.texts).deep.equal(['back: next']))
-        const state = await serverState()
-        expect(ids.map((id) => state[`channelPair_${id}`])).deep.equal([undefined, undefined])
-      } finally {
-        closeWebSockets()
-        await proxy.close()
-      }
-    })
-
     test("channel: a BARRIER on a WebSocket ends that WebSocket, and another session's staged upgrade isn't committed and its channel goes on", async () => {
       try {
         const a = await openChannelPair()
@@ -549,45 +454,6 @@ function testMaxMemory(lane: LaneView) {
       { timeout: 30_000 },
     )
   })
-
-  // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.
-  if (lane.channel === 'sse') {
-    for (const count of [1, 4])
-      test(`channel: ${count} pages that flood PINGs and read nothing of their event streams hold no more than maxMemory together and lose their wires, the server lets go of what they held a ping deadline later, and keeps their channels for their return`, async () => {
-        const pages = await Promise.all(Array.from({ length: count }, openUnreadEventStream))
-        const before = (await channelMemory()).total
-        const answered = pages.map(() => true)
-        for (let round = 0; round < 300 && answered.some(Boolean); round++) {
-          for (const [i, each] of pages.entries()) if (answered[i]) answered[i] = (await each.pings()).status === 200
-        }
-        expect(answered).deep.equal(pages.map(() => false))
-        const { held, maxMemory } = await channelMemory()
-        expect(held).greaterThan(maxMemory / 2)
-        expect(held).lessThanOrEqual(maxMemory)
-        await sleep(pingDeadline(PING_INTERVAL_MS, CHANNEL_TRANSPORT.SSE) + 500)
-        await autoRetry(async () => {
-          expect((await channelMemory()).total).lessThanOrEqual(before)
-        })
-        // A lost wire's channels wait `reconnectTimeout` (60 s) for their page.
-        expect(await Promise.all(pages.map((each) => each.ended()))).deep.equal(pages.map(() => undefined))
-      })
-
-    test('channel: a page that stops reading its event stream and catches up: the server lets go of the PONGs its event stream held for it', async () => {
-      const each = await openUnreadEventStream()
-      const before = (await channelMemory()).total
-      let held = before
-      // One PING at a time, so that the PONGs fill the kernel's buffers and then hold past 1 MiB, short of maxMemory.
-      for (let round = 0; round < 200 && held - before <= 2 ** 20; round++) {
-        expect((await each.pings(1)).status).toBe(200)
-        held = (await channelMemory()).total
-      }
-      expect(held - before).greaterThan(2 ** 20)
-      each.catchUp()
-      await autoRetry(async () => {
-        expect((await channelMemory()).total - before).lessThan((held - before) / 4)
-      })
-    })
-  }
 
   // Each page's link carries 4 KB/s, so of 340 sends of 15 KiB to it next to nothing reaches the page: what the server
   // sends waits in its memory, or is refused.

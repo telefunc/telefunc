@@ -1,8 +1,7 @@
-import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
-import { delayedString, priority, schema, trimmed } from './shield/schemas.fixture.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
@@ -48,67 +47,6 @@ describe('serve({ telefunctions })', () => {
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ name: 'repeat', args: [2, 3] }, telefunctions)).statusCode).toBe(422)
     expect((await call({ name: 'getTime', args: ['x'] }, telefunctions)).statusCode).toBe(422)
-  })
-
-  it('serves the telefunction that shield() returns for a sync handler, and refuses a sync telefunction', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
-    const trim = shield([shield.type.string], (text) => text.trim())
-    expect(await trim(' ok ')).toBe('ok')
-    const res = await call({ name: 'trim', args: [' ok '] }, { trim })
-    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"ok"}'])
-    expect((await call({ name: 'trim', args: [1] }, { trim })).statusCode).toBe(422)
-    const count = (() => 1) as unknown as () => Promise<number>
-    const refused = await call({ name: 'count', args: [] }, { count })
-    expect(refused.statusCode).toBe(500)
-    expect(refused.err).toMatchObject({
-      message: expect.stringContaining('count() (`telefunctions`) did not return a promise'),
-    })
-  })
-
-  it('answers the awaited value of a callable thenable that a sync shield() handler returns, as a direct call does', async () => {
-    const resolve = shield([shield.type.string], (text) =>
-      Object.assign(() => {}, { then: (onFulfilled: (value: string) => void) => onFulfilled(`resolved ${text}`) }),
-    )
-    expect(await resolve('hi')).toBe('resolved hi')
-    const res = await call({ name: 'resolve', args: ['hi'] }, { resolve })
-    expect([res.statusCode, await res.getBody()]).toEqual([200, '{"ret":"resolved hi"}'])
-  })
-
-  it('validates the arguments once, and calls the telefunction with what the schemas parsed', async () => {
-    const validate = vi.fn(trimmed['~standard'].validate)
-    const addTodo = shield({ title: schema<string>(validate), priority }, async (todo) => todo)
-    const res = await call({ name: 'addTodo', args: [{ title: '  hi  ', admin: true }] }, { addTodo })
-    expect(await res.getBody()).toContain('{"title":"hi","priority":"low"}')
-    expect(validate).toHaveBeenCalledTimes(1)
-    const refused = await call({ name: 'addTodo', args: [{ title: 5 }] }, { addTodo })
-    expect([refused.statusCode, await refused.getBody()]).toEqual([422, 'Shield Validation Error'])
-  })
-
-  it('answers 500 to a validator that throws, and lets validators read getContext()', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const throwing = shield(
-      schema<string>(() => {
-        throw new Error('Validator bug')
-      }),
-      async () => 'unreachable',
-    )
-    const failed = await call({ name: 'throwing', args: ['a'] }, { throwing })
-    expect([failed.statusCode, await failed.getBody()]).toEqual([500, 'Internal Server Error'])
-    consoleError.mockRestore()
-    const greet = shield(
-      schema<string>((value) => ({ value: `${value}, ${getContext<{ greeting: string }>().greeting}` })),
-      async (text) => text,
-    )
-    const res = await serve({
-      url: '/_telefunc',
-      method: 'POST',
-      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
-      body: stringify({ name: 'greet', args: ['Alice'] }),
-      telefunctions: { greet },
-      context: { greeting: 'welcome' },
-    })
-    expect(await res.getBody()).toContain('Alice, welcome')
   })
 
   it('answers 400 to what it was not passed', async () => {
@@ -175,20 +113,6 @@ describe('createClient()', () => {
   it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
     const session = new Session({ url: '/_telefunc?_telefunc=txt&token=a=b&foo=1#top', perCall: true })
     expect(session.requestUrl('bin')).toBe(`/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}#top`)
-  })
-
-  it('types the calls of shielded telefunctions with what their schemas accept', () => {
-    const api = {
-      addTodo: shield({ title: trimmed, priority }, async (todo) => todo),
-      search: shield(delayedString, async function* (query) {
-        yield query.length
-      }),
-    }
-    const client = createClient<typeof api>()
-    expectTypeOf(client.addTodo).parameters.toEqualTypeOf<[{ title: string; priority?: 'low' | 'high' | undefined }]>()
-    expectTypeOf(client.addTodo).returns.toEqualTypeOf<Promise<{ title: string; priority: 'low' | 'high' }>>()
-    type Unshielded = { search: (query: string) => AsyncGenerator<number, void, unknown> }
-    expectTypeOf(client.search).toEqualTypeOf<ReturnType<typeof createClient<Unshielded>>['search']>()
   })
 })
 

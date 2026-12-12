@@ -1,5 +1,5 @@
 export { CHANNEL_MUX, ChannelMux, getChannelMux, hostLocal }
-export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wire, WireClose }
+export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, SessionHold, Wire, WireClose }
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -70,8 +70,8 @@ type ServerTransport<TWire> = {
   copiesOnSend?: boolean
   /** Bytes of sent frames still in the wire, never undercounted; `undefined` if the runtime can't tell. */
   bufferedAmount(wire: TWire): number | undefined
-  /** Closes the transport after the mux removes the wire. */
-  close(wire: TWire, end: ServerEnd): void
+  /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
+  close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
   /** Set if the wire's uplink can move to streaming POSTs: the home they go to. */
   uploadHome?: (wire: TWire) => string | undefined
 } & (
@@ -121,6 +121,9 @@ type MuxServerOptions = {
 /** How a wire closed: lost (its page may reconnect), its page left for good, or ended for good by the server for a
  *  session cause, which each channel of the session ends with. */
 type WireClose = 'transient' | 'pageLeft' | SessionCause
+
+/** A wire's session ID and connection attempt. */
+type SessionHold = { sessionId: string; attempt: number }
 
 type DetachReason = WireClose | 'recoveryFailed'
 
@@ -462,17 +465,18 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   private closeWire(entry: WireEntry, end: ServerEnd): void {
     if (this.wires.get(entry.wire) !== entry) return
     const how = end.how === 'uploadLost' ? 'transient' : end.how
-    this.decideClose(entry, how)
+    const held = this.decideClose(entry, how)
     try {
       entry.sender.handLastEnds()
-      entry.transport.close(entry.wire, end)
+      entry.transport.close(entry.wire, end, held)
     } finally {
       this.dispose(entry, how)
     }
   }
 
-  /** The wire is closed, as `reason` says: it leaves the mux's indexes. */
-  private decideClose(entry: WireEntry, reason: WireClose): void {
+  /** The wire is closed, as `reason` says: it leaves the mux's indexes. Returns the session it held, read before the
+   *  wire releases it. */
+  private decideClose(entry: WireEntry, reason: WireClose): SessionHold | null {
     const { wire } = entry
     entry.closed = reason
     this.wires.delete(wire)
@@ -483,6 +487,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     if (connId !== null && this.wiresByConnId.get(connId) === wire) {
       this.wiresByConnId.delete(connId)
     }
+    return entry.holds === null ? null : { sessionId: entry.holds.id, attempt: entry.holds.high }
   }
 
   /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
@@ -512,6 +517,13 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     this.detachSession(session, reason)
     // The session's wire is gone, so no BARRIER commits its stage.
     this.stages.abandon(session.id)
+  }
+
+  /** Ends a departed page's session if its wire still has the newest connection attempt. */
+  endSession(hold: SessionHold): void {
+    const session = this.sessions.get(hold.sessionId)
+    if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
+    this.detachSession(session, 'pageLeft')
   }
 
   /** The page left for good: its session ends with `ChannelPageLeftError`, and no attempt up to `attempt` retakes it. */
