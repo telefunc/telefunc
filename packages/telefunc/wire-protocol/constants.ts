@@ -1,4 +1,4 @@
-import { assert, assertUsage } from '../utils/assert.js'
+import { assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
@@ -79,9 +79,6 @@ export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
 /** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
 export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** How long to wait for the probe WebSocket to open. */
-export const WS_PROBE_TIMEOUT_MS = 3_000
-
 /** The close code of a WebSocket its page closes for good. Not 1000 or 1001: a proxy that restarts closes its sockets
  *  with 1001, as a browser does for a page that unloads, and the page will come back. */
 export const WS_CLOSE_PAGE_LEFT = 4000
@@ -89,7 +86,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 7
+export const WIRE_VERSION = 8
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -103,30 +100,31 @@ export const SESSION_HOME_HEADER = 'x-telefunc-home'
 
 // ===== SSE -> WS upgrade =====
 
-/** Batch mode: the barrier's wait for the POST out; one still out then is an upload, and the upgrade waits for the drain. */
-export const UPGRADE_DRAIN_TIMEOUT_MS = 2_000
+/** The least and most an upgrade's step waits (`Upgrade`'s patience): a step of `n` round trips waits three times as
+ *  many, the loss margin of RFC 9000 §8.2.4, within these. */
+export const UPGRADE_PATIENCE_MIN_MS = 3_000
+export const UPGRADE_PATIENCE_MAX_MS = 30_000
 
-/** Post-flip wait: FIN on the old wire from the flip or its last delivery if later, RECONCILED on the new one. */
-export const UPGRADE_HANDOFF_JOIN_TIMEOUT_MS = 2_000
+/** The longest wait before an upgrade is tried again after a failed one: each failure in a row doubles it. */
+export const UPGRADE_RETRY_MAX_MS = 300_000
 
-/** Past either bound the upgrade is abandoned rather than letting a stalled join buffer forever. */
-export const UPGRADE_HANDOFF_BUFFER_BYTES = 8 * 1024 * 1024
-export const UPGRADE_HANDOFF_BUFFER_FRAMES = 4_096
+/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped: twice the longest step the
+ *  page waits. A batch POST out longer than that holds the BARRIER back past it: the page then reconnects. */
+export const UPGRADE_STAGE_TTL_MS = 2 * UPGRADE_PATIENCE_MAX_MS
 
-/** Wall-clock bound on one attempt, PREPARE to flip (see the assertion below). */
-export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
+/** The most upgrades staged at once, one per session: each holds a probe WebSocket no session vouches for yet. */
+export const UPGRADE_MAX_STAGES = 1_024
 
-/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped. */
-export const UPGRADE_STAGE_TTL_MS = 10_000
-
-/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
-export const UPGRADE_MAX_ID_BYTES = 256
-
-/** Bounds what unauthenticated PREPARE frames can pin in memory before any of them commits. */
-export const UPGRADE_MAX_STAGED_RECORDS = 1_024
-export const UPGRADE_MAX_STAGED_BYTES = 64 * 1024 * 1024
+/** What a probe may send before its upgrade commits, reserved for it as it stages, and what every stage reserves at
+ *  once. A stage past the pool is granted what is left of it, down to nothing, rather than refused (what caps the stages
+ *  is their count, `UPGRADE_MAX_STAGES`): its page then waits for the commit to send. */
+export const UPGRADE_EARLY_BYTES = 256 * 1024
+export const UPGRADE_EARLY_POOL_BYTES = 64 * 1024 * 1024
 
 // ===== Server ingress bounds =====
+
+/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
+export const MAX_CHANNEL_ID_BYTES = 256
 
 /** Largest data-plane frame. Generous because it carries user payloads. */
 export const WIRE_MAX_RAW_FRAME_BYTES = 64 * 1024 * 1024
@@ -147,9 +145,6 @@ export const RECONCILE_TIMEOUT_MS = 10_000
 
 /** The slowest link a page's reconnect is kept working on, Slow 3G's 400 kbit/s, in bytes per ms. */
 export const RECONCILE_FLOOR_BYTES_PER_MS = 50
-
-// An attempt outliving the reconcile watchdog would let the watchdog drop the wire mid-commit.
-assert(UPGRADE_ATTEMPT_TIMEOUT_MS <= RECONCILE_TIMEOUT_MS)
 
 // ===== Multiplexed SSE transport =====
 
