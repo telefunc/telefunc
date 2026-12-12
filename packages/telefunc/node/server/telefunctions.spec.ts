@@ -277,7 +277,59 @@ describe('new Telefunc({ telefunctions, client })', () => {
       expect(await loop).toEqual([])
       expect(await held.later.return(undefined)).toEqual({ value: undefined, done: true })
       release()
+      // close(result) on a pending generator finishes its loop cleanly, sibling settles, 0 unhandled rejections
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => unhandled.push(reason)
+      process.on('unhandledRejection', onUnhandled)
+      const heldClose = await client.batchHeld()
+      const closeLoop = (async () => {
+        const out: number[] = []
+        for await (const tick of heldClose.later) out.push(tick)
+        return out
+      })()
+      expect(await heldClose.ready).toBe(22)
+      await close(heldClose)
+      expect(await closeLoop).toEqual([])
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      process.off('unhandledRejection', onUnhandled)
+      expect(unhandled).toEqual([])
     }
+  })
+
+  it('close(p) on a failing bound generator emits 0 unhandled rejections', async () => {
+    const asyncReject: StandardSchemaV1<string, number> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: async () => ({ issues: [{ message: 'bad' }] }),
+      },
+    }
+    const syncReject: StandardSchemaV1<string, number> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => ({ issues: [{ message: 'bad' }] }),
+      },
+    }
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    onTestFinished(() => void process.off('unhandledRejection', onUnhandled))
+    for (const schema of [asyncReject, syncReject]) {
+      const gen = shield(schema, async function* (n) {
+        yield n
+      })
+      const telefunctions = { gen: (s: string) => gen(s) }
+      const client = createClient<typeof telefunctions>()
+      new Telefunc({ telefunctions, client })
+      const p = client.gen('x')
+      await new Promise((resolve) => setImmediate(resolve))
+      await close(p)
+      await expect(p.next()).rejects.toThrow(ShieldValidationError)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(unhandled).toEqual([])
   })
 
   it('aborts a call by its signal', async () => {

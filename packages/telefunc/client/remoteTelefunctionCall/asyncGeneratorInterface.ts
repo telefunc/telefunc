@@ -25,7 +25,7 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   resolvedGen.catch(() => {})
   const closeHandlers = new WeakMap<object, () => void>()
   closeHandlers.set(promise as object, () => {
-    void resolvedGen.then((g) => g.return(undefined))
+    void resolvedGen.then((g) => g.return(undefined)).catch(() => {})
   })
   setCloseHandlers(promise, closeHandlers)
 

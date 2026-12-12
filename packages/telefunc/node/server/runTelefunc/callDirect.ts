@@ -174,8 +174,8 @@ function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<o
   const forgetAbort = call.abort.onAbort(stop)
   // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
   promise.then(forgetAbort, forgetAbort)
-  call.closeHandlers.set(promise, close)
-  if (isPendingCall(source)) addAsyncGeneratorMethods(promise, { stop: close })
+  const closeValue = isPendingCall(source) ? addAsyncGeneratorMethods(promise, { stop: close }) : close
+  call.closeHandlers.set(promise, closeValue)
   return promise
 }
 

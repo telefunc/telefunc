@@ -178,6 +178,26 @@ describe('shield', () => {
     }
     await expect(answer(1 as never).next()).rejects.toThrow(ShieldValidationError)
 
+    // R6.1: a later throw or return cannot overtake the first read
+    const throwCatch = shield(length, async function* (n) {
+      try {
+        yield n
+      } catch {
+        yield -1
+      }
+    })
+    const tc = throwCatch('ab')
+    const tcFirst = tc.next()
+    const tcThrow = tc.throw(new Error('fail'))
+    expect(await tcFirst).toEqual({ value: 2, done: false })
+    expect(await tcThrow).toEqual({ value: -1, done: false })
+    const sr = count('ab')
+    await new Promise((resolve) => setImmediate(resolve))
+    const srFirst = sr.next()
+    const srReturn = sr.return('stop' as never)
+    expect(await srFirst).toEqual({ value: 0, done: false })
+    expect(await srReturn).toEqual({ value: 'stop', done: true })
+
     // A generator factory that throws, or an invalid call, fails the first pull, also a later one, and nothing else
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => unhandled.push(reason)
