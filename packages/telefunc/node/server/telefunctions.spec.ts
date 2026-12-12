@@ -221,6 +221,18 @@ describe('new Telefunc({ telefunctions, client })', () => {
         yield n
       })(),
     )
+    // Like `length`, with its validation held till `release()`
+    let release = () => {}
+    const held: StandardSchemaV1<string, number> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: (value) => new Promise((resolve) => (release = () => resolve({ value: String(value).length }))),
+      },
+    }
+    const heldGenerator = shield(held, async function* (n) {
+      yield n
+    })
     const upstreamTelefunctions = {
       async *ticks() {
         yield 42
@@ -235,6 +247,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
       batchGenerator: async () => ({ later: generator('word') }),
       batchFactory: async () => ({ later: factory('word') }),
       forwarded: async () => ({ ticks: upstream.ticks(), num: upstream.num() }),
+      batchHeld: async () => ({ later: heldGenerator('word'), ready: Promise.resolve(22) }),
     }
     const server = new Telefunc({ telefunctions })
     const http = createClient<typeof telefunctions>({
@@ -252,6 +265,11 @@ describe('new Telefunc({ telefunctions, client })', () => {
       const ticks: number[] = []
       for (const later of laters) for await (const tick of later) ticks.push(tick)
       expect(ticks).toEqual([4, 4, 42])
+      // A field's return() ends it before its validation does, and leaves the other fields readable
+      const held = await client.batchHeld()
+      expect(await held.later.return(undefined)).toEqual({ value: undefined, done: true })
+      expect(await held.ready).toBe(22)
+      release()
     }
   })
 

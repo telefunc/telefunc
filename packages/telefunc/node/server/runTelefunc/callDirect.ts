@@ -170,11 +170,12 @@ function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<o
     call.closeHandlers.set(promise, call.closeHandlers.get(generator)!)
     resolve(generator)
   }, reject)
+  const close = () => stop(new Error('Stream ended before promise resolved'))
   const forgetAbort = call.abort.onAbort(stop)
   // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
   promise.then(forgetAbort, forgetAbort)
-  call.closeHandlers.set(promise, () => stop(new Error('Stream ended before promise resolved')))
-  if (isPendingCall(source)) addAsyncGeneratorMethods(promise)
+  call.closeHandlers.set(promise, close)
+  if (isPendingCall(source)) addAsyncGeneratorMethods(promise, { stop: close })
   return promise
 }
 

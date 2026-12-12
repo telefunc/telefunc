@@ -21,7 +21,7 @@ const promiseReviver: ReviverType<PromiseContract, ClientReviverContext> = {
     })
     // Suppress unhandled-rejection noise for multiplexed promises a caller never awaits.
     promise.catch(() => {})
-    if (metadata.call) addAsyncGeneratorMethods(promise)
+    if (metadata.call) addAsyncGeneratorMethods(promise, { stop: cancel })
     return {
       value: promise,
       close: cancel,
