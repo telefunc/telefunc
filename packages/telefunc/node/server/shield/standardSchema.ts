@@ -47,7 +47,8 @@ declare namespace StandardSchemaV1 {
 
 /** A schema, or a plain `{ field: schema }` object whose values are schemas or such objects. */
 type ShieldArg = StandardSchemaV1 | FieldMap
-type FieldMap = { readonly [field: string]: ShieldArg }
+// The wire format only carries string fields
+type FieldMap = { readonly [field: string]: ShieldArg; readonly [field: symbol]: never }
 
 type InferInput<Arg> = Arg extends StandardSchemaV1
   ? StandardSchemaV1.InferInput<Arg>
@@ -92,14 +93,22 @@ function assertShieldArg(shieldArg: unknown, path: string): asserts shieldArg is
   if (isStandardSchema(shieldArg)) {
     const props = shieldArg['~standard']
     assertUsage(
-      hasProp(props, 'validate', 'function') && props.version === 1,
+      hasProp(props, 'validate', 'function'),
       `[shield()] ${path} isn't a Standard Schema V1: its ${pc.code('~standard.validate')} should be a function. See https://telefunc.com/shield`,
+    )
+    assertUsage(
+      props.version === 1,
+      `[shield()] ${path} isn't a Standard Schema V1: its ${pc.code('~standard.version')} should be ${pc.code('1')}. See https://telefunc.com/shield`,
     )
     return
   }
   assertUsage(
     isPlainObject(shieldArg),
     `[shield()] ${path} should be a schema or a plain ${pc.code('{ field: schema }')} object. See https://telefunc.com/shield`,
+  )
+  assertUsage(
+    Object.getOwnPropertySymbols(shieldArg).length === 0,
+    `[shield()] ${path} has a symbol key: a ${pc.code('{ field: schema }')} object can only have string keys. See https://telefunc.com/shield`,
   )
   for (const field of Object.keys(shieldArg)) assertShieldArg(shieldArg[field], `${path}.${field}`)
 }
@@ -109,7 +118,9 @@ function validateArguments(
   shieldArgs: readonly ShieldArg[],
   args: unknown[],
 ): unknown[] | string | Promise<unknown[] | string> {
-  if (args.length > shieldArgs.length) return `Expected at most ${shieldArgs.length} arguments, got ${args.length}`
+  if (args.length > shieldArgs.length) {
+    return `Expected at most ${shieldArgs.length} argument${shieldArgs.length === 1 ? '' : 's'}, got ${args.length}`
+  }
   const results = startAll(shieldArgs, (shieldArg, i) => validateValue(shieldArg, args[i], [i]))
   return mapMaybePromise(results, collectArguments)
 }
@@ -151,8 +162,10 @@ function collectFieldMap(fields: string[], present: boolean[], results: Validate
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]!
     const value = results[i]!.value
-    if (value !== undefined || present[i]) {
-      output[field] = value
+    // An omitted field named like an `Object.prototype` property (e.g. `constructor`) is `undefined`, not the inherited value
+    if (value !== undefined || present[i] || field in output) {
+      // Unlike `output[field] = value`, a `__proto__` field is a property, not the prototype
+      Object.defineProperty(output, field, { value, enumerable: true, writable: true, configurable: true })
     }
   }
   return { value: output }
@@ -161,7 +174,8 @@ function collectFieldMap(fields: string[], present: boolean[], results: Validate
 function collectIssues(results: Validated<unknown>[]): Issue[] {
   const issues: Issue[] = []
   for (const result of results) {
-    if (result.issues) issues.push(...result.issues)
+    // Spreading a long list of issues into arguments overflows the call stack
+    if (result.issues) for (const issue of result.issues) issues.push(issue)
   }
   return issues
 }

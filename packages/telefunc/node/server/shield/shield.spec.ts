@@ -43,7 +43,7 @@ describe('shield', () => {
     const onPair = shield(t.tuple(t.string, t.number), async (pair) => pair)
     expect(await onPair(['a', 1])).toStrictEqual(['a', 1])
     // @ts-expect-error The tuple is one argument
-    await expect(onPair('a', 1)).rejects.toThrow('Expected at most 1 arguments, got 2')
+    await expect(onPair('a', 1)).rejects.toThrow('Expected at most 1 argument, got 2')
   })
 
   it('shield - Standard Schema', async () => {
@@ -59,6 +59,17 @@ describe('shield', () => {
       throw new Error('Sync')
     })
     await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Sync')
+
+    const t = shield.type
+    const special = shield(
+      { ['__proto__']: string, constructor: t.optional(t.string), note: t.optional(t.string) },
+      async (value) => value,
+    )
+    const parsed = await special(JSON.parse('{"__proto__":"a"}'))
+    expect(Object.keys(parsed)).toEqual(['__proto__', 'constructor'])
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
+    expect([parsed.__proto__, parsed.constructor]).toEqual(['a', undefined])
+    expect(() => shield({ [Symbol('key')]: string } as never, async () => {})).toThrow('symbol key')
   })
 
   it('shield - async generator', async () => {
@@ -245,6 +256,9 @@ describe('shield', () => {
     expectTypeOf<shield.infer<typeof priority>>().toEqualTypeOf<'low' | 'high'>()
     // @ts-expect-error Standard Schemas go without the array
     shield([string], async () => {})
+    const key = Symbol('key')
+    // @ts-expect-error A field is a string
+    shield({ [key]: string }, async () => {})
   }
 
   // Let TS believe that `testTypescript*` are not dangling
