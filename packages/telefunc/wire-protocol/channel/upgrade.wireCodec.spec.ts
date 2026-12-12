@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest'
 
-import { decodeClientFrame, encode, isOneFrame, lengthBytes, messageFrames, writeMessageFrame } from '../wire/frame.js'
+import {
+  decode,
+  decodeClientFrame,
+  encode,
+  isOneFrame,
+  lengthBytes,
+  messageFrames,
+  writeMessageFrame,
+} from '../wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
 import { PREPARE_MAX_FRAME_BYTES, type ReconcilePayload, type ReconciledPayload } from '../wire/payloads.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
@@ -52,6 +60,32 @@ test("a RECEIPT_REQ names each channel once, no more than a connection's, each o
   expect(() => receiptReq([...rows(1), ...rows(1)])).toThrow(ProtocolViolationError)
   expect(() => receiptReq(rows(1, 0))).toThrow(ProtocolViolationError)
   expect(() => receiptReq(rows(1, 4))).toThrow(ProtocolViolationError)
+})
+
+test("a RECEIPT names each channel its sender let go once, no more than a connection's", () => {
+  const timing = { mark: 1, arrivedMs: 2, writtenMs: 3, span: { mark: 0, us: 4 } }
+  const rows = [{ ix: 9, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }]
+  const receipt = (released: number[]) => encode.receipt({ frontier: 5, timing, released, rows })
+  const all = Array.from({ length: MAX_CHANNELS_PER_CONNECTION }, (_, ix) => ix)
+  expect(decodeClientFrame(receipt(all))).toEqual({ tag: TAG.RECEIPT, frontier: 5, timing, released: all, rows })
+  expect(() => decodeClientFrame(receipt([...all, MAX_CHANNELS_PER_CONNECTION]))).toThrow(ProtocolViolationError)
+  expect(() => decodeClientFrame(receipt([3, 3]))).toThrow(ProtocolViolationError)
+  // Its section names at least one channel, whole, and comes with the flags of a timing echo or of none.
+  const one = encode.receipt({ frontier: 5, timing: null, released: [3], rows: [] })
+  const none = one.slice(0, -2)
+  none[8] = 0
+  const cut = one.slice(0, -1)
+  const spanAlone = one.slice()
+  spanAlone[7] = 6
+  for (const frame of [none, cut, spanAlone]) expect(() => decodeClientFrame(frame)).toThrow(ProtocolViolationError)
+})
+
+test('a PING or a PONG carries nothing', () => {
+  for (const frame of [encode.ping(), encode.pong()]) {
+    const padded = new Uint8Array(frame.byteLength + 1)
+    padded.set(frame)
+    expect(() => decode(padded)).toThrow(ProtocolViolationError)
+  }
 })
 
 describe('decodeClientFrame — hostile schemas', () => {
@@ -146,7 +180,12 @@ describe('decodeClientFrame — direction', () => {
     ['ERROR', encode.error(0, WIRE_ERROR_CODE.LOST, 1)],
     [
       'RECEIPT',
-      encode.receipt({ frontier: 7, timing: null, rows: [{ ix: 0, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }] }),
+      encode.receipt({
+        frontier: 7,
+        timing: null,
+        released: [3],
+        rows: [{ ix: 0, lastSeq: 7, byteLimit: 1_024, msgLimit: 8 }],
+      }),
     ],
     ['RECEIPT_REQ', encode.receiptReq(1, { roundUs: 50_000, rows: [{ ix: 0, axes: 1 }] })],
     ['WANT', encode.want(0, { version: 1, text: true, binary: false })],

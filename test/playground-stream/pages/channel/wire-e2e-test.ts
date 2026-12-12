@@ -932,6 +932,10 @@ declare global {
     sendUnreadableOnUpload?: () => boolean
     /** The kind of each request the page made, in order. */
     requestKinds?: RequestKind[]
+    /** How many requests the page had made when its network last came back. */
+    onlineAt?: number
+    /** The index in `requestKinds` of each SSE open whose event stream acknowledged a streaming upload. */
+    uploadAcks?: number[]
     /** Resolves once the browser may send the upload the page is about to make. */
     beforeUpload?: () => Promise<void>
   }
@@ -940,17 +944,68 @@ declare global {
 type RequestKind = 'open' | 'upload' | 'post'
 
 /** For `addInitScript`: `window.requestKinds` gets the kind of each request the page makes, its SSE opens, streaming
- *  uploads and batch POSTs; each upload waits for `window.beforeUpload()` where the test exposes it. */
+ *  uploads and batch POSTs, `window.onlineAt` how many it made before its network came back, and `window.uploadAcks`
+ *  each open whose event stream acknowledged an upload (STREAM_REQUEST_OPEN_ACK, tag 0x06); each upload waits for
+ *  `window.beforeUpload()` where the test exposes it. */
 function watchRequestKinds() {
   const kinds: RequestKind[] = []
+  const acks: number[] = []
   window.requestKinds = kinds
+  window.uploadAcks = acks
   const fetchPage = window.fetch
   window.fetch = (input, init) => {
     const upload = init?.body instanceof ReadableStream
-    kinds.push(upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post')
+    const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
+    const n = kinds.push(kind) - 1
     const ready = upload && window.beforeUpload ? window.beforeUpload() : Promise.resolve()
-    return ready.then(() => fetchPage(input, init))
+    const answer = ready.then(() => fetchPage(input, init))
+    if (kind !== 'open') return answer
+    return answer.then((response) => {
+      if (response.body === null) return response
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads, and the blank
+      // line after it ends the event.
+      let line = ''
+      let ack = false
+      const tracked = new ReadableStream<Uint8Array>(
+        {
+          pull: (controller) =>
+            reader.read().then(
+              ({ done, value }) => {
+                if (done) return controller.close()
+                const lines = (line + decoder.decode(value, { stream: true })).split('\n')
+                line = lines.pop() ?? ''
+                let acked = false
+                for (const event of lines) {
+                  const trimmed = event.endsWith('\r') ? event.slice(0, -1) : event
+                  if (trimmed === '' && ack) {
+                    acked = true
+                    ack = false
+                  } else if (trimmed.startsWith('data: ') && trimmed.length >= 10) {
+                    ack = atob(trimmed.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0) === 0x06
+                  }
+                }
+                // The page reads each chunk as it comes (no read-ahead), so the ACK counts once its reader has run.
+                controller.enqueue(value)
+                if (acked) queueMicrotask(() => acks.push(n))
+              },
+              (err: unknown) => controller.error(err),
+            ),
+          cancel: (reason) => reader.cancel(reason),
+        },
+        { highWaterMark: 0 },
+      )
+      return new Response(tracked, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      })
+    })
   }
+  addEventListener('online', () => {
+    window.onlineAt = kinds.length
+  })
 }
 
 /** For `addInitScript`: `window.sendUnreadableOnUpload()` writes a frame of a tag no version has on the page's newest
@@ -1062,14 +1117,15 @@ function testUploadAfterNetworkLoss() {
     const browser = page.context().browser()
     if (browser === null) throw new Error('no browser')
     const context = await browser.newContext({ ignoreHTTPSErrors: true })
-    // The network goes as the page's first upload goes out, and comes back a second later, as a phone leaving Wi-Fi:
-    // the upload fails to fetch, and so does the page's first PING, half a ping interval later, which loses it the wire.
+    // The network goes as the page's first upload goes out, and comes back two seconds later, as a phone leaving Wi-Fi:
+    // the upload fails to fetch, and so does the page's first PING, which leaves a ping interval and the half interval
+    // the page holds it for a POST after the wire opened (1.5 s), and loses it the wire.
     let networkLost = false
     await context.exposeBinding('beforeUpload', async () => {
       if (networkLost) return
       networkLost = true
       await context.setOffline(true)
-      setTimeout(() => void context.setOffline(false), 1_000)
+      setTimeout(() => void context.setOffline(false), 2_000)
     })
     try {
       const own = await context.newPage()
@@ -1079,7 +1135,12 @@ function testUploadAfterNetworkLoss() {
       await autoRetry(async () => {
         expect((await cardOf(own))?.kept.close).toBe('open')
       })
-      await sleep(3_000)
+      // Till the server acknowledges the upload of the wire it reconnects on once the network is back: its sends then
+      // take the upload.
+      await autoRetry(async () => {
+        const acked = await own.evaluate(() => window.uploadAcks?.some((n) => n >= (window.onlineAt ?? Infinity)))
+        expect(acked).toBe(true)
+      })
       const before = (await own.evaluate(() => window.requestKinds?.length)) ?? 0
       for (let i = 0; i < 10; i++) {
         await own.click('#wire-upload-refused-send-kept')

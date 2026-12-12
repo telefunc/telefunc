@@ -1,14 +1,23 @@
 // One direction of a wire as its sender measures it from the receiver's RECEIPTs, on a controlled clock.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Ingress, PathEstimate } from './PathEstimate.js'
+import { Ingress } from './Ingress.js'
+import { PathEstimate } from './PathEstimate.js'
+import { TaskEnd } from './TaskEnd.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
+import { LOSSY_CONFIRM_SLACK_MS, WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
+
+/** An ingress on a wire of its own, whose receipts owed past riding go to `sendReceipt` as the task ends. */
+function ingressOf(sendReceipt: () => void): Ingress {
+  const taskEnd = new TaskEnd([() => ingress.endTask()])
+  const ingress = new Ingress({ sendReceipt, touchTaskEnd: taskEnd.touch })
+  return ingress
+}
 
 /** The RECEIPT_REQ `frame` decoded, which must be one. */
 function reqOf(frame: Uint8Array<ArrayBuffer> | null) {
@@ -24,7 +33,7 @@ function receiptOf(
   arrivedMs: number,
   span: { mark: number; us: number } | null = null,
 ) {
-  const receipt: Receipt = { frontier, timing: { mark, arrivedMs, writtenMs: arrivedMs, span }, rows: [] }
+  const receipt: Receipt = { frontier, timing: { mark, arrivedMs, writtenMs: arrivedMs, span }, released: [], rows: [] }
   return receipt
 }
 
@@ -61,6 +70,7 @@ function link({ rate, oneWay }: { rate: number; oneWay: number }) {
             writtenMs: Math.floor(arrived),
             span: prior === null ? null : { mark: prior.mark, us: Math.round((arrived - prior.at) * 1000) },
           },
+          released: [],
           rows: [],
         }
         prior = { mark: id, at: arrived }
@@ -77,7 +87,7 @@ describe('with no rate measured', () => {
     expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES)
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     expect(path.room()).toBe(0)
-    path.receipt({ frontier: WIRE_SEND_AHEAD_MIN_BYTES, timing: null, rows: [] }, 0)
+    path.receipt({ frontier: WIRE_SEND_AHEAD_MIN_BYTES, timing: null, released: [], rows: [] }, 0)
     expect(path.room()).toBe(2 * WIRE_SEND_AHEAD_MIN_BYTES)
     // A busy run that begins on an empty path starts it over: what was read before says nothing of it.
     path.rests(false)
@@ -98,42 +108,84 @@ describe('with no rate measured', () => {
     expect(reqOf(path.takeDueMark(8, 'lossy')).demand).toBe(null)
   })
 
-  test("a pair across a path that stood empty isn't a rate", () => {
+  test('a few bytes the sender had measure no rate: a burst after them finds the send-ahead grown by what was read', () => {
+    const path = new PathEstimate()
+    path.handed(200)
+    path.receipt(receiptOf(200, reqOf(path.mark(0)).mark, 1), 2)
+    expect(path.measured).toBe(false)
+    expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES + 200)
+  })
+
+  test('a busy run that begins on an empty path is timed from its own start, not across the idle before it', () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)
-    const first = reqOf(path.mark(0)).mark
-    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, first, 5), 10)
+    path.receipt(receiptOf(WIRE_MARK_MIN_BYTES, reqOf(path.mark(0)).mark, 5), 10)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 10)
+    vi.advanceTimersByTime(100_000)
     path.rests(false)
     path.handed(WIRE_MARK_MIN_BYTES)
-    const second = reqOf(path.mark(100)).mark
-    const span = { mark: first, us: 200_000 }
-    path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, second, 205, span), 210)
-    expect(path.measured).toBe(false)
+    path.receipt(receiptOf(2 * WIRE_MARK_MIN_BYTES, reqOf(path.mark(100_000)).mark, 100_002), 100_005)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 5)
+  })
+
+  test('a busy run after unmarked bytes that drew no receipt counts neither them nor the idle since', () => {
+    const path = new PathEstimate()
+    path.handed(100)
+    path.rests(false)
+    vi.advanceTimersByTime(100_000)
+    path.handed(WIRE_MARK_MIN_BYTES)
+    path.receipt(receiptOf(100 + WIRE_MARK_MIN_BYTES, reqOf(path.mark(100_000)).mark, 100_002), 100_005)
+    expect(path.rate).toBeCloseTo(WIRE_MARK_MIN_BYTES / 5)
+  })
+
+  test("a pass that ends with a mark's worth in flight unmarked keeps its busy run: its rate counts those bytes", () => {
+    const path = new PathEstimate()
+    path.handed(4 * WIRE_MARK_MIN_BYTES)
+    path.rests(false)
+    vi.advanceTimersByTime(10)
+    path.handed(4 * WIRE_MARK_MIN_BYTES)
+    path.receipt(receiptOf(8 * WIRE_MARK_MIN_BYTES, reqOf(path.mark(10)).mark, 45), 50)
+    expect(path.rate).toBeCloseTo((8 * WIRE_MARK_MIN_BYTES) / 50)
   })
 })
 
-describe('marks where a receipt costs a request', () => {
-  test('wait for half the send-ahead in flight', () => {
+describe('marks', () => {
+  test('ride lossy values, a round apart, till half the send-ahead is in flight', () => {
     const path = new PathEstimate(225)
     path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
     path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, reqOf(path.takeDueMark(0, 'data')).mark, 4), 8)
     path.rests(false)
     path.handed(WIRE_MARK_MIN_BYTES)
     expect(path.takeDueMark(1_000, null)).toBe(null)
+    expect(path.takesLossy(100, 1_000)).toBe(true)
+    path.handed(100)
+    expect(reqOf(path.takeDueMark(1_000, null)).sentMs).toBe(1_000)
+    expect(path.takesLossy(100, 1_100)).toBe(true)
+    path.handed(100)
+    expect(path.takeDueMark(1_100, null)).toBe(null)
     path.handed(path.room())
-    expect(path.takeDueMark(1_000, null)).not.toBe(null)
+    expect(reqOf(path.takeDueMark(1_300, null))).toMatchObject({ demand: null, sentMs: null })
+  })
+
+  test('a blocked sender asks past a riding mark, whose answer waits for a message to ride', () => {
+    const path = new PathEstimate()
+    expect(path.takesLossy(100, 0)).toBe(true)
+    path.handed(100)
+    expect(reqOf(path.takeDueMark(0, null)).sentMs).toBe(0)
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    expect(reqOf(path.takeDueMark(1, 'data')).demand).toEqual({ roundUs: 0, rows: [] })
   })
 })
 
 describe("a mark's receipt", () => {
   test('goes as this task ends, urgent where its sender waits on it', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
-    ingress.marked(1, true)
+    const ingress = ingressOf(sendReceipt)
+    ingress.marked({ mark: 1, demand: { roundUs: 0, rows: [] }, sentMs: null })
     expect(sendReceipt).not.toHaveBeenCalled()
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'urgent-flow-control')
-    ingress.marked(2, false)
+    ingress.marked({ mark: 2, demand: null, sentMs: null })
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenLastCalledWith(expect.any(Uint8Array), 'flow-control')
     expect(sendReceipt).toHaveBeenCalledTimes(2)
@@ -141,8 +193,8 @@ describe("a mark's receipt", () => {
 
   test('carries the grants its demand calls for, all in one receipt', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
-    ingress.marked(7, true)
+    const ingress = ingressOf(sendReceipt)
+    ingress.marked({ mark: 7, demand: { roundUs: 0, rows: [] }, sentMs: null })
     for (const ix of [1, 2, 3])
       ingress.grant(ix, () => ({ ix, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'urgent-flow-control')
     await Promise.resolve()
@@ -155,11 +207,23 @@ describe("a mark's receipt", () => {
     expect(receipt.rows.map(({ ix }) => ix)).toEqual([1, 2, 3])
   })
 
+  test('names a channel this side let go once, riding, its grant gone with it', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = ingressOf(sendReceipt)
+    ingress.grant(4, () => ({ ix: 4, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    ingress.release(4)
+    await Promise.resolve()
+    expect(sendReceipt).not.toHaveBeenCalled()
+    expect(decode(ingress.takeRider() ?? new Uint8Array())).toMatchObject({ released: [4], rows: [] })
+    ingress.grant(5, () => ({ ix: 5, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
+    expect(decode(ingress.takeRider() ?? new Uint8Array())).toMatchObject({ released: [], rows: [{ ix: 5 }] })
+  })
+
   test('a grant that rides goes as urgent as the receipt it rides with', async () => {
     const sendReceipt = vi.fn()
-    const ingress = new Ingress({ sendReceipt })
+    const ingress = ingressOf(sendReceipt)
     ingress.grant(1, () => ({ ix: 1, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
-    ingress.marked(7, false)
+    ingress.marked({ mark: 7, demand: null, sentMs: null })
     ingress.grant(2, () => ({ ix: 2, lastSeq: 0, byteLimit: 10, msgLimit: 1 }), 'acknowledgement')
     await Promise.resolve()
     expect(sendReceipt).toHaveBeenCalledTimes(1)
@@ -167,13 +231,63 @@ describe("a mark's receipt", () => {
   })
 })
 
+describe('riding marks', () => {
+  /** An ingress that reads riding marks sent 150 ms apart, the `n`th arriving `late[n]` ms late, and the urgency of
+   *  each receipt it sends at once. */
+  async function alarms(late: number[]) {
+    const sendReceipt = vi.fn()
+    const ingress = ingressOf(sendReceipt)
+    const sent: (string | null)[] = []
+    for (const [n, ms] of late.entries()) {
+      ingress.arrived(150 * n + ms)
+      ingress.marked({ mark: n + 1, demand: null, sentMs: 150 * n })
+      const before = sendReceipt.mock.calls.length
+      await Promise.resolve()
+      sent.push(sendReceipt.mock.calls.length > before ? (sendReceipt.mock.lastCall?.[1] ?? null) : null)
+    }
+    return { sent, rider: ingress.takeRider() }
+  }
+
+  test('owe a receipt that only rides, through jitter within the slack', async () => {
+    const { sent, rider } = await alarms([10, 35, 5, 40, 12, 30, 0])
+    expect(sent).toEqual([null, null, null, null, null, null, null])
+    expect(decode(rider ?? new Uint8Array())).toMatchObject({ tag: TAG.RECEIPT, timing: { mark: 7 } })
+  })
+
+  test('raise an alarm where arrivals spread past the slack twice in a row, each time', async () => {
+    const { sent } = await alarms([0, 40, 80, 120, 120])
+    expect(sent).toEqual([null, null, 'flow-control', 'flow-control', null])
+  })
+
+  test('raise an alarm where arrivals spread past three times the slack once, as a stall that clears does', async () => {
+    const { sent } = await alarms([0, 0, 200, 0, 0])
+    expect(sent).toEqual([null, null, 'flow-control', null, null])
+  })
+
+  test('take marks sent apart past an idle as a new start', async () => {
+    const sendReceipt = vi.fn()
+    const ingress = ingressOf(sendReceipt)
+    ingress.arrived(0)
+    ingress.marked({ mark: 1, demand: null, sentMs: 0 })
+    ingress.arrived(60_000)
+    ingress.marked({ mark: 2, demand: null, sentMs: 20_000 })
+    await Promise.resolve()
+    expect(sendReceipt).not.toHaveBeenCalled()
+  })
+})
+
 describe('the rate', () => {
-  test('two marks of one busy run measure the rate the link carried between them', () => {
+  /** What a round sent at once from an empty path delivers per ms: its bytes over their time on the link and the round
+   *  trip. */
+  const delivered = (bytes: number, { rate, oneWay }: { rate: number; oneWay: number }) =>
+    bytes / (bytes / rate + 2 * oneWay)
+
+  test('a receipt measures what the link delivered since its mark went', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
     send(64 * 1024)
     send(64 * 1024)
     deliver()
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
     expect(path.baseRtt).toBeGreaterThanOrEqual(400)
   })
 
@@ -183,7 +297,7 @@ describe('the rate', () => {
     send(64 * 1024)
     deliver()
     vi.advanceTimersByTime(3_600_000)
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
   })
 
   test('a queue on the way back alone leaves the forward rate as it was', () => {
@@ -191,12 +305,59 @@ describe('the rate', () => {
     send(64 * 1024)
     send(64 * 1024)
     deliver()
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < 6; round++) {
       send(64 * 1024)
       send(64 * 1024)
       deliver(2_000)
     }
-    expect(path.rate).toBeCloseTo(50, 0)
+    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
+  })
+})
+
+describe('the lossy pace', () => {
+  test('values that go ahead of it on a path not yet full owe it nothing: it runs on from the last of them', () => {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    send(64 * 1024)
+    send(64 * 1024)
+    deliver()
+    // A value finds no room, so the path is contested and lossy values go at its pace.
+    send(Math.ceil(path.room()))
+    expect(path.takesLossy(1000, performance.now())).toBe(false)
+    deliver()
+    // Past the gain cycle's drain round, the pace yields while less than a round trip's worth is in flight.
+    vi.advanceTimersByTime(2_000)
+    const now = performance.now()
+    for (let value = 0; value < 3; value++) {
+      expect(path.takesLossy(1000, now)).toBe(true)
+      path.handed(1000)
+    }
+    expect(path.lossyWaitMs(now)).toBeCloseTo(1000 / path.rate, 0)
+  })
+
+  // Waiting all but 10 ms of a round trip and the slack, a value arrives past them where the path takes 20 ms to carry it.
+  test('values fall behind where their wait and their time on the path pass a round trip and the slack', () => {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    send(64 * 1024)
+    deliver()
+    const now = performance.now()
+    const since = now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS - 10)
+    expect(path.fallsBehind(20 * path.rate, since, now)).toBe(true)
+    expect(path.fallsBehind(1, since, now)).toBe(false)
+  })
+})
+
+describe('the gain cycle', () => {
+  test("starts as the path starts measuring, on a clock that counts from the epoch as workerd's does", () => {
+    vi.advanceTimersByTime(1_796_935_371_156)
+    const now = performance.now()
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+    const mark = reqOf(path.takeDueMark(now, null)).mark
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES, mark, Math.floor(now + 5) >>> 0), now + 10)
+    expect(path.measured).toBe(true)
+    // Its first round is the probe's, at 1.25 times the rate.
+    expect(path.takesLossy(64 * 1024, now + 10)).toBe(true)
+    expect(path.lossyWaitMs(now + 10)).toBeCloseTo((64 * 1024) / (1.25 * path.rate), 0)
   })
 })
 
@@ -204,7 +365,9 @@ describe('what a RECEIPT may say', () => {
   test('one of more than was sent ends the wire', () => {
     const path = new PathEstimate()
     path.handed(100)
-    expect(() => path.receipt({ frontier: 101, timing: null, rows: [] }, 0)).toThrow(ProtocolViolationError)
+    expect(() => path.receipt({ frontier: 101, timing: null, released: [], rows: [] }, 0)).toThrow(
+      ProtocolViolationError,
+    )
   })
 
   test('one older than the newest says nothing new, across the u32 wrap', () => {
@@ -212,9 +375,9 @@ describe('what a RECEIPT may say', () => {
     path.sent = 0xffff_fff0
     path.took = 0xffff_fff0
     path.handed(0x20)
-    expect(path.receipt({ frontier: 0x10, timing: null, rows: [] }, 0)).toBe(true)
+    expect(path.receipt({ frontier: 0x10, timing: null, released: [], rows: [] }, 0)).toBe(true)
     expect(path.took).toBe(0x1_0000_0010)
-    expect(path.receipt({ frontier: 0xffff_fff8, timing: null, rows: [] }, 0)).toBe(false)
+    expect(path.receipt({ frontier: 0xffff_fff8, timing: null, released: [], rows: [] }, 0)).toBe(false)
     expect(path.took).toBe(0x1_0000_0010)
   })
 
@@ -228,6 +391,6 @@ describe('what a RECEIPT may say', () => {
     path.takenBack(500, 600)
     expect(path.sent).toBe(100)
     const timing = { mark: mark.mark, arrivedMs: 10, writtenMs: 10, span: null }
-    expect(path.receipt({ frontier: 100, timing, rows: [] }, 20)).toBe(true)
+    expect(path.receipt({ frontier: 100, timing, released: [], rows: [] }, 20)).toBe(true)
   })
 })

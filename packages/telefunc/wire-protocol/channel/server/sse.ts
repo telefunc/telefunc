@@ -201,11 +201,14 @@ class SseServerTransport {
   }
 
   /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what the page writes is read
-   *  off and not run, until the server lets go of the body (`endStream`). */
+   *  off and not run, until the server lets go of the body (`endStream`). The page's receipts ride it meanwhile, each
+   *  as it is written. */
   private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
+    wire.events.path.setFeedbackFloor(0)
     try {
       await this.drain(wire, reader, null)
     } finally {
+      wire.events.path.setFeedbackFloor(this.mux.batchedFeedbackFloor)
       await this.settlePendingDispatches(wire)
     }
   }

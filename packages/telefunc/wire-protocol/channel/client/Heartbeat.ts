@@ -3,47 +3,58 @@ export { Heartbeat }
 type HeartbeatOptions = {
   intervalMs: number
   pongTimeoutMs: number
+  /** Runs at each check. */
+  beat: () => void
   send: () => void
   onDead: () => void
 }
 
-/** Ping-then-pong-deadline loop. Each transport owns one for its wire; the upgrade probe
+/** One timer per wire, which checks it each interval: a wire that delivered nothing for the pong timeout is dead, and
+ *  one this side sent nothing on for an interval gets a PING. Each transport owns one for its wire; the upgrade probe
  *  flow constructs a transient instance for the probed wire until the swap commits. */
 class Heartbeat {
   readonly intervalMs: number
   readonly pongTimeoutMs: number
+  private readonly beat: () => void
   private readonly send: () => void
   private readonly onDead: () => void
-  private pingTimer: ReturnType<typeof setInterval> | null = null
-  private pongTimer: ReturnType<typeof setTimeout> | null = null
-  /** When the wire last delivered a frame, or the heartbeat started or got a PONG. */
+  private timer: ReturnType<typeof setTimeout> | null = null
+  /** When the wire last delivered a frame, or the heartbeat started. */
   private lastReceivedAt = 0
+  /** When a message this side sent left on the wire, or the heartbeat started: the transport says (`noteSent`). */
+  private lastSentAt = 0
+  /** When the heartbeat last had a PING sent, which the transport may hold before it leaves: the next waits an interval
+   *  from then. */
+  private pingedAt = 0
   /** When the peer last said it took more of what was sent on the wire, or the heartbeat started. */
   private lastConfirmedAt = 0
 
-  constructor({ intervalMs, pongTimeoutMs, send, onDead }: HeartbeatOptions) {
+  constructor({ intervalMs, pongTimeoutMs, beat, send, onDead }: HeartbeatOptions) {
     this.intervalMs = intervalMs
     this.pongTimeoutMs = pongTimeoutMs
+    this.beat = beat
     this.send = send
     this.onDead = onDead
   }
 
-  /** `pingNow`: its first PING goes at once, rather than once its interval passed. */
-  start(pingNow: boolean): void {
-    if (this.pingTimer) return
-    this.lastConfirmedAt = performance.now()
-    if (pingNow) this.send()
-    this.resetPong()
-    this.pingTimer = setInterval(this.send, this.intervalMs)
-  }
-
-  resetPong(): void {
-    this.lastReceivedAt = performance.now()
-    this.armPongDeadline(this.pongTimeoutMs)
+  /** Its first check comes an interval later. */
+  start(): void {
+    if (this.timer) return
+    const now = performance.now()
+    this.lastReceivedAt = now
+    this.lastSentAt = now
+    this.pingedAt = now
+    this.lastConfirmedAt = now
+    this.arm(now + this.intervalMs)
   }
 
   noteReceived(at = performance.now()): void {
     this.lastReceivedAt = at
+  }
+
+  /** This side sent a message on the wire at `at`. */
+  noteSent(at = performance.now()): void {
+    this.lastSentAt = at
   }
 
   /** The peer said at `at` that it took more of what was sent on the wire. */
@@ -61,26 +72,34 @@ class Heartbeat {
     return performance.now() - this.lastReceivedAt
   }
 
-  private armPongDeadline(ms: number): void {
-    if (this.pongTimer) clearTimeout(this.pongTimer)
-    this.pongTimer = setTimeout(this.onPongDeadline, ms)
+  private arm(at: number): void {
+    this.timer = setTimeout(this.check, Math.max(0, at - performance.now()))
   }
 
   /** A PONG waits behind what the server queued: the wire is dead once it delivered nothing for the deadline. */
-  private readonly onPongDeadline = (): void => {
-    const quiet = this.quietFor()
-    if (quiet < this.pongTimeoutMs) this.armPongDeadline(this.pongTimeoutMs - quiet)
-    else this.onDead()
+  private readonly check = (): void => {
+    const now = performance.now()
+    if (now - this.lastReceivedAt >= this.pongTimeoutMs) {
+      const timer = this.timer
+      this.onDead()
+      // The owner may leave the wire beating, e.g. while a RECONCILE deadline bounds it.
+      if (this.timer !== timer) return
+    }
+    this.beat()
+    if (now - Math.max(this.lastSentAt, this.pingedAt) >= this.intervalMs) {
+      this.pingedAt = now
+      this.send()
+    }
+    // The PING's send may have stopped the heartbeat.
+    if (this.timer === null) return
+    const deadline = this.lastReceivedAt + this.pongTimeoutMs
+    const nextPing = Math.max(this.lastSentAt, this.pingedAt) + this.intervalMs
+    // A deadline the owner let pass waits for the next PING, not a 0 ms loop.
+    this.arm(deadline > now ? Math.min(deadline, nextPing) : nextPing)
   }
 
   stop(): void {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer)
-      this.pingTimer = null
-    }
-    if (this.pongTimer) {
-      clearTimeout(this.pongTimer)
-      this.pongTimer = null
-    }
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
   }
 }

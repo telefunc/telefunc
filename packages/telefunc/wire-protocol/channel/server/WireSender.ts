@@ -5,6 +5,7 @@ import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
+import { heartbeatHold } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
 import { SocketSender, type SocketSenderOwner } from '../../wire/SocketSender.js'
 import type { ServerChannel } from './ServerChannel.js'
@@ -12,14 +13,11 @@ import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
-import {
-  Demands,
-  Ingress,
-  eventBytes,
-  recordBytes,
-  type IngressOwner,
-  type PathEstimate,
-} from '../../flowControl/PathEstimate.js'
+import { Demands } from '../../flowControl/Demands.js'
+import { TaskEnd } from '../../flowControl/TaskEnd.js'
+import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
+import type { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
@@ -56,6 +54,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly owner: WireSenderOwner
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
+  private readonly pingInterval: number
+  /** When the wire last handed its transport a message, or queued a PONG. */
+  private lastSentAt = performance.now()
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -63,6 +64,16 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** What waits for the path to take more: lossy values (`LossyStream`). */
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
+  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed, then the message. */
+  private readonly taskEnd = new TaskEnd([
+    () => this.demands.endTask(),
+    () => this.ingress.endTask(),
+    () => {
+      const { mode } = this
+      if (mode.kind === 'socket') mode.sender.endTask()
+      else mode.queue.endTask()
+    },
+  ])
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
@@ -100,18 +111,28 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.wire = wire
     this.transport = transport
     this.onSendError = onSendError
+    this.pingInterval = pingInterval
     if (transport.wholeMessages) {
       const socket = {
         send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
+      const sender = new SocketSender({ socket, owner: this, pingInterval, touchTaskEnd: this.touchTaskEnd })
+      this.mode = { kind: 'socket', sender }
     } else {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
-      queue.whenTaken(this.rebalanceMemory)
+      queue.bind({
+        onTaken: this.rebalanceMemory,
+        // A rider is pulled as each chunk of the event stream forms: the wire sends then, however long ago its frames came.
+        rider: () => {
+          this.lastSentAt = performance.now()
+          return this.ingress.takeRider()
+        },
+        touchTaskEnd: this.touchTaskEnd,
+      })
     }
-    this.demands = new Demands(this.path, (frame) => this.send(frame))
+    this.demands = new Demands({ path: this.path, send: (frame) => this.send(frame), touchTaskEnd: this.touchTaskEnd })
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
@@ -138,15 +159,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
-   *  copies. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room, and copies. */
+  receipt(receipt: Receipt, at: number): void {
     // Its wire's turns stop as it closes (`runInboundTurn`).
     assert(this.state !== 'closed')
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {
-      mode.queue.receipt(receipt, at, feedbackFloor)
+      mode.queue.receipt(receipt, at)
       this.onRoom()
     }
     this.releaseCopies()
@@ -170,10 +190,23 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.demands.add(ix, axes)
   }
 
-  /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
-    if (urgency === 'acknowledgement') this.carry(frame)
-    else this.send(frame)
+  /** A frame that rides waits for the PONG that answers the page's next message after an interval of silence, which
+   *  over SSE the page may hold. */
+  rideMs(): number {
+    return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type)
+  }
+
+  /** `IngressOwner`: a RECEIPT owed past riding goes as any frame of the wire does. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>): void {
+    this.send(frame)
+  }
+
+  /** `IngressOwner`: what the wire's parts owe goes as this task ends. */
+  readonly touchTaskEnd = (): void => this.taskEnd.touch()
+
+  /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
+  rider(): Uint8Array<ArrayBuffer> | null {
+    return this.ingress.takeRider()
   }
 
   /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */
@@ -271,6 +304,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
    *  within it would leave the copies the socket's sender goes on counting. */
   private sendNow(message: Uint8Array<ArrayBuffer>): void {
     if (this.state === 'sendFailed') return
+    this.lastSentAt = performance.now()
     try {
       this.transport.sendNow(this.wire, message)
     } catch (err) {
@@ -296,12 +330,20 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return true
   }
 
+  /** The server PONGs only to fill silence: a wire it sent nothing on for `threshold` ms as of `now` gets one, which
+   *  shows the page the wire is alive and carries what rides. */
+  fillSilence(now: number, threshold: number): void {
+    if (now - this.lastSentAt < threshold) return
+    this.lastSentAt = now
+    this.send(encode.pong())
+  }
+
   /** Gives an admitted frame to the transport. */
   private hand(frame: Uint8Array<ArrayBuffer>): void {
     if (this.state !== 'open') return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.send(frame)
-    else this.transport.sendNow(this.wire, frame)
+    else this.sendNow(frame)
   }
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
@@ -357,7 +399,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** Gives the transport the channels' ends `close('first')` kept, as they would have gone on the wire. */
   handLastEnds(): void {
-    for (const frame of this.lastEnds.splice(0)) this.transport.sendNow(this.wire, frame)
+    for (const frame of this.lastEnds.splice(0)) this.sendNow(frame)
   }
 
   /** The channels' ends the socket has no byte of, taken from what holds them, in the order they go. */

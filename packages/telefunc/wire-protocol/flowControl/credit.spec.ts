@@ -17,13 +17,14 @@ async function flushMicrotasks(): Promise<void> {
 
 /** The owner both credits share: the byte limit each grant would carry as its receipt goes, and the demands. */
 type Emit = CreditOwner & { windowCalls: number[]; urgencies: Urgency[]; demands: number[] }
-function makeFlow(rideMs = 0) {
+function makeFlow({ rideMs = 0, batchHoldMs = 0 } = {}) {
   const selfTime = new SelfTime()
   const emit: Emit = {
     windowCalls: [],
     urgencies: [],
     demands: [],
     rideMs: () => rideMs,
+    batchHoldMs: () => batchHoldMs,
     grant(urgency) {
       emit.urgencies.push(urgency)
       emit.windowCalls.push(flow.receive.limits().byteLimit)
@@ -105,9 +106,10 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
   it('byte-refresh threshold scales with the adaptive window', () => {
     const { flow, emit } = makeFlow()
     flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES_AXIS, Infinity)
+    vi.advanceTimersByTime(30)
     flow.receive.onConsumed(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onDemand(BYTES_AXIS, Infinity)
+    // Three 20 ms rounds consume twice the initial window at this rate.
+    flow.receive.onDemand(BYTES_AXIS, 20)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES * 2)
     emit.windowCalls.length = 0
 
@@ -121,7 +123,7 @@ describe('ReceiveCredit — consumption (byte axis)', () => {
 
 describe('ReceiveCredit — window cap', () => {
   it('grants no more than a window capped below the initial one, from its first grant', () => {
-    const owner: CreditOwner = { grant() {}, demand() {} }
+    const owner: CreditOwner = { grant() {}, demand() {}, rideMs: () => 0 }
     const receive = new ReceiveCredit({ owner, selfTime: new SelfTime() })
     receive.capWindow(1024 * 1024)
     expect(receive.limits().byteLimit).toBe(1024 * 1024)
@@ -174,21 +176,66 @@ describe('ReceiveCredit — demand', () => {
     expect(emit.windowCalls).toHaveLength(0)
   })
 
-  // On batch POSTs a grant nobody waits on rides the next one; a sender that asked gets the next one at once.
-  it('grants that nobody asked for ride; asked ones go at once', () => {
-    const { flow, emit } = makeFlow(2_500)
-    const quarter = CREDIT_WINDOW_INITIAL_BYTES / 4
+  // 1 MiB left lasts 200 ms at the 512 KiB per 100 ms consumed, short of a 2.5 s ride; 96 messages left aren't short.
+  it.each([
+    [0, 'flow-control'],
+    [1_250, 'acknowledgement'],
+  ] as const)(
+    'a grant the sender would run out of bytes before, with a batch POST hold of %i ms, goes as %s',
+    (batchHoldMs, urgency) => {
+      const { flow, emit } = makeFlow({ rideMs: 2_500, batchHoldMs })
+      flow.receive.attach()
+      for (let i = 0; i < 4; i++) flow.receive.onReceived(256 * 1024)
+      vi.advanceTimersByTime(100)
+      flow.receive.onConsumed(256 * 1024)
+      flow.receive.onConsumed(256 * 1024)
+      expect(emit.urgencies).toEqual([urgency])
+      expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
+      flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
+      expect(emit.urgencies).toEqual([urgency, 'urgent-flow-control'])
+    },
+  )
+
+  // With no round to size it by, a byte window the sender ran out of doubles once two thirds of it were consumed.
+  it('doubles a byte window the sender ran out of on a path with no round', () => {
+    const { flow, emit } = makeFlow({ rideMs: 5_000 })
     flow.receive.attach()
+    for (let i = 0; i < 32; i++) flow.receive.onReceived(64 * 1024)
     vi.advanceTimersByTime(10_000)
-    flow.receive.onReceived(CREDIT_WINDOW_INITIAL_BYTES)
-    flow.receive.onConsumed(quarter)
-    expect(emit.urgencies).toEqual(['acknowledgement'])
+    for (let i = 0; i < 32; i++) flow.receive.onConsumed(64 * 1024)
     flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
-    expect(emit.urgencies).toEqual(['acknowledgement', 'urgent-flow-control'])
+    expect(flow.receive.byteWindow).toBe(2 * CREDIT_WINDOW_INITIAL_BYTES)
+    expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
+  })
+
+  // Two 1 MiB messages in 5 ms would run through the 100 granted before a 5 s ride: messages grow, bytes don't.
+  it('grows only the message window where the sender would run out of messages, all its bytes consumed', () => {
+    const { flow, emit } = makeFlow({ rideMs: 5_000 })
+    flow.receive.attach()
+    flow.receive.onReceived(1024 * 1024)
+    flow.receive.onReceived(1024 * 1024)
+    vi.advanceTimersByTime(5)
+    flow.receive.onConsumed(1024 * 1024)
+    flow.receive.onConsumed(1024 * 1024)
+    expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
+    expect(flow.receive.msgWindow).toBeGreaterThan(100)
+    expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
+  })
+
+  // 30 messages a second run through the initial 100 in 3.3 s, before a grant that rides in 5 s reaches the sender.
+  it('grants at once, the window grown past a ride, where the sender would run out before a grant that rides', () => {
+    const { flow, emit } = makeFlow({ rideMs: 5_000 })
+    for (let i = 0; i < 25; i++) {
+      flow.receive.onReceived(100)
+      flow.receive.onConsumed(100)
+      vi.advanceTimersByTime(33)
+    }
+    expect(emit.urgencies).toEqual(['urgent-flow-control'])
+    expect(flow.receive.msgWindow).toBeGreaterThan(5 * 30)
   })
 
   it("a demand ahead of the data it was granted stays till a grant past it goes, so the next grant doesn't ride", () => {
-    const { flow, emit } = makeFlow(2_500)
+    const { flow, emit } = makeFlow({ rideMs: 2_500 })
     flow.receive.attach()
     vi.advanceTimersByTime(10_000)
     flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
@@ -203,7 +250,7 @@ describe('ReceiveCredit — demand', () => {
     while (flow.receive.byteWindow < CREDIT_WINDOW_MAX_BYTES) {
       flow.receive.onReceived(flow.receive.byteWindow)
       flow.receive.onConsumed(flow.receive.byteWindow)
-      flow.receive.onDemand(BYTES_AXIS, Infinity)
+      flow.receive.onDemand(BYTES_AXIS, 10)
     }
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_MAX_BYTES)
   })
@@ -283,18 +330,6 @@ describe('ReceiveCredit — demand after a quiet spell', () => {
     flow.receive.onConsumed(100)
     vi.advanceTimersByTime(900)
     expect(transfer(flow, emit, { total: 64 * MiB, rtt: 50 }).rounds).toBeLessThanOrEqual(5)
-  })
-
-  // With no round, a 2 MiB window doubles once 4/3 MiB of it were consumed, however many asks that takes.
-  it('doubles a window on a path with no round once two thirds of it were consumed across asks', () => {
-    const { flow } = makeFlow()
-    flow.receive.attach()
-    for (const window of [2, 4]) {
-      flow.receive.onReceived(MiB)
-      flow.receive.onConsumed(MiB)
-      flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
-      expect(flow.receive.byteWindow).toBe(window * MiB)
-    }
   })
 
   // 2 MiB in 500 ms is 600 KiB in three 50 ms rounds: the initial window already holds that. Its sender asks with the
