@@ -177,10 +177,8 @@ function unwrapParsed(parsed: unknown[] | string): unknown[] {
   return parsed
 }
 
-const AsyncGeneratorFunction = async function* () {}.constructor
 /** Validates a call from the server. `runTelefunc()` validates a call from a client with `parse()`, then calls the handler itself. */
 function callValidated(handler: Function, validate: (args: unknown[]) => unknown[] | Promise<unknown[]>): Function {
-  const isGeneratorFunction = handler instanceof AsyncGeneratorFunction
   return function (...telefunctionArgs: unknown[]) {
     let result: Promise<unknown>
     try {
@@ -197,7 +195,6 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     }
     // A caller may pull or await the result later: its rejection reaches it then, never as an unhandled one
     result.catch(() => {})
-    if (isGeneratorFunction) return generatorAfter(result)
     // Until validation ends, the result is a promise: it gets the methods of the async generator it may resolve to
     addAsyncGeneratorMethods(result)
     return result
@@ -209,13 +206,7 @@ async function callAfterValidation(handler: Function, parsedArgs: Promise<unknow
   const result = restoreContext(context, () => handler.apply(null, args))
   return isAsyncGenerator(result) ? withContextOnFirstPull(result, context) : result
 }
-// An `async function*` returns an async generator, also when it is called before validation ends
-function generatorAfter(generator: Promise<unknown>): AsyncGenerator<unknown> {
-  return (async function* () {
-    return yield* (await generator) as AsyncIterable<unknown>
-  })()
-}
-// Deno's synchronous context store (denoland/deno#37184) is empty after `await validate()`, so the first pull restores the caller's context
+// The generator's body starts on its first pull, which comes after validation: it starts in the caller's context
 function withContextOnFirstPull(
   generator: AsyncGenerator<unknown>,
   context: Context | null,
