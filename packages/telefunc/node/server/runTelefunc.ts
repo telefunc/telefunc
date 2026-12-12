@@ -336,8 +336,8 @@ async function runTelefunc_(
       const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
       return { ...malformedRequest, contentType }
     }
-    if (parsed.isSseRequest) {
-      return parsed.sseResponse
+    if (parsed.isChannelRequest) {
+      return parsed.channelResponse
     }
     const { telefuncFilePath, telefunctionName } = parsed
     objectAssign(runContext, {

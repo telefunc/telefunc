@@ -38,6 +38,8 @@ import { reconnectWindowOf } from '../../wire/pingDeadline.js'
 
 import { WsTransport } from './WsTransport.js'
 import { SseTransport } from './SseTransport.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
+import { postLeave } from './leave.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
 import type { TransportEnd } from './readAnswer.js'
@@ -199,6 +201,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
+  }
+
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) this.leave()
   }
 
   /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
@@ -626,7 +635,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
       this.closeAll(err)
       return
     }
-    this.transport.abandonActiveTransport()
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.connectionOptions, this)
     this.handleTransportLoss(err, false)
@@ -781,7 +789,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.closed) return
     this.upgrade.stop()
     this.transport.detachHeartbeat()
-    this.transport.abandonActiveTransport()
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
@@ -957,8 +964,19 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  private dispose(): void {
+  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
+  private leave(): void {
+    const { lastAttempt } = this.exchange
+    if (lastAttempt !== null) {
+      const { session, fetchImpl, headers } = this.connectionOptions
+      postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt })
+    }
+    this.dispose('pageLeft')
+  }
+
+  private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()
@@ -968,7 +986,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.leave()
+    this.transport.dispose(reason)
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()

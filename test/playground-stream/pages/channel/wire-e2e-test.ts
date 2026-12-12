@@ -437,7 +437,7 @@ function testWire(lane: LaneView) {
           expect(end!.received).deep.equal([])
         })
       } finally {
-        await proxy.close()
+        await leaveThenClose(proxy)
       }
     })
 
@@ -563,7 +563,7 @@ function testWire(lane: LaneView) {
           // The reconnect it held was the page's: an upgrade the proxy didn't read in one piece would pass it by.
           expect(proxy.heldWebSockets()).toBe(1)
         } finally {
-          await proxy.close()
+          await leaveThenClose(proxy)
         }
       })
   }
@@ -854,6 +854,15 @@ function testWireFrozenPage() {
   })
 }
 
+/** The page leaves before the proxy closes: its leave request goes through the proxy. */
+async function leaveThenClose(proxy: { close(): Promise<void> }) {
+  try {
+    await page.goto('about:blank')
+  } finally {
+    await proxy.close()
+  }
+}
+
 async function openEnd(): Promise<string> {
   await navigate(`${getServerUrl()}/channel`)
   await page.click('#wire-end-open')
@@ -897,7 +906,7 @@ function testWireSlowPing() {
         expect((await serverState())[`wireEnd_${channelId}_close`]).toBe('clean')
       })
     } finally {
-      await proxy.close()
+      await leaveThenClose(proxy)
     }
   })
 }

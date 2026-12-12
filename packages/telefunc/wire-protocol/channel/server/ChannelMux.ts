@@ -1,5 +1,5 @@
 export { CHANNEL_MUX, ChannelMux, getChannelMux, hostLocal }
-export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, SessionHold, Wire, WireClose }
+export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wire, WireClose }
 
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -70,8 +70,8 @@ type ServerTransport<TWire> = {
   copiesOnSend?: boolean
   /** Bytes of sent frames still in the wire, never undercounted; `undefined` if the runtime can't tell. */
   bufferedAmount(wire: TWire): number | undefined
-  /** Closes the transport after the mux removes the wire. `held` is its last session, if any. */
-  close(wire: TWire, end: ServerEnd, held: SessionHold | null): void
+  /** Closes the transport after the mux removes the wire. */
+  close(wire: TWire, end: ServerEnd): void
   /** Set if the wire's uplink can move to streaming POSTs: the home they go to. */
   uploadHome?: (wire: TWire) => string | undefined
 } & (
@@ -86,9 +86,9 @@ type ServerTransport<TWire> = {
     }
 )
 
-/** A transient loss or a terminal refusal carried by the transport's close signal. `uploadLost`: a transient loss of the
- *  wire's upload, whose socket the transport closes on its own terms. */
-type ServerEnd = { how: Exclude<WireClose, 'pageLeft'> | 'uploadLost'; refusal: Refusal | null }
+/** A transient loss, the page's leave, or a terminal refusal carried by the transport's close signal. `uploadLost`: a
+ *  transient loss of the wire's upload, whose socket the transport closes on its own terms. */
+type ServerEnd = { how: WireClose | 'uploadLost'; refusal: Refusal | null }
 
 /** The scope and cause of a failure the server must handle on a wire. */
 type Fault =
@@ -121,9 +121,6 @@ type MuxServerOptions = {
 /** How a wire closed: lost (its page may reconnect), its page left for good, or ended for good by the server for a
  *  session cause, which each channel of the session ends with. */
 type WireClose = 'transient' | 'pageLeft' | SessionCause
-
-/** A wire's session ID and connection attempt. */
-type SessionHold = { sessionId: string; attempt: number }
 
 type DetachReason = WireClose | 'recoveryFailed'
 
@@ -421,13 +418,12 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     this.wires.get(wire)?.sender.rebalanceMemory()
   }
 
-  /** The wire's transport saw it close: the mux forgets it. Returns the session the wire held, if it held one. */
-  onWireClosed(wire: Wire, reason: WireClose): SessionHold | undefined {
+  /** The wire's transport saw it close: the mux forgets it. */
+  onWireClosed(wire: Wire, reason: WireClose): void {
     const entry = this.wires.get(wire)
-    if (!entry || entry.uploads?.isDraining) return undefined
-    const held = this.decideClose(entry, reason)
+    if (!entry || entry.uploads?.isDraining) return
+    this.decideClose(entry, reason)
     this.dispose(entry, reason)
-    return held ?? undefined
   }
 
   /** The WebSocket's page left for good: what its uploads still carry is read first, up to the upload its close names. */
@@ -436,7 +432,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     if (entry?.uploads && !entry.uploads.isDraining) {
       const drain = entry.uploads.startPageLeftDrain(closeReason, performance.now() + this.pingDeadlineOf(entry))
       if (drain !== null) {
-        entry.state.pingTimer.disarm()
+        entry.state.deadWireTimer.disarm()
         entry.sender.close('dropped')
         void this.finishPageLeftDrain(entry, drain).catch(handleTelefunctionBug)
         return
@@ -466,18 +462,17 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   private closeWire(entry: WireEntry, end: ServerEnd): void {
     if (this.wires.get(entry.wire) !== entry) return
     const how = end.how === 'uploadLost' ? 'transient' : end.how
-    const held = this.decideClose(entry, how)
+    this.decideClose(entry, how)
     try {
       entry.sender.handLastEnds()
-      entry.transport.close(entry.wire, end, held)
+      entry.transport.close(entry.wire, end)
     } finally {
       this.dispose(entry, how)
     }
   }
 
-  /** The wire is closed, as `reason` says: it leaves the mux's indexes. Returns the session it held, read before the
-   *  wire releases it. */
-  private decideClose(entry: WireEntry, reason: WireClose): SessionHold | null {
+  /** The wire is closed, as `reason` says: it leaves the mux's indexes. */
+  private decideClose(entry: WireEntry, reason: WireClose): void {
     const { wire } = entry
     entry.closed = reason
     this.wires.delete(wire)
@@ -488,9 +483,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     if (connId !== null && this.wiresByConnId.get(connId) === wire) {
       this.wiresByConnId.delete(connId)
     }
-    const session = entry.holds
-    // The wire that holds a session is the page's newest to take it, so its number is the session's highest.
-    return session === null ? null : { sessionId: session.id, attempt: session.high }
   }
 
   /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
@@ -522,11 +514,12 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     this.stages.abandon(session.id)
   }
 
-  /** Ends a departed page's session if its wire still has the newest connection attempt. */
-  endSession(hold: SessionHold): void {
-    const session = this.sessions.get(hold.sessionId)
-    if (session === undefined || session.holder !== null || session.high !== hold.attempt) return
-    this.detachSession(session, 'pageLeft')
+  /** The page left for good: its session ends with `ChannelPageLeftError`, and no attempt up to `attempt` retakes it. */
+  leave(sessionId: string, attempt: number): void {
+    const session = this.sessions.advanceAttempt(sessionId, attempt)
+    if (session === undefined) return
+    if (session.holder !== null) this.closeWire(session.holder, { how: 'pageLeft', refusal: null })
+    else this.detachSession(session, 'pageLeft')
   }
 
   /** SSE data POST: resolve the stream wire by its stable connId. Undefined when the
@@ -981,7 +974,8 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     const stage = this.stages.take(session.id, attempt)
     if (stage === null) return null
     const probe = this.wires.get(stage.probe)
-    // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which ends it.
+    // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which end it,
+    // or a leave, which ends the session.
     assert(probe !== undefined)
     assert(stage.attempt > session.high)
     this.commitUpgrade(entry, probe, session, stage.attempt)

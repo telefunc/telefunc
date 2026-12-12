@@ -247,8 +247,6 @@ class WsTransport implements UpgradeTarget {
     this.owner = owner
     this.session = session
     this.uploadRequests = uploadRequests
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** Read at each connect: the session's URL names its home once the server named it. A relative URL with no page to
@@ -259,18 +257,6 @@ class WsTransport implements UpgradeTarget {
     // A WebSocket URL may have no fragment.
     url.hash = ''
     return url.href
-  }
-
-  /** A page that leaves for good says so in its sockets' close code, and opens none it was opening; one kept in the
-   *  back/forward cache keeps them. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) return
-    this.letGoConnecting()
-    try {
-      if (this.socket.tag === 'open') this.socket.socket.closeForPageHide()
-    } catch {}
-    this.probed?.pageLeft()
-    this.abandonedPageLeft()
   }
 
   async probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null> {
@@ -361,9 +347,7 @@ class WsTransport implements UpgradeTarget {
     ws.onopen = () => ws.close()
     ws.onmessage = ws.onclose = ws.onerror = null
     socket.close()
-    try {
-      ws.close()
-    } catch {}
+    closeSocket(ws)
   }
 
   attachHeartbeat(heartbeat: Heartbeat): void {
@@ -511,9 +495,7 @@ class WsTransport implements UpgradeTarget {
     this.abandoned = null
     ws.onmessage = ws.onclose = null
     socket.close()
-    try {
-      ws.close()
-    } catch {}
+    closeSocket(ws)
   }
 
   applyReconciledSettings(ctrl: ReconciledPayload): void {
@@ -568,26 +550,30 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(encode.ping())
   }
 
-  dispose(): void {
-    assert(this.socket.tag !== 'open')
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
+  dispose(reason?: 'pageLeft'): void {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
-    this.probed?.discard()
+    this.probed?.dispose()
+    const socket = this.socket
+    this.socket = IDLE_SOCKET
+    if (socket.tag === 'open') {
+      const { ws, socket: pageSocket } = socket
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
+      if (reason === 'pageLeft') {
+        try {
+          pageSocket.closeForPageHide()
+        } catch {}
+      } else if (pageSocket.uploads?.carries) {
+        pageSocket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
+      } else {
+        pageSocket.sender.flush()
+        pageSocket.close()
+        closeSocket(ws, reason)
+      }
+    }
+    if (reason === 'pageLeft') this.abandonedPageLeft()
     this.closeAbandonedTransport()
     this.settleDrained()
-  }
-
-  leave(): void {
-    const socket = this.socket
-    if (socket.tag === 'open') {
-      this.socket = IDLE_SOCKET
-      const { ws } = socket
-      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      socket.socket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
-    }
-    this.abandonedPageLeft()
-    this.dispose()
   }
 }
 
@@ -664,19 +650,9 @@ class PendingProbe implements ProbeWire {
     this.socket.sender.setPingInterval(pingInterval)
   }
 
-  /** The page left for good: its socket says so, and its close ends it. */
-  pageLeft(): void {
-    try {
-      this.ws.close(WS_CLOSE_PAGE_LEFT)
-    } catch {}
-  }
-
   /** The transport went: what its sender holds goes out, and it ends telling its owner nothing. */
-  discard(): void {
-    const { ws } = this
-    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
+  dispose(): void {
     this.socket.sender.flush()
-    this.pageLeft()
     this.end()
   }
 
@@ -694,8 +670,13 @@ class PendingProbe implements ProbeWire {
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)
-    try {
-      this.ws.close()
-    } catch {}
+    closeSocket(this.ws)
   }
+}
+
+/** Closes `ws`, with `WS_CLOSE_PAGE_LEFT` where the page left for good. */
+function closeSocket(ws: WebSocket, reason?: 'pageLeft'): void {
+  try {
+    ws.close(reason === 'pageLeft' ? WS_CLOSE_PAGE_LEFT : undefined)
+  } catch {}
 }

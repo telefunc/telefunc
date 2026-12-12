@@ -1,12 +1,14 @@
 export {
   parseJsonPayload,
   parsePreparePayload,
+  parseLeavePayload,
   parseReconcilePayload,
   isCallWant,
   isChannelId,
   MAX_U32,
   PREPARE_MAX_FRAME_BYTES,
   WIRE_MAX_CTRL_FRAME_BYTES,
+  LEAVE_MAX_BYTES,
 }
 export type {
   ReconcileOpenEntry,
@@ -17,6 +19,7 @@ export type {
   CallWant,
   ReconcilePayload,
   PreparePayload,
+  LeavePayload,
   ReadyPayload,
   ReconciledPayload,
   UploadChainOffer,
@@ -111,6 +114,16 @@ type PreparePayload = {
   attempt: number
 }
 
+/** The page left for good: its session, and its last attempt, which none of its attempts may take the session back
+ *  from. */
+type LeavePayload = {
+  sessionId: string
+  attempt: number
+}
+
+/** Largest leave the server will read: the widest one the checks admit. */
+const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32 } satisfies LeavePayload).length
+
 type ReadyPayload = {
   /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsEarly`). */
   earlyBytes: number
@@ -176,6 +189,13 @@ function parsePreparePayload(value: unknown): PreparePayload {
   const { sessionId, attempt } = asObject(value)
   assertProtocol(isIssuedId(sessionId), 'PREPARE sessionId')
   assertProtocol(isUint(attempt, MAX_U32), 'PREPARE attempt')
+  return { sessionId, attempt }
+}
+
+function parseLeavePayload(value: unknown): LeavePayload {
+  const { sessionId, attempt } = asObject(value)
+  assertProtocol(isIssuedId(sessionId), 'leave sessionId')
+  assertProtocol(isUint(attempt, MAX_U32), 'leave attempt')
   return { sessionId, attempt }
 }
 

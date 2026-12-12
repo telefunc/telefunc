@@ -281,7 +281,6 @@ class Upgrade implements ProbeOwner {
     clearTimeout(u.quietTimer)
     this.state = { tag: 'idle' }
     u.from.detachHeartbeat()
-    u.from.abandonActiveTransport()
     u.from.dispose()
   }
 

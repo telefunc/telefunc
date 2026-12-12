@@ -174,24 +174,6 @@ class SseTransport implements UpgradeSource {
   constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
     this.requests = { url: () => session.requestUrl(REQUEST_KIND.SSE), fetchImpl, userHeaders }
     this.owner = owner
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
-  }
-
-  /** A page that leaves for good closes its wire, as a WebSocket's does; one kept in the back/forward cache keeps it.
-   *  Nothing reads the answer of its POST: the page is gone, and the server's ping deadline ends a wire it never got. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) return
-    this.postClose()
-    // The unload ends its requests next, which loses no wire: a WebSocket its upgrade opened says it closes for good.
-    this.abandonActiveTransport()
-  }
-
-  /** Tells the server the wire closes for good. */
-  private postClose(): void {
-    // `keepalive`, as the request outlives the page; not `sendBeacon`, which can't send the request-kind header.
-    const body = encodeSseRequest({ connId: this.connId, close: true })
-    void postWire(this.requests, body, undefined, { keepalive: true }).catch(() => {})
   }
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming upload, behind what its
@@ -1178,22 +1160,7 @@ class SseTransport implements UpgradeSource {
   }
 
   dispose(): void {
-    assert(this.transportAbort === null)
-    this.release()
-  }
-
-  leave(): void {
     const abortController = this.transportAbort
-    this.release()
-    // A wire still on as its connection ends closes for good, as a WebSocket's does with `WS_CLOSE_PAGE_LEFT`.
-    if (abortController) {
-      this.postClose()
-      abortController.abort()
-    }
-  }
-
-  private release(): void {
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.resetOpenState()
     this.flushScheduler.cancel()
     for (const timer of this.pingHolds) clearTimeout(timer)
@@ -1203,6 +1170,7 @@ class SseTransport implements UpgradeSource {
     this.dropHeld()
     this.folded = null
     this.closeStreamRequest()
+    abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
   }

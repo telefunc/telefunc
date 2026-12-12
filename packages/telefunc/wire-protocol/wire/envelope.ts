@@ -117,7 +117,7 @@ function splitOwned(
   return [bytes, EMPTY]
 }
 
-/** Shared by Telefunc binary uploads and SSE requests: [u32 metadata length][metadata UTF-8][parts...] */
+/** Shared by Telefunc binary uploads and the page's leave: [u32 metadata length][metadata UTF-8][parts...] */
 function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelopePart[]): Blob {
   const metadataBytes = textEncoder.encode(metadataSerialized)
   return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
@@ -132,17 +132,16 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
- *  - `close`: the page leaves for good, so the server closes the wire as a WebSocket close would.
  *  - `uplink`: an indexed streaming upload for a Cloudflare WebSocket, with the upload chain ID in `connId`. */
 type SseRequestMetadata =
-  | { connId: string; kind: 'batch' | 'streamResponse' | 'streamRequest' | 'close' }
+  | { connId: string; kind: 'batch' | 'streamResponse' | 'streamRequest' }
   | { connId: string; kind: 'uplink'; index: number }
 
 /** A page's connId is a UUID: anything far longer is no page's. */
 const CONN_ID_MAX_LENGTH = 128
 
 /** The metadata kinds encoded as boolean flags. */
-const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest', 'close'] as const satisfies SseRequestMetadata['kind'][]
+const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
 /** The metadata as sent: `{ connId }` for `batch`, `{ connId, uplink }` for an indexed upload, or a kind flag. */
 type WireSseRequestMetadata =
