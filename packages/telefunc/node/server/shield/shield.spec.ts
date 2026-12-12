@@ -158,7 +158,7 @@ describe('shield', () => {
     }
     await expect(answer(1 as never).next()).rejects.toThrow(ShieldValidationError)
 
-    // A generator factory that throws fails the first pull, and nothing else
+    // A generator factory that throws, or an invalid call, fails the first pull, also a later one, and nothing else
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => unhandled.push(reason)
     process.on('unhandledRejection', onUnhandled)
@@ -169,7 +169,10 @@ describe('shield', () => {
         yield s.length
       })()
     })
-    await expect(factory('bad').next()).rejects.toThrow('bad')
+    const [failed, invalid] = [factory('bad'), count(1 as never)]
+    await new Promise((resolve) => setImmediate(resolve))
+    await expect(failed.next()).rejects.toThrow('bad')
+    await expect(invalid.next()).rejects.toThrow(ShieldValidationError)
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(unhandled).toEqual([])
   })

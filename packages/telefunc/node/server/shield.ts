@@ -194,6 +194,8 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     } catch (err) {
       result = Promise.reject(err)
     }
+    // A caller may pull or await the result later: its rejection reaches it then, never as an unhandled one
+    result.catch(() => {})
     return isGeneratorFunction ? generatorAfter(result) : withAsyncGeneratorMethods(result)
   }
 }
@@ -205,8 +207,6 @@ async function callAfterValidation(handler: Function, parsedArgs: Promise<unknow
 }
 // An `async function*` returns an async generator, also when it is called before validation ends
 function generatorAfter(generator: Promise<unknown>): AsyncGenerator<unknown> {
-  // A rejection still reaches the first pull, which awaits `generator`
-  generator.catch(() => {})
   return (async function* () {
     return yield* (await generator) as AsyncIterable<unknown>
   })()
