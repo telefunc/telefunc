@@ -443,7 +443,7 @@ class WsTransport implements UpgradeTarget {
   dispose(reason?: 'pageLeft'): void {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
-    this.probed?.dispose(reason)
+    this.probed?.dispose()
     const socket = this.socket
     this.socket = IDLE_SOCKET
     if (socket.tag === 'open') {
@@ -524,9 +524,9 @@ class PendingProbe implements ProbeWire {
   }
 
   /** The transport went: what its sender holds goes out, and it ends telling its owner nothing. */
-  dispose(reason?: 'pageLeft'): void {
+  dispose(): void {
     this.socket.sender.flush()
-    this.end(reason)
+    this.end()
   }
 
   private readonly take = (frame: ReceivedFrame): void => {
@@ -536,14 +536,14 @@ class PendingProbe implements ProbeWire {
   }
 
   /** Ends the probe if its socket fails to open or closes, or if the upgrade or transport lets it go. */
-  private end(reason?: 'pageLeft'): void {
+  private end(): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
     this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)
-    closeSocket(this.ws, reason)
+    closeSocket(this.ws)
   }
 }
 

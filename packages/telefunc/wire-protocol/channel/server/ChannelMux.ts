@@ -860,7 +860,8 @@ class ChannelMux implements UpgradeStagesOwner {
     const stage = this.stages.take(session.id, attempt)
     if (stage === null) return null
     const probe = this.wires.get(stage.probe)
-    // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which ends it.
+    // A stage ends with its probe's close, and a session's attempt rises only by a commit or a RECONCILE, which end it,
+    // or a leave, which ends the session.
     assert(probe !== undefined)
     assert(stage.attempt > session.high)
     this.commitUpgrade(entry, probe, session, stage.attempt)
