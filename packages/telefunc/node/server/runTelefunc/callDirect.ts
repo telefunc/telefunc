@@ -7,11 +7,12 @@ import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setAbortController } from '../../../client/abort.js'
 import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
+import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { createStopRace } from '../../../utils/createStopRace.js'
 import { type GcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
-import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
+import { isAsyncGenerator, isPendingCall } from '../../../utils/isAsyncGenerator.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { isPromise } from '../../../utils/isPromise.js'
@@ -82,7 +83,7 @@ function ownLiveValues(value: unknown, call: DirectCall, owned: WeakMap<object, 
   if (owned.has(value)) return owned.get(value)
   if (isAsyncGenerator(value)) return remember(value, ownGenerator(value, call), owned)
   if (value instanceof ReadableStream) return remember(value, ownStream(value, call), owned)
-  if (isPromise(value)) return remember(value, ownPromise(value, call), owned)
+  if (isPromise(value)) return remember(value, ownPromise(value, call, owned), owned)
   if (!(isPlainObject(value) || Array.isArray(value))) return value
   // A container in a cycle reaches itself before its copy exists.
   owned.set(value, value)
@@ -152,14 +153,28 @@ function ownReads(
   return value
 }
 
-/** Settles as `source` does, or fails once `close()` ends it or the call aborts. */
-function ownPromise(source: Promise<unknown>, call: DirectCall): Promise<unknown> {
+/** Settles as `source` does, or fails once `close()` ends it or the call aborts. The pending call of a telefunction
+ *  stays one: it resolves to the generator it resolves to, owned. */
+function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<object, unknown>): Promise<unknown> {
   const { promise, resolve, reject } = createDeferred<unknown>()
-  source.then(resolve, reject)
-  const forgetAbort = call.abort.onAbort(reject)
+  let isStopped = false
+  const stop = (reason: unknown) => {
+    isStopped = true
+    reject(reason)
+  }
+  source.then((value) => {
+    if (!isPendingCall(source) || !isAsyncGenerator(value)) return resolve(value)
+    // Nothing can read a generator that comes after close() or the call's abort
+    if (isStopped) return void value.return(undefined).catch(() => {})
+    const generator = ownLiveValues(value, call, owned) as object
+    call.closeHandlers.set(promise, call.closeHandlers.get(generator)!)
+    resolve(generator)
+  }, reject)
+  const forgetAbort = call.abort.onAbort(stop)
   // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
   promise.then(forgetAbort, forgetAbort)
-  call.closeHandlers.set(promise, () => reject(new Error('Stream ended before promise resolved')))
+  call.closeHandlers.set(promise, () => stop(new Error('Stream ended before promise resolved')))
+  if (isPendingCall(source)) addAsyncGeneratorMethods(promise)
   return promise
 }
 

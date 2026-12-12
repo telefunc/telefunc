@@ -197,7 +197,10 @@ function callValidated(handler: Function, validate: (args: unknown[]) => unknown
     }
     // A caller may pull or await the result later: its rejection reaches it then, never as an unhandled one
     result.catch(() => {})
-    return isGeneratorFunction ? generatorAfter(result) : withAsyncGeneratorMethods(result)
+    if (isGeneratorFunction) return generatorAfter(result)
+    // Until validation ends, the result is a promise: it gets the methods of the async generator it may resolve to
+    addAsyncGeneratorMethods(result)
+    return result
   }
 }
 async function callAfterValidation(handler: Function, parsedArgs: Promise<unknown[]>, context: Context | null) {
@@ -211,18 +214,6 @@ function generatorAfter(generator: Promise<unknown>): AsyncGenerator<unknown> {
   return (async function* () {
     return yield* (await generator) as AsyncIterable<unknown>
   })()
-}
-// Until validation ends, the result is a promise: it gets the methods of the async generator it may resolve to
-function withAsyncGeneratorMethods(result: Promise<unknown>): Promise<unknown> {
-  let generator: Promise<AsyncGenerator<unknown>> | undefined
-  addAsyncGeneratorMethods(result, () => {
-    generator ??= result.then((value) => {
-      assertUsage(isAsyncGenerator(value), '`for await...of` can only be used for an async generator telefunction')
-      return value
-    })
-    return generator
-  })
-  return result
 }
 // Deno's synchronous context store (denoland/deno#37184) is empty after `await validate()`, so the first pull restores the caller's context
 function withContextOnFirstPull(
