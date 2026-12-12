@@ -210,6 +210,13 @@ function testRoomLimits() {
 async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 'watch') {
   const context = await present(page.context().browser(), 'the browser').newContext()
   const tab = await context.newPage()
+  let presenceFrames = 0
+  tab.on('websocket', (ws) => {
+    ws.on('framereceived', ({ payload }) => {
+      const text = typeof payload === 'string' ? payload : payload.toString('utf8')
+      if (text.includes('"__r":"presence"') && !text.includes('"entries":[]')) presenceFrames++
+    })
+  })
   await navigate(`${getServerUrl()}/room?chat=${encodeURIComponent(chatId)}&as=${name}`, undefined, tab)
   await tab.click(`#chat-${how}`)
   await tab.waitForSelector('#chat-status')
@@ -222,7 +229,7 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
     (await tab.locator('#chat-activity li').allTextContents()).filter((line) => line.startsWith(who))
   /** What the chat shows the others typing. */
   const typing = () => tab.locator('#chat-typing li').allTextContents()
-  return { context, tab, sees, activity, typing }
+  return { context, tab, sees, activity, typing, presenceFrames: () => presenceFrames }
 }
 
 function testRoom(lane: LaneView) {
@@ -2367,6 +2374,11 @@ function testRoomPresence(lane: LaneView) {
         expect(await alice.typing()).deep.equal([])
         expect(await alice.activity('bye')).deep.equal(['bye'])
       })
+      if (lane.transports[0] === 'ws') {
+        expect(alice.presenceFrames()).greaterThan(0)
+        // Bob's own typing updates apply locally and never echo back over the wire.
+        expect(bob.presenceFrames()).toBe(0)
+      }
       if (!lane.canCutWire) return
       await bob.tab.fill('#chat-draft', 'back soon')
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
@@ -2375,6 +2387,7 @@ function testRoomPresence(lane: LaneView) {
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon (reconnecting…)']))
       await bob.context.setOffline(false)
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
+      if (lane.transports[0] === 'ws') expect(bob.presenceFrames()).toBe(0)
     } finally {
       await alice.context.close()
       await bob.context.close()
