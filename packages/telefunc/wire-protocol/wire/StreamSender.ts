@@ -1,5 +1,6 @@
 export { StreamSender }
 
+import { assert } from '../../utils/assert.js'
 import { CONTROL_LANE, WireMux } from '../flowControl/WireMux.js'
 import { countsFrontier, type PathEstimate } from '../flowControl/PathEstimate.js'
 import { encode } from './frame.js'
@@ -26,6 +27,12 @@ type StreamSenderOptions = {
   onTaken?: () => void
 }
 
+/** `sealing`: `last` goes once all that waits went (`seal`); `sealed`: it went, and nothing goes after it. */
+type SealState =
+  | { tag: 'open' }
+  | { tag: 'sealing'; last: Uint8Array<ArrayBuffer>; onSealed: (() => void) | undefined }
+  | { tag: 'sealed' }
+
 /** Sends one direction of a wire over an HTTP stream, which asks for more as it reads: an SSE event stream down, a
  *  streaming upload up. Data waits for the stream to ask and for the path's room, each channel in its lane, the lanes
  *  taking turns a unit at a time; a frame that doesn't fit the room, the largest that goes whole or, while another lane
@@ -43,6 +50,7 @@ class StreamSender {
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
   private written = false
+  private sealState: SealState = { tag: 'open' }
 
   constructor({ path, write, flush, unitBytes, frameBytes, pingInterval, asking, onTaken }: StreamSenderOptions) {
     this.path = path
@@ -62,6 +70,7 @@ class StreamSender {
   /** Sends `frame`: the wire's own as the stream asks, data as its lane, the stream and the path's room allow. A
    *  publish's head goes only with its body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
+    assert(this.sealState.tag === 'open')
     const lane = this.waiting.routeFrame(frame)
     if (lane === CONTROL_LANE && this.asking) {
       this.hand(frame)
@@ -86,6 +95,7 @@ class StreamSender {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void {
+    if (this.sealState.tag !== 'open') return
     const mark = this.path.takeDueMark(performance.now(), 'lossy')
     if (mark !== null) this.send(mark)
   }
@@ -97,19 +107,22 @@ class StreamSender {
   }
 
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of
-   *  each channel's lane in turn, a publish's body right behind its head. */
+   *  each channel's lane in turn, a publish's body right behind its head. Once sealing, the room no longer counts, and
+   *  the last frame goes once nothing else waits. */
   release(): void {
-    if (!this.asking) return
-    const { path, waiting } = this
+    if (!this.asking || this.sealState.tag === 'sealed') return
+    const { path, waiting, sealState } = this
     const next = () => (this.asking ? waiting.shift(CONTROL_LANE) : undefined)
     for (let frame = next(); frame !== undefined; frame = next()) this.hand(frame)
     waiting.settle(CONTROL_LANE)
     if (!this.asking) return this.endPass()
     const { turn, whole } = path.sizes(this.pingInterval())
+    // A sealed wire sends nothing after what waits: pacing it keeps nothing from waiting behind it.
+    const room = sealState.tag === 'open' ? () => path.room() : () => Number.POSITIVE_INFINITY
     let blocked = false
     waiting.turns((lane) => {
       if (!this.asking) return 'held'
-      const handing = waiting.take(lane, () => path.room(), { turn, whole, pieces: true })
+      const handing = waiting.take(lane, room, { turn, whole, pieces: true })
       if (handing === null) {
         blocked ||= waiting.lane(lane) !== undefined
         return 'passed'
@@ -125,6 +138,7 @@ class StreamSender {
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, handing.unit.byteLength), slice)
       return 'went'
     })
+    if (sealState.tag === 'sealing') return this.endSealing(sealState)
     const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
     this.endPass()
@@ -133,14 +147,23 @@ class StreamSender {
     if (this.asking && waiting.size === 0) this.onTaken?.()
   }
 
-  /** Writes the wire's own frames that wait, then `last`, whether the stream asks or not, as the stream ends behind
-   *  them: nothing else that waits goes. */
-  finish(last: Uint8Array<ArrayBuffer>): void {
-    for (let frame = this.waiting.shift(CONTROL_LANE); frame !== undefined; frame = this.waiting.shift(CONTROL_LANE))
-      this.hand(frame)
-    this.waiting.clear()
+  /** Sends all that waits, every lane in turn as the stream asks, then `last`, then runs `onSealed`: nothing is sent
+   *  after it. */
+  seal(last: Uint8Array<ArrayBuffer>, onSealed?: () => void): void {
+    assert(this.sealState.tag === 'open')
+    this.sealState = { tag: 'sealing', last, onSealed }
+    this.release()
+  }
+
+  /** The pass of a sealing sender ends with its last frame where the stream still asks. */
+  private endSealing({ last, onSealed }: Extract<SealState, { tag: 'sealing' }>): void {
+    if (!this.asking) return this.endPass()
+    // With no room to wait for, a pass the stream asks through hands all that waits.
+    assert(this.waiting.size === 0)
     this.hand(last)
     this.endPass()
+    this.sealState = { tag: 'sealed' }
+    onSealed?.()
   }
 
   /** The stream takes what the pass wrote. */

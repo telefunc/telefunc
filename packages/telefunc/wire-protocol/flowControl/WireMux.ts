@@ -1,4 +1,4 @@
-export { WireMux, CONTROL_LANE, FIN_LANE, lossyOf }
+export { WireMux, CONTROL_LANE, lossyOf }
 export type { BufferedWireQueue, Handing, Turn, WireQueue }
 
 import { Fifo } from '../../utils/Fifo.js'
@@ -10,10 +10,8 @@ import { readU16 } from '../wire/header.js'
 import { TAG, isPublishBody, isSequencedTag } from '../wire/tags.js'
 import { PIECE_HEADER_BYTES, sliceBytes } from '../wire/fragments.js'
 
-/** The lanes of what isn't a channel's: the wire's control frames, and the frame that ends a wire's data, which goes
- *  once nothing else waits. */
+/** The lane of what isn't a channel's: the wire's control frames. */
 const CONTROL_LANE = -2
-const FIN_LANE = -1
 
 /** What a server wire holds back for its page, which a broadcast falling behind, or a channel its page left, can let go of. */
 interface WireQueue {
@@ -42,6 +40,8 @@ interface BufferedWireQueue extends WireQueue {
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void
+  /** Sends `last` behind all that waits, as the transport takes it but without the path's room: nothing goes after it. */
+  seal(last: Uint8Array<ArrayBuffer>): void
 }
 
 /** What a lane did with its turn: handed a unit, had none it may hand now, or keeps the turn till it may. */
@@ -162,7 +162,7 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   routeFrame(frame: Uint8Array<ArrayBuffer>): number {
     const tag = frame[0]
     if (isPublishBody(tag)) return this.bodyLane
-    if (!isSequencedTag(tag)) return tag === TAG.FIN ? FIN_LANE : CONTROL_LANE
+    if (!isSequencedTag(tag)) return CONTROL_LANE
     const ix = readU16(frame, 1)
     if (tag === TAG.PUBLISH_TO) this.bodyLane = ix
     return ix
@@ -194,13 +194,12 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
 
   /** Gives the lanes their turns, each in turn order: `serve` hands what lane `lane` may. A lane that went or passed goes
    *  behind the others, or leaves with no unit left. `held` ends the round, as does a whole round with nothing handed.
-   *  FIN's lane passes while any other waits. A lane dropped meanwhile, or a mux emptied, by what a turn handed, takes
-   *  no more turns. */
+   *  A lane dropped meanwhile, or a mux emptied, by what a turn handed, takes no more turns. */
   turns(serve: (lane: number, units: Fifo<Unit>) => Turn): void {
     const { lanes } = this
     let idle = 0
     for (const [key, units] of lanes) {
-      const turn = key === FIN_LANE && lanes.size > 1 ? 'passed' : serve(key, units)
+      const turn = serve(key, units)
       if (this.lanes !== lanes) return
       if (turn === 'held') return
       if (lanes.get(key) !== units) continue
