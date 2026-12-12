@@ -23,7 +23,7 @@ async function transformTelefuncFileServerSide(src: string, id: string, appRootD
     // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
     const extensionImports = getExtensions(appRootDir).server.map((specifier) => `import '${specifier}';`)
     const srcWithImports = [...extensionImports, src].join('\n')
-    codeShield = generateShield(srcWithImports, id, appRootDir, exportList)
+    codeShield = await generateShield(srcWithImports, id, appRootDir, exportList, extensionImports)
   }
 
   const { magicString, getMagicStringResult } = getMagicString(src, id)
