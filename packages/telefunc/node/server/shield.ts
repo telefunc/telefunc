@@ -114,7 +114,8 @@ const argumentShieldsKey = '__telefunc_argumentShields'
 
 type BuiltinShield<T> = StandardSchemaV1<T, T> & { [isVerifierKey]: true }
 /** What `shield.type`'s combinators take: `shield.type.*` validators, and plain `{ field: validator }` objects of them. */
-type BuiltinArg = BuiltinShield<any> | { readonly [field: string]: BuiltinArg }
+type BuiltinArg = BuiltinShield<any> | BuiltinRecord
+type BuiltinRecord = { readonly [field: string]: BuiltinArg; readonly [field: symbol]: never }
 type UnwrapBuiltin<T> = T extends BuiltinShield<infer Value>
   ? Value
   : T extends readonly unknown[]
@@ -375,6 +376,8 @@ function tupleVerifier(elements: unknown[]): Verifier {
     return errorMessages[0]!
   }
   markVerifier(verifier)
+  ;(verifier as Verifier).parse = (input) =>
+    parseItems(input as unknown[], (item, i) => parseRecursive(elements[i], item))
   verifier.toString = () => StringBetter(elements)
   return verifier
 }
@@ -390,6 +393,11 @@ const shieldType = (() => {
       return `${breadcrumbs} is of wrong type`
     }
     markVerifier(verifier)
+    ;(verifier as Verifier).parse = (input) =>
+      parseRecursive(
+        elements.find((el) => verifyRecursive(el, input, '[root]') === true),
+        input,
+      )
     verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
     return verifier as any
   }
@@ -412,6 +420,7 @@ const shieldType = (() => {
       return errorMessages[0]!
     }
     markVerifier(verifier)
+    ;(verifier as Verifier).parse = (input) => parseItems(input as unknown[], (item) => parseRecursive(arrayType, item))
     verifier.toString = () => {
       let s = StringBetter(arrayType)
       if (s.includes(',')) {
@@ -437,6 +446,10 @@ const shieldType = (() => {
       return errorMessages[0]!
     }
     markVerifier(verifier)
+    ;(verifier as Verifier).parse = (input) => {
+      const record = input as Record<string, unknown>
+      return parseFields(record, Object.keys(record), (_, value) => parseRecursive(objectType, value))
+    }
     verifier.toString = () => {
       let s = StringBetter(objectType)
       if (s.includes(',')) {
@@ -576,7 +589,40 @@ function assertBuiltinArg(arg: unknown, combinator: string, path: string): void 
     isPlainObject(arg),
     `[shield.type.${combinator}()] The ${path} should be a ${pc.code('shield.type.*')} validator or a plain ${pc.code('{ field: validator }')} object of them. See https://telefunc.com/shield`,
   )
+  assertUsage(
+    Object.getOwnPropertySymbols(arg).length === 0,
+    `[shield.type.${combinator}()] The ${path} has a symbol key: a ${pc.code('{ field: validator }')} object can only have string keys. See https://telefunc.com/shield`,
+  )
   for (const field of Object.keys(arg)) assertBuiltinArg(arg[field], combinator, `${path}.${field}`)
+}
+
+/** `arg`, which `verifier` accepts, with each declared field it lacks as an own `undefined` instead of an inherited value
+ *  (e.g. `constructor`); a copy only if something in it changes */
+function parseRecursive(verifier: unknown, arg: unknown): unknown {
+  if (isVerifier(verifier)) return verifier.parse ? verifier.parse(arg) : arg
+  if (!isPlainObject(verifier) || !isPlainObject(arg)) return arg
+  return parseFields(arg, Object.keys(verifier), (field, value) => parseRecursive(verifier[field], value))
+}
+function parseFields(
+  record: Record<string, unknown>,
+  fields: string[],
+  parseField: (field: string, value: unknown) => unknown,
+): Record<string, unknown> {
+  let copy: Record<string, unknown> | null = null
+  for (const field of fields) {
+    const isOwn = Object.hasOwn(record, field)
+    const value = isOwn ? record[field] : undefined
+    const parsed = parseField(field, value)
+    if (parsed === value && (isOwn || !(field in record))) continue
+    copy ??= Object.create(Object.getPrototypeOf(record), Object.getOwnPropertyDescriptors(record))
+    // Unlike `copy[field] = parsed`, a `__proto__` field is a property, not the prototype
+    Object.defineProperty(copy, field, { value: parsed, enumerable: true, writable: true, configurable: true })
+  }
+  return copy ?? record
+}
+function parseItems(items: unknown[], parseItem: (item: unknown, i: number) => unknown): unknown[] {
+  const parsed = items.map(parseItem)
+  return parsed.some((item, i) => item !== items[i]) ? parsed : items
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {
@@ -585,6 +631,8 @@ function errorMessage(breadcrumbs: string, is: string, should: string) {
 
 type Verifier = ((input: unknown, breadcrumbs: string) => true | string) & {
   [isVerifierKey]?: true
+  /** What `shield()` passes to the telefunction, from an input the verifier accepts */
+  parse?: (input: unknown) => unknown
   '~standard'?: StandardSchemaV1.Props
 }
 
@@ -599,7 +647,7 @@ function markVerifier(verifier: Verifier) {
     vendor: 'telefunc',
     validate(value) {
       const result = verifier(value, '[root]')
-      return result === true ? { value } : { issues: [{ message: result }] }
+      return result === true ? { value: parseRecursive(verifier, value) } : { issues: [{ message: result }] }
     },
   }
 }

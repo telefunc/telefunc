@@ -47,6 +47,21 @@ describe('shield', () => {
 
     expect(() => t.array(string as never)).toThrow('[shield.type.array()]')
     expect(() => t.optional({ title: string } as never)).toThrow('[shield.type.optional()]')
+    // @ts-expect-error A `{ field: validator }` object has only string keys
+    expect(() => t.array({ [Symbol('key')]: t.string })).toThrow('symbol key')
+
+    // A declared field that a record lacks is `undefined`, not the inherited `Object.prototype.constructor`
+    const input = JSON.parse('{}')
+    const constructorType = shield(
+      t.optional({ constructor: t.optional(t.string) }),
+      async (x) => typeof x?.constructor,
+    )
+    expect(await constructorType(input)).toBe('undefined')
+    expect(Object.hasOwn(input, 'constructor')).toBe(false)
+    const constructorTypes = shield(t.array({ constructor: t.optional(t.string) }), async (xs) =>
+      xs.map((x) => typeof x.constructor),
+    )
+    expect(await constructorTypes(JSON.parse('[{}, { "constructor": "a" }]'))).toEqual(['undefined', 'string'])
   })
 
   it('shield - Standard Schema', async () => {
