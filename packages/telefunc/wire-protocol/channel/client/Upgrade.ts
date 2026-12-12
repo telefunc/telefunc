@@ -10,6 +10,7 @@ import {
   UPGRADE_RETRY_MAX_MS,
 } from '../../constants.js'
 import { encode } from '../../wire/frame.js'
+import type { ReadyPayload } from '../../wire/payloads.js'
 import { TAG } from '../../wire/tags.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
@@ -47,9 +48,9 @@ type UpgradeSource = ClientChannelTransport & {
 type UpgradeTarget = ClientChannelTransport & {
   /** Opens a probe that sends by the session's `pingInterval`, or none once `signal` aborts: one still opening closes. */
   probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null>
-  /** The probe becomes the transport. Till the server's COMMITTED, it sends `earlyBytes` of what the server holds for
-   *  the commit, and holds the rest. */
-  adoptProbe(earlyBytes: number): void
+  /** The probe becomes the transport. Till the server's COMMITTED, it sends the READY's `earlyBytes` of what the server
+   *  holds for the commit, and holds the rest. */
+  adoptProbe(ready: ReadyPayload): void
 }
 
 /** The connection an upgrade moves from its SSE wire to a WebSocket. */
@@ -75,8 +76,8 @@ type UpgradeState =
   | {
       tag: 'probing'
       abort: AbortController
-      /** The early bytes of the READY, or null where the attempt ended first. */
-      settleReady: (earlyBytes: number | null) => void
+      /** The READY, or null where the attempt ended first. */
+      settleReady: (ready: ReadyPayload | null) => void
       /** Keeps the probe alive once it opened. */
       heartbeat: Heartbeat | null
     }
@@ -133,21 +134,21 @@ class Upgrade implements ProbeOwner {
     this.oldRound = options.oldRound
     this.newRound = 0
     const abort = new AbortController()
-    const ready = createDeferred<number | null>()
+    const ready = createDeferred<ReadyPayload | null>()
     this.state = { tag: 'probing', abort, settleReady: ready.resolve, heartbeat: null }
     abort.signal.addEventListener('abort', () => ready.resolve(null), { once: true })
-    let earlyBytes: number | null = null
+    let payload: ReadyPayload | null = null
     try {
-      earlyBytes = await this.prepare(to, abort, ready.promise, options)
+      payload = await this.prepare(to, abort, ready.promise, options)
     } finally {
       // The attempt's one exit short of the seal: its probe goes with `to`, and the old wire was never touched.
-      if (earlyBytes === null) {
+      if (payload === null) {
         abort.abort()
         to.dispose()
         if (this.probes(abort)) this.fail()
       }
     }
-    if (earlyBytes !== null) this.seal(from, to, options.attempt, earlyBytes)
+    if (payload !== null) this.seal(from, to, options.attempt, payload)
   }
 
   /** How long a step of `n` round trips waits: three times as long, the loss margin of RFC 9000 §8.2.4, within
@@ -157,14 +158,14 @@ class Upgrade implements ProbeOwner {
     return Math.min(UPGRADE_PATIENCE_MAX_MS, Math.max(UPGRADE_PATIENCE_MIN_MS, n * 3 * round))
   }
 
-  /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on it: the early bytes its READY
-   *  grants, or null where the attempt ended first. */
+  /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on it: its READY, or null where
+   *  the attempt ended first. */
   private async prepare(
     to: UpgradeTarget,
     abort: AbortController,
-    ready: Promise<number | null>,
+    ready: Promise<ReadyPayload | null>,
     { sessionId, attempt, pingInterval }: AttemptOptions,
-  ): Promise<number | null> {
+  ): Promise<ReadyPayload | null> {
     // TCP, TLS and the HTTP upgrade: TLS 1.2 adds one.
     const openDeadline = setTimeout(() => abort.abort(), this.patience(4))
     const openStartedAt = performance.now()
@@ -185,12 +186,12 @@ class Upgrade implements ProbeOwner {
     const readyDeadline = setTimeout(() => abort.abort(), this.patience(1))
     const preparedAt = performance.now()
     probe.send(encode.prepare({ sessionId, attempt }))
-    const earlyBytes = await ready
+    const payload = await ready
     clearTimeout(readyDeadline)
     heartbeat.stop()
     if (!this.probes(abort)) return null
     this.newRound = performance.now() - preparedAt
-    return earlyBytes
+    return payload
   }
 
   /** The attempt under `abort` is the one probing. */
@@ -199,9 +200,9 @@ class Upgrade implements ProbeOwner {
   }
 
   /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport. */
-  private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, earlyBytes: number): void {
+  private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, ready: ReadyPayload): void {
     from.seal(encode.barrier(attempt))
-    to.adoptProbe(earlyBytes)
+    to.adoptProbe(ready)
     const patienceMs = this.patience(1)
     this.state = {
       tag: 'switching',
@@ -290,8 +291,7 @@ class Upgrade implements ProbeOwner {
 
   onProbeFrame(frame: ReceivedFrame): void {
     const u = this.state
-    if (u.tag === 'probing' && frame.tag === TAG.READY && frame.payload !== null)
-      u.settleReady(frame.payload.earlyBytes)
+    if (u.tag === 'probing' && frame.tag === TAG.READY && frame.payload !== null) u.settleReady(frame.payload)
   }
 
   onProbeClosed(): void {

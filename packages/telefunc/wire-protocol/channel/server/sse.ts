@@ -9,7 +9,7 @@ import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTele
 import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
-import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
+import { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter } from '../../wire/FrameReader.js'
 import { getChannelMux } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
 import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport, SessionHold, WireClose } from './ChannelMux.js'
@@ -114,13 +114,14 @@ class SseServerTransport {
   }
 
   private async dispatch(
-    { connId, kind }: SseRequestMetadata,
+    metadata: SseRequestMetadata,
     reader: FrameReader,
     useNodeStream: boolean,
     request: Request,
   ): Promise<SseChannelHttpResponse> {
+    const { connId } = metadata
     try {
-      switch (kind) {
+      switch (metadata.kind) {
         case 'streamResponse':
           return await this.handleStreamResponsePost(connId, reader, useNodeStream)
         case 'streamRequest':
@@ -129,10 +130,11 @@ class SseServerTransport {
           return this.handleClosePost(connId)
         case 'batch':
           return await this.handleBatchPost(connId, reader, request.signal)
+        case 'uplink':
+          return await this.handleUplinkPost(connId, metadata.index, reader, request.signal)
       }
     } catch (err) {
-      // A body that ends mid-frame is the client's: refused, quietly. Anything else is our bug — rethrow so the request
-      // pipeline (`runTelefunc`) logs it and masks it as a 500.
+      // Refuse a body that ends mid-frame and let the caller report any unexpected error as a 500.
       if (err instanceof StreamTruncatedError) return refuse(REFUSED.truncated)
       throw err
     }
@@ -205,6 +207,27 @@ class SseServerTransport {
       await this.drain(wire, reader, null)
     } finally {
       await this.settlePendingDispatches(wire)
+    }
+  }
+
+  private async handleUplinkPost(
+    connId: string,
+    index: number,
+    reader: FrameReader,
+    signal: AbortSignal,
+  ): Promise<SseChannelHttpResponse> {
+    const chain = this.mux.uploadChain(connId)
+    if (chain === undefined) {
+      reader.letGo()
+      return refuse(REFUSED.noWire)
+    }
+    switch (await chain.read(index, reader, signal)) {
+      case 'ok':
+        return okResponse()
+      case 'truncated':
+        return refuse(REFUSED.truncated)
+      case 'no-wire':
+        return refuse(REFUSED.noWire)
     }
   }
 
@@ -441,16 +464,7 @@ class SseServerTransport {
     wire.resolveReady()
     const readOff = pingDeadline(this.mux.pingInterval, CHANNEL_TRANSPORT.SSE)
     wire.events.close(refused === null ? null : encode.end(wireEnd(refused)), readOff)
-    const { bodies } = wire
-    // Each request's own read awaits the same read-off, and takes its failure.
-    for (const body of bodies) body.discardRest('server').catch(() => {})
-    // Also with no body under read: a request that found the wire just before its end may yet start reading one. The
-    // timer holds the bodies alone, not the closed wire.
-    unrefTimer(
-      setTimeout(() => {
-        for (const body of bodies) body.letGo()
-      }, readOff),
-    )
+    letGoAfter(wire.bodies, readOff)
   }
 }
 

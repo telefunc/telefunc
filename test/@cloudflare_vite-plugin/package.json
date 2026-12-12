@@ -3,6 +3,7 @@
     "dev": "rm -rf ./node_modules/.vite && vike dev",
     "build": "vike build",
     "preview": "vike build && vike preview",
+    "preview:uplink": "vike build && node preview-uplink.mjs",
     "deploy": "vike build && wrangler deploy",
     "cf-typegen": "wrangler types"
   },

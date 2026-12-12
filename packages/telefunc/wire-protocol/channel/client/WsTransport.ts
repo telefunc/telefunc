@@ -17,14 +17,17 @@ import { SocketSender } from '../../wire/SocketSender.js'
 import { TAG, isPublishBody } from '../../wire/tags.js'
 import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
 import { WireLink } from './WireLink.js'
-import type { ReconciledPayload } from '../../wire/payloads.js'
+import type { ReadyPayload, ReconciledPayload, UploadChainOffer } from '../../wire/payloads.js'
 import type { OutboundFrame } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import type { Session } from './Session.js'
+import { pinnedUploadUrl, type Session } from './Session.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
+import { pingDeadline } from '../../wire/pingDeadline.js'
+import { UploadChain, pageLeftUploadReason, type UploadChainEnd, type UploadChainOptions } from './UploadChain.js'
+import type { WireFetch } from './postWire.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
@@ -33,19 +36,25 @@ type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>
 type ReadFrames = ReceivedFrame[]
 
 /** One WebSocket's frames each way: its sender and the path it measures, its link, which tells the server what the page
- *  read and grants, and the frames that come in pieces. */
+ *  read and grants, and the frames that come in pieces. Once its uploads carry its uplink, its sender's messages go on
+ *  them. */
 class PageSocket {
   readonly sender: SocketSender
   readonly link: WireLink
+  private readonly ws: WebSocket
+  /** Set once: a socket whose uploads failed to open keeps its uplink. */
+  private uploadChain: UploadChain | null = null
   private readonly fragments = new Fragments()
   private readonly pair = pairPublishes()
   /** The PIECE of a publish's body whose bytes are the next message: the body every subscriber's wire sends. */
   private bodyPiece: PieceFrame | null = null
 
   constructor(ws: WebSocket, pingInterval: number, onRoom: () => void) {
+    this.ws = ws
     // A closing socket would discard the message with a console error: the replay resends what the page sent.
     const send = (message: Uint8Array<ArrayBuffer>) => {
-      if (ws.readyState <= WebSocket.OPEN) ws.send(message)
+      if (this.uploadChain?.switched) this.uploadChain.send(message)
+      else if (ws.readyState <= WebSocket.OPEN) ws.send(message)
     }
     this.sender = new SocketSender({ socket: { send }, owner: { onRoom }, pingInterval, gathersData: false })
     this.link = new WireLink(this.sender.path, (frame, urgency) => {
@@ -128,9 +137,59 @@ class PageSocket {
     if (paired !== null) read.push(paired)
   }
 
+  /** The streaming POSTs its uplink moves to, once the server offered them. */
+  get uploads(): UploadChain | null {
+    return this.uploadChain
+  }
+
+  /** Moves its uplink to streaming POSTs, unless the server offered them before. */
+  startUploads(options: Omit<UploadChainOptions, 'leaveSocket'>): void {
+    if (this.uploadChain !== null) return
+    const { ws } = this
+    this.uploadChain = new UploadChain({
+      ...options,
+      leaveSocket: () => {
+        if (ws.readyState !== WebSocket.OPEN) return false
+        try {
+          ws.send(encode.fin())
+          return true
+        } catch {
+          return false
+        }
+      },
+    })
+  }
+
+  /** The page left for good. Uploads that carry its uplink end with the close, which names the last one. */
+  closeForPageHide(): void {
+    const { uploads } = this
+    if (uploads?.carries) {
+      this.sender.flush()
+      // An upload that fails as it takes the flushed messages ends them all.
+      if (uploads.carries) return this.ws.close(WS_CLOSE_PAGE_LEFT, pageLeftUploadReason(uploads.endForPageHide()))
+    }
+    uploads?.abort()
+    this.ws.close(WS_CLOSE_PAGE_LEFT)
+  }
+
+  /** The connection ends for good. Uploads that carry its uplink end first, and the close names the last one unless
+   *  the server confirmed them all within `timeoutMs`. */
+  closeForLeave(timeoutMs: number): void {
+    this.sender.flush()
+    const { uploads } = this
+    if (uploads?.carries) void closeAfterUploads(this.ws, uploads, timeoutMs)
+    else {
+      try {
+        this.ws.close(WS_CLOSE_PAGE_LEFT)
+      } catch {}
+    }
+    this.close()
+  }
+
   close(): void {
     this.sender.close()
     this.fragments.clear()
+    this.uploadChain?.abort()
   }
 }
 
@@ -141,6 +200,7 @@ const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
 type WsTransportOptions = {
   session: Session
+  uploadRequests: WireFetch | null
   owner: TransportOwner
 }
 
@@ -154,18 +214,23 @@ class WsTransport implements UpgradeTarget {
   private probed: PendingProbe | null = null
   private socket: SocketState = IDLE_SOCKET
   /** The wire the page left, still read until the next takes over; its sender's timers may still send. */
-  private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
+  private abandoned: { ws: WebSocket; socket: PageSocket; usedUploads: boolean } | null = null
   private drainCallbacks: Array<() => void> = []
   private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it, on this wire or on the one an upgrade moves the session from. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
+  /** The uploads an adopted probe's READY offered, which its uplink moves to once the upgrade commits. */
+  private uploadsAtCommit: UploadChainOffer | null = null
 
   private readonly session: Session
+  private readonly uploadRequests: WireFetch | null
+  private uploadsRefused = false
   private readonly owner: TransportOwner
 
-  constructor({ session, owner }: WsTransportOptions) {
+  constructor({ session, uploadRequests, owner }: WsTransportOptions) {
     this.owner = owner
     this.session = session
+    this.uploadRequests = uploadRequests
     // React Native has a `window` without `addEventListener`.
     globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
@@ -186,9 +251,10 @@ class WsTransport implements UpgradeTarget {
     if (event.persisted) return
     this.letGoConnecting()
     try {
-      if (this.socket.tag === 'open') this.socket.ws.close(WS_CLOSE_PAGE_LEFT)
+      if (this.socket.tag === 'open') this.socket.socket.closeForPageHide()
     } catch {}
     this.probed?.pageLeft()
+    this.abandonedPageLeft()
   }
 
   async probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null> {
@@ -218,12 +284,13 @@ class WsTransport implements UpgradeTarget {
     return probe
   }
 
-  adoptProbe(earlyBytes: number): void {
+  adoptProbe({ earlyBytes, uploadChain }: ReadyPayload): void {
     const probed = this.probed
     assert(probed !== null)
     this.probed = null
     const { ws, socket } = probed.handOver()
     socket.sender.limitEarly(earlyBytes)
+    this.uploadsAtCommit = uploadChain ?? null
     this.setupHandlers(ws, socket)
   }
 
@@ -316,7 +383,11 @@ class WsTransport implements UpgradeTarget {
       if (frame.tag === TAG.PONG) {
         this.heartbeatOf(ws)?.resetPong()
         this.owner.onTransportPong(frame.ended)
+      } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
+        socket.uploads?.acknowledged(frame.uploadIndex)
       } else {
+        // A bare READY: the upgrade committed, so this socket holds the session from here.
+        if (frame.tag === TAG.READY) this.startOfferedUploads()
         this.owner.onTransportFrame(frame, this, ws === this.abandoned?.ws)
       }
     }
@@ -331,7 +402,8 @@ class WsTransport implements UpgradeTarget {
     }
     ws.onclose = ({ code, reason }: CloseEvent) => {
       socket.close()
-      if (this.socket.tag === 'open' && this.socket.ws === ws) this.socket = IDLE_SOCKET
+      if (this.socket.tag !== 'open' || this.socket.ws !== ws) return
+      this.socket = IDLE_SOCKET
       this.settleDrained()
       // The server encodes a refusal in the close reason.
       if (code === WS_CLOSE_REFUSED) this.owner.onTransportClosed(this, endOfWire(reason))
@@ -393,12 +465,12 @@ class WsTransport implements UpgradeTarget {
     return this.pageSocketNow.link
   }
 
-  /** What its socket holds unsent, and what its sender hasn't handed it. */
+  /** What its socket or its uploads hold unsent, and what its sender hasn't handed them. */
   bufferedAmount(): number {
     const socket = this.socket
     if (socket.tag === 'idle') return 0
     const buffered = socket.tag === 'open' ? socket.ws.bufferedAmount : 0
-    return buffered + socket.socket.sender.unhandedBytes
+    return buffered + (socket.socket.uploads?.liveQueuedBytes ?? 0) + socket.socket.sender.unhandedBytes
   }
 
   /** What waits behind the rest of a frame, which goes whole. */
@@ -412,7 +484,8 @@ class WsTransport implements UpgradeTarget {
     const { ws, socket: pageSocket } = socket
     this.socket = IDLE_SOCKET
     this.closeAbandonedTransport()
-    this.abandoned = { ws, socket: pageSocket }
+    pageSocket.uploads?.abort()
+    this.abandoned = { ws, socket: pageSocket, usedUploads: pageSocket.uploads?.switched ?? false }
     ws.onopen = ws.onerror = null
     ws.onclose = () => pageSocket.close()
     this.settleDrained()
@@ -434,6 +507,45 @@ class WsTransport implements UpgradeTarget {
     this.pingInterval = ctrl.pingInterval
     this.pageSocketNow.sender.setPingInterval(this.pingInterval)
     this.probed?.setPingInterval(this.pingInterval)
+    if (ctrl.uploadChain !== undefined) this.startUploads(ctrl.uploadChain)
+  }
+
+  private startOfferedUploads(): void {
+    const offer = this.uploadsAtCommit
+    this.uploadsAtCommit = null
+    if (offer !== null) this.startUploads(offer)
+  }
+
+  private startUploads({ id, home }: UploadChainOffer): void {
+    const state = this.socket
+    const requests = this.uploadRequests
+    if (state.tag !== 'open' || requests === null || this.uploadsRefused) return
+    const { socket } = state
+    const url = pinnedUploadUrl(state.ws.url, home)
+    socket.startUploads({
+      id,
+      requests: { ...requests, url: () => url },
+      openTimeoutMs: pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS),
+      onEnded: (end) => this.uploadsEnded(socket, end),
+    })
+  }
+
+  private uploadsEnded(socket: PageSocket, end: UploadChainEnd): void {
+    const state = this.socket
+    if (state.tag !== 'open' || state.socket !== socket) return
+    if (end.kind !== 'wrong-wire-version' && end.sticky) this.uploadsRefused = true
+    // Uploads that never took the uplink leave it on the socket.
+    if (end.kind === 'probe-failed') return
+    this.abandonActiveTransport()
+    this.owner.onTransportClosed(this, { kind: end.kind === 'wire-lost' ? 'lost' : end.kind })
+  }
+
+  /** The page leaves for good: so does the wire it left, where uploads carried its uplink. */
+  private abandonedPageLeft(): void {
+    const abandoned = this.abandoned
+    if (!abandoned?.usedUploads || abandoned.ws.readyState !== WebSocket.OPEN) return
+    abandoned.ws.close(WS_CLOSE_PAGE_LEFT)
+    this.closeAbandonedTransport()
   }
 
   sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
@@ -458,24 +570,34 @@ class WsTransport implements UpgradeTarget {
   }
 
   dispose(): void {
+    assert(this.socket.tag !== 'open')
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.discard()
-    const socket = this.socket
-    this.socket = IDLE_SOCKET
-    if (socket.tag === 'open') {
-      const { ws, socket: pageSocket } = socket
-      pageSocket.sender.flush()
-      pageSocket.close()
-      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      try {
-        ws.close(WS_CLOSE_PAGE_LEFT)
-      } catch {}
-    }
     this.closeAbandonedTransport()
     this.settleDrained()
   }
+
+  leave(): void {
+    const socket = this.socket
+    if (socket.tag === 'open') {
+      this.socket = IDLE_SOCKET
+      const { ws } = socket
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
+      socket.socket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
+    }
+    this.abandonedPageLeft()
+    this.dispose()
+  }
+}
+
+async function closeAfterUploads(ws: WebSocket, uploads: UploadChain, timeoutMs: number): Promise<void> {
+  const { finalIndex, outcome } = await uploads.finish(timeoutMs)
+  try {
+    if (outcome === 'verified') ws.close(WS_CLOSE_PAGE_LEFT)
+    else ws.close(WS_CLOSE_PAGE_LEFT, pageLeftUploadReason(finalIndex))
+  } catch {}
 }
 
 /** A WebSocket and its `PageSocket`, the probe's own till the transport adopts them. Once open, it reports to `owner`. */
