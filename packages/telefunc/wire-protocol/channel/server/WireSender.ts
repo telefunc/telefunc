@@ -178,11 +178,13 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** `SocketSenderOwner`: the path took more. */
   onRoom(): void {
+    if (this.state !== 'open' || this.owed) return
     this.roomWakes.wakeAll()
   }
 
   wakeOnRoom(wake: () => void): void {
     if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
+    if (this.owed) return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.waitsForRoom()
     else mode.queue.waitsForRoom()
@@ -270,10 +272,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** The RECONCILED goes ahead of what was held, and that follows, in order; then the lossy values that waited for it. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
-    this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
-    this.roomWakes.wakeAll()
+    this.owed = false
+    this.onRoom()
   }
 
   get isOpen(): boolean {

@@ -200,8 +200,8 @@ class PathEstimate {
   }
 
   /** Takes the RECEIPT_REQ due at `now` after what was just handed, if any. Where `blocked` with bytes in flight, by data
-   *  that waits for room an ask, by a lossy value a prompt mark, as only a receipt frees room, unless a mark its receiver
-   *  answers at once is unanswered. Otherwise a prompt mark: while contested, a round after the last mark, so that each
+   *  that waits for room an ask, by a lossy value a prompt mark, as only a receipt frees room, unless a mark as urgent
+   *  (`answering`) is unanswered. Otherwise a prompt mark: while contested, a round after the last mark, so that each
    *  round is timed; else once half the send-ahead went unmarked, or for the second mark of a busy run before a rate is
    *  measured, so that its train is timed at both ends. Else, where a lossy value went, a riding mark, a round after the
    *  last, and no sooner than the receiver could tell a queue from its own wait. A prompt mark goes a feedback floor
