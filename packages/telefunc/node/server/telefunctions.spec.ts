@@ -38,9 +38,9 @@ describe('serve({ telefunctions })', () => {
       '"x"',
     )
     // Undeclared fields are dropped
-    expect(await (await call({ name: 'count', args: [{ a: 1, constructor: 'x' }] }, telefunctions)).getBody()).toBe(
-      await (await call({ name: 'count', args: [{ a: 1 }] }, telefunctions)).getBody(),
-    )
+    const response = await call({ name: 'count', args: [{ a: 1, constructor: 'x' }] }, telefunctions)
+    expect(response.statusCode).toBe(200)
+    expect(await response.getBody()).toBe('{"ret":{"a":1}}')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     expect((await call({ name: 'repeat', args: [2, 3] }, telefunctions)).statusCode).toBe(422)

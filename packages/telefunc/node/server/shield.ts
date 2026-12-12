@@ -137,13 +137,9 @@ type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, in
  *
  * https://telefunc.com/shield
  */
-function shield<
-  const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]],
-  Return extends TelefunctionReturn,
-  This = unknown,
->(
-  ...args: [...shieldArgs: ShieldArgs, handler: (this: This, ...args: InferOutputs<ShieldArgs>) => Return]
-): (this: This, ...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], Return extends TelefunctionReturn>(
+  ...args: [...shieldArgs: ShieldArgs, handler: (this: void, ...args: InferOutputs<ShieldArgs>) => Return]
+): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
 function shield(...args: unknown[]): Function {
   const handler = args.pop()
   assertUsage(
@@ -181,17 +177,17 @@ function unwrapParsed(parsed: unknown[] | string): unknown[] {
 /** Validates a call from the server. `runTelefunc()` validates a call from a client with `parse()`, then calls the handler itself. */
 function callValidated(handler: Function, validate: (args: unknown[]) => unknown[] | Promise<unknown[]>): Function {
   if (handler instanceof AsyncGeneratorFunction) {
-    return async function* (this: unknown, ...telefunctionArgs: unknown[]) {
+    return async function* (...telefunctionArgs: unknown[]) {
       const context = getRawContext()
-      const generator: AsyncGenerator<unknown> = handler.apply(this, await validate(telefunctionArgs))
+      const generator: AsyncGenerator<unknown> = handler.apply(null, await validate(telefunctionArgs))
       return yield* withContextOnFirstPull(generator, context)
     }
   }
-  return function (this: unknown, ...telefunctionArgs: unknown[]) {
+  return function (...telefunctionArgs: unknown[]) {
     try {
       const parsedArgs = validate(telefunctionArgs)
-      if (isPromise(parsedArgs)) return callAfterValidation(handler, this, parsedArgs, getRawContext())
-      const result = handler.apply(this, parsedArgs)
+      if (isPromise(parsedArgs)) return callAfterValidation(handler, parsedArgs, getRawContext())
+      const result = handler.apply(null, parsedArgs)
       // A function that returns an async generator keeps returning it when validation passes synchronously
       return isAsyncGenerator(result) ? result : Promise.resolve(result)
     } catch (err) {
@@ -218,15 +214,16 @@ function withContextOnFirstPull(
     return: (value?: unknown) => generator.return(value),
   }
 }
-async function callAfterValidation(
-  handler: Function,
-  thisArg: unknown,
-  parsedArgs: Promise<unknown[]>,
-  context: Context | null,
-) {
+async function callAfterValidation(handler: Function, parsedArgs: Promise<unknown[]>, context: Context | null) {
   const args = await parsedArgs
   // We restore the caller's context because the handler starts after validation, outside of the caller's synchronous call
-  return restoreContext(context, () => handler.apply(thisArg, args))
+  const result = restoreContext(context, () => handler.apply(null, args))
+  // This function returns a promise, which can't be the async generator the telefunction's type says it returns
+  assertUsage(
+    !isAsyncGenerator(result),
+    `[shield()] A telefunction that returns an async generator should be defined as ${pc.code('async function*')}. See https://telefunc.com/shield`,
+  )
+  return result
 }
 
 type ShieldWrapper = {

@@ -175,6 +175,8 @@ describe('shield', () => {
     shield(t.tuple(t.string, t.number), async (pair) => {
       expectTypeOf(pair).toEqualTypeOf<[string, number]>()
     })
+    // @ts-expect-error A telefunction is called without `this`
+    shield(t.string, async function (this: { x: number }, _s) {})
 
     function myTelefunction(
       _a: { a: number },
