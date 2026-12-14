@@ -41,9 +41,9 @@ describe('generateShield batch path', () => {
     const bNumber = `export async function b(x: number) {}\n`
     const dir = createApp({ 'a.telefunc.ts': a, 'b.telefunc.ts': bString })
 
-    expect(await shieldFor(dir, 'a.telefunc.ts', a)).toContain('__telefunc_shield(a, [__telefunc_t.string]')
-    expect(await shieldFor(dir, 'b.telefunc.ts', bNumber)).toContain('__telefunc_shield(b, [__telefunc_t.number]')
-    expect(await shieldFor(dir, 'a.telefunc.ts', a)).toContain('__telefunc_shield(a, [__telefunc_t.number]')
+    expect(await shieldFor(dir, 'a.telefunc.ts', a)).toContain('__applyShield(a, [__telefunc_t.string]')
+    expect(await shieldFor(dir, 'b.telefunc.ts', bNumber)).toContain('__applyShield(b, [__telefunc_t.number]')
+    expect(await shieldFor(dir, 'a.telefunc.ts', a)).toContain('__applyShield(a, [__telefunc_t.number]')
   })
 
   it('a file that breaks the batch does not block the other files', async () => {
@@ -53,7 +53,7 @@ describe('generateShield batch path', () => {
       'bad.telefunc.ts': `export async function bad(cb: () => '') {}\n`,
     })
 
-    expect(await shieldFor(dir, 'good.telefunc.ts', good)).toContain('__telefunc_shield(good, [__telefunc_t.string]')
+    expect(await shieldFor(dir, 'good.telefunc.ts', good)).toContain('__applyShield(good, [__telefunc_t.string]')
   })
 
   it('a file is served the shield of the tsconfig that owns it, whichever batch runs first', async () => {
@@ -76,7 +76,7 @@ describe('generateShield batch path', () => {
 
     // The root tsconfig's batch also loads app/app.telefunc.ts, where `#t` doesn't resolve.
     await shieldFor(dir, 'root.telefunc.ts', root)
-    expect(await shieldFor(dir, 'app/app.telefunc.ts', app)).toContain('__telefunc_shield(app, [__telefunc_t.number]')
+    expect(await shieldFor(dir, 'app/app.telefunc.ts', app)).toContain('__applyShield(app, [__telefunc_t.number]')
   })
 
   it('a tsconfig without `strict` reports the usage error', async () => {
@@ -98,8 +98,8 @@ describe('generateShield batch path', () => {
     vi.stubEnv('TELEFUNC_SHIELD_DEBUG', '1')
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     try {
-      expect(await shieldFor(dir, 'one.telefunc.ts', one, extensionImports)).toContain('__telefunc_shield(one,')
-      expect(await shieldFor(dir, 'two.telefunc.ts', two, extensionImports)).toContain('__telefunc_shield(two,')
+      expect(await shieldFor(dir, 'one.telefunc.ts', one, extensionImports)).toContain('__applyShield(one,')
+      expect(await shieldFor(dir, 'two.telefunc.ts', two, extensionImports)).toContain('__applyShield(two,')
       const misses = stderr.mock.calls.filter(([line]) => String(line).includes('cache miss after batch'))
       expect(misses).toEqual([])
     } finally {
