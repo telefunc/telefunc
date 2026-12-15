@@ -188,9 +188,7 @@ await db.orm.public.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live
 
 `.live()` runs the query and resolves to a `Live<Todo[]>`: the rows are its `data`. Reads without `.live()`, and writes, run as before.
 
-> Forgetting `.live()` is a type error where the client uses the telefunction: `live()` and `watch()` below take a telefunction returning a `Live`.
-
-> Calling `onGetTodos()` yourself gives the rows once, in `data`. To follow them, use `live()` or `watch()`.
+> Forgetting `.live()` is a type error where the client uses the telefunction: `watch()` below takes a telefunction returning a `Live`.
 
 ### With TanStack Query
 
@@ -199,20 +197,22 @@ await db.orm.public.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live
 // Environment: client
 
 import { useQuery } from '@tanstack/react-query'
-import { live } from '@telefunc/live/tanstack-query'
+import { watch } from '@telefunc/live/tanstack-query'
 import { onGetTodos } from './TodoList.telefunc'
 
 const { data: todos } = useQuery({
   queryKey: ['todos', userId],
-  queryFn: live(onGetTodos, userId),
+  queryFn: watch(onGetTodos, userId),
 })
 ```
 
-`todos` is the rows. The query refetches when a write changes the rows `onGetTodos()` read.
+`todos` is the rows. The query's data updates when a write changes the rows `onGetTodos()` read.
 
-> `live()` wraps the `queryFn` and imports only `@tanstack/query-core`, no framework adapter. Its end-to-end tests use React.
+> `watch()` wraps the `queryFn` and imports only `@tanstack/query-core`, no framework adapter. Its end-to-end tests use React.
 
-> A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live, whatever its `staleTime` in milliseconds. `live()` throws on a query with `staleTime: 'static'`: TanStack Query never refetches it.
+> A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live, whatever its `staleTime` in milliseconds. `watch()` throws on a query with `staleTime: 'static'`: TanStack Query never refetches it.
+
+> When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
 
 ### Without a library
 
@@ -220,17 +220,39 @@ const { data: todos } = useQuery({
 // TodoList.ts
 // Environment: client
 
-import { watch } from '@telefunc/live/client'
 import { onGetTodos } from './TodoList.telefunc'
 
-const stop = watch(onGetTodos, [userId], (todos) => render(todos))
+const todos = await onGetTodos(userId)
+render(todos.data)
+todos.onChange(() => render(todos.data))
 ```
 
-`watch()` calls the telefunction, passes the rows to your callback, and calls it again each time they change. Call `stop()` when you no longer show them.
+In the browser, the `Live` calls your telefunction again each time a write changes its rows, then calls your `onChange()` callbacks. Call `todos.close()` when you no longer show them.
 
-> At most one call runs at a time: changes arriving while it runs lead to one more call after it.
+With React:
 
-> On the server (SSR), `watch()` does nothing: it starts in the browser.
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import { useSyncExternalStore } from 'react'
+
+const rows = useSyncExternalStore(todos.onChange, () => todos.data)
+```
+
+A refetch that fails closes the `Live`, with the error your telefunction threw:
+
+```ts
+todos.onClose((err) => {
+  if (err) showError(err)
+})
+```
+
+> At most one call runs at a time: changes arriving while it runs lead to one more call after it. While the server can't be reached, the `Live` keeps trying.
+
+> `onChange()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
+
+> Called on the server (SSR), `onGetTodos()` gives the rows it read, which don't change.
 
 ### Derived values
 
@@ -254,6 +276,24 @@ export async function onGetOpenCount(userId: number) {
 The derived value changes when a value its callback read changes.
 
 > `derived()` runs the callback once. When a value it read changes, the client calls your telefunction again.
+
+A telefunction returns a `Live` as its value, not inside an object or an array. To return several, combine them with `derived()`:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { eq } from 'drizzle-orm'
+import { db } from './database'
+import { todos, users } from './schema'
+
+export async function onGetTodoList(userId: number) {
+  const todoRows = await db.select().from(todos).where(eq(todos.userId, userId)).live()
+  const userRows = await db.select().from(users).where(eq(users.id, userId)).live()
+  return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
+}
+```
 
 
 ## What refetches
