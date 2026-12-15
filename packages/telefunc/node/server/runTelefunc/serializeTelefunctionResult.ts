@@ -135,7 +135,7 @@ class ResponseValues {
     for (const staged of this.staged ?? []) this.start(staged)
     const streams = this.inline !== null || Boolean(this.staged?.some((staged) => staged.producer))
     const channels = this.staged !== null
-    // The client reads an aborted call's response as it is: `{ ret, abort: true }`.
+    // Aborted calls stay unwrapped; the client reads 403 text directly with `parse()`.
     const namesCarried = !run.telefunctionAborted
     if (this.inline === null) {
       return {
