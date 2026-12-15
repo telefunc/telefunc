@@ -80,9 +80,16 @@ async function readResponse(response: Response, callContext: CallContext) {
     // The call fails before it hands out anything: what it sent and got ends.
     if (bodyStreamReader) bodyStreamReader.cancel()
     else body?.cancel().catch(() => {})
-    for (const close of callContext.requestCloseHandlers) close()
+    for (const close of callContext.requestCloseHandlers) closeBestEffort(close)
     throw err
   }
+}
+
+/** Ends a value of a failing call: a `close()` that fails mustn't replace the call's error. */
+function closeBestEffort(close: CloseHandler): void {
+  try {
+    void Promise.resolve(close()).catch(() => {})
+  } catch {}
 }
 
 /** A response whose value carries streams or channels comes as `[carries, value]`, a plain one as its value. */
@@ -195,7 +202,7 @@ async function reviveResponse(
     }
     demuxer?.valuesHandedOut()
   } catch (err) {
-    for (const close of allCloseHandlers) close()
+    for (const close of allCloseHandlers) closeBestEffort(close)
     throw err
   }
   if (!isObject(parsed)) return parsed
