@@ -2,6 +2,7 @@
 // when it went stale. Registered when `@telefunc/live` is imported, which telefunc does for every `.telefunc` file.
 
 import { config } from 'telefunc'
+import { isObject } from 'telefunc/__internal'
 import type { ReplacerType, ServerReplacerContext, TypeContract } from 'telefunc'
 import { assertUsage } from '../assert.js'
 import { LIVE, type LiveCell } from '../live.js'
@@ -11,7 +12,7 @@ type LiveContract = TypeContract<LiveCell<unknown>, unknown, { data: unknown; ch
 
 const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
   prefix: LIVE_PREFIX,
-  detect: (value): value is LiveCell<unknown> => typeof value === 'object' && value !== null && LIVE in value,
+  detect: (value): value is LiveCell<unknown> => isObject(value) && LIVE in value,
   replace(live, context) {
     assertUsage(
       context.isRoot === true,

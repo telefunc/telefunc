@@ -208,7 +208,7 @@ const { data: todos } = useQuery({
 
 `todos` is the rows. The query's data updates when a write changes the rows `onGetTodos()` read.
 
-> `watch()` wraps the `queryFn` and imports only `@tanstack/query-core`, no framework adapter. Its end-to-end tests use React.
+> `watch()` needs no framework adapter of its own. We tested it with React.
 
 > A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live, whatever its `staleTime` in milliseconds. `watch()` throws on a query with `staleTime: 'static'`: TanStack Query never refetches it.
 

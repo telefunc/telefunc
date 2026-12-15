@@ -264,13 +264,11 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     overloads.set(name, [...(overloads.get(name) ?? []), { inputs, defaults, variadic }])
   }
   /** `called`, with the functions the defaults of any of their overloads call: their calls aren't known. */
-  const withDefaultCalls = (called: string[]): string[] => [
-    ...called,
-    ...callsIn(
-      called.flatMap((name) => (overloads.get(name) ?? []).flatMap((overload) => overload.defaults)),
-      overloads,
-    ),
-  ]
+  const withDefaultCalls = (called: string[]): string[] => {
+    const defaults: Node[] = []
+    for (const name of called) for (const overload of overloads.get(name) ?? []) defaults.push(...overload.defaults)
+    return [...called, ...callsIn(defaults, overloads)]
+  }
   const domains = new Map<string, { schema: string; base: readonly [string, string] }[]>()
   for (const [schema, name, baseSchema, baseName] of row.domains)
     domains.set(name, [...(domains.get(name) ?? []), { schema, base: [baseSchema, baseName] }])

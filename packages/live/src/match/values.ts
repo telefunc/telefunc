@@ -1,7 +1,6 @@
 export { compareValues, valueKey, tupleKey, hasCanonicalText, compareAlike, paramText }
 export type { Column, HiddenValue }
 
-/** A column as the catalog describes it: how Postgres compares its values. */
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
 

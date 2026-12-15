@@ -26,13 +26,15 @@ import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedRead
 
 type LiveOptions = {
   /** Carries changes to the other servers.
-   *  @default the installed Broadcast backend: Redis once installed, Cloudflare's on Workers, else this process */
+   *  @default the installed Broadcast backend: Redis once installed, Cloudflare's on Workers, else this process
+   *  @see https://telefunc.com/live#multiple-servers */
   transport?: BroadcastTransport
   /** The name the database's changes go to the other servers under. Set it when several databases with the same
    *  tables share one transport, for example a D1 database per tenant, and give it the same on every server that writes
    *  the database.
    *  @default the database's own: its name on Postgres, its file's path on SQLite, `main` on D1; a database in memory
-   *  has one of its own */
+   *  has one of its own
+   *  @see https://telefunc.com/live#multiple-servers */
   name?: string
 }
 
@@ -886,13 +888,15 @@ function cascadedDeletes(plan: WritePlan, changes: Change[], read: Cascade[] = [
     plan.statement === 'delete'
       ? plan.table.referencedBy.filter((k) => k.onDelete === 'c' && k.column && !read.some((c) => c.key === k))
       : []
-  return keys.flatMap((key) =>
-    changes.flatMap((change): Change[] => {
-      if (change.kind !== 'delete') return []
+  const deletes: Change[] = []
+  for (const key of keys) {
+    for (const change of changes) {
+      if (change.kind !== 'delete') continue
       const old = { [key.column!]: change.old[key.parentColumn!] ?? null }
-      return [{ table: key.table, kind: 'delete', old, several: true }]
-    }),
-  )
+      deletes.push({ table: key.table, kind: 'delete', old, several: true })
+    }
+  }
+  return deletes
 }
 
 /** The changes of the cascades `read`, from the images of their rows: each deleted, or its key set to `NULL` or to its

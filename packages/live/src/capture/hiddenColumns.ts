@@ -1,6 +1,12 @@
-export { takeHiddenFields, takeHiddenValues }
+export { hiddenNames, takeHiddenFields, takeHiddenValues }
 
 import type { Statement } from '../liveDatabase.js'
+import { HIDDEN_PREFIX } from './statement.js'
+
+/** The names of the statement's hidden columns, in order. */
+function hiddenNames(statement: Statement): string[] {
+  return Array.from({ length: statement.hiddenColumns }, (_, i) => `${HIDDEN_PREFIX}${i}`)
+}
 
 /** Removes the statement's hidden columns (the last ones) from `fields`, returning their names. */
 function takeHiddenFields(fields: { name: string }[], statement: Statement): string[] {

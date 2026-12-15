@@ -1,6 +1,7 @@
 export { staleSignals }
 
 import type { Performance } from 'node:perf_hooks'
+import { processWide } from './processWide.js'
 
 /** How often the pace is adjusted, in ms. */
 const TICK = 20
@@ -75,4 +76,4 @@ class StaleSignals {
   }
 }
 
-const staleSignals = new StaleSignals()
+const staleSignals = processWide('staleSignals', () => new StaleSignals())

@@ -635,6 +635,7 @@ function addResultKeys(
     if (!distinct && alias.table.primaryKey.length > 0)
       alias.primaryKeyHidden = alias.table.primaryKey.map((c) => hidden(alias, alias.table.column.get(c)!))
   }
+  const seeds = new Set<number>()
   for (const alias of shape.aliases) {
     for (const c of [...alias.correlations, ...alias.partners]) c.hidden = hidden(c.parent, c.parentColumn)
     if (alias.existsQuery)
@@ -643,13 +644,14 @@ function addResultKeys(
       if (join.partner.role !== 'top') continue
       join.hidden = hidden(join.partner, join.partnerColumn)
       const routes = join.partner.routes.filter((r) => !r.derived)
-      if (routes.length > 0) join.seed = add(seedOf(join.partner, join.partnerColumn, routes, operands.list, dialect))
+      if (routes.length === 0) continue
+      join.seed = add(seedOf(join.partner, join.partnerColumn, routes, operands.list, dialect))
+      seeds.add(join.seed)
     }
   }
   shape.limit = limitValue(select.limitCount)
   shape.offset = limitValue(select.limitOffset)
   shape.sort = sortKeys(select, top, hidden)
-  const seeds = new Set(shape.aliases.flatMap((a) => a.joins.flatMap((j) => (j.seed === undefined ? [] : [j.seed]))))
   if (seeds.size === 0) return
   // The same row of hidden columns, with only the seeds.
   const seedRow = shape.hiddenColumns.map((expression, i) => (seeds.has(i) ? expression : 'NULL'))

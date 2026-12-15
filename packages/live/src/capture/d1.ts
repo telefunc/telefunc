@@ -3,8 +3,7 @@ export type { D1 }
 
 import { assertUsage } from '../assert.js'
 import type { FollowUp, LiveDatabase, Statement } from '../liveDatabase.js'
-import { takeHiddenValues } from './hiddenColumns.js'
-import { HIDDEN_PREFIX } from './statement.js'
+import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
 // The parts of a D1 binding used here, so that `@cloudflare/workers-types` stays the app's dependency.
 type D1Result = { results: unknown[]; [key: string]: unknown }
@@ -197,8 +196,4 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
 /** A result's rows as arrays of their values (a query of ours names each of its columns once). */
 function rowsOf(result: D1Result): (string | null)[][] {
   return result.results.map((row) => Object.values(row as object))
-}
-
-function hiddenNames(statement: Statement): string[] {
-  return Array.from({ length: statement.hiddenColumns }, (_, i) => `${HIDDEN_PREFIX}${i}`)
 }

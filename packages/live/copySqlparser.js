@@ -1,5 +1,5 @@
 // Copies sqlparser-ts' WASM bindings and their license into dist, where `sqlite/sqlparser.workerd.js` imports them.
-// Once https://github.com/guan404ming/sqlparser-ts/pull/29 exports them, import them from the package and delete this.
+// TODO: remove once https://github.com/guan404ming/sqlparser-ts/pull/29 is released, importing them from the package.
 import { cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'

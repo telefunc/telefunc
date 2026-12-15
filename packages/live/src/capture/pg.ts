@@ -186,7 +186,11 @@ function releasedAfterFollowUps(client: CheckedOut): CheckedOut {
   client.release = (err) => {
     const pending = followingUp.get(client)
     if (!pending) return release(err)
-    void pending.then(() => release(err))
+    void releaseAfter(pending)
+    async function releaseAfter(pending: Promise<void>) {
+      await pending
+      release(err)
+    }
   }
   return client
 }
@@ -281,16 +285,15 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
    *  caller's result doesn't wait for them. */
   function runFollowUps(followUps: FollowUp[]): void {
     if (followUps.length === 0) return
-    const running = sendInOrder(followingUp.get(client), followUps)
+    const previous = followingUp.get(client)
+    const running = sendInOrder()
     followingUp.set(client, running)
-    void running.then(() => {
+    async function sendInOrder() {
+      await previous
+      for (const followUp of followUps) await sendFollowUp(followUp)
+      // None were queued after these: what the caller sends next waits for nothing.
       if (followingUp.get(client) === running) followingUp.delete(client)
-    })
-  }
-
-  async function sendInOrder(previous: Promise<void> | undefined, followUps: FollowUp[]): Promise<void> {
-    await previous
-    for (const followUp of followUps) await sendFollowUp(followUp)
+    }
   }
 
   /** Runs a query of ours: `done` gets its rows, or `undefined` when it failed. */

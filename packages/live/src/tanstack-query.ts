@@ -1,6 +1,7 @@
 export { watch }
 
 import type { Query, QueryClient, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
+import { isObject } from 'telefunc/__internal'
 import { withContext } from 'telefunc/client'
 import { assertUsage } from './assert.js'
 import type { Live } from './live.js'
@@ -21,8 +22,6 @@ const registries = processWide('tanstackRegistries', () => new WeakMap<QueryClie
  * ```ts
  * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: watch(onGetTodos, userId) })
  * ```
- *
- * It wraps the `queryFn` and imports only `@tanstack/query-core`, no framework adapter. Its end-to-end tests use React.
  *
  * It throws on a query with `staleTime: 'static'`, which TanStack Query never refetches. A query fetched without it
  * and read later by an observer with it doesn't throw, and doesn't go live.
@@ -50,7 +49,7 @@ function watch<T, TArgs extends unknown[]>(
       return value.data
     }
     assertUsage(
-      typeof value === 'object' && value !== null && typeof value.onChange === 'function',
+      isObject(value) && typeof value.onChange === 'function',
       'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
     )
     if (context.signal.aborted) {

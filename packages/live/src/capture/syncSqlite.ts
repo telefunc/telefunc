@@ -4,8 +4,7 @@ export type { RowsKind }
 import { assertUsage } from '../assert.js'
 import type { FollowUp, LiveDatabase, Statement } from '../liveDatabase.js'
 import { paramValues } from '../sqlite/dialect.js'
-import { takeHiddenValues } from './hiddenColumns.js'
-import { HIDDEN_PREFIX } from './statement.js'
+import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
 /** A SQLite driver that answers at once on its one connection (better-sqlite3, bun:sqlite), as its capture sees it. */
 type SyncSqlite = {
@@ -74,7 +73,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     const values = valuesOf(statement.text, params)
     const rewrite = values !== undefined && rows !== 'other'
     const planned = live.statementFor(db, statement.text, values ?? [], { rewrite })
-    const hidden = Array.from({ length: planned.hiddenColumns }, (_, i) => `${HIDDEN_PREFIX}${i}`)
+    const hidden = hiddenNames(planned)
     return {
       planned,
       /** Sends what was planned, unless it's the app's statement, through our statement's method `name`. */

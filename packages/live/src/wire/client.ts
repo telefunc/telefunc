@@ -4,7 +4,7 @@
 
 import { Abort, config, NetworkError } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
-import { Listeners } from 'telefunc/__internal'
+import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../assert.js'
 import { Closing, type Live, type LiveCloseCallback } from '../live.js'
 import { Refetcher } from '../refetcher.js'
@@ -200,7 +200,7 @@ class ClientLive<T> implements Live<T> {
 }
 
 function isClientLive(value: unknown): value is ClientLive<unknown> {
-  return typeof value === 'object' && value !== null && ABSORB in value
+  return isObject(value) && ABSORB in value
 }
 
 if (!config.extensions.some((extension) => extension.name === EXTENSION_NAME))
