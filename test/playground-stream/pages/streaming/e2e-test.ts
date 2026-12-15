@@ -30,17 +30,11 @@ function testStreaming(lane: LaneView) {
       let requests = 0
       await withRoute(
         `**/${streamsScript}`,
-        (route) => (++requests === 1 ? route.fulfill({ status: 503 }) : route.fallback()),
-        async () => {
-          await page.click('#test-readable-stream')
-          await autoRetry(async () => {
-            expect(await getResult('#streaming-result')).deep.equal({ connectionError: true })
-          })
-          await page.click('#test-readable-stream')
-          await autoRetry(async () => {
-            expect((await getResult('#streaming-result')).content).toBe('hello stream')
-          })
+        (route) => {
+          if (++requests === 1) return route.fulfill({ status: 503 })
+          return route.fallback()
         },
+        retryStreamCall,
       )
       expect(requests).toBe(2)
       expectLog('the server responded with a status of 503')
@@ -561,6 +555,18 @@ function testStreaming(lane: LaneView) {
       expect((await serverState()).streamThenCircularCancelled).toBe('true')
     })
     expectServerError('Cannot serialize value returned by telefunction onStreamThenCircular()', inDocker)
+  })
+}
+
+/** A call that fails to load the streams code, then a call that loads it. */
+async function retryStreamCall() {
+  await page.click('#test-readable-stream')
+  await autoRetry(async () => {
+    expect(await getResult('#streaming-result')).deep.equal({ connectionError: true })
+  })
+  await page.click('#test-readable-stream')
+  await autoRetry(async () => {
+    expect((await getResult('#streaming-result')).content).toBe('hello stream')
   })
 }
 
