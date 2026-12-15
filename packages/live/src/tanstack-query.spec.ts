@@ -602,4 +602,43 @@ describe('watch()', () => {
       vi.stubGlobal('window', globalThis)
     }
   })
+
+  it('fetches again on remount when a refetch is cancelled during retry backoff after the previous value closed', async () => {
+    client = new QueryClient()
+    const { call, values, returns, hold } = telefunction()
+    let attempts = 0
+    const options = {
+      queryKey: ['todos'],
+      queryFn: watch(async () => {
+        attempts++
+        const value = await call()
+        if (attempts === 2) throw new Error('offline')
+        return value
+      }),
+      staleTime: Infinity,
+      retry: 1,
+      retryDelay: 500,
+    }
+    const observer = new QueryObserver(client, options)
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    hold()
+    void observer.refetch()
+    await vi.waitFor(() => expect(values).toHaveLength(2))
+    void values[0]!.end(Abort('denied'))
+    returns[1]!()
+    await vi.waitFor(() => expect(observer.getCurrentResult().failureCount).toBe(1))
+    // Its last observer leaves during the retry delay: TanStack Query cancels the fetch.
+    stop()
+    await nextTask()
+    expect(client.getQueryState(['todos'])?.isInvalidated).toBe(true)
+    const remounted = new QueryObserver(client, options)
+    const stopRemounted = remounted.subscribe(() => {})
+    await vi.waitFor(() => expect(values).toHaveLength(3))
+    returns[2]!()
+    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(3))
+    values[2]!.change(9)
+    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(9))
+    stopRemounted()
+  })
 })

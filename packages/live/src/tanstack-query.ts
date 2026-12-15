@@ -7,18 +7,20 @@ import { assertUsage } from './assert.js'
 import type { Live } from './live.js'
 import { processWide } from './processWide.js'
 
-/** The `Live`s of one query: `owner`, whose data the query shows, and `candidate`, the one its running fetch returned,
- *  which becomes the owner once TanStack Query stores that fetch's data. */
-type Slot = { owner: Held | undefined; candidate: Candidate | undefined }
+/** The `Live`s of one query: `owner`, whose data the query shows, `candidate`, the one its running fetch returned
+ *  (which becomes the owner once TanStack Query stores that fetch's data), and `fetch`, the abort subscription for the
+ *  running fetch (shared across its retry attempts until it ends). */
+type Slot = { owner: Held | undefined; candidate: Candidate | undefined; fetch: Fetch | undefined }
 /** A `Live` (holding it keeps it fetching), what removes the query's callbacks from it, whether it changed or closed
  *  since the query got its data, and the error it closed with. */
 type Held = { value: Live<unknown>; listening: AbortController; unpublished: boolean; error: Error | undefined }
-type Candidate = Held & { stopAbort: () => void }
+type Candidate = Held & { signal: AbortSignal }
+type Fetch = { signal: AbortSignal; stop: () => void }
 /** What the fetches of one `QueryClient` hand their `Live` to, whichever copy of this package made it. Kept per
  *  client, not per `watch()` call: `queryFn: watch(onGetTodos)` makes a new function on each render. */
 type Watcher = {
   version: 1
-  start(query: Query, signal: AbortSignal): { offer(value: Live<unknown>): void; cancel(): void }
+  start(query: Query, signal: AbortSignal): (value: Live<unknown>) => void
 }
 const watchers = processWide('tanstackWatchers', () => new WeakMap<QueryClient, Watcher>())
 
@@ -50,32 +52,24 @@ function watch<T, TArgs extends unknown[]>(
     // A persister may call the queryFn of a fetch cancelled since.
     context.signal.throwIfAborted()
     const isBrowser = typeof window !== 'undefined'
-    const attempt = isBrowser && query ? watcherOf(context.client).start(query, context.signal) : undefined
-    let offered = false
-    try {
-      // Lets an aborted fetch cancel the telefunction's request.
-      const value = await withContext(telefunction, { signal: context.signal })(...args)
-      assertUsage(
-        isObject(value) && typeof value.onChange === 'function',
-        'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
-      )
-      if (!isBrowser) {
-        // The telefunction ran here, on the server (SSR): the value reaches the browser with the HTML, not live.
-        if (query && !context.signal.aborted) refetchAfterHydration(context.client, query)
-        context.signal.throwIfAborted()
-        return value.data
-      }
-      // Cancelled, or out of the cache, while the telefunction ran: no fetch will store it.
-      if (!attempt || context.signal.aborted) void value.close()
-      else {
-        attempt.offer(value)
-        offered = true
-      }
+    const offer = isBrowser && query ? watcherOf(context.client).start(query, context.signal) : undefined
+    // Lets an aborted fetch cancel the telefunction's request.
+    const value = await withContext(telefunction, { signal: context.signal })(...args)
+    assertUsage(
+      isObject(value) && typeof value.onChange === 'function',
+      'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
+    )
+    if (!isBrowser) {
+      // The telefunction ran here, on the server (SSR): the value reaches the browser with the HTML, not live.
+      if (query && !context.signal.aborted) refetchAfterHydration(context.client, query)
       context.signal.throwIfAborted()
       return value.data
-    } finally {
-      if (!offered) attempt?.cancel()
     }
+    // Cancelled, or out of the cache, while the telefunction ran: no fetch will store it.
+    if (!offer || context.signal.aborted) void value.close()
+    else offer(value)
+    context.signal.throwIfAborted()
+    return value.data
   }
   return queryFn
 }
@@ -95,59 +89,66 @@ function watcherOf(client: QueryClient): Watcher {
   watchers.set(client, watcher)
   return watcher
 
-  /** Tracks a running fetch of `query` from before its telefunction resolves, so a cancel before or after `offer()`
-   *  still invalidates when no open owner remains. */
-  function start(query: Query, signal: AbortSignal) {
-    const onAbort = () => {
-      const slot = slots.get(query)
-      if (!slot) return
-      releaseCandidate(slot)
-      // No `Live` keeps the data up to date: the next mount fetches it again.
-      if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
-      else publish(query, slot)
+  /** Tracks a running fetch of `query` across its retry attempts until it stores, fails terminally, or is cancelled. */
+  function start(query: Query, signal: AbortSignal): (value: Live<unknown>) => void {
+    let slot = slots.get(query)
+    if (!slot) {
+      slot = { owner: undefined, candidate: undefined, fetch: undefined }
+      slots.set(query, slot)
     }
-    const stopAbort = () => signal.removeEventListener('abort', onAbort)
-    signal.addEventListener('abort', onAbort, { once: true })
-
-    /** Keeps `value` as the candidate of `query`'s running fetch, until that fetch is stored, fails or is cancelled. */
-    function offer(value: Live<unknown>): void {
-      let slot = slots.get(query)
-      if (!slot) {
-        slot = { owner: undefined, candidate: undefined }
-        slots.set(query, slot)
+    // TanStack Query reuses one `AbortSignal` across a fetch's retries: keep one listener until the fetch ends.
+    if (slot.fetch?.signal !== signal) {
+      stopFetch(slot)
+      const onAbort = () => {
+        slot.fetch = undefined
+        releaseCandidate(slot)
+        // No `Live` keeps the data up to date: the next mount fetches it again.
+        if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
+        else publish(query, slot)
+        if (!slot.owner) slots.delete(query)
       }
+      signal.addEventListener('abort', onAbort, { once: true })
+      slot.fetch = { signal, stop: () => signal.removeEventListener('abort', onAbort) }
+    }
+    /** Keeps `value` as the candidate of `query`'s running fetch, until that fetch is stored, fails or is cancelled. */
+    return (value) => {
       const candidate: Candidate = {
         value,
         listening: new AbortController(),
         unpublished: false,
         error: undefined,
-        stopAbort,
+        signal,
       }
       listen(query, slot, candidate)
       slot.candidate = candidate
     }
-    return { offer, cancel: stopAbort }
   }
 
   function onCacheEvent(event: QueryCacheNotifyEvent, slot: Slot): void {
     const { query } = event
     if (event.type === 'removed') {
       slots.delete(query)
+      stopFetch(slot)
       if (slot.owner) release(slot.owner)
       releaseCandidate(slot)
       return
     }
     if (event.type !== 'updated') return
     if (slot.candidate && isStored(event)) return accept(query, slot, slot.candidate)
-    if (isRejected(event)) releaseCandidate(slot)
+    if (isRejected(event)) {
+      releaseCandidate(slot)
+      // Terminal failure (not a retry's `failed`, and no new fetch started): stop watching the ended fetch's signal.
+      if (event.action.type === 'error' && query.state.fetchStatus === 'idle') stopFetch(slot)
+    }
     publish(query, slot)
+    if (!slot.owner && !slot.candidate && !slot.fetch) slots.delete(query)
   }
 }
 
 /** The fetch stored `candidate`'s data: it takes over from the owner. */
 function accept(query: Query, slot: Slot, candidate: Candidate): void {
   slot.candidate = undefined
-  candidate.stopAbort()
+  if (slot.fetch?.signal === candidate.signal) stopFetch(slot)
   const previous = slot.owner
   slot.owner = candidate
   if (previous) release(previous)
@@ -183,11 +184,15 @@ function publish(query: Query, slot: Slot): void {
   else query.setData(owner.value.data)
 }
 
+function stopFetch(slot: Slot): void {
+  slot.fetch?.stop()
+  slot.fetch = undefined
+}
+
 function releaseCandidate(slot: Slot): void {
   const { candidate } = slot
   if (!candidate) return
   slot.candidate = undefined
-  candidate.stopAbort()
   release(candidate)
 }
 
