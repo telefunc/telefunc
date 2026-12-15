@@ -7,7 +7,7 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { objectAssign } from '../utils/objectAssign.js'
 import { setAbortController } from './abort.js'
-import { getPendingContext } from './withContext.js'
+import { getPendingContext, type ClientCallContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 
 function remoteTelefunctionCall(
@@ -16,15 +16,21 @@ function remoteTelefunctionCall(
   telefunctionArgs: unknown[],
 ): Promise<unknown> {
   assertUsage(isBrowser(), 'The Telefunc Client is meant to be run only in the browser.')
+  return callTelefunction({ telefuncFilePath, telefunctionName, telefunctionArgs }, getPendingContext())
+}
 
-  const callClientContext = getPendingContext()
-
+function callTelefunction(
+  telefunction: { telefuncFilePath: string; telefunctionName: string; telefunctionArgs: unknown[] },
+  callClientContext: ClientCallContext | null,
+): Promise<unknown> {
   const callContext = {}
 
+  objectAssign(callContext, telefunction)
+
+  // Calling again takes its own `signal`: the first call's belongs to that call.
   objectAssign(callContext, {
-    telefuncFilePath,
-    telefunctionName,
-    telefunctionArgs,
+    recall: ({ signal }: { signal?: AbortSignal } = {}) =>
+      callTelefunction(telefunction, { ...callClientContext, signal }),
   })
 
   const clientConfig = resolveClientConfig()

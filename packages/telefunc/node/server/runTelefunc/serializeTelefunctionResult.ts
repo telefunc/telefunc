@@ -151,6 +151,7 @@ function serializeTelefunctionResult(runContext: {
         },
         validators: makeValidators(value, valueShields, shieldCtx),
         maxFrameBytes: getAdapterMaxFrameBytes(),
+        isRoot: value === runContext.telefunctionReturn,
       }
     },
     function onReplaced({ value, abort }) {
