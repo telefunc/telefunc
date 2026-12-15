@@ -2,7 +2,7 @@ import { __applyShield, shield, shieldApply, shieldToHumandReadable } from '../s
 import type { StandardSchemaV1 } from './standardSchema.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
-import { expect, expectTypeOf, describe, it, onTestFinished } from 'vitest'
+import { expect, expectTypeOf, describe, it, onTestFinished, vi } from 'vitest'
 
 // A Standard Schema V1, as Zod, Valibot or ArkType make one
 const schema = <Input, Output = Input>(
@@ -82,6 +82,10 @@ describe('shield', () => {
     }
     const record = shield(t.object(S), async (x) => x.constructor)
     expect(await record({ constructor: { name: 'a', extra: 1 } } as never)).toStrictEqual({ name: 'a' })
+    const numbers = shield(t.object(t.number), async (x) => x)
+    await expect(numbers({ k: 'some string' } as never)).rejects.toThrow(
+      '0: [root] > [object: value of a key] is `string` but should be `number`.',
+    )
     // A union takes the first branch that keeps every field, else the first that accepts the input
     const contact = shield(t.or({ email: t.optional(t.string) }, { phone: t.string }), async (x) => x)
     expect(await contact({ phone: '123' })).toStrictEqual({ phone: '123' })
@@ -255,7 +259,9 @@ describe('shield', () => {
       __applyShield(telefunction, [t.or(t.string, t.number)])
       expect(shieldApply(telefunction, ['a'])).toBe(true)
       expect(shieldApply(telefunction, [1])).toBe(true)
-      expect(shieldApply(telefunction, [1, 1])).toBe('[root] > [tuple: element 1] is `1` but should be `undefined`.')
+      expect(shieldApply(telefunction, [1, 1])).toBe(
+        '[root] > [tuple: element 1] is `number` but should be `undefined`.',
+      )
     }
 
     {
@@ -271,14 +277,16 @@ describe('shield', () => {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [t.object(t.number)])
       expect(shieldApply(telefunction, [{ k: 'some string' }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `k`] is `string` but should be `number`.',
+        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `number`.',
       )
+      expect(shieldApply(telefunction, [{ constructor: 1 }])).toBe(true)
+      expect(shieldApply(telefunction, [Object.assign(Object.create(null), { k: 1 })])).toBe(true)
     }
     {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 'some string' } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `some string` but should be `42`.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `string` but should be `42`.',
       )
     }
     {
@@ -292,10 +300,10 @@ describe('shield', () => {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `number` but should be `undefined`.',
       )
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: undefined } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `undefined` but should be missing.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `undefined` but should be missing.',
       )
     }
     {
@@ -304,6 +312,43 @@ describe('shield', () => {
       expect(shieldApply(telefunction, [[{ name: 'a', extra: 1 }]])).toBe(
         '[root] > [tuple: element 0] is of wrong type',
       )
+    }
+    {
+      const telefunction = (_a: unknown) => {}
+      __applyShield(telefunction, [{ required: t.string }])
+      expect(shieldApply(telefunction, [{ required: 'ready', toString: 'label' }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `undefined`.',
+      )
+    }
+    {
+      const telefunction = (_a: unknown) => {}
+      __applyShield(telefunction, [{ toString: t.optional(t.string) }])
+      expect(shieldApply(telefunction, [{}])).toBe(true)
+    }
+    {
+      const telefunction = (_a: unknown) => {}
+      __applyShield(telefunction, [{ a: t.string }])
+      expect(shieldApply(telefunction, [{ a: 'x', constructor: null }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of a key] is `null` but should be `undefined`.',
+      )
+      expect(shieldApply(telefunction, [{ a: 'x', constructor: 'y' }])).toBe(
+        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `undefined`.',
+      )
+      expect(shieldApply(telefunction, [Object.assign(Object.create(null), { a: 'x' })])).toBe(true)
+    }
+  })
+
+  it('shield - literal mismatch in development', () => {
+    vi.stubGlobal('__TELEFUNC__IS_NON_RUNNABLE_DEV', true)
+    try {
+      const telefunction = (_a: unknown) => {}
+      __applyShield(telefunction, [t.const('ready')])
+      expect(shieldApply(telefunction, ['done'])).toBe('[root] > [tuple: element 0] is `done` but should be `ready`.')
+      expect(shieldApply(telefunction, [{ toString: 'label' }])).toBe(
+        '[root] > [tuple: element 0] is `object` but should be `ready`.',
+      )
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 

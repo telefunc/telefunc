@@ -16,12 +16,10 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { isCallable } from '../../utils/isCallable.js'
-import { isObject } from '../../utils/isObject.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
 import { isPromise } from '../../utils/isPromise.js'
-import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
@@ -59,8 +57,8 @@ type ShieldErrorDetail = {
   subject: string
   /** The raw verifier output (human-readable breadcrumb). */
   wrongType: string
-  /** Optional extra sentence appended before `wrongType` (e.g. JSON of arguments). */
-  extra?: string
+  /** The telefunction's arguments, listed before `wrongType` in development logs. */
+  args?: unknown[]
 }
 
 /** Write a shield-error message to the server log, gated by `config.log.shieldErrors`.
@@ -70,9 +68,21 @@ function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig
   const parts = [
     `Shield Validation Error: ${detail.subject} on telefunction ${formatTelefuncId(detail)} has the wrong type.`,
   ]
-  if (detail.extra) parts.push(detail.extra)
+  // Arguments can hold secrets such as passwords, so production logs leave them out
+  if (detail.args && !isProduction()) {
+    parts.push(`Arguments: \`${formatArgumentsForLog(detail.args)}\`.`)
+  }
   parts.push(`Wrong type: ${detail.wrongType}`)
   console.error(parts.join(' '))
+}
+
+// Arguments such as BigInt and circular objects can't be passed to bare JSON.stringify
+function formatArgumentsForLog(args: unknown[]): string {
+  try {
+    return JSON.stringify(args, (_key, value) => (typeof value === 'bigint' ? `${value}n` : value))
+  } catch {
+    return '[unserializable arguments]'
+  }
 }
 
 /** Turn `{ name: shieldExpr }` entries into a `ShieldValidators` map where each validator
@@ -324,19 +334,20 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
-  for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
-    const isDeclared = Object.hasOwn(obj, key)
-    // A key that the verifier doesn't declare is refused, also if its value is `undefined`
-    if (!isDeclared && arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
-    const res = verifyRecursive(
-      isDeclared ? obj[key] : undefined,
-      Object.hasOwn(arg, key) ? arg[key] : undefined,
-      keyBreadcrumbs,
-    )
+  for (const key of Object.keys(obj)) {
+    const val = Object.hasOwn(arg, key) ? arg[key] : undefined
+    const res = verifyRecursive(obj[key], val, `${breadcrumbs} > [object: value of key \`${key}\`]`)
     if (res !== true) {
       return res
     }
+  }
+  for (const key of Object.keys(arg)) {
+    if (Object.hasOwn(obj, key)) continue
+    const keyBreadcrumbs = `${breadcrumbs} > ${keyBreadcrumb(key, isProduction())}`
+    // A key that the verifier doesn't declare is refused, also if its value is `undefined`
+    if (arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
+    const res = verifyRecursive(undefined, arg[key], keyBreadcrumbs)
+    if (res !== true) return res
   }
   return true
 }
@@ -469,21 +480,21 @@ const shieldType = (() => {
       if (!isPlainObject(input)) {
         return errorMessage(breadcrumbs, getTypeName(input), 'object')
       }
-      const errorMessages = Object.entries(input)
-        .map(([key, val]) => verifyRecursive(objectType, val, `${breadcrumbs} > [object: value of key \`${key}\`]`))
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
+      const prod = isProduction()
+      for (const key of Object.keys(input)) {
+        const res = verifyRecursive(objectType, input[key], `${breadcrumbs} > ${keyBreadcrumb(key, prod)}`)
+        if (res !== true) return res
       }
-      return errorMessages[0]!
+      return true
     }
     markVerifier(verifier)
     ;(verifier as Verifier).parse = (input, breadcrumbs) => {
       if (!isPlainObject(input)) return verifier(input, breadcrumbs)
       const output: Record<string, unknown> = {}
       let exact = true
+      const prod = isProduction()
       for (const [key, value] of Object.entries(input)) {
-        const parsed = parseRecursive(objectType, value, `${breadcrumbs} > [object: value of key \`${key}\`]`)
+        const parsed = parseRecursive(objectType, value, `${breadcrumbs} > ${keyBreadcrumb(key, prod)}`)
         if (typeof parsed === 'string') return parsed
         if (parsed !== true) exact &&= parsed.exact
         setField(output, key, true, parsed === true ? value : parsed.value)
@@ -504,10 +515,12 @@ const shieldType = (() => {
   const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(
     val: T,
   ): BuiltinShield<T> => {
-    const verifier: Verifier = (input: unknown, breadcrumbs: string) =>
-      input === val
-        ? true
-        : errorMessage(breadcrumbs, isObject(input) ? getTypeName(input) : String(input), String(val))
+    const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
+      if (input === val) return true
+      // `String()` throws on a sent object whose `toString` isn't a function
+      const is = isProduction() || isObjectOrFunction(input) ? getTypeName(input) : String(input)
+      return errorMessage(breadcrumbs, is, String(val))
+    }
     verifier.toString = () => StringBetter(val)
     return markVerifier<T>(verifier)
   }
@@ -586,6 +599,11 @@ function assertBuiltinArg(arg: unknown, combinator: string, path: string): void 
     `[shield.type.${combinator}()] The ${path} has a symbol key: a ${pc.code('{ field: validator }')} object can only have string keys. See https://telefunc.com/shield`,
   )
   for (const field of Object.keys(arg)) assertBuiltinArg(arg[field], combinator, `${path}.${field}`)
+}
+
+// Keys sent by the client can hold secrets such as passwords, so production messages leave them out
+function keyBreadcrumb(key: string, prod: boolean): string {
+  return prod ? '[object: value of a key]' : `[object: value of key \`${key}\`]`
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {
