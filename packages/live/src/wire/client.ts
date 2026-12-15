@@ -137,6 +137,8 @@ class ClientLive<T> implements Live<T> {
   }
 
   private async refetch(): Promise<void> {
+    // The call waiting to be made again, as the server couldn't be reached, fetches the latest value.
+    if (this.retryTimer !== undefined) return
     const refetching = new AbortController()
     this.refetching = refetching
     let returned: unknown
@@ -168,7 +170,14 @@ class ClientLive<T> implements Live<T> {
     this.retryDelay = RETRY_MIN_MS
     // It went stale again before this `Live` took it over.
     if (hadStale) this.refetcher.stale()
-    for (const { listener } of this.changeCallbacks.list()) listener?.()
+    // A callback that throws is reported, and the others still run.
+    for (const { listener } of this.changeCallbacks.list()) {
+      try {
+        listener?.()
+      } catch (err) {
+        console.error(err)
+      }
+    }
   }
 
   /** The server couldn't be reached: call again later, waiting longer after each failure. */

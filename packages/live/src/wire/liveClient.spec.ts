@@ -129,7 +129,10 @@ describe('a Live in the browser', () => {
     const changes: number[] = []
     live.onChange(() => changes.push(live.data))
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
+    // Not before 100 ms after the first call.
+    await vi.advanceTimersByTimeAsync(25)
+    expect(state.calls).toBe(1)
+    await vi.advanceTimersByTimeAsync(80)
     expect(changes).toEqual([1])
     expect(state.calls).toBe(2)
     // The first channel closed, and the server stopped watching it.
@@ -158,6 +161,23 @@ describe('a Live in the browser', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(live.data).toBe(2)
     expect(changes).toBe(2)
+  })
+
+  it('calls the other onChange() callbacks when one throws, and reports its error', async () => {
+    const { state, call } = app()
+    const live = call()
+    const error = new Error('render failed')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    live.onChange(() => {
+      throw error
+    })
+    let changes = 0
+    live.onChange(() => changes++)
+    state.write()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(changes).toBe(1)
+    expect(consoleError).toHaveBeenCalledWith(error)
+    consoleError.mockRestore()
   })
 
   it('makes one call at a time, and the last write is fetched', async () => {
@@ -265,6 +285,32 @@ describe('a Live in the browser', () => {
     expect(state.signals).toHaveLength(5)
     await vi.advanceTimersByTimeAsync(500)
     expect(state.signals).toHaveLength(6)
+  })
+
+  it("makes the call waiting to be made again, and no other, when writes come while the server can't be reached", async () => {
+    const { state, call } = app()
+    const live = call()
+    const start = Date.now()
+    const calledAt: number[] = []
+    // The server can't be reached for 300 ms, and a call takes 150 ms.
+    state.recall = async () => {
+      const at = Date.now() - start
+      calledAt.push(at)
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      if (at < 300) throw new ConnectionError()
+      return call()
+    }
+    state.write()
+    // While the first call runs, then while the call waits to be made again: as to other tables the value was derived
+    // from.
+    await vi.advanceTimersByTimeAsync(200)
+    state.write()
+    await vi.advanceTimersByTimeAsync(200)
+    state.write()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(calledAt).toEqual([100, 750])
+    expect(live.data).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('stops calling again once closed, while it waits to', async () => {
