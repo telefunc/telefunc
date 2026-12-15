@@ -40,9 +40,9 @@ function open(setup: string, wrap: 'now' | 'later' = 'now'): { db: DatabaseSync;
 }
 
 /** Reads `text` live, as a telefunction does, and counts the stale signals its result gets. */
-async function watch(db: DatabaseSync, text: string): Promise<() => Promise<number>> {
+async function watch(db: DatabaseSync, text: string, ...params: string[]): Promise<() => Promise<number>> {
   const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-    readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
+    readLive(async () => db.prepare(text).all(...params), 'liveDatabaseOfFile()'),
   )
   let stale = 0
   cell.onStale(() => stale++)
@@ -77,6 +77,48 @@ describe('SQLite capture', () => {
     db.exec("replace into t (x) values ('a'); select 1")
     expect(db.prepare('select * from t where id = 1').all()).toEqual([])
     expect(await stale()).toBe(1)
+  })
+
+  it("announces the row a trigger's REPLACE deleted, and no row of the table it fired on that the write missed", async () => {
+    const { db } = open(`create table t (id integer primary key, x text unique); insert into t values (1, 'old');
+      create table incoming (x text);
+      create trigger inbox after insert on incoming begin insert or replace into t (x) values (new.x); end`)
+    const replaced = await watch(db, 'select * from t where id = 1')
+    const missed = await watch(db, "select * from incoming where x = 'other'")
+    db.prepare("insert into incoming values ('old')").run()
+    expect(db.prepare('select * from t where id = 1').all()).toEqual([])
+    expect([await replaced(), await missed()]).toEqual([1, 0])
+  })
+
+  it('compares a number column with text as SQLite converts it, and text that is no number as unknown', async () => {
+    const { db } = open('create table m (amount real); create table t (id integer primary key)')
+    const third = await watch(db, 'select * from m where amount = ?', '0.3333333333333333')
+    const rounded = await watch(db, 'select * from m where amount = ?', '123.4500000000000001')
+    const otherAmount = await watch(db, 'select * from m where amount = ?', '19.99')
+    db.prepare('insert into m values (?)').run(1 / 3)
+    db.prepare('insert into m values (?)').run(123.45)
+    expect(db.prepare('select count(*) as n from m where amount = ?').get('123.4500000000000001')).toEqual({ n: 1 })
+    expect([await third(), await rounded(), await otherAmount()]).toEqual([1, 1, 0])
+    const empty = await watch(db, 'select * from t where id <> ?', '')
+    const otherId = await watch(db, 'select * from t where id = ?', '2')
+    db.prepare('insert into t values (0)').run()
+    expect([await empty(), await otherId()]).toEqual([1, 0])
+    const hex = await watch(db, 'select * from t where id <> ?', '0x1')
+    db.prepare('insert into t values (1)').run()
+    expect(db.prepare('select id from t where id <> ?').all('0x1')).toEqual([{ id: 0 }, { id: 1 }])
+    expect([await hex(), await otherId()]).toEqual([1, 0])
+  })
+
+  it('matches LIKE with case on a connection whose case_sensitive_like is on, and ignoring case otherwise', async () => {
+    const insensitive = open('create table t (x text)')
+    const sensitive = open('pragma case_sensitive_like = on; create table t (x text)', 'later')
+    liveDatabaseOfFile(sensitive.path, {})
+    const text = "select * from t where x not like 'A%'"
+    const [onSensitive, onInsensitive] = [await watch(sensitive.db, text), await watch(insensitive.db, text)]
+    sensitive.db.prepare("insert into t values ('apple')").run()
+    insensitive.db.prepare("insert into t values ('apple')").run()
+    expect([sensitive.db.prepare(text).all(), insensitive.db.prepare(text).all()]).toEqual([[{ x: 'apple' }], []])
+    expect([await onSensitive(), await onInsensitive()]).toEqual([1, 0])
   })
 
   it('announces a savepoint outside a transaction once released, and nothing it rolled back', async () => {

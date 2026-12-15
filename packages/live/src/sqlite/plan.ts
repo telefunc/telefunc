@@ -1,6 +1,6 @@
 export { planSqlite }
 
-import { tablesChangedBy, type Catalog, type Table, type TableSet } from '../catalog.js'
+import { tablesChangedBy, type Catalog, type Table, type TableSet, type Written } from '../catalog.js'
 import {
   alsoWrites,
   cascadesOf,
@@ -123,11 +123,23 @@ function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): 
   const [, write] = variant(statement)
   const replaces = write.or === 'Replace' || !table || table.conflictReplace === true
   const whole: ChangedTables = table ? tablesChangedBy([[table.id, undefined]], catalog) : 'all'
-  if (catalog.changeLog) return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : new Set() }
+  if (catalog.changeLog)
+    return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : replacedBy(whole, catalog) }
   const widened =
     !replaces && table && text && !table.virtual && !table.isView && widenedWrite(statement, text, table, catalog)
   const plan = widened || { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
   return failureKeeps(write, whole, catalog) ? plan : { ...plan, undoneByFailure: true }
+}
+
+/** The tables the triggers of `tables` may write with `REPLACE` (`Table.alsoReplaces`), and those writing them changes. */
+function replacedBy(tables: TableSet, catalog: Catalog): TableSet {
+  const replaced: Written[] = []
+  for (const table of tables === 'all' ? catalog.tables.values() : [...tables].map((id) => catalog.tables.get(id))) {
+    const also = table?.alsoReplaces ?? new Set()
+    if (also === 'all') return 'all'
+    for (const id of also) replaced.push([id, undefined])
+  }
+  return tablesChangedBy(replaced, catalog)
 }
 
 /** Whether `write`, failing, may keep the rows it changed before: under an `OR FAIL` of its own, a `FAIL` conflict

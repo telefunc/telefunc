@@ -82,12 +82,19 @@ const SQLITE: Dialect = {
   jsonAgg: (expression) => `coalesce(json_group_array(${expression}), '[]')`,
   // SQLite converts an operand to the affinity of the column it's compared with as it compares: the value it ends up
   // with has the text form `CAST` gives the operand (a REAL bound to a TEXT column compares as `'10.0'`).
-  operand: (expression, _node, { form }) =>
-    form === 'list'
-      ? undefined
-      : form === 'nullness'
-        ? `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
-        : `CAST((${expression}) AS TEXT)`,
+  operand: (expression, _node, { as, form }) => {
+    if (form === 'list') return undefined
+    if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
+    // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read:
+    // there, the pattern comes as `0`, which the matcher takes as unknown.
+    if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN CAST((${expression}) AS TEXT) ELSE 0 END`
+    if (!as || !['integer', 'real', 'numeric'].includes(as.sqlType)) return `CAST((${expression}) AS TEXT)`
+    // A number column converts only text that is a number (not `''`, nor `'0x1'`): `CAST(… AS NUMERIC)` compares with
+    // the operand as the column does. Text it leaves as text equals no number: it comes as `0`, which the matcher takes
+    // as unknown.
+    const number = `CAST((${expression}) AS NUMERIC)`
+    return `CASE WHEN (${expression}) IS NULL THEN NULL WHEN (${expression}) = ${number} THEN CAST(${number} AS TEXT) ELSE 0 END`
+  },
 }
 
 /** The storage classes of the values a column's affinity gives; `blob` gives any. */

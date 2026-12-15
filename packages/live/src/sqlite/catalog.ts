@@ -216,8 +216,9 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${lowerCase(tableName)}`)
     if (!table) continue
-    const { events, written } = triggerOf(sql, catalog)
+    const { events, written, replaced } = triggerOf(sql, catalog)
     if (wordsAfter(wordsOf(sql), 'raise').includes('fail')) table.failKeepsChanges = true
+    table.alsoReplaces = union([table.alsoReplaces ?? new Set(), replaced])
     for (const write of events) table.alsoWrites[write] = union([table.alsoWrites[write], written])
     if (events.includes('update') && written !== 'all' && written.has(table.id)) table.updateChangesOtherColumns = true
   }
@@ -309,19 +310,25 @@ function readOfView(sql: string | null, catalog: Catalog): { alsoReads: TableSet
   }
 }
 
-/** The writes that fire a trigger, and the tables its statements write (`'all'` when that can't be told). */
-function triggerOf(sql: string, catalog: Catalog): { events: ('insert' | 'update' | 'delete')[]; written: TableSet } {
+/** The writes that fire a trigger, the tables its statements write, and those they may write with `REPLACE` (`'all'`
+ *  when that can't be told). */
+function triggerOf(
+  sql: string,
+  catalog: Catalog,
+): { events: ('insert' | 'update' | 'delete')[]; written: TableSet; replaced: TableSet } {
   const trigger = parseSqlite(sql)?.[0]?.CreateTrigger
   const statements = trigger?.statements?.BeginEnd?.statements as Ast[] | undefined
-  if (!statements) return { events: ['insert', 'update', 'delete'], written: 'all' }
+  if (!statements) return { events: ['insert', 'update', 'delete'], written: 'all', replaced: 'all' }
   const events = (trigger.events as Ast[]).map((e) => variant(e)[0].toLowerCase() as 'insert' | 'update' | 'delete')
   const written = new Set<string>()
+  const replaced = new Set<string>()
   for (const body of statements) {
     if (body.Query) continue
     const target = writeTarget(body)
     const table = target && catalog.find(target)
-    if (!table) return { events, written: 'all' }
+    if (!table) return { events, written: 'all', replaced: 'all' }
     written.add(table.id)
+    if (variant(body)[1].or === 'Replace' || table.conflictReplace) replaced.add(table.id)
   }
   return {
     events,
@@ -329,6 +336,7 @@ function triggerOf(sql: string, catalog: Catalog): { events: ('insert' | 'update
       [...written].map((id) => [id, undefined]),
       catalog,
     ),
+    replaced,
   }
 }
 

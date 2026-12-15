@@ -12,6 +12,7 @@ drop sequence if exists tickets;
 drop schema if exists tenant cascade;
 drop function if exists log_deleted_todo, log_tag, tag_added, log_note, note_bumped, next_event, settle_event,
   event_inserted, empty_event_log, settle_reset, stamp, reset_stamped, label_of, tag_count, settle_stably, measure_set;
+drop aggregate if exists product(numeric);
 drop domain if exists todo_code, base_code;
 -- A todo's code is a domain over a domain over char(4), which pads its values.
 create domain base_code as char(4);
