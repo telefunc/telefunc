@@ -15,12 +15,9 @@ type Lifetime = { close: () => Promise<void> | void; abort: (abortError: AbortEr
 
 /** A value the call sends: one that ends by its `close()` and `abort()`, or one that rides a channel, which `open()`
  *  opens once the page has the channels code. */
-type RequestValue = { value: unknown } & Handles
-
-/** What a replacer returns beside the metadata. */
-type Handles =
-  | { close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
-  | { open: OpenChannel; close?: undefined; abort?: undefined }
+type RequestValue =
+  | { value: unknown; close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
+  | { value: unknown; open: OpenChannel; close?: undefined; abort?: undefined }
 
 type OpenChannel = (channels: typeof Channels, connection: ConnectionOptions) => Lifetime
 
@@ -32,43 +29,51 @@ type ChannelReplacerType<C extends TypeContract> = {
   replace(value: C['value']): { metadata: C['metadata']; open: OpenChannel }
 }
 
-/** File before Blob — File extends Blob, so must be checked first.
- *  ReadableStream before Function — ReadableStream is an object with methods, not a function. */
-const clientRequestTypes: (ReplacerType<TypeContract, ClientReplacerContext> | ChannelReplacerType<TypeContract>)[] = [
-  fileReplacer,
-  blobReplacer,
-  readableStreamReplacer,
-  functionReplacer,
-]
+/** ReadableStream before Function — ReadableStream is an object with methods, not a function. */
+const channelRequestTypes: ChannelReplacerType<TypeContract>[] = [readableStreamReplacer, functionReplacer]
+
+/** File before Blob — File extends Blob, so must be checked first. */
+const immediateRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[] = [fileReplacer, blobReplacer]
 
 function createRequestReplacer(
   context: ClientReplacerContext,
   onReplaced: (requestValue: RequestValue) => void,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
-  const allTypes = [...clientRequestTypes, ...extensionTypes]
+  const immediateTypes =
+    extensionTypes.length > 0 ? [...immediateRequestTypes, ...extensionTypes] : immediateRequestTypes
   let serializingMetadata = false
+  const serializeMetadata = (prefix: string, metadata: unknown, serializer: (v: unknown) => string) => {
+    serializingMetadata = true
+    try {
+      return {
+        replacement: prefix + serializer(metadata),
+        resolved: true as const,
+      }
+    } finally {
+      serializingMetadata = false
+    }
+  }
   const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
-    for (const type of allTypes) {
+    for (const type of channelRequestTypes) {
       if (!type.detect(value)) continue
       assertUsage(
         !serializingMetadata,
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
-      const replaced: { metadata: unknown } & Handles = type.replace(value, context)
-      // Read by name: an extension's `close()` and `abort()` may be methods of a class.
-      onReplaced(
-        replaced.open ? { value, open: replaced.open } : { value, close: replaced.close, abort: replaced.abort },
+      const { metadata, open } = type.replace(value)
+      onReplaced({ value, open })
+      return serializeMetadata(type.prefix, metadata, serializer)
+    }
+    for (const type of immediateTypes) {
+      if (!type.detect(value)) continue
+      assertUsage(
+        !serializingMetadata,
+        `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
-      serializingMetadata = true
-      try {
-        return {
-          replacement: type.prefix + serializer(replaced.metadata),
-          resolved: true,
-        }
-      } finally {
-        serializingMetadata = false
-      }
+      const { metadata, close, abort } = type.replace(value, context)
+      onReplaced({ value, close, abort })
+      return serializeMetadata(type.prefix, metadata, serializer)
     }
     return undefined
   }
