@@ -1,19 +1,23 @@
 export { watch }
 
-import type { Query, QueryClient, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
+import type { Query, QueryClient, QueryCacheNotifyEvent, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
 import { isObject } from 'telefunc/__internal'
 import { withContext } from 'telefunc/client'
 import { assertUsage } from './assert.js'
 import type { Live } from './live.js'
 import { processWide } from './processWide.js'
 
-/** The live queries of one `QueryClient`, by `queryHash` (the cache's own key: a query's `queryHash`, or what its
- *  `queryKeyHashFn` makes), and how to stop watching its cache. Kept per client, not per `watch()` call: `queryFn:
- *  watch(onGetTodos)` makes a new function on each render. */
-type Registry = { queries: Map<string, Watched>; stopWatchingCache: (() => void) | undefined }
-/** A query's `Live` (holding it keeps it fetching), and what removes the query's callbacks from it. */
-type Watched = { value: Live<unknown>; listening: AbortController }
-const registries = processWide('tanstackRegistries', () => new WeakMap<QueryClient, Registry>())
+/** The `Live`s of one query: `owner`, whose data the query shows, and `candidate`, the one its running fetch returned,
+ *  which becomes the owner once TanStack Query stores that fetch's data. */
+type Slot = { owner: Held | undefined; candidate: Candidate | undefined }
+/** A `Live` (holding it keeps it fetching), what removes the query's callbacks from it, whether it changed or closed
+ *  since the query got its data, and the error it closed with. */
+type Held = { value: Live<unknown>; listening: AbortController; unpublished: boolean; error: Error | undefined }
+type Candidate = Held & { stopAbort: () => void }
+/** What the fetches of one `QueryClient` hand their `Live` to, whichever copy of this package made it. Kept per
+ *  client, not per `watch()` call: `queryFn: watch(onGetTodos)` makes a new function on each render. */
+type Watcher = { version: 1; offer(query: Query, value: Live<unknown>, signal: AbortSignal): void }
+const watchers = processWide('tanstackWatchers', () => new WeakMap<QueryClient, Watcher>())
 
 /**
  * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: the query's data is the value, updated each
@@ -40,121 +44,165 @@ function watch<T, TArgs extends unknown[]>(
       !isStatic(query),
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
-    if (context.signal.aborted) throw abortError()
+    // A persister may call the queryFn of a fetch cancelled since.
+    context.signal.throwIfAborted()
     // Lets an aborted fetch cancel the telefunction's request.
     const value = await withContext(telefunction, { signal: context.signal })(...args)
+    assertUsage(
+      isObject(value) && typeof value.onChange === 'function',
+      'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
+    )
     if (typeof window === 'undefined') {
       // The telefunction ran here, on the server (SSR): the value reaches the browser with the HTML, not live.
       if (query) refetchAfterHydration(context.client, query)
       return value.data
     }
-    assertUsage(
-      isObject(value) && typeof value.onChange === 'function',
-      'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
-    )
-    if (context.signal.aborted) {
-      void value.close()
-      throw abortError()
-    }
-    // Left the cache while it fetched: no removal will close it.
-    if (!query || !isCached(context.client, query)) void value.close()
-    else void commit(context.client, query, value, context.signal)
+    // Cancelled, or out of the cache, while the telefunction ran: no fetch will store it.
+    if (!query || context.signal.aborted) void value.close()
+    else watcherOf(context.client).offer(query, value, context.signal)
+    context.signal.throwIfAborted()
     return value.data
   }
   return queryFn
 }
 
-/** Binds `value` once its fetch stored its data (a persister saved it, retries ended). A fetch TanStack Query cancels
- *  (its last observer unmounted, a newer fetch replaced it) keeps the value of the fetch before it. */
-async function commit(client: QueryClient, query: Query, value: Live<unknown>, signal: AbortSignal): Promise<void> {
-  const data = value.data
-  await query.promise?.catch(() => {})
-  if (!isCached(client, query)) {
-    void value.close()
-    return
+function watcherOf(client: QueryClient): Watcher {
+  let watcher = watchers.get(client)
+  if (watcher) {
+    assertUsage(watcher.version === 1, 'Two versions of `@telefunc/live` watch one QueryClient: install one version.')
+    return watcher
   }
-  if (signal.aborted) {
-    void value.close()
-    const previous = registries.get(client)?.queries.get(query.queryHash)
-    // No value keeps the data up to date: the next mount fetches it again.
-    if (!previous || previous.value.isClosed) query.invalidate()
-    return
+  const slots = new Map<Query, Slot>()
+  client.getQueryCache().subscribe((event) => {
+    const slot = slots.get(event.query)
+    if (slot) onCacheEvent(event, slot)
+  })
+  watcher = { version: 1, offer }
+  watchers.set(client, watcher)
+  return watcher
+
+  /** Keeps `value` as the candidate of `query`'s running fetch, until that fetch is stored, fails or is cancelled. */
+  function offer(query: Query, value: Live<unknown>, signal: AbortSignal): void {
+    let slot = slots.get(query)
+    if (!slot) {
+      slot = { owner: undefined, candidate: undefined }
+      slots.set(query, slot)
+    }
+    const onAbort = () => {
+      releaseCandidate(slot)
+      // No `Live` keeps the data up to date: the next mount fetches it again.
+      if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
+      else publish(query, slot)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    const candidate: Candidate = {
+      value,
+      listening: new AbortController(),
+      unpublished: false,
+      error: undefined,
+      stopAbort: () => signal.removeEventListener('abort', onAbort),
+    }
+    listen(query, slot, candidate)
+    slot.candidate = candidate
   }
-  bind(client, query, value)
-  // It changed while its fetch was being saved.
-  if (value.data !== data) query.setData(value.data)
+
+  function onCacheEvent(event: QueryCacheNotifyEvent, slot: Slot): void {
+    const { query } = event
+    if (event.type === 'removed') {
+      slots.delete(query)
+      if (slot.owner) release(slot.owner)
+      releaseCandidate(slot)
+      return
+    }
+    if (event.type !== 'updated') return
+    if (slot.candidate && isStored(event)) return accept(query, slot, slot.candidate)
+    if (isRejected(event)) releaseCandidate(slot)
+    publish(query, slot)
+  }
 }
 
-/** Sets the query's data each time `value` changes, and its error if `value` ends with one. */
-function bind(client: QueryClient, query: Query, value: Live<unknown>): void {
-  const registry = registryOf(client)
-  const previous = registry.queries.get(query.queryHash)
-  if (previous) unwatch(previous)
-  const watched: Watched = { value, listening: new AbortController() }
-  registry.queries.set(query.queryHash, watched)
-  const { signal } = watched.listening
-  value.onChange(() => void setData(), { signal })
-  value.onClose(
+/** The fetch stored `candidate`'s data: it takes over from the owner. */
+function accept(query: Query, slot: Slot, candidate: Candidate): void {
+  slot.candidate = undefined
+  candidate.stopAbort()
+  const previous = slot.owner
+  slot.owner = candidate
+  if (previous) release(previous)
+  // It changed, or closed, while its fetch was being saved.
+  publish(query, slot)
+}
+
+function listen(query: Query, slot: Slot, held: Held): void {
+  const { signal } = held.listening
+  const changed = () => {
+    held.unpublished = true
+    publish(query, slot)
+  }
+  held.value.onChange(changed, { signal })
+  held.value.onClose(
     (err) => {
-      if (err) void setError(err)
+      if (!err) return
+      held.error = err
+      changed()
     },
     { signal },
   )
-
-  function isOwner(): boolean {
-    return registry.queries.get(query.queryHash) === watched && isCached(client, query)
-  }
-  // A running fetch (its persister saving, its retries) may hold data read before the value changed or closed: wait it
-  // out, else it overwrites what is set here.
-  async function setData() {
-    await query.promise?.catch(() => {})
-    if (isOwner() && !value.isClosed) query.setData(value.data)
-  }
-  async function setError(err: Error) {
-    await query.promise?.catch(() => {})
-    if (isOwner()) {
-      query.setState({ ...query.state, status: 'error', error: err, fetchStatus: 'idle', errorUpdatedAt: Date.now() })
-    }
-  }
 }
 
-function unwatch(watched: Watched): void {
-  watched.listening.abort()
-  void watched.value.close()
+/** Gives the query its owner's data, or the error its owner closed with. A running fetch, or one whose value isn't
+ *  stored yet, would overwrite it: the event ending that fetch publishes it. */
+function publish(query: Query, slot: Slot): void {
+  const { owner } = slot
+  if (query.state.fetchStatus !== 'idle' || slot.candidate || !owner?.unpublished) return
+  // Cleared first: setting the data calls the cache's listeners at once, this file's own included.
+  owner.unpublished = false
+  if (owner.error) query.setState({ ...query.state, status: 'error', error: owner.error, errorUpdatedAt: Date.now() })
+  else query.setData(owner.value.data)
 }
 
-function registryOf(client: QueryClient): Registry {
-  let registry = registries.get(client)
-  if (!registry) {
-    registry = { queries: new Map(), stopWatchingCache: undefined }
-    registries.set(client, registry)
-  }
-  // A query leaving the cache (garbage-collected, removed) stops being watched; one merely unmounted stays live.
-  registry.stopWatchingCache ??= client.getQueryCache().subscribe((event) => {
-    if (event.type === 'removed') unbind(registry, event.query.queryHash)
-  })
-  return registry
+function releaseCandidate(slot: Slot): void {
+  const { candidate } = slot
+  if (!candidate) return
+  slot.candidate = undefined
+  candidate.stopAbort()
+  release(candidate)
 }
 
-function unbind(registry: Registry, queryHash: string): void {
-  const watched = registry.queries.get(queryHash)
-  if (watched) unwatch(watched)
-  registry.queries.delete(queryHash)
-  if (registry.queries.size > 0) return
-  registry.stopWatchingCache?.()
-  registry.stopWatchingCache = undefined
+function release(held: Held): void {
+  held.listening.abort()
+  void held.value.close()
+}
+
+// What this file knows of TanStack Query, from 5.66 on: none of it gives a `queryFn` its `Query` or tells which
+// fetch an event is about.
+
+/** A fetch stored its data. `setQueryData()` is `manual`. */
+function isStored(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
+  return event.action.type === 'success' && !event.action.manual
+}
+
+/** A fetch's attempt failed, or the fetch did. Up to 5.85.1, a cancelled fetch also ends with an `error`, which
+ *  reverts the query's state instead of setting its error. */
+function isRejected(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
+  const { action } = event
+  if (action.type === 'failed') return true
+  if (action.type !== 'error') return false
+  return !(isObject(action.error) && action.error.revert === true && event.query.state.error !== action.error)
 }
 
 /** Marks a query fetched on the server stale once its value is in: the browser then fetches it again on mount, whatever
- *  its `staleTime` in milliseconds, and that fetch opens the channel. TanStack's dehydrated state carries the mark. */
+ *  its `staleTime` in milliseconds, and that fetch makes it live. TanStack's dehydrated state carries the mark. */
 function refetchAfterHydration(client: QueryClient, query: Query): void {
   const stop = client.getQueryCache().subscribe((event) => {
-    if (event.query !== query || event.type !== 'updated') return
-    if (event.action.type === 'success' || event.action.type === 'error') stop()
-    if (event.action.type !== 'success') return
-    // Streamed hydration may have sent the value already: the browser takes a later state of it only when its
-    // `dataUpdatedAt` is newer.
-    query.setState({ ...query.state, isInvalidated: true, dataUpdatedAt: query.state.dataUpdatedAt + 1 })
+    if (event.query !== query) return
+    if (event.type === 'removed') return stop()
+    if (event.type !== 'updated') return
+    if (isStored(event)) {
+      stop()
+      // Streamed hydration may have sent the value already: the browser takes a later state of it only when its
+      // `dataUpdatedAt` is newer.
+      query.setState({ ...query.state, isInvalidated: true, dataUpdatedAt: query.state.dataUpdatedAt + 1 })
+    } else if (query.state.fetchStatus === 'idle') stop()
   })
 }
 
@@ -181,15 +229,4 @@ function queryOf(client: QueryClient, queryKey: QueryKey, queryFn: unknown): Que
     'watch() needs each query to have its own `queryKey` array: queries with different `queryHash` share one.',
   )
   return own[0]
-}
-
-function isCached(client: QueryClient, query: Query): boolean {
-  return client.getQueryCache().get(query.queryHash) === query
-}
-
-/** The rejection TanStack expects from a cancelled fetch. */
-function abortError(): Error {
-  const err = new Error('The live query fetch was aborted.')
-  err.name = 'AbortError'
-  return err
 }
