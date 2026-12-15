@@ -94,11 +94,15 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   const statusCode = response.status
 
   if (statusCode === STATUS_CODE_SUCCESS) {
-    const parsed = await parseResponse(
-      response,
-      { ...callContext, requestCloseHandlers },
-      getConnectionOptions(callContext),
-    )
+    // What the call returns may keep this context long after the call: the values the call sent stay out of it.
+    const responseContext = {
+      telefunctionName: callContext.telefunctionName,
+      telefuncFilePath: callContext.telefuncFilePath,
+      abort: callContext.abort,
+      requestCloseHandlers,
+      extensionResponseTypes: callContext.extensionResponseTypes,
+    }
+    const parsed = await parseResponse(response, responseContext, getConnectionOptions(callContext))
     assertUsage(isObject(parsed) && 'ret' in parsed, wrongInstallation({ method, callContext }))
     return parsed.ret
   } else if (statusCode === STATUS_CODE_THROW_ABORT) {
