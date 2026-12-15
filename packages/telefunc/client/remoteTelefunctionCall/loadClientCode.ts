@@ -1,4 +1,4 @@
-export { loadClientCode, linkChannels, linkedChannels }
+export { loadClientCode, linkChannels, linkedChannels, loadedChannels }
 export type { ClientCode }
 
 import { ConnectionError } from '../ConnectionError.js'
@@ -13,8 +13,12 @@ type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
  *  as its value is serialized needs it before any call loads it. */
 let linkedChannels: typeof Channels | undefined
 
+/** The channels code the page has, linked or loaded: a call that sends a channel opens it without waiting. */
+let loadedChannels: typeof Channels | undefined
+
 function linkChannels(channels: typeof Channels): void {
   linkedChannels = channels
+  loadedChannels = channels
 }
 
 /** Loads the code a call needs, or fails the call as its abort or a failed request does. */
@@ -24,12 +28,15 @@ async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; chan
   const [streams, channels] = await abort.raceCall(
     Promise.all([
       needs.streams ? load(() => import('../../wire-protocol/values/client/streams.js')) : undefined,
-      needs.channels
-        ? (linkedChannels ?? load(() => import('../../wire-protocol/values/client/chunks/channels.js')))
-        : undefined,
+      needs.channels ? importChannels() : undefined,
     ]),
   )
   return { streams, channels }
+}
+
+async function importChannels(): Promise<typeof Channels> {
+  loadedChannels ??= await load(() => import('../../wire-protocol/values/client/chunks/channels.js'))
+  return loadedChannels
 }
 
 /** A failed import is retried by the next call that needs it (whatwg/html#10327). */

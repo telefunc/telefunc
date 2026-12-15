@@ -11,8 +11,9 @@ import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
+import type * as Channels from '../../wire-protocol/values/client/channels.js'
 import { ConnectionError } from '../ConnectionError.js'
-import { loadClientCode } from './loadClientCode.js'
+import { loadClientCode, loadedChannels } from './loadClientCode.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import {
   abortRequestValues,
@@ -76,11 +77,13 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     abortRequestValues(callContext.requestValues.opened, makeAbortError(undefined, callContext))
     throwRequestFailed(callContext)
   }
-  // With no channel to open, `fetch()` runs as the call is made: the app may change what its `fetch` reads right after.
+  const { opened, pending } = callContext.requestValues
+  // Unless it waits for the channels code, `fetch()` runs as the call is made: the app may change what its `fetch` reads
+  // right after.
   const requestCloseHandlers =
-    callContext.requestValues.pending.length === 0
-      ? ownRequestValues(callContext.requestValues.opened, callContext)
-      : await openRequestValues(callContext)
+    pending.length === 0
+      ? ownRequestValues(opened, callContext)
+      : openRequestValues(loadedChannels ?? (await loadChannels(callContext)), callContext)
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
@@ -156,11 +159,13 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
 
 /** Opens the channels of the values the call sends, then owns every value. Owned after its channel opened, as a
  *  channel's transports must hear `pagehide` before the page's GC registry does. */
-async function openRequestValues(callContext: CallContext): Promise<CloseHandler[]> {
+function openRequestValues(channels: typeof Channels, callContext: CallContext): CloseHandler[] {
   const { opened, pending } = callContext.requestValues
   try {
-    const { channels } = await loadClientCode(callContext.abort, { channels: true })
-    assert(channels)
+    // Aborted, the call opens no channel.
+    if (callContext.abort.signal.aborted) {
+      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
+    }
     const connection = getConnectionOptions(callContext)
     for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
   } catch (err) {
@@ -169,6 +174,19 @@ async function openRequestValues(callContext: CallContext): Promise<CloseHandler
     throw err
   }
   return ownRequestValues(opened, callContext)
+}
+
+/** The channels code, which the page loads with the first call that sends a channel. */
+async function loadChannels(callContext: CallContext): Promise<typeof Channels> {
+  try {
+    const { channels } = await loadClientCode(callContext.abort, { channels: true })
+    assert(channels)
+    return channels
+  } catch (err) {
+    // The call isn't made: abort the values of its arguments.
+    abortRequestValues(callContext.requestValues.opened, makeAbortError(undefined, callContext))
+    throw err
+  }
 }
 
 /** Owns the values the call sends: once the app lets one go, it closes. */
