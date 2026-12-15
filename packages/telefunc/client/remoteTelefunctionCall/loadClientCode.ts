@@ -23,7 +23,6 @@ function linkedChannels(): typeof Channels | undefined {
 
 /** Loads the code a call needs, or fails the call as its abort or a failed request does. */
 async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; channels?: boolean }): Promise<ClientCode> {
-  if (!needs.streams && !needs.channels) return {}
   // Aborted, the call loads nothing.
   if (abort.signal.aborted) return abort.rejectCall()
   const [streams, channels] = await abort.raceCall(

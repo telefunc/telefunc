@@ -64,7 +64,8 @@ async function readResponse(response: Response, callContext: CallContext) {
     if (!isStreaming) {
       // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
       const [carries, raw] = splitCarries(JSON.parse(await response.text()))
-      return { raw, code: await loadClientCode(callContext.abort, carries), bodyStreamReader }
+      const code = carries.streams || carries.channels ? await loadClientCode(callContext.abort, carries) : {}
+      return { raw, code, bodyStreamReader }
     }
     // HTTP streaming (binary / SSE)
     assert(body)
@@ -73,7 +74,7 @@ async function readResponse(response: Response, callContext: CallContext) {
     const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     bodyStreamReader = new streams.InlineStreamReader(reader, callContext, isSse)
     const [carries, raw] = splitCarries(JSON.parse(textDecoder.decode(await bodyStreamReader.readMetadata())))
-    const { channels } = await loadClientCode(callContext.abort, { channels: carries.channels })
+    const { channels } = carries.channels ? await loadClientCode(callContext.abort, { channels: true }) : {}
     return { raw, code: { streams, channels }, bodyStreamReader }
   } catch (err) {
     // The call fails before it hands out anything: what it sent and got ends.
