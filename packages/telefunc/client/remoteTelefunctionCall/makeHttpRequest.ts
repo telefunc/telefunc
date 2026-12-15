@@ -84,6 +84,9 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     pending.length === 0
       ? ownRequestValues(opened, callContext)
       : openRequestValues(loadedChannels ?? (await loadChannels(callContext)), callContext)
+  // Release strong references to sent arguments while awaiting the HTTP response.
+  opened.length = 0
+  pending.length = 0
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
@@ -203,7 +206,7 @@ function ownRequestValues(opened: OpenedRequestValue[], callContext: CallContext
   return closeHandlers
 }
 
-/** Fails a call whose request didn't reach the server: as its abort, if it was aborted. */
+/** Reports an aborted call as Abort and other fetch failures as ConnectionError. */
 function throwRequestFailed(callContext: CallContext): never {
   if (callContext.abort.signal.aborted) {
     throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
