@@ -29,9 +29,9 @@ type ReadShape = {
   limit?: Bound
   offset?: Bound
   /** The parameters and constants the statement's predicates compare columns with (`Operands`), and the query giving
-   *  their values, with the read's parameters at `params`. */
+   *  their values, with the read's parameters at `params`, and whether another connection may give others. */
   operands: Operand[]
-  operandQuery?: { text: string; params: number[] }
+  operandQuery?: { text: string; params: number[]; perConnection: boolean }
   /** `undefined`: the order is unknown (no `ORDER BY`), or can't be evaluated on a row (an expression, or columns of
    *  several tables). */
   sort?: SortKey[]

@@ -71,6 +71,8 @@ const SQLITE: Dialect = {
   },
   param: (number) => `?${number}`,
   likeEscape: undefined,
+  // `PRAGMA case_sensitive_like`, set on one connection.
+  likeVariesByConnection: true,
   // A value SQLite stores as another class than its column's affinity gives (a BLOB in a `TEXT` column, text that isn't
   // a number in an `INTEGER` one) compares with the column's other values by its class first: it comes as `0`.
   text: (expression, column) => {

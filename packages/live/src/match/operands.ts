@@ -33,6 +33,8 @@ type Comparison = { as?: Pick<Column, 'sqlType' | 'base'>; form?: 'pattern' | 'l
 /** The operands of one statement, each once. */
 class Operands {
   readonly list: Operand[] = []
+  /** Whether a value may differ on another connection: a `LIKE` pattern's (`Dialect.likeVariesByConnection`). */
+  private perConnection = false
   private readonly catalog: Pick<Catalog, 'domainBases' | 'dialect'>
 
   constructor(catalog: Pick<Catalog, 'domainBases' | 'dialect'>) {
@@ -51,15 +53,17 @@ class Operands {
     const expression = sqlOf(node, dialect.param)
     const evaluated = expression === undefined ? undefined : dialect.operand(expression, node, comparison, this.catalog)
     if (evaluated === undefined) return undefined
+    if (comparison.form === 'pattern' && dialect.likeVariesByConnection) this.perConnection = true
     const known = this.list.findIndex((operand) => operand.evaluated === evaluated)
     if (known !== -1) return known
     return this.list.push({ expression: expression!, evaluated, list: comparison.form === 'list' }) - 1
   }
 
   /** The query giving every operand's value, with the read's parameters at `params`. */
-  query(): { text: string; params: number[] } | undefined {
+  query(): { text: string; params: number[]; perConnection: boolean } | undefined {
     if (this.list.length === 0) return undefined
-    return this.catalog.dialect.bindParams(`SELECT ${this.list.map((operand) => operand.evaluated).join(', ')}`)
+    const query = this.catalog.dialect.bindParams(`SELECT ${this.list.map((operand) => operand.evaluated).join(', ')}`)
+    return { ...query, perConnection: this.perConnection }
   }
 }
 

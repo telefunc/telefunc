@@ -28,6 +28,9 @@ type Dialect = {
   param(number: number): string
   /** The character escaping `%` and `_` in a `LIKE` pattern without `ESCAPE`, if any. */
   likeEscape: string | undefined
+  /** Whether `LIKE` may match differently on each connection: a pattern's value then isn't reused by a read on another
+   *  connection. */
+  likeVariesByConnection: boolean
   /** The text form of `expression`'s value, which the matcher compares (`compareValues()`). A value of `column` the
    *  matcher can't compare as the column's other values comes as another value than text, which it takes as unknown. */
   text(expression: string, column?: Column): string

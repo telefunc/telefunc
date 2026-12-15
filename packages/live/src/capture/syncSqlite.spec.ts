@@ -11,11 +11,13 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { liveDatabaseOfFile } from '../database.js'
 import { readLive } from '../liveQuery.js'
 
-/** The texts node:sqlite refused to prepare, ours among them: the capture prepares through `DatabaseSync.prototype`,
- *  as it was before the first file was wrapped. */
+/** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
+ *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
+const prepared: string[] = []
 const refused: string[] = []
 const { prepare } = DatabaseSync.prototype
 DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string, ...options: unknown[]) {
+  prepared.push(text)
   try {
     return (prepare as (text: string, ...options: unknown[]) => ReturnType<typeof prepare>).call(this, text, ...options)
   } catch (err) {
@@ -128,6 +130,37 @@ describe('SQLite capture', () => {
     insensitive.db.prepare("insert into t values ('apple')").run()
     expect([sensitive.db.prepare(text).all(), insensitive.db.prepare(text).all()]).toEqual([[{ x: 'apple' }], []])
     expect([await onSensitive(), await onInsensitive()]).toEqual([1, 0])
+  })
+
+  it.each([
+    { order: 'A then B, which turned it on once wrapped', wrap: 'before', reads: ['a', 'b'] },
+    { order: 'A then B, which turned it on before wrapping', wrap: 'after', reads: ['a', 'b'] },
+    { order: 'B then A', wrap: 'before', reads: ['b', 'a'] },
+    { order: 'B alone', wrap: 'before', reads: ['b'] },
+  ] as const)("matches LIKE on one file by each connection's case_sensitive_like: $order", async ({ wrap, reads }) => {
+    const a = open('create table t (x text)', 'later')
+    if (wrap === 'before') liveDatabaseOfFile(a.path, {})
+    const b = new DatabaseSync(a.path)
+    b.exec('pragma case_sensitive_like = on')
+    if (wrap === 'after') liveDatabaseOfFile(a.path, {})
+    const text = "select * from t where x not like 'A%'"
+    const stale: Record<string, () => Promise<number>> = {}
+    for (const read of reads) stale[read] = await watch(read === 'a' ? a.db : b, text)
+    a.db.prepare("insert into t values ('apple')").run()
+    expect([a.db.prepare(text).all(), b.prepare(text).all()]).toEqual([[], [{ x: 'apple' }]])
+    expect(await stale.b!()).toBe(1)
+    if (stale.a) expect(await stale.a()).toBe(0)
+  })
+
+  it('asks for the value of an operand once for the connections of one file', async () => {
+    const a = open('create table t (id integer primary key)')
+    const b = new DatabaseSync(a.path)
+    const text = 'select * from t where id = ?'
+    prepared.length = 0
+    const stale = [await watch(a.db, text, '1'), await watch(b, text, '1')]
+    expect(prepared.filter((query) => query.startsWith('SELECT CASE WHEN'))).toHaveLength(1)
+    a.db.prepare('insert into t values (1)').run()
+    expect([await stale[0]!(), await stale[1]!()]).toEqual([1, 1])
   })
 
   it('announces a savepoint outside a transaction once released, and nothing it rolled back', async () => {

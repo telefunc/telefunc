@@ -553,7 +553,7 @@ class LiveDatabase {
 
   /** A live read `live` watches, filed in the router. */
   private watched(shape: ReadShape, text: string, values: readonly unknown[], live: LiveQuery): WatchedRead {
-    const operandsKey = this.operandsKey(text, values)
+    const operandsKey = this.operandsKey(shape, text, values)
     const operands = !shape.operandQuery ? [] : operandsKey ? this.knownOperands.get(operandsKey) : undefined
     const read = new WatchedRead(shape, values, operands, this.host().router, this.watchTables(shape))
     read.watch(live)
@@ -584,7 +584,8 @@ class LiveDatabase {
     const stateRows = rows && state && !(state.onlyWhenEmpty && rows.length > 0) ? ask(state) : undefined
     const operandRows = operandQuery && watched.read.operands === undefined ? ask(operandQuery) : undefined
     if (followUps.length === 0) watched.resolve(rows)
-    else void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, this.operandsKey(text, values))
+    else
+      void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, this.operandsKey(shape, text, values))
     return followUps
   }
 
@@ -606,9 +607,10 @@ class LiveDatabase {
     watched.resolve(rows, state, operands)
   }
 
-  /** What makes two reads' operands the same values; `undefined` when they may not be. */
-  private operandsKey(text: string, values: readonly unknown[]): string | undefined {
-    if (this.sessionsDiffer) return undefined
+  /** What makes two reads' operands the same values; `undefined` when they may not be: a session changed, or a `LIKE`
+   *  pattern's value may differ on another connection. */
+  private operandsKey(shape: ReadShape, text: string, values: readonly unknown[]): string | undefined {
+    if (this.sessionsDiffer || shape.operandQuery?.perConnection) return undefined
     const valuesKey = keyOfValues(values)
     return valuesKey === undefined ? undefined : `${valuesKey}\0${text}`
   }
