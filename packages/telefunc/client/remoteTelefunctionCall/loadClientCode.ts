@@ -11,14 +11,10 @@ type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
 
 /** The channels code an extension's import of `telefunc/__internal/channels` linked: an extension that opens channels
  *  as its value is serialized needs it before any call loads it. */
-let linked: typeof Channels | undefined
+let linkedChannels: typeof Channels | undefined
 
 function linkChannels(channels: typeof Channels): void {
-  linked = channels
-}
-
-function linkedChannels(): typeof Channels | undefined {
-  return linked
+  linkedChannels = channels
 }
 
 /** Loads the code a call needs, or fails the call as its abort or a failed request does. */
@@ -29,7 +25,7 @@ async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; chan
     Promise.all([
       needs.streams ? load(() => import('../../wire-protocol/values/client/streams.js')) : undefined,
       needs.channels
-        ? (linked ?? load(() => import('../../wire-protocol/values/client/chunks/channels.js')))
+        ? (linkedChannels ?? load(() => import('../../wire-protocol/values/client/chunks/channels.js')))
         : undefined,
     ]),
   )

@@ -98,7 +98,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 
 /** The channels code an extension opens a channel with as its value is serialized, before any call may have loaded it. */
 function getLinkedChannels() {
-  const channels = linkedChannels()
+  const channels = linkedChannels
   assertUsage(
     channels,
     "A client request extension tried to open a channel before Telefunc's channel code was loaded: import 'telefunc/__internal/channels' where the extension is registered.",
