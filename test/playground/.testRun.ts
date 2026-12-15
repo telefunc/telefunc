@@ -2,6 +2,7 @@ export { testRun }
 
 import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
 import { testCounter } from '../utils'
+import { readdirSync, readFileSync } from 'node:fs'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   run(cmd, {
@@ -86,6 +87,41 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   })
 
   if (!isDev) {
+    test('a plain call loads no more script, and reading a stream loads the streams code without the channels code', async () => {
+      // Only channel code holds this text, and only stream code the other.
+      const channelCodeText = "can't be combined with `ack: true`"
+      const streamCodeText = 'with 1 MiB unread'
+      const hasText = (script: string, text: string) => readClientFile(script).includes(text)
+      expect(clientScripts().some((script) => hasText(script, channelCodeText))).toBe(true)
+      const requested: string[] = []
+      const onRequest = (request: { url(): string }) => {
+        const { pathname } = new URL(request.url())
+        if (pathname.endsWith('.js') || pathname === '/_telefunc') requested.push(pathname)
+      }
+      page.on('request', onRequest)
+      try {
+        // The page makes a plain call as it hydrates.
+        await page.goto(`${getServerUrl()}/`)
+        await autoRetry(async () => {
+          expect(await page.textContent('body')).toContain('Welcome Eva')
+        })
+        const call = requested.indexOf('/_telefunc')
+        expect(requested.slice(call)).deep.equal(['/_telefunc'])
+        for (const script of requested.slice(0, call)) expect(hasText(script, channelCodeText)).toBe(false)
+
+        requested.length = 0
+        await page.getByRole('button', { name: 'Read stream' }).click()
+        await autoRetry(async () => {
+          expect(await page.textContent('output')).toBe('hello stream')
+        })
+        const scripts = requested.filter((path) => path.endsWith('.js'))
+        expect(scripts.some((script) => hasText(script, streamCodeText))).toBe(true)
+        for (const script of scripts) expect(hasText(script, channelCodeText)).toBe(false)
+      } finally {
+        page.off('request', onRequest)
+      }
+    })
+
     test('shield() generation', async () => {
       {
         const resp = await makeTelefuncHttpRequest('Jon')
@@ -118,4 +154,18 @@ async function makeTelefuncHttpRequest(name: string | number) {
     }),
   })
   return resp
+}
+
+/** The paths of the client build's scripts, as the page requests them. */
+function clientScripts(): string[] {
+  const files = readdirSync(clientFileUrl('/'), { recursive: true, encoding: 'utf8' })
+  return files.filter((file) => file.endsWith('.js')).map((file) => `/${file}`)
+}
+
+function readClientFile(path: string): string {
+  return readFileSync(clientFileUrl(path), 'utf8')
+}
+
+function clientFileUrl(path: string): URL {
+  return new URL(`./dist/nested/client${path}`, import.meta.url)
 }
