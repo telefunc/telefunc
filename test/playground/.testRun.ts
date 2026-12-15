@@ -89,7 +89,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   if (!isDev) {
     test('a plain call loads no more script, and reading a stream loads the streams code without the channels code', async () => {
       // Only channel code holds this text, and only stream code the other.
-      const channelCodeText = "can't be combined with `ack: true`"
+      const channelCodeText = 'new WebSocket('
       const streamCodeText = 'with 1 MiB unread'
       const hasText = (script: string, text: string) => readClientFile(script).includes(text)
       expect(clientScripts().some((script) => hasText(script, channelCodeText))).toBe(true)
