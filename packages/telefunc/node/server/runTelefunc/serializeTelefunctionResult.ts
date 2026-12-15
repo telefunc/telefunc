@@ -133,21 +133,16 @@ class ResponseValues {
     }
     this.started = true
     for (const staged of this.staged ?? []) this.start(staged)
-    const streams = this.inline !== null || Boolean(this.staged?.some((staged) => staged.producer))
-    const channels = this.staged !== null
-    // Aborted calls stay unwrapped; the client reads 403 text directly with `parse()`.
-    const namesCarried = !run.telefunctionAborted
-    if (this.inline === null) {
-      return {
-        type: 'text',
-        body: namesCarried && (streams || channels) ? withCarried(text, { streams, channels }) : text,
-      }
+    // The client reads 403 text directly. Inline streams already have a streaming content type.
+    if (!run.telefunctionAborted && this.staged) {
+      const streams = this.inline !== null || this.staged.some((staged) => staged.producer)
+      text = `[${JSON.stringify({ streams: streams || undefined, channels: true })},${text}]`
     }
+    if (this.inline === null) return { type: 'text', body: text }
     return {
       type: 'streaming',
       body: buildInlineResponseBody({
-        // A streamed response always carries streams.
-        metadataSerialized: namesCarried && channels ? withCarried(text, { streams, channels }) : text,
+        metadataSerialized: text,
         producers: this.inline,
         telefuncId: run,
         abortSignal: requestContext.abortSignal,
@@ -217,12 +212,6 @@ class ResponseValues {
       shieldErrors: serverConfig.log.shieldErrors,
     })
   }
-}
-
-/** The response's text behind what it carries: the client loads the code of streams and channels only for a response
- *  that names them. */
-function withCarried(text: string, { streams, channels }: { streams: boolean; channels: boolean }): string {
-  return `[${JSON.stringify({ streams: streams || undefined, channels: channels || undefined })},${text}]`
 }
 
 /** The pumps pull and cancel a generator or stream the telefunction returned in its request's context: each pull may
