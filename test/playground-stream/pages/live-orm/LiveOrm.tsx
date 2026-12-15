@@ -2,8 +2,7 @@ export { LiveOrm }
 
 import React, { useEffect, useState } from 'react'
 import { useMutation, useQueryClient, useSuspenseQuery, type QueryFunction } from '@tanstack/react-query'
-import { watch } from '@telefunc/live/client'
-import { live } from '@telefunc/live/tanstack-query'
+import { watch } from '@telefunc/live/tanstack-query'
 import { withFallback } from 'vike-react-query'
 import type { Orm } from './databases'
 import {
@@ -31,15 +30,15 @@ function LiveOrm({ orm }: { orm: Orm }) {
       {hydrated && <span id="hydrated" />}
       <Writes orm={orm} />
       <div className="grid grid-cols-3 gap-8">
-        <LiveList id="todos" queryKey={['live-orm-todos', orm]} queryFn={live(onGetTodos, orm)} />
-        <LiveList id="first-todos" queryKey={['live-orm-first-todos', orm]} queryFn={live(onGetFirstTodos, orm)} />
+        <LiveList id="todos" queryKey={['live-orm-todos', orm]} queryFn={watch(onGetTodos, orm)} />
+        <LiveList id="first-todos" queryKey={['live-orm-first-todos', orm]} queryFn={watch(onGetFirstTodos, orm)} />
         <LiveList
           id="todos-with-notes"
           queryKey={['live-orm-todos-with-notes', orm]}
-          queryFn={live(onGetTodosWithNotes, orm)}
+          queryFn={watch(onGetTodosWithNotes, orm)}
         />
-        <LiveList id="notes-of-1" queryKey={['live-orm-notes-of', orm, 1]} queryFn={live(onGetNotesOf, orm, 1)} />
-        <LiveList id="notes-of-2" queryKey={['live-orm-notes-of', orm, 2]} queryFn={live(onGetNotesOf, orm, 2)} />
+        <LiveList id="notes-of-1" queryKey={['live-orm-notes-of', orm, 1]} queryFn={watch(onGetNotesOf, orm, 1)} />
+        <LiveList id="notes-of-2" queryKey={['live-orm-notes-of', orm, 2]} queryFn={watch(onGetNotesOf, orm, 2)} />
         {hydrated && <WatchedList orm={orm} />}
       </div>
     </div>
@@ -57,10 +56,23 @@ const LiveList = withFallback(
   },
 )
 
-/** The notes of the first todo, kept fresh by `watch()` alone: no data library. */
+/** The notes of the first todo, kept fresh by their `Live` alone: no data library. */
 function WatchedList({ orm }: { orm: Orm }) {
   const [state, setState] = useState({ items: [] as string[], fetches: 0 })
-  useEffect(() => watch(onGetNotesOf, [orm, 1], (items) => setState((s) => ({ items, fetches: s.fetches + 1 }))), [orm])
+  useEffect(() => {
+    const unmount = new AbortController()
+    void show()
+    return () => unmount.abort()
+
+    async function show() {
+      const notes = await onGetNotesOf(orm, 1)
+      if (unmount.signal.aborted) return void notes.close()
+      unmount.signal.addEventListener('abort', () => void notes.close())
+      const update = () => setState((s) => ({ items: notes.data, fetches: s.fetches + 1 }))
+      notes.onChange(update)
+      update()
+    }
+  }, [orm])
   return <List id="watched-notes-of-1" fetches={state.fetches} items={state.items} />
 }
 

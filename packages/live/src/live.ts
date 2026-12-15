@@ -1,6 +1,7 @@
-export { derived, LiveCell, LIVE }
-export type { Live, LiveSource }
+export { derived, LiveCell, LIVE, Closing }
+export type { Live, LiveCloseCallback, LiveSource }
 
+import { Listeners } from 'telefunc/__internal'
 import { assertUsage } from './assert.js'
 import { processWide } from './processWide.js'
 
@@ -8,18 +9,33 @@ import { processWide } from './processWide.js'
 const LIVE = Symbol.for('@telefunc/live/LiveCell')
 
 /**
- * A live value: `.data` is the snapshot the telefunction read. Returned from a telefunction, it tells the client when
- * the snapshot went stale, and the client fetches it again.
+ * A live value: `.data` is the snapshot the telefunction read. Returned from a telefunction, it fetches itself again in
+ * the browser each time a write changes what it read, and then calls its `onChange()` callbacks.
  *
  * ```ts
  * export async function onGetTodos(userId: number) {
  *   return db.select().from(todos).where(eq(todos.userId, userId)).live() // Promise<Live<Todo[]>>
  * }
+ *
+ * const todos = await onGetTodos(userId)
+ * const rows = useSyncExternalStore(todos.onChange, () => todos.data)
  * ```
  */
 type Live<T> = {
   readonly data: T
+  readonly isClosed: boolean
+  /** Resolves once it closed: to `null` after `close()`, to the error that ended it otherwise. */
+  readonly closed: Promise<Error | null>
+  /** Calls `callback` after `data` changed. Returns what removes it, as aborting `signal` does. */
+  onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  /** Calls `callback` once it closed, at once if it is closed already. Returns what removes it. */
+  onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void
+  /** Stops fetching it again. */
+  close(): Promise<Error | null>
 }
+
+/** `err` is `null` after `close()`, else what ended it: an `Abort()` the telefunction threw on a refetch, for example. */
+type LiveCloseCallback = (err: Error | null) => void | Promise<void>
 
 /** What tells a `LiveCell` its value went stale, once someone watches it: the live reads of one `.live()` query.
  *  `subscribe` returns `stop`. */
@@ -44,7 +60,7 @@ function derived<R>(compute: () => R): Live<R> {
 const tracking = processWide('tracking', (): Set<LiveCell<unknown>>[] => [])
 
 /** The server side of a `Live<T>`. Nothing is watched until the response sends it, and the watching stops when the
- *  client lets go of it (`release()`). */
+ *  client lets go of it (`release()`). Called on the server (SSR), it is the snapshot alone: it never changes. */
 class LiveCell<T> implements Live<T> {
   readonly [LIVE] = true
   /** Until the response sends it: then only whether it went stale is watched, for as long as the client holds it. */
@@ -55,11 +71,30 @@ class LiveCell<T> implements Live<T> {
   private stops: (() => void)[] = []
   private readonly listeners = new Set<() => void>()
   private staleQueued = false
+  private readonly closing = new Closing()
 
   constructor(value: T, sources: LiveSource[] = []) {
     this.value = value
     this.sources = sources
   }
+
+  get isClosed(): boolean {
+    return this.closing.isClosed
+  }
+
+  get closed(): Promise<Error | null> {
+    return this.closing.closed
+  }
+
+  /** Never calls `callback`: this value doesn't change. */
+  onChange =
+    (_callback: () => void, _opts?: { signal?: AbortSignal }): (() => void) =>
+    () => {}
+
+  onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
+    this.closing.onClose(callback, opts)
+
+  close = (): Promise<Error | null> => this.closing.close(null)
 
   static derived<R>(compute: () => R): LiveCell<R> {
     const frame = new Set<LiveCell<unknown>>()
@@ -108,5 +143,53 @@ class LiveCell<T> implements Live<T> {
       this.staleQueued = false
       if (this.stops.length > 0) for (const listener of [...this.listeners]) listener()
     })
+  }
+}
+
+/** How a `Live` closes: `closed`, `isClosed`, and the `onClose()` callbacks, which closing waits for. */
+class Closing {
+  private readonly callbacks = new Listeners<LiveCloseCallback>()
+  /** What it closed with, once it started closing. */
+  private ended: { err: Error | null } | undefined
+  readonly closed: Promise<Error | null>
+  private resolveClosed!: (err: Error | null) => void
+
+  constructor() {
+    this.closed = new Promise((resolve) => (this.resolveClosed = resolve))
+  }
+
+  get isClosed(): boolean {
+    return this.ended !== undefined
+  }
+
+  onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void {
+    if (!this.ended) return this.callbacks.add(callback, opts)
+    if (!opts?.signal?.aborted) void runCloseCallback(callback, this.ended.err)
+    return () => {}
+  }
+
+  /** Calls the callbacks, and resolves `closed` once they settled. Only the first call closes. */
+  close(err: Error | null): Promise<Error | null> {
+    if (!this.ended) {
+      this.ended = { err }
+      void this.runCallbacks(err)
+    }
+    return this.closed
+  }
+
+  private async runCallbacks(err: Error | null): Promise<void> {
+    const running = this.callbacks.list().map(({ listener }) => listener && runCloseCallback(listener, err))
+    this.callbacks.clear()
+    await Promise.all(running)
+    this.resolveClosed(err)
+  }
+}
+
+/** A callback that throws is reported, and the others still run. */
+async function runCloseCallback(callback: LiveCloseCallback, err: Error | null): Promise<void> {
+  try {
+    await callback(err)
+  } catch (callbackErr) {
+    console.error(callbackErr)
   }
 }

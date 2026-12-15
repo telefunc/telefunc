@@ -5,9 +5,9 @@ const REFETCH_WINDOW = 100
 
 /**
  * When a client fetches a value again after the server said it went stale. A value going stale once (a single write)
- * is fetched at once. Under load, while a refetch runs or less than `window` ms after the last one started, further
- * stale signals merge into one refetch, which starts once both are over: a value changing a thousand times a second
- * is fetched about ten times a second, and the last change is always fetched.
+ * is fetched at once. Under load, while a refetch runs or less than `window` ms after the last fetch started (the
+ * first fetch included), further stale signals merge into one refetch, which starts once both are over: a value
+ * changing a thousand times a second is fetched about ten times a second, and the last change is always fetched.
  */
 class Refetcher {
   private readonly refetch: () => Promise<unknown>
@@ -15,7 +15,8 @@ class Refetcher {
   private running = false
   private waiting: ReturnType<typeof setTimeout> | undefined
   private pending = false
-  private lastStart = Number.NEGATIVE_INFINITY
+  /** The first fetch started as the value was created. */
+  private lastStart = performance.now()
   private stopped = false
 
   constructor(refetch: () => Promise<unknown>, window = REFETCH_WINDOW) {

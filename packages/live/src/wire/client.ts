@@ -1,36 +1,197 @@
-// The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale.
-// Registered by importing `@telefunc/live/wire`, which telefunc does in the browser for every `.telefunc` file: a
-// response carrying a `Live` can't arrive before it.
+// The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale, and calls
+// its telefunction again each time it does. Registered by importing `@telefunc/live/wire`, which telefunc does in the
+// browser for every `.telefunc` file: a response carrying a `Live` can't arrive before it.
 
-import { config } from 'telefunc/client'
+import { Abort, config, NetworkError } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
-import { EXTENSION_NAME, LIVE_PREFIX, SUBSCRIPTION, type Subscription } from './shared.js'
+import { Listeners } from 'telefunc/__internal'
+import { assertUsage, usageError } from '../assert.js'
+import { Closing, type Live, type LiveCloseCallback } from '../live.js'
+import { Refetcher } from '../refetcher.js'
+import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
+type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
+type Recall = NonNullable<ClientReviverContext['recall']>
+
+/** Hands a `Live` that a call again returned over to the `Live` that made the call. */
+const ABSORB = Symbol.for('@telefunc/live/absorb')
+/** How long a `Live` waits before calling its telefunction again when the server couldn't be reached, in ms: the wait
+ *  doubles after each failure, up to `RETRY_MAX_MS`. */
+const RETRY_MIN_MS = 500
+const RETRY_MAX_MS = 10_000
 
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
   revive({ data, channelId }, context) {
-    const stale = context.createChannel<never, undefined>({ channelId })
-    const listeners = new Set<() => void>()
-    stale.listen(() => {
-      for (const listener of [...listeners]) listener()
-    })
-    const subscription: Subscription = {
-      onStale(listener) {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      },
-      close: async () => {
-        await stale.close()
-      },
-    }
+    assertUsage(context.recall, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
+    const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.recall)
     return {
-      value: { data, [SUBSCRIPTION]: subscription },
-      close: subscription.close,
-      abort: (abortError) => stale.abort(abortError.abortValue, abortError.message),
+      value: live,
+      close: async () => {
+        await live.close()
+      },
+      abort: (abortError) => live.abort(abortError),
+      onEnd: (forget) => {
+        live.forget = forget
+      },
     }
   },
+}
+
+/** A `Live` in the browser. Each time the server says its value went stale, it calls its telefunction again (one call
+ *  at a time, see `Refetcher`), takes over the `Live` that call returned, and calls its `onChange()` callbacks. */
+class ClientLive<T> implements Live<T> {
+  private value: T
+  private channel: StaleChannel
+  /** Aborting it removes this `Live`'s listeners from `channel`. */
+  private listening: AbortController
+  private readonly recall: Recall
+  private readonly refetcher = new Refetcher(() => this.refetch())
+  /** Aborts the running call. */
+  private refetching: AbortController | undefined
+  private retryTimer: ReturnType<typeof setTimeout> | undefined
+  private retryDelay = RETRY_MIN_MS
+  /** Whether the server said the value went stale: the `Live` taking this one over fetches it again then. */
+  private hadStale = false
+  private readonly changeCallbacks = new Listeners<() => void>()
+  private readonly closing = new Closing()
+  /** Makes telefunc forget this value, which no longer needs closing once it closed or was taken over. */
+  forget = () => {}
+
+  constructor(value: T, channel: StaleChannel, recall: Recall) {
+    this.value = value
+    this.channel = channel
+    this.listening = this.listen(channel)
+    this.recall = recall
+  }
+
+  get data(): T {
+    return this.value
+  }
+
+  get isClosed(): boolean {
+    return this.closing.isClosed
+  }
+
+  get closed(): Promise<Error | null> {
+    return this.closing.closed
+  }
+
+  onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    if (this.isClosed) return () => {}
+    return this.changeCallbacks.add(callback, opts)
+  }
+
+  onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
+    this.closing.onClose(callback, opts)
+
+  close = (): Promise<Error | null> => this.end(null, (channel) => channel.close())
+
+  /** The call that returned it was aborted: `abort()` of `telefunc/client`, or its `signal`. */
+  abort(abortError: Error & { abortValue: unknown }): void {
+    void this.end(abortError, (channel) => channel.abort(abortError.abortValue, abortError.message))
+  }
+
+  [ABSORB](): { data: unknown; channel: StaleChannel; hadStale: boolean } {
+    this.stop()
+    void this.closing.close(null)
+    return { data: this.value, channel: this.channel, hadStale: this.hadStale }
+  }
+
+  private end(err: Error | null, endChannel: (channel: StaleChannel) => unknown): Promise<Error | null> {
+    if (this.isClosed) return this.closed
+    this.stop()
+    void endChannel(this.channel)
+    this.changeCallbacks.clear()
+    return this.closing.close(err)
+  }
+
+  /** Stops all this `Live` does on its own. */
+  private stop(): void {
+    this.refetcher.stop()
+    clearTimeout(this.retryTimer)
+    this.refetching?.abort()
+    this.listening.abort()
+    this.forget()
+  }
+
+  private listen(channel: StaleChannel): AbortController {
+    const listening = new AbortController()
+    const { signal } = listening
+    channel.listen(() => this.stale(), { signal })
+    channel.onClose((err) => this.onChannelClose(err), { signal })
+    channel.onReconnect(() => this.retryNow(), { signal })
+    return listening
+  }
+
+  private stale(): void {
+    this.hadStale = true
+    this.refetcher.stale()
+  }
+
+  /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
+  private onChannelClose(err: Error | undefined): void {
+    if (err instanceof Abort) void this.end(err, (channel) => channel.close())
+    else this.refetcher.stale()
+  }
+
+  private async refetch(): Promise<void> {
+    const refetching = new AbortController()
+    this.refetching = refetching
+    let returned: unknown
+    try {
+      returned = await this.recall({ signal: refetching.signal })
+    } catch (err) {
+      // Aborted by `close()`.
+      if (this.isClosed) return
+      if (err instanceof NetworkError) return this.retryLater()
+      void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
+      return
+    } finally {
+      this.refetching = undefined
+    }
+    // Closed as the call returned: aborting `refetching` closed what it returned.
+    if (this.isClosed) return
+    if (!isClientLive(returned)) {
+      const err = usageError('A telefunction that returns a `Live` must return one from each call.')
+      void this.end(err, (channel) => channel.close())
+      return
+    }
+    const { data, channel, hadStale } = returned[ABSORB]()
+    const previous = this.channel
+    this.listening.abort()
+    this.listening = this.listen(channel)
+    this.channel = channel
+    void previous.close()
+    this.value = data as T
+    this.retryDelay = RETRY_MIN_MS
+    // It went stale again before this `Live` took it over.
+    if (hadStale) this.refetcher.stale()
+    for (const { listener } of this.changeCallbacks.list()) listener?.()
+  }
+
+  /** The server couldn't be reached: call again later, waiting longer after each failure. */
+  private retryLater(): void {
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined
+      this.refetcher.stale()
+    }, this.retryDelay)
+    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS)
+  }
+
+  /** The page reaches the server again: a call waiting to be made again goes now. */
+  private retryNow(): void {
+    if (this.retryTimer === undefined) return
+    clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
+    this.retryDelay = RETRY_MIN_MS
+    this.refetcher.stale()
+  }
+}
+
+function isClientLive(value: unknown): value is ClientLive<unknown> {
+  return typeof value === 'object' && value !== null && ABSORB in value
 }
 
 if (!config.extensions.some((extension) => extension.name === EXTENSION_NAME))

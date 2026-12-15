@@ -65,10 +65,6 @@
       "browser": "./dist/browser.js",
       "default": "./dist/postgres.js"
     },
-    "./client": {
-      "types": "./dist/client.d.ts",
-      "default": "./dist/client.js"
-    },
     "./tanstack-query": {
       "types": "./dist/tanstack-query.d.ts",
       "default": "./dist/tanstack-query.js"

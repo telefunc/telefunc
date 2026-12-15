@@ -1,27 +1,25 @@
-export { live }
+export { watch }
 
 import type { Query, QueryClient, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
 import { withContext } from 'telefunc/client'
 import { assertUsage } from './assert.js'
 import type { Live } from './live.js'
 import { processWide } from './processWide.js'
-import { Refetcher } from './refetcher.js'
-import { closeSubscription, subscriptionOf, type Subscription } from './wire/shared.js'
 
 /** The live queries of one `QueryClient`, by `queryHash` (the cache's own key: a query's `queryHash`, or what its
- *  `queryKeyHashFn` makes), and how to stop watching its cache. Kept per client, not per `live()` call: `queryFn: live(onGetTodos)` makes a new
- *  function on each render. */
+ *  `queryKeyHashFn` makes), and how to stop watching its cache. Kept per client, not per `watch()` call: `queryFn:
+ *  watch(onGetTodos)` makes a new function on each render. */
 type Registry = { queries: Map<string, Watched>; stopWatchingCache: (() => void) | undefined }
-/** A query's `Live` (holding it keeps its channel open) and when to refetch it. */
-type Watched = { value: Live<unknown> | undefined; refetcher: Refetcher }
+/** A query's `Live` (holding it keeps it fetching), and what removes the query's callbacks from it. */
+type Watched = { value: Live<unknown>; listening: AbortController }
 const registries = processWide('tanstackRegistries', () => new WeakMap<QueryClient, Registry>())
 
 /**
- * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: the query refetches when the value goes stale
- * on the server. Its `data` is the value itself.
+ * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: the query's data is the value, updated each
+ * time the value changes on the server.
  *
  * ```ts
- * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: live(onGetTodos, userId) })
+ * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: watch(onGetTodos, userId) })
  * ```
  *
  * It wraps the `queryFn` and imports only `@tanstack/query-core`, no framework adapter. Its end-to-end tests use React.
@@ -29,57 +27,71 @@ const registries = processWide('tanstackRegistries', () => new WeakMap<QueryClie
  * It throws on a query with `staleTime: 'static'`, which TanStack Query never refetches. A query fetched without it
  * and read later by an observer with it doesn't throw, and doesn't go live.
  */
-function live<T, TArgs extends unknown[]>(
+function watch<T, TArgs extends unknown[]>(
   telefunction: (...args: TArgs) => Promise<Live<T>>,
   ...args: TArgs
 ): (context: QueryFunctionContext) => Promise<T> {
   assertUsage(
     typeof telefunction === 'function',
-    'live() takes a telefunction and its arguments, e.g. live(onGetTodos, userId).',
+    'watch() takes a telefunction and its arguments, e.g. watch(onGetTodos, userId).',
   )
   return async (context) => {
     assertUsage(
       !isStatic(queryOf(context.client, context.queryKey)),
-      "live() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
+      "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
     if (context.signal.aborted) throw abortError()
     // Lets an aborted fetch cancel the telefunction's request.
     const value = await withContext(telefunction, { signal: context.signal })(...args)
-    const subscription = subscriptionOf(value)
-    if (!subscription) {
-      // The telefunction ran here, on the server (SSR): no channel reaches the browser with the HTML.
+    if (typeof window === 'undefined') {
+      // The telefunction ran here, on the server (SSR): the value reaches the browser with the HTML, not live.
       refetchAfterHydration(context.client, context.queryKey)
       return value.data
     }
+    assertUsage(
+      typeof value === 'object' && value !== null && typeof value.onChange === 'function',
+      'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
+    )
     if (context.signal.aborted) {
-      void subscription.close()
+      void value.close()
       throw abortError()
     }
     const query = queryOf(context.client, context.queryKey)
     // Left the cache while it fetched: no removal will close it.
-    if (!query) void subscription.close()
-    else bind(context.client, query, value, subscription)
+    if (!query) void value.close()
+    else bind(context.client, query, value)
     return value.data
   }
 }
 
-/** Refetches the query when `value` goes stale. A refetch's new value replaces it. */
-function bind(client: QueryClient, query: Query, value: Live<unknown>, subscription: Subscription): void {
+/** Sets the query's data each time `value` changes, and its error if `value` ends with one. */
+function bind(client: QueryClient, query: Query, value: Live<unknown>): void {
   const registry = registryOf(client)
-  let watched = registry.queries.get(query.queryHash)
-  if (!watched) {
-    const refetch = async () => {
-      // A running fetch (its persister saving, its retries) may hold data read before the value went stale: wait it out.
-      await query.promise?.catch(() => {})
-      await client.invalidateQueries({ predicate: (cached) => cached === query }, { cancelRefetch: false })
-    }
-    watched = { value: undefined, refetcher: new Refetcher(refetch) }
-    registry.queries.set(query.queryHash, watched)
+  const previous = registry.queries.get(query.queryHash)
+  if (previous) unwatch(previous)
+  const watched: Watched = { value, listening: new AbortController() }
+  registry.queries.set(query.queryHash, watched)
+  const { signal } = watched.listening
+  value.onChange(() => void setData(), { signal })
+  value.onClose(
+    (err) => {
+      if (err && registry.queries.get(query.queryHash) === watched) {
+        query.setState({ ...query.state, status: 'error', error: err, fetchStatus: 'idle', errorUpdatedAt: Date.now() })
+      }
+    },
+    { signal },
+  )
+
+  async function setData() {
+    // A running fetch (its persister saving, its retries) may hold data read before the value changed: wait it out.
+    await query.promise?.catch(() => {})
+    if (registry.queries.get(query.queryHash) === watched) query.setData(value.data)
   }
-  closeSubscription(watched.value)
-  watched.value = value
-  const { refetcher } = watched
-  subscription.onStale(() => refetcher.stale())
+}
+
+function unwatch(watched: Watched): void {
+  watched.listening.abort()
+  void watched.value.close()
 }
 
 function registryOf(client: QueryClient): Registry {
@@ -97,8 +109,7 @@ function registryOf(client: QueryClient): Registry {
 
 function unbind(registry: Registry, queryHash: string): void {
   const watched = registry.queries.get(queryHash)
-  watched?.refetcher.stop()
-  closeSubscription(watched?.value)
+  if (watched) unwatch(watched)
   registry.queries.delete(queryHash)
   if (registry.queries.size > 0) return
   registry.stopWatchingCache?.()

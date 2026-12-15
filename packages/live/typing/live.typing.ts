@@ -16,12 +16,11 @@ import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
 import { derived, type Live } from '../src/index.js'
-import { watch } from '../src/client.js'
 import { liveDrizzle } from '../src/drizzle.js'
 import { liveKysely } from '../src/kysely.js'
 import { livePrisma } from '../src/prisma.js'
 import * as onSqlite from '../src/prismaSqlite.js'
-import { live } from '../src/tanstack-query.js'
+import { watch } from '../src/tanstack-query.js'
 
 type Todo = { id: number; userId: number; text: string; done: boolean }
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
@@ -259,17 +258,26 @@ async function onGetTodosPlain(userId: number) {
 }
 
 // ── Client ──
-const queryFn = live(onGetTodos, 1)
+async function client() {
+  const todos = await onGetTodos(1)
+  same<typeof todos.data, Todo[]>(true)
+  // `useSyncExternalStore(todos.onChange, () => todos.data)` takes it unbound.
+  const subscribe: (onStoreChange: () => void) => () => void = todos.onChange
+  const stop: () => void = todos.onClose((err) => same<typeof err, Error | null>(true), { signal: AbortSignal.abort() })
+  const closed: Error | null = await todos.close()
+  const isClosed: boolean = todos.isClosed
+  // @ts-expect-error `data` is read-only.
+  todos.data = []
+  void [subscribe, stop, closed, isClosed]
+}
+const queryFn = watch(onGetTodos, 1)
 same<Awaited<ReturnType<typeof queryFn>>, Todo[]>(true)
-const summaryFn = live(onGetSummary, 1)
+const summaryFn = watch(onGetSummary, 1)
 same<Awaited<ReturnType<typeof summaryFn>>, { open: number }>(true)
 // @ts-expect-error Forgetting `.live()`: the telefunction returns rows, not a `Live`.
-live(onGetTodosPlain, 1)
+watch(onGetTodosPlain, 1)
 // @ts-expect-error The arguments are the telefunction's.
-live(onGetTodos, 'one')
-const stop: () => void = watch(onGetTodos, [1], (rows) => same<typeof rows, Todo[]>(true))
-// @ts-expect-error Forgetting `.live()`.
-watch(onGetTodosPlain, [1], () => {})
+watch(onGetTodos, 'one')
 
 void [
   drizzleReads,
@@ -280,5 +288,5 @@ void [
   prismaSelectKeepsSteps,
   prismaScope,
   prismaOnSqlite,
-  stop,
+  client,
 ]

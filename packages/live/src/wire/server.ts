@@ -3,6 +3,7 @@
 
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TypeContract } from 'telefunc'
+import { assertUsage } from '../assert.js'
 import { LIVE, type LiveCell } from '../live.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
@@ -12,6 +13,10 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
   prefix: LIVE_PREFIX,
   detect: (value): value is LiveCell<unknown> => typeof value === 'object' && value !== null && LIVE in value,
   replace(live, context) {
+    assertUsage(
+      context.isRoot === true,
+      'A telefunction returns a `Live` itself, not inside another value: to return more, combine the values with `derived()`, e.g. `return derived(() => ({ todos: todos.data, user }))`.',
+    )
     // The message carries nothing: its arrival is the signal.
     const stale = context.createChannel<never, undefined>()
     const stop = live.onStale(() => void stale.send(undefined))
