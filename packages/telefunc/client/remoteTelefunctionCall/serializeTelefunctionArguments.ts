@@ -5,21 +5,16 @@ import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
+import { createRequestReplacer, type RequestValue } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
-import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
-import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
-import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
+import { linkedChannels } from './loadClientCode.js'
 import type { CallAbort } from './CallAbort.js'
-import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
-import { CloseHandler } from '../close.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
-import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
   telefuncFilePath?: string
@@ -36,11 +31,10 @@ type CallContext = {
   session: Session
 }
 
-type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
-
 type SerializeResult = {
   httpRequestBody: string | Blob
-  requestCloseHandlers: CloseHandler[]
+  /** The values the request carries, which the call opens and owns before it sends the request. */
+  requestValues: RequestValue[]
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -69,8 +63,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
-  const requestCloseHandlers: CloseHandler[] = []
-  const replacedValues: Replaced[] = []
+  const requestValues: RequestValue[] = []
 
   const replacer = createRequestReplacer(
     {
@@ -80,13 +73,15 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return index
       },
       createChannel(opts) {
+        const { ClientChannel } = getLinkedChannels()
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        const { pumpClientProducerToChannel } = getLinkedChannels()
+        return pumpClientProducerToChannel(createProducer, { channelId: randomUuid(), connection })
       },
     },
-    (replaced) => replacedValues.push(replaced),
+    (requestValue) => requestValues.push(requestValue),
     callContext.extensionRequestTypes,
   )
   let dataMainSerialized: string
@@ -94,19 +89,21 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
     // The call won't be made: abort channels created for arguments serialized before the failure.
-    for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
+    for (const { abort } of requestValues) abort?.(makeAbortError(undefined, callContext))
     throw err
   }
-  for (const { value, close, abort } of replacedValues) {
-    // Track the user's actual value — when they drop all references to it, close.
-    // (Unlike the response side, we don't create a value here; the user already
-    //  holds the original, so it serves as its own GC anchor.)
-    assert(isObjectOrFunction(value))
-    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
-    requestCloseHandlers.push(close)
-  }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  return { httpRequestBody, requestValues }
+}
+
+/** The channels code an extension opens a channel with as its value is serialized, before any call may have loaded it. */
+function getLinkedChannels() {
+  const channels = linkedChannels()
+  assertUsage(
+    channels,
+    "A client request extension tried to open a channel before Telefunc's channel code was loaded: import 'telefunc/__internal/channels' where the extension is registered.",
+  )
+  return channels
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never

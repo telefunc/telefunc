@@ -1,16 +1,37 @@
 export { createRequestReplacer }
+export type { RequestValue, ChannelReplacerType }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'
 import { assertUsage } from '../../../../utils/assert.js'
+import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
+import type * as Channels from '../channels.js'
 import { fileReplacer } from './file.js'
 import { blobReplacer } from './blob.js'
 import { functionReplacer } from './function.js'
 import { readableStreamReplacer } from './readableStream.js'
 
+type Lifetime = { close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+
+/** A value the call sends: one that ends by its `close()` and `abort()`, or one that rides a channel, which `open()`
+ *  opens once the page has the channels code. */
+type RequestValue =
+  | { value: unknown; close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
+  | { value: unknown; open: OpenChannel; close?: undefined; abort?: undefined }
+
+type OpenChannel = (channels: typeof Channels, connection: ConnectionOptions) => Lifetime
+
+/** The replacer of a built-in value that rides a channel: its metadata names the channel, which opens once the call
+ *  has the channels code. */
+type ChannelReplacerType<C extends TypeContract> = {
+  prefix: string
+  detect(value: unknown): value is C['value']
+  replace(value: C['value']): { metadata: C['metadata']; open: OpenChannel }
+}
+
 /** File before Blob — File extends Blob, so must be checked first.
  *  ReadableStream before Function — ReadableStream is an object with methods, not a function. */
-const clientRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[] = [
+const clientRequestTypes: (ReplacerType<TypeContract, ClientReplacerContext> | ChannelReplacerType<TypeContract>)[] = [
   fileReplacer,
   blobReplacer,
   readableStreamReplacer,
@@ -19,11 +40,7 @@ const clientRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[] = 
 
 function createRequestReplacer(
   context: ClientReplacerContext,
-  onReplaced: (replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }) => void,
+  onReplaced: (requestValue: RequestValue) => void,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
   const allTypes = [...clientRequestTypes, ...extensionTypes]
@@ -35,8 +52,8 @@ function createRequestReplacer(
         !serializingMetadata,
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
-      const { metadata, close, abort } = type.replace(value, context)
-      onReplaced({ value, close, abort })
+      const { metadata, ...lifetime } = type.replace(value, context)
+      onReplaced({ value, ...lifetime })
       serializingMetadata = true
       try {
         return {

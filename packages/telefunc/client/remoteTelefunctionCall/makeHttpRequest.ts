@@ -6,12 +6,16 @@ import { isObject } from '../../utils/isObject.js'
 import { parseResponse } from '../../wire-protocol/values/client/response/parse.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
-import { throwAbortError, throwBugError } from './errors.js'
+import { makeAbortError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
+import { loadClientCode } from './loadClientCode.js'
+import { ownValue } from '../../wire-protocol/values/ownValue.js'
+import type { RequestValue } from '../../wire-protocol/values/client/request/registry.js'
+import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
@@ -27,7 +31,7 @@ import {
 
 const method = 'POST'
 
-async function makeHttpRequest(callContext: {
+type CallContext = {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
@@ -37,20 +41,22 @@ async function makeHttpRequest(callContext: {
   session: Session
   abort: CallAbort
   channel: { transports: ChannelTransports }
-  requestCloseHandlers: CloseHandler[]
+  requestValues: RequestValue[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
-}): Promise<unknown> {
+}
+
+async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
   const requestUrl = callContext.session.requestUrl(requestKind)
   const contentType = isBinaryFrame ? { 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'text/plain' }
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
-  let response: Response
+  let requestInit: RequestInit
   try {
-    const fetch = callContext.fetch ?? globalThis.fetch
-    response = await fetch(requestUrl, {
+    // Read as the call is made: the app may change its headers right after.
+    requestInit = {
       method,
       body: callContext.httpRequestBody,
       credentials: 'same-origin',
@@ -60,12 +66,19 @@ async function makeHttpRequest(callContext: {
         ...callContext.headers,
       },
       signal: callContext.abort.signal,
-    })
-  } catch (err) {
-    if (callContext.abort.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
     }
-    throw new ConnectionError()
+  } catch {
+    // The call isn't made: abort channels created for its arguments.
+    for (const { abort } of callContext.requestValues) abort?.(makeAbortError(undefined, callContext))
+    throwRequestFailed(callContext)
+  }
+  const requestCloseHandlers = await openRequestValues(callContext)
+  let response: Response
+  try {
+    const fetch = callContext.fetch ?? globalThis.fetch
+    response = await fetch(requestUrl, requestInit)
+  } catch {
+    throwRequestFailed(callContext)
   }
 
   // The server named its session's home: the session's next requests name it.
@@ -74,7 +87,11 @@ async function makeHttpRequest(callContext: {
   const statusCode = response.status
 
   if (statusCode === STATUS_CODE_SUCCESS) {
-    const parsed = await parseResponse(response, callContext, getConnectionOptions(callContext))
+    const parsed = await parseResponse(
+      response,
+      { ...callContext, requestCloseHandlers },
+      getConnectionOptions(callContext),
+    )
     assertUsage(isObject(parsed) && 'ret' in parsed, wrongInstallation({ method, callContext }))
     return parsed.ret
   } else if (statusCode === STATUS_CODE_THROW_ABORT) {
@@ -124,6 +141,45 @@ async function makeHttpRequest(callContext: {
 }
 
 // ===== Helpers =====
+
+/** Opens the channels of the values the call sends, then owns every value: once the app lets one go, it closes. Owned
+ *  after its channel opened, as a channel's transports must hear `pagehide` before the page's GC registry does. */
+async function openRequestValues(callContext: CallContext): Promise<CloseHandler[]> {
+  const opened: Extract<RequestValue, { open?: undefined }>[] = []
+  const toOpen: Extract<RequestValue, { open: unknown }>[] = []
+  for (const requestValue of callContext.requestValues) {
+    if (requestValue.open) toOpen.push(requestValue)
+    else opened.push(requestValue)
+  }
+  if (toOpen.length > 0) {
+    try {
+      const { channels } = await loadClientCode(callContext.abort, { channels: true })
+      assert(channels)
+      const connection = getConnectionOptions(callContext)
+      for (const { value, open } of toOpen) opened.push({ value, ...open(channels, connection) })
+    } catch (err) {
+      // The call isn't made: abort the channels of its arguments.
+      for (const { abort } of opened) abort(makeAbortError(undefined, callContext))
+      throw err
+    }
+  }
+  for (const { value, close, abort } of opened) {
+    // Track the user's actual value — when they drop all references to it, close.
+    // (Unlike the response side, we don't create a value here; the user already
+    //  holds the original, so it serves as its own GC anchor.)
+    assert(isObjectOrFunction(value))
+    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
+  }
+  return opened.map(({ close }) => close)
+}
+
+/** Fails a call whose request didn't reach the server: as its abort, if it was aborted. */
+function throwRequestFailed(callContext: CallContext): never {
+  if (callContext.abort.signal.aborted) {
+    throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
+  }
+  throw new ConnectionError()
+}
 
 function wrongInstallation({
   reason = 'an HTTP response body that Telefunc never generates',

@@ -29,7 +29,9 @@ async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; chan
   const [streams, channels] = await abort.raceCall(
     Promise.all([
       needs.streams ? load(() => import('../../wire-protocol/values/client/streams.js')) : undefined,
-      needs.channels ? (linked ?? load(() => import('../../wire-protocol/values/client/channels.js'))) : undefined,
+      needs.channels
+        ? (linked ?? load(() => import('../../wire-protocol/values/client/chunks/channels.js')))
+        : undefined,
     ]),
   )
   return { streams, channels }
